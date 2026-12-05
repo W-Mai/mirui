@@ -1522,6 +1522,11 @@ impl Lowerer {
                 .iter()
                 .map(|(name, meta)| (name.clone(), meta.type_id))
                 .collect(),
+            events: self
+                .module_events
+                .iter()
+                .map(|(name, meta)| (name.clone(), meta.index))
+                .collect(),
             ..Default::default()
         };
         for adt in tp.adts.iter().filter(|a| a.is_model) {

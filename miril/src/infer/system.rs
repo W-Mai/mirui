@@ -164,12 +164,28 @@ impl FnCx<'_, '_> {
     }
 
     /// `let name = <payload>;` for `name: event!(T)`, the event being
-    /// dispatched.
+    /// dispatched: one the module declares, or one the API catalog
+    /// describes.
     fn read_event(&mut self, pat: &syn::Pat, ty: &syn::Type, span: Span) -> Option<Stmt> {
         let name = match ty {
             syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.unraw().to_string()),
             _ => None,
         };
+        let local = matches!(ty, syn::Type::Path(p) if p.path.get_ident().is_some())
+            && name.as_deref().is_some_and(|n| self.module_event_named(n));
+        if local {
+            let Ty::Adt(id) = self.lower_ty(ty) else {
+                return None;
+            };
+            let init = mk(ExprKind::ModuleEvent(id), Ty::Adt(id), span);
+            let pat = self.pat(pat, &Ty::Adt(id));
+            return Some(Stmt::Let {
+                pat,
+                init: Some(init),
+                otherwise: None,
+                span,
+            });
+        }
         let found = name.as_deref().and_then(|name| {
             self.cx
                 .catalog
@@ -207,6 +223,15 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// Whether this file declares the `#[event]` struct `name`.
+    fn module_event_named(&self, name: &str) -> bool {
+        self.cx
+            .krate
+            .defs
+            .iter()
+            .any(|d| d.attrs.event && d.name == name && d.file == self.file)
+    }
+
     /// A method call on a `commands!` parameter, if `m` is one.
     pub(crate) fn command_call(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
         let syn::Expr::Path(p) = m.receiver.as_ref() else {
@@ -235,18 +260,24 @@ impl FnCx<'_, '_> {
                 Some(comp) => CommandOp::Remove(comp),
                 None => return Some(err_expr(span)),
             },
-            ("insert", [_, value], []) => {
+            ("insert" | "emit", [_, value], []) => {
+                let emit = method == "emit";
                 let value = self.expr(value, None);
                 let vty = self.shallow(&value.ty);
                 let comp = match vty {
-                    Ty::Adt(id) if self.cx.def(id).attrs.component => id,
+                    Ty::Adt(id) if emit && self.cx.def(id).attrs.event => id,
+                    Ty::Adt(id) if !emit && self.cx.def(id).attrs.component => id,
                     Ty::Error => return Some(err_expr(span)),
                     other => {
                         let shown = self.show(&other);
                         self.error(
                             codes::UNSUPPORTED_ITEM,
                             value.span,
-                            format!("`{shown}` is not a `#[component]` struct of this module"),
+                            if emit {
+                                format!("`{shown}` is not an `#[event]` struct of this module")
+                            } else {
+                                format!("`{shown}` is not a `#[component]` struct of this module")
+                            },
                         );
                         return Some(err_expr(span));
                     }
@@ -255,7 +286,11 @@ impl FnCx<'_, '_> {
                 let entity = self.coerce(entity, &entity_ty);
                 return Some(mk(
                     ExprKind::Command {
-                        op: CommandOp::Insert(comp),
+                        op: if emit {
+                            CommandOp::Emit(comp)
+                        } else {
+                            CommandOp::Insert(comp)
+                        },
                         args: vec![entity, value],
                     },
                     Ty::Unit,

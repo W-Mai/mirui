@@ -99,6 +99,39 @@ mod declared {
         dual.tap("go");
         assert_eq!(dual.same_text("out"), "37583758");
     }
+
+    /// The typed pipeline holds the handlers: `fire` stages its events and
+    /// `got` reads the payload slots itself.
+    #[test]
+    fn typed_handlers_emit_and_read_module_events() {
+        use mirvm::format::{Inst, Op};
+        let compiler = Compiler::new().with_new_pipeline();
+        let module =
+            super::compile_with(&compiler, module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
+        let view = module.view().unwrap();
+        let ops = |name: &str| -> Vec<Op> {
+            let index = view
+                .find_function(name)
+                .unwrap_or_else(|| panic!("no `{name}`"));
+            view.function_code(view.get_function(index).unwrap())
+                .unwrap()
+                .chunks_exact(4)
+                .filter_map(|bytes| Inst::from_bytes(bytes.try_into().unwrap()))
+                .map(|inst| inst.op)
+                .collect()
+        };
+        assert_eq!(
+            ops("fire").iter().filter(|op| **op == Op::CmdEmit).count(),
+            2
+        );
+        assert_eq!(
+            ops("got")
+                .iter()
+                .filter(|op| **op == Op::LoadEventSlot)
+                .count(),
+            6
+        );
+    }
 }
 
 mod implemented {

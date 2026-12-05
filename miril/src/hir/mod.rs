@@ -117,6 +117,8 @@ pub struct DefAttrs {
     pub system: bool,
     /// `#[component]` on a struct.
     pub component: bool,
+    /// `#[event]` on a struct: an event the module declares.
+    pub event: bool,
 }
 
 #[derive(Clone)]
@@ -537,6 +539,7 @@ impl Builder<'_> {
                     DefAttrs {
                         model,
                         component: has_attr(&s.attrs, "component"),
+                        event: has_attr(&s.attrs, "event"),
                         lang: lang_attr(&s.attrs),
                         ..Default::default()
                     },

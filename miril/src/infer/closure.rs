@@ -688,6 +688,7 @@ fn each_child(e: &Expr, f: &mut impl FnMut(&Expr)) {
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
         | ExprKind::ComponentRow { .. }
+        | ExprKind::ModuleEvent(_)
         | ExprKind::Error => {}
     }
 }
@@ -870,6 +871,7 @@ fn each_child_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
         | ExprKind::ComponentRow { .. }
+        | ExprKind::ModuleEvent(_)
         | ExprKind::Error => {}
     }
 }

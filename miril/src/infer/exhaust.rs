@@ -528,6 +528,7 @@ fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Continue(_)
         | ExprKind::Trap(_, None)
         | ExprKind::ComponentRow { .. }
+        | ExprKind::ModuleEvent(_)
         | ExprKind::Error => {}
         ExprKind::Query { body, .. } => go(body),
         ExprKind::Trap(_, Some(a))

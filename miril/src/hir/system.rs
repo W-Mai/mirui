@@ -15,6 +15,7 @@ use crate::compose::{ComposeParamKind, QueryItemIr, parse_role_type};
 pub struct Locals {
     components: BTreeSet<String>,
     models: BTreeSet<String>,
+    events: BTreeSet<String>,
 }
 
 /// The structs of `items` a typed `#[system]` may name.
@@ -27,7 +28,10 @@ pub fn locals(items: &[Item]) -> Locals {
                 locals.components.insert(name.clone());
             }
             if super::has_attr(&s.attrs, "model") {
-                locals.models.insert(name);
+                locals.models.insert(name.clone());
+            }
+            if super::has_attr(&s.attrs, "event") {
+                locals.events.insert(name);
             }
         }
     }
@@ -84,13 +88,17 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 }
                 Ok(ComposeParamKind::ModelRead(ty)) => named(&ty, &locals.models),
                 Ok(ComposeParamKind::ResourceRead(ty)) => last(&ty, &described.resources),
-                Ok(ComposeParamKind::Event(ty)) => event && last(&ty, &described.events),
+                Ok(ComposeParamKind::Event(ty)) => {
+                    event && (named(&ty, &locals.events) || last(&ty, &described.events))
+                }
                 Ok(ComposeParamKind::Entity) => event,
                 Ok(ComposeParamKind::Plain(ty)) => {
                     event && scalar(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 }
                 Ok(ComposeParamKind::Commands) => match pt.pat.as_ref() {
-                    syn::Pat::Ident(name) => local_commands(&f.block, &name.ident, &local),
+                    syn::Pat::Ident(name) => local_commands(&f.block, &name.ident, &local, &|ty| {
+                        named(ty, &locals.events)
+                    }),
                     _ => false,
                 },
                 _ => false,
@@ -100,16 +108,19 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
 
 /// Whether every use of the `commands!` parameter `name` in `body` is a
 /// command typed code stages: `despawn(e)`, `insert(e, C ..)` and
-/// `remove::<C>(e)` of a local component `C`.
+/// `remove::<C>(e)` of a local component `C`, and `emit(e, E { .. })` of
+/// an event `E` the module declares.
 fn local_commands(
     body: &syn::Block,
     name: &syn::Ident,
     local: &dyn Fn(&syn::Type) -> bool,
+    event: &dyn Fn(&syn::Type) -> bool,
 ) -> bool {
     use syn::visit::Visit;
     struct Uses<'a> {
         name: &'a syn::Ident,
         local: &'a dyn Fn(&syn::Type) -> bool,
+        event: &'a dyn Fn(&syn::Type) -> bool,
         uses: usize,
         staged: usize,
     }
@@ -157,6 +168,12 @@ fn local_commands(
                             path: path.clone(),
                         }))
                     }),
+                    ("emit", 2, []) => constructor(&m.args[1]).is_some_and(|path| {
+                        (self.event)(&syn::Type::Path(syn::TypePath {
+                            qself: None,
+                            path: path.clone(),
+                        }))
+                    }),
                     _ => false,
                 };
                 if staged {
@@ -169,6 +186,7 @@ fn local_commands(
     let mut uses = Uses {
         name,
         local,
+        event,
         uses: 0,
         staged: 0,
     };

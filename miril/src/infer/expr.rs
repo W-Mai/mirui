@@ -665,6 +665,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             | ExprKind::Continue(_)
             | ExprKind::Trap(_, None)
             | ExprKind::ComponentRow { .. }
+            | ExprKind::ModuleEvent(_)
             | ExprKind::Error => {}
             ExprKind::Trap(_, Some(m)) => self.zonk_expr(m, reported),
         }

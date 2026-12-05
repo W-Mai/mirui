@@ -1137,6 +1137,14 @@ impl FnCx<'_, '_> {
             } => self.query_loop(filter, *entity, *label, body),
             ExprKind::ComponentRow { .. } => Err("a query row is used through its fields".into()),
             ExprKind::Command { op, args } => self.command(*op, args),
+            ExprKind::ModuleEvent(adt) => {
+                self.one_slot_fields(*adt, "event")?;
+                for i in 0..self.m.adt_field_count(*adt) {
+                    let i = u16::try_from(i).map_err(|_| "too many event fields")?;
+                    self.emit(Inst::new(Op::LoadEventSlot, 0, i), 0, 1)?;
+                }
+                Ok(())
+            }
             ExprKind::Break { label, value } => {
                 let i = self.loop_index(*label)?;
                 if let Some(v) = value {
@@ -1778,33 +1786,39 @@ impl FnCx<'_, '_> {
                 let id = self.m.component_id(adt)?;
                 self.emit(Inst::new(Op::CmdRemoveComp, 0, id), 1, 0)
             }
-            CommandOp::Insert(adt) => {
-                let id = self.m.component_id(adt)?;
-                let value = rest.first().ok_or("an insert without its component")?;
-                let fields = self.m.adt_field_count(adt);
-                for i in 0..fields {
-                    let ty = self
-                        .m
-                        .adt_field_ty(adt, i as u32)
-                        .ok_or("component field")?;
-                    if !matches!(self.m.repr(&ty), Ok(super::boundary::Repr::Direct))
-                        || self.slots(&ty)? != 1
-                    {
-                        return Err(format!(
-                            "field #{i} of component `{}` is held in a form typed code does not write yet",
-                            self.m.adt_name(adt)
-                        ));
-                    }
-                }
-                let n = u8::try_from(fields).map_err(|_| "too many component fields")?;
+            CommandOp::Insert(adt) | CommandOp::Emit(adt) => {
+                let (what, op, id) = match op {
+                    CommandOp::Emit(_) => ("event", Op::CmdEmit, self.m.event_index(adt)?),
+                    _ => (
+                        "component",
+                        Op::CmdInsertLocalComp,
+                        self.m.component_id(adt)?,
+                    ),
+                };
+                let value = rest.first().ok_or("a command without its value")?;
+                let n = self.one_slot_fields(adt, what)?;
                 self.expr_n(value, u16::from(n))?;
-                self.emit(
-                    Inst::new(Op::CmdInsertLocalComp, n, id),
-                    1 + u32::from(n),
-                    0,
-                )
+                self.emit(Inst::new(op, n, id), 1 + u32::from(n), 0)
             }
         }
+    }
+
+    /// The field count of a component or event struct whose fields the VM
+    /// holds as one schema value each.
+    fn one_slot_fields(&mut self, adt: miril::hir::DefId, what: &str) -> R<u8> {
+        let fields = self.m.adt_field_count(adt);
+        for i in 0..fields {
+            let ty = self.m.adt_field_ty(adt, i as u32).ok_or("struct field")?;
+            if !matches!(self.m.repr(&ty), Ok(super::boundary::Repr::Direct))
+                || self.slots(&ty)? != 1
+            {
+                return Err(format!(
+                    "field #{i} of {what} `{}` is held in a form typed code does not handle yet",
+                    self.m.adt_name(adt)
+                ));
+            }
+        }
+        u8::try_from(fields).map_err(|_| format!("too many {what} fields"))
     }
 
     /// Close the query cursors from `from` on (before leaving their loops).

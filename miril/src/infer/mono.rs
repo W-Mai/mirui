@@ -687,6 +687,7 @@ fn walk_expr(e: &mut Expr, f: &mut impl FnMut(Node<'_>)) {
         | ExprKind::Static(_)
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
+        | ExprKind::ModuleEvent(_)
         | ExprKind::Error => {}
     }
 }

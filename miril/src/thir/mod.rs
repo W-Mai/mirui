@@ -262,6 +262,9 @@ pub enum ExprKind {
         entity: LocalId,
         comp: DefId,
     },
+    /// The payload of the `#[event]` struct an `#[event]` handler is
+    /// running for.
+    ModuleEvent(DefId),
     /// A `commands!` call of a `#[system]`, staged until the system ends;
     /// `args` starts with the target entity.
     Command {
@@ -281,6 +284,8 @@ pub enum CommandOp {
     Insert(DefId),
     /// `remove::<C>(entity)` of the `#[component]` struct `C`.
     Remove(DefId),
+    /// `emit(entity, value)` of the `#[event]` struct.
+    Emit(DefId),
 }
 
 /// The entities a query visits: those with every `required` component (the

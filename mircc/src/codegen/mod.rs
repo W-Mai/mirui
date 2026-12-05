@@ -148,6 +148,9 @@ pub struct Models {
     /// and writes the component's fields in place, one schema field per
     /// declared field.
     pub components: std::collections::BTreeMap<String, u16>,
+    /// Section indexes of the events the module declares, by struct name;
+    /// a payload holds one slot per field.
+    pub events: std::collections::BTreeMap<String, u16>,
     /// Give each listed model with a `new()` an init function
     /// ([`CodegenModule::model_inits`]): it runs once on the new instance
     /// (addressed by the model's selector) with no parameters or results,
@@ -186,6 +189,14 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         .iter()
         .filter_map(|a| Some((a.def, *models.components.get(&a.name)?)))
         .collect();
+    let events: HashMap<DefId, u16> = program
+        .adts
+        .iter()
+        .filter_map(|a| {
+            let name = a.name.rsplit("::").next().unwrap_or(&a.name);
+            Some((a.def, *models.events.get(name)?))
+        })
+        .collect();
     let models: HashMap<DefId, ModelSlots> = program
         .adts
         .iter()
@@ -217,6 +228,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         },
         models,
         components,
+        events,
         enum_ids,
         reprs: Vec::new(),
         const_cache: HashMap::new(),
@@ -305,6 +317,8 @@ pub(crate) struct ModCx<'p> {
     models: HashMap<DefId, ModelSlots>,
     /// Type ids of module-local components ([`Models::components`]).
     components: HashMap<DefId, u16>,
+    /// Section indexes of module events ([`Models::events`]).
+    events: HashMap<DefId, u16>,
     enum_ids: std::collections::BTreeMap<String, u16>,
     /// Role-lowering representations of boxed model fields, by
     /// [`func::Place::Boxed`] index.
@@ -336,6 +350,14 @@ impl<'p> ModCx<'p> {
 
     pub fn model_slots(&self, adt: DefId) -> Option<&ModelSlots> {
         self.models.get(&adt)
+    }
+
+    /// The section index of an event the module declares.
+    pub fn event_index(&self, adt: DefId) -> Result<u16, String> {
+        self.events
+            .get(&adt)
+            .copied()
+            .ok_or_else(|| format!("`{}` is not an event of this module", self.adt_name(adt)))
     }
 
     /// The type id of a module-local component.
@@ -684,6 +706,7 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Continue(_)
         | ExprKind::Trap(_, None)
         | ExprKind::ComponentRow { .. }
+        | ExprKind::ModuleEvent(_)
         | ExprKind::Error => {}
         ExprKind::Trap(_, Some(m)) => go(m),
         ExprKind::Query { body, .. } => go(body),
