@@ -1086,6 +1086,33 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// What `module_path!()` gives in the module being checked: the crate
+    /// name (the root file's stem, or its package directory for a `lib.rs`
+    /// or `main.rs` under `src/`) and the module's path in the crate.
+    fn module_path(&self) -> String {
+        let krate = &self.cx.krate;
+        let root = std::path::Path::new(krate.sources.path(crate::diag::FileId(0)));
+        let stem = root
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("module");
+        let name = if matches!(stem, "lib" | "main") {
+            root.parent()
+                .filter(|dir| dir.file_name().is_some_and(|n| n == "src"))
+                .and_then(|src| src.parent()?.file_name()?.to_str())
+                .unwrap_or(stem)
+        } else {
+            stem
+        };
+        let name = name.replace('-', "_");
+        let inner = krate.path_of(self.module);
+        if inner.is_empty() {
+            name
+        } else {
+            format!("{name}::{inner}")
+        }
+    }
+
     pub fn macro_expr(&mut self, mac: &syn::Macro, expected: Option<&Ty>, span: Span) -> Expr {
         let name = mac
             .path
@@ -1403,7 +1430,8 @@ impl FnCx<'_, '_> {
                     }
                 }
                 let at = syn::spanned::Spanned::span(&mac.path);
-                if let Some(expansion) = framework_macro(&name, &mac.tokens, at) {
+                let module_path = || self.module_path();
+                if let Some(expansion) = framework_macro(&name, &mac.tokens, at, &module_path) {
                     return match expansion {
                         Ok(e) => self.expr(&e, expected),
                         Err(msg) => {
@@ -1506,16 +1534,23 @@ fn respan_generated(tokens: TokenStream, at: PSpan) -> TokenStream {
 }
 
 /// The expression a framework macro expands to, as its native definition
-/// expands it: `tr!` builds a `Phrase`, `path!` and `scene!` fold their
+/// expands it: `tr!` builds a `Phrase`, the log macros record through the
+/// gate and entry native records use, `path!` and `scene!` fold their
 /// geometry to constant data through the expansion the procedural macros
 /// use. `None` for a name that is not one of them.
 fn framework_macro(
     name: &str,
     tokens: &TokenStream,
     at: PSpan,
+    module_path: &dyn Fn() -> String,
 ) -> Option<Result<syn::Expr, String>> {
     let expansion = match name {
         "tr" => tr_macro(tokens),
+        "error" => log_macro("Error", tokens, module_path),
+        "warn" => log_macro("Warn", tokens, module_path),
+        "info" => log_macro("Info", tokens, module_path),
+        "debug" => log_macro("Debug", tokens, module_path),
+        "trace" => log_macro("Trace", tokens, module_path),
         // The native expansions name their data through a block `const`;
         // a borrowed array of the same constants is the same `'static` data.
         "path" => crate::vector::path_commands(tokens.clone())
@@ -1558,4 +1593,54 @@ fn tr_macro(tokens: &TokenStream) -> syn::Result<TokenStream> {
     };
     let (en, zh) = parse.parse2(tokens.clone())?;
     Ok(quote::quote!(::mirui::core::i18n::Phrase::new(#en, #zh)))
+}
+
+/// `warn!([target: $target:expr,] $($arg:tt)+)` and its siblings: when
+/// `log_enabled(level, target)` holds, format the message and `log` it, so
+/// a disabled level formats nothing, as native. The target defaults to the
+/// writing module's `module_path!()`.
+fn log_macro(
+    level: &str,
+    tokens: &TokenStream,
+    module_path: &dyn Fn() -> String,
+) -> syn::Result<TokenStream> {
+    let parse = |input: syn::parse::ParseStream| -> syn::Result<(Option<syn::Expr>, TokenStream)> {
+        let target = if input.peek(syn::Ident) && input.peek2(syn::Token![:]) {
+            let key: syn::Ident = input.fork().parse()?;
+            if key == "target" {
+                input.parse::<syn::Ident>()?;
+                input.parse::<syn::Token![:]>()?;
+                let target = input.parse::<syn::Expr>()?;
+                input.parse::<syn::Token![,]>()?;
+                Some(target)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let args: TokenStream = input.parse()?;
+        if args.is_empty() {
+            return Err(input.error("expected a format string"));
+        }
+        Ok((target, args))
+    };
+    let (target, args) = parse.parse2(tokens.clone())?;
+    let target = match target {
+        Some(t) => quote::quote!(#t),
+        None => {
+            let path = module_path();
+            quote::quote!(#path)
+        }
+    };
+    let level = syn::Ident::new(level, PSpan::call_site());
+    Ok(quote::quote!({
+        if ::mirui::__macro_support::log_enabled(::mirui::core::log::Level::#level, #target) {
+            ::mirui::__macro_support::log(
+                ::mirui::core::log::Level::#level,
+                #target,
+                &::std::format!(#args),
+            );
+        }
+    }))
 }
