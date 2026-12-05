@@ -765,18 +765,6 @@ pub struct VmLimits {
 }
 
 impl VmLimits {
-    /// Starting budgets for an ESP32-class board, where the VM shares about
-    /// 300 KiB of SRAM with the UI: 8 KiB of value stack (enough for 12
-    /// frames of 40 slots), 8 KiB of strings and 8 KiB of heap per module.
-    /// Not yet measured on hardware.
-    pub const ESP32: Self = Self {
-        fuel_per_callback: 4096,
-        max_call_depth: 12,
-        value_stack_slots: 1024,
-        string_bytes: 8 * 1024,
-        heap_bytes: 8 * 1024,
-    };
-
     /// RAM the value stack and one module's string and heap budgets can
     /// occupy at their limits, in bytes.
     pub const fn ram_bytes(&self) -> usize {

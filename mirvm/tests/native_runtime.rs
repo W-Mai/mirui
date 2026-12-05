@@ -1,7 +1,7 @@
 #![cfg(feature = "std")]
 //! Native calls inside VM callbacks: callback-scoped command staging (D6),
 //! the dispatched event, opaque handle lifetimes, heap reclaim on reload and
-//! an ESP-sized limits preset.
+//! a run under tight host-chosen limits.
 
 use std::rc::Rc;
 
@@ -618,8 +618,15 @@ fn reload_reclaims_unreachable_heap_objects_and_handles() {
 }
 
 #[test]
-fn esp32_limits_preset_runs_a_representative_callback() {
-    let limits = VmLimits::ESP32;
+fn tight_limits_run_a_representative_callback() {
+    // A host on a small board picks its own budgets; these are an example.
+    let limits = VmLimits {
+        fuel_per_callback: 4096,
+        max_call_depth: 12,
+        value_stack_slots: 1024,
+        string_bytes: 8 * 1024,
+        heap_bytes: 8 * 1024,
+    };
     // Value stack, one module's strings and heap fit in 24 KiB of SRAM.
     assert!(limits.ram_bytes() <= 24 * 1024, "{}", limits.ram_bytes());
     assert!(limits.max_call_depth >= 8);
