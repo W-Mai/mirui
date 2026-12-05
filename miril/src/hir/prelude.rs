@@ -732,6 +732,10 @@ impl {ty} {{
 impl {ty} {{
     pub const fn rem_euclid(self, rhs: {ty}) -> {ty} {{ self % rhs }}
     pub const fn div_euclid(self, rhs: {ty}) -> {ty} {{ self / rhs }}
+    pub const fn div_ceil(self, rhs: {ty}) -> {ty} {{
+        let d = self / rhs;
+        if self % rhs > 0 {{ d + 1 }} else {{ d }}
+    }}
     pub const fn is_multiple_of(self, rhs: {ty}) -> bool {{ if rhs == 0 {{ self == 0 }} else {{ self % rhs == 0 }} }}
     pub const fn next_power_of_two(self) -> {ty} {{
         let mut p: {ty} = 1;
