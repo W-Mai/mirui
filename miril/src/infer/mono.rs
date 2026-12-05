@@ -683,7 +683,9 @@ fn walk_expr(e: &mut Expr, f: &mut impl FnMut(Node<'_>)) {
                 walk_expr(v, f);
             }
         }
-        ExprKind::Local(l) | ExprKind::ComponentRow { entity: l, .. } => f(Node::Local(l)),
+        ExprKind::Local(l)
+        | ExprKind::ComponentRow { entity: l, .. }
+        | ExprKind::HasComponent { entity: l, .. } => f(Node::Local(l)),
         ExprKind::Query { entity, body, .. } => {
             f(Node::Local(entity));
             walk_expr(body, f);
@@ -699,6 +701,7 @@ fn walk_expr(e: &mut Expr, f: &mut impl FnMut(Node<'_>)) {
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
         | ExprKind::ModuleEvent(_)
+        | ExprKind::ResourceRow { .. }
         | ExprKind::Error => {}
     }
 }

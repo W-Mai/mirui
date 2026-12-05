@@ -54,6 +54,9 @@ pub(crate) struct FnCx<'c, 'a> {
     pub queries: Vec<(String, super::system::QueryBinding)>,
     /// Locals that name a component of the current query row.
     pub rows: std::collections::HashMap<LocalId, super::system::RowAlias>,
+    /// Names bound to a `res!(mut T)` resource: its namespace and the ID of
+    /// its `ResourceGet` callable.
+    pub resources: std::collections::HashMap<LocalId, (&'static str, u16)>,
     /// `commands!` parameters of a `#[system]`, by name.
     pub commands: Vec<String>,
     /// Errors reported before this body was lowered (see
@@ -223,6 +226,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             closures: Vec::new(),
             queries: Vec::new(),
             rows: std::collections::HashMap::new(),
+            resources: std::collections::HashMap::new(),
             commands: Vec::new(),
             errors_before,
             opaque_ret: false,
@@ -690,6 +694,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             | ExprKind::Continue(_)
             | ExprKind::Trap(_, None)
             | ExprKind::ComponentRow { .. }
+            | ExprKind::HasComponent { .. }
+            | ExprKind::ResourceRow { .. }
             | ExprKind::ModuleEvent(_)
             | ExprKind::Error => {}
             ExprKind::Trap(_, Some(m)) => self.zonk_expr(m, reported),
@@ -744,6 +750,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
             let is_last = i + 1 == stmts.len();
             match stmt {
                 syn::Stmt::Local(local) => {
+                    if let Some(init) = &local.init
+                        && let Some(stmts) = self.let_else_query_get(init, &local.pat)
+                    {
+                        out.extend(stmts);
+                        continue;
+                    }
                     let s = self.let_stmt(local);
                     out.push(s);
                 }
@@ -2545,6 +2557,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Expr {
+        if let Some(e) = self.if_query_get(l, then, els, expected, span) {
+            return e;
+        }
         let scrut = self.expr(&l.expr, None);
         let st = scrut.ty.clone();
         self.scopes.push(Vec::new());
@@ -3002,6 +3017,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
             return self.assoc_target(t, &segs[1], path, span);
         }
         let Some(pr) = self.cx.res.resolve_segments(self.module, &segs, Ns::Value) else {
+            // A described native unit struct (`Frozen`) is its own value.
+            if let Some(pr) = self.cx.res.resolve_segments(self.module, &segs, Ns::Type)
+                && pr.consumed == segs.len()
+                && let Res::Extern(ExternRes::Type(ns, desc)) = pr.res
+                && matches!(
+                    desc.kind,
+                    mirui_schema::api::TypeKind::Struct { fields: [], .. }
+                )
+            {
+                return Some(ValueTarget::SelfCtor(self.cx.extern_ty(ns, desc)));
+            }
             self.cx
                 .res
                 .report_unresolved(&mut self.cx.diags, span, &segs.join("::"), Ns::Value);
@@ -3427,6 +3453,22 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     fn unit_ctor(&mut self, ty: Ty, variant: u32, span: Span) -> Expr {
+        if let Ty::Extern(x) = &ty
+            && matches!(
+                x.desc.kind,
+                mirui_schema::api::TypeKind::Struct { fields: [], .. }
+            )
+        {
+            return mk(
+                ExprKind::Adt {
+                    ty: ty.clone(),
+                    variant: 0,
+                    fields: Vec::new(),
+                },
+                ty,
+                span,
+            );
+        }
         let Some(adt) = self.cx.adt_of(&ty) else {
             return err_expr(span);
         };

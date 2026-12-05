@@ -11,7 +11,6 @@ use syn::ext::IdentExt;
 use super::expr::{FnCx, err_expr, mk};
 use crate::compose::{ComposeParamKind, QueryItemIr, parse_role_type};
 use crate::diag::{Span, codes};
-use crate::hir::DefId;
 use crate::thir::*;
 
 /// One `query!` parameter.
@@ -54,6 +53,10 @@ impl FnCx<'_, '_> {
                 }
                 Ok(ComposeParamKind::ResourceRead(ty)) => {
                     prologue.extend(self.read_resource(&pt.pat, &ty, span));
+                    continue;
+                }
+                Ok(ComposeParamKind::ResourceMut(ty)) => {
+                    self.bind_resource_mut(&pt.pat, &ty, span);
                     continue;
                 }
                 Ok(ComposeParamKind::Event(ty)) => {
@@ -120,27 +123,7 @@ impl FnCx<'_, '_> {
     /// `let name = <resource>;` for `name: res!(T)`: native code reads the
     /// resource in place, and nothing changes it while a system runs.
     fn read_resource(&mut self, pat: &syn::Pat, ty: &syn::Type, span: Span) -> Option<Stmt> {
-        let name = match ty {
-            syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.unraw().to_string()),
-            _ => None,
-        };
-        let found = name.as_deref().and_then(|name| {
-            self.cx.catalog.descriptions().iter().find_map(|d| {
-                let r = d.resources.iter().find(
-                    |r| matches!(&r.ty, mirui_schema::api::TyRef::Named(p) if p.name == name),
-                )?;
-                let entry = self.cx.catalog.find_resource(d.namespace, name)?;
-                Some((r, entry))
-            })
-        });
-        let Some((r, entry)) = found else {
-            self.error(
-                codes::UNKNOWN_EXTERN,
-                span,
-                "this resource is missing from the API catalog",
-            );
-            return None;
-        };
+        let (r, entry) = self.described_resource(ty, span)?;
         let rty = self.cx.ty_from_ref(&r.ty, span);
         let init = mk(
             ExprKind::Call {
@@ -161,6 +144,71 @@ impl FnCx<'_, '_> {
             otherwise: None,
             span,
         })
+    }
+
+    /// The resource `ty` names in the API catalog, with the entry of its
+    /// `ResourceGet` callable.
+    fn described_resource(
+        &mut self,
+        ty: &syn::Type,
+        span: Span,
+    ) -> Option<(
+        &'static mirui_schema::api::ResourceDesc,
+        mirui_schema::api::CatalogEntry<&'static mirui_schema::api::ResourceDesc>,
+    )> {
+        let name = match ty {
+            syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.unraw().to_string()),
+            _ => None,
+        };
+        let found = name.as_deref().and_then(|name| {
+            self.cx.catalog.descriptions().iter().find_map(|d| {
+                let r = d.resources.iter().find(
+                    |r| matches!(&r.ty, mirui_schema::api::TyRef::Named(p) if p.name == name),
+                )?;
+                let entry = self.cx.catalog.find_resource(d.namespace, name)?;
+                Some((r, entry))
+            })
+        });
+        if found.is_none() {
+            self.error(
+                codes::UNKNOWN_EXTERN,
+                span,
+                "this resource is missing from the API catalog",
+            );
+        }
+        found
+    }
+
+    /// `name: res!(mut T)`: `name` stands for the resource itself, read
+    /// and written in place through its described callables, as native
+    /// code changes it through `ResMut`.
+    fn bind_resource_mut(&mut self, pat: &syn::Pat, ty: &syn::Type, span: Span) {
+        let Some((r, entry)) = self.described_resource(ty, span) else {
+            return;
+        };
+        let rty = self.cx.ty_from_ref(&r.ty, span);
+        if !r.writable {
+            let shown = self.show(&rty);
+            self.error(
+                codes::UNSUPPORTED_ITEM,
+                span,
+                format!("`{shown}` is a read-only resource; take it as `res!({shown})`"),
+            );
+            return;
+        }
+        let syn::Pat::Ident(pi) = pat else {
+            self.error(
+                codes::UNSUPPORTED_PATTERN,
+                span,
+                "a `res!(mut ..)` parameter is bound to a name",
+            );
+            return;
+        };
+        let name = pi.ident.unraw().to_string();
+        let id = self.new_local(&name, Ty::Ref(true, Box::new(rty)), false, span);
+        self.resources
+            .insert(id, (entry.namespace, entry.id.unwrap_or(0)));
+        self.bind_name(&name, id);
     }
 
     /// `let name = <payload>;` for `name: event!(T)`, the event being
@@ -256,8 +304,19 @@ impl FnCx<'_, '_> {
         let args: Vec<&syn::Expr> = m.args.iter().collect();
         let op = match (method.as_str(), args.as_slice(), turbofish.as_slice()) {
             ("despawn", [_], []) => CommandOp::Despawn,
-            ("remove", [_], [ty]) => match self.local_component(ty) {
-                Some(comp) => CommandOp::Remove(comp),
+            ("remove", [_], [ty]) => match self.component(ty) {
+                Some(CompRef::Local(comp)) => CommandOp::Remove(comp),
+                Some(CompRef::Native(c)) => {
+                    let entity = self.expr(args[0], Some(&entity_ty));
+                    let entity = self.coerce(entity, &entity_ty);
+                    return Some(native_command(
+                        c,
+                        mirui_schema::api::CallableRef::ComponentRemove(c.desc),
+                        2,
+                        vec![entity],
+                        span,
+                    ));
+                }
                 None => return Some(err_expr(span)),
             },
             ("insert" | "emit", [_, value], []) => {
@@ -267,6 +326,27 @@ impl FnCx<'_, '_> {
                 let comp = match vty {
                     Ty::Adt(id) if emit && self.cx.def(id).attrs.event => id,
                     Ty::Adt(id) if !emit && self.cx.def(id).attrs.component => id,
+                    // A described component: its own staged insert.
+                    Ty::Extern(x)
+                        if !emit
+                            && let Some(entry) =
+                                self.cx.catalog.find_component(x.namespace, x.desc.name) =>
+                    {
+                        let c = NativeComp {
+                            namespace: entry.namespace,
+                            id: entry.id.unwrap_or(0),
+                            desc: entry.item,
+                        };
+                        let entity = self.expr(args[0], Some(&entity_ty));
+                        let entity = self.coerce(entity, &entity_ty);
+                        return Some(native_command(
+                            c,
+                            mirui_schema::api::CallableRef::ComponentInsert(c.desc),
+                            1,
+                            vec![entity, value],
+                            span,
+                        ));
+                    }
                     Ty::Error => return Some(err_expr(span)),
                     other => {
                         let shown = self.show(&other);
@@ -318,25 +398,6 @@ impl FnCx<'_, '_> {
         ))
     }
 
-    /// The `#[component]` struct `ty` names.
-    fn local_component(&mut self, ty: &syn::Type) -> Option<DefId> {
-        match self.component(ty)? {
-            CompRef::Local(id) => Some(id),
-            CompRef::Native(c) => {
-                let span = self.span(ty);
-                self.error(
-                    codes::UNSUPPORTED_ITEM,
-                    span,
-                    format!(
-                        "`{}` is a described component; typed code queries it but does not stage it",
-                        c.desc.name
-                    ),
-                );
-                None
-            }
-        }
-    }
-
     /// The component `ty` names: a `#[component]` struct of the module or a
     /// component a native API describes.
     fn component(&mut self, ty: &syn::Type) -> Option<CompRef> {
@@ -381,6 +442,200 @@ impl FnCx<'_, '_> {
                 None => Ty::Error,
             },
         }
+    }
+
+    /// `q.get(entity)` on a `query!` parameter, if `e` is one: the query and
+    /// the entity argument.
+    fn query_get<'e>(&self, e: &'e syn::Expr) -> Option<(QueryBinding, &'e syn::Expr)> {
+        let syn::Expr::MethodCall(m) = e else {
+            return None;
+        };
+        if m.method != "get" || m.args.len() != 1 || m.turbofish.is_some() {
+            return None;
+        }
+        let syn::Expr::Path(p) = m.receiver.as_ref() else {
+            return None;
+        };
+        let name = p.path.get_ident()?.unraw().to_string();
+        if self.lookup_local(&name).is_some() {
+            return None;
+        }
+        let binding = self
+            .queries
+            .iter()
+            .rev()
+            .find(|(n, _)| *n == name)?
+            .1
+            .clone();
+        Some((binding, &m.args[0]))
+    }
+
+    /// The row pattern `p` of `Some(p)` matched against `q.get(entity)`.
+    fn query_get_row<'p>(&mut self, pat: &'p syn::Pat) -> Option<&'p syn::Pat> {
+        if let syn::Pat::TupleStruct(t) = pat
+            && t.qself.is_none()
+            && t.path.is_ident("Some")
+            && t.elems.len() == 1
+        {
+            return t.elems.first();
+        }
+        let span = self.span(pat);
+        self.error(
+            codes::UNSUPPORTED_PATTERN,
+            span,
+            "`query.get(entity)` is matched with `Some(row)`",
+        );
+        None
+    }
+
+    /// `let <entity> = arg;` and whether that entity matches the query's
+    /// filter (`bool`).
+    fn query_get_test(
+        &mut self,
+        filter: &QueryFilter,
+        arg: &syn::Expr,
+        span: Span,
+    ) -> Option<(Stmt, LocalId, Expr)> {
+        let entity_ty = self.entity_ty(span)?;
+        let value = self.expr(arg, Some(&entity_ty));
+        let value = self.coerce(value, &entity_ty);
+        let name = self.fresh_ident("entity");
+        let (stmt, entity) = self.temp_stmt(&name, value, false);
+        let has = |comp: &CompRef| {
+            mk(
+                ExprKind::HasComponent {
+                    entity,
+                    comp: *comp,
+                },
+                Ty::Bool,
+                span,
+            )
+        };
+        let tests = filter.required.iter().map(has).chain(
+            filter
+                .excluded
+                .iter()
+                .map(|c| mk(ExprKind::Unary(UnOp::Not, Box::new(has(c))), Ty::Bool, span)),
+        );
+        let cond = tests
+            .reduce(|a, b| {
+                mk(
+                    ExprKind::Logic(LogicOp::And, Box::new(a), Box::new(b)),
+                    Ty::Bool,
+                    span,
+                )
+            })
+            .unwrap_or_else(|| mk(ExprKind::Lit(Lit::Bool(true)), Ty::Bool, span));
+        Some((stmt, entity, cond))
+    }
+
+    /// `if let Some(row) = q.get(entity) { .. } else { .. }`, if `l` matches
+    /// a `query!` parameter's `get`: the row names the entity's components
+    /// as a loop row does.
+    pub(crate) fn if_query_get(
+        &mut self,
+        l: &syn::ExprLet,
+        then: &syn::Block,
+        els: Option<&syn::Expr>,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Option<Expr> {
+        let (binding, arg) = self.query_get(&l.expr)?;
+        let Some(row) = self.query_get_row(&l.pat) else {
+            return Some(err_expr(span));
+        };
+        self.scopes.push(Vec::new());
+        let Some((stmt, entity, cond)) = self.query_get_test(&binding.filter, arg, span) else {
+            self.scopes.pop();
+            return Some(err_expr(span));
+        };
+        self.scopes.push(Vec::new());
+        self.bind_row(row, &binding.items, entity);
+        let then_e = self.block(
+            then,
+            if els.is_some() {
+                expected
+            } else {
+                Some(&Ty::Unit)
+            },
+        );
+        self.scopes.pop();
+        let (other, ty) = match els {
+            Some(e) => {
+                let o = self.expr(e, expected.or(Some(&then_e.ty.clone())));
+                let ty = self.join(&then_e.ty, &o.ty, o.span);
+                (Some(Box::new(o)), ty)
+            }
+            None => (None, Ty::Unit),
+        };
+        let then_e = if other.is_none() {
+            self.coerce(then_e, &Ty::Unit)
+        } else {
+            then_e
+        };
+        self.scopes.pop();
+        let test = mk(
+            ExprKind::If {
+                cond: Box::new(cond),
+                then: Box::new(then_e),
+                otherwise: other,
+            },
+            ty.clone(),
+            span,
+        );
+        Some(mk(
+            ExprKind::Block(Block {
+                stmts: vec![stmt],
+                tail: Some(Box::new(test)),
+            }),
+            ty,
+            span,
+        ))
+    }
+
+    /// `let Some(row) = q.get(entity) else { .. };`, if `local` matches a
+    /// `query!` parameter's `get`: the row stays bound after it.
+    pub(crate) fn let_else_query_get(
+        &mut self,
+        local: &syn::LocalInit,
+        pat: &syn::Pat,
+    ) -> Option<Vec<Stmt>> {
+        let (binding, arg) = self.query_get(&local.expr)?;
+        let span = self.span(&local.expr);
+        let Some((_, diverge)) = &local.diverge else {
+            self.error(
+                codes::UNSUPPORTED_PATTERN,
+                span,
+                "`let Some(row) = query.get(entity)` needs an `else` block",
+            );
+            return Some(vec![Stmt::Expr(err_expr(span))]);
+        };
+        let row = self.query_get_row(pat)?;
+        let (stmt, entity, cond) = self.query_get_test(&binding.filter, arg, span)?;
+        let otherwise = self.expr(diverge, None);
+        if !matches!(self.shallow(&otherwise.ty), Ty::Never | Ty::Error) {
+            self.error(
+                codes::TYPE_MISMATCH,
+                otherwise.span,
+                "the `else` block of `let .. else` must diverge (`return`, `break`, `continue` or panic)",
+            );
+        }
+        let otherwise = self.coerce(otherwise, &Ty::Unit);
+        let test = mk(
+            ExprKind::If {
+                cond: Box::new(mk(
+                    ExprKind::Unary(UnOp::Not, Box::new(cond)),
+                    Ty::Bool,
+                    span,
+                )),
+                then: Box::new(otherwise),
+                otherwise: None,
+            },
+            Ty::Unit,
+            span,
+        );
+        self.bind_row(row, &binding.items, entity);
+        Some(vec![stmt, Stmt::Expr(test)])
     }
 
     /// `for pat in query` over a `query!` parameter, if `f` is one.
@@ -478,6 +733,13 @@ impl FnCx<'_, '_> {
 
     /// The component a row name stands for, read at each use.
     pub(crate) fn row_expr(&self, id: LocalId, span: Span) -> Option<Expr> {
+        if let Some(&(namespace, get)) = self.resources.get(&id) {
+            return Some(mk(
+                ExprKind::ResourceRow { namespace, get },
+                self.locals[id.0 as usize].ty.clone(),
+                span,
+            ));
+        }
         let row = self.rows.get(&id)?;
         Some(mk(
             ExprKind::ComponentRow {
@@ -488,4 +750,27 @@ impl FnCx<'_, '_> {
             span,
         ))
     }
+}
+
+/// A described component's staged `commands` callable: `insert` sits one
+/// past the component's builders, `remove` two.
+fn native_command(
+    c: NativeComp,
+    item: mirui_schema::api::CallableRef,
+    offset: u16,
+    args: Vec<Expr>,
+    span: Span,
+) -> Expr {
+    mk(
+        ExprKind::Call {
+            callee: Callee::Native {
+                namespace: c.namespace,
+                id: c.id + c.desc.builders.len() as u16 + offset,
+                item,
+            },
+            args,
+        },
+        Ty::Unit,
+        span,
+    )
 }

@@ -262,6 +262,18 @@ pub enum ExprKind {
         entity: LocalId,
         comp: CompRef,
     },
+    /// The described resource of a `res!(mut T)` parameter, as the `&mut T`
+    /// the expression's type names: `get` is its `ResourceGet` callable,
+    /// `ResourceSet` follows it.
+    ResourceRow {
+        namespace: &'static str,
+        get: u16,
+    },
+    /// Whether the entity in local `entity` has component `comp` (`bool`).
+    HasComponent {
+        entity: LocalId,
+        comp: CompRef,
+    },
     /// The payload of the `#[event]` struct an `#[event]` handler is
     /// running for.
     ModuleEvent(DefId),

@@ -381,6 +381,8 @@ impl Interp<'_, '_> {
         Ok(match &e.kind {
             ExprKind::Query { .. }
             | ExprKind::ComponentRow { .. }
+            | ExprKind::HasComponent { .. }
+            | ExprKind::ResourceRow { .. }
             | ExprKind::Command { .. }
             | ExprKind::ModuleEvent(_) => {
                 return fail(sp, "queries and commands cannot run in constants");

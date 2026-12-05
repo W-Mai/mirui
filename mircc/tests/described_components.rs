@@ -50,17 +50,26 @@ mod ext_comp {
         pub count: u32,
     }
 
+    /// A resource typed code changes in place (`res!(mut Meter)`).
+    #[mirui::native(namespace = "ext_comp", resource(writable))]
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Meter {
+        pub hits: i32,
+        pub peak: i32,
+    }
+
     mirui::native_manifest! {
         pub ExtComp;
         namespace = "ext_comp";
         version = 1;
-        types: [Gauge, Frozen, Total];
+        types: [Gauge, Frozen, Total, Meter];
         impls: [Gauge];
+        resources: [Meter];
         components: [Gauge, Frozen, Total];
     }
 }
 
-use ext_comp::{Frozen, Gauge, Total};
+use ext_comp::{Frozen, Gauge, Meter, Total};
 
 /// The native build of [`SOURCE`].
 #[mirui::module]
@@ -505,4 +514,261 @@ fn a_shared_row_rejects_writes() {
         .expect_err("rejected")
         .to_string();
     assert!(error.contains("M0211"), "{error}");
+}
+
+/// Systems that stage inserts and removals of described components and
+/// look rows up by entity, built natively and for the VM.
+#[mirui::module]
+mod native_staged {
+    use super::ext_comp::{Frozen, Gauge, Meter, Total};
+    use mirui::prelude::*;
+
+    #[system(export)]
+    pub fn flip(rows: query!(Entity, Gauge), frozen: query!(Frozen), commands: commands!()) {
+        for (e, g) in rows {
+            if let Some(_f) = frozen.get(e) {
+                commands.remove::<Frozen>(e);
+            } else if g.level > 3 {
+                commands.insert(e, Frozen);
+            }
+        }
+    }
+
+    #[system(export)]
+    pub fn frozen_sum(
+        rows: query!(Entity; with Frozen;),
+        gauges: query!(Gauge; without Total;),
+        out: query!(mut Total),
+    ) {
+        let mut sum = 0;
+        let mut seen = 0;
+        for e in rows {
+            let Some(g) = gauges.get(e) else {
+                continue;
+            };
+            sum += g.level;
+            if let Some(h) = gauges.get(e) {
+                seen += h.level;
+            } else {
+                seen -= 1000;
+            }
+        }
+        for t in out {
+            t.sum = sum;
+            t.count = seen as u32;
+        }
+    }
+
+    #[system(export)]
+    pub fn reset(rows: query!(Entity; with Total;), commands: commands!()) {
+        for e in rows {
+            commands.insert(e, Total { sum: 0, count: 0 });
+        }
+    }
+
+    #[system(export)]
+    pub fn meter(q: query!(Gauge), m: res!(mut Meter)) {
+        for g in q {
+            m.hits += 1;
+            if g.level > m.peak {
+                m.peak = g.level;
+            }
+        }
+        if m.hits > 5 {
+            *m = Meter {
+                hits: 0,
+                peak: m.peak + 100,
+            };
+        }
+    }
+}
+
+const STAGED: &str = r#"
+    use ext_comp::{Frozen, Gauge, Meter, Total};
+
+    #[compose(export)]
+    fn panel() -> Entity {
+        ui! {
+            Column (id: "sum") {
+                View (id: "a")
+                View (id: "b")
+                View (id: "c")
+            }
+        }
+    }
+
+    #[system(export)]
+    fn flip(rows: query!(Entity, Gauge), frozen: query!(Frozen), commands: commands!()) {
+        for (e, g) in rows {
+            if let Some(_f) = frozen.get(e) {
+                commands.remove::<Frozen>(e);
+            } else if g.level > 3 {
+                commands.insert(e, Frozen);
+            }
+        }
+    }
+
+    #[system(export)]
+    fn frozen_sum(
+        rows: query!(Entity; with Frozen;),
+        gauges: query!(Gauge; without Total;),
+        out: query!(mut Total),
+    ) {
+        let mut sum = 0;
+        let mut seen = 0;
+        for e in rows {
+            let Some(g) = gauges.get(e) else {
+                continue;
+            };
+            sum += g.level;
+            if let Some(h) = gauges.get(e) {
+                seen += h.level;
+            } else {
+                seen -= 1000;
+            }
+        }
+        for t in out {
+            t.sum = sum;
+            t.count = seen as u32;
+        }
+    }
+
+    #[system(export)]
+    fn reset(rows: query!(Entity; with Total;), commands: commands!()) {
+        for e in rows {
+            commands.insert(e, Total { sum: 0, count: 0 });
+        }
+    }
+
+    #[system(export)]
+    fn meter(q: query!(Gauge), m: res!(mut Meter)) {
+        for g in q {
+            m.hits += 1;
+            if g.level > m.peak {
+                m.peak = g.level;
+            }
+        }
+        if m.hits > 5 {
+            *m = Meter {
+                hits: 0,
+                peak: m.peak + 100,
+            };
+        }
+    }
+"#;
+
+fn staged_state(world: &World) -> (Vec<bool>, Total, Option<Meter>) {
+    let frozen = ["a", "b", "c"]
+        .iter()
+        .map(|id| world.get::<Frozen>(entity(world, id)).is_some())
+        .collect();
+    (
+        frozen,
+        *world.get::<Total>(entity(world, "sum")).unwrap(),
+        world.resource::<Meter>().copied(),
+    )
+}
+
+/// `commands.insert` / `remove` of a described component and `q.get(e)`
+/// leave the world as the native build does.
+#[test]
+fn described_components_are_staged_and_looked_up_by_entity() {
+    const SYSTEMS: [&str; 4] = ["reset", "flip", "frozen_sum", "meter"];
+    let mut native: Headless = App::headless(64, 48);
+    native.with_default_widgets();
+    let root = native.spawn_root().id();
+    native.compose(root, native::panel());
+    native.step();
+    seed(&mut native.world);
+    native.add_system(native_staged::reset::system());
+    native.add_system(native_staged::flip::system());
+    native.add_system(native_staged::frozen_sum::system());
+    native.add_system(native_staged::meter::system());
+    native.world.insert_resource(Meter::default());
+
+    let (mut vm, _module) = staged_vm(&SYSTEMS);
+
+    let mut seen = Vec::new();
+    for frame in 0..4 {
+        native.step();
+        vm.step();
+        assert_eq!(
+            staged_state(&native.world),
+            staged_state(&vm.world),
+            "frame {frame}"
+        );
+        seen.push(staged_state(&vm.world));
+    }
+    // b (level 4) is frozen by the first frame's `flip`; c starts frozen
+    // and is thawed, then refrozen, ...
+    assert!(seen.iter().any(|(_, t, _)| t.sum != 0));
+    assert!(seen.windows(2).any(|w| w[0].0 != w[1].0));
+    // Three gauges a frame: reset to 0 with the peak raised on frame 2.
+    let meters: Vec<Meter> = seen.iter().map(|(_, _, m)| m.unwrap()).collect();
+    assert_eq!(meters[0].hits, 3);
+    assert_eq!(meters[1], Meter { hits: 0, peak: 104 });
+    assert_eq!(meters[2].hits, 3);
+}
+
+/// The VM build of [`STAGED`], seeded, running `systems`.
+fn staged_vm(systems: &[&str]) -> (Headless, mirvm::ModuleHandle) {
+    let out = compiler()
+        .compile_str(STAGED)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    match vm.world.resource_mut::<VmRuntime>() {
+        Some(rt) => rt.registry.register_native::<ext_comp::ExtComp>().unwrap(),
+        None => vm.world.insert_resource(
+            VmRuntime::new()
+                .with_native_api::<ext_comp::ExtComp>()
+                .unwrap(),
+        ),
+    }
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    seed(&mut vm.world);
+    vm.world.insert_resource(Meter::default());
+    for name in systems {
+        vm.add_system(handle.system(name).unwrap());
+    }
+    (vm, handle)
+}
+
+/// `q.get(e)` and a `res!(mut T)` resource run frame after frame without
+/// allocating.
+#[test]
+fn lookups_and_resource_writes_run_without_allocating() {
+    let (mut vm, _module) = staged_vm(&["frozen_sum", "meter"]);
+    for _ in 0..4 {
+        vm.systems.run_all(&mut vm.world).unwrap();
+    }
+    let allocs = count_allocs(|| {
+        for _ in 0..200 {
+            vm.systems.run_all(&mut vm.world).unwrap();
+        }
+    });
+    assert_eq!(allocs, 0);
+    assert!(vm.world.resource::<Meter>().unwrap().peak > 100);
+}
+
+/// Only a resource described as writable is taken by `res!(mut ..)`.
+#[test]
+fn a_read_only_resource_rejects_res_mut() {
+    let source = r#"
+        use mirui::input::event::focus::FocusState;
+
+        #[system(export)]
+        fn step(focus: res!(mut FocusState)) {
+            let _ = focus.focused;
+        }
+    "#;
+    let error = compiler()
+        .compile_str(source)
+        .expect_err("rejected")
+        .to_string();
+    assert!(error.contains("read-only resource"), "{error}");
 }

@@ -225,6 +225,12 @@ impl FnCompiler<'_> {
         match role {
             ComposeParamKind::Commands => self.ecs.commands.push(name),
             ComposeParamKind::Entity => self.ecs.entities.push(name),
+            // Typed code reads and writes resources through their described
+            // callables.
+            ComposeParamKind::ResourceRead(_)
+            | ComposeParamKind::ResourceOptional(_)
+            | ComposeParamKind::ResourceMut(_)
+                if self.ecs.typed => {}
             ComposeParamKind::ResourceRead(ty) | ComposeParamKind::ResourceOptional(ty) => {
                 let resource = type_short_name(ty);
                 let id = BuiltinResId::named(&resource).ok_or_else(|| {

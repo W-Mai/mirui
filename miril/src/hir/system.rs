@@ -67,8 +67,8 @@ pub struct Described {
 
 /// Whether `f` is a `#[system]` or `#[event]` typed code compiles: no
 /// generics, no result, and every parameter a `query!` over local or
-/// described components, a `model!` of a local model, a `res!` the API catalog
-/// describes or a `commands!` used only for local components; an event
+/// described components, a `model!` of a local model, a `res!` or
+/// `res!(mut ..)` the API catalog describes or a `commands!` used only for local or described components; an event
 /// handler may also take its described `event!`, its `entity!()` and
 /// scalar installation parameters.
 pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
@@ -108,7 +108,9 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                     }) && q.filters.iter().all(|f| queried(&f.ty))
                 }
                 Ok(ComposeParamKind::ModelRead(ty)) => named(&ty, &locals.models),
-                Ok(ComposeParamKind::ResourceRead(ty)) => last(&ty, &described.resources),
+                Ok(ComposeParamKind::ResourceRead(ty) | ComposeParamKind::ResourceMut(ty)) => {
+                    last(&ty, &described.resources)
+                }
                 Ok(ComposeParamKind::Event(ty)) => {
                     event && (named(&ty, &locals.events) || last(&ty, &described.events))
                 }
@@ -117,9 +119,11 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                     event && scalar(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 }
                 Ok(ComposeParamKind::Commands) => match pt.pat.as_ref() {
-                    syn::Pat::Ident(name) => local_commands(&f.block, &name.ident, &local, &|ty| {
-                        named(ty, &locals.events)
-                    }),
+                    syn::Pat::Ident(name) => {
+                        staged_commands(&f.block, &name.ident, &queried, &|ty| {
+                            named(ty, &locals.events)
+                        })
+                    }
                     _ => false,
                 },
                 _ => false,
@@ -129,18 +133,18 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
 
 /// Whether every use of the `commands!` parameter `name` in `body` is a
 /// command typed code stages: `despawn(e)`, `insert(e, C ..)` and
-/// `remove::<C>(e)` of a local component `C`, and `emit(e, E { .. })` of
-/// an event `E` the module declares.
-fn local_commands(
+/// `remove::<C>(e)` of a local or described component `C`, and
+/// `emit(e, E { .. })` of an event `E` the module declares.
+fn staged_commands(
     body: &syn::Block,
     name: &syn::Ident,
-    local: &dyn Fn(&syn::Type) -> bool,
+    component: &dyn Fn(&syn::Type) -> bool,
     event: &dyn Fn(&syn::Type) -> bool,
 ) -> bool {
     use syn::visit::Visit;
     struct Uses<'a> {
         name: &'a syn::Ident,
-        local: &'a dyn Fn(&syn::Type) -> bool,
+        component: &'a dyn Fn(&syn::Type) -> bool,
         event: &'a dyn Fn(&syn::Type) -> bool,
         uses: usize,
         staged: usize,
@@ -182,9 +186,9 @@ fn local_commands(
                     types.as_slice(),
                 ) {
                     ("despawn", 1, []) => true,
-                    ("remove", 1, [ty]) => (self.local)(ty),
+                    ("remove", 1, [ty]) => (self.component)(ty),
                     ("insert", 2, []) => constructor(&m.args[1]).is_some_and(|path| {
-                        (self.local)(&syn::Type::Path(syn::TypePath {
+                        (self.component)(&syn::Type::Path(syn::TypePath {
                             qself: None,
                             path: path.clone(),
                         }))
@@ -206,7 +210,7 @@ fn local_commands(
     }
     let mut uses = Uses {
         name,
-        local,
+        component,
         event,
         uses: 0,
         staged: 0,
@@ -224,6 +228,7 @@ pub fn is_scheduled(input: &syn::FnArg) -> bool {
         parse_role_type(&pt.ty),
         Ok(ComposeParamKind::Query(_)
             | ComposeParamKind::ResourceRead(_)
+            | ComposeParamKind::ResourceMut(_)
             | ComposeParamKind::Commands
             | ComposeParamKind::Event(_))
     ))

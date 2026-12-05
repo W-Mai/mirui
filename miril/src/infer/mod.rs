@@ -1168,6 +1168,7 @@ impl<'a> Cx<'a> {
                         Ok(
                             ComposeParamKind::Query(_)
                             | ComposeParamKind::ResourceRead(_)
+                            | ComposeParamKind::ResourceMut(_)
                             | ComposeParamKind::Commands
                             | ComposeParamKind::Event(_),
                         ) => {}

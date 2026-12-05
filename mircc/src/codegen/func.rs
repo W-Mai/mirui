@@ -38,11 +38,11 @@ pub(super) enum Place {
     /// the local at slot offset `entity` (one schema field per field).
     Component { entity: u16, comp: u16, field: u8 },
     /// A field (or the whole value) of a described component on the entity
-    /// in the local at slot offset `entity`: native callable `get` reads its
-    /// `slots` slots and `set` replaces them in place; the place is `off`
-    /// slots into them.
+    /// in the local at slot offset `entity`, or of a described resource
+    /// (`entity: None`): native callable `get` reads its `slots` slots and
+    /// `set` replaces them in place; the place is `off` slots into them.
     NativeComp {
-        entity: u16,
+        entity: Option<u16>,
         namespace: &'static str,
         get: u16,
         set: u16,
@@ -752,20 +752,55 @@ impl FnCx<'_, '_> {
                     self.store_local(f + off, n)?;
                     f
                 };
-                self.load_local(entity, 1)?;
+                let args = u16::from(entity.is_some()) + slots;
+                if let Some(entity) = entity {
+                    self.load_local(entity, 1)?;
+                }
                 self.load_local(whole, slots)?;
-                let i = self.m.import(namespace, set, 1 + slots, 0)?;
-                self.emit(Inst::new(Op::NativeCall, 0, i), 1 + u32::from(slots), 0)
+                let i = self.m.import(namespace, set, args, 0)?;
+                self.emit(Inst::new(Op::NativeCall, 0, i), u32::from(args), 0)
             }
         }
     }
 
     /// Push the `slots` slots native callable `get` reads from the
-    /// component on the entity in local `entity`.
-    fn native_comp_get(&mut self, entity: u16, namespace: &str, get: u16, slots: u16) -> R {
-        self.load_local(entity, 1)?;
-        let i = self.m.import(namespace, get, 1, slots)?;
-        self.emit(Inst::new(Op::NativeCall, 0, i), 1, u32::from(slots))
+    /// component on the entity in local `entity`, or from the resource.
+    fn native_comp_get(&mut self, entity: Option<u16>, namespace: &str, get: u16, slots: u16) -> R {
+        let args = u16::from(entity.is_some());
+        if let Some(entity) = entity {
+            self.load_local(entity, 1)?;
+        }
+        let i = self.m.import(namespace, get, args, slots)?;
+        self.emit(
+            Inst::new(Op::NativeCall, 0, i),
+            u32::from(args),
+            u32::from(slots),
+        )
+    }
+
+    /// A described resource a `res!(mut T)` names, as the place of its
+    /// whole value; fields are places into it.
+    fn native_resource_place(&mut self, e: &Expr) -> R<Option<Place>> {
+        match &e.kind {
+            ExprKind::ResourceRow { namespace, get } => {
+                let value_ty = match &e.ty {
+                    Ty::Ref(_, inner) => (**inner).clone(),
+                    t => t.clone(),
+                };
+                Ok(Some(Place::NativeComp {
+                    entity: None,
+                    namespace,
+                    get: *get,
+                    set: *get + 1,
+                    slots: self.slots(&value_ty)?,
+                    off: 0,
+                }))
+            }
+            ExprKind::Deref(x) if matches!(x.kind, ExprKind::ResourceRow { .. }) => {
+                self.native_resource_place(x)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The module-local component a query row expression names: the entity
@@ -802,7 +837,7 @@ impl FnCx<'_, '_> {
             let index = u16::try_from(*i).map_err(|_| "component field index")?;
             let get = comp.id + comp.desc.field_offset(index);
             return Ok(Some(Place::NativeComp {
-                entity: self.local(entity)?.0,
+                entity: Some(self.local(entity)?.0),
                 namespace: comp.namespace,
                 get,
                 set: get + 1,
@@ -818,7 +853,7 @@ impl FnCx<'_, '_> {
             t => t.clone(),
         };
         Ok(Some(Place::NativeComp {
-            entity: self.local(entity)?.0,
+            entity: Some(self.local(entity)?.0),
             namespace: comp.namespace,
             get: comp.id + comp.desc.get_offset(),
             set: comp.id + comp.desc.write_offset(),
@@ -862,6 +897,9 @@ impl FnCx<'_, '_> {
             return Err("a model is not a value; use its fields and methods".into());
         }
         if let Some(p) = self.native_component_place(e)? {
+            return Ok(p);
+        }
+        if let Some(p) = self.native_resource_place(e)? {
             return Ok(p);
         }
         if let ExprKind::Field(base, i) = &e.kind
@@ -1267,6 +1305,15 @@ impl FnCx<'_, '_> {
                 body,
             } => self.query_loop(filter, *entity, *label, body),
             ExprKind::ComponentRow { .. } => Err("a query row is used through its fields".into()),
+            ExprKind::ResourceRow { .. } => {
+                Err("a `res!(mut ..)` resource is used through its fields or `*`".into())
+            }
+            ExprKind::HasComponent { entity, comp } => {
+                let (entity, _) = self.local(*entity)?;
+                self.load_local(entity, 1)?;
+                let id = self.query_operand(*comp)?;
+                self.emit(Inst::new(Op::HasComponent, 0, id), 1, 1)
+            }
             ExprKind::Command { op, args } => self.command(*op, args),
             ExprKind::Ui(_) => Err("`ui!` is only the body of a `#[compose]`".into()),
             ExprKind::ModuleEvent(adt) => {
@@ -1666,7 +1713,7 @@ impl FnCx<'_, '_> {
         let n = self.slots(&inner_ty)?;
         let p = match &recv.kind {
             ExprKind::Ref(_, inner) => self.place(inner)?,
-            ExprKind::ComponentRow { .. } => self.place(recv)?,
+            ExprKind::ComponentRow { .. } | ExprKind::ResourceRow { .. } => self.place(recv)?,
             _ => {
                 self.expr(recv)?;
                 Place::Ref(0)
