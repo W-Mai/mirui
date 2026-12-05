@@ -34,7 +34,12 @@ pub const MAX_CALL_DEPTH: usize = 16;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExecContext {
     pub layout_values: [Fixed; 4],
+    /// An event's fields, read by `LoadEventField` 0 to 3 (4 reads
+    /// [`Self::event_origin`]).
     pub event_fields: [Val; 4],
+    /// The slots of the erased value an event carries (a `CreatePage`
+    /// route, padded to eight), read by `LoadEventField` 5 to 12.
+    pub event_payload: [Val; 8],
     pub event_origin: Option<Entity>,
     pub compose_args: [Val; 8],
     pub self_entity: Option<Entity>,
@@ -1087,6 +1092,15 @@ fn exec_stack(
             let field = usize::from(inst.aux);
             if field == 4 {
                 push!(ctx.event_origin.map_or(Val::NONE, Val::from_entity))?;
+                return Ok(());
+            }
+            if let Some(slot) = field.checked_sub(5) {
+                let val = ctx
+                    .event_payload
+                    .get(slot)
+                    .copied()
+                    .ok_or(VmError::TypeMismatch)?;
+                push!(val)?;
                 return Ok(());
             }
             let val = ctx

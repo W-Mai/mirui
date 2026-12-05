@@ -681,6 +681,7 @@ impl<'a> MountState<'a> {
                             let ctx = ExecContext {
                                 layout_values,
                                 event_fields: [Val::UNIT; 4],
+                                event_payload: [Val::UNIT; 8],
                                 event_origin: None,
                                 compose_args,
                                 self_entity: Some(target_entity),
@@ -5590,6 +5591,7 @@ fn install_bound_effect(
                 let ctx = ExecContext {
                     layout_values: [Fixed::ZERO; 4],
                     event_fields: [Val::UNIT; 4],
+                    event_payload: [Val::UNIT; 8],
                     event_origin: None,
                     compose_args,
                     self_entity: Some(entity),
@@ -5826,6 +5828,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
+                                    event_payload: [Val::UNIT; 8],
                                     event_origin: None,
                                     compose_args,
                                     self_entity: Some(entity),
@@ -5871,6 +5874,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
+                                    event_payload: [Val::UNIT; 8],
                                     event_origin: None,
                                     compose_args,
                                     self_entity: Some(entity),
@@ -5925,6 +5929,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
+                                    event_payload: [Val::UNIT; 8],
                                     event_origin: None,
                                     compose_args,
                                     self_entity: Some(entity),

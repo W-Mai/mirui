@@ -333,19 +333,21 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<u16
 fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
     let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
     let route_ty = &m.program().func(id).body.locals[pages.route.0 as usize].ty;
-    if m.slots(route_ty)? != 1 {
-        return Err(
-            "a page route is a value of one slot (a number, a `bool` or a plain enum)".into(),
-        );
+    let route = m.slots(route_ty)?;
+    if route > mirui::api::MAX_ERASED_SLOTS {
+        return Err(format!(
+            "a page route takes at most {} slots, `{route_ty}` takes {route}",
+            mirui::api::MAX_ERASED_SLOTS
+        ));
     }
-    let args = forwarded + 1;
+    let args = forwarded + route;
     if args > MAX_FORWARDED {
         return Err(format!(
             "pages take at most {MAX_FORWARDED} argument slots with their route, `{}` forwards {forwarded}",
             m.program().func(id).name
         ));
     }
-    m.compose_routes.push((pages.route, forwarded));
+    m.compose_routes.push((pages.route, forwarded, route));
     let mut ops = Vec::new();
     let built = pages
         .nodes
@@ -363,8 +365,12 @@ fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
         cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
         cx.store_local(1 + i, 1)?;
     }
-    cx.emit(Inst::new(Op::LoadEventField, 0, 0), 0, 1)?;
-    cx.store_local(1 + forwarded, 1)?;
+    // The route's slots are the event's payload, fields 5 onwards.
+    for k in 0..route {
+        let field = u8::try_from(5 + k).map_err(|_| "route slot out of range")?;
+        cx.emit(Inst::new(Op::LoadEventField, field, 0), 0, 1)?;
+    }
+    cx.store_local(1 + forwarded, route)?;
     cx.load_local(0, 1)?;
     cx.emit(Inst::new(Op::MountBlueprint, args as u8, bp), 1, 1)?;
     cx.ret_slots = 1;
@@ -728,11 +734,13 @@ impl<'m, 'p> FnCx<'m, 'p> {
             let (off, _) = cx.local(local)?;
             cx.store_local(off, n)?;
         }
-        for (local, arg) in cx.m.compose_routes.clone() {
-            let index = u8::try_from(arg).map_err(|_| "compose argument out of range")?;
-            cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+        for (local, arg, n) in cx.m.compose_routes.clone() {
+            for k in 0..n {
+                let index = u8::try_from(arg + k).map_err(|_| "compose argument out of range")?;
+                cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+            }
             let (off, _) = cx.local(local)?;
-            cx.store_local(off, 1)?;
+            cx.store_local(off, n)?;
         }
         for bind in cx.m.compose_binds.clone() {
             cx.expr_n(&bind, 0)?;

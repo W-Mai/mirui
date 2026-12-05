@@ -360,8 +360,9 @@ pub(crate) struct ModCx<'p> {
     /// outermost first: each value evaluated there runs them first.
     pub(crate) compose_binds: Vec<miril::thir::Expr>,
     /// The route locals of the pages a typed compose's blueprint is in,
-    /// with the compose argument each is forwarded as.
-    pub(crate) compose_routes: Vec<(miril::thir::LocalId, u16)>,
+    /// with the compose argument of the first slot each is forwarded as
+    /// and its slot count.
+    pub(crate) compose_routes: Vec<(miril::thir::LocalId, u16, u16)>,
 }
 
 impl<'p> ModCx<'p> {

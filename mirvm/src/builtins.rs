@@ -518,13 +518,13 @@ fn spawn_icon(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
 
 fn spawn_page_view(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::PageView, |world, e| {
-        world.insert(e, PageView::<Route>::default());
+        mirui::ui::widgets::insert_page_view::<Route>(world, e);
     })
 }
 
 fn spawn_navigation_stack(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::NavigationStack, |world, e| {
-        world.insert(e, NavigationStack::<Route>::default());
+        mirui::ui::widgets::insert_navigation_stack::<Route>(world, e);
     })
 }
 
@@ -1025,6 +1025,7 @@ fn bind_create_cell(
                 let ctx = ExecContext {
                     layout_values: [Fixed::ZERO; 4],
                     event_fields: [idx_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                    event_payload: [Val::UNIT; 8],
                     event_origin: None,
                     compose_args: bind.compose_args,
                     self_entity: Some(target),
@@ -1061,11 +1062,14 @@ fn bind_create_page(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     let run_create = move |world: &mut World, route: Route, target: Entity| -> Option<Entity> {
-        let route_val = Val::from_bits(route.raw()[0]);
+        // The route's slots are the event payload; field 0 repeats the
+        // first for a handler that reads a one-slot route as a field.
+        let payload = route.raw().map(Val::from_bits);
         let page = VmRuntime::with_runtime_checked(world, false, |rt, world| {
             let ctx = ExecContext {
                 layout_values: [Fixed::ZERO; 4],
-                event_fields: [route_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                event_fields: [payload[0], Val::UNIT, Val::UNIT, Val::UNIT],
+                event_payload: payload,
                 event_origin: None,
                 compose_args: bind.compose_args,
                 self_entity: Some(target),
@@ -1337,6 +1341,7 @@ fn invoke_text_event_fn(
         let ctx = ExecContext {
             layout_values: [Fixed::ZERO; 4],
             event_fields: [Val::u32(len), Val::UNIT, Val::UNIT, Val::UNIT],
+            event_payload: [Val::UNIT; 8],
             event_origin: None,
             compose_args: bind.compose_args,
             self_entity: Some(target_entity),

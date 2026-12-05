@@ -17,8 +17,9 @@ use crate::val::{Val, ValTag};
 /// and native calls; revision 2 added Model initialisers and persistence;
 /// revision 5 added the option arguments of a described event binding;
 /// revision 6 added `RebuildBranch`; revision 7 the capture record of an
-/// event binding; revision 8 `BindStatefulProp`.
-pub const MRVM_FORMAT_MINOR: u16 = 8;
+/// event binding; revision 8 `BindStatefulProp`; revision 9 the event
+/// payload slots `LoadEventField` 5 to 12 read.
+pub const MRVM_FORMAT_MINOR: u16 = 9;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -215,7 +216,7 @@ pub enum Op {
     ApplyProp = 54,           // imm: PropId (pops entity, val -> ())
     ApplyTextScratch = 55,    // pops entity, scratch_or_const_str -> ()
     LoadLayoutValue = 56,     // aux: dep_idx -> Fixed
-    LoadEventField = 57,      // aux: field_idx -> Val
+    LoadEventField = 57,      // aux: field_idx (0..4 fields, 4 origin, 5..13 payload) -> Val
     MountBlueprint = 58, // imm: blueprint_idx, aux: forwarded local count (pops parent_entity -> spawned_entity)
     LoadComposeArg = 59, // aux: arg_idx (0..8) -> Val
     PushNone = 60,       // -> Val::NONE
@@ -4473,7 +4474,7 @@ pub fn verify_module<'a>(
                     });
                 }
                 Op::LoadLayoutValue | Op::LoadEventField => {
-                    if inst.aux >= if inst.op == Op::LoadEventField { 5 } else { 4 } {
+                    if inst.aux >= if inst.op == Op::LoadEventField { 13 } else { 4 } {
                         return Err(VerifyError::LocalOutOfBounds {
                             fn_index: fn_idx,
                             local: u16::from(inst.aux),
