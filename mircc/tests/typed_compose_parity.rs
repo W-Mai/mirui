@@ -7,8 +7,10 @@ mod support;
 use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::{Entity, World};
+use mirui::types::Fixed;
 use mirui::types::transform::Transform;
 use mirui::ui::Children;
+use mirui::ui::widgets::WidgetTransform;
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use mirvm::{Module, Val};
 use support::Headless;
@@ -46,12 +48,12 @@ fn typed() -> Compiler {
     Compiler::new().with_new_pipeline()
 }
 
-/// The transform of every widget under `root`, depth first.
+/// The transform props put on every widget under `root`, depth first.
 fn transforms(world: &World, root: Entity) -> Vec<Option<Transform>> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(entity) = stack.pop() {
-        out.push(world.get::<Transform>(entity).copied());
+        out.push(world.get::<WidgetTransform>(entity).map(|t| t.0));
         if let Some(children) = world.get::<Children>(entity) {
             stack.extend(children.0.iter().rev());
         }
@@ -73,10 +75,10 @@ fn a_static_tree_matches_native() {
             app.compose(root, module::panel());
         });
     dual.same("mounted");
-    assert_eq!(
-        transforms(&dual.native.world, dual.native_root),
-        transforms(&dual.vm.world, dual.vm_root)
-    );
+    let expected = transforms(&dual.native.world, dual.native_root);
+    let moved = Transform::translate(Fixed::from_int(3), Fixed::from_int(4));
+    assert!(expected.contains(&Some(moved)), "{expected:?}");
+    assert_eq!(expected, transforms(&dual.vm.world, dual.vm_root));
 }
 
 #[test]
