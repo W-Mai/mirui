@@ -74,6 +74,8 @@ pub(super) struct EcsBindings {
 
 enum EcsFnContext {
     Scheduled,
+    /// A system the typed program holds as the function given.
+    Typed(u16),
     Animation(u16),
     Install(String),
     /// A handler of the event, and the typed function holding its body.
@@ -1354,6 +1356,10 @@ impl super::Lowerer {
     ) -> Result<(), CompileError> {
         let short_name = animation.component_name.to_string();
         let type_id = self.components[&qualify_local(prefix, &short_name)].type_id;
+        let typed = self.typed_system(&qualify_local(
+            prefix,
+            &miril::hir::animate::system_name(&animation.fn_name.to_string()),
+        ));
         let desc = SystemDesc {
             slot: mirui_schema::system::SystemSlot::Animation as u8,
             exported: animation.exported,
@@ -1361,14 +1367,22 @@ impl super::Lowerer {
             required_locals: [type_id, 0, 0, 0, 0, 0, 0, 0],
             ..Default::default()
         };
-        let (name, desc, signature) = self.compile_ecs_fn(
-            prefix,
-            &short_name,
-            &animation.params,
-            &animation.body,
-            desc,
-            EcsFnContext::Animation(type_id),
-        )?;
+        // The typed program holds the stepping system; it takes the
+        // `model!` bindings as its installation parameters.
+        let (params, context) = match typed {
+            Some(fn_idx) => (
+                animation
+                    .params
+                    .iter()
+                    .filter(|p| matches!(p.kind, ComposeParamKind::ModelRead(_)))
+                    .cloned()
+                    .collect(),
+                EcsFnContext::Typed(fn_idx),
+            ),
+            None => (animation.params.clone(), EcsFnContext::Animation(type_id)),
+        };
+        let (name, desc, signature) =
+            self.compile_ecs_fn(prefix, &short_name, &params, &animation.body, desc, context)?;
         self.record_scheduled_export(&name, desc, &animation.params);
         let index = self.builder.add_system(&name, desc, signature);
         self.scheduled_functions
@@ -1475,6 +1489,7 @@ impl super::Lowerer {
         };
         let typed = match context {
             EcsFnContext::Scheduled if !desc.timer => self.typed_system(&name),
+            EcsFnContext::Typed(fn_idx) => Some(fn_idx),
             _ => None,
         };
         let typed_handler = match context {

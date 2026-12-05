@@ -4,6 +4,7 @@
 //!
 //! Bodies stay as `syn` syntax; [`crate::infer`] turns them into typed THIR.
 
+pub mod animate;
 pub mod blocks;
 pub mod cfg;
 pub mod compose;
@@ -564,6 +565,7 @@ impl Builder<'_> {
                 }
             }
         }
+        let items = self.desugar_animations(items);
         let mut locals = system::locals(&items);
         locals.handlers = system::handlers(&items, &locals, &self.described);
         self.components.push(locals);
@@ -575,6 +577,56 @@ impl Builder<'_> {
             self.collect_item(module, file, file_path, item, &mut Vec::new());
         }
         self.components.pop();
+    }
+
+    /// `items` with each `#[animate]` function whose desugared system
+    /// typed code compiles replaced by that system and its motion
+    /// component (see [`animate`]).
+    fn desugar_animations(&self, mut items: Vec<Item>) -> Vec<Item> {
+        let desugared: Vec<(usize, animate::Desugared)> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| match item {
+                Item::Fn(f) if has_attr(&f.attrs, "animate") => Some((i, animate::desugar(f)?)),
+                _ => None,
+            })
+            .collect();
+        if desugared.is_empty() {
+            return items;
+        }
+        let mut locals = system::locals(&items);
+        for (_, d) in &desugared {
+            locals.insert_component(d.component.ident.to_string());
+        }
+        // Role code cannot hold the `Motion` the component keeps as a
+        // plain value: every role function naming it but its installation
+        // must be typed code too.
+        let role_users_typed = |name: &str| {
+            items.iter().all(|item| match item {
+                Item::Fn(f)
+                    if ROLE_ATTRS
+                        .iter()
+                        .any(|r| *r != "install" && *r != "animate" && has_attr(&f.attrs, r))
+                        && animate::mentions(f, name) =>
+                {
+                    system::typed(f, &locals, &self.described)
+                        || compose::typed(f, &locals, &self.described, &self.niches)
+                }
+                _ => true,
+            })
+        };
+        let typed: Vec<(usize, animate::Desugared)> = desugared
+            .into_iter()
+            .filter(|(_, d)| {
+                system::typed(&d.system, &locals, &self.described)
+                    && role_users_typed(&d.component.ident.to_string())
+            })
+            .collect();
+        for (i, d) in typed {
+            items[i] = Item::Fn(d.system);
+            items.push(Item::Struct(d.component));
+        }
+        items
     }
 
     fn collect_item(

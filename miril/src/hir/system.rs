@@ -77,6 +77,12 @@ impl Locals {
         self.components.contains(name)
     }
 
+    /// Count `name` among the `#[component]` structs, for one the items
+    /// generate.
+    pub(crate) fn insert_component(&mut self, name: String) {
+        self.components.insert(name);
+    }
+
     /// Whether `name` is a model these items declare.
     pub fn is_model(&self, name: &str) -> bool {
         self.models.contains(name)

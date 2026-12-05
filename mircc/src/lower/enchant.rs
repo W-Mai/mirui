@@ -66,6 +66,19 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         for (prefix, animation) in animates {
             let name = local_component_key(prefix, &animation.component_name.to_string());
+            if self.typed_animation(prefix, animation) {
+                // The typed program declares it as a component holding the
+                // `Motion` as a plain value.
+                let component = &animation.component_name;
+                let item: syn::ItemStruct =
+                    syn::parse_quote!(struct #component(::mirui::anim::Motion););
+                let ir = miril::module::ComponentStructIr {
+                    name: component.clone(),
+                    fields: item.fields,
+                };
+                self.register_local_components(&[(prefix.clone(), ir)])?;
+                continue;
+            }
             if self.components.contains_key(&name) || self.components.len() >= usize::from(u16::MAX)
             {
                 return Err(CompileError::Unsupported {
@@ -94,6 +107,23 @@ impl Lowerer {
             );
         }
         Ok(())
+    }
+
+    /// Whether the typed program holds the stepping system of `animation`
+    /// (see [`miril::hir::animate`]).
+    pub(super) fn typed_animation(
+        &self,
+        prefix: &str,
+        animation: &miril::module::AnimateFnIr,
+    ) -> bool {
+        let Some((tp, _)) = &self.typed else {
+            return false;
+        };
+        let name = super::ecs::qualify_local(
+            prefix,
+            &miril::hir::animate::system_name(&animation.fn_name.to_string()),
+        );
+        tp.fns.iter().any(|f| !f.prelude && f.name == name)
     }
 
     /// The slot count of field `index` of the component `name` when the
