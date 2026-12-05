@@ -1793,7 +1793,14 @@ impl FnCx<'_, '_> {
             && opaque(inner)
         {
             return match &a.kind {
-                ExprKind::Ref(_, place) => self.expr_n(place, 1),
+                // `&*h` (a described `static` names its place this way) is
+                // the handle `h` itself.
+                ExprKind::Ref(_, place) => match &place.kind {
+                    ExprKind::Deref(handle) if matches!(handle.ty, Ty::Ref(..)) => {
+                        self.expr_n(handle, 1)
+                    }
+                    _ => self.expr_n(place, 1),
+                },
                 _ => {
                     self.expr(a)?;
                     self.load(Place::Ref(0), 1, 0)

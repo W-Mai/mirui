@@ -118,17 +118,19 @@ pub(super) fn install_class_transitions(world: &mut World, entity: Entity, list:
     });
 }
 
+/// Install the `transition:` declarations `ui!` wrote on a widget.
 #[doc(hidden)]
-pub fn install_ui_transitions<const N: usize>(
+#[mirui::native(path = "ui::style")]
+pub fn install_ui_transitions(
     world: &mut World,
     entity: Entity,
-    transitions: [(AnimSlot, Transition); N],
+    transitions: &[(AnimSlot, Transition)],
 ) {
-    update_layer(world, entity, N == 0, |layers| {
-        layers.ui_layer = if N == 0 {
+    update_layer(world, entity, transitions.is_empty(), |layers| {
+        layers.ui_layer = if transitions.is_empty() {
             Cow::Borrowed(&[])
         } else {
-            Cow::Owned(Vec::from(transitions))
+            Cow::Owned(transitions.to_vec())
         };
     });
 }
@@ -246,17 +248,19 @@ pub(super) fn install_class_presence(world: &mut World, entity: Entity, list: Pr
     });
 }
 
+/// Install the `enter:` / `exit:` presence `ui!` wrote on a widget.
 #[doc(hidden)]
-pub fn install_ui_presence<const N: usize>(
+#[mirui::native(path = "ui::style")]
+pub fn install_ui_presence(
     world: &mut World,
     entity: Entity,
-    presence: [(PresencePhase, Presence); N],
+    presence: &[(PresencePhase, Presence)],
 ) {
-    update_presence_layer(world, entity, N == 0, |layers| {
-        layers.set_ui(if N == 0 {
+    update_presence_layer(world, entity, presence.is_empty(), |layers| {
+        layers.set_ui(if presence.is_empty() {
             Cow::Borrowed(&[])
         } else {
-            Cow::Owned(Vec::from(presence))
+            Cow::Owned(presence.to_vec())
         });
     });
 }

@@ -1030,3 +1030,88 @@ fn vm_handles(world: &World) -> (usize, usize) {
         .unwrap()
         .native_handle_counts()
 }
+
+/// Typed code installs a widget's `ui!` transitions and presence through
+/// the described slice functions; the elements cross by reference and land
+/// as the native call of the same functions leaves them.
+#[test]
+fn ui_transitions_and_presence_install_like_native() {
+    use mirui::anim::{AnimSlot, Presence, PresencePhase, Transition, ease};
+    use mirui::anim::{EntityPresence, EntityTransitions};
+    const INSTALL: &str = r#"
+        use ext_comp::Total;
+        use mirui::prelude::*;
+        use mirui::anim::{AnimSlot, Presence, PresencePhase, ease};
+        use mirui::ui::style::{install_ui_presence, install_ui_transitions};
+
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! {
+                Column (id: "list") {
+                    View (id: "a")
+                }
+            }
+        }
+
+        #[system(export)]
+        fn install(q: query!(Entity, Total)) {
+            for (e, t) in q {
+                install_ui_transitions(e, &[
+                    (AnimSlot::BgColor, SNAPPY),
+                    (AnimSlot::TranslateX, Transition::tween((120 + t.sum) as u16, &ease::OUT)),
+                ]);
+                install_ui_presence(e, &[
+                    (PresencePhase::Enter, Presence::new(SNAPPY).fade()),
+                    (PresencePhase::Exit, Transition::spring(200, Fixed::from_int(0)).slide_px(0, 8)),
+                ]);
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(INSTALL)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext_comp::ExtComp>()
+            .unwrap(),
+    );
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let a = entity(&vm.world, "a");
+    vm.world.insert(a, ext_comp::Total { sum: 5, count: 0 });
+    vm.add_system(handle.system("install").unwrap());
+    vm.systems.run_all(&mut vm.world).unwrap();
+
+    let native = mirui::__macro_support::WidgetBuilder::new(&mut vm.world).id();
+    mirui::ui::style::install_ui_transitions(
+        &mut vm.world,
+        native,
+        &[
+            (AnimSlot::BgColor, mirui::prelude::SNAPPY),
+            (AnimSlot::TranslateX, Transition::tween(125, &ease::OUT)),
+        ],
+    );
+    mirui::ui::style::install_ui_presence(
+        &mut vm.world,
+        native,
+        &[
+            (
+                PresencePhase::Enter,
+                Presence::new(mirui::prelude::SNAPPY).fade(),
+            ),
+            (
+                PresencePhase::Exit,
+                Transition::spring(200, Fixed::from_int(0)).slide_px(0, 8),
+            ),
+        ],
+    );
+    let transitions = |e| format!("{:?}", vm.world.get::<EntityTransitions>(e).unwrap());
+    let presence = |e| format!("{:?}", vm.world.get::<EntityPresence>(e).unwrap());
+    assert_eq!(transitions(a), transitions(native));
+    assert_eq!(presence(a), presence(native));
+}

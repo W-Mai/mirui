@@ -446,24 +446,63 @@ impl ApiValue for mirui_schema::api::PropMode {
     }
 }
 
-impl ApiType for mirui_schema::anim::AnimSlot {
-    const TY: TyRef = TyRef::U8;
-    const SLOTS: usize = 1;
+/// A wire enum of the schema crate, described through a mirror enum of the
+/// same name and variants: typed code names its variants, and a value
+/// crosses as the variant index both enums share.
+macro_rules! described_wire_enum {
+    ($mirror:ident = $wire:ty as $name:literal at $path:literal { $($variant:ident),+ $(,)? }) => {
+        #[doc(hidden)]
+        #[mirui::native(name = $name, path = $path)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum $mirror {
+            $($variant),+
+        }
+
+        const _: () = {
+            type Wire = $wire;
+            let mut index = 0u8;
+            $(
+                assert!($mirror::$variant as u8 == index);
+                assert!(Wire::$variant as u8 == index);
+                index += 1;
+            )+
+            assert!(Wire::from_u8(index).is_none());
+        };
+
+        impl ApiType for $wire {
+            const TY: TyRef = <$mirror as ApiType>::TY;
+            const SLOTS: usize = 1;
+        }
+
+        impl ApiValue for $wire {
+            fn read<A: NativeAbi>(
+                _cx: &mut A::Cx<'_>,
+                slots: &[A::Slot],
+                base: usize,
+            ) -> Result<Self, A::Trap> {
+                A::get_u32(slots[0])
+                    .and_then(|raw| u8::try_from(raw).ok())
+                    .and_then(<$wire>::from_u8)
+                    .ok_or_else(|| bad::<A>(base))
+            }
+            fn write<A: NativeAbi>(
+                self,
+                _cx: &mut A::Cx<'_>,
+                out: &mut [A::Slot],
+            ) -> Result<(), A::Trap> {
+                out[0] = A::put_u32(u32::from(self as u8));
+                Ok(())
+            }
+        }
+    };
 }
 
-impl ApiValue for mirui_schema::anim::AnimSlot {
-    fn read<A: NativeAbi>(
-        _cx: &mut A::Cx<'_>,
-        slots: &[A::Slot],
-        base: usize,
-    ) -> Result<Self, A::Trap> {
-        A::get_u32(slots[0])
-            .and_then(|raw| u8::try_from(raw).ok())
-            .and_then(Self::from_u8)
-            .ok_or_else(|| bad::<A>(base))
-    }
-    fn write<A: NativeAbi>(self, _cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
-        out[0] = A::put_u32(u32::from(self as u8));
-        Ok(())
-    }
-}
+described_wire_enum!(AnimSlotDesc = mirui_schema::anim::AnimSlot as "AnimSlot" at "anim" {
+    BgColor, BorderColor, BorderWidth, BorderRadius, TextColor, ButtonNormalColor,
+    TranslateX, TranslateY, ScaleX, ScaleY, RotateDeg, Width, Height, MinWidth,
+    MaxWidth, MinHeight, MaxHeight, Left, Top, RowGap, ColumnGap, FontSize, Opacity,
+});
+
+described_wire_enum!(PresencePhaseDesc = mirui_schema::anim::PresencePhase as "PresencePhase" at "anim" {
+    Enter, Exit,
+});

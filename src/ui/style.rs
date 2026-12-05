@@ -22,7 +22,7 @@ use crate::ui::property::{Property, prop};
 use crate::ui::widgets::TransformOrigin;
 use alloc::borrow::Cow;
 
-mod transitions;
+pub(crate) mod transitions;
 #[doc(hidden)]
 pub use transitions::{PresenceList, TransitionList, install_ui_presence, install_ui_transitions};
 use transitions::{

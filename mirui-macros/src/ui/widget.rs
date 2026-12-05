@@ -318,12 +318,12 @@ impl MiruiRune {
         );
         if let Some(presence) = &cmd.presence {
             tokens.extend(quote! {
-                ::mirui::__macro_support::install_ui_presence(#world, #var, #presence);
+                ::mirui::__macro_support::install_ui_presence(#world, #var, &#presence);
             });
         }
         if let Some(transitions) = &cmd.transitions {
             tokens.extend(quote! {
-                ::mirui::ui::style::install_ui_transitions(#world, #var, #transitions);
+                ::mirui::ui::style::install_ui_transitions(#world, #var, &#transitions);
             });
         }
 
