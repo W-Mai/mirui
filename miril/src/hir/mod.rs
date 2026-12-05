@@ -5,6 +5,7 @@
 //! Bodies stay as `syn` syntax; [`crate::infer`] turns them into typed THIR.
 
 pub mod blocks;
+mod cfg;
 pub mod compose;
 pub mod derive;
 mod impl_trait;
@@ -283,7 +284,8 @@ impl Crate {
         let file = builder.sources.add(root_path);
         builder.defs[root.0 as usize].file = file;
         match syn::parse_file(root_text) {
-            Ok(parsed) => {
+            Ok(mut parsed) => {
+                cfg::strip(&mut parsed);
                 include::collect(
                     &parsed,
                     file,
@@ -520,7 +522,8 @@ impl Builder<'_> {
                     let sub_file = self.sources.add(path.clone());
                     self.defs[id.0 as usize].file = sub_file;
                     match syn::parse_file(&text) {
-                        Ok(parsed) => {
+                        Ok(mut parsed) => {
+                            cfg::strip(&mut parsed);
                             include::collect(
                                 &parsed,
                                 sub_file,
