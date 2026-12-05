@@ -17,6 +17,7 @@
 )]
 
 mod builtin;
+mod closure;
 mod consteval;
 mod exhaust;
 mod expr;
@@ -851,6 +852,16 @@ impl<'a> Cx<'a> {
                 ps.iter().map(|t| self.ty_from_ref(t, span)).collect(),
                 Box::new(self.ty_from_ref(r, span)),
             ),
+            // Only a closure literal fits a closure parameter, and only a
+            // native call instantiates a generic one (see `infer::closure`).
+            TyRef::Closure(..) | TyRef::Generic(_) => {
+                self.error(
+                    codes::ESCAPING_CLOSURE,
+                    span,
+                    "a closure parameter takes a closure literal at the call",
+                );
+                Ty::Error
+            }
         }
     }
 

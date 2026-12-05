@@ -111,7 +111,6 @@ impl TextEditing {
     }
 
     /// Read the bound document without copying it or returning a borrowed reference.
-    #[native(skip)]
     pub fn read<R>(&self, read: impl FnOnce(&str) -> R) -> R {
         self.read_document(|document| document.read(read))
     }

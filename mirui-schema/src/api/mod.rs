@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 7;
+pub const API_FORMAT_VERSION: u16 = 8;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -67,6 +67,15 @@ pub enum TyRef {
     /// `mirui::core::BoundedVec<T, N>`.
     BoundedVec(&'static TyRef, u32),
     FnPtr(&'static [TyRef], &'static TyRef),
+    /// A non-escaping closure argument (`impl FnOnce(A..) -> R` or `FnMut`):
+    /// the callee calls it back during the call and never keeps it. Two
+    /// slots in the VM: the lifted function and its captured environment.
+    /// The callee passes a `&T` argument (other than `&str`) as a copy of
+    /// the `T`, which the closure borrows.
+    Closure(&'static [TyRef], &'static TyRef),
+    /// The method's `n`th type parameter, fixed by each call site (the
+    /// return type of a closure argument, for example).
+    Generic(u8),
 }
 
 /// `(namespace, name)` of a native type, plus generic arguments.

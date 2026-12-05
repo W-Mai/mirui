@@ -38,6 +38,7 @@ mod impls;
 mod manifest;
 mod route;
 
+pub use abi::CLOSURE_SLOTS as __CLOSURE_SLOTS;
 #[doc(hidden)]
 pub use abi::check_slots as __check_slots;
 pub use abi::{ApiType, ApiValue, NativeAbi, NativeFragment, NativeTrap, Thunk};

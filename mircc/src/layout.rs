@@ -249,6 +249,9 @@ impl<'a> Layout<'a> {
                     .collect::<Result<_, _>>()?,
                 boxed(ret)?,
             ),
+            TyRef::Closure(..) | TyRef::Generic(_) => {
+                return Err("a closure or a type parameter is not a field type".into());
+            }
         })
     }
 
@@ -371,6 +374,10 @@ impl<'a> Layout<'a> {
                 _ => 1,
             },
             TyRef::BoundedVec(t, n) => 1 + self.tyref_slots_at(t, d)? * n,
+            TyRef::Closure(..) => 2,
+            TyRef::Generic(_) => {
+                return Err("a generic native type is sized by each call site".into());
+            }
         })
     }
 }

@@ -74,7 +74,22 @@ pub trait NativeAbi: Sized + 'static {
     fn commands<'c>(cx: &'c mut Self::Cx<'_>) -> Result<DeferredCommands<'c>, Self::Trap>;
     fn entity(cx: &Self::Cx<'_>) -> Result<Entity, Self::Trap>;
     fn event<'w>(cx: &Self::Cx<'w>) -> Result<&'w dyn Any, Self::Trap>;
+
+    /// Call back the closure argument held in `callable` (its
+    /// [`TyRef::Closure`] slots) with `args`, writing its result to `out`.
+    /// It runs inside the running native call; a trap in it is returned and
+    /// stops the whole callback.
+    fn call(
+        cx: &mut Self::Cx<'_>,
+        callable: &[Self::Slot],
+        args: &[Self::Slot],
+        out: &mut [Self::Slot],
+    ) -> Result<(), Self::Trap>;
 }
+
+/// Most argument or result slots one call of a closure argument passes.
+#[doc(hidden)]
+pub const CLOSURE_SLOTS: usize = 16;
 
 /// A type usable in a described signature.
 pub trait ApiType {

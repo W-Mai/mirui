@@ -2473,3 +2473,188 @@ fn wide_values_cross_thunks_as_word_halves() {
     let halved = call(&r, find("wide_f64"), &halves((-9.0_f64).to_bits()), 2);
     assert_eq!(f64::from_bits(bits(&halved)), -4.5);
 }
+
+/// Stands in for the interpreter behind closure arguments: callable `1`
+/// keeps odd numbers, `2` doubles its argument, `4` returns `7`, and any
+/// other traps. Every call is recorded.
+#[derive(Default)]
+struct Closures {
+    strings: Strings,
+    handles: HandleTable,
+    calls: Vec<(u16, Vec<Val>)>,
+}
+
+impl mirvm::native::NativeVm for Closures {
+    fn strings(&mut self) -> &mut dyn NativeStrings {
+        &mut self.strings
+    }
+    fn handles(&mut self) -> &mut dyn mirvm::native::NativeHandles {
+        &mut self.handles
+    }
+    fn commands(&mut self) -> Option<mirui::__macro_support::DeferredCommands<'_>> {
+        None
+    }
+    fn call(
+        &mut self,
+        _world: &mut World,
+        callable: mirvm::native::VmCallable,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<(), Trap> {
+        assert_eq!(
+            callable.env,
+            Val::u32(42),
+            "the environment passes unchanged"
+        );
+        self.calls.push((callable.function, args.to_vec()));
+        match callable.function {
+            1 => out[0] = Val::bool(args[0].as_i32().unwrap() % 2 != 0),
+            2 => out[0] = Val::i32(args[0].as_i32().unwrap() * 2),
+            4 => out[0] = Val::i32(7),
+            _ => return Err(Trap::Callback),
+        }
+        Ok(())
+    }
+}
+
+fn callable(function: u16) -> [Val; 2] {
+    mirvm::native::VmCallable {
+        function,
+        env: Val::u32(42),
+    }
+    .slots()
+}
+
+#[test]
+fn closure_arguments_call_back_like_native_closures() {
+    use mirui::core::bounded_vec::BoundedVec;
+    use mirui::core::reactive::Signal;
+
+    let r = registry();
+    let mut world = World::new();
+    let retain = r
+        .find_callable("ext_a", &mut |c| {
+            matches!(c, CallableRef::Method { owner, item }
+                if item.name == "retain"
+                    && matches!(owner.self_ty, mirui::api::TyRef::BoundedVec(_, 3)))
+        })
+        .unwrap();
+    assert!(matches!(
+        retain.item,
+        CallableRef::Method { item, .. } if matches!(
+            item.params[0].ty,
+            mirui::api::TyRef::Closure([mirui::api::TyRef::Ref(mirui::api::TyRef::I32)], mirui::api::TyRef::Bool)
+        )
+    ));
+    let retain = link(&r, "ext_a", retain.id.unwrap());
+
+    // Native: `retain(|x| x % 2 != 0)` on [1, 2, 3].
+    let mut native = BoundedVec::<i32, 3>::new();
+    for v in [1, 2, 3] {
+        native.push(v).unwrap();
+    }
+    native.retain(|x| x % 2 != 0);
+
+    let mut vm = Closures::default();
+    let list = [Val::u32(3), Val::i32(1), Val::i32(2), Val::i32(3)];
+    let [f, env] = callable(1);
+    let mut out = vec![Val::UNIT; 4];
+    {
+        let mut cx = NativeCx::new(&mut world, Caps::PURE).with_vm(&mut vm);
+        r.call(
+            retain,
+            &mut cx,
+            &[list[0], list[1], list[2], list[3], f, env],
+            &mut out,
+        )
+        .unwrap();
+    }
+    assert_eq!(out[0].as_u32().unwrap() as usize, native.len());
+    let kept: Vec<i32> = out[1..1 + native.len()]
+        .iter()
+        .map(|v| v.as_i32().unwrap())
+        .collect();
+    assert_eq!(kept, native.as_slice());
+    // One call per element, in order, each with a copy of the element.
+    let seen: Vec<i32> = vm
+        .calls
+        .iter()
+        .map(|(_, a)| a[0].as_i32().unwrap())
+        .collect();
+    assert_eq!(seen, [1, 2, 3]);
+
+    // `Signal::with` returns what the closure returns, in the slots the call
+    // site sized for it.
+    let with = r
+        .find_callable("mirui", &mut |c| {
+            matches!(c, CallableRef::Method { owner, item }
+                if item.name == "with"
+                    && matches!(owner.self_ty, mirui::api::TyRef::Named(p)
+                        if p.name == "Signal" && p.args == [mirui::api::TyRef::I32]))
+        })
+        .unwrap();
+    assert!(matches!(
+        with.item,
+        CallableRef::Method { item, .. } if item.ret == mirui::api::TyRef::Generic(0)
+    ));
+    let with = link(&r, "mirui", with.id.unwrap());
+    let signal = Signal::new(21i32);
+    let native = signal.with(|x| x * 2);
+    let mut vm = Closures::default();
+    let slot =
+        mirvm::native::NativeHandles::put(&mut vm.handles, Box::new(signal.clone())).unwrap();
+    let [f, env] = callable(2);
+    let mut out = [Val::UNIT];
+    {
+        let mut cx = NativeCx::new(&mut world, Caps::PURE).with_vm(&mut vm);
+        r.call(with, &mut cx, &[slot, f, env], &mut out).unwrap();
+    }
+    assert_eq!(out[0].as_i32().unwrap(), native);
+
+    // A free function with a closure and no arguments.
+    let without = r.find_callable(
+        "mirui",
+        &mut |c| matches!(c, CallableRef::Fn { item, .. } if item.name == "without_animation"),
+    );
+    let without = link(&r, "mirui", without.unwrap().id.unwrap());
+    let mut vm = Closures::default();
+    let [f, env] = callable(4);
+    let mut out = [Val::UNIT];
+    {
+        let mut cx = NativeCx::new(&mut world, Caps::PURE).with_vm(&mut vm);
+        r.call(without, &mut cx, &[f, env], &mut out).unwrap();
+    }
+    assert_eq!(
+        out[0].as_i32().unwrap(),
+        mirui::anim::without_animation(|| 7)
+    );
+
+    // A trap in the closure stops the native call and is returned; later
+    // calls of the closure are skipped.
+    let mut vm = Closures::default();
+    let [f, env] = callable(5);
+    let mut out = vec![Val::UNIT; 4];
+    let error = {
+        let mut cx = NativeCx::new(&mut world, Caps::PURE).with_vm(&mut vm);
+        r.call(
+            retain,
+            &mut cx,
+            &[list[0], list[1], list[2], list[3], f, env],
+            &mut out,
+        )
+        .unwrap_err()
+    };
+    assert_eq!(error, Trap::Callback);
+    assert_eq!(vm.calls.len(), 1);
+
+    // Without a VM there is nothing to call back.
+    let error = r
+        .call(
+            retain,
+            &mut NativeCx::new(&mut world, Caps::PURE),
+            &[list[0], list[1], list[2], list[3], f, env],
+            &mut out,
+        )
+        .unwrap_err();
+    assert_eq!(error, Trap::NoVm);
+}

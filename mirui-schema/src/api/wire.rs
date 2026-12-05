@@ -145,6 +145,15 @@ impl W {
                 self.list(args, |w, t| w.ty(t));
                 self.ty(ret);
             }
+            TyRef::Closure(args, ret) => {
+                self.u8(28);
+                self.list(args, |w, t| w.ty(t));
+                self.ty(ret);
+            }
+            TyRef::Generic(n) => {
+                self.u8(29);
+                self.u8(*n);
+            }
         }
     }
 
@@ -422,6 +431,11 @@ impl R<'_> {
                 let args = self.list(|r| r.ty())?;
                 TyRef::FnPtr(args, leak_one(self.ty()?))
             }
+            28 => {
+                let args = self.list(|r| r.ty())?;
+                TyRef::Closure(args, leak_one(self.ty()?))
+            }
+            29 => TyRef::Generic(self.u8()?),
             tag => return Err(WireError::BadTag { what: "type", tag }),
         })
     }

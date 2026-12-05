@@ -218,6 +218,8 @@ crate::native_manifest! {
     ];
     fns: [
         crate::core::i18n::locale,
+        crate::anim::property::without_animation,
+        crate::anim::property::with_transition,
     ];
     consts: [
         crate::anim::ease::LINEAR,
@@ -242,6 +244,8 @@ crate::native_manifest! {
         prelude::SNAPPY = anim::SNAPPY,
         prelude::BOUNCY = anim::BOUNCY,
         prelude::INTERACTIVE = anim::INTERACTIVE,
+        prelude::without_animation = anim::without_animation,
+        prelude::with_transition = anim::with_transition,
     ];
     resources: [
         crate::ecs::time::DeltaTimeMs,

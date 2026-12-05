@@ -482,6 +482,15 @@ impl NativeAbi for VmAbi {
     fn event<'w: 'w>(cx: &NativeCx<'w>) -> Result<&'w dyn Any, Trap> {
         NativeCx::event(cx)
     }
+    fn call(
+        cx: &mut NativeCx<'_>,
+        callable: &[Val],
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<(), Trap> {
+        let callable = VmCallable::read(callable, 0)?;
+        NativeCx::call(cx, callable, args, out)
+    }
 }
 
 const _: fn(Thunk<VmAbi>) -> NativeThunk = |t| t;

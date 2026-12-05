@@ -48,6 +48,8 @@ pub(crate) struct FnCx<'c, 'a> {
     pub generic_calls: Vec<(DefId, Option<Ty>, Vec<Ty>)>,
     /// Integer literals to range-check after inference: (span, value, type).
     pub int_lits: Vec<(Span, i128, Ty)>,
+    /// Closure arguments of native calls, lifted into functions.
+    pub closures: Vec<super::closure::PendingClosure>,
 }
 
 /// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
@@ -193,6 +195,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             deferred: Vec::new(),
             generic_calls: Vec::new(),
             int_lits: Vec::new(),
+            closures: Vec::new(),
         }
     }
 
@@ -410,6 +413,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let mut reported = std::collections::BTreeSet::new();
         self.zonk_expr(&mut value, &mut reported);
         self.check_matches(&value);
+        self.finish_closures(&mut reported);
         let locals = std::mem::take(&mut self.locals);
         let mut out = Vec::new();
         for mut l in locals {
@@ -544,7 +548,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
-    fn zonk_expr(&mut self, e: &mut Expr, reported: &mut std::collections::BTreeSet<Span>) {
+    pub(super) fn zonk_expr(
+        &mut self,
+        e: &mut Expr,
+        reported: &mut std::collections::BTreeSet<Span>,
+    ) {
         self.zonk_ty(&mut e.ty, e.span, reported);
         let span = e.span;
         match &mut e.kind {

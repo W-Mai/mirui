@@ -1298,7 +1298,6 @@ impl<T: 'static> Signal<T> {
         self.inner.borrow().value.clone()
     }
 
-    #[native(skip)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.track();
         f(&self.inner.borrow().value)

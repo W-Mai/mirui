@@ -101,6 +101,8 @@ const fn ty(h: u64, t: &TyRef) -> u64 {
         TyRef::Vec(t) => ty(byte(h, 25), t),
         TyRef::BoundedVec(t, n) => u32_(ty(byte(h, 26), t), *n),
         TyRef::FnPtr(args, ret) => ty(tys(byte(h, 27), args), ret),
+        TyRef::Closure(args, ret) => ty(tys(byte(h, 28), args), ret),
+        TyRef::Generic(n) => byte(byte(h, 29), *n),
     }
 }
 

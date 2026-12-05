@@ -117,7 +117,7 @@ impl<T, const N: usize> BoundedVec<T, N> {
     }
 
     /// Keep only the elements for which `keep` returns `true`, in order.
-    #[native(skip)]
+    #[native(no_panic = "both indices stay below the length, which is at most N")]
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         let len = self.len;
         // A panicking `keep` leaks the rest instead of double-dropping.

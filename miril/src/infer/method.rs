@@ -486,11 +486,17 @@ impl FnCx<'_, '_> {
             );
             return err_expr(span);
         }
+        let mut closures = self.native_closures(desc);
         for (a, p) in args.iter().zip(desc.params.iter()) {
-            let t = self.cx.ty_from_ref(&p.ty, span);
+            if let Some(c) = self.native_closure_arg(&mut closures, a, &p.ty, span) {
+                lowered.push(c);
+                continue;
+            }
+            let t = self.native_ty(&closures, &p.ty, span);
             lowered.push(self.expr_coerce(a, &t));
         }
-        let ret = self.cx.ty_from_ref(&desc.ret, span);
+        self.check_closure_borrows(&closures, desc, &lowered);
+        let ret = self.native_ty(&closures, &desc.ret, span);
         mk(
             ExprKind::Call {
                 callee: Callee::Native {

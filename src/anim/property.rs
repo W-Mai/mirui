@@ -113,12 +113,14 @@ pub(crate) enum TransitionOverride {
 }
 
 /// Snap property edits from this transaction, including deferred effects.
+#[mirui::native(path = "anim")]
 pub fn without_animation<R>(f: impl FnOnce() -> R) -> R {
     let _scope = TransitionOverrideGuard::enter(TransitionOverride::Suppress);
     f()
 }
 
 /// Supply a transition for property edits from this transaction, including deferred effects.
+#[mirui::native(path = "anim")]
 pub fn with_transition<R>(transition: Transition, f: impl FnOnce() -> R) -> R {
     let _scope = TransitionOverrideGuard::enter(TransitionOverride::Override(transition));
     f()

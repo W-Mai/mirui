@@ -137,6 +137,14 @@ impl NativeAbi for ConstAbi {
     fn event<'w>(_cx: &ConstCx) -> Result<&'w dyn core::any::Any, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
+    fn call(
+        _cx: &mut ConstCx,
+        _callable: &[Val],
+        _args: &[Val],
+        _out: &mut [Val],
+    ) -> Result<(), ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
 }
 
 fn str_slot(index: usize) -> Val {

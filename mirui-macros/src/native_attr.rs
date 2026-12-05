@@ -316,9 +316,53 @@ enum Param {
     Str,
     ByRef(Type),
     ByValue(Type),
+    /// A non-escaping closure (`impl FnOnce(A..) -> R`, `FnMut`, `Fn`): its
+    /// argument types and return type.
+    Closure(Vec<Type>, Type),
+}
+
+/// The arguments and return type of `impl FnOnce(A..) -> R` (or `FnMut`,
+/// `Fn`).
+fn closure_sig(ty: &Type) -> Option<(Vec<Type>, Type)> {
+    let Type::ImplTrait(it) = ty else {
+        return None;
+    };
+    let mut found = None;
+    for bound in &it.bounds {
+        let syn::TypeParamBound::Trait(tb) = bound else {
+            // `+ 'static`: the callee keeps the closure.
+            return None;
+        };
+        let seg = tb.path.segments.last()?;
+        if !matches!(seg.ident.to_string().as_str(), "FnOnce" | "FnMut" | "Fn") {
+            return None;
+        }
+        let PathArguments::Parenthesized(args) = &seg.arguments else {
+            return None;
+        };
+        let ret = match &args.output {
+            ReturnType::Default => syn::parse_quote!(()),
+            ReturnType::Type(_, t) => (**t).clone(),
+        };
+        found = Some((args.inputs.iter().cloned().collect(), ret));
+    }
+    found
 }
 
 fn classify(ty: &Type) -> Result<Param> {
+    if let Some((args, ret)) = closure_sig(ty) {
+        for arg in &args {
+            if let Type::Reference(r) = arg
+                && r.mutability.is_some()
+            {
+                return Err(Error::new(
+                    arg.span(),
+                    "a described closure receives copies of its arguments; `&mut` arguments cannot cross the native boundary",
+                ));
+            }
+        }
+        return Ok(Param::Closure(args, ret));
+    }
     if is_str_ref(ty) {
         return Ok(Param::Str);
     }
@@ -344,10 +388,21 @@ fn classify(ty: &Type) -> Result<Param> {
         }
         return Ok(Param::ByRef((*r.elem).clone()));
     }
+    if let Type::ImplTrait(it) = ty
+        && it
+            .bounds
+            .iter()
+            .any(|b| matches!(b, syn::TypeParamBound::Lifetime(_)))
+    {
+        return Err(Error::new(
+            ty.span(),
+            "an escaping closure (one the callee keeps) cannot cross the native boundary; mark this item `#[native(skip)]`",
+        ));
+    }
     if matches!(ty, Type::ImplTrait(_)) {
         return Err(Error::new(
             ty.span(),
-            "only `impl Into<T>` parameters can be described",
+            "only `impl Into<T>` and non-escaping `impl FnOnce`/`FnMut`/`Fn` parameters can be described",
         ));
     }
     Ok(Param::ByValue(ty.clone()))
@@ -443,6 +498,59 @@ struct Callable {
     ret: Type,
     caps: u8,
     is_const: bool,
+    /// The method's one type parameter: the return type of its closure
+    /// argument and of the method, fixed by each call site.
+    generic: Option<Ident>,
+}
+
+impl Callable {
+    /// Whether `t` is the method's type parameter.
+    fn is_generic(&self, t: &Type) -> bool {
+        matches!((&self.generic, t), (Some(g), Type::Path(tp)) if tp.qself.is_none() && tp.path.is_ident(g))
+    }
+}
+
+/// The one type parameter a method with a closure argument may have: it
+/// must be unbounded and be the method's return type.
+fn closure_generic(sig: &syn::Signature) -> Result<Option<Ident>> {
+    let generic_error = || {
+        Error::new(
+            sig.generics.span(),
+            "generic functions have no single native thunk; mark them `#[native(skip)]`",
+        )
+    };
+    if sig.generics.params.is_empty() {
+        return Ok(None);
+    }
+    let mut types = sig.generics.params.iter().filter_map(|p| match p {
+        syn::GenericParam::Type(t) => Some(t),
+        _ => None,
+    });
+    let (Some(param), None) = (types.next(), types.next()) else {
+        return Err(generic_error());
+    };
+    let only_lifetimes = sig.generics.params.iter().all(|p| {
+        matches!(
+            p,
+            syn::GenericParam::Type(_) | syn::GenericParam::Lifetime(_)
+        )
+    });
+    let ident = &param.ident;
+    let returns_it = matches!(&sig.output, ReturnType::Type(_, t) if matches!(&**t, Type::Path(tp) if tp.path.is_ident(ident)));
+    let closure_returns_it = sig.inputs.iter().any(|a| match a {
+        FnArg::Typed(pt) => closure_sig(&pt.ty)
+            .is_some_and(|(_, r)| matches!(r, Type::Path(tp) if tp.path.is_ident(ident))),
+        FnArg::Receiver(_) => false,
+    });
+    if !only_lifetimes
+        || !param.bounds.is_empty()
+        || sig.generics.where_clause.is_some()
+        || !returns_it
+        || !closure_returns_it
+    {
+        return Err(generic_error());
+    }
+    Ok(Some(ident.clone()))
 }
 
 fn analyze_sig(
@@ -451,12 +559,7 @@ fn analyze_sig(
     assoc: &[(Ident, Type)],
     extra_caps: u8,
 ) -> Result<Callable> {
-    if !sig.generics.params.is_empty() {
-        return Err(Error::new(
-            sig.generics.span(),
-            "generic functions have no single native thunk; mark them `#[native(skip)]`",
-        ));
-    }
+    let generic = closure_generic(sig)?;
     let mut sig = sig.clone();
     let placeholder: Type = syn::parse_quote!(Self);
     ReplaceSelf(self_ty.unwrap_or(&placeholder), assoc).visit_signature_mut(&mut sig);
@@ -490,6 +593,16 @@ fn analyze_sig(
             }
         }
     }
+    let closures = call_params
+        .iter()
+        .filter(|p| matches!(p, Param::Closure(..)))
+        .count();
+    if closures > 1 || (closures == 1 && call_params.iter().any(|p| matches!(p, Param::Ctx(_)))) {
+        return Err(Error::new(
+            sig.inputs.span(),
+            "a described function takes at most one closure and no `World` parameter beside it",
+        ));
+    }
     let ret = match &sig.output {
         ReturnType::Default => syn::parse_quote!(()),
         ReturnType::Type(_, t) => (**t).clone(),
@@ -512,6 +625,7 @@ fn analyze_sig(
         ret,
         caps,
         is_const: sig.constness.is_some(),
+        generic,
     })
 }
 
@@ -568,11 +682,11 @@ fn fn_desc(c: &Callable) -> Result<TokenStream> {
         .params
         .iter()
         .map(|(n, t)| {
-            let tr = ty_ref_of(t, c.deferred)?;
+            let tr = desc_ty_ref(c, t)?;
             Ok(quote!(#p::ParamDesc { name: #n, ty: #tr }))
         })
         .collect::<Result<Vec<_>>>()?;
-    let ret = ty_ref_of(&c.ret, c.deferred)?;
+    let ret = desc_ty_ref(c, &c.ret)?;
     let caps = caps_tokens(c.caps);
     let is_const = c.is_const;
     Ok(quote!(#p::FnDesc {
@@ -583,6 +697,131 @@ fn fn_desc(c: &Callable) -> Result<TokenStream> {
         caps: #caps,
         is_const: #is_const,
     }))
+}
+
+/// Described type of a parameter or result of `c`: closures and the
+/// method's type parameter included.
+fn desc_ty_ref(c: &Callable, t: &Type) -> Result<TokenStream> {
+    let p = p();
+    if c.is_generic(t) {
+        return Ok(quote!(#p::TyRef::Generic(0)));
+    }
+    if let Some((args, ret)) = closure_sig(t) {
+        let args = args
+            .iter()
+            .map(|a| ty_ref_of(a, c.deferred))
+            .collect::<Result<Vec<_>>>()?;
+        let ret = desc_ty_ref(c, &ret)?;
+        return Ok(quote!(#p::TyRef::Closure(&[#(#args),*], &#ret)));
+    }
+    ty_ref_of(t, c.deferred)
+}
+
+/// Encodes a closure's arguments, calls the bytecode closure in callable
+/// slots `__c{index}` and decodes its result. A trap is kept in
+/// `__trap` and stops later calls; the thunk returns it after the call.
+/// For the method's type parameter the closure returns `()` and its result
+/// slots go straight to the thunk's results from `out_at`.
+fn closure_arg(
+    c: &Callable,
+    index: usize,
+    args: &[Type],
+    ret: &Type,
+    out_at: &TokenStream,
+) -> TokenStream {
+    let p = p();
+    let d = c.deferred;
+    let callable = format_ident!("__c{}", index);
+    let mut names = Vec::new();
+    let mut tys = Vec::new();
+    let mut encode = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        let name = format_ident!("__a{}", i);
+        let overflow = quote! {
+            return Err(__A::trap(#p::NativeTrap::SlotCount {
+                expected: #p::__CLOSURE_SLOTS,
+                got: __n + 1,
+            }));
+        };
+        if is_str_ref(arg) {
+            encode.push(quote! {
+                if __n >= #p::__CLOSURE_SLOTS { #overflow }
+                __buf[__n] = __A::put_str(__cx, #name)?;
+                __n += 1;
+            });
+        } else {
+            let (inner, value) = match arg {
+                Type::Reference(r) => {
+                    let inner = (*r.elem).clone();
+                    let value = if d {
+                        let cd = codec(&inner, d);
+                        quote!(#cd::clone_value(#name))
+                    } else {
+                        quote!(::core::clone::Clone::clone(#name))
+                    };
+                    (inner, value)
+                }
+                _ => (arg.clone(), quote!(#name)),
+            };
+            let (cd, sl) = (codec(&inner, d), slots_of(&inner, d));
+            encode.push(quote! {
+                if __n + #sl > #p::__CLOSURE_SLOTS { #overflow }
+                #cd::write::<__A>(#value, __cx, &mut __buf[__n..__n + #sl])?;
+                __n += #sl;
+            });
+        }
+        names.push(name);
+        tys.push(arg.clone());
+    }
+    let (rust_ret, run, fallback) = if c.is_generic(ret) {
+        (
+            quote!(()),
+            quote! {
+                __A::call(__cx, &#callable, &__buf[..__n], &mut __out[#out_at..])?;
+                Ok(())
+            },
+            quote!(()),
+        )
+    } else {
+        let (cd, sl) = (codec(ret, d), slots_of(ret, d));
+        (
+            quote!(#ret),
+            quote! {
+                let mut __rbuf = [<__A::Slot as ::core::default::Default>::default(); #p::__CLOSURE_SLOTS];
+                if #sl > #p::__CLOSURE_SLOTS {
+                    return Err(__A::trap(#p::NativeTrap::SlotCount {
+                        expected: #p::__CLOSURE_SLOTS,
+                        got: #sl,
+                    }));
+                }
+                __A::call(__cx, &#callable, &__buf[..__n], &mut __rbuf[..#sl])?;
+                #cd::read::<__A>(__cx, &__rbuf[..#sl], 0)
+            },
+            quote!(::core::default::Default::default()),
+        )
+    };
+    quote! {
+        |#(#names: #tys),*| -> #rust_ret {
+            if __trap.is_some() {
+                return #fallback;
+            }
+            let __res = (|| -> #p::__private::Result<#rust_ret, __A::Trap> {
+                #[allow(unused_mut)]
+                let mut __buf = [<__A::Slot as ::core::default::Default>::default(); #p::__CLOSURE_SLOTS];
+                #[allow(unused_mut)]
+                let mut __n = 0usize;
+                #(#encode)*
+                #run
+            })();
+            match __res {
+                Ok(__v) => __v,
+                Err(__e) => {
+                    __trap = ::core::option::Option::Some(__e);
+                    #fallback
+                }
+            }
+        }
+    }
 }
 
 /// Body of a thunk calling `c` through `target`.
@@ -623,6 +862,24 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             }
         });
     }
+    let write_recv = decoded_recv && c.recv == Recv::RefMut && matches!(target, Target::Path(_));
+    let out_recv = if write_recv {
+        slots_of(recv_ty.as_ref().expect("receiver type"), d)
+    } else if let (Target::Prepared(_), Recv::RefMut) = (target, c.recv) {
+        quote!(1usize)
+    } else {
+        quote!(0usize)
+    };
+    let has_closure = c
+        .call_params
+        .iter()
+        .any(|p| matches!(p, Param::Closure(..)));
+    if has_closure && matches!(target, Target::Commands(_) | Target::PreparedNew(_)) {
+        return Err(Error::new(
+            format_ident!("{}", c.name).span(),
+            "closure arguments are described only for methods and free functions",
+        ));
+    }
     let mut call_args = Vec::new();
     for (i, param) in c.call_params.iter().enumerate() {
         let var = format_ident!("__p{}", i);
@@ -656,6 +913,15 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                     call_args.push(quote!(#var));
                 }
             }
+            Param::Closure(args, ret) => {
+                let callable = format_ident!("__c{}", i);
+                arg_slots.push(quote!(2usize));
+                decode.push(quote! {
+                    let #callable = [__args[__at], __args[__at + 1]];
+                    __at += 2;
+                });
+                call_args.push(closure_arg(c, i, args, ret, &out_recv));
+            }
         }
     }
     let checks = precheck_tokens(c, target)?;
@@ -680,27 +946,20 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             quote!(__A::commands(__cx)?.#accessor().#name(#(#call_args),*))
         }
     };
-    let write_recv = decoded_recv && c.recv == Recv::RefMut && matches!(target, Target::Path(_));
-    let (write_back, out_recv) = if write_recv {
+    let write_back = if write_recv {
         let st = recv_ty.as_ref().expect("receiver type");
         let (cd, sl) = (codec(st, d), slots_of(st, d));
-        (
-            quote! {
-                #cd::write::<__A>(__recv, __cx, &mut __out[..#sl])?;
-                __o = #sl;
-            },
-            sl,
-        )
+        quote! {
+            #cd::write::<__A>(__recv, __cx, &mut __out[..#sl])?;
+            __o = #sl;
+        }
     } else if let (Target::Prepared(raw), Recv::RefMut) = (target, c.recv) {
-        (
-            quote! {
-                __out[0] = __A::put_handle::<#raw>(__cx, __recv)?;
-                __o = 1;
-            },
-            quote!(1usize),
-        )
+        quote! {
+            __out[0] = __A::put_handle::<#raw>(__cx, __recv)?;
+            __o = 1;
+        }
     } else {
-        (quote!(), quote!(0usize))
+        quote!()
     };
     let gate = c.panic_gate.as_ref().map(|g| quote!(let () = Self::#g;));
     if let Target::PreparedNew(raw) = target {
@@ -718,6 +977,42 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             Ok(())
         });
     }
+    let (trap_slot, trap_check) = if has_closure {
+        (
+            quote!(let mut __trap: ::core::option::Option<__A::Trap> = ::core::option::Option::None;),
+            quote! {
+                if let ::core::option::Option::Some(__e) = __trap {
+                    return Err(__e);
+                }
+            },
+        )
+    } else {
+        (quote!(), quote!())
+    };
+    if c.is_generic(ret) {
+        // The closure wrote the result slots, sized by the call site.
+        return Ok(quote! {
+            #gate
+            #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
+            if __out.len() < #out_recv {
+                return Err(__A::trap(#p::NativeTrap::SlotCount {
+                    expected: #out_recv,
+                    got: __out.len(),
+                }));
+            }
+            #[allow(unused_mut, unused_variables, unused_assignments)]
+            let mut __at = 0usize;
+            #(#decode)*
+            #checks
+            #trap_slot
+            let () = #call;
+            #trap_check
+            #[allow(unused_mut, unused_assignments)]
+            let mut __o = 0usize;
+            #write_back
+            Ok(())
+        });
+    }
     let (ret_cd, ret_sl) = (codec(ret, d), slots_of(ret, d));
     Ok(quote! {
         #gate
@@ -727,7 +1022,9 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         let mut __at = 0usize;
         #(#decode)*
         #checks
+        #trap_slot
         let __r: #ret = #call;
+        #trap_check
         #[allow(unused_mut, unused_assignments)]
         let mut __o = 0usize;
         #write_back
@@ -2823,6 +3120,29 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
     }
 }
 
+/// The types whose codecs a model method's thunk uses: its parameters and
+/// the arguments and result of a closure parameter.
+fn push_param_types(c: &Callable, types: &mut Vec<Type>) {
+    for param in &c.call_params {
+        match param {
+            Param::ByRef(t) | Param::ByValue(t) => types.push(t.clone()),
+            Param::Closure(args, ret) => {
+                for arg in args {
+                    match arg {
+                        _ if is_str_ref(arg) => {}
+                        Type::Reference(r) => types.push((*r.elem).clone()),
+                        _ => types.push(arg.clone()),
+                    }
+                }
+                if !c.is_generic(ret) {
+                    types.push(ret.clone());
+                }
+            }
+            Param::Ctx(_) | Param::Str => {}
+        }
+    }
+}
+
 /// Native side of a `#[model]` impl: forwarded and derived methods, called
 /// through the model handle. Methods whose signature cannot cross the
 /// boundary (generic, borrowed results, `&mut` arguments) are left out.
@@ -2854,7 +3174,11 @@ pub(crate) fn model_methods(
             FnArg::Receiver(_) => None,
         });
         let ret_borrows = matches!(&method.sig.output, ReturnType::Type(_, t) if borrows(t));
-        if ret_borrows || typed.clone().any(|t| !passable(t)) {
+        if ret_borrows
+            || typed
+                .clone()
+                .any(|t| !passable(t) && closure_sig(t).is_none())
+        {
             continue;
         }
         let Ok(mut c) = analyze_sig(&method.sig, Some(raw), &[], extra) else {
@@ -2873,11 +3197,7 @@ pub(crate) fn model_methods(
                 c.panic_gate = Some(gate);
                 inherent.push(item);
             }
-            for param in &c.call_params {
-                if let Param::ByRef(t) | Param::ByValue(t) = param {
-                    types.push(t.clone());
-                }
-            }
+            push_param_types(&c, &mut types);
             let body = match thunk_body(&c, &Target::PreparedNew(Box::new(raw.clone())), None) {
                 Ok(b) => b,
                 Err(e) => return e.into_compile_error(),
@@ -2904,12 +3224,10 @@ pub(crate) fn model_methods(
             c.panic_gate = Some(gate);
             inherent.push(item);
         }
-        for param in &c.call_params {
-            if let Param::ByRef(t) | Param::ByValue(t) = param {
-                types.push(t.clone());
-            }
+        push_param_types(&c, &mut types);
+        if !c.is_generic(&c.ret) {
+            types.push(c.ret.clone());
         }
-        types.push(c.ret.clone());
         let desc = match fn_desc(&c) {
             Ok(d) => d,
             Err(e) => return e.into_compile_error(),
