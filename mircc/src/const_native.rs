@@ -134,6 +134,16 @@ impl NativeAbi for ConstAbi {
     ) -> Result<R, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
+    fn take_handle<T: 'static>(_cx: &mut ConstCx, _slot: Val) -> Result<T, ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
+    fn restore_handle<T: 'static>(
+        _cx: &mut ConstCx,
+        _slot: Val,
+        _value: T,
+    ) -> Result<(), ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
     fn world(_cx: &mut ConstCx) -> Result<&World, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }

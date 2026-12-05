@@ -293,13 +293,41 @@ mod ext_a {
         const DEFAULT_GREEDY_VIEWPORT: bool = true;
     }
 
+    /// Not `Clone`: by-value arguments move it out of its handle.
+    #[native(namespace = "ext_a", opaque(owned))]
+    #[derive(Debug, PartialEq)]
+    pub struct Ticket {
+        pub id: u32,
+    }
+
+    #[native]
+    impl Ticket {
+        pub fn new(id: u32) -> Self {
+            Self { id }
+        }
+
+        pub fn id(&self) -> u32 {
+            self.id
+        }
+    }
+
+    #[native]
+    pub fn peek(ticket: &Ticket) -> u32 {
+        ticket.id
+    }
+
+    #[native]
+    pub fn redeem(ticket: Ticket) -> u32 {
+        ticket.id * 10
+    }
+
     mirui::native_manifest! {
         pub ExtA;
         namespace = "ext_a";
         version = 1;
-        types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Dial, ExtCommon, Speed, Trail];
-        impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>];
-        fns: [dot, score_value, read_sensor, greet, wide_step, wide_u64, wide_f64];
+        types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Dial, ExtCommon, Speed, Trail, Ticket];
+        impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>, Ticket];
+        fns: [dot, score_value, read_sensor, greet, wide_step, wide_u64, wide_f64, peek, redeem];
         type_aliases: [Pair, Path2];
         resources: [Score];
         commands: [ScoreCommands_for_DeferredCommands];
@@ -3493,4 +3521,52 @@ fn receivers_borrow_in_place() {
     assert!(
         VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s| s.clip_children = false).is_err()
     );
+}
+
+/// An `opaque(owned)` object is moved, not cloned, into a by-value
+/// argument: the handle then traps, while `&T` arguments, `&self`
+/// receivers and field getters borrow it and leave it in place.
+#[test]
+fn owned_opaque_values_move_into_by_value_arguments() {
+    use mirui::api::ApiType;
+
+    let r = registry();
+    let ns = "ext_a";
+    let f = |name: &str| {
+        let entry = r
+            .find_callable(
+                ns,
+                &mut |c| matches!(c, CallableRef::Fn { item, .. } if item.name == name),
+            )
+            .unwrap_or_else(|| panic!("{name}"));
+        link(&r, ns, entry.id.unwrap())
+    };
+    let new = method(&r, ns, "Ticket", "new");
+    let id = method_of(&r, <ext_a::Ticket as ApiType>::TY, "id", None);
+
+    let mut handles = HandleTable::new();
+    let mut world = World::new();
+    let mut cx = NativeCx::new(&mut world, Caps::ALL).with_handles(&mut handles);
+    let mut out = [Val::UNIT];
+    r.call(new, &mut cx, &[Val::u32(7)], &mut out).unwrap();
+    let ticket = out[0];
+    for _ in 0..2 {
+        r.call(f("peek"), &mut cx, &[ticket], &mut out).unwrap();
+        assert_eq!(out[0].as_u32().unwrap(), 7);
+        r.call(id, &mut cx, &[ticket], &mut out).unwrap();
+        assert_eq!(out[0].as_u32().unwrap(), 7);
+    }
+    assert_eq!(
+        cx.handles().unwrap().get(ticket).unwrap().downcast_ref(),
+        Some(&ext_a::Ticket::new(7))
+    );
+    r.call(f("redeem"), &mut cx, &[ticket], &mut out).unwrap();
+    assert_eq!(out[0].as_u32().unwrap(), 70, "redeem(Ticket::new(7))");
+    // Moved: every later use traps.
+    for call in [f("redeem"), f("peek"), id] {
+        assert_eq!(
+            r.call(call, &mut cx, &[ticket], &mut out),
+            Err(Trap::InvalidHandle)
+        );
+    }
 }

@@ -97,6 +97,16 @@ pub trait NativeAbi: Sized + 'static {
         slot: Self::Slot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Self::Trap>;
+    /// Move the native object out of an opaque handle slot: a by-value
+    /// argument of an `opaque(owned)` type. The handle stays allocated,
+    /// empty, until it is released; using it again traps.
+    fn take_handle<T: 'static>(cx: &mut Self::Cx<'_>, slot: Self::Slot) -> Result<T, Self::Trap>;
+    /// Put an object lent by [`Self::take_handle`] back into its slot.
+    fn restore_handle<T: 'static>(
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
+        value: T,
+    ) -> Result<(), Self::Trap>;
 
     fn world<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c World, Self::Trap>;
     fn world_mut<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c mut World, Self::Trap>;
@@ -147,6 +157,28 @@ pub trait ApiValue: ApiType + Sized {
 
     /// Encode into exactly [`ApiType::SLOTS`] slots.
     fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap>;
+
+    /// Decode a value a `&T` argument or `&self` receiver borrows, to be
+    /// handed back with [`Self::give_back`] after the call. Values decode a
+    /// copy; an `opaque(owned)` object is moved out of its handle and back.
+    #[inline]
+    fn lend<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        Self::read::<A>(cx, slots, base)
+    }
+
+    /// Return a value decoded by [`Self::lend`] to the slots it came from.
+    #[inline]
+    fn give_back<A: NativeAbi>(
+        self,
+        _cx: &mut A::Cx<'_>,
+        _slots: &[A::Slot],
+    ) -> Result<(), A::Trap> {
+        Ok(())
+    }
 }
 
 /// Thunk generated for one callable entry.

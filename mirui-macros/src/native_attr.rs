@@ -29,6 +29,9 @@ pub(crate) struct Args {
     packed: bool,
     scalar: bool,
     ty_only: bool,
+    /// `opaque(owned)`: by-value arguments move the object out of its
+    /// handle instead of cloning it; `&T` arguments borrow it.
+    owned: bool,
     resource: bool,
     writable: bool,
     event: bool,
@@ -99,7 +102,7 @@ fn owners_of(key: &str) -> &'static [&'static str] {
         "no_emit" => &["event"],
         "writable" => &["resource"],
         "id_ref" | "before_props" => &["enchant"],
-        "fields" | "ty_only" => &["opaque"],
+        "fields" | "ty_only" | "owned" => &["opaque"],
         _ => &[],
     }
 }
@@ -151,6 +154,7 @@ fn owned_option(args: &mut Args, owner: &str, meta: syn::meta::ParseNestedMeta) 
         "builders" => args.builders = true,
         "fields" => args.fields = true,
         "ty_only" => args.ty_only = true,
+        "owned" => args.owned = true,
         "writable" => args.writable = true,
         "no_emit" => args.no_emit = true,
         "id_ref" => args.id_ref = true,
@@ -269,6 +273,12 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
         Ok(())
     });
     syn::parse::Parser::parse2(parser, tokens.clone())?;
+    if args.owned && args.ty_only {
+        return Err(Error::new(
+            tokens.span(),
+            "`opaque(ty_only)` has no value to move; drop `owned` or `ty_only`",
+        ));
+    }
     if args.fields && args.ty_only {
         return Err(Error::new(
             tokens.span(),
@@ -938,15 +948,27 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     };
     let decoded_recv =
         matches!(target, Target::Path(_) | Target::Handle(_)) && c.recv != Recv::None;
+    // Borrowed arguments handed back after the call: (variable, slot
+    // index variable, codec, slots).
+    let mut lent = Vec::new();
     if decoded_recv {
         let st = recv_ty.as_ref().expect("receiver type");
         let (cd, sl) = (codec(st, d), slots_of(st, d));
         arg_slots.push(sl.clone());
-        decode.push(quote! {
-            #[allow(unused_mut)]
-            let mut __recv: #st = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
-            __at += #sl;
-        });
+        if c.recv == Recv::Ref && !d && matches!(target, Target::Path(_)) {
+            decode.push(quote! {
+                let __recv_at = __at;
+                let __recv: #st = #cd::lend::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                __at += #sl;
+            });
+            lent.push((quote!(__recv), quote!(__recv_at), cd, sl));
+        } else {
+            decode.push(quote! {
+                #[allow(unused_mut)]
+                let mut __recv: #st = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                __at += #sl;
+            });
+        }
     }
     if let Target::Prepared(raw) = target {
         arg_slots.push(quote!(1usize));
@@ -1002,6 +1024,18 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 });
                 call_args.push(quote!(&#var));
             }
+            Param::ByRef(t) if !d => {
+                let (cd, sl) = (codec(t, d), slots_of(t, d));
+                arg_slots.push(sl.clone());
+                let at = format_ident!("__p{}_at", i);
+                decode.push(quote! {
+                    let #at = __at;
+                    let #var: #t = #cd::lend::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
+                });
+                call_args.push(quote!(&#var));
+                lent.push((quote!(#var), quote!(#at), cd, sl));
+            }
             Param::ByRef(t) | Param::ByValue(t) => {
                 let (cd, sl) = (codec(t, d), slots_of(t, d));
                 arg_slots.push(sl.clone());
@@ -1026,6 +1060,10 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             }
         }
     }
+    let give_back = lent.iter().map(
+        |(var, at, cd, sl)| quote!(#cd::give_back::<__A>(#var, __cx, &__args[#at..#at + #sl])?;),
+    );
+    let give_back = quote!(#(#give_back)*);
     let checks = precheck_tokens(c, target)?;
     let name = format_ident!("{}", c.name);
     let ret = &c.ret;
@@ -1075,6 +1113,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             #(#decode)*
             #checks
             let __r: #raw = #call;
+            #give_back
             __out[0] = __A::put_handle::<#raw>(__cx, __r)?;
             Ok(())
         });
@@ -1108,6 +1147,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             #checks
             #trap_slot
             let () = #call;
+            #give_back
             #trap_check
             #[allow(unused_mut, unused_assignments)]
             let mut __o = 0usize;
@@ -1126,6 +1166,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         #checks
         #trap_slot
         let __r: #ret = #call;
+        #give_back
         #trap_check
         #[allow(unused_mut, unused_assignments)]
         let mut __o = 0usize;
@@ -1908,6 +1949,40 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
             }
             codec = if args.ty_only {
                 quote!()
+            } else if args.owned {
+                quote! {
+                    impl #cg #p::ApiValue for #ident #ty_g #where_g {
+                        fn read<__A: #p::NativeAbi>(
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                            _base: usize,
+                        ) -> ::core::result::Result<Self, __A::Trap> {
+                            __A::take_handle::<Self>(__cx, __slots[0])
+                        }
+                        fn write<__A: #p::NativeAbi>(
+                            self,
+                            __cx: &mut __A::Cx<'_>,
+                            __out: &mut [__A::Slot],
+                        ) -> ::core::result::Result<(), __A::Trap> {
+                            __out[0] = __A::put_handle::<Self>(__cx, self)?;
+                            Ok(())
+                        }
+                        fn lend<__A: #p::NativeAbi>(
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                            _base: usize,
+                        ) -> ::core::result::Result<Self, __A::Trap> {
+                            __A::take_handle::<Self>(__cx, __slots[0])
+                        }
+                        fn give_back<__A: #p::NativeAbi>(
+                            self,
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                        ) -> ::core::result::Result<(), __A::Trap> {
+                            __A::restore_handle::<Self>(__cx, __slots[0], self)
+                        }
+                    }
+                }
             } else {
                 quote! {
                     impl #cg #p::ApiValue for #ident #ty_g #where_g {
@@ -2498,8 +2573,10 @@ fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Re
             quote! {
                 #p::__check_slots::<__A>(1, __args.len())?;
                 #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __out.len())?;
-                let __v: #ident = <#ident as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
-                <#ty as #p::ApiValue>::write::<__A>(__v.#access, __cx, __out)
+                let __v: #ident = <#ident as #p::ApiValue>::lend::<__A>(__cx, __args, 0)?;
+                let __f: #ty = ::core::clone::Clone::clone(&__v.#access);
+                <#ident as #p::ApiValue>::give_back::<__A>(__v, __cx, __args)?;
+                <#ty as #p::ApiValue>::write::<__A>(__f, __cx, __out)
             },
         ));
         thunks.push((

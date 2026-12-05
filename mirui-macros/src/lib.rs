@@ -468,7 +468,8 @@ mod ui_expansion_snapshot;
 ///   `commands("accessor")`, `common_props(props(..), responsive(..),
 ///   static_props(..))`; a role without options is written bare;
 /// - at most one representation: a value when none is written, `opaque`
-///   (`opaque(fields)`, `opaque(ty_only)`), `packed` or `scalar`;
+///   (`opaque(fields)`, `opaque(ty_only)`, `opaque(owned)`: by-value
+///   arguments move the object out of its handle), `packed` or `scalar`;
 /// - general options: `skip`, `name`, `path`, `namespace`, `io`,
 ///   `check` with `trap`, `no_panic`, and `builders` on an impl block.
 #[doc(hidden)]

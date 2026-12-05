@@ -91,6 +91,11 @@ pub trait NativeHandles {
     /// The object a handle names, to change in place.
     fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap>;
     fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap>;
+    /// Move the object out of its entry. The entry stays allocated, empty,
+    /// until it is released as usual; reading it traps `InvalidHandle`.
+    fn take(&mut self, slot: Val) -> Result<Box<dyn Any>, Trap>;
+    /// Put an object taken from `slot` back.
+    fn restore(&mut self, slot: Val, value: Box<dyn Any>) -> Result<(), Trap>;
 }
 
 /// A bytecode closure passed to a native call, such as the `f` of
@@ -157,7 +162,7 @@ pub trait NativeVm {
 /// Simple [`NativeHandles`] table: handle `n` is slot `n` of a vector.
 #[derive(Default)]
 pub struct HandleTable {
-    items: Vec<Box<dyn Any>>,
+    items: Vec<Option<Box<dyn Any>>>,
 }
 
 impl HandleTable {
@@ -178,6 +183,17 @@ impl HandleTable {
     }
 }
 
+impl HandleTable {
+    fn item(&mut self, slot: Val) -> Result<&mut Option<Box<dyn Any>>, Trap> {
+        if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
+            return Err(Trap::InvalidHandle);
+        }
+        self.items
+            .get_mut(slot.data as usize)
+            .ok_or(Trap::InvalidHandle)
+    }
+}
+
 impl NativeHandles for HandleTable {
     fn get(&self, slot: Val) -> Result<&dyn Any, Trap> {
         if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
@@ -185,24 +201,31 @@ impl NativeHandles for HandleTable {
         }
         self.items
             .get(slot.data as usize)
-            .map(|b| b.as_ref())
+            .and_then(|b| b.as_deref())
             .ok_or(Trap::InvalidHandle)
     }
 
     fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap> {
-        if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
-            return Err(Trap::InvalidHandle);
-        }
-        self.items
-            .get_mut(slot.data as usize)
-            .map(|b| b.as_mut())
-            .ok_or(Trap::InvalidHandle)
+        self.item(slot)?.as_deref_mut().ok_or(Trap::InvalidHandle)
     }
 
     fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap> {
         let id = u32::try_from(self.items.len()).map_err(|_| Trap::OutOfBounds)?;
-        self.items.push(value);
+        self.items.push(Some(value));
         Ok(Val::handle(HandleKind::Opaque, id))
+    }
+
+    fn take(&mut self, slot: Val) -> Result<Box<dyn Any>, Trap> {
+        self.item(slot)?.take().ok_or(Trap::InvalidHandle)
+    }
+
+    fn restore(&mut self, slot: Val, value: Box<dyn Any>) -> Result<(), Trap> {
+        let item = self.item(slot)?;
+        if item.is_some() {
+            return Err(Trap::InvalidHandle);
+        }
+        *item = Some(value);
+        Ok(())
     }
 }
 
@@ -539,6 +562,20 @@ impl NativeAbi for VmAbi {
                 .ok_or(Trap::InvalidHandle)?,
         };
         Ok(f(recv))
+    }
+    fn take_handle<T: 'static>(cx: &mut NativeCx<'_>, slot: Val) -> Result<T, Trap> {
+        let handles = cx.handles()?;
+        if !handles.get(slot)?.is::<T>() {
+            return Err(Trap::InvalidHandle);
+        }
+        handles
+            .take(slot)?
+            .downcast::<T>()
+            .map(|value| *value)
+            .map_err(|_| Trap::InvalidHandle)
+    }
+    fn restore_handle<T: 'static>(cx: &mut NativeCx<'_>, slot: Val, value: T) -> Result<(), Trap> {
+        cx.handles()?.restore(slot, Box::new(value))
     }
 
     fn world<'c>(cx: &'c mut NativeCx<'_>) -> Result<&'c World, Trap> {

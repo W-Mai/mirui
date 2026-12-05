@@ -26,6 +26,15 @@ struct Entry {
     owner: ModuleId,
     generation: u16,
     value: Option<Box<dyn Any>>,
+    /// The value was moved out by a by-value native argument; the entry
+    /// stays allocated until it is released.
+    moved: bool,
+}
+
+impl Entry {
+    fn held(&self) -> bool {
+        self.value.is_some() || self.moved
+    }
 }
 
 #[derive(Default)]
@@ -106,13 +115,14 @@ impl VmHandles {
     fn is_live(&self, id: u32, generation: u16) -> bool {
         self.entries
             .get(id as usize)
-            .is_some_and(|entry| entry.value.is_some() && entry.generation == generation)
+            .is_some_and(|entry| entry.held() && entry.generation == generation)
     }
 
     fn free_index(&mut self, owner: ModuleId, id: u32) -> bool {
         match self.entries.get_mut(id as usize) {
-            Some(entry) if entry.value.is_some() && entry.owner == owner => {
+            Some(entry) if entry.held() && entry.owner == owner => {
                 entry.value = None;
+                entry.moved = false;
                 entry.generation = entry.generation.wrapping_add(1);
                 self.free.push(id);
                 self.live -= 1;
@@ -134,8 +144,7 @@ impl VmHandles {
     pub fn live_handle(&self, id: u32) -> Option<(ModuleId, Val)> {
         let entry = self.entries.get(id as usize)?;
         entry
-            .value
-            .is_some()
+            .held()
             .then(|| (entry.owner, encode(id, entry.generation)))
     }
 
@@ -163,6 +172,22 @@ impl VmHandles {
     }
 }
 
+impl VmHandles {
+    /// The entry `slot` names, held by the module of the call in progress.
+    fn entry_mut(&mut self, slot: Val) -> Result<&mut Entry, Trap> {
+        let (id, generation) = decode(slot).ok_or(Trap::InvalidHandle)?;
+        let module = self.module;
+        let entry = self
+            .entries
+            .get_mut(id as usize)
+            .ok_or(Trap::InvalidHandle)?;
+        if entry.generation != generation || Some(entry.owner) != module {
+            return Err(Trap::InvalidHandle);
+        }
+        Ok(entry)
+    }
+}
+
 impl NativeHandles for VmHandles {
     fn get(&self, slot: Val) -> Result<&dyn Any, Trap> {
         let (id, generation) = decode(slot).ok_or(Trap::InvalidHandle)?;
@@ -174,16 +199,10 @@ impl NativeHandles for VmHandles {
     }
 
     fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap> {
-        let (id, generation) = decode(slot).ok_or(Trap::InvalidHandle)?;
-        let module = self.module;
-        let entry = self
-            .entries
-            .get_mut(id as usize)
-            .ok_or(Trap::InvalidHandle)?;
-        if entry.generation != generation || Some(entry.owner) != module {
-            return Err(Trap::InvalidHandle);
-        }
-        entry.value.as_deref_mut().ok_or(Trap::InvalidHandle)
+        self.entry_mut(slot)?
+            .value
+            .as_deref_mut()
+            .ok_or(Trap::InvalidHandle)
     }
 
     fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap> {
@@ -195,6 +214,7 @@ impl NativeHandles for VmHandles {
             let entry = &mut self.entries[id as usize];
             entry.owner = owner;
             entry.value = Some(value);
+            entry.moved = false;
             id
         } else {
             let id = u32::try_from(self.entries.len()).map_err(|_| Trap::OutOfBounds)?;
@@ -202,11 +222,65 @@ impl NativeHandles for VmHandles {
                 owner,
                 generation: 0,
                 value: Some(value),
+                moved: false,
             });
             id
         };
         self.live += 1;
         self.created.push(id);
         Ok(encode(id, self.entries[id as usize].generation))
+    }
+
+    fn take(&mut self, slot: Val) -> Result<Box<dyn Any>, Trap> {
+        let entry = self.entry_mut(slot)?;
+        let value = entry.value.take().ok_or(Trap::InvalidHandle)?;
+        entry.moved = true;
+        Ok(value)
+    }
+
+    fn restore(&mut self, slot: Val, value: Box<dyn Any>) -> Result<(), Trap> {
+        let entry = self.entry_mut(slot)?;
+        if !entry.moved {
+            return Err(Trap::InvalidHandle);
+        }
+        entry.value = Some(value);
+        entry.moved = false;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A taken value leaves its entry allocated: still counted live and
+    /// freed by the usual release, but unreadable until it is restored.
+    #[test]
+    fn taken_entries_stay_allocated_until_released() {
+        let module = ModuleId(1);
+        let mut handles = VmHandles::default();
+        let call = handles.begin_call(module);
+        let slot = handles.put(Box::new(7u32)).unwrap();
+        handles.end_call(call, &[slot], true);
+        handles.finish_call(call);
+
+        let call = handles.begin_call(module);
+        let value = handles.take(slot).unwrap();
+        assert_eq!(handles.get(slot).err(), Some(Trap::InvalidHandle));
+        assert_eq!(handles.take(slot).err(), Some(Trap::InvalidHandle));
+        assert_eq!(handles.live_count(), 1);
+        assert!(handles.live_handle(0).is_some());
+        handles.restore(slot, value).unwrap();
+        assert_eq!(handles.get(slot).unwrap().downcast_ref(), Some(&7u32));
+        assert_eq!(
+            handles.restore(slot, Box::new(8u32)).err(),
+            Some(Trap::InvalidHandle),
+            "only a taken entry is restored"
+        );
+
+        drop(handles.take(slot).unwrap());
+        assert!(handles.free(module, slot));
+        assert_eq!(handles.live_count(), 0);
+        handles.finish_call(call);
     }
 }

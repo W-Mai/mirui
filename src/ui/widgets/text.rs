@@ -457,7 +457,7 @@ impl fmt::Write for BoundedSliceWriter<'_> {
     }
 }
 
-#[mirui::native(opaque, component)]
+#[mirui::native(opaque(owned), component)]
 #[crate::component]
 #[derive(Debug)]
 pub struct Text {
