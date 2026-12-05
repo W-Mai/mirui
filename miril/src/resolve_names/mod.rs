@@ -11,6 +11,7 @@
 //! language prelude.
 
 use std::collections::{BTreeMap, BTreeSet};
+use syn::ext::IdentExt;
 
 use mirui_schema::api::{ApiCatalog, ModelDesc, TypeDesc};
 
@@ -776,5 +777,8 @@ fn host_only_help(path: &str) -> Option<String> {
 
 /// Segments of a `syn::Path` as strings (generic arguments are ignored here).
 pub fn path_segments(path: &syn::Path) -> Vec<String> {
-    path.segments.iter().map(|s| s.ident.to_string()).collect()
+    path.segments
+        .iter()
+        .map(|s| s.ident.unraw().to_string())
+        .collect()
 }

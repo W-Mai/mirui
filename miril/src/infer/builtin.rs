@@ -3,6 +3,7 @@
 
 use proc_macro2::{Span as PSpan, TokenStream};
 use quote::quote_spanned;
+use syn::ext::IdentExt;
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 
@@ -943,7 +944,7 @@ impl FnCx<'_, '_> {
             .path
             .segments
             .last()
-            .map(|s| s.ident.to_string())
+            .map(|s| s.ident.unraw().to_string())
             .unwrap_or_default();
         let parse_args = |tokens: &TokenStream| -> syn::Result<Vec<syn::Expr>> {
             let p =

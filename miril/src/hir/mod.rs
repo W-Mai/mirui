@@ -10,6 +10,7 @@ pub mod prelude;
 pub mod watch;
 
 use std::collections::BTreeMap;
+use syn::ext::IdentExt;
 
 use syn::spanned::Spanned;
 use syn::{Attribute, Item, UseTree};
@@ -379,7 +380,7 @@ impl Builder<'_> {
                 syn::GenericParam::Lifetime(_) => {}
                 syn::GenericParam::Type(_) | syn::GenericParam::Const(_) if types => {}
                 syn::GenericParam::Type(t) => {
-                    self.rejected_generics.insert(t.ident.to_string());
+                    self.rejected_generics.insert(t.ident.unraw().to_string());
                     self.diags.error(
                         codes::GENERICS,
                         span,
@@ -388,7 +389,7 @@ impl Builder<'_> {
                     ok = false;
                 }
                 syn::GenericParam::Const(c) => {
-                    self.rejected_generics.insert(c.ident.to_string());
+                    self.rejected_generics.insert(c.ident.unraw().to_string());
                     self.diags.error(
                         codes::GENERICS,
                         span,
@@ -438,7 +439,7 @@ impl Builder<'_> {
         let span = Span::of_node(file, &item);
         match item {
             Item::Mod(m) => {
-                let name = m.ident.to_string();
+                let name = m.ident.unraw().to_string();
                 let id = self.add(
                     module,
                     module,
@@ -508,7 +509,7 @@ impl Builder<'_> {
                     module,
                     file,
                     DefKind::Struct,
-                    s.ident.to_string(),
+                    s.ident.unraw().to_string(),
                     span,
                     is_public(&s.vis),
                     DefAttrs {
@@ -531,14 +532,14 @@ impl Builder<'_> {
                 let variants: Vec<(String, Span)> = e
                     .variants
                     .iter()
-                    .map(|v| (v.ident.to_string(), Span::of_node(file, &v.ident)))
+                    .map(|v| (v.ident.unraw().to_string(), Span::of_node(file, &v.ident)))
                     .collect();
                 let id = self.add(
                     module,
                     module,
                     file,
                     DefKind::Enum,
-                    e.ident.to_string(),
+                    e.ident.unraw().to_string(),
                     span,
                     is_public(&e.vis),
                     DefAttrs {
@@ -573,7 +574,7 @@ impl Builder<'_> {
                         module,
                         file,
                         DefKind::RoleFn,
-                        f.sig.ident.to_string(),
+                        f.sig.ident.unraw().to_string(),
                         span,
                         is_public(&f.vis),
                         DefAttrs::default(),
@@ -588,7 +589,7 @@ impl Builder<'_> {
                     module,
                     file,
                     DefKind::Fn,
-                    f.sig.ident.to_string(),
+                    f.sig.ident.unraw().to_string(),
                     span,
                     is_public(&f.vis),
                     attrs,
@@ -605,7 +606,7 @@ impl Builder<'_> {
                     module,
                     file,
                     DefKind::RoleFn,
-                    c.ident.to_string(),
+                    c.ident.unraw().to_string(),
                     span,
                     is_public(&c.vis),
                     DefAttrs::default(),
@@ -618,7 +619,7 @@ impl Builder<'_> {
                     module,
                     file,
                     DefKind::Const,
-                    c.ident.to_string(),
+                    c.ident.unraw().to_string(),
                     span,
                     is_public(&c.vis),
                     DefAttrs::default(),
@@ -641,7 +642,7 @@ impl Builder<'_> {
                     module,
                     file,
                     DefKind::Static,
-                    s.ident.to_string(),
+                    s.ident.unraw().to_string(),
                     span,
                     is_public(&s.vis),
                     DefAttrs::default(),
@@ -654,7 +655,7 @@ impl Builder<'_> {
             Item::Type(t) => {
                 if !self.check_generics(file, &t.generics, false) {
                     // Its uses stay silent: the alias was reported here.
-                    self.rejected_generics.insert(t.ident.to_string());
+                    self.rejected_generics.insert(t.ident.unraw().to_string());
                     return;
                 }
                 self.add(
@@ -662,7 +663,7 @@ impl Builder<'_> {
                     module,
                     file,
                     DefKind::TypeAlias,
-                    t.ident.to_string(),
+                    t.ident.unraw().to_string(),
                     span,
                     is_public(&t.vis),
                     DefAttrs::default(),
@@ -680,7 +681,7 @@ impl Builder<'_> {
                     module,
                     file,
                     DefKind::Trait,
-                    t.ident.to_string(),
+                    t.ident.unraw().to_string(),
                     span,
                     is_public(&t.vis),
                     DefAttrs {
@@ -704,7 +705,7 @@ impl Builder<'_> {
                                 module,
                                 file,
                                 DefKind::Fn,
-                                f.sig.ident.to_string(),
+                                f.sig.ident.unraw().to_string(),
                                 ispan,
                                 true,
                                 attrs,
@@ -720,7 +721,7 @@ impl Builder<'_> {
                                 module,
                                 file,
                                 DefKind::Const,
-                                c.ident.to_string(),
+                                c.ident.unraw().to_string(),
                                 ispan,
                                 true,
                                 DefAttrs::default(),
@@ -793,7 +794,7 @@ impl Builder<'_> {
                                     module,
                                     file,
                                     DefKind::RoleFn,
-                                    f.sig.ident.to_string(),
+                                    f.sig.ident.unraw().to_string(),
                                     ispan,
                                     is_public(&f.vis),
                                     DefAttrs::default(),
@@ -808,7 +809,7 @@ impl Builder<'_> {
                                 module,
                                 file,
                                 DefKind::Fn,
-                                f.sig.ident.to_string(),
+                                f.sig.ident.unraw().to_string(),
                                 ispan,
                                 is_public(&f.vis),
                                 attrs,
@@ -824,7 +825,7 @@ impl Builder<'_> {
                                 module,
                                 file,
                                 DefKind::Const,
-                                c.ident.to_string(),
+                                c.ident.unraw().to_string(),
                                 ispan,
                                 is_public(&c.vis),
                                 DefAttrs::default(),
@@ -863,7 +864,11 @@ impl Builder<'_> {
             }
             Item::Macro(m) => {
                 if m.mac.path.is_ident("macro_rules") {
-                    let name = m.ident.as_ref().map(|i| i.to_string()).unwrap_or_default();
+                    let name = m
+                        .ident
+                        .as_ref()
+                        .map(|i| i.unraw().to_string())
+                        .unwrap_or_default();
                     self.add(
                         module,
                         module,
@@ -882,7 +887,7 @@ impl Builder<'_> {
                     .path
                     .segments
                     .last()
-                    .map(|s| s.ident.to_string())
+                    .map(|s| s.ident.unraw().to_string())
                     .unwrap_or_default();
                 if self.macros.get(&name).is_some() {
                     if self.depth > 32 {
@@ -1004,12 +1009,12 @@ fn flatten_use(
 ) {
     match tree {
         UseTree::Path(p) => {
-            prefix.push(p.ident.to_string());
+            prefix.push(p.ident.unraw().to_string());
             flatten_use(&p.tree, prefix, out);
             prefix.pop();
         }
         UseTree::Name(n) => {
-            let name = n.ident.to_string();
+            let name = n.ident.unraw().to_string();
             if name == "self" {
                 let alias = prefix.last().cloned();
                 out.push((prefix.clone(), alias, false));
@@ -1021,7 +1026,7 @@ fn flatten_use(
         }
         UseTree::Rename(r) => {
             let mut path = prefix.clone();
-            let name = r.ident.to_string();
+            let name = r.ident.unraw().to_string();
             if name != "self" {
                 path.push(name);
             }

@@ -5,6 +5,7 @@ use crate::diag::{Span, codes};
 use crate::hir::{DefKind, ItemNode};
 use crate::resolve_names::{Lang, Res};
 use crate::thir::*;
+use syn::ext::IdentExt;
 
 impl FnCx<'_, '_> {
     pub fn pat(&mut self, p: &syn::Pat, expected: &Ty) -> Pat {
@@ -49,7 +50,7 @@ impl FnCx<'_, '_> {
                 return self.pat_mode(&pt.pat, expected, mode);
             }
             syn::Pat::Ident(pi) => {
-                let name = pi.ident.to_string();
+                let name = pi.ident.unraw().to_string();
                 // A bare identifier may name a unit struct, unit variant or constant.
                 if pi.by_ref.is_none() && pi.mutability.is_none() && pi.subpat.is_none() {
                     if let Some(k) = self.ident_as_path_pat(&name, expected, span) {
@@ -232,7 +233,7 @@ impl FnCx<'_, '_> {
                                 Some(n) => Ty::Array(Box::new(elem.clone()), n),
                                 None => Ty::Slice(Box::new(elem.clone())),
                             };
-                            let name = pi.ident.to_string();
+                            let name = pi.ident.unraw().to_string();
                             let by_ref = mode.or(Some(false));
                             let ty = Ty::Ref(by_ref.unwrap_or(false), Box::new(rest_ty.clone()));
                             let id = self.new_local(&name, ty, false, span);
@@ -421,7 +422,11 @@ impl FnCx<'_, '_> {
             ty: ty.clone(),
             span,
         };
-        let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        let segs: Vec<String> = path
+            .segments
+            .iter()
+            .map(|s| s.ident.unraw().to_string())
+            .collect();
         let target = if segs.len() == 1 && segs[0] == "Self" {
             self.self_ty.clone().map(ValueTarget::SelfCtor)
         } else {
@@ -603,7 +608,7 @@ impl FnCx<'_, '_> {
             let mut out = Vec::new();
             for fp in &s.fields {
                 let name = match &fp.member {
-                    syn::Member::Named(n) => n.to_string(),
+                    syn::Member::Named(n) => n.unraw().to_string(),
                     syn::Member::Unnamed(i) => i.index.to_string(),
                 };
                 match fields.iter().position(|f| f.name == name) {

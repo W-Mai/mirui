@@ -29,6 +29,7 @@ mod traits;
 mod unify;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use syn::ext::IdentExt;
 
 use mirui_schema::api::{ApiCatalog, TyRef, TypeDesc};
 
@@ -549,7 +550,7 @@ impl<'a> Cx<'a> {
                             .path
                             .segments
                             .last()
-                            .map(|s| s.ident.to_string())
+                            .map(|s| s.ident.unraw().to_string())
                             .unwrap_or_default()
                     ),
                 );
@@ -935,7 +936,7 @@ impl<'a> Cx<'a> {
                         name: f
                             .ident
                             .as_ref()
-                            .map(|i| i.to_string())
+                            .map(|i| i.unraw().to_string())
                             .unwrap_or_else(|| i.to_string()),
                         ty,
                     }
@@ -985,7 +986,7 @@ impl<'a> Cx<'a> {
                     };
                     next = discriminant + 1;
                     variants.push(VariantDef {
-                        name: v.ident.to_string(),
+                        name: v.ident.unraw().to_string(),
                         fields,
                         discriminant,
                     });

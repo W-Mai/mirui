@@ -1,6 +1,7 @@
 //! Method calls: receiver auto-deref / auto-ref and static dispatch.
 
 use mirui_schema::api::{CallableRef, Receiver};
+use syn::ext::IdentExt;
 
 use super::RecvKind;
 use super::expr::{FnCx, err_expr, mk};
@@ -14,7 +15,7 @@ impl FnCx<'_, '_> {
         if let Some(e) = self.try_iterator_chain(m, expected) {
             return e;
         }
-        let name = m.method.to_string();
+        let name = m.method.unraw().to_string();
         let args: Vec<&syn::Expr> = m.args.iter().collect();
         // `s[a..b].len()`: the method auto-borrows the sub-slice.
         let recv = match m.receiver.as_ref() {

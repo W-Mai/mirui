@@ -4,6 +4,7 @@
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 use syn::{Attribute, Fields, Item};
 
 use crate::diag::{Diagnostics, FileId, Span, codes};
@@ -43,7 +44,7 @@ fn derive_paths(attrs: &[Attribute], file: FileId) -> Vec<(String, Span, proc_ma
         let _ = attr.parse_nested_meta(|meta| {
             if let Some(last) = meta.path.segments.last() {
                 out.push((
-                    last.ident.to_string(),
+                    last.ident.unraw().to_string(),
                     Span::of_node(file, &meta.path),
                     last.ident.span(),
                 ));

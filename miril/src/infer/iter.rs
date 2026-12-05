@@ -7,6 +7,7 @@
 
 use proc_macro2::{Span as PSpan, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 
 use super::builtin::inline_call;
@@ -127,7 +128,7 @@ fn split_chain(e: &syn::Expr) -> (&syn::Expr, Vec<Call<'_>>) {
     let mut calls = Vec::new();
     let mut cur = peel(e);
     while let syn::Expr::MethodCall(m) = cur {
-        let name = m.method.to_string();
+        let name = m.method.unraw().to_string();
         if !SOURCES.contains(&name.as_str()) && !ADAPTERS.contains(&name.as_str()) {
             break;
         }
@@ -293,7 +294,7 @@ impl FnCx<'_, '_> {
         m: &syn::ExprMethodCall,
         expected: Option<&Ty>,
     ) -> Option<Expr> {
-        let name = m.method.to_string();
+        let name = m.method.unraw().to_string();
         if !TERMINALS.contains(&name.as_str()) {
             // A bare adapter / source that is never consumed.
             if ADAPTERS.contains(&name.as_str())
@@ -337,7 +338,7 @@ impl FnCx<'_, '_> {
                 return err_expr(span);
             }
         };
-        let label = f.label.as_ref().map(|l| l.name.ident.to_string());
+        let label = f.label.as_ref().map(|l| l.name.ident.unraw().to_string());
         let sink = Sink::For {
             pat: &f.pat,
             body: &f.body,
@@ -1252,7 +1253,7 @@ fn redirect_jumps(
                 syn::Expr::Break(br) => {
                     let ours = match &br.label {
                         None => self.depth == 0,
-                        Some(l) => Some(l.ident.to_string().as_str()) == self.label,
+                        Some(l) => Some(l.ident.unraw().to_string().as_str()) == self.label,
                     };
                     if ours {
                         br.label = Some(self.done.clone());
@@ -1261,7 +1262,7 @@ fn redirect_jumps(
                 syn::Expr::Continue(c) => {
                     let ours = match &c.label {
                         None => self.depth == 0,
-                        Some(l) => Some(l.ident.to_string().as_str()) == self.label,
+                        Some(l) => Some(l.ident.unraw().to_string().as_str()) == self.label,
                     };
                     if ours {
                         c.label = Some(self.seg.clone());

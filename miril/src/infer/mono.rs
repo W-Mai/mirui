@@ -16,6 +16,7 @@
 //!   the code generator sees only plain [`Ty::Adt`]s.
 
 use std::collections::HashMap;
+use syn::ext::IdentExt;
 
 use crate::diag::{FileId, Span, codes};
 use crate::hir::{DefId, DefKind, ItemNode};
@@ -65,11 +66,11 @@ fn params_in(generics: &syn::Generics, out: &mut Vec<GenericParam>) {
     for p in &generics.params {
         match p {
             syn::GenericParam::Type(t) => out.push(GenericParam {
-                name: t.ident.to_string(),
+                name: t.ident.unraw().to_string(),
                 konst: None,
             }),
             syn::GenericParam::Const(c) => out.push(GenericParam {
-                name: c.ident.to_string(),
+                name: c.ident.unraw().to_string(),
                 konst: Some(c.ty.clone()),
             }),
             syn::GenericParam::Lifetime(_) => {}
@@ -278,7 +279,7 @@ impl Cx<'_> {
             },
             _ => return None,
         };
-        let name = path.get_ident()?.to_string();
+        let name = path.get_ident()?.unraw().to_string();
         self.mono.const_tys.last()?.get(&name)?;
         self.generic_param(&name)
     }

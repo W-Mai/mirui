@@ -2,6 +2,7 @@
 
 use proc_macro2::Ident;
 use quote::format_ident;
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 
 use super::unify::Vars;
@@ -99,7 +100,7 @@ pub(crate) fn lower_fn_body(
                     && pi.subpat.is_none()
                     && pi.by_ref.is_none()
                 {
-                    let name = pi.ident.to_string();
+                    let name = pi.ident.unraw().to_string();
                     let id = f.new_local(&name, ty.clone(), pi.mutability.is_some(), span);
                     f.bind_name(&name, id);
                     params.push(id);
@@ -962,7 +963,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             syn::Expr::ForLoop(f) => self.for_loop(f),
             syn::Expr::Break(b) => self.break_expr(b),
             syn::Expr::Continue(c) => {
-                let label = c.label.as_ref().map(|l| l.ident.to_string());
+                let label = c.label.as_ref().map(|l| l.ident.unraw().to_string());
                 match self.find_label(label.as_deref(), span, true) {
                     Some(i) => {
                         let target = self.labels[i].continue_label.expect("loop label");
@@ -2133,7 +2134,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let base = self.place_auto_deref(base);
         let bt = self.shallow(&base.ty);
         let (name, index) = match &f.member {
-            syn::Member::Named(n) => (n.to_string(), None),
+            syn::Member::Named(n) => (n.unraw().to_string(), None),
             syn::Member::Unnamed(i) => (i.index.to_string(), Some(i.index)),
         };
         match &bt {
@@ -2577,7 +2578,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     fn break_expr(&mut self, b: &syn::ExprBreak) -> Expr {
         let span = self.span(b);
-        let name = b.label.as_ref().map(|l| l.ident.to_string());
+        let name = b.label.as_ref().map(|l| l.ident.unraw().to_string());
         let Some(i) = self.find_label(name.as_deref(), span, false) else {
             if let Some(v) = &b.expr {
                 let _ = self.expr(v, None);
@@ -2629,7 +2630,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     fn loop_expr(&mut self, l: &syn::ExprLoop, expected: Option<&Ty>) -> Expr {
         let span = self.span(l);
         let bt = expected.cloned().unwrap_or_else(|| self.vars.general());
-        let name = l.label.as_ref().map(|x| x.name.ident.to_string());
+        let name = l.label.as_ref().map(|x| x.name.ident.unraw().to_string());
         let id = self.push_loop(name, Some(bt.clone()));
         let body = self.block(&l.body, Some(&Ty::Unit));
         let body = self.coerce(body, &Ty::Unit);
@@ -2655,7 +2656,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let bt = expected.cloned().unwrap_or_else(|| self.vars.general());
         let id = self.new_label();
         self.labels.push(LabelScope {
-            name: Some(label.name.ident.to_string()),
+            name: Some(label.name.ident.unraw().to_string()),
             break_label: id,
             continue_label: None,
             break_ty: Some(bt.clone()),
@@ -2686,7 +2687,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     fn while_expr(&mut self, w: &syn::ExprWhile) -> Expr {
         let span = self.span(w);
-        let name = w.label.as_ref().map(|x| x.name.ident.to_string());
+        let name = w.label.as_ref().map(|x| x.name.ident.unraw().to_string());
         let id = self.push_loop(name, None);
         let body = if let syn::Expr::Let(l) = w.cond.as_ref() {
             // `while let P = e { body }` → `loop { match e { P => body, _ => break } }`.
@@ -2855,7 +2856,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .path
             .segments
             .iter()
-            .map(|s| s.ident.to_string())
+            .map(|s| s.ident.unraw().to_string())
             .collect();
         if segs.len() == 1 {
             if let Some(id) = self.lookup_local(&segs[0]) {
@@ -2874,7 +2875,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     /// Resolve a value path to its target.
     pub fn resolve_value_path(&mut self, path: &syn::Path, span: Span) -> Option<ValueTarget> {
-        let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        let segs: Vec<String> = path
+            .segments
+            .iter()
+            .map(|s| s.ident.unraw().to_string())
+            .collect();
         // `Self::X` / `Self { .. }` / `Self(..)`.
         if segs[0] == "Self" {
             let Some(st) = self.self_ty.clone() else {
@@ -3307,7 +3312,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         "`{}` can only be called",
                         path.segments
                             .iter()
-                            .map(|s| s.ident.to_string())
+                            .map(|s| s.ident.unraw().to_string())
                             .collect::<Vec<_>>()
                             .join("::")
                     ),
@@ -3437,7 +3442,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let mut values: Vec<Option<Expr>> = vec![None; fields.len()];
         for fv in &s.fields {
             let name = match &fv.member {
-                syn::Member::Named(n) => n.to_string(),
+                syn::Member::Named(n) => n.unraw().to_string(),
                 syn::Member::Unnamed(i) => i.index.to_string(),
             };
             match fields.iter().position(|f| f.name == name) {
@@ -3512,7 +3517,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     fn resolve_value_or_type_path(&mut self, path: &syn::Path, span: Span) -> Option<ValueTarget> {
-        let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        let segs: Vec<String> = path
+            .segments
+            .iter()
+            .map(|s| s.ident.unraw().to_string())
+            .collect();
         if segs.len() == 1 && segs[0] == "Self" {
             return self.self_ty.clone().map(ValueTarget::SelfCtor);
         }
@@ -3567,7 +3576,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .path
             .segments
             .iter()
-            .map(|s| s.ident.to_string())
+            .map(|s| s.ident.unraw().to_string())
             .collect();
         if segs.len() == 1 {
             if let Some(id) = self.lookup_local(&segs[0]) {
