@@ -10,6 +10,8 @@
 //! against the [`ApiCatalog`]; `std` / `core` / `alloc` resolve into the
 //! language prelude.
 
+mod std_imports;
+
 use std::collections::{BTreeMap, BTreeSet};
 use syn::ext::IdentExt;
 
@@ -438,7 +440,7 @@ impl<'a> Resolver<'a> {
                 bound = true;
             }
         }
-        bound
+        bound || self.std_import(module, decl, &alias)
     }
 
     /// Resolve a path that must end at a module, enum or extern namespace.

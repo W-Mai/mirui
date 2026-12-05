@@ -1031,6 +1031,11 @@ impl Builder<'_> {
                 span,
                 "`union` is not supported in dynamic modules",
             ),
+            // The standard library crates are always there (`std`, `core`
+            // and `alloc` paths resolve into the prelude).
+            Item::ExternCrate(e)
+                if e.rename.is_none()
+                    && matches!(e.ident.to_string().as_str(), "std" | "core" | "alloc") => {}
             Item::ExternCrate(_) => self.diags.error(
                 codes::EXTERN_CRATE,
                 span,
