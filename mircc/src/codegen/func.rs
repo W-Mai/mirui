@@ -1733,7 +1733,15 @@ impl FnCx<'_, '_> {
                     entity: Some(entity),
                     off: 0,
                     ..
-                } => self.load_local(entity, 1)?,
+                } => {
+                    let access = if write_back {
+                        mirvm::format::CapabilityMask::HOST_WRITE
+                    } else {
+                        mirvm::format::CapabilityMask::HOST_READ
+                    };
+                    self.m.module.row_access = self.m.module.row_access.union(access);
+                    self.load_local(entity, 1)?
+                }
                 p => self.load(p, n, 0)?,
             }
             let mut params = u32::from(n);

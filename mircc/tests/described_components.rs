@@ -887,6 +887,70 @@ fn opaque_row_methods_change_components_in_place() {
     assert_eq!(before.0, 0);
 }
 
+/// `Text` rows of the mirui API change in place like the native loop.
+#[test]
+fn text_rows_change_in_place_like_native() {
+    use mirui::ui::widgets::text::Text;
+    const RELABEL: &str = r#"
+        use mirui::ui::widgets::text::Text;
+
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! {
+                Column (id: "list") {
+                    View (id: "a")
+                    View (id: "b")
+                }
+            }
+        }
+
+        #[system(export)]
+        fn relabel(q: query!(mut Text)) {
+            for t in q {
+                if t.has_valid_content() {
+                    let _ = t.try_set_str("tick");
+                }
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(RELABEL)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(VmRuntime::new());
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let mut native = Vec::new();
+    for (id, text) in [
+        ("a", Text::new("one")),
+        ("b", Text::new_bounded(8).unwrap()),
+    ] {
+        let e = entity(&vm.world, id);
+        vm.world.insert(e, text.clone());
+        native.push((e, text));
+    }
+    vm.add_system(handle.system("relabel").unwrap());
+    let before = vm_handles(&vm.world);
+    for _ in 0..300 {
+        vm.systems.run_all(&mut vm.world).unwrap();
+        for (_, t) in &mut native {
+            if t.has_valid_content() {
+                let _ = t.try_set_str("tick");
+            }
+        }
+    }
+    for (e, text) in &native {
+        let vm_text = vm.world.get::<Text>(*e).unwrap();
+        assert_eq!(vm_text.resolve(None), text.resolve(None));
+        assert_eq!(vm_text.has_valid_content(), text.has_valid_content());
+    }
+    assert_eq!(vm_handles(&vm.world), before);
+}
+
 fn vm_handles(world: &World) -> (usize, usize) {
     world
         .resource::<VmRuntime>()

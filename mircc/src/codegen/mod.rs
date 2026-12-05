@@ -110,6 +110,10 @@ pub struct CodegenModule {
     /// Blueprints of typed `#[compose]` functions; their ops index
     /// [`Self::functions`] and `MountBlueprint` indexes this table.
     pub blueprints: Vec<Vec<mirvm::format::BlueprintOp>>,
+    /// World access native calls need beyond their imports' own: a query
+    /// row passed as a `&self` / `&mut self` receiver is read or changed
+    /// in the World.
+    pub row_access: mirvm::format::CapabilityMask,
 }
 
 pub const SCOPED_STRINGS: u16 = 1 << 8;

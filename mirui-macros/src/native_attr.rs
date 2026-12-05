@@ -1676,6 +1676,11 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
                 }
             }
             let body = thunk_body(&c, &target, Some(&self_ty))?;
+            // `#[native(name = "..")]` renames the description only; the
+            // thunk calls the Rust method.
+            if let Some(name) = a.name {
+                c.name = name;
+            }
             if let Some(accessor) = &accessor {
                 // Described as `accessor.method`, called as
                 // `commands.accessor().method(..)`.

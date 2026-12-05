@@ -338,6 +338,7 @@ impl TextContent {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextContentError {
     Uninitialized,
@@ -488,7 +489,24 @@ impl Clone for Text {
     }
 }
 
+#[mirui::native]
 impl Text {
+    /// `Text::new` for typed code: a plain text showing a copy of
+    /// `content`.
+    #[doc(hidden)]
+    #[native(name = "new")]
+    pub fn __new(content: &str) -> Self {
+        Self::new(String::from(content))
+    }
+
+    /// `Text::label` for typed code.
+    #[doc(hidden)]
+    #[native(name = "label")]
+    pub fn __label(content: &str) -> Self {
+        Self::label(String::from(content))
+    }
+
+    #[native(skip)]
     pub fn new(content: impl Into<TextContent>) -> Self {
         Self {
             content: content.into(),
@@ -532,10 +550,12 @@ impl Text {
     }
 
     /// Creates a single-line label centered within its layout bounds.
+    #[native(skip)]
     pub fn label(content: impl Into<TextContent>) -> Self {
         Self::new(content).with_paragraph(ParagraphStyle::label())
     }
 
+    #[native(skip)]
     pub fn build(source: impl Into<Text>) -> TextBuilder {
         let text = source.into();
         let explicit = if text.paragraph == ParagraphStyle::default() {
@@ -556,6 +576,7 @@ impl Text {
     }
 
     /// Borrow the current text, resolving localized keys with the supplied translation resource. Missing translations fall back to the key. Typed callbacks can pass their `res!(optional I18n)` parameter directly; plain content needs no translation resource.
+    #[native(skip)]
     pub fn resolve<'a>(&'a self, i18n: Option<&'a I18n>) -> Cow<'a, str> {
         self.content.resolve(i18n)
     }
@@ -564,6 +585,7 @@ impl Text {
         self.content.is_localized()
     }
 
+    #[native(skip)]
     pub fn content(&self) -> &TextContent {
         &self.content
     }
@@ -580,16 +602,19 @@ impl Text {
         self.has_valid_content
     }
 
+    #[native(skip)]
     pub fn paragraph(&self) -> &ParagraphStyle {
         &self.paragraph
     }
 
+    #[native(skip)]
     pub fn set_content(&mut self, content: impl Into<TextContent>) -> &mut Self {
         self.try_set_content(content)
             .expect("text content exceeds its declared capacity");
         self
     }
 
+    #[native(skip)]
     pub fn try_set_content(
         &mut self,
         content: impl Into<TextContent>,
@@ -641,6 +666,7 @@ impl Text {
         self.try_set_content(alloc::string::String::from(value))
     }
 
+    #[native(skip)]
     pub fn try_set_bounded_slice(
         &mut self,
         formatted: Result<BoundedSliceWriter<'_>, fmt::Error>,
@@ -666,6 +692,7 @@ impl Text {
         Ok(self.commit_owned_content(writer.as_str()))
     }
 
+    #[native(skip)]
     pub fn try_set_bounded<const N: usize>(
         &mut self,
         args: fmt::Arguments<'_>,
@@ -717,6 +744,7 @@ impl Text {
         Err(error)
     }
 
+    #[native(skip)]
     pub fn set_paragraph(&mut self, paragraph: ParagraphStyle) -> &mut Self {
         self.paragraph = paragraph;
         self

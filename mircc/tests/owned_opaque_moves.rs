@@ -250,6 +250,63 @@ fn an_exclusive_and_a_shared_borrow_of_one_ticket_are_rejected() {
     assert!(errors[0].contains("error[M0227]"), "{errors:#?}");
 }
 
+/// `Text` is an `opaque(owned)` component of the mirui API: its builder
+/// moves it, its getters borrow it.
+#[test]
+fn a_text_moved_through_its_builder_runs_like_native() {
+    use mirui::ui::widgets::text::{ParagraphStyle, Text};
+    fn native() -> i32 {
+        let t = Text::new("hi");
+        let valid = t.has_valid_content();
+        let t = t.with_paragraph(ParagraphStyle::new());
+        let localized = t.is_localized();
+        let label = Text::label("ok");
+        let bounded = match Text::new_bounded(8) {
+            Ok(mut b) => {
+                let changed = b.try_set_str("abc") == Ok(true);
+                let capacity = b.capacity().unwrap_or(0) as i32;
+                capacity * 10 + i32::from(changed)
+            }
+            Err(_) => -1,
+        };
+        i32::from(valid)
+            + i32::from(localized) * 2
+            + i32::from(label.has_valid_content()) * 4
+            + bounded * 100
+    }
+    let source = r#"
+        use mirui::ui::widgets::text::{ParagraphStyle, Text};
+
+        fn probe() -> i32 {
+            let t = Text::new("hi");
+            let valid = t.has_valid_content();
+            let t = t.with_paragraph(ParagraphStyle::new());
+            let localized = t.is_localized();
+            let label = Text::label("ok");
+            let bounded = match Text::new_bounded(8) {
+                Ok(mut b) => {
+                    let changed = b.try_set_str("abc") == Ok(true);
+                    let capacity = b.capacity().unwrap_or(0) as i32;
+                    capacity * 10 + i32::from(changed)
+                }
+                Err(_) => -1,
+            };
+            i32::from(valid) + i32::from(localized) * 2 + i32::from(label.has_valid_content()) * 4 + bounded * 100
+        }
+    "#;
+    assert_eq!(run_probe(source), native());
+}
+
+/// Using a `Text` after its builder moved it is rejected, as rustc does
+/// (E0382).
+#[test]
+fn using_a_moved_text_is_rejected() {
+    let source = "use mirui::ui::widgets::text::{ParagraphStyle, Text};\nfn probe() -> i32 { let t = Text::new(\"hi\"); let u = t.with_paragraph(ParagraphStyle::new()); i32::from(t.is_localized() || u.is_localized()) }\n";
+    let errors = errors(source);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].contains("error[M0225]"), "{errors:#?}");
+}
+
 #[test]
 fn using_a_moved_ticket_is_rejected() {
     // Each case is rejected by rustc with E0382 (use of moved value).
