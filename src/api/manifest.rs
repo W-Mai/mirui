@@ -123,6 +123,15 @@ crate::native_manifest! {
         crate::ui::style::StylePreset,
         crate::ui::widgets::text_editing::TextSelection,
         crate::ui::widgets::text_editing::TextEditing,
+        crate::ui::layout::node::FlexWrap,
+        crate::ui::layout::node::JustifyContent,
+        crate::ui::layout::node::AlignItems,
+        crate::ui::layout::node::Position,
+        crate::render::font::FontToken,
+        crate::render::font::FontStack,
+        crate::ui::style::TransformStyleFields,
+        crate::ui::style::StyleFields,
+        crate::ui::style::ButtonStyleFields,
     ];
     impls: [
         crate::types::fixed::Fixed,
@@ -192,6 +201,14 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::TextSelection,
         crate::ui::widgets::text_editing::TextEditing,
         crate::ui::widgets::text_editing::Default_for_TextEditing,
+        crate::render::font::FontStack,
+        crate::render::font::From_FontToken_for_FontStack,
+        crate::ui::style::TransformStyleFields,
+        crate::ui::style::TransformStyleFields_fields,
+        crate::ui::style::StyleFields,
+        crate::ui::style::StyleFields_fields,
+        crate::ui::style::ButtonStyleFields,
+        crate::ui::style::ButtonStyleFields_fields,
     ];
     fns: [
         crate::core::i18n::locale,

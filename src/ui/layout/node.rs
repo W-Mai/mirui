@@ -12,6 +12,7 @@ pub enum FlexDirection {
     Stack,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FlexWrap {
     #[default]
@@ -19,6 +20,7 @@ pub enum FlexWrap {
     Wrap,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum JustifyContent {
     #[default]
@@ -30,6 +32,7 @@ pub enum JustifyContent {
     SpaceEvenly,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum AlignItems {
     #[default]
@@ -39,6 +42,7 @@ pub enum AlignItems {
     Stretch,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Position {
     #[default]

@@ -1807,6 +1807,73 @@ fn style_presets_are_values_with_native_consts_and_merges() {
 }
 
 #[test]
+fn opaque_fields_get_and_set_like_native_field_access() {
+    use mirui::ui::layout::{AlignItems, Position};
+    use mirui::ui::style::{StyleFields, TransformStyleFields};
+    use mirvm::native::NativeHandles;
+    let r = registry();
+    let mut handles = HandleTable::new();
+    let mut call_h = |index: u32, args: &[Val], out_len: usize| {
+        let mut out = vec![Val::UNIT; out_len];
+        let mut cx = NativeCx::pure().with_handles(&mut handles);
+        r.call(index, &mut cx, args, &mut out).unwrap();
+        out
+    };
+    let empty = |ty: &str| {
+        link(
+            &r,
+            "mirui",
+            r.find_const("mirui", ty, "EMPTY").unwrap().id.unwrap(),
+        )
+    };
+    let fields = call_h(empty("StyleFields"), &[], 1)[0];
+    let transform = call_h(empty("TransformStyleFields"), &[], 1)[0];
+
+    // `fields.align = Some(AlignItems::Center)`: the setter hands back the
+    // updated handle for the receiver.
+    let set = |name: &str| method(&r, "mirui", "StyleFields", name);
+    let fields = call_h(
+        set("set_align"),
+        &[fields, Val::u32(1), Val::u32(AlignItems::Center as u32)],
+        1,
+    )[0];
+    let fields = call_h(
+        set("set_position"),
+        &[fields, Val::u32(1), Val::u32(Position::Absolute as u32)],
+        1,
+    )[0];
+    let transform = call_h(
+        method(&r, "mirui", "TransformStyleFields", "set_opacity"),
+        &[transform, Val::u32(1), Val::u32(128)],
+        1,
+    )[0];
+    let fields = call_h(set("set_transform"), &[fields, transform], 1)[0];
+    let align = call_h(method(&r, "mirui", "StyleFields", "align"), &[fields], 2);
+    assert_eq!(align, [Val::u32(1), Val::u32(AlignItems::Center as u32)]);
+    let clip = call_h(
+        method(&r, "mirui", "StyleFields", "clip_children"),
+        &[fields],
+        2,
+    );
+    assert_eq!(clip[0], Val::u32(0));
+
+    let mut native = StyleFields::EMPTY;
+    native.align = Some(AlignItems::Center);
+    native.position = Some(Position::Absolute);
+    native.transform = TransformStyleFields {
+        opacity: Some(128),
+        ..TransformStyleFields::EMPTY
+    };
+    let thunk = handles
+        .get(fields)
+        .unwrap()
+        .downcast_ref::<StyleFields>()
+        .unwrap()
+        .clone();
+    assert_eq!(thunk, native);
+}
+
+#[test]
 fn same_local_ids_in_two_namespaces_do_not_collide() {
     let r = registry();
     let a = r.find_fn("ext_a", "ext_a::dot").unwrap();

@@ -33,12 +33,14 @@ use transitions::{
 macro_rules! transform_style_fields {
     ($($key:ident: $ty:ty => $prop:ident = $default:expr),+ $(,)?) => {
         /// Optional transform, origin, and offscreen opacity declarations.
+        #[mirui::native(opaque, fields)]
         #[doc(hidden)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct TransformStyleFields {
             $(pub $key: Option<$ty>,)+
         }
 
+        #[mirui::native]
         impl TransformStyleFields {
             pub const EMPTY: Self = Self { $($key: None,)+ };
             const MASK: u64 = 0 $(| StyleField::$key.bit())+;
@@ -137,6 +139,7 @@ macro_rules! declare_styles {
             }
         }
 
+        #[mirui::native(opaque, fields)]
         #[doc(hidden)]
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub struct StyleFields {
@@ -144,6 +147,7 @@ macro_rules! declare_styles {
             pub transform: TransformStyleFields,
         }
 
+        #[mirui::native]
         impl StyleFields {
             pub const EMPTY: Self = Self { $($key: None,)+ transform: TransformStyleFields::EMPTY };
 
@@ -200,12 +204,14 @@ macro_rules! declare_styles {
             }
         }
 
+        #[mirui::native(opaque, fields)]
         #[doc(hidden)]
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub struct ButtonStyleFields {
             $(pub $button: Option<$button_ty>,)*
         }
 
+        #[mirui::native]
         impl ButtonStyleFields {
             pub const EMPTY: Self = Self { $($button: None,)* };
 

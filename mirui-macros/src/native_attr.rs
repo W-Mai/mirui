@@ -24,6 +24,8 @@ fn p() -> TokenStream {
 #[derive(Default)]
 pub(crate) struct Args {
     opaque: bool,
+    /// Pub-field getters and setters on an opaque handle.
+    fields: bool,
     packed: bool,
     scalar: bool,
     ty_only: bool,
@@ -92,6 +94,7 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
         };
         match key.as_str() {
             "opaque" => args.opaque = true,
+            "fields" => args.fields = true,
             "packed" => args.packed = true,
             "scalar" => args.scalar = true,
             "ty_only" => args.ty_only = true,
@@ -1409,6 +1412,9 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                 param.bounds.push(syn::parse_quote!('static));
             }
             let (cg, _, _) = codec_g.split_for_impl();
+            if args.fields {
+                accessors = handle_accessors(&input)?;
+            }
             codec = if args.ty_only {
                 quote!()
             } else {
@@ -1438,7 +1444,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
             if args.packed {
                 kind = quote!(#p::TypeKind::Packed { slots: 1, fields: #fields_desc });
                 slots_expr = quote!(1usize);
-                accessors = packed_accessors(ident, &list)?;
+                accessors = field_accessors(ident, &list, quote!(#p::Receiver::Value))?;
             } else {
                 kind = quote!(#p::TypeKind::Struct { shape: #shape, fields: #fields_desc });
                 let tys: Vec<_> = list.iter().map(|(_, t, _)| t.clone()).collect();
@@ -1829,9 +1835,41 @@ fn strip_field_attrs(item: &mut DeriveInput) {
     }
 }
 
-/// Getter `field(self)` and setter `set_field(&mut self, value)` callables for
-/// a one-slot packed struct.
-fn packed_accessors(ident: &Ident, list: &[FieldInfo]) -> Result<TokenStream> {
+/// Getters and setters for the `pub` fields of an opaque handle type, except
+/// fields marked `#[native(skip)]`. A setter writes the updated handle back
+/// to its receiver.
+fn handle_accessors(input: &DeriveInput) -> Result<TokenStream> {
+    let p = p();
+    let fields = match &input.data {
+        Data::Struct(s) if matches!(s.fields, Fields::Named(_)) => &s.fields,
+        _ => {
+            return Err(Error::new(
+                input.ident.span(),
+                "`#[native(opaque, fields)]` needs a struct with named fields",
+            ));
+        }
+    };
+    if input.generics.type_params().next().is_some() {
+        return Err(Error::new(
+            input.generics.span(),
+            "`#[native(opaque, fields)]` does not support generic types",
+        ));
+    }
+    let mut list = Vec::new();
+    for f in fields {
+        let mut attrs = f.attrs.clone();
+        if !is_pub(&f.vis) || strip_native_attrs(&mut attrs)?.skip {
+            continue;
+        }
+        let id = f.ident.as_ref().expect("named field");
+        list.push((id.to_string(), f.ty.clone(), quote!(#id)));
+    }
+    field_accessors(&input.ident, &list, quote!(#p::Receiver::Ref))
+}
+
+/// Getter `field(self)` and setter `set_field(&mut self, value)` callables;
+/// the setter returns the updated receiver in its first result slots.
+fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Result<TokenStream> {
     let p = p();
     let self_ty: Type = syn::parse_quote!(#ident);
     let self_tr = ty_ref(&self_ty)?;
@@ -1841,13 +1879,13 @@ fn packed_accessors(ident: &Ident, list: &[FieldInfo]) -> Result<TokenStream> {
         let tr = ty_ref(ty)?;
         let set_name = format!("set_{name}");
         fns.push(quote!(#p::FnDesc {
-            name: #name, receiver: #p::Receiver::Value, params: &[],
+            name: #name, receiver: #getter, params: &[],
             ret: #tr, caps: #p::Caps::PURE, is_const: true,
         }));
         fns.push(quote!(#p::FnDesc {
             name: #set_name, receiver: #p::Receiver::RefMut,
             params: &[#p::ParamDesc { name: "value", ty: #tr }],
-            ret: #p::TyRef::Unit, caps: #p::Caps::PURE, is_const: false,
+            ret: #p::TyRef::Unit, caps: #p::Caps::PURE, is_const: true,
         }));
         thunks.push((
             format_ident!("__get_{}", name),

@@ -1059,6 +1059,7 @@ impl crate::core::cache::HasSize for Font {
 /// Identifier for a font slot, parallel to `ColorToken`. Widget styles
 /// reference a token rather than a concrete `Font` so the theme can
 /// swap fonts without touching widgets.
+#[mirui::native]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FontToken {
     Default,
@@ -1067,12 +1068,14 @@ pub enum FontToken {
     Custom(Cow<'static, str>),
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct FontStack {
     primary: FontToken,
     fallbacks: Cow<'static, [FontToken]>,
 }
 
+#[mirui::native]
 impl FontStack {
     pub const fn new(primary: FontToken) -> Self {
         Self {
@@ -1081,19 +1084,23 @@ impl FontStack {
         }
     }
 
+    #[native(skip)]
     pub fn with_fallbacks(mut self, fallbacks: impl Into<Cow<'static, [FontToken]>>) -> Self {
         self.fallbacks = fallbacks.into();
         self
     }
 
+    #[native(skip)]
     pub const fn primary(&self) -> &FontToken {
         &self.primary
     }
 
+    #[native(skip)]
     pub fn fallbacks(&self) -> &[FontToken] {
         &self.fallbacks
     }
 
+    #[native(skip)]
     pub fn iter(&self) -> impl Iterator<Item = &FontToken> {
         core::iter::once(&self.primary).chain(self.fallbacks.iter())
     }
@@ -1130,6 +1137,7 @@ impl TryFrom<&FontToken> for mirui_schema::font::BuiltinFontToken {
     }
 }
 
+#[mirui::native(name = "From_FontToken_for_FontStack")]
 impl From<FontToken> for FontStack {
     fn from(primary: FontToken) -> Self {
         Self::new(primary)
