@@ -194,13 +194,15 @@ impl DynamicModelSlot {
     /// existing `Signal` identity for compatible fields (including `StringSlot` <-> `ConstStr`,
     /// `Option<T>` `None` <-> `Some(T)` with matching inner type, and `Enum` with remapped
     /// `type_id`), remapping `ConstStr` indices into `new_view` when retained.
+    /// Returns the indices of the fields that took their schema default.
     pub fn migrate_schema(
         &mut self,
         new_fields: &[(&str, Val, u16)],
         old_view: ModuleView<'_>,
         new_view: ModuleView<'_>,
-    ) {
+    ) -> Vec<usize> {
         let mut old = core::mem::take(&mut self.fields);
+        let mut fresh = Vec::new();
         let mut migrated = Vec::with_capacity(new_fields.len());
         for &(fname, default_val, new_flags) in new_fields {
             let observed = (new_flags & ModelFieldSchema::FLAG_OBSERVED) != 0;
@@ -225,6 +227,7 @@ impl DynamicModelSlot {
                 }
                 migrated.push(existing);
             } else {
+                fresh.push(migrated.len());
                 migrated.push(DynamicField {
                     name: String::from(fname),
                     value: default_val,
@@ -239,6 +242,7 @@ impl DynamicModelSlot {
         self.dirty_low = 0;
         self.dirty_overflow.clear();
         self.dirty_overflow.resize(overflow_words, 0);
+        fresh
     }
 
     /// Release field storage when the owning module is unloaded while preserving

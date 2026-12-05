@@ -2831,6 +2831,81 @@ impl VmRuntime {
         Ok(())
     }
 
+    /// Give the fields a hot reload added or retyped on a migrated instance
+    /// the values its initialiser gives them: the initialiser runs on a
+    /// temporary instance standing in for it, and only those fields move
+    /// over.
+    fn refill_model_fields(
+        &mut self,
+        world: &mut World,
+        module_id: ModuleId,
+        refills: &[(u16, ModelSlotId, Vec<usize>)],
+    ) -> Result<(), VmError> {
+        for (model_idx, slot_id, fresh) in refills {
+            let (init_fn, name, fields) = {
+                let view = self
+                    .get_module(module_id)
+                    .ok_or(VmError::ModuleNotFound)?
+                    .view();
+                let Some(model) = view.iter_models().nth(usize::from(*model_idx)).flatten() else {
+                    continue;
+                };
+                if model.init_fn == ModelSchema::NO_INIT {
+                    continue;
+                }
+                let name = String::from(view.get_str(model.name_str_idx).unwrap_or_default());
+                let fields: Vec<(String, Val, u16)> = (0..model.field_count)
+                    .filter_map(|f| model.get_field(f))
+                    .map(|field| {
+                        let fname = view.get_str(field.name_str_idx).unwrap_or_default();
+                        (String::from(fname), field.default_val, field.flags)
+                    })
+                    .collect();
+                (model.init_fn, name, fields)
+            };
+            let fields: Vec<(&str, Val, u16)> = fields
+                .iter()
+                .map(|(fname, val, flags)| (fname.as_str(), *val, *flags))
+                .collect();
+            let temp = self.alloc_model_slot(DynamicModelSlot::new(module_id, name, &fields));
+            // The initialiser addresses the instance by its Model's selector.
+            let swap = |rt: &mut Self, slot: ModelSlotId| {
+                rt.get_module_mut(module_id)
+                    .and_then(|m| m.model_slots.get_mut(usize::from(*model_idx)))
+                    .map(|s| core::mem::replace(s, slot))
+            };
+            swap(self, temp);
+            let ctx = ExecContext {
+                default_model_slot: Some(temp),
+                ..ExecContext::default()
+            };
+            let ran = self.call_inner(world, module_id, FnId(init_fn), &[], ctx);
+            swap(self, *slot_id);
+            if ran.is_ok() {
+                for &index in fresh {
+                    let value = core::mem::replace(
+                        &mut self.model_slots[temp.0 as usize].fields[index].value,
+                        Val::UNIT,
+                    );
+                    self.model_slots[slot_id.0 as usize].fields[index].value = value;
+                }
+            }
+            let rest: Vec<Val> = self.model_slots[temp.0 as usize]
+                .fields
+                .iter()
+                .map(|field| field.value)
+                .collect();
+            for value in rest {
+                if value.as_string_slot().is_ok() || value.as_vec_handle().is_some() {
+                    self.drop_value(module_id, value);
+                }
+            }
+            self.release_model_slot(temp);
+            ran?;
+        }
+        Ok(())
+    }
+
     fn reload_module_inner(
         &mut self,
         world: &mut World,
@@ -2935,6 +3010,7 @@ impl VmRuntime {
         let mut updated_slots = Vec::with_capacity(new_models.len());
         let mut newly_allocated_slots = Vec::new();
         let mut created = Vec::new();
+        let mut refills = Vec::new();
         for (idx, model) in new_models.iter().enumerate() {
             let name = new_view.get_str(model.name_str_idx).expect("verified str");
             let mut new_fields = Vec::with_capacity(usize::from(model.field_count));
@@ -2947,11 +3023,14 @@ impl VmRuntime {
                 let slot_id = existing_slots[pos];
                 self.model_slots[slot_id.0 as usize].name = String::from(name);
                 self.model_slots[slot_id.0 as usize].owner_module = Some(module_id);
-                self.model_slots[slot_id.0 as usize].migrate_schema(
+                let fresh = self.model_slots[slot_id.0 as usize].migrate_schema(
                     &new_fields,
                     old_view,
                     new_view,
                 );
+                if !fresh.is_empty() {
+                    refills.push((idx as u16, slot_id, fresh));
+                }
                 updated_slots.push(slot_id);
             } else {
                 let slot_id =
@@ -3146,7 +3225,10 @@ impl VmRuntime {
         let pending_before = self.pending_effects.len();
         // Instances that did not exist before run their initialiser first;
         // migrated ones keep their live values.
-        let mut remount_err = self.run_model_inits(world, module_id, &created).err();
+        let mut remount_err = self
+            .run_model_inits(world, module_id, &created)
+            .and_then(|()| self.refill_model_fields(world, module_id, &refills))
+            .err();
         for remount in &remounts {
             if remount_err.is_some() {
                 break;

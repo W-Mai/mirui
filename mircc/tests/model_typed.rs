@@ -75,6 +75,19 @@ fn typed_fields_survive_a_reload() {
 
     VmRuntime::reload_module(&mut app.world, id, &module()).expect("reload");
     assert_eq!(add(&mut app), "333");
+
+    // A retyped and an added field take the values `new()` gives them; the
+    // others keep theirs.
+    let changed = SOURCE
+        .replace(
+            "pub items: Vec<i32>,",
+            "pub items: Vec<u8>,\n            pub extra: i32,",
+        )
+        .replace("items: Vec::new(),", "items: Vec::new(), extra: 5000,")
+        .replace("self.total = ", "self.total = self.extra + ");
+    let changed = compile_with(&compiler, &changed).unwrap_or_else(|error| panic!("{error}"));
+    VmRuntime::reload_module(&mut app.world, id, &changed).expect("reload");
+    assert_eq!(add(&mut app), "5144");
 }
 
 #[test]

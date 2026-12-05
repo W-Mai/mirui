@@ -172,3 +172,67 @@ fn a_trapping_initialiser_rolls_the_reload_back() {
         "the old module keeps running"
     );
 }
+
+/// `A { n = 1, m = 0 }` whose initialiser writes `n = 7, m = 9`, or traps.
+fn with_new_field(traps: bool) -> Module {
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::MODELS);
+    let a = b.add_model(
+        "A",
+        false,
+        &[("n", OBSERVED, Val::i32(1)), ("m", OBSERVED, Val::i32(0))],
+    );
+    let code = if traps {
+        vec![Inst::new(Op::Trap, 0, 1)]
+    } else {
+        vec![
+            Inst::new(Op::PushSmallI32, 0, 7),
+            Inst::new(Op::ModelStoreField, 0, 0),
+            Inst::new(Op::PushSmallI32, 0, 9),
+            Inst::new(Op::ModelStoreField, 0, 1),
+            Inst::op(Op::Return),
+        ]
+    };
+    let init = b.add_function_slots(
+        "A::init",
+        FunctionFlags::NONE,
+        FunctionSlots {
+            param_slots: 0,
+            ret_slots: 0,
+            local_slots: 0,
+            max_stack: 2,
+        },
+        code,
+    );
+    b.set_model_init(a, init);
+    Module::from_mrvm(b.encode()).unwrap()
+}
+
+/// Field `index` of `slot`.
+fn field_at(world: &World, slot: ModelSlotId, index: usize) -> (Val, u32) {
+    let rt = world.resource::<VmRuntime>().unwrap();
+    let field = &rt.get_model_slot(slot).unwrap().fields[index];
+    (field.value, field.signal.get_untracked())
+}
+
+#[test]
+fn hot_reload_initialises_the_fields_it_adds() {
+    let mut app = App::headless(64, 64);
+    let id = VmRuntime::instantiate_module(&mut app.world, &module(false)).unwrap();
+    VmRuntime::call(&mut app.world, id, FnId(0), &[]).unwrap();
+    let a = slots(&app.world, id)[0];
+
+    let error = VmRuntime::reload_module(&mut app.world, id, &with_new_field(true)).unwrap_err();
+    trapped_in(error, 0);
+    assert_eq!(field(&app.world, a), (Val::i32(8), 1), "rolled back");
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    assert_eq!(rt.get_model_slot(a).unwrap().fields.len(), 1);
+
+    VmRuntime::reload_module(&mut app.world, id, &with_new_field(false)).unwrap();
+    assert_eq!(slots(&app.world, id)[0], a);
+    assert_eq!(field_at(&app.world, a, 0), (Val::i32(8), 1), "kept");
+    assert_eq!(
+        field_at(&app.world, a, 1),
+        (Val::i32(9), 0),
+        "from the initialiser"
+    );
+}
