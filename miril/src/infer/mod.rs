@@ -22,6 +22,7 @@ mod consteval;
 mod exhaust;
 mod expr;
 mod format;
+mod inline;
 mod iter;
 mod method;
 mod mono;

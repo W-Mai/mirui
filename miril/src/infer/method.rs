@@ -57,9 +57,7 @@ impl FnCx<'_, '_> {
             let t = self.shallow(&cur.ty);
             match &t {
                 Ty::Error => {
-                    for a in args {
-                        let _ = self.expr(a, None);
-                    }
+                    self.discard_args(args.iter().copied());
                     return err_expr(span);
                 }
                 Ty::Infer(_) => {
@@ -249,9 +247,7 @@ impl FnCx<'_, '_> {
                 }
                 other => {
                     let shown = self.show(&other);
-                    for a in args {
-                        let _ = self.expr(a, None);
-                    }
+                    self.discard_args(args.iter().copied());
                     let mut d = Diagnostic::error(
                         codes::NO_METHOD,
                         span,
@@ -300,9 +296,7 @@ impl FnCx<'_, '_> {
                 _ => false,
             });
         let Some(entry) = found else {
-            for a in args {
-                let _ = self.expr(a, None);
-            }
+            self.discard_args(args.iter().copied());
             self.error(
                 codes::NO_METHOD,
                 span,

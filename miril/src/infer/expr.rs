@@ -3631,9 +3631,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         };
         if p.qself.is_some() {
             let Some(target) = self.qualified_target(p, span) else {
-                for a in &c.args {
-                    let _ = self.expr(a, None);
-                }
+                self.discard_args(&c.args);
                 return err_expr(span);
             };
             let args: Vec<&syn::Expr> = c.args.iter().collect();
@@ -3662,9 +3660,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
         }
         let Some(target) = self.resolve_value_path(&p.path, span) else {
-            for a in &c.args {
-                let _ = self.expr(a, None);
-            }
+            self.discard_args(&c.args);
             return err_expr(span);
         };
         let args: Vec<&syn::Expr> = c.args.iter().collect();
