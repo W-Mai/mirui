@@ -718,6 +718,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     pub fn stmts(&mut self, stmts: &[syn::Stmt], expected: Option<&Ty>, span: Span) -> Expr {
+        let inlined = self.inline_iterator_lets(stmts);
+        let stmts = inlined.as_deref().unwrap_or(stmts);
         let mut out = Vec::new();
         let mut tail = None;
         let mut diverges = false;

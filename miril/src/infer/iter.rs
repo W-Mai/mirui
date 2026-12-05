@@ -15,7 +15,7 @@ use super::expr::{FnCx, err_expr};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::thir::*;
 
-const SOURCES: &[&str] = &[
+pub(super) const SOURCES: &[&str] = &[
     "iter",
     "iter_mut",
     "into_iter",
@@ -25,7 +25,7 @@ const SOURCES: &[&str] = &[
     "split",
     "drain",
 ];
-const ADAPTERS: &[&str] = &[
+pub(super) const ADAPTERS: &[&str] = &[
     "map",
     "filter",
     "filter_map",
@@ -43,7 +43,7 @@ const ADAPTERS: &[&str] = &[
     "inspect",
     "map_while",
 ];
-const TERMINALS: &[&str] = &[
+pub(super) const TERMINALS: &[&str] = &[
     "for_each",
     "count",
     "sum",
