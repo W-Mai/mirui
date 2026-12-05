@@ -548,7 +548,12 @@ impl FnCx<'_, '_> {
                 return err_expr(span);
             }
         };
-        if self.in_const && !desc.is_const {
+        // Native `style!` builds a constant preset's presence and
+        // transitions as `'static` lists; the dynamic expansion calls these
+        // builders, so the constant is evaluated where it is used.
+        let style_builder = self.style_builders
+            && ["with_enter", "with_exit", "with_transition"].contains(&desc.name);
+        if self.in_const && !desc.is_const && !style_builder {
             self.error(
                 codes::NOT_CONST,
                 span,

@@ -37,6 +37,9 @@ pub(crate) struct FnCx<'c, 'a> {
     pub next_label: u32,
     pub tmp: u32,
     pub in_const: bool,
+    /// Lowering the builder calls a `style!` expansion makes: in a
+    /// constant they stand for the `'static` lists native `style!` builds.
+    pub style_builders: bool,
     /// The `ui!(compose ..)` instances whose templates are being expanded,
     /// innermost last.
     pub niche_frames: Vec<super::ui::NicheFrame>,
@@ -307,6 +310,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             next_label: 0,
             tmp: 0,
             in_const: false,
+            style_builders: false,
             niche_frames: Vec::new(),
             or_binds: Vec::new(),
             deferred: Vec::new(),

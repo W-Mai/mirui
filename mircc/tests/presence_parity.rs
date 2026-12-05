@@ -444,11 +444,13 @@ fn page_slide_and_fade_accept_spring_presets() {
 #[test]
 fn invalid_presence_constants_report_the_expression() {
     let error = mircc::Compiler::new()
+        .with_new_pipeline()
         .compile_str("const BAD: Presence = SNAPPY.opacity(256);")
         .expect_err("invalid opacity must fail compilation");
     assert!(
         error
             .to_string()
-            .contains("invalid constant presence expression")
+            .contains("literal `256` is out of range for `u8`"),
+        "{error}"
     );
 }

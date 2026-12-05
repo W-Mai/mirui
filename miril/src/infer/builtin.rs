@@ -1311,7 +1311,12 @@ impl FnCx<'_, '_> {
                     .map(|t| respan_generated(t, at))
                     .and_then(syn::parse2::<syn::Expr>);
                 match expanded {
-                    Ok(e) => self.expr(&e, expected),
+                    Ok(e) => {
+                        let outer = std::mem::replace(&mut self.style_builders, true);
+                        let lowered = self.expr(&e, expected);
+                        self.style_builders = outer;
+                        lowered
+                    }
                     Err(e) => {
                         self.error(codes::MACRO_EXPANSION, span, e.to_string());
                         err_expr(span)
