@@ -29,6 +29,7 @@ mod iter;
 mod iter_values;
 mod method;
 mod mono;
+mod moves;
 mod opaque;
 mod pat;
 mod system;
@@ -201,6 +202,7 @@ pub fn check_crate(
     while let Some(id) = cx.queue.pop_front() {
         cx.lower_fn_instance(id);
     }
+    cx.check_moves();
     *diags = std::mem::take(&mut cx.diags);
     if diags.has_errors() {
         return None;

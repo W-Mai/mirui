@@ -68,6 +68,8 @@ codes! {
     TRAIT_BOUND = "M0222", help = "add the missing bound to the generic parameter, or implement the trait for the type";
     IMPL_MISMATCH = "M0223", help = "write the impl item exactly as the trait declares it: same kind, generic parameters, parameter and return types, and no extra bounds";
     CLOSURE_BORROW = "M0224", help = "copy what the closure needs into a local before the call, or use it only inside the closure";
+    USE_AFTER_MOVE = "M0225", help = "borrow the value (`&x`) instead of moving it, call `.clone()` where it is moved, or assign it a new value before using it again";
+    MOVE_OUT_OF_BORROW = "M0226", help = "borrow the value instead of moving it, or `.clone()` it";
 
     // Rejected constructs (design §6, marked ↪).
     GENERICS = "M0300", help = "write the function or type for each concrete type it is used with";
