@@ -17,7 +17,7 @@ pub trait ModelChildField<M: Model>: 'static {
 
 /// Safe projection of data and metadata from one registered root.
 #[doc(hidden)]
-pub trait ModelPath<R: Model>: Copy + 'static {
+pub trait ModelPath<R: Model>: Clone + 'static {
     type Target: Model;
 
     fn read<'a>(&self, value: &'a R) -> &'a Self::Target;
@@ -83,9 +83,9 @@ impl<P, F> ModelPathThen<P, F> {
 
 impl<P: Copy, F> Copy for ModelPathThen<P, F> {}
 
-impl<P: Copy, F> Clone for ModelPathThen<P, F> {
+impl<P: Clone, F> Clone for ModelPathThen<P, F> {
     fn clone(&self) -> Self {
-        *self
+        Self::new(self.parent.clone())
     }
 }
 

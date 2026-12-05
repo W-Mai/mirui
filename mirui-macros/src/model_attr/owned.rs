@@ -109,7 +109,7 @@ pub(super) fn expand(
         let path = field_type(name, field.index);
         let attrs = &field.cfg_attrs;
         quote! {
-            #(#attrs)* #field_name: ::mirui::core::model::ChildNode::new::<__MiruiRoot, ::mirui::core::model::ModelPathThen<__MiruiPath, #path #args>>(__root, __owner, ::mirui::core::model::ModelPathThen::new(__path), __value.as_deref_mut().map(|__value| ::mirui::core::model::OwnedModel::storage_mut(&mut __value.#field_name))),
+            #(#attrs)* #field_name: ::mirui::core::model::ChildNode::new::<__MiruiRoot, ::mirui::core::model::ModelPathThen<__MiruiPath, #path #args>>(__root, __owner, ::mirui::core::model::ModelPathThen::new(::core::clone::Clone::clone(&__path)), __value.as_deref_mut().map(|__value| ::mirui::core::model::OwnedModel::storage_mut(&mut __value.#field_name))),
         }
     });
     let begins = fields.iter().map(|field| {

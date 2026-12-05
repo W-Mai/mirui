@@ -100,7 +100,7 @@ impl<M: Model> ChildNode<M> {
             metadata: ModelMetadata::register::<R, P>(
                 root,
                 owner,
-                path,
+                path.clone(),
                 storage.as_deref_mut().map(|storage| &mut storage.value),
             ),
             access: Rc::new(super::projection::Projection::<R, P> {
@@ -221,7 +221,7 @@ impl<M: Model> ModelMetadata<M> {
         let OwnerState::Bound(world) = owner.0 else {
             panic!("model metadata requires a registered owner");
         };
-        let sources = M::instance_sources(value.as_deref());
+        let sources = M::sources();
         let derived_sources = M::derived_sources();
         let watches = M::watches();
         let lifetime = super::identity::ModelLifetime::new();

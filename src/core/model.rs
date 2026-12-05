@@ -29,7 +29,9 @@ pub use set::ModelSet;
 pub use set::{ModelSetHandle, ModelSetOwned};
 
 #[doc(hidden)]
-pub use dynamic::{DYN_MAX_DEPTH, DynModel, DynNode, ErasedModelHost};
+pub use dynamic::{
+    DYN_MAX_DEPTH, DynChildInit, DynModel, DynNode, DynRoot, DynStep, ErasedModelHost,
+};
 #[doc(hidden)]
 pub use identity::ModelRef;
 #[doc(hidden)]
@@ -206,15 +208,6 @@ pub trait Model: ModelMethods + Sized + 'static {
 
     #[doc(hidden)]
     fn sources() -> Self::Sources;
-
-    /// The sources of the instance `value`, or of a member not yet active
-    /// when `None`. An instance whose observers live with its value (a
-    /// dynamic model's host) overrides it.
-    #[doc(hidden)]
-    fn instance_sources(value: Option<&Self>) -> Self::Sources {
-        let _ = value;
-        Self::sources()
-    }
 
     #[doc(hidden)]
     fn publish(sources: &Self::Sources, changes: Self::ObservationChanges);

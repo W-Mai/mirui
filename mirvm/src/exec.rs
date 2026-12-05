@@ -474,7 +474,7 @@ fn call_in_update(
         return Err(error);
     }
     let mut outcome = None;
-    model.update(|| {
+    model.update(|_| {
         let result = call_frame_plain(rt, world, call, fuel).and_then(|(base, count)| {
             let accepted = finish_update(rt, world, &call, fuel, slot, site, base, count)?;
             Ok(((base, count), accepted))

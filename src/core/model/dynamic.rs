@@ -2,17 +2,19 @@
 //! bytecode VM: the host keeps the values and their observers, and a native
 //! root runs its transactions, so an update is accepted, rejected, nested
 //! and published exactly as a declared model's is. An instance's owned
-//! children are child nodes of its root, as a declared model's are: their
-//! updates are the root's.
+//! children, single instances or a [`ModelList`] of them, are child nodes
+//! of its root, as a declared model's are: their updates are the root's.
 
+use alloc::boxed::Box;
 use alloc::rc::{Rc, Weak};
 use alloc::vec::Vec;
 use core::any::Any;
+use core::cell::{OnceCell, RefCell};
 
 use super::{
-    BindingOwner, ChildNode, Model, ModelChildren, ModelHandle, ModelItemId, ModelMetadata,
-    ModelMethods, ModelPath, ModelRef, ModelRoot, ModelUpdate, ModelWatch, OwnedModel,
-    OwnedStorage, RegisteredModel, projection::RootPath,
+    BindingOwner, ChildNode, Model, ModelChildren, ModelHandle, ModelItemId, ModelList,
+    ModelListOwned, ModelMetadata, ModelMethods, ModelPath, ModelRef, ModelRoot, ModelUpdate,
+    ModelWatch, OwnedModel, OwnedStorage, RegisteredModel, projection::RootPath,
 };
 use crate::core::reactive::ModelSource;
 
@@ -29,12 +31,18 @@ pub trait ErasedModelHost {
     fn discard(&self);
 }
 
-/// One dynamic instance and the instances it owns, by the order its schema
-/// lists them.
+/// One dynamic instance and what it owns, by the order its schema lists it.
 #[doc(hidden)]
 pub struct DynNode {
     pub host: Rc<dyn ErasedModelHost>,
-    pub children: Vec<DynNode>,
+    pub children: Vec<DynChildInit>,
+}
+
+/// An owned child of a dynamic instance: one instance, or a list of them.
+#[doc(hidden)]
+pub enum DynChildInit {
+    Model(DynNode),
+    List(Vec<DynNode>),
 }
 
 /// The value a dynamic instance holds: only its host, as the fields live
@@ -42,102 +50,372 @@ pub struct DynNode {
 #[doc(hidden)]
 pub struct DynRoot {
     host: Rc<dyn ErasedModelHost>,
-    children: Vec<DynOwned>,
+    children: Vec<DynChild>,
+}
+
+enum DynChild {
+    Model(DynOwned),
+    List(ModelListOwned<DynRoot>),
 }
 
 impl DynRoot {
-    fn new(node: DynNode) -> Self {
+    /// The value of `node` and everything it owns.
+    pub fn new(node: DynNode) -> Self {
         Self {
             host: node.host,
             children: node
                 .children
                 .into_iter()
-                .map(|child| Self::new(child).into())
+                .map(|child| match child {
+                    DynChildInit::Model(node) => DynChild::Model(Self::new(node).into()),
+                    DynChildInit::List(items) => {
+                        DynChild::List(items.into_iter().map(Self::new).collect())
+                    }
+                })
                 .collect(),
         }
     }
 
-    fn discard_all(&self) {
-        self.host.discard();
-        for child in &self.children {
-            child.0.value.discard_all();
+    /// The host of this instance's fields.
+    pub fn host(&self) -> &Rc<dyn ErasedModelHost> {
+        &self.host
+    }
+
+    /// Owned list `index` of the schema.
+    pub fn list_mut(&mut self, index: u16) -> Option<&mut ModelList<DynRoot>> {
+        match self.children.get_mut(usize::from(index))? {
+            DynChild::List(list) => Some(&mut list.storage_mut().value),
+            DynChild::Model(_) => None,
         }
+    }
+
+    /// Owned list `index` of the schema.
+    pub fn list(&self, index: u16) -> Option<&ModelList<DynRoot>> {
+        match self.children.get(usize::from(index))? {
+            DynChild::List(list) => Some(&list.storage().value),
+            DynChild::Model(_) => None,
+        }
+    }
+
+    fn child(&self, index: u16) -> Option<&DynRoot> {
+        match self.children.get(usize::from(index))? {
+            DynChild::Model(child) => Some(&child.0.value),
+            DynChild::List(_) => None,
+        }
+    }
+
+    fn child_mut(&mut self, index: u16) -> Option<&mut DynRoot> {
+        match self.children.get_mut(usize::from(index))? {
+            DynChild::Model(child) => Some(&mut child.0.value),
+            DynChild::List(_) => None,
+        }
+    }
+
+    /// Every host of this instance's tree, its own first.
+    pub fn for_each_host(&self, visit: &mut dyn FnMut(&Rc<dyn ErasedModelHost>)) {
+        visit(&self.host);
+        for child in &self.children {
+            match child {
+                DynChild::Model(child) => child.0.value.for_each_host(visit),
+                DynChild::List(list) => {
+                    for item in list.storage().value.iter() {
+                        item.0.value.for_each_host(visit);
+                    }
+                }
+            }
+        }
+    }
+
+    fn discard_all(&self) {
+        self.for_each_host(&mut |host| host.discard());
     }
 }
 
-/// Deepest chain of owned children below a dynamic root.
+/// Deepest chain of owned instances below a dynamic root, list items
+/// included.
 pub const DYN_MAX_DEPTH: usize = 16;
 
-/// The owned child an instance is, as child indices from its root.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DynPath {
+/// A native path to a dynamic instance, erased so one type serves any
+/// depth.
+trait ErasedPath<R: Model> {
+    fn erased_read<'a>(&self, value: &'a R) -> &'a DynRoot;
+    fn erased_write<'a>(&self, value: &'a mut R) -> &'a mut DynRoot;
+    fn erased_metadata(
+        &self,
+        root: &ModelMetadata<R>,
+        read: &mut dyn FnMut(&ModelMetadata<DynRoot>),
+    );
+    fn erased_update(
+        &self,
+        value: &mut R,
+        pending: &mut R::PendingWatches,
+        update: &mut ModelUpdate<'_, DynRoot>,
+    ) -> bool;
+}
+
+impl<R: Model, P: ModelPath<R, Target = DynRoot>> ErasedPath<R> for P {
+    fn erased_read<'a>(&self, value: &'a R) -> &'a DynRoot {
+        ModelPath::read(self, value)
+    }
+    fn erased_write<'a>(&self, value: &'a mut R) -> &'a mut DynRoot {
+        ModelPath::write(self, value)
+    }
+    fn erased_metadata(
+        &self,
+        root: &ModelMetadata<R>,
+        read: &mut dyn FnMut(&ModelMetadata<DynRoot>),
+    ) {
+        ModelPath::metadata(self, root, read);
+    }
+    fn erased_update(
+        &self,
+        value: &mut R,
+        pending: &mut R::PendingWatches,
+        update: &mut ModelUpdate<'_, DynRoot>,
+    ) -> bool {
+        ModelPath::update(self, value, pending, update)
+    }
+}
+
+/// The path of a dynamic instance: a native path to the dynamic instance
+/// it descends from, then single-instance child indices. Children of any
+/// depth share this type, so registering them does not nest path types.
+#[doc(hidden)]
+pub struct DynPath<R: Model> {
+    base: Rc<dyn ErasedPath<R>>,
     steps: [u16; DYN_MAX_DEPTH],
     len: u8,
 }
 
-impl DynPath {
-    const ROOT: Self = Self {
-        steps: [0; DYN_MAX_DEPTH],
-        len: 0,
-    };
+impl<R: Model> Clone for DynPath<R> {
+    fn clone(&self) -> Self {
+        Self {
+            base: Rc::clone(&self.base),
+            steps: self.steps,
+            len: self.len,
+        }
+    }
+}
+
+impl<R: Model> DynPath<R> {
+    fn of<P: ModelPath<R, Target = DynRoot>>(path: P) -> Self {
+        match (&path as &dyn Any).downcast_ref::<Self>() {
+            Some(path) => path.clone(),
+            None => Self {
+                base: Rc::new(path),
+                steps: [0; DYN_MAX_DEPTH],
+                len: 0,
+            },
+        }
+    }
 
     fn steps(&self) -> &[u16] {
         &self.steps[..usize::from(self.len)]
     }
 
-    fn then(mut self, index: u16) -> Self {
-        let len = usize::from(self.len);
+    fn then(&self, index: u16) -> Self {
+        let mut path = self.clone();
+        let len = usize::from(path.len);
         assert!(len < DYN_MAX_DEPTH, "dynamic model children nest too deep");
-        self.steps[len] = index;
-        self.len += 1;
-        self
+        path.steps[len] = index;
+        path.len += 1;
+        path
     }
 }
 
-impl ModelPath<DynRoot> for DynPath {
+fn walk<'a>(value: &'a DynRoot, steps: &[u16]) -> &'a DynRoot {
+    steps.iter().fold(value, |value, &i| {
+        value
+            .child(i)
+            .expect("a dynamic path names an owned instance")
+    })
+}
+
+fn walk_mut<'a>(value: &'a mut DynRoot, steps: &[u16]) -> &'a mut DynRoot {
+    let mut value = value;
+    for &i in steps {
+        value = value
+            .child_mut(i)
+            .expect("a dynamic path names an owned instance");
+    }
+    value
+}
+
+impl<R: Model> ModelPath<R> for DynPath<R> {
     type Target = DynRoot;
 
-    fn read<'a>(&self, value: &'a DynRoot) -> &'a DynRoot {
-        self.steps()
-            .iter()
-            .fold(value, |value, &i| &value.children[usize::from(i)].0.value)
+    fn read<'a>(&self, value: &'a R) -> &'a DynRoot {
+        walk(self.base.erased_read(value), self.steps())
     }
 
-    fn write<'a>(&self, value: &'a mut DynRoot) -> &'a mut DynRoot {
-        let mut value = value;
-        for &i in self.steps() {
-            value = &mut value.children[usize::from(i)].0.value;
-        }
-        value
+    fn write<'a>(&self, value: &'a mut R) -> &'a mut DynRoot {
+        walk_mut(self.base.erased_write(value), self.steps())
     }
 
     fn metadata<O>(
         &self,
-        root: &ModelMetadata<DynRoot>,
+        root: &ModelMetadata<R>,
         read: impl FnOnce(&ModelMetadata<DynRoot>) -> O,
     ) -> O {
-        let metadata = self.steps().iter().fold(root, |metadata, &i| {
-            metadata.children().nodes[usize::from(i)].metadata()
+        let mut read = Some(read);
+        let mut out = None;
+        self.base.erased_metadata(root, &mut |metadata| {
+            let metadata = self.steps().iter().fold(metadata, |metadata, &i| {
+                match &metadata.children().nodes()[usize::from(i)] {
+                    DynChildNode::Model(node) => node.metadata(),
+                    DynChildNode::List(_) => panic!("a dynamic path names an owned instance"),
+                }
+            });
+            out = read.take().map(|read| read(metadata));
         });
-        read(metadata)
+        out.expect("the path's metadata was read")
     }
 
     fn update(
         &self,
-        value: &mut DynRoot,
-        _: &mut [bool; 0],
+        value: &mut R,
+        pending: &mut R::PendingWatches,
         update: &mut ModelUpdate<'_, DynRoot>,
     ) -> bool {
+        if self.len == 0 {
+            return self.base.erased_update(value, pending, update);
+        }
         // A dynamic instance records no change kinds: its pending watches
         // are empty, wherever it sits.
         update(self.write(value)).is_some()
     }
 }
 
-/// The child nodes of a dynamic instance's owned children.
+/// The path of an owned list of a dynamic instance.
+#[doc(hidden)]
+pub struct DynListPath<R: Model> {
+    owner: DynPath<R>,
+    index: u16,
+}
+
+impl<R: Model> Clone for DynListPath<R> {
+    fn clone(&self) -> Self {
+        Self {
+            owner: self.owner.clone(),
+            index: self.index,
+        }
+    }
+}
+
+impl<R: Model> ModelPath<R> for DynListPath<R> {
+    type Target = ModelList<DynRoot>;
+
+    fn read<'a>(&self, value: &'a R) -> &'a ModelList<DynRoot> {
+        self.owner
+            .read(value)
+            .list(self.index)
+            .expect("a dynamic list path names an owned list")
+    }
+
+    fn write<'a>(&self, value: &'a mut R) -> &'a mut ModelList<DynRoot> {
+        self.owner
+            .write(value)
+            .list_mut(self.index)
+            .expect("a dynamic list path names an owned list")
+    }
+
+    fn metadata<O>(
+        &self,
+        root: &ModelMetadata<R>,
+        read: impl FnOnce(&ModelMetadata<ModelList<DynRoot>>) -> O,
+    ) -> O {
+        self.owner.metadata(root, |metadata| {
+            match &metadata.children().nodes()[usize::from(self.index)] {
+                DynChildNode::List(node) => read(node.metadata()),
+                DynChildNode::Model(_) => panic!("a dynamic list path names an owned list"),
+            }
+        })
+    }
+
+    fn update(
+        &self,
+        value: &mut R,
+        _: &mut R::PendingWatches,
+        update: &mut ModelUpdate<'_, ModelList<DynRoot>>,
+    ) -> bool {
+        let DynChild::List(list) = &mut self.owner.write(value).children[usize::from(self.index)]
+        else {
+            panic!("a dynamic list path names an owned list");
+        };
+        let storage = list.storage_mut();
+        let Some(change) = update(&mut storage.value) else {
+            return false;
+        };
+        ModelList::<DynRoot>::record_change(&mut storage.pending, change);
+        true
+    }
+}
+
+enum DynChildNode {
+    Model(ChildNode<DynRoot>),
+    List(ChildNode<ModelList<DynRoot>>),
+}
+
+/// Registers the child nodes of an item that arrives in a prepared slot.
+type BuildChildren = Box<dyn Fn(&mut DynRoot) -> Vec<DynChildNode>>;
+
+/// The child nodes of a dynamic instance's owned children. A list slot
+/// prepared before it holds an item registers them when the item arrives,
+/// as only the item tells their shape.
 #[doc(hidden)]
 pub struct DynChildren {
-    nodes: Vec<ChildNode<DynRoot>>,
+    /// The host of the instance these children belong to: the instance it
+    /// was registered or last activated with.
+    host: RefCell<Option<Rc<dyn ErasedModelHost>>>,
+    nodes: OnceCell<Vec<DynChildNode>>,
+    build: Option<BuildChildren>,
+}
+
+fn register_children<R: Model>(
+    root: &Weak<ModelRoot<R>>,
+    owner: BindingOwner,
+    path: &DynPath<R>,
+    value: &mut DynRoot,
+) -> Vec<DynChildNode> {
+    (0u16..)
+        .zip(&mut value.children)
+        .map(|(i, child)| match child {
+            DynChild::Model(child) => DynChildNode::Model(ChildNode::new::<R, DynPath<R>>(
+                root,
+                owner,
+                path.then(i),
+                Some(&mut child.0),
+            )),
+            DynChild::List(list) => DynChildNode::List(ChildNode::new::<R, DynListPath<R>>(
+                root,
+                owner,
+                DynListPath {
+                    owner: path.clone(),
+                    index: i,
+                },
+                Some(list.storage_mut()),
+            )),
+        })
+        .collect()
+}
+
+impl DynChildren {
+    fn nodes(&self) -> &[DynChildNode] {
+        self.nodes.get().map_or(&[], Vec::as_slice)
+    }
+
+    fn each(
+        &self,
+        model: impl Fn(&ChildNode<DynRoot>),
+        list: impl Fn(&ChildNode<ModelList<DynRoot>>),
+    ) {
+        for node in self.nodes() {
+            match node {
+                DynChildNode::Model(node) => model(node),
+                DynChildNode::List(node) => list(node),
+            }
+        }
+    }
 }
 
 impl ModelChildren<DynRoot> for DynChildren {
@@ -147,115 +425,174 @@ impl ModelChildren<DynRoot> for DynChildren {
         path: P,
         value: &mut Option<&mut DynRoot>,
     ) -> Self {
-        // Children of any depth share one path type, so registering them
-        // does not nest path types; a dynamic tree is rooted at a dynamic
-        // instance.
-        let root = (root as &dyn Any)
-            .downcast_ref::<Weak<ModelRoot<DynRoot>>>()
-            .expect("a dynamic model is owned by a dynamic model");
-        let path = (&path as &dyn Any)
-            .downcast_ref::<DynPath>()
-            .copied()
-            .or_else(|| {
-                (&path as &dyn Any)
-                    .is::<RootPath>()
-                    .then_some(DynPath::ROOT)
-            })
-            .expect("a dynamic model's path is a dynamic path");
-        let Some(value) = value.as_deref_mut() else {
-            return Self { nodes: Vec::new() };
-        };
-        let nodes = (0u16..)
-            .zip(&mut value.children)
-            .map(|(i, child)| {
-                ChildNode::new::<DynRoot, DynPath>(root, owner, path.then(i), Some(&mut child.0))
-            })
-            .collect();
-        Self { nodes }
+        let path = DynPath::of(path);
+        match value.as_deref_mut() {
+            Some(value) => Self {
+                host: RefCell::new(Some(Rc::clone(&value.host))),
+                nodes: OnceCell::from(register_children(root, owner, &path, value)),
+                build: None,
+            },
+            None => {
+                let root = root.clone();
+                Self {
+                    host: RefCell::new(None),
+                    nodes: OnceCell::new(),
+                    build: Some(Box::new(move |value| {
+                        register_children(&root, owner, &path, value)
+                    })),
+                }
+            }
+        }
     }
 
     fn begin(&self, value: &DynRoot) {
-        for (node, child) in self.nodes.iter().zip(&value.children) {
-            node.begin(&child.0);
+        for (node, child) in self.nodes().iter().zip(&value.children) {
+            match (node, child) {
+                (DynChildNode::Model(node), DynChild::Model(child)) => node.begin(&child.0),
+                (DynChildNode::List(node), DynChild::List(list)) => node.begin(list.storage()),
+                _ => {}
+            }
         }
     }
 
     fn is_writable(&self) -> bool {
-        self.nodes.iter().all(ChildNode::is_writable)
+        self.nodes().iter().all(|node| match node {
+            DynChildNode::Model(node) => node.is_writable(),
+            DynChildNode::List(node) => node.is_writable(),
+        })
     }
 
     fn accepts(&self, value: &DynRoot) -> bool {
-        value.children.len() == self.nodes.len()
+        if self.nodes.get().is_none() {
+            return true;
+        }
+        value.children.len() == self.nodes().len()
             && self
-                .nodes
+                .nodes()
                 .iter()
                 .zip(&value.children)
-                .all(|(node, child)| node.accepts(&child.0.value))
+                .all(|(node, child)| match (node, child) {
+                    (DynChildNode::Model(node), DynChild::Model(child)) => {
+                        node.accepts(&child.0.value)
+                    }
+                    (DynChildNode::List(node), DynChild::List(list)) => {
+                        node.accepts(&list.storage().value)
+                    }
+                    _ => false,
+                })
     }
 
     fn can_rebind(&self, value: &DynRoot, owner: BindingOwner) -> bool {
-        self.nodes
+        self.nodes()
             .iter()
             .zip(&value.children)
-            .all(|(node, child)| node.can_rebind(&child.0.value, owner))
+            .all(|(node, child)| match (node, child) {
+                (DynChildNode::Model(node), DynChild::Model(child)) => {
+                    node.can_rebind(&child.0.value, owner)
+                }
+                (DynChildNode::List(node), DynChild::List(list)) => {
+                    node.can_rebind(&list.storage().value, owner)
+                }
+                _ => false,
+            })
     }
 
     fn can_activate(&self, value: &DynRoot, owner: BindingOwner) -> bool {
-        self.nodes
+        self.nodes()
             .iter()
             .zip(&value.children)
-            .all(|(node, child)| node.can_activate(&child.0, owner))
+            .all(|(node, child)| match (node, child) {
+                (DynChildNode::Model(node), DynChild::Model(child)) => {
+                    node.can_activate(&child.0, owner)
+                }
+                (DynChildNode::List(node), DynChild::List(list)) => {
+                    node.can_activate(list.storage(), owner)
+                }
+                _ => false,
+            })
     }
 
     fn activate(&self, value: &mut DynRoot, owner: BindingOwner) {
-        for (node, child) in self.nodes.iter().zip(&mut value.children) {
-            node.activate_prepared(&mut child.0, owner);
+        *self.host.borrow_mut() = Some(Rc::clone(&value.host));
+        if self.nodes.get().is_none() {
+            // Registering the item's children activates them.
+            let build = self
+                .build
+                .as_ref()
+                .expect("an unprepared dynamic node can build");
+            let _ = self.nodes.set(build(value));
+            return;
+        }
+        for (node, child) in self.nodes().iter().zip(&mut value.children) {
+            match (node, child) {
+                (DynChildNode::Model(node), DynChild::Model(child)) => {
+                    node.activate_prepared(&mut child.0, owner);
+                }
+                (DynChildNode::List(node), DynChild::List(list)) => {
+                    node.activate_prepared(list.storage_mut(), owner);
+                }
+                _ => {}
+            }
         }
     }
 
     fn extract(&self, value: &mut DynRoot) {
-        for (node, child) in self.nodes.iter().zip(&mut value.children) {
-            node.extract(&mut child.0);
+        for (node, child) in self.nodes().iter().zip(&mut value.children) {
+            match (node, child) {
+                (DynChildNode::Model(node), DynChild::Model(child)) => node.extract(&mut child.0),
+                (DynChildNode::List(node), DynChild::List(list)) => {
+                    node.extract(list.storage_mut());
+                }
+                _ => {}
+            }
         }
     }
 
     fn finish(&self, value: &mut DynRoot, reset: bool) {
-        for (node, child) in self.nodes.iter().zip(&mut value.children) {
-            node.finish(&mut child.0, reset);
+        for (node, child) in self.nodes().iter().zip(&mut value.children) {
+            match (node, child) {
+                (DynChildNode::Model(node), DynChild::Model(child)) => {
+                    node.finish(&mut child.0, reset);
+                }
+                (DynChildNode::List(node), DynChild::List(list)) => {
+                    node.finish(list.storage_mut(), reset);
+                }
+                _ => {}
+            }
         }
     }
 
     fn capture_after(&self, value: &DynRoot) {
-        for (node, child) in self.nodes.iter().zip(&value.children) {
-            node.capture_after(&child.0);
+        for (node, child) in self.nodes().iter().zip(&value.children) {
+            match (node, child) {
+                (DynChildNode::Model(node), DynChild::Model(child)) => {
+                    node.capture_after(&child.0);
+                }
+                (DynChildNode::List(node), DynChild::List(list)) => {
+                    node.capture_after(list.storage());
+                }
+                _ => {}
+            }
         }
     }
 
     fn publish(&self) {
-        self.nodes.iter().for_each(ChildNode::publish);
+        if let Some(host) = self.host.borrow().as_ref() {
+            host.publish();
+        }
+        self.each(ChildNode::publish, ChildNode::publish);
     }
 
     fn deliver(&self) {
-        self.nodes.iter().for_each(ChildNode::deliver);
+        self.each(ChildNode::deliver, ChildNode::deliver);
     }
 
     fn discard(&self) {
-        self.nodes.iter().for_each(ChildNode::discard);
+        self.each(ChildNode::discard, ChildNode::discard);
     }
 
     fn retire(&self) {
-        self.nodes.iter().for_each(ChildNode::retire);
-    }
-}
-
-/// The observation sources of a dynamic instance: its host, which publishes
-/// the per-field sources it keeps.
-#[doc(hidden)]
-pub struct DynSources(Option<Rc<dyn ErasedModelHost>>);
-
-impl AsRef<[ModelSource]> for DynSources {
-    fn as_ref(&self) -> &[ModelSource] {
-        &[]
+        self.each(ChildNode::retire, ChildNode::retire);
     }
 }
 
@@ -350,7 +687,7 @@ impl Model for DynRoot {
     type Owned = DynOwned;
     type Snapshot = ();
     type ObservationChanges = [bool; 0];
-    type Sources = DynSources;
+    type Sources = [ModelSource; 0];
     type Change = ();
     type Watches = [ModelWatch; 0];
     type PendingWatches = [bool; 0];
@@ -371,18 +708,12 @@ impl Model for DynRoot {
     }
 
     fn sources() -> Self::Sources {
-        DynSources(None)
+        []
     }
 
-    fn instance_sources(value: Option<&Self>) -> Self::Sources {
-        DynSources(value.map(|value| Rc::clone(&value.host)))
-    }
-
-    fn publish(sources: &Self::Sources, _: Self::ObservationChanges) {
-        if let Some(host) = &sources.0 {
-            host.publish();
-        }
-    }
+    // The host publishes the fields' sources it keeps, through the
+    // instance's children (see `DynChildren::publish`).
+    fn publish(_: &Self::Sources, _: Self::ObservationChanges) {}
 
     fn watches() -> Self::Watches {
         []
@@ -395,40 +726,67 @@ impl Model for DynRoot {
     fn record_change(_: &mut Self::PendingWatches, _: Self::Change) {}
 }
 
-/// A registered dynamic instance: a root, or an owned child of one. Its
-/// updates run on the root, so an update of a child is one of the root's.
-/// Dropping the last instance of a tree retires its registration.
+/// Where a dynamic instance sits in its tree: owned-instance indices and,
+/// for a list item, the list's index and the item's identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum DynStep {
+    Child(u16),
+    Item(u16, ModelItemId),
+}
+
+/// A registered dynamic instance: a root, an owned child of one, or an item
+/// of an owned list. Its updates run on the root, so an update of any
+/// instance of a tree is one of the root's. Dropping the last instance of
+/// a tree retires its registration.
 #[doc(hidden)]
 pub struct DynModel {
     registration: Rc<RegisteredModel<DynRoot>>,
-    path: DynPath,
+    steps: Vec<DynStep>,
 }
 
 impl DynModel {
-    /// Register a root instance and its owned children in `world`.
+    /// Register a root instance and what it owns in `world`.
     pub fn register(world: &mut crate::ecs::World, node: DynNode) -> Self {
         let (registration, _) = super::register(world, DynRoot::new(node));
         Self {
             registration: Rc::new(registration),
-            path: DynPath::ROOT,
+            steps: Vec::new(),
         }
     }
 
-    /// The owned child at `index` of this instance's schema.
-    ///
-    /// # Panics
-    ///
-    /// When the tree nests deeper than [`DYN_MAX_DEPTH`].
-    pub fn child(&self, index: u16) -> Self {
+    fn then(&self, step: DynStep) -> Self {
+        assert!(
+            self.steps.len() < DYN_MAX_DEPTH,
+            "dynamic model children nest too deep"
+        );
+        let mut steps = Vec::with_capacity(self.steps.len() + 1);
+        steps.extend_from_slice(&self.steps);
+        steps.push(step);
         Self {
             registration: Rc::clone(&self.registration),
-            path: self.path.then(index),
+            steps,
         }
+    }
+
+    /// The owned instance at `index` of this instance's schema.
+    pub fn child(&self, index: u16) -> Self {
+        self.then(DynStep::Child(index))
+    }
+
+    /// Item `id` of owned list `list` of this instance's schema.
+    pub fn item(&self, list: u16, id: ModelItemId) -> Self {
+        self.then(DynStep::Item(list, id))
     }
 
     /// Whether this instance is the root of its tree.
     pub fn is_root(&self) -> bool {
-        self.path.len == 0
+        self.steps.is_empty()
+    }
+
+    /// Whether `other` is an instance of the same tree.
+    pub fn same_tree(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.registration, &other.registration)
     }
 
     fn root(&self) -> &ModelRoot<DynRoot> {
@@ -442,10 +800,45 @@ impl DynModel {
     }
 
     /// Whether [`update`](Self::update) would run instead of panicking: the
-    /// instance is alive and healthy, writes are allowed here, and no update
-    /// is running.
+    /// tree is alive and healthy, writes are allowed here, and no update of
+    /// it is running.
     pub fn ready(&self, write: bool) -> bool {
-        self.root().ready_path(&self.path, write)
+        self.root().ready_path(&RootPath, write)
+    }
+
+    /// This instance's value inside `root`, its tree's root value; none for
+    /// a removed list item.
+    pub fn locate<'a>(&self, root: &'a DynRoot) -> Option<&'a DynRoot> {
+        self.steps.iter().try_fold(root, |value, step| match *step {
+            DynStep::Child(i) => value.child(i),
+            DynStep::Item(list, id) => value.list(list)?.get_by_id(id).map(|item| &item.0.value),
+        })
+    }
+
+    /// As [`locate`](Self::locate), mutably.
+    pub fn locate_mut<'a>(&self, root: &'a mut DynRoot) -> Option<&'a mut DynRoot> {
+        let mut value = root;
+        for step in &self.steps {
+            value = match *step {
+                DynStep::Child(i) => value.child_mut(i)?,
+                DynStep::Item(list, id) => &mut value.list_mut(list)?.get_by_id_mut(id)?.0.value,
+            };
+        }
+        Some(value)
+    }
+
+    /// Read the tree's root value outside an update.
+    ///
+    /// # Panics
+    ///
+    /// When [`ready(false)`](Self::ready) is false.
+    pub fn read<O>(&self, read: impl FnOnce(&DynRoot) -> O) -> O {
+        let mut read = Some(read);
+        let mut out = None;
+        super::ModelAccess::read(self.root(), &mut |value, _| {
+            out = read.take().map(|read| read(value));
+        });
+        out.expect("the root was read")
     }
 
     /// Make updates of this instance's tree mark `candidate` (none: no
@@ -459,19 +852,20 @@ impl DynModel {
         self.root().persistence.replace(candidate)
     }
 
-    /// Run one update: `run` writes the hosts' fields and says whether the
-    /// update is accepted. An accepted update publishes through the hosts of
-    /// the tree; a rejected one keeps its writes and discards them from
-    /// every host, publishing nothing.
+    /// Run one update of this instance's tree: `run` gets the tree's root
+    /// value, writes the hosts' fields and the owned lists, and says
+    /// whether the update is accepted. An accepted update publishes through
+    /// the hosts of the tree; a rejected one keeps its writes and discards
+    /// them from every host, publishing nothing.
     ///
     /// # Panics
     ///
     /// When [`ready(true)`](Self::ready) is false.
-    pub fn update(&self, run: impl FnOnce() -> bool) {
+    pub fn update(&self, run: impl FnOnce(&mut DynRoot) -> bool) {
         let mut run = Some(run);
         let mut accepted = false;
-        self.root().update_path(&self.path, &mut |_| {
-            accepted = run.take().expect("model access called more than once")();
+        self.root().update_path(&RootPath, &mut |value| {
+            accepted = run.take().expect("model access called more than once")(value);
             accepted.then_some(())
         });
         if !accepted {
@@ -482,7 +876,7 @@ impl DynModel {
 
 #[cfg(all(test, feature = "std"))]
 mod tests {
-    use super::{DynModel, DynNode, ErasedModelHost};
+    use super::{DynChildInit, DynModel, DynNode, DynRoot, ErasedModelHost};
     use alloc::rc::Rc;
     use alloc::vec::Vec;
     use core::cell::Cell;
@@ -516,13 +910,13 @@ mod tests {
         let host = Rc::new(Host::default());
         let model = DynModel::register(&mut app.world, leaf(&host));
         assert!(model.ready(true));
-        model.update(|| {
+        model.update(|_| {
             assert!(model.is_updating());
             assert!(!model.ready(true), "an update is running");
             true
         });
         assert_eq!(host.published.get(), 1);
-        model.update(|| false);
+        model.update(|_| false);
         assert_eq!(
             host.published.get(),
             1,
@@ -545,30 +939,90 @@ mod tests {
             &mut app.world,
             DynNode {
                 host: root_host.clone(),
-                children: alloc::vec![DynNode {
+                children: alloc::vec![DynChildInit::Model(DynNode {
                     host: child_host.clone(),
-                    children: alloc::vec![leaf(&leaf_host)],
-                }],
+                    children: alloc::vec![DynChildInit::Model(leaf(&leaf_host))],
+                })],
             },
         );
         let child = root.child(0);
         let grandchild = child.child(0);
-        assert!(!child.is_root() && root.is_root());
-        grandchild.update(|| {
+        assert!(!child.is_root() && root.is_root() && child.same_tree(&root));
+        grandchild.update(|value| {
             assert!(root.is_updating() && child.is_updating());
             assert!(!root.ready(true), "the root's update is running");
+            assert!(Rc::ptr_eq(
+                grandchild.locate(value).unwrap().host(),
+                &(leaf_host.clone() as Rc<dyn ErasedModelHost>)
+            ));
             true
         });
         // One publish of the tree reaches every host once.
         for host in [&root_host, &child_host, &leaf_host] {
             assert_eq!(host.published.get(), 1);
         }
-        child.update(|| false);
+        child.update(|_| false);
         for host in [&root_host, &child_host, &leaf_host] {
             assert_eq!(host.published.get(), 1);
             assert_eq!(host.discarded.get(), 1);
         }
         drop(root);
         assert!(grandchild.ready(true), "a child keeps its tree registered");
+    }
+
+    /// Items of an owned list are native list items: pushed and removed in
+    /// the root's update, published with it, addressed by their identity,
+    /// and observed through the native list handle.
+    #[test]
+    fn list_items_are_native_list_items_of_the_root() {
+        let mut app = crate::app::App::headless(32, 32);
+        let root_host = Rc::new(Host::default());
+        let item_hosts: Vec<Rc<Host>> = (0..3).map(|_| Rc::new(Host::default())).collect();
+        let root = DynModel::register(
+            &mut app.world,
+            DynNode {
+                host: root_host.clone(),
+                children: alloc::vec![DynChildInit::List(alloc::vec![leaf(&item_hosts[0])])],
+            },
+        );
+        let mut ids = Vec::new();
+        root.update(|value| {
+            let list = value.list_mut(0).unwrap();
+            list.reserve(2).unwrap();
+            ids.push(list.iter().next().map(|item| item.0.identity.is_some()));
+            let id = list
+                .try_push(DynRoot::new(leaf(&item_hosts[1])))
+                .unwrap_or_else(|_| panic!("push"));
+            list.try_push(DynRoot::new(leaf(&item_hosts[2])))
+                .unwrap_or_else(|_| panic!("push"));
+            assert_eq!(list.len(), 3);
+            let item = root.item(0, id);
+            assert!(item.locate(value).is_some());
+            true
+        });
+        assert_eq!(ids, alloc::vec![Some(true)], "the first item is registered");
+        let counts: Vec<u32> = item_hosts.iter().map(|h| h.published.get()).collect();
+        assert_eq!(
+            counts,
+            alloc::vec![1, 1, 1],
+            "one publish reaches every item"
+        );
+        let (first, second) = root.read(|value| {
+            let list = value.list(0).unwrap();
+            assert_eq!(list.len(), 3);
+            (
+                list.entries().nth(0).unwrap().0,
+                list.entries().nth(1).unwrap().0,
+            )
+        });
+        let item = root.item(0, second);
+        item.update(|value| {
+            assert!(item.locate_mut(value).is_some());
+            value.list_mut(0).unwrap().remove(first);
+            true
+        });
+        assert!(root.read(|value| item.locate(value).is_some()));
+        assert!(root.read(|value| root.item(0, first).locate(value).is_none()));
+        assert_eq!(item_hosts[1].published.get(), 2);
     }
 }

@@ -457,7 +457,7 @@ impl VmRuntime {
                 if let Some(model) = instance.model.clone()
                     && model.ready(true)
                 {
-                    model.update(|| true);
+                    model.update(|_| true);
                 }
             }
         }

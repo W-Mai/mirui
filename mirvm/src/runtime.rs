@@ -1604,6 +1604,7 @@ impl VmRuntime {
             model
                 .children()
                 .filter_map(|child| self.model_node(models, slots, usize::from(child)))
+                .map(mirui::core::model::DynChildInit::Model)
                 .collect()
         });
         Some(mirui::core::model::DynNode { host, children })

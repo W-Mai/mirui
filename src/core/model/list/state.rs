@@ -223,7 +223,7 @@ impl<M: Model> ModelChildren<ModelList<M>> for ListChildren<M> {
                     &root,
                     owner,
                     SlotPath {
-                        parent: path,
+                        parent: path.clone(),
                         index,
                     },
                     storage,
@@ -304,7 +304,7 @@ impl<M: Model> ModelChildren<ModelList<M>> for ListChildren<M> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SlotPath<P> {
     parent: P,
     index: usize,
