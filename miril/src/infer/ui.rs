@@ -189,7 +189,12 @@ impl FnCx<'_, '_> {
                     Class::Style(spec) => match spec.target {
                         StyleTarget::Layout => {
                             let key = format_ident!("{}", spec.key);
-                            let value = spec.layout_value(a.value, false);
+                            let value = if spec.id == StyleFieldId::Padding {
+                                crate::style_expand::padding(a.value)
+                                    .expect("the typed `#[compose]` predicate checks `padding`")
+                            } else {
+                                spec.layout_value(a.value, false)
+                            };
                             layout_fields.push(quote! { #key: #value });
                         }
                         StyleTarget::Common if spec.id == StyleFieldId::BorderColor => {

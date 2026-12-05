@@ -280,8 +280,10 @@ fn lowered(
             Kind::Default(_) | Kind::Inferred(_) => true,
             Kind::Authored(a) => match (&a.binding, &a.class) {
                 (Binding::Static, Class::Style(spec)) => match spec.target {
-                    // `padding` has a lowering of its own.
-                    StyleTarget::Layout => spec.id != StyleFieldId::Padding,
+                    StyleTarget::Layout => {
+                        spec.id != StyleFieldId::Padding
+                            || crate::style_expand::padding(a.value).is_ok()
+                    }
                     StyleTarget::Common => true,
                     _ => false,
                 },

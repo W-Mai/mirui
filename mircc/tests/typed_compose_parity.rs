@@ -165,8 +165,9 @@ crate::dual_module!(module {
     pub fn styled(w: i32) -> Entity {
         ui! {
             Column (width: 100, height: w, bg_color: Color::rgb(10, 20, 30), border_radius: 4, gap: 3, container: true) {
-                View (frame: (20, 30), border: (ColorToken::Outline, 2), left: 5, top: 6)
-                View (frame: w, border_color: Color::rgb(4, 5, 6), grow: 2, shrink: 0)
+                View (frame: (20, 30), border: (ColorToken::Outline, 2), left: 5, top: 6, padding: 3)
+                View (frame: w, border_color: Color::rgb(4, 5, 6), grow: 2, shrink: 0, padding: (2, w))
+                Row (padding: Padding::hv_px(4, 1))
                 Scroll (direction: FlexDirection::Row, clip_children: false, min_width: 8) {
                     Row (bg_color: ColorToken::Primary)
                 }
