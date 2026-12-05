@@ -1424,6 +1424,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 }
                 let e = self.expr(&u.expr, expected);
                 let t = self.shallow(&e.ty);
+                let e = match &t {
+                    Ty::Extern(x) if !is_fixed(x) => match self.extern_neg(*x, e, span) {
+                        Ok(e) => return e,
+                        Err(e) => *e,
+                    },
+                    _ => e,
+                };
                 let e = match self.overloaded_unary("Neg", "neg", e, span) {
                     Ok(e) => return e,
                     Err(e) => *e,
@@ -1822,6 +1829,47 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     item: entry.item,
                 },
                 args: vec![l, r],
+            },
+            ret,
+            span,
+        ))
+    }
+
+    /// `-value` of a described type through its native `Neg` impl; the
+    /// operand back when there is none.
+    fn extern_neg(
+        &mut self,
+        x: crate::thir::ty::ExternTy,
+        e: Expr,
+        span: Span,
+    ) -> Result<Expr, Box<Expr>> {
+        use mirui_schema::api::{CallableRef, TyRef};
+        let Some(entry) = self
+            .cx
+            .catalog
+            .find_callable(x.namespace, &mut |c| match c {
+                CallableRef::Method { owner, item } => {
+                    owner.trait_name == Some("Neg")
+                        && matches!(&owner.self_ty, TyRef::Named(p) if p.name == x.desc.name)
+                        && item.params.is_empty()
+                }
+                _ => false,
+            })
+        else {
+            return Err(Box::new(e));
+        };
+        let CallableRef::Method { item, .. } = entry.item else {
+            return Err(Box::new(e));
+        };
+        let ret = self.cx.ty_from_ref(&item.ret, span);
+        Ok(mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: entry.namespace,
+                    id: entry.id.unwrap_or(0),
+                    item: entry.item,
+                },
+                args: vec![e],
             },
             ret,
             span,
