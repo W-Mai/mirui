@@ -449,7 +449,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             out.push(l);
         }
+        // In a body with errors, a literal's type may be a default the
+        // error left in place.
         let lits = std::mem::take(&mut self.int_lits);
+        let lits = if self.tainted() { Vec::new() } else { lits };
         for (span, value, ty) in lits {
             let mut unresolved = false;
             if let Ty::Int(i) = self.vars.resolve(&ty, &mut unresolved) {
