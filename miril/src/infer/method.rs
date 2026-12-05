@@ -605,6 +605,22 @@ impl FnCx<'_, '_> {
         if let Some((item, _)) = self.cx.trait_item(&t, "default") {
             return Some(self.call_fn(item, Some(t), None, &[], span));
         }
+        // A native type's described `Default` impl (derived or written).
+        if let Ty::Extern(x) = &t
+            && let Some(entry) = self
+                .cx
+                .catalog
+                .find_method(x.namespace, x.desc.name, "default")
+        {
+            return Some(self.native_call(
+                entry.namespace,
+                entry.id.unwrap_or(0),
+                entry.item,
+                None,
+                &[],
+                span,
+            ));
+        }
         let r = self.default_value(&t, span);
         if r.is_none() {
             let shown = self.show(&t);

@@ -23,6 +23,7 @@ mod native {
     use mirui::anim::{MotionPolicy, TransformState};
     use mirui::input::event::focus::{FocusState, Focusable};
     use mirui::prelude::*;
+    use mirui::ui::layout::{FlexDirection, LayoutStyle};
     use mirui::ui::state::UserState;
     use mirui::ui::widgets::TransformOrigin;
     use mirui::ui::{ComputedRect, Hidden, HitTarget, OffscreenRender, Style, WidgetRoot};
@@ -41,6 +42,12 @@ mod native {
     #[system(export)]
     pub fn grow(q: query!(mut Style; with HitTarget; without Hidden;)) {
         for s in q {
+            s.layout = LayoutStyle {
+                direction: FlexDirection::Row,
+                grow: Fixed::ONE,
+                height: s.layout.height,
+                ..Default::default()
+            };
             s.layout.width = Dimension::Px(Fixed::from_int(30));
             s.border_width += Fixed::ONE;
             s.clip_children = true;
@@ -97,6 +104,7 @@ mod native {
 const SOURCE: &str = r#"
     use mirui::anim::{MotionPolicy, TransformState};
     use mirui::input::event::focus::{FocusState, Focusable};
+    use mirui::ui::layout::{FlexDirection, LayoutStyle};
     use mirui::ui::state::UserState;
     use mirui::ui::widgets::TransformOrigin;
     use mirui::ui::{ComputedRect, Hidden, HitTarget, OffscreenRender, Style, WidgetRoot};
@@ -115,6 +123,12 @@ const SOURCE: &str = r#"
     #[system(export)]
     fn grow(q: query!(mut Style; with HitTarget; without Hidden;)) {
         for s in q {
+            s.layout = LayoutStyle {
+                direction: FlexDirection::Row,
+                grow: Fixed::ONE,
+                height: s.layout.height,
+                ..Default::default()
+            };
             s.layout.width = Dimension::Px(Fixed::from_int(30));
             s.border_width += Fixed::ONE;
             s.clip_children = true;
@@ -202,7 +216,7 @@ fn state(world: &World) -> Vec<String> {
         let style = world.get::<Style>(e).unwrap();
         out.push(format!(
             "{id}: {:?} {:?} {} {:?} {:?}",
-            style.layout.width,
+            style.layout,
             style.border_width,
             style.clip_children,
             world.get::<TransformState>(e),
@@ -260,6 +274,14 @@ fn framework_components_and_resources_match_native() {
         .world
         .get::<TransformOrigin>(entity(&vm.world, "root"))
         .unwrap();
+    let a = vm
+        .world
+        .get::<Style>(entity(&vm.world, "a"))
+        .unwrap()
+        .layout;
+    assert_eq!(a.direction, mirui::ui::layout::FlexDirection::Row);
+    assert_eq!(a.grow, Fixed::ONE);
+    assert_eq!(a.height, mirui::types::Dimension::px(6));
     // a is 30 wide after `grow`, c keeps 14; unfocused, normal motion, c disabled.
     assert_eq!(origin.x, Fixed::from_int(44));
     assert_eq!(origin.y, Fixed::from_int(111));

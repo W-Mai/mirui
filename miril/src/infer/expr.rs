@@ -3643,9 +3643,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 let ty = self.cx.lower_ty(d.module, None, t, d.file, None);
                 return Some(ValueTarget::SelfCtor(ty));
             }
-            // A native handle built from a base value (`T { a, ..base }`).
+            // A native value struct, or a native handle built from a base
+            // value (`T { a, ..base }`).
             if let Res::Extern(ExternRes::Type(ns, desc)) = pr.res
-                && matches!(desc.kind, mirui_schema::api::TypeKind::Opaque { .. })
+                && matches!(
+                    desc.kind,
+                    mirui_schema::api::TypeKind::Opaque { .. }
+                        | mirui_schema::api::TypeKind::Struct { .. }
+                )
             {
                 return Some(ValueTarget::SelfCtor(self.cx.extern_ty(ns, desc)));
             }
@@ -4124,6 +4129,20 @@ impl<'c, 'a> FnCx<'c, 'a> {
         };
         if let Some(e) = self.builtin_trait_call(tr, name, &self_ty, receiver.clone(), span) {
             return e;
+        }
+        // `Trait::f(..)` on a native type: its described impl of the trait.
+        if let Ty::Extern(x) = &self_ty
+            && let Some(entry) = self.cx.catalog.find_method(x.namespace, x.desc.name, name)
+        {
+            let rest = if receiver.is_some() { &args[1..] } else { args };
+            return self.native_call(
+                entry.namespace,
+                entry.id.unwrap_or(0),
+                entry.item,
+                receiver,
+                rest,
+                span,
+            );
         }
         let Some((found, _)) = self.cx.trait_item_in(&self_ty, Some(tr), name) else {
             let shown = self.show(&self_ty);
