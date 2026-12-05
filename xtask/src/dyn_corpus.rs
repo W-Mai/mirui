@@ -5,10 +5,15 @@
 //! the crate root through the `mod` graph, so `use super::..` and
 //! `crate::..` resolve as they do natively: every `lib.rs` / `main.rs` under a
 //! group is a root, and a module file no root reaches is a root of its own
-//! (dynamic modules such as `modules/panel.rs`). Each gallery demo is a
-//! crate of its own, rooted at the gallery's `mod.rs` reduced to the demo,
-//! the other demos it names and the registry's constants; the rest of that
-//! `mod.rs` is the gallery's host code. A `lib.rs` /
+//! (dynamic modules such as `modules/panel.rs`). The gallery's shared
+//! modules (`play`, `showcase_theme`, `brand`, `sample_style`) and its
+//! registries' functions and constants are one crate, and each demo is
+//! another, with the demos it names; all are rooted at a written `lib.rs`
+//! declaring `gallery`, so `crate::gallery::..` paths resolve; a demo's
+//! crate declares only the shared modules (and `play` modules) its code
+//! names. With `--scoped`, the gallery's other `crate::..` paths (it is
+//! code inside the framework crate) are read as `mirui::..`, as a dynamic
+//! module writes them. A `lib.rs` /
 //! `main.rs` root is host code: it is compiled reduced to its `mod`
 //! declarations, so the crate is its module tree. Host entry points
 //! (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`) are
@@ -41,7 +46,8 @@
 //! from copies (under the target directory) in which the functions whose
 //! signature names `App` (`setup_app`, with its `with_widget`
 //! registrations) and the `DemoSize` constants are blanked out; they are
-//! listed once.
+//! listed once. Functions taking the ECS `World` are blanked too but
+//! listed apart: each is host glue or code not migrated to roles yet.
 //!
 //! Both pipelines see the APIs the potato-bro build has: `mirui` with its
 //! `audio` and `persistence` namespaces, and the sprite-stack extension,
@@ -71,10 +77,14 @@ struct Group {
     roots: Vec<PathBuf>,
     /// Why the group has no files, when it was not found.
     missing: Option<String>,
-    /// Each file is a demo of the gallery, a crate of its own (see
-    /// [`Group::demo_crates`]).
-    demos: bool,
+    /// The gallery: its directory and where its crates are written (see
+    /// [`Group::gallery_crates`]).
+    gallery: Option<(PathBuf, PathBuf)>,
 }
+
+/// The gallery modules the demos share; the demos and these are its module
+/// part, with the registries' functions and constants.
+const GALLERY_SHARED: &[&str] = &["play", "showcase_theme", "brand", "sample_style"];
 
 /// One crate: a root and the unit files it loads.
 struct Crate {
@@ -82,6 +92,8 @@ struct Crate {
     files: Vec<PathBuf>,
     /// The root's text, when it is not the file's own.
     text: Option<String>,
+    /// A gallery demo.
+    demo: bool,
 }
 
 impl Crate {
@@ -179,6 +191,7 @@ pub fn run(args: &[String]) -> Result {
     let mut paths = Paths {
         root: root.clone(),
         copies: Vec::new(),
+        gallery: None,
     };
     let mut host_items = Vec::new();
     let mut module_part = |name: &str, dir: Option<PathBuf>| -> Result<Option<PathBuf>> {
@@ -188,18 +201,23 @@ pub fn run(args: &[String]) -> Result {
                 if copy.exists() {
                     std::fs::remove_dir_all(&copy)?;
                 }
-                copy_without_host_items(&dir, &copy, &mut host_items)?;
+                copy_without_host_items(&dir, &copy, name == "gallery", &mut host_items)?;
                 paths.copies.push((canonical(&copy), dir));
                 Ok(Some(copy))
             }
             dir => Ok(dir),
         }
     };
-    let gallery = module_part("gallery", Some(root.join("src/gallery/demos")))?.unwrap_or_default();
+    let gallery = module_part("gallery", Some(root.join("src/gallery")))?.unwrap_or_default();
+    let gallery_crates = scoped_copy_dir(&root)?.join("gallery-crates");
+    if gallery_crates.exists() {
+        std::fs::remove_dir_all(&gallery_crates)?;
+    }
+    paths.gallery = Some((canonical_dir(&gallery_crates), root.join("src/gallery")));
     let templates = module_part("templates", templates.map(|dir| dir.join("templates")))?;
     let potato = module_part("potato-bro", potato)?;
     let groups = [
-        Group::demos("gallery", &gallery),
+        Group::gallery("gallery", &gallery, &gallery_crates),
         Group::recursive("docs", Some(root.join("docs/examples")), "src"),
         Group::recursive("templates", templates, ""),
         Group::recursive(
@@ -216,6 +234,7 @@ pub fn run(args: &[String]) -> Result {
     let mut total = Tally::default();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut out_of_scope = Vec::new();
+    let mut compiled = BTreeSet::new();
     let mut scope_lines = Vec::new();
     println!(
         "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
@@ -230,6 +249,7 @@ pub fn run(args: &[String]) -> Result {
             continue;
         }
         let crates = group.crates(&apis);
+        compiled.extend(crates.iter().flat_map(|c| c.files.iter().cloned()));
         let mut tally = Tally {
             files: group.files.len(),
             crates: crates.len(),
@@ -254,7 +274,7 @@ pub fn run(args: &[String]) -> Result {
                         out_of_scope.push(format!("{}: {}", group.name, rel));
                     }
                 }
-                if group.demos {
+                if krate.demo {
                     demos += 1;
                     demos_pass += usize::from(new.crate_passes());
                     demos_owned += usize::from(new.generated && new.role_lowered.is_empty());
@@ -326,7 +346,7 @@ pub fn run(args: &[String]) -> Result {
                  role-lowered composes {in_fallbacks:>4}",
                 group.name
             ));
-            if group.demos {
+            if group.gallery.is_some() {
                 scope_lines.push(format!(
                     "{:<12} demos    {demos:>4}  compile  {demos_pass:>4}  typed-owned {demos_owned:>4}",
                     group.name
@@ -359,8 +379,20 @@ pub fn run(args: &[String]) -> Result {
         for file in &out_of_scope {
             println!("  {file}");
         }
-        println!("\nhost-side items, out of scope ({}):", host_items.len());
-        for (file, item) in &host_items {
+        // Items of files no crate compiles (test files) are not listed.
+        let (world, app): (Vec<_>, Vec<_>) = host_items
+            .iter()
+            .filter(|(file, _)| compiled.contains(file))
+            .partition(|(_, item)| item.ends_with(WORLD));
+        println!("\nhost-side items, out of scope ({}):", app.len());
+        for (file, item) in &app {
+            println!("  {}: {item}", paths.show(file));
+        }
+        println!(
+            "\nitems taking the ECS world, out of scope for this run ({}):",
+            world.len()
+        );
+        for (file, item) in &world {
             println!("  {}: {item}", paths.show(file));
         }
     }
@@ -380,12 +412,12 @@ pub fn run(args: &[String]) -> Result {
 }
 
 impl Group {
-    /// The demos of the gallery: the `.rs` files directly inside `dir` but
-    /// its `mod.rs` (the gallery's registry and audit helpers, host code);
-    /// their submodules load through `mod`.
-    fn demos(name: &'static str, dir: &Path) -> Self {
+    /// The gallery at `dir`: its demos (the `.rs` files directly inside
+    /// `demos/` but its `mod.rs`) and the files of its shared modules.
+    /// Their crates are written under `work`.
+    fn gallery(name: &'static str, dir: &Path, work: &Path) -> Self {
         let mut files = Vec::new();
-        let missing = match std::fs::read_dir(dir) {
+        let missing = match std::fs::read_dir(dir.join("demos")) {
             Ok(entries) => {
                 files.extend(
                     entries
@@ -393,6 +425,13 @@ impl Group {
                         .map(|entry| entry.path())
                         .filter(|path| is_module_file(path) && !path.ends_with("mod.rs")),
                 );
+                for shared in GALLERY_SHARED {
+                    let file = dir.join(format!("{shared}.rs"));
+                    if file.exists() {
+                        files.push(file);
+                    }
+                    collect_rs(&dir.join(shared), &mut files);
+                }
                 None
             }
             Err(error) => Some(format!("{}: {error}", dir.display())),
@@ -403,7 +442,7 @@ impl Group {
             files,
             roots: Vec::new(),
             missing,
-            demos: true,
+            gallery: Some((dir.to_path_buf(), work.to_path_buf())),
         }
     }
 
@@ -415,7 +454,7 @@ impl Group {
             files: Vec::new(),
             roots: Vec::new(),
             missing: Some(why),
-            demos: false,
+            gallery: None,
         };
         let Some(dir) = dir else {
             return missing("no directory given".into());
@@ -435,7 +474,7 @@ impl Group {
             files,
             roots,
             missing: None,
-            demos: false,
+            gallery: None,
         }
     }
 
@@ -443,8 +482,8 @@ impl Group {
     /// that no earlier root took; files left over are roots of their own,
     /// unless another leftover file loads them.
     fn crates(&self, apis: &[&'static ApiDescription]) -> Vec<Crate> {
-        if self.demos {
-            return self.demo_crates(apis);
+        if let Some((dir, work)) = &self.gallery {
+            return gallery_crates(apis, dir, work);
         }
         let units: BTreeSet<PathBuf> = self.files.iter().map(|f| canonical(f)).collect();
         let mut taken = BTreeSet::new();
@@ -460,6 +499,7 @@ impl Group {
                 root: root.to_path_buf(),
                 files,
                 text: None,
+                demo: false,
             }
         };
         let loads = |root: &Path| loaded_files(apis, root, root_text(root).as_deref());
@@ -482,86 +522,259 @@ impl Group {
         }
         crates
     }
-
-    /// One crate per demo, rooted at the gallery's `mod.rs` reduced to the
-    /// demo's `mod` declaration, those of the other demos it names
-    /// (`super::clock`) and the registry's constants it names; each claims the
-    /// files of its own tree.
-    fn demo_crates(&self, apis: &[&'static ApiDescription]) -> Vec<Crate> {
-        let Some(dir) = self.files.first().and_then(|f| f.parent()) else {
-            return Vec::new();
-        };
-        let registry = dir.join("mod.rs");
-        let consts = registry_consts(&registry);
-        let stem = |file: &Path| {
-            let stem = file.file_stem().unwrap_or_default();
-            stem.to_string_lossy().into_owned()
-        };
-        let stems: Vec<String> = self.files.iter().map(|f| stem(f)).collect();
-        let mut crates = Vec::new();
-        for file in &self.files {
-            let name = stem(file);
-            let tree = canonical(&dir.join(&name));
-            let mut own = vec![file.clone()];
-            collect_rs(&dir.join(&name), &mut own);
-            let sources: Vec<String> = own
-                .iter()
-                .filter_map(|f| std::fs::read_to_string(f).ok())
-                .collect();
-            let mut text = String::new();
-            for (konst, source) in &consts {
-                if sources
-                    .iter()
-                    .any(|s| s.contains(&format!("super::{konst}")))
-                {
-                    text.push_str(source);
-                    text.push('\n');
-                }
-            }
-            text.push_str(&format!("pub mod {name};\n"));
-            for other in stems.iter().filter(|s| **s != name) {
-                let named = sources.iter().any(|source| {
-                    source.contains(&format!("super::{other}"))
-                        || source.contains(&format!("demos::{other}"))
-                });
-                if named {
-                    text.push_str(&format!("pub mod {other};\n"));
-                }
-            }
-            let loaded = loaded_files(apis, &registry, Some(&text));
-            let mine = canonical(file);
-            let files = loaded
-                .into_iter()
-                .filter(|f| *f == mine || f.starts_with(&tree))
-                .collect();
-            crates.push(Crate {
-                root: registry.clone(),
-                files,
-                text: Some(text),
-            });
-        }
-        crates
-    }
 }
 
-/// The `const` items of `path`: name and source.
-fn registry_consts(path: &Path) -> Vec<(String, String)> {
+/// The crates of the gallery at `dir`, written under `work`: one for the
+/// shared modules and the registries (`mod.rs`, `demos/mod.rs`), and one per
+/// demo with the demos it names (`super::clock`). Each is rooted at a
+/// `lib.rs` declaring `gallery`, whose `mod.rs` holds the registry's
+/// functions and constants and declares the shared modules and the crate's
+/// demos; the modules are links to the gallery's files.
+fn gallery_crates(apis: &[&'static ApiDescription], dir: &Path, work: &Path) -> Vec<Crate> {
+    let demos_dir = dir.join("demos");
+    let registry = registry_items(&dir.join("mod.rs"));
+    let demo_registry = registry_items(&demos_dir.join("mod.rs"));
+    let shared: Vec<&str> = GALLERY_SHARED
+        .iter()
+        .copied()
+        .filter(|m| dir.join(format!("{m}.rs")).exists() || dir.join(m).is_dir())
+        .collect();
+    let mut demos: Vec<String> = std::fs::read_dir(&demos_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_module_file(p) && !p.ends_with("mod.rs"))
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    demos.sort();
+    // `play` is large: a demo's crate declares only the `play` modules its
+    // code names, and those they name.
+    let play_dir = dir.join("play");
+    let play_modules = play_modules(&play_dir);
+    let play_sources: BTreeMap<&str, Vec<String>> = play_modules
+        .iter()
+        .map(|(name, _)| {
+            let mut files = vec![play_dir.join(format!("{name}.rs"))];
+            collect_rs(&play_dir.join(name), &mut files);
+            let texts = files.iter().filter_map(|f| std::fs::read_to_string(f).ok());
+            (name.as_str(), texts.collect())
+        })
+        .collect();
+    let plays = |sources: &[String]| -> BTreeSet<String> {
+        let named = |texts: &[String], name: &str| {
+            texts.iter().any(|t| {
+                t.contains(&format!("play::{name}")) || t.contains(&format!("super::{name}"))
+            })
+        };
+        let mut found: BTreeSet<String> = play_modules
+            .iter()
+            .filter(|(m, _)| named(sources, m))
+            .map(|(m, _)| m.clone())
+            .collect();
+        loop {
+            let more: Vec<String> = play_modules
+                .iter()
+                .filter(|(m, _)| !found.contains(m))
+                .filter(|(m, _)| found.iter().any(|f| named(&play_sources[f.as_str()], m)))
+                .map(|(m, _)| m.clone())
+                .collect();
+            if more.is_empty() {
+                return found;
+            }
+            found.extend(more);
+        }
+    };
+    let shared_sources: Vec<String> = shared
+        .iter()
+        .filter(|m| **m != "play")
+        .filter_map(|m| std::fs::read_to_string(dir.join(format!("{m}.rs"))).ok())
+        .collect();
+    let write = |name: &str,
+                 with: &[String],
+                 play: Option<&BTreeSet<String>>,
+                 named: Option<&[String]>|
+     -> std::io::Result<PathBuf> {
+        // A demo's crate declares the shared modules its code names.
+        let shared: Vec<&str> = shared
+            .iter()
+            .copied()
+            .filter(|m| {
+                *m == "play"
+                    || named.is_none_or(|texts| {
+                        texts.iter().any(|t| t.contains(&format!("gallery::{m}")))
+                    })
+            })
+            .collect();
+        let at = work.join(name);
+        let gallery = at.join("gallery");
+        std::fs::create_dir_all(gallery.join("demos"))?;
+        std::fs::write(at.join("lib.rs"), "pub mod gallery;\n")?;
+        let mut text = registry.clone();
+        for module in shared.iter().copied().chain(["demos"]) {
+            text.push_str(&format!("pub mod {module};\n"));
+        }
+        std::fs::write(gallery.join("mod.rs"), text)?;
+        let link = |from: &Path, to: &Path| -> std::io::Result<()> {
+            for (from, to) in [
+                (from.with_extension("rs"), to.with_extension("rs")),
+                (from.to_path_buf(), to.to_path_buf()),
+            ] {
+                if from.exists() {
+                    std::os::unix::fs::symlink(canonical(&from), to)?;
+                }
+            }
+            Ok(())
+        };
+        for module in &shared {
+            match play {
+                Some(play) if *module == "play" && !play_modules.is_empty() => {
+                    std::fs::create_dir_all(gallery.join("play"))?;
+                    let mut text = String::new();
+                    for (module, declaration) in &play_modules {
+                        if play.contains(module) {
+                            text.push_str(declaration);
+                            text.push('\n');
+                            link(&play_dir.join(module), &gallery.join("play").join(module))?;
+                        }
+                    }
+                    std::fs::write(gallery.join("play").join("mod.rs"), text)?;
+                }
+                _ => link(&dir.join(module), &gallery.join(module))?,
+            }
+        }
+        // Files the gallery's code includes (`demos/assets`).
+        for entry in std::fs::read_dir(&demos_dir)?.flatten() {
+            let path = entry.path();
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            let rust = path.extension().is_some_and(|e| e == "rs");
+            if !rust && !stem.is_some_and(|s| demos.contains(&s)) {
+                std::os::unix::fs::symlink(
+                    canonical(&path),
+                    gallery.join("demos").join(entry.file_name()),
+                )?;
+            }
+        }
+        let mut text = demo_registry.clone();
+        for demo in with {
+            text.push_str(&format!("pub mod {demo};\n"));
+            link(&demos_dir.join(demo), &gallery.join("demos").join(demo))?;
+        }
+        std::fs::write(gallery.join("demos").join("mod.rs"), text)?;
+        Ok(at.join("lib.rs"))
+    };
+    let claim = |root: PathBuf, owned: &dyn Fn(&Path) -> bool| {
+        let loaded = loaded_files(apis, &root, root_text(&root).as_deref());
+        let files = loaded.into_iter().filter(|f| owned(f)).collect();
+        Crate {
+            root,
+            files,
+            text: None,
+            demo: false,
+        }
+    };
+    let mut crates = Vec::new();
+    if let Ok(root) = write("shared", &[], None, None) {
+        let gallery = canonical(&root.with_file_name("gallery"));
+        let trees: Vec<PathBuf> = shared.iter().map(|m| canonical(&dir.join(m))).collect();
+        let registries = [gallery.join("mod.rs"), gallery.join("demos").join("mod.rs")];
+        let files: Vec<PathBuf> = shared
+            .iter()
+            .map(|m| canonical(&dir.join(format!("{m}.rs"))))
+            .collect();
+        crates.push(claim(root, &|f| {
+            registries.iter().any(|r| r == f)
+                || files.iter().any(|g| g == f)
+                || trees.iter().any(|t| f.starts_with(t))
+        }));
+    }
+    for demo in &demos {
+        let file = demos_dir.join(format!("{demo}.rs"));
+        let mut own = vec![file.clone()];
+        collect_rs(&demos_dir.join(demo), &mut own);
+        let sources: Vec<String> = own
+            .iter()
+            .filter_map(|f| std::fs::read_to_string(f).ok())
+            .collect();
+        let mut with = vec![demo.clone()];
+        for other in demos.iter().filter(|d| *d != demo) {
+            let named = sources.iter().any(|source| {
+                source.contains(&format!("super::{other}"))
+                    || source.contains(&format!("demos::{other}"))
+            });
+            if named {
+                with.push(other.clone());
+            }
+        }
+        let mut sources = sources;
+        sources.extend(shared_sources.iter().cloned());
+        let play = plays(&sources);
+        let named: Vec<String> = play
+            .iter()
+            .flat_map(|m| play_sources[m.as_str()].iter().cloned())
+            .chain(sources.iter().cloned())
+            .collect();
+        let Ok(root) = write(demo, &with, Some(&play), Some(&named)) else {
+            continue;
+        };
+        let (mine, tree) = (canonical(&file), canonical(&demos_dir.join(demo)));
+        crates.push(Crate {
+            demo: true,
+            ..claim(root, &|f| *f == mine || f.starts_with(&tree))
+        });
+    }
+    crates
+}
+
+/// The `mod` declarations of `play/mod.rs`: name and source.
+fn play_modules(dir: &Path) -> Vec<(String, String)> {
     use syn::spanned::Spanned;
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = std::fs::read_to_string(dir.join("mod.rs")) else {
         return Vec::new();
     };
     let Ok(file) = syn::parse_file(&text) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(m) if m.content.is_none() => {
+                Some((m.ident.to_string(), item.span().source_text()?))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The functions and constants of a registry file, one per line; its
+/// other items (sizes, plugins, audit types) are the host's.
+fn registry_items(path: &Path) -> String {
+    use syn::spanned::Spanned;
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    let Ok(file) = syn::parse_file(&text) else {
+        return String::new();
+    };
+    let mut out = String::new();
     for item in &file.items {
-        if let syn::Item::Const(item) = item
+        if matches!(item, syn::Item::Const(_) | syn::Item::Fn(_))
             && let Some(source) = item.span().source_text()
         {
-            out.push((item.ident.to_string(), source));
+            out.push_str(&source);
+            out.push('\n');
         }
     }
     out
+}
+
+/// `path`, canonical when it exists; a directory about to be created is
+/// canonical through its parent.
+fn canonical_dir(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !path.exists() => canonical(parent).join(name),
+        _ => canonical(path),
+    }
 }
 
 /// Every `.rs` file under `dir`.
@@ -869,15 +1082,24 @@ struct Paths {
     root: PathBuf,
     /// `(copy, original)` directories.
     copies: Vec<(PathBuf, PathBuf)>,
+    /// The directory of the gallery's per-demo crates and the gallery
+    /// directory their `gallery/` stands for.
+    gallery: Option<(PathBuf, PathBuf)>,
 }
 
 impl Paths {
     fn show(&self, path: &Path) -> String {
-        let original = self
-            .copies
-            .iter()
-            .find_map(|(copy, original)| Some(original.join(path.strip_prefix(copy).ok()?)))
-            .unwrap_or_else(|| path.to_path_buf());
+        let in_crate = self.gallery.as_ref().and_then(|(crates, gallery)| {
+            let rest = path.strip_prefix(crates).ok()?;
+            let rest = rest.strip_prefix(rest.components().next()?).ok()?;
+            Some(gallery.join(rest.strip_prefix("gallery").ok()?))
+        });
+        let original = in_crate.unwrap_or_else(|| {
+            self.copies
+                .iter()
+                .find_map(|(copy, original)| Some(original.join(path.strip_prefix(copy).ok()?)))
+                .unwrap_or_else(|| path.to_path_buf())
+        });
         let shown = original.strip_prefix(&self.root).unwrap_or(&original);
         shown.display().to_string()
     }
@@ -893,9 +1115,14 @@ fn scoped_copy_dir(root: &Path) -> Result<PathBuf> {
 }
 
 /// Copy the tree `from` to `to`, Rust files without their host-side items
-/// (see [`without_host_items`]), each recorded in `removed` as
-/// `(file, item)`; other files are linked.
-fn copy_without_host_items(from: &Path, to: &Path, removed: &mut Vec<(PathBuf, String)>) -> Result {
+/// (see [`without_host_items`]), each recorded in `removed` with its
+/// copy; other files are linked.
+fn copy_without_host_items(
+    from: &Path,
+    to: &Path,
+    framework: bool,
+    removed: &mut Vec<(PathBuf, String)>,
+) -> Result {
     let mut files = Vec::new();
     copy_tree(from, to, &mut files)?;
     // Imports of a removed function anywhere in the tree go with it.
@@ -907,16 +1134,45 @@ fn copy_without_host_items(from: &Path, to: &Path, removed: &mut Vec<(PathBuf, S
             items
                 .iter()
                 .filter_map(|i| i.strip_prefix("fn "))
-                .map(String::from),
+                .map(|i| i.trim_end_matches(WORLD).trim_end().to_string()),
         );
     }
     for (source, dest) in files {
         let text = std::fs::read_to_string(&source).unwrap_or_default();
-        let (text, items) = without_host_items(&text, &names);
-        removed.extend(items.into_iter().map(|item| (source.clone(), item)));
+        let (mut text, items) = without_host_items(&text, &names);
+        if framework {
+            text = framework_paths(&text);
+        }
+        removed.extend(items.into_iter().map(|item| (canonical_dir(&dest), item)));
         std::fs::write(&dest, text)?;
     }
     Ok(())
+}
+
+/// Code inside the framework crate (the gallery) names the framework
+/// `crate::..`; a dynamic module names it `mirui::..`. `crate::gallery` stays.
+/// Both names have five letters, so positions stay.
+fn framework_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("crate::") {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        let prev = out.chars().next_back();
+        let tail = &after["crate::".len()..];
+        let name_end = tail
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(tail.len());
+        let joined = prev.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$');
+        if joined || &tail[..name_end] == "gallery" {
+            out.push_str("crate::");
+        } else {
+            out.push_str("mirui::");
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Create the directories of `from` under `to` and link its files but the
@@ -940,10 +1196,17 @@ fn copy_tree(from: &Path, to: &Path, rust: &mut Vec<(PathBuf, PathBuf)>) -> Resu
     Ok(())
 }
 
+/// The mark of a host-side item that takes the ECS world: author code
+/// reaches the world through roles, so each is host glue or a demo not
+/// migrated yet; listed apart.
+const WORLD: &str = "[World]";
+
 /// `text` with its host-side items blanked out (lines kept, so positions
 /// stay), and their names. Host-side are the functions and methods whose
 /// signature names `App` (`setup_app(app: &mut App)`, which also holds the
-/// `with_widget` registrations) and the constants and statics whose type
+/// `with_widget` registrations) or `World` (marked [`WORLD`]), the
+/// `Plugin` implementations (the host installs plugins), and the
+/// constants and statics whose type
 /// names `DemoSize`: the gallery host builds and sizes the demo with them.
 /// A `use` whose every name is one of `removed` (functions removed in
 /// other files) is blanked too, unlisted.
@@ -964,6 +1227,17 @@ fn without_host_items(text: &str, removed: &BTreeSet<String>) -> (String, Vec<St
         let mut names = Names(name, false);
         names.visit_signature(sig);
         names.1
+    }
+    /// `fn name` for a function taking the `App`, `fn name [World]` for one
+    /// taking the ECS world.
+    fn host_fn(sig: &syn::Signature) -> Option<String> {
+        if sig_names(sig, "App") {
+            Some(format!("fn {}", sig.ident))
+        } else if sig_names(sig, "World") {
+            Some(format!("fn {} {WORLD}", sig.ident))
+        } else {
+            None
+        }
     }
     fn type_names(ty: &syn::Type, name: &str) -> bool {
         let mut names = Names(name, false);
@@ -1002,17 +1276,44 @@ fn without_host_items(text: &str, removed: &BTreeSet<String>) -> (String, Vec<St
             }
         }
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            if sig_names(&item.sig, "App") {
-                self.push(&item.attrs, item, Some(format!("fn {}", item.sig.ident)));
-            } else {
-                syn::visit::visit_item_fn(self, item);
+            match host_fn(&item.sig) {
+                Some(name) => self.push(&item.attrs, item, Some(name)),
+                None => syn::visit::visit_item_fn(self, item),
             }
         }
         fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-            if sig_names(&item.sig, "App") {
-                self.push(&item.attrs, item, Some(format!("fn {}", item.sig.ident)));
-            } else {
-                syn::visit::visit_impl_item_fn(self, item);
+            match host_fn(&item.sig) {
+                Some(name) => self.push(&item.attrs, item, Some(name)),
+                None => syn::visit::visit_impl_item_fn(self, item),
+            }
+        }
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            // A test module is not compiled (`#[cfg(test)]`).
+            let test = item.attrs.iter().any(|a| {
+                a.path().is_ident("cfg")
+                    && a.parse_args::<syn::Path>()
+                        .is_ok_and(|p| p.is_ident("test"))
+            });
+            if !test {
+                syn::visit::visit_item_mod(self, item);
+            }
+        }
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            let plugin = item.trait_.as_ref().and_then(|(_, path, _)| {
+                let last = path.segments.last()?;
+                (last.ident == "Plugin").then_some(())
+            });
+            match plugin {
+                Some(()) => {
+                    let ty = &item.self_ty;
+                    let name = match ty.as_ref() {
+                        syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+                        _ => None,
+                    };
+                    let name = format!("impl Plugin for {}", name.unwrap_or_default());
+                    self.push(&item.attrs, item, Some(name));
+                }
+                None => syn::visit::visit_item_impl(self, item),
             }
         }
         fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
@@ -1108,6 +1409,16 @@ mod tests {
     }
 
     #[test]
+    fn framework_paths_name_mirui() {
+        assert_eq!(
+            framework_paths(
+                "use crate::types::Fixed;\nuse crate::gallery::play;\n$crate::x; my_crate::y"
+            ),
+            "use mirui::types::Fixed;\nuse crate::gallery::play;\n$crate::x; my_crate::y"
+        );
+    }
+
+    #[test]
     fn host_items_are_blanked_in_place() {
         let text = "use crate::prelude::*;\n\
                     pub const DEMO_SIZE: crate::gallery::DemoSize = DemoSize::FULL;\n\
@@ -1120,12 +1431,24 @@ mod tests {
                     impl S {\n\
                     \x20   fn install(app: &mut crate::app::App) {}\n\
                     \x20   fn keep(&self) {}\n\
+                    \x20   fn audit(world: &World) {}\n\
                     }\n\
                     pub use runtime::{install, setup_app};\n\
-                    pub use runtime::{install, kept};\n";
+                    pub use runtime::{install, kept};\n\
+                    impl crate::app::plugin::Plugin for Workspace {}\n";
         let names = BTreeSet::from(["setup_app".to_string(), "install".to_string()]);
         let (out, removed) = without_host_items(text, &names);
-        assert_eq!(removed, ["const DEMO_SIZE", "fn setup_app", "fn install"]);
+        assert_eq!(
+            removed,
+            [
+                "const DEMO_SIZE",
+                "fn setup_app",
+                "fn install",
+                "fn audit [World]",
+                "impl Plugin for Workspace"
+            ]
+        );
+        assert!(!out.contains("Plugin"), "{out}");
         assert_eq!(out.lines().count(), text.lines().count());
         assert!(
             !out.contains("DEMO_SIZE") && !out.contains("setup_app"),
@@ -1140,54 +1463,90 @@ mod tests {
             out.lines().nth(7).unwrap().starts_with("pub fn view"),
             "{out}"
         );
-        assert!(out.lines().nth(12).unwrap().trim().is_empty(), "{out}");
+        assert!(out.lines().nth(13).unwrap().trim().is_empty(), "{out}");
         assert!(out.contains("{install, kept}"), "{out}");
     }
 
-    /// Each demo is a crate with the demos it names and the registry's
-    /// constants, and claims only its own tree.
+    /// The shared modules and the registries are a crate; each demo is a
+    /// crate with the demos it names and claims only its own tree; the
+    /// registries keep their functions and constants and `crate::gallery`
+    /// paths resolve.
     #[test]
-    fn demos_are_crates_of_their_own() {
-        let dir = std::env::temp_dir().join(format!("dyn-corpus-demos-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("a")).expect("dirs");
+    fn gallery_demos_are_crates_of_their_own() {
+        let base = std::env::temp_dir().join(format!("dyn-corpus-gallery-{}", std::process::id()));
+        let (dir, work) = (base.join("gallery"), base.join("work"));
+        std::fs::create_dir_all(dir.join("demos/a")).expect("dirs");
+        std::fs::create_dir_all(dir.join("play")).expect("dirs");
         let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).expect("write");
         write(
             "mod.rs",
-            "pub mod a;\npub mod b;\npub const K: i32 = 2;\npub fn audit() -> Missing {}\n",
+            "pub mod demos;\npub mod play;\npub struct DemoSize;\npub fn twice(n: i32) -> i32 {\n    n * 2\n}\n",
         );
         write(
-            "a.rs",
-            "mod part;\npub fn f() -> i32 {\n    part::g() + super::b::h()\n}\n",
+            "play/mod.rs",
+            "pub mod count;\npub mod digits;\npub mod unused;\n",
         );
-        write("a/part.rs", "pub fn g() -> i32 {\n    super::super::K\n}\n");
-        write("b.rs", "pub fn h() -> i32 {\n    1\n}\n");
-        let group = Group::demos("gallery", &dir);
+        write(
+            "play/count.rs",
+            "pub fn three() -> i32 {\n    super::digits::THREE\n}\n",
+        );
+        write("play/digits.rs", "pub const THREE: i32 = 3;\n");
+        write(
+            "play/unused.rs",
+            "pub fn broken() -> i32 {\n    missing()\n}\n",
+        );
+        write(
+            "demos/mod.rs",
+            "pub mod a;\npub mod b;\npub const K: i32 = 2;\n",
+        );
+        write(
+            "demos/a.rs",
+            "mod part;\npub fn f() -> i32 {\n    part::g() + super::b::h() + crate::gallery::play::count::three()\n}\n",
+        );
+        write(
+            "demos/a/part.rs",
+            "pub fn g() -> i32 {\n    crate::gallery::twice(super::super::K)\n}\n",
+        );
+        write("demos/b.rs", "pub fn h() -> i32 {\n    1\n}\n");
+        let group = Group::gallery("gallery", &dir, &work);
         let apis = new_pipeline::catalog_apis(&[]);
         let crates = group.crates(&apis);
-        let shape: Vec<(Vec<String>, String)> = crates
+        let shape: Vec<Vec<String>> = crates
             .iter()
             .map(|c| {
                 let names = c.files.iter().map(|f| f.file_name().unwrap_or_default());
-                let names = names.map(|n| n.to_string_lossy().into_owned()).collect();
-                (names, c.text.clone().unwrap_or_default())
+                let mut names: Vec<String> =
+                    names.map(|n| n.to_string_lossy().into_owned()).collect();
+                names.sort();
+                names
             })
             .collect();
-        let passes: Vec<bool> = crates
+        let errors: Vec<usize> = crates
             .iter()
-            .map(|c| check_new(&apis, &[], c).crate_passes())
+            .map(|c| {
+                let new = check_new(&apis, &[], c);
+                let files = new.by_file.into_values().flatten();
+                files.chain(new.other).chain(new.host).count()
+            })
             .collect();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&base);
         assert_eq!(
             shape,
             [
-                (
-                    vec!["part.rs".to_string(), "a.rs".to_string()],
-                    "pub const K: i32 = 2;\npub mod a;\npub mod b;\n".to_string()
-                ),
-                (vec!["b.rs".to_string()], "pub mod b;\n".to_string()),
+                vec![
+                    "count.rs",
+                    "digits.rs",
+                    "mod.rs",
+                    "mod.rs",
+                    "mod.rs",
+                    "unused.rs"
+                ],
+                vec!["a.rs", "part.rs"],
+                vec!["b.rs"],
             ]
         );
-        assert_eq!(passes, [true, true]);
+        // Only the shared crate has `play::unused`, which does not compile.
+        assert_eq!(errors, [1, 0, 0]);
     }
 
     /// A crate root claims the files it loads through `mod`; a file it does
