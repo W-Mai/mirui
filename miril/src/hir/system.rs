@@ -110,14 +110,16 @@ pub struct Described {
     pub resources: BTreeSet<String>,
     pub events: BTreeSet<String>,
     /// The events whose binding callable installs a handler where a native
-    /// `on E` does: notifications without options.
+    /// `on E` does: notifications without options, and bubbling events
+    /// (gestures) with or without options.
     pub bindable_events: BTreeSet<String>,
     pub components: BTreeSet<String>,
     pub widgets: std::collections::BTreeMap<String, super::compose::WidgetShape>,
 }
 
 /// Whether `f` is a `#[system]` or `#[event]` typed code compiles: no
-/// generics, no result, and every parameter a `query!` over local or
+/// generics, no result (an event handler may return `bool`, which decides
+/// a bubbling event as a native `bool` callback does), and every parameter a `query!` over local or
 /// described components, a `model!` of a local model, a `res!` or
 /// `res!(mut ..)` the API catalog describes or a `commands!` used only for local or described components; an event
 /// handler may also take its described `event!`, its `entity!()` and
@@ -146,7 +148,10 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
             .filter(|r| **r != role)
             .all(|r| !super::has_attr(&f.attrs, r))
         && f.sig.generics.params.is_empty()
-        && matches!(f.sig.output, syn::ReturnType::Default)
+        && (matches!(f.sig.output, syn::ReturnType::Default)
+            || (event
+                && matches!(&f.sig.output, syn::ReturnType::Type(_, ty) if scalar(ty)
+                && matches!(ty.as_ref(), syn::Type::Path(p) if p.path.is_ident("bool")))))
         && f.sig.inputs.iter().all(|input| {
             let syn::FnArg::Typed(pt) = input else {
                 return false;

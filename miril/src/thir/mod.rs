@@ -351,6 +351,9 @@ pub struct UiEvent {
     pub bind: NativeRef,
     pub handler: FnId,
     pub args: Vec<Expr>,
+    /// The event's option arguments (`count` in `on Tap(2)`), typed as the
+    /// described options; empty for the default options.
+    pub options: Vec<Expr>,
     /// The handler stages commands, committed after it runs.
     pub deferred: bool,
 }

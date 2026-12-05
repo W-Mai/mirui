@@ -869,7 +869,11 @@ fn relocate_blueprint(
                         .ok_or("a typed event binding names a native import")?;
                     let mut captures = captures;
                     if let Some(c) = &mut captures {
-                        for f in &mut c.functions[..usize::from(c.count)] {
+                        let (count, options) = (usize::from(c.count), usize::from(c.option_count));
+                        for f in c.functions[..count]
+                            .iter_mut()
+                            .chain(&mut c.options[..options])
+                        {
                             *f = fn_of(*f)?;
                         }
                     }

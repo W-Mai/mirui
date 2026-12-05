@@ -106,6 +106,47 @@ crate::dual_module!(module {
         }
     }
 
+    /// Consumes the tap only when `by` is over 2; otherwise it bubbles on.
+    #[event]
+    fn inner(m: model!(Meter), by: i32) -> bool {
+        m.add(by);
+        by > 2
+    }
+
+    #[event]
+    fn outer(m: model!(Meter)) {
+        m.add(100);
+    }
+
+    #[event]
+    fn twice(m: model!(Meter)) {
+        m.add(1000);
+    }
+
+    #[event]
+    fn held(m: model!(Meter)) {
+        m.add(10000);
+    }
+
+    #[event]
+    fn dragged(m: model!(Meter), by: i32) {
+        m.add(by * 100000);
+    }
+
+    #[compose(export)]
+    pub fn tapping(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column {
+                Spacer
+                    on Tap(inner::callback(m.clone(), by))
+                    on Tap(2, twice::callback(m.clone()))
+                    on LongPress(held::callback(m.clone()))
+                    on DragStart(dragged::callback(m.clone(), 1))
+                    on DragEnd(dragged::callback(m.clone(), 10))
+            } on Tap(outer::callback(m.clone()))
+        }
+    }
+
     #[compose(export)]
     pub fn styled(w: i32) -> Entity {
         ui! {
@@ -440,5 +481,121 @@ fn bound_handlers_run_like_native() {
             transforms(&vm.world, vm_root),
             "round {round}"
         );
+    }
+}
+
+/// The first widget under the compose root of `root`, and its centre.
+fn inner_centre(app: &Headless, root: Entity) -> (Fixed, Fixed) {
+    let column = app.world.get::<Children>(root).unwrap().0[0];
+    let target = app.world.get::<Children>(column).unwrap().0[0];
+    let rect = app.world.get::<mirui::ui::ComputedRect>(target).unwrap().0;
+    assert!(
+        rect.w > Fixed::from_int(40) && rect.h > Fixed::from_int(20),
+        "{rect:?}"
+    );
+    (rect.x + rect.w / 2, rect.y + rect.h / 2)
+}
+
+/// Dispatch pointer events at the given times, as a host does.
+fn pointer(app: &mut Headless, root: Entity, events: &[(u32, PointerStep, Fixed, Fixed)]) {
+    use mirui::input::event::input::{InputEvent, PointerKind};
+    for &(now_ms, step, x, y) in events {
+        let kind = PointerKind::Mouse;
+        let event = match step {
+            PointerStep::Down => InputEvent::PointerDown { kind, id: 0, x, y },
+            PointerStep::Move => InputEvent::PointerMove { kind, id: 0, x, y },
+            PointerStep::Up => InputEvent::PointerUp { kind, id: 0, x, y },
+        };
+        app.world
+            .resource_mut::<mirui::ecs::MonoClock>()
+            .unwrap()
+            .set_ns(u64::from(now_ms) * 1_000_000);
+        mirui::input::event::dispatch_input(&mut app.world, Some(root), &event, now_ms, 80, 40);
+        mirui::__macro_support::flush_entity_events(&mut app.world).expect("flush events");
+    }
+    app.step();
+}
+
+#[derive(Clone, Copy)]
+enum PointerStep {
+    Down,
+    Move,
+    Up,
+}
+
+/// Gesture handlers installed through `EventBind` consume, bubble and match
+/// their options as the native `on` bindings do: `inner` lets a tap go on
+/// to the next listener and the column unless `by > 2`, `Tap(2)` fires on
+/// the second tap only, and long press and drags reach their handlers.
+#[test]
+fn gesture_handlers_bubble_and_match_options_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "tapping#on"));
+    for by in [2, 5] {
+        let mut native: Headless = App::headless(80, 40);
+        native.with_default_widgets().with_default_systems();
+        native.add_resource(mirui::ecs::MonoClock::manual(0));
+        let native_root = native.spawn_root().id();
+        let meter = native.add_model(module::Meter::new()).finish();
+        native.compose(native_root, module::tapping(meter.clone(), by));
+        native.step();
+
+        let mut vm: Headless = App::headless(80, 40);
+        vm.with_default_widgets().with_default_systems();
+        vm.add_resource(mirui::ecs::MonoClock::manual(0));
+        let vm_root = vm.spawn_root().id();
+        let id = vm.load_module(&module).unwrap().id();
+        VmRuntime::mount(&mut vm.world, vm_root, id, "tapping", &[Val::i32(by)]).unwrap();
+        let slot = vm.module_model_slot(id, "Meter").unwrap();
+        vm.step();
+
+        let (x, y) = inner_centre(&native, native_root);
+        assert_eq!((x, y), inner_centre(&vm, vm_root));
+        let far = x + Fixed::from_int(20);
+        let rounds: [&[(u32, PointerStep, Fixed, Fixed)]; 4] = [
+            // One tap, then a second one inside the multi-tap window.
+            &[
+                (1000, PointerStep::Down, x, y),
+                (1050, PointerStep::Up, x, y),
+            ],
+            &[
+                (1150, PointerStep::Down, x, y),
+                (1200, PointerStep::Up, x, y),
+            ],
+            // Held past the long-press threshold.
+            &[
+                (5000, PointerStep::Down, x, y),
+                (5700, PointerStep::Move, x, y),
+            ],
+            // A drag past the slop.
+            &[
+                (5800, PointerStep::Up, x, y),
+                (9000, PointerStep::Down, x, y),
+                (9050, PointerStep::Move, far, y),
+                (9100, PointerStep::Up, far, y),
+            ],
+        ];
+        let mut seen = Vec::new();
+        for (round, events) in rounds.into_iter().enumerate() {
+            pointer(&mut native, native_root, events);
+            pointer(&mut vm, vm_root, events);
+            let n = mirui::__macro_support::with_world_scope(&mut native.world, || meter.n());
+            assert_eq!(
+                vm.read_model_field(slot, "n"),
+                Ok(Val::i32(n)),
+                "by {by} round {round}"
+            );
+            seen.push(n);
+        }
+        // Each round changed the meter, and bubbling depends on `by`.
+        assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
+        let bubbled = if by > 2 { 0 } else { 100 };
+        assert_eq!(seen[0], 1 + by + bubbled, "by {by}");
+        // The second tap reaches `Tap(2)` only when `inner` lets it on;
+        // `Tap(2)` then consumes it before the column.
+        let second = if by > 2 { by } else { by + 1000 };
+        assert_eq!(seen[1] - seen[0], second, "by {by}: {seen:?}");
+        assert_eq!(seen[2] - seen[1], 10000, "by {by}");
+        assert_eq!(seen[3] - seen[2], 1100000, "by {by}");
     }
 }

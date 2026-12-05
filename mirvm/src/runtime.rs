@@ -4474,16 +4474,29 @@ impl VmRuntime {
         fuel: &mut u32,
     ) -> Result<(), VmError> {
         st.require_widget()?;
+        let mut options = [Val::UNIT; mirui_schema::api::MAX_EVENT_OPTION_SLOTS];
+        let option_count = captures.map_or(0, |captures| captures.options().len());
         let compose_args = if let Some(captures) = captures {
             let mut values = [Val::UNIT; 8];
             st.enter(current);
             let ctx = &st.ctx;
-            for (index, slot) in captures
-                .functions
-                .into_iter()
-                .zip(&mut values)
-                .take(usize::from(captures.count))
-            {
+            for (&index, slot) in captures.options().iter().zip(&mut options) {
+                let value = exec_function(
+                    self,
+                    world,
+                    st.module_id,
+                    index,
+                    &[],
+                    ctx,
+                    fuel,
+                    st.depth + 1,
+                )?;
+                if !crate::format::SystemDesc::scalar_param(value.tag) {
+                    return Err(VmError::TypeMismatch);
+                }
+                *slot = value;
+            }
+            for (&index, slot) in captures.functions().iter().zip(&mut values) {
                 let value = exec_function(
                     self,
                     world,
@@ -4507,7 +4520,16 @@ impl VmRuntime {
             st.compose_args
         };
         let deferred = captures.is_some_and(|captures| captures.deferred);
-        self.bind_event(world, st, current, event_id, fn_idx, compose_args, deferred)
+        self.bind_event(
+            world,
+            st,
+            current,
+            event_id,
+            fn_idx,
+            compose_args,
+            deferred,
+            &options[..option_count],
+        )
     }
 
     #[inline(never)]
@@ -4521,6 +4543,7 @@ impl VmRuntime {
         fn_idx: u16,
         compose_args: [Val; 8],
         deferred: bool,
+        options: &[Val],
     ) -> Result<(), VmError> {
         use crate::format::ModuleEventSchema;
         let target = EventBindTarget {
@@ -4544,7 +4567,11 @@ impl VmRuntime {
                 current,
                 event_id - ModuleEventSchema::NATIVE_BIND_BASE,
                 target,
+                options,
             );
+        }
+        if !options.is_empty() {
+            return Err(VmError::TypeMismatch);
         }
         let binder = self
             .registry
@@ -4554,13 +4581,16 @@ impl VmRuntime {
     }
 
     /// Run the binding callable of a described event (`CallableRef::EventBind`),
-    /// imported at `index`, with the handler that runs `target`.
+    /// imported at `index`, with the handler that runs `target`: its
+    /// arguments are the entity and then the event's option arguments, if
+    /// the binding wrote any.
     fn bind_described_event(
         &mut self,
         world: &mut World,
         entity: Entity,
         index: u16,
         target: EventBindTarget,
+        options: &[Val],
     ) -> Result<(), VmError> {
         let thunk = self
             .native_thunk(target.module_id, index)
@@ -4572,7 +4602,10 @@ impl VmRuntime {
             .ok_or(VmError::ModuleNotFound)?;
         let handler = described_event_handler(target).ok_or(VmError::TypeMismatch)?;
         let mut cx = crate::native::NativeCx::new(world, caps).with_handler(handler);
-        thunk(&mut cx, &[Val::from_entity(entity)], &mut []).map_err(|trap| {
+        let mut args = [Val::UNIT; 1 + mirui_schema::api::MAX_EVENT_OPTION_SLOTS];
+        args[0] = Val::from_entity(entity);
+        args[1..=options.len()].copy_from_slice(options);
+        thunk(&mut cx, &args[..=options.len()], &mut []).map_err(|trap| {
             VmError::Trap(alloc::boxed::Box::new(crate::error::TrapInfo {
                 code: crate::error::TrapCode::Native(trap),
                 module: target.module_id.0,

@@ -426,16 +426,22 @@ impl FnCx<'_, '_> {
         let name = e.name.to_string();
         let span = self.span(&e.name);
         let catalog = self.cx.catalog;
-        let Some(bind) = catalog.descriptions().iter().find_map(|d| {
+        let Some((bind, desc)) = catalog.descriptions().iter().find_map(|d| {
             let entry = catalog.find_callable(
                 d.namespace,
                 &mut |c| matches!(c, CallableRef::EventBind(desc) if desc.name == name),
             )?;
-            Some(NativeRef {
-                namespace: entry.namespace,
-                id: entry.id?,
-                item: entry.item,
-            })
+            let CallableRef::EventBind(desc) = entry.item else {
+                return None;
+            };
+            Some((
+                NativeRef {
+                    namespace: entry.namespace,
+                    id: entry.id?,
+                    item: entry.item,
+                },
+                desc,
+            ))
         }) else {
             self.error(
                 codes::UNRESOLVED_NAME,
@@ -476,10 +482,33 @@ impl FnCx<'_, '_> {
             };
             args.push(self.coerce(value, ty));
         }
+        // `on E(a, ..)` gives every option argument, as `.configure(..)`
+        // takes them; `on E` keeps the default options.
+        let mut options = Vec::new();
+        if !e.options.is_empty() {
+            if e.options.len() != desc.options.len() {
+                self.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "event `{name}` takes {} option argument(s), got {}",
+                        desc.options.len(),
+                        e.options.len()
+                    ),
+                );
+                return None;
+            }
+            for (arg, param) in e.options.iter().zip(desc.options) {
+                let ty = self.cx.ty_from_ref(&param.ty, span);
+                let value = self.expr(arg, Some(&ty));
+                options.push(self.coerce(value, &ty));
+            }
+        }
         Some(UiEvent {
             bind,
             handler,
             args,
+            options,
             deferred,
         })
     }

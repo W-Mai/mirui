@@ -127,7 +127,9 @@ pub fn check_source(
             .iter()
             .flat_map(|d| d.events)
             .filter(|e| {
-                e.route == mirui_schema::api::RouteKind::Notification && e.options.is_empty()
+                use mirui_schema::api::RouteKind;
+                matches!(e.route, RouteKind::Bubble)
+                    || (e.route == RouteKind::Notification && e.options.is_empty())
             })
             .map(|e| e.name.to_string())
             .collect(),

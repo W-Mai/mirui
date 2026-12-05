@@ -236,8 +236,17 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
     for (arg, slot) in event.args.iter().zip(&mut functions) {
         *slot = capture_fn(m, id, arg)?;
     }
+    if event.options.len() > mirui_schema::api::MAX_EVENT_OPTION_SLOTS {
+        return Err("an event takes at most eight option arguments".into());
+    }
+    let mut captures = EventCaptures::new(event.deferred, event.args.len() as u8, functions);
+    captures.option_count = event.options.len() as u8;
+    for (arg, slot) in event.options.iter().zip(&mut captures.options) {
+        *slot = capture_fn(m, id, arg)?;
+    }
     let fn_idx = handler_fn(m, id, event.handler)?;
-    let import = m.import(event.bind.namespace, event.bind.id, 1, 0)?;
+    let params = 1 + u16::from(captures.option_count);
+    let import = m.import(event.bind.namespace, event.bind.id, params, 0)?;
     let event_id = ModuleEventSchema::NATIVE_BIND_BASE
         .checked_add(import)
         .filter(|&e| e < ModuleEventSchema::BIND_BASE)
@@ -245,11 +254,7 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
     Ok(BlueprintOp::BindEvent {
         event_id,
         fn_idx,
-        captures: Some(EventCaptures {
-            deferred: event.deferred,
-            count: event.args.len() as u8,
-            functions,
-        }),
+        captures: Some(captures),
     })
 }
 
@@ -275,12 +280,15 @@ fn capture_fn(m: &mut ModCx<'_>, id: FnId, arg: &Expr) -> R<u16> {
 }
 
 /// The function an event runs: the typed handler called with the captured
-/// installation arguments and, for its `entity!()`, the widget.
+/// installation arguments and, for its `entity!()`, the widget. A `bool`
+/// handler's result is returned: on a bubbling route it decides whether the
+/// event is consumed, as a native `bool` callback's does.
 fn handler_fn(m: &mut ModCx<'_>, id: FnId, handler: FnId) -> R<u16> {
     let name = format!("{}#on", m.program().func(id).name);
     let params = m.program().func(handler).params.clone();
+    let rets = u16::from(m.program().func(handler).ret == Ty::Bool);
     let target = m.fn_index(handler)?;
-    let mut cx = FnCx::bare(m, 0, 0);
+    let mut cx = FnCx::bare(m, 0, rets);
     let mut arg = 0u8;
     for t in &params {
         if is_entity(t) {
@@ -291,7 +299,7 @@ fn handler_fn(m: &mut ModCx<'_>, id: FnId, handler: FnId) -> R<u16> {
         }
     }
     let argc = u32::try_from(params.len()).map_err(|_| "too many handler parameters")?;
-    cx.emit(Inst::new(Op::CallN, 0, target), argc, 0)?;
+    cx.emit(Inst::new(Op::CallN, 0, target), argc, u32::from(rets))?;
     cx.ret()?;
     let f = cx.finish(name, id, FunctionFlags::EVENT.0, 0)?;
     push(m, f)

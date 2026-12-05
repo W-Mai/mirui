@@ -2301,14 +2301,14 @@ impl Lowerer {
             ops.push(BlueprintOp::BindEvent {
                 event_id: event_id_raw,
                 fn_idx,
-                captures: Some(EventCaptures {
-                    deferred: event
+                captures: Some(EventCaptures::new(
+                    event
                         .params
                         .iter()
                         .any(|param| matches!(param.kind, ComposeParamKind::Commands)),
-                    count: call.args.len() as u8,
+                    call.args.len() as u8,
                     functions,
-                }),
+                )),
             });
             return Ok(());
         }

@@ -160,7 +160,6 @@ impl<'a> Cx<'a> {
             return false;
         };
         e.qualifier.is_none()
-            && e.options.is_empty()
             && self.bindable.contains(&name)
             && callback.ident == "callback"
             && handler.event.as_ref().is_none_or(|event| *event == name)

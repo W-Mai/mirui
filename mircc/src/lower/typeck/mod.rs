@@ -455,7 +455,15 @@ pub(super) fn check_program(program: &ProgramIr, typed: bool) -> Result<(), Comp
         .iter()
         .map(|(m, f)| (m, &f.params, &f.body))
         .chain(program.timers.iter().map(|(m, f)| (m, &f.params, &f.body)))
-        .chain(program.events.iter().map(|(m, f)| (m, &f.params, &f.body)))
+        // The typed front end checks event handlers, which may return
+        // `bool` on a bubbling route.
+        .chain(
+            program
+                .events
+                .iter()
+                .filter(|_| !typed)
+                .map(|(m, f)| (m, &f.params, &f.body)),
+        )
         .chain(
             program
                 .installs

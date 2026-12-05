@@ -14,8 +14,9 @@ use crate::val::{Val, ValTag};
 /// Revision of the MRVM layout inside major [`MODULE_FORMAT_MAJOR`]. Modules
 /// with any other revision are rejected: revision 1 introduced slot-width
 /// function headers, typed numeric instructions, constant data, references
-/// and native calls; revision 2 added Model initialisers and persistence.
-pub const MRVM_FORMAT_MINOR: u16 = 4;
+/// and native calls; revision 2 added Model initialisers and persistence;
+/// revision 5 added the option arguments of a described event binding.
+pub const MRVM_FORMAT_MINOR: u16 = 5;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1143,12 +1144,45 @@ pub struct BundleAssetEntry {
 }
 
 /// Functions evaluated once when installing a named event callback.
+///
+/// `functions` give the handler's installation arguments; `options` give
+/// the option arguments of a described event (`count` in `on Tap(2)`), one
+/// function per argument slot, passed to its binding callable after the
+/// entity. Without options the event's default options apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventCaptures {
     pub deferred: bool,
     pub count: u8,
     pub functions: [u16; 4],
+    pub option_count: u8,
+    pub options: [u16; mirui_schema::api::MAX_EVENT_OPTION_SLOTS],
 }
+
+impl EventCaptures {
+    /// Installation arguments without event options.
+    pub const fn new(deferred: bool, count: u8, functions: [u16; 4]) -> Self {
+        Self {
+            deferred,
+            count,
+            functions,
+            option_count: 0,
+            options: [0; mirui_schema::api::MAX_EVENT_OPTION_SLOTS],
+        }
+    }
+
+    /// The installation argument functions.
+    pub fn functions(&self) -> &[u16] {
+        &self.functions[..usize::from(self.count)]
+    }
+
+    /// The option argument functions.
+    pub fn options(&self) -> &[u16] {
+        &self.options[..usize::from(self.option_count)]
+    }
+}
+
+/// Header bit of a named event binding: option argument functions follow.
+const EVENT_OPTIONS_FLAG: u8 = 0x40;
 
 /// Compact UI tree blueprint operation encoded flat in the `Blueprints` section
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
@@ -2291,23 +2325,35 @@ impl Iterator for BlueprintIter<'_> {
                         return Some(Err(VerifyError::InvalidBlueprint));
                     };
                     self.pos += 1;
-                    let count = header & 0x7f;
+                    let count = header & 0x3f;
                     if count > 4 {
                         return Some(Err(VerifyError::InvalidBlueprint));
                     }
-                    let mut functions = [0; 4];
-                    for function in &mut functions[..usize::from(count)] {
+                    let mut captures = EventCaptures::new(header & 0x80 != 0, count, [0; 4]);
+                    if header & EVENT_OPTIONS_FLAG != 0 {
+                        let Some(&options) = self.bytes.get(self.pos) else {
+                            return Some(Err(VerifyError::InvalidBlueprint));
+                        };
+                        self.pos += 1;
+                        if options == 0
+                            || usize::from(options) > mirui_schema::api::MAX_EVENT_OPTION_SLOTS
+                        {
+                            return Some(Err(VerifyError::InvalidBlueprint));
+                        }
+                        captures.option_count = options;
+                    }
+                    let (count, options) = (usize::from(count), usize::from(captures.option_count));
+                    for function in captures.functions[..count]
+                        .iter_mut()
+                        .chain(&mut captures.options[..options])
+                    {
                         let Some(index) = read_u16(self.bytes, self.pos) else {
                             return Some(Err(VerifyError::InvalidBlueprint));
                         };
                         *function = index;
                         self.pos += 2;
                     }
-                    Some(EventCaptures {
-                        deferred: header & 0x80 != 0,
-                        count,
-                        functions,
-                    })
+                    Some(captures)
                 } else {
                     None
                 };
@@ -4853,10 +4899,13 @@ pub fn verify_module<'a>(
                     if depth == 0
                         || !arity_is_zero(fn_idx)
                         || captures
-                            .functions
+                            .functions()
                             .iter()
-                            .take(usize::from(captures.count))
+                            .chain(captures.options())
                             .any(|&idx| !arity_is_zero(idx))
+                        || (!captures.options().is_empty()
+                            && !(ModuleEventSchema::NATIVE_BIND_BASE..ModuleEventSchema::BIND_BASE)
+                                .contains(&event_id))
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -5835,9 +5884,17 @@ impl ModuleBuilder {
                         data.extend_from_slice(&event_id.to_le_bytes());
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                         if let Some(captures) = captures {
-                            data.push(captures.count | (u8::from(captures.deferred) << 7));
-                            for index in captures.functions.iter().take(usize::from(captures.count))
-                            {
+                            let options = captures.options();
+                            let flag = if options.is_empty() {
+                                0
+                            } else {
+                                EVENT_OPTIONS_FLAG
+                            };
+                            data.push(captures.count | flag | (u8::from(captures.deferred) << 7));
+                            if !options.is_empty() {
+                                data.push(captures.option_count);
+                            }
+                            for index in captures.functions().iter().chain(options) {
                                 data.extend_from_slice(&index.to_le_bytes());
                             }
                         }
@@ -6199,6 +6256,7 @@ fn crc32_ieee(bytes: &[u8]) -> u32 {
 mod presence_blueprint_tests {
     use super::*;
     use alloc::vec;
+    use mirui_schema::event::EventId;
     use mirui_schema::widget::WidgetId;
 
     fn encoded(ops: Vec<BlueprintOp>) -> Vec<u8> {
@@ -6285,6 +6343,47 @@ mod presence_blueprint_tests {
                 assert_eq!(value, if mask & bit != 0 { raw } else { 0 });
             }
         }
+    }
+
+    /// A described event binding carries its option functions after the
+    /// capture functions; only a described event's binding may have them.
+    #[test]
+    fn event_options_round_trip_on_described_bindings_only() {
+        let captures = || {
+            let mut captures = EventCaptures::new(true, 1, [0; 4]);
+            captures.option_count = 2;
+            captures.options[..2].copy_from_slice(&[0, 0]);
+            captures
+        };
+        let build = |event_id: u16| {
+            let mut builder = ModuleBuilder::new();
+            let dep = builder.add_native_dependency("mirui", 0, 0);
+            builder.add_native_import(dep, 3, 3, 0);
+            builder.add_function(
+                "arg",
+                FunctionFlags::EFFECT,
+                0,
+                0,
+                1,
+                vec![Inst::op(Op::PushUnit), Inst::op(Op::ReturnVal)],
+            );
+            builder.add_blueprint(widget(BlueprintOp::BindEvent {
+                event_id,
+                fn_idx: 0,
+                captures: Some(captures()),
+            }));
+            builder.encode()
+        };
+        let bytes = build(ModuleEventSchema::NATIVE_BIND_BASE);
+        let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
+        let mut stream = view.blueprint_stream(0).unwrap();
+        stream.next().unwrap().unwrap();
+        let Some(Ok(BlueprintOp::BindEvent { captures: read, .. })) = stream.next() else {
+            panic!("expected an event binding")
+        };
+        assert_eq!(read, Some(captures()));
+        assert_eq!(read.unwrap().options(), &[0, 0]);
+        assert!(verify_module(&build(EventId::Tap as u16), &VerifyLimits::default()).is_err());
     }
 
     #[test]
