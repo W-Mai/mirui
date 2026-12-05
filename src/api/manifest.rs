@@ -191,6 +191,8 @@ crate::native_manifest! {
         crate::ui::style::StylePreset_presence<()>,
         crate::ui::style::StylePreset_presence<crate::ui::widgets::text::Text>,
         crate::ui::style::StylePreset_presence<crate::ui::widgets::button::Button>,
+        crate::ui::style::StylePreset_text,
+        crate::ui::style::StylePreset_button,
         crate::ui::style::StyleMerge_any_for_StylePreset<()>,
         crate::ui::style::StyleMerge_any_for_StylePreset<crate::ui::widgets::text::Text>,
         crate::ui::style::StyleMerge_any_for_StylePreset<crate::ui::widgets::button::Button>,

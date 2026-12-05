@@ -345,6 +345,27 @@ impl<W: StyleTarget> Clone for StylePreset<W> {
     }
 }
 
+/// Equal when every declared field, transition and presence pose is equal.
+impl<W: StyleTarget<Fields: PartialEq>> PartialEq for StylePreset<W> {
+    fn eq(&self, other: &Self) -> bool {
+        self.common == other.common
+            && self.specific == other.specific
+            && self.transitions == other.transitions
+            && self.presence == other.presence
+    }
+}
+
+impl<W: StyleTarget<Fields: core::fmt::Debug>> core::fmt::Debug for StylePreset<W> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StylePreset")
+            .field("common", &self.common)
+            .field("specific", &self.specific)
+            .field("transitions", &self.transitions)
+            .field("presence", &self.presence)
+            .finish()
+    }
+}
+
 impl<W: StyleTarget<Fields: Default>> Default for StylePreset<W> {
     fn default() -> Self {
         Self {
@@ -426,7 +447,6 @@ impl StylePreset {
     });
 
     #[doc(hidden)]
-    #[native(skip)]
     pub const fn from_common(common: StyleFields) -> Self {
         Self::from_common_parts(common, &[], &[])
     }
@@ -539,7 +559,9 @@ impl<W: StyleTarget> StylePreset<W> {
     }
 
     /// Set one transition on a reusable preset.
-    #[native(skip)]
+    #[native(
+        no_panic = "binary_search_by_key returns an index within the list (Ok) or at most its length (Err)"
+    )]
     pub fn with_transition(mut self, slot: AnimSlot, transition: Transition) -> Self {
         let transitions = self.transitions.to_mut();
         match transitions.binary_search_by_key(&slot, |&(id, _)| id) {
@@ -559,6 +581,7 @@ impl<W: StyleTarget> StylePreset<W> {
     }
 }
 
+#[mirui::native(name = "StylePreset_text")]
 impl StylePreset<Text> {
     #[doc(hidden)]
     pub const fn from_text(common: StyleFields, paragraph: ParagraphStyle) -> Self {
@@ -566,6 +589,7 @@ impl StylePreset<Text> {
     }
 
     #[doc(hidden)]
+    #[native(skip)]
     pub const fn from_text_parts(
         common: StyleFields,
         paragraph: ParagraphStyle,
@@ -581,6 +605,7 @@ impl StylePreset<Text> {
     }
 }
 
+#[mirui::native(name = "StylePreset_button")]
 impl StylePreset<Button> {
     #[doc(hidden)]
     pub const fn from_button(common: StyleFields, button: ButtonStyleFields) -> Self {
@@ -588,6 +613,7 @@ impl StylePreset<Button> {
     }
 
     #[doc(hidden)]
+    #[native(skip)]
     pub const fn from_button_parts(
         common: StyleFields,
         button: ButtonStyleFields,

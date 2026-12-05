@@ -1957,6 +1957,103 @@ fn opaque_fields_get_and_set_like_native_field_access() {
 }
 
 #[test]
+fn style_presets_build_from_fields_transitions_and_presence() {
+    use mirui::anim::{AnimSlot, Presence, PresencePhase, SNAPPY, Transition};
+    use mirui::api::{ApiValue, TyRef};
+    use mirui::types::Dimension;
+    use mirui::ui::StylePreset;
+    use mirui::ui::style::StyleFields;
+    use mirui::ui::widgets::{ParagraphStyle, Text};
+    use mirvm::native::{NativeHandles, VmAbi};
+
+    let r = registry();
+    let d = r
+        .descriptions()
+        .iter()
+        .find(|d| d.namespace == "mirui")
+        .unwrap();
+    // The method `name` on `StylePreset<target>` (`()` for the plain one).
+    let on = |target: &str, name: &str| {
+        d.callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::Method { owner, item }
+                    if item.name == name
+                        && matches!(owner.self_ty, TyRef::Named(p) if p.name == "StylePreset"
+                        && p.args.first().is_some_and(|a| match a {
+                            TyRef::Named(t) => t.name == target,
+                            TyRef::Unit => target == "()",
+                            _ => false,
+                        })) =>
+                {
+                    Some(link(&r, "mirui", id))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("StylePreset<{target}>::{name}"))
+    };
+    let from_common = method(&r, "mirui", "StylePreset", "from_common");
+
+    let mut common = StyleFields::EMPTY;
+    common.width = Some(Dimension::px(40));
+    let transition = SNAPPY;
+    let presence = Presence::new(SNAPPY).fade();
+    let paragraph = ParagraphStyle::new();
+
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    fn encode<T: ApiValue>(cx: &mut NativeCx, value: T) -> Vec<Val> {
+        let mut out = vec![Val::UNIT; T::SLOTS];
+        value.write::<VmAbi>(cx, &mut out).unwrap();
+        out
+    }
+    let fields = encode(&mut cx, common.clone())[0];
+    let t = encode(&mut cx, transition);
+    let p = encode(&mut cx, presence)[0];
+    let build = |cx: &mut NativeCx, target: &str, start: Val| {
+        let mut args = vec![start, Val::u32(AnimSlot::Width as u32)];
+        args.extend_from_slice(&t);
+        let mut out = [Val::UNIT];
+        r.call(on(target, "with_transition"), cx, &args, &mut out)
+            .unwrap();
+        let mut next = [Val::UNIT];
+        r.call(on(target, "with_enter"), cx, &[out[0], p], &mut next)
+            .unwrap();
+        next[0]
+    };
+
+    // style!(width: 40, animate: (width = SNAPPY), enter: ..)
+    let mut start = [Val::UNIT];
+    r.call(from_common, &mut cx, &[fields], &mut start).unwrap();
+    let plain = build(&mut cx, "()", start[0]);
+    // The same with a Text paragraph.
+    let para = encode(&mut cx, paragraph.clone())[0];
+    let mut start = [Val::UNIT];
+    r.call(
+        on("Text", "from_text"),
+        &mut cx,
+        &[fields, para],
+        &mut start,
+    )
+    .unwrap();
+    let text = build(&mut cx, "Text", start[0]);
+
+    let transitions: &'static [(AnimSlot, Transition)] = &[(AnimSlot::Width, SNAPPY)];
+    let poses: &'static [(PresencePhase, Presence)] =
+        const { &[(PresencePhase::Enter, Presence::new(SNAPPY).fade())] };
+    let native_plain = StylePreset::from_common_parts(common.clone(), transitions, poses);
+    let native_text = StylePreset::<Text>::from_text_parts(common, paragraph, transitions, poses);
+    let held = |v: Val| handles.get(v).unwrap();
+    assert_eq!(
+        held(plain).downcast_ref::<StylePreset>().unwrap(),
+        &native_plain
+    );
+    assert_eq!(
+        held(text).downcast_ref::<StylePreset<Text>>().unwrap(),
+        &native_text
+    );
+}
+
+#[test]
 fn same_local_ids_in_two_namespaces_do_not_collide() {
     let r = registry();
     let a = r.find_fn("ext_a", "ext_a::dot").unwrap();
