@@ -26,6 +26,8 @@ pub struct ProgramIr {
     /// Component declarations and their source module paths.
     pub components: Vec<(String, ComponentStructIr)>,
     pub plain_structs: Vec<(String, ItemStruct)>,
+    /// Types with a module-event `impl Event`, with their module paths.
+    pub event_impls: Vec<(String, String)>,
     pub plain_impls: Vec<(String, syn::ItemImpl)>,
     pub traits: Vec<(String, syn::ItemTrait)>,
     pub models: Vec<ModelStructIr>,
@@ -57,6 +59,9 @@ impl ProgramIr {
                 .into_iter()
                 .map(|component| (prefix.to_string(), component)),
         );
+        for name in ir.event_impls {
+            self.event_impls.push((prefix.to_string(), name));
+        }
         for s in ir.plain_structs {
             self.plain_structs.push((prefix.to_string(), s));
         }

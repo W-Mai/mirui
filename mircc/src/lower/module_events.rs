@@ -1,4 +1,5 @@
-//! Events a module declares (`#[event] struct Ping { .. }`) and described
+//! Events a module declares (`#[event] struct Ping { .. }`, or the struct
+//! with `impl Event for Ping { .. }` as native code writes it) and described
 //! events of native APIs, in `on Event` bindings, `event!(Event)` payloads
 //! and `commands.emit(entity, Event { .. })`.
 //!
@@ -67,8 +68,30 @@ impl Lowerer {
     pub(super) fn register_module_events(
         &mut self,
         structs: &[(String, syn::ItemStruct)],
+        event_impls: &[(String, String)],
     ) -> Result<(), CompileError> {
-        for (_, item) in structs.iter().filter(|(_, s)| has_event_attr(&s.attrs)) {
+        for (prefix, name) in event_impls {
+            let declared = structs
+                .iter()
+                .find(|(p, s)| p == prefix && s.ident == name)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "`impl Event for {name}` needs a struct `{name}` beside it"
+                    ))
+                })?;
+            if has_event_attr(&declared.1.attrs) {
+                return Err(invalid(format!(
+                    "event `{name}` has both `#[event]` and `impl Event`"
+                )));
+            }
+        }
+        let declared = structs.iter().filter(|(prefix, s)| {
+            has_event_attr(&s.attrs)
+                || event_impls
+                    .iter()
+                    .any(|(p, name)| p == prefix && s.ident == name)
+        });
+        for (_, item) in declared {
             let name = item.ident.to_string();
             let fail = |detail: &str| invalid(format!("event `{name}` {detail}"));
             if self.module_events.contains_key(&name) {

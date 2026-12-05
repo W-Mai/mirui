@@ -340,7 +340,7 @@ impl Lowerer {
         }
 
         self.register_local_components(&program.components)?;
-        self.register_module_events(&program.plain_structs)?;
+        self.register_module_events(&program.plain_structs, &program.event_impls)?;
         self.register_motion_components(&program.animates)?;
 
         // 2. Evaluate consts (including `style! { ... }` presets & const arrays)

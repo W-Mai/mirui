@@ -167,6 +167,8 @@ pub struct ModuleIr {
     /// Component declarations in this source module.
     pub components: Vec<ComponentStructIr>,
     pub plain_structs: Vec<ItemStruct>,
+    /// Types with an `impl Event` (see [`event_impl_target`]).
+    pub event_impls: Vec<String>,
     /// `impl` blocks of plain structs and enums (inherent and trait
     /// impls); only the typed pipeline compiles them.
     pub plain_impls: Vec<syn::ItemImpl>,
@@ -266,6 +268,52 @@ fn is_default_via_new(item: &syn::ItemImpl) -> bool {
         && segments.len() == 2
         && segments[1] == "new"
         && (segments[0] == "Self" || Some(&segments[0]) == self_name.as_ref())
+}
+
+/// The event type an `impl Event for Name { .. }` declares, as native code
+/// writes it: `None` for other impls. A module event is an entity
+/// notification without options, the only user event native code can emit
+/// and install; any other form is an error.
+pub fn event_impl_target(item: &syn::ItemImpl) -> syn::Result<Option<String>> {
+    let Some((_, path, _)) = &item.trait_ else {
+        return Ok(None);
+    };
+    if path.segments.last().is_none_or(|s| s.ident != "Event") {
+        return Ok(None);
+    }
+    let invalid = || {
+        syn::Error::new_spanned(
+            path,
+            "a module event is `impl Event for Name { type Route = EntityNotification; \
+             type Source = EntitySource; type Options = (); }`, the only user event native \
+             code can emit and install; help: or write `#[event] struct Name { .. }`",
+        )
+    };
+    let syn::Type::Path(self_ty) = item.self_ty.as_ref() else {
+        return Err(invalid());
+    };
+    let name = self_ty.path.get_ident().ok_or_else(invalid)?.to_string();
+    if !item.generics.params.is_empty() || item.items.len() != 3 {
+        return Err(invalid());
+    }
+    let mut seen = [false; 3];
+    for member in &item.items {
+        let syn::ImplItem::Type(assoc) = member else {
+            return Err(invalid());
+        };
+        let value = quote::ToTokens::to_token_stream(&assoc.ty).to_string();
+        let index = match (assoc.ident.to_string().as_str(), value.as_str()) {
+            ("Route", "EntityNotification") => 0,
+            ("Source", "EntitySource") => 1,
+            ("Options", "()") => 2,
+            _ => return Err(invalid()),
+        };
+        seen[index] = true;
+    }
+    if seen != [true; 3] {
+        return Err(invalid());
+    }
+    Ok(Some(name))
 }
 
 /// The role lowering compiles methods only from `#[model] impl` blocks; any
@@ -407,6 +455,8 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     reject_model_impl_options(&attribute_arguments(attr))?;
                     validate_model_methods(item_impl)?;
                     module.model_impls.push(parse_model_impl(item_impl)?);
+                } else if let Some(name) = event_impl_target(item_impl)? {
+                    module.event_impls.push(name);
                 } else if !is_default_via_new(item_impl) {
                     module.plain_impls.push(item_impl.clone());
                 }

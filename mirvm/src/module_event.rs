@@ -27,9 +27,9 @@ pub(crate) struct EventPayloads {
     live: Cell<u32>,
 }
 
-/// The carrier of every module event. Hosts reserve notification capacity
-/// for it like for any event type:
-/// `EventCapacity::new().notifications::<ModuleNotification>(n)`.
+/// The carrier of every module event. A host that configures
+/// `EventCapacity` counts it like any other event type
+/// (`notifications::<ModuleNotification>(n)`).
 pub struct ModuleNotification {
     #[cfg_attr(not(feature = "builtins"), allow(dead_code))]
     key: u32,

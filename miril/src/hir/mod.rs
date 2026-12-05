@@ -790,6 +790,17 @@ impl Builder<'_> {
                 }
             }
             Item::Impl(i) => {
+                // A module event's `impl Event` is read by the role lowering;
+                // the type itself stays a plain struct here.
+                match crate::module::event_impl_target(&i) {
+                    Ok(Some(_)) => return,
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.diags
+                            .error(codes::UNSUPPORTED_ITEM, span, error.to_string());
+                        return;
+                    }
+                }
                 self.check_generics(file, &i.generics, true);
                 if i.unsafety.is_some() {
                     self.diags

@@ -7,13 +7,12 @@ mod support;
 
 use mircc::Compiler;
 use mirui::app::App;
-use mirui::input::event::EventCapacity;
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use support::Headless;
 use support::conformance::{Dual, compile_with, tap, text};
 
 mod declared {
-    use super::{Compiler, Dual, EventCapacity};
+    use super::{Compiler, Dual};
 
     crate::dual_module!(module {
         #[event]
@@ -94,17 +93,102 @@ mod declared {
                 app.compose(root, module::panel(model));
             },
         );
-        dual.native
-            .with_event_capacity(EventCapacity::new().notifications::<module::Ping>(4));
-        dual.vm.with_event_capacity(
-            EventCapacity::new().notifications::<mirvm::ModuleNotification>(4),
-        );
         dual.tap("go");
         // Both handlers run for each event, in emission order.
         assert_eq!(dual.same_text("out"), "3758");
         dual.tap("go");
         assert_eq!(dual.same_text("out"), "37583758");
     }
+}
+
+mod implemented {
+    use super::{Compiler, Dual};
+
+    crate::dual_module!(module {
+        use mirui::input::event::contract::{EntityNotification, EntitySource};
+
+        /// Declared the native way, next to an `#[event]` callback.
+        pub struct Pong {
+            pub n: i32,
+        }
+
+        impl Event for Pong {
+            type Route = EntityNotification;
+            type Source = EntitySource;
+            type Options = ();
+        }
+
+        #[model(export)]
+        pub struct P {
+            #[observe]
+            pub v: i32,
+        }
+
+        #[model]
+        impl P {
+            pub fn new() -> Self {
+                Self { v: 0 }
+            }
+
+            pub fn add(&mut self, n: i32) {
+                self.v = self.v * 10 + n;
+            }
+        }
+
+        #[event]
+        fn fire(me: entity!(), c: commands!()) {
+            c.emit(me, Pong { n: 4 });
+        }
+
+        #[event]
+        fn got(p: model!(P), e: event!(Pong)) {
+            p.add(e.n);
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(P)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "out", capacity: 16, "{}", m.v())
+                    Button (id: "go", "go")
+                        on Tap(fire::callback())
+                        on Pong::EVENT(got::callback(m.clone()))
+                }
+            }
+        }
+    });
+
+    #[test]
+    fn a_native_event_impl_declares_a_module_event() {
+        let compiler = Compiler::new().with_new_pipeline();
+        let mut dual = Dual::with_compiler(
+            &compiler,
+            module::SOURCE,
+            "panel",
+            (160, 80),
+            |app, root| {
+                let model = app.add_model(module::P::new()).finish();
+                app.compose(root, module::panel(model));
+            },
+        );
+        dual.tap("go");
+        dual.tap("go");
+        assert_eq!(dual.same_text("out"), "44");
+    }
+}
+
+/// Only the notification form native code can install is a module event.
+#[test]
+fn other_event_impls_are_rejected() {
+    let error = Compiler::new()
+        .with_new_pipeline()
+        .compile_str(
+            "pub struct Poke { pub n: i32 }\n\
+             impl Event for Poke { type Route = EntityBubble; type Source = EntitySource; type Options = (); }\n",
+        )
+        .expect_err("rejected")
+        .to_string();
+    assert!(error.contains("EntityNotification"), "{error}");
 }
 
 /// A reload hands out new event keys and remounts: only the new revision's
@@ -157,7 +241,6 @@ fn a_reload_leaves_no_listener_of_the_old_revision() {
     let compile = |n| compile_with(&compiler, &source(n)).unwrap_or_else(|e| panic!("{e}"));
     let mut app: Headless = App::headless(160, 80);
     app.with_default_widgets();
-    app.with_event_capacity(EventCapacity::new().notifications::<mirvm::ModuleNotification>(4));
     let root = app.spawn_root().id();
     let id = app.load_module(&compile(1)).expect("load").id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");
@@ -344,7 +427,6 @@ fn described_events_emit_and_handle_in_native_order() {
 
     let mut native: Headless = App::headless(160, 80);
     native.with_default_widgets();
-    native.with_event_capacity(EventCapacity::new().notifications::<ext_ev::Beep>(4));
     let root = native.spawn_root().id();
     let model = native.add_model(described_native::P::new()).finish();
     native.compose(root, described_native::panel(model));
@@ -352,7 +434,6 @@ fn described_events_emit_and_handle_in_native_order() {
 
     let mut vm: Headless = App::headless(160, 80);
     vm.with_default_widgets();
-    vm.with_event_capacity(EventCapacity::new().notifications::<ext_ev::Beep>(4));
     match vm.world.resource_mut::<VmRuntime>() {
         Some(rt) => rt.registry.register_native::<ext_ev::ExtEv>().unwrap(),
         None => vm

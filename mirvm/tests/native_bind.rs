@@ -2817,7 +2817,6 @@ fn event_binding_installs_the_supplied_handler() {
     use std::rc::Rc;
 
     use mirui::app::App;
-    use mirui::input::event::EventCapacity;
 
     let r = registry();
     let pinged = r.find_event("ext_a", "Pinged").unwrap();
@@ -2840,7 +2839,6 @@ fn event_binding_installs_the_supplied_handler() {
     };
 
     let mut app = App::headless(16, 16);
-    app.with_event_capacity(EventCapacity::new().notifications::<ext_a::Pinged>(2));
     let target = app.world.spawn_empty();
     let all = Caps::READ_WORLD.union(Caps::WRITE_WORLD);
     for tag in [1, 2] {
