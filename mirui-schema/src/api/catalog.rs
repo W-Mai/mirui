@@ -80,6 +80,11 @@ pub enum CallableRef {
     /// row. Called once when the runtime registers the description, it
     /// reports the type through `NativeAbi::component_type`.
     ComponentQuery(&'static ComponentDesc),
+    /// Inserts a component value into the World now, as `ui!` construction
+    /// inserts components before it attaches the widget; arguments are the
+    /// entity and the value. [`Self::ComponentInsert`] stages the insert
+    /// in the callback's command queue instead.
+    ComponentAttach(&'static ComponentDesc),
     /// Reads (`write: false`; argument is the entity, result is the field)
     /// or replaces in place (`write: true`; arguments are the entity and the
     /// value) one field of the component on an entity. Traps when the entity
@@ -162,6 +167,8 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
         )
     });
     let common_props = d.common_props.iter().map(CallableRef::CommonPropApply);
+    // Per component: new, builders.., insert, remove, get, write, query,
+    // attach, then a reader and a writer per field.
     let components = d.components.iter().flat_map(|component| {
         core::iter::once(CallableRef::ComponentNew(component))
             .chain(
@@ -176,6 +183,7 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
                 CallableRef::ComponentGet(component),
                 CallableRef::ComponentWrite(component),
                 CallableRef::ComponentQuery(component),
+                CallableRef::ComponentAttach(component),
             ])
             .chain(component.fields.iter().flat_map(move |field| {
                 [false, true].map(move |write| CallableRef::ComponentField {

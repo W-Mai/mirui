@@ -2938,6 +2938,17 @@ fn component_fragment(
             __A::component_type(__cx, ::core::any::TypeId::of::<#ident>())
         },
     ));
+    thunks.push((
+        format_ident!("__attach"),
+        quote! {
+            #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
+            #p::__check_slots::<__A>(0, __out.len())?;
+            let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+            let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
+            __A::world_mut(__cx)?.insert(__e, __v);
+            Ok(())
+        },
+    ));
     let mut field_descs = Vec::new();
     for (fname, ty, access) in in_place {
         let tr = ty_ref(ty)?;

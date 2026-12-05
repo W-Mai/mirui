@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 10;
+pub const API_FORMAT_VERSION: u16 = 11;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -419,6 +419,10 @@ pub enum ComponentKind {
     Enchant = 1,
 }
 
+/// A component or enchant a module can construct and attach. Its callables,
+/// in this order: new, one per builder, insert, remove, get, write, query,
+/// attach, then a reader and a writer per exposed field (see
+/// [`CallableRef`](catalog::CallableRef)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ComponentDesc {
     pub name: &'static str,
@@ -451,10 +455,15 @@ impl ComponentDesc {
         self.get_offset() + 2
     }
 
+    /// Offset of [`CallableRef::ComponentAttach`] from `ComponentNew`.
+    pub const fn attach_offset(&self) -> u16 {
+        self.get_offset() + 3
+    }
+
     /// Offset of the [`CallableRef::ComponentField`] reader of field
     /// `index` from `ComponentNew`; its writer follows it.
     pub const fn field_offset(&self, index: u16) -> u16 {
-        self.query_offset() + 1 + 2 * index
+        self.attach_offset() + 1 + 2 * index
     }
 }
 

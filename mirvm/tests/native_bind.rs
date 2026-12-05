@@ -990,6 +990,44 @@ fn refmut_calls_on_a_component_write_back_like_native_mutation() {
     assert_eq!(b.read(|t| t.to_owned()), a.read(|t| t.to_owned()));
 }
 
+/// The attach callable inserts at once, with no command queue, as a native
+/// `world.insert` does.
+#[test]
+fn component_attach_inserts_like_a_native_insert() {
+    use mirui::prelude::*;
+    use mirui::ui::widgets::TextEditing;
+
+    let r = registry();
+    let ns = "mirui";
+    let attach = r
+        .find_callable(
+            ns,
+            &mut |c| matches!(c, CallableRef::ComponentAttach(c) if c.name == "TextEditing"),
+        )
+        .unwrap();
+    let attach = link(&r, ns, attach.id.unwrap());
+    let default = method(&r, ns, "TextEditing", "default");
+
+    let mut native = App::headless(16, 16);
+    let mut thunk = App::headless(16, 16);
+    let a = native.world.spawn_empty();
+    native.world.insert(a, TextEditing::default());
+
+    let b = thunk.world.spawn_empty();
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::new(&mut thunk.world, Caps::ALL).with_handles(&mut handles);
+    let mut value = [Val::UNIT];
+    r.call(default, &mut cx, &[], &mut value).unwrap();
+    r.call(attach, &mut cx, &[Val::from_entity(b), value[0]], &mut [])
+        .unwrap();
+    let (x, y) = (
+        native.world.get::<TextEditing>(a).unwrap(),
+        thunk.world.get::<TextEditing>(b).unwrap(),
+    );
+    assert_eq!(y.capacity(), x.capacity());
+    assert_eq!(y.selection(), x.selection());
+}
+
 #[test]
 fn derived_trait_methods_call_the_native_impls() {
     let r = registry();
