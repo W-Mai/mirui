@@ -221,6 +221,27 @@ impl FnCx<'_, '_> {
                 let body: syn::Expr = syn::parse_quote!(format!("{}", #v));
                 return self.with_bindings(vec![(v, cur, false)], &body, expected, span);
             }
+            // A target the rest of the body fixes: converted once it is
+            // known (see `settle_into`).
+            if name == "into"
+                && args.is_empty()
+                && !matches!(t, Ty::Ref(..) | Ty::Infer(_))
+                && let Some(to) = expected.map(|e| self.shallow(e))
+                && matches!(to, Ty::Infer(_))
+                && !self.vars.is_int_var(&to)
+                && !self.vars.is_float_var(&to)
+            {
+                self.pending_intos.push(t.clone());
+                let name = format!("__into#{}", self.pending_intos.len() - 1);
+                return mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic(name),
+                        args: vec![cur],
+                    },
+                    to,
+                    span,
+                );
+            }
             // `From<T> for T`: `x.into()` where the target is `x`'s own type.
             if name == "into"
                 && args.is_empty()

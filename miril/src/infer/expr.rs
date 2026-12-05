@@ -59,6 +59,10 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Types filling erased type parameters of native calls, checked to be
     /// plain once inferred: (span, type, callee name).
     pub erased_fills: Vec<(Span, Ty, &'static str)>,
+    /// The source types of `x.into()` calls whose target was not known
+    /// yet: callee `Intrinsic("__into#i")` stands for entry `i`, converted
+    /// once the body's inference gives the target.
+    pub pending_intos: Vec<Ty>,
     /// Closure arguments of native calls, lifted into functions.
     pub closures: Vec<super::closure::PendingClosure>,
     /// `query!` parameters of a `#[system]`, by name.
@@ -310,6 +314,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             iter_post: proc_macro2::TokenStream::new(),
             generic_calls: Vec::new(),
             erased_fills: Vec::new(),
+            pending_intos: Vec::new(),
             int_lits: Vec::new(),
             closures: Vec::new(),
             queries: Vec::new(),
@@ -620,6 +625,40 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
+    /// `x.into()` (`x` of type `from`) whose target `to` was left to the
+    /// rest of the body, as rustc infers it: `x` itself when nothing else
+    /// fixed the target, else the conversion into it.
+    fn settle_into(&mut self, x: Expr, from: Ty, to: Ty, span: Span) -> Expr {
+        let to = self.shallow(&to);
+        let from = self.shallow(&from);
+        if matches!(to, Ty::Infer(_)) {
+            self.vars.unify(&to, &from);
+            return x;
+        }
+        if to == from || to.is_error() || from.is_error() {
+            return x;
+        }
+        if matches!(from, Ty::Int(_) | Ty::Float(_)) && matches!(to, Ty::Int(_) | Ty::Float(_)) {
+            return self.numeric_into(x, &to, span);
+        }
+        if let Some(e) = self.convert_via_from(&x, &from, Some(&to), span) {
+            return e;
+        }
+        if !self.tainted() {
+            let d = Diagnostic::error(
+                codes::TRAIT_BOUND,
+                span,
+                format!(
+                    "the trait bound `{}: From<{}>` is not satisfied",
+                    self.show(&to),
+                    self.show(&from)
+                ),
+            );
+            self.push_diag(d);
+        }
+        err_expr(span)
+    }
+
     /// A placeholder for a generic call (see [`Self::generic_calls`]).
     pub fn pending_instance(&mut self, item: DefId, self_ty: Option<Ty>, args: Vec<Ty>) -> FnId {
         self.generic_calls.push((item, self_ty, args));
@@ -721,6 +760,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
         e: &mut Expr,
         reported: &mut std::collections::BTreeSet<Span>,
     ) {
+        if let ExprKind::Call {
+            callee: Callee::Intrinsic(name),
+            args,
+        } = &mut e.kind
+            && let Some(k) = name.strip_prefix("__into#")
+            && let Ok(k) = k.parse::<usize>()
+            && let [arg] = &mut args[..]
+        {
+            let arg = std::mem::replace(arg, err_expr(e.span));
+            *e = self.settle_into(arg, self.pending_intos[k].clone(), e.ty.clone(), e.span);
+        }
         self.zonk_ty(&mut e.ty, e.span, reported);
         let span = e.span;
         match &mut e.kind {
