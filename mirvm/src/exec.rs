@@ -2872,29 +2872,27 @@ fn op_model_commit(
 /// Whether a caller on the call stack commits `slot_id`: it is then a
 /// mutating method of the same instance, and its transaction encloses the
 /// running one, as a Model handle's update encloses the methods it calls.
+/// One lookup per caller, at most `max_call_depth` of them.
 fn enclosing_transaction(rt: &VmRuntime, at: &At<'_>, slot_id: ModelSlotId) -> bool {
+    let Some(selectors) = rt
+        .get_module(at.module_id)
+        .map(|loaded| &loaded.commit_selectors)
+    else {
+        return false;
+    };
     rt.call_stack.iter().any(|record| {
+        let Some(&Some(selector)) = selectors.get(usize::from(record.caller.fn_idx)) else {
+            return false;
+        };
         if record.module != at.module_id {
             return false;
         }
-        let Some(code) = at
-            .view
-            .get_function(record.caller.fn_idx)
-            .and_then(|hdr| at.view.function_code(hdr))
-        else {
-            return false;
-        };
         let locals = rt
             .vstack
             .get(record.caller.frame.locals())
             .unwrap_or_default();
-        code.chunks_exact(4)
-            .filter_map(|bytes| Inst::from_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-            .filter(|inst| inst.op == Op::ModelCommit)
-            .any(|inst| {
-                resolve_model_slot(rt, at.module_id, locals, inst.aux, *at.ctx)
-                    .is_ok_and(|slot| slot == slot_id)
-            })
+        resolve_model_slot(rt, at.module_id, locals, selector, *at.ctx)
+            .is_ok_and(|slot| slot == slot_id)
     })
 }
 

@@ -389,6 +389,9 @@ pub(crate) struct LoadedModule {
     pub(crate) installed_classes: Vec<(String, alloc::boxed::Box<str>)>,
     pub(crate) timer_bindings: Vec<alloc::rc::Weak<crate::scheduled::DynamicBinding>>,
     pub(crate) model_slots: Vec<ModelSlotId>,
+    /// Per function, the selector of the Model instance its `ModelCommit`
+    /// addresses: set for the mutating methods of a Model.
+    pub(crate) commit_selectors: Vec<Option<u8>>,
     app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
 }
@@ -397,6 +400,22 @@ impl Drop for LoadedModule {
     fn drop(&mut self) {
         self.live.replace(None);
     }
+}
+
+/// [`LoadedModule::commit_selectors`] of `view`. A function's commits all
+/// address its own instance, so the first one tells.
+fn commit_selectors(view: ModuleView<'_>) -> Vec<Option<u8>> {
+    (0..view.function_count())
+        .map(|index| {
+            let code = view
+                .get_function(index)
+                .and_then(|hdr| view.function_code(hdr))?;
+            code.chunks_exact(4)
+                .filter_map(|b| crate::format::Inst::from_bytes([b[0], b[1], b[2], b[3]]))
+                .find(|inst| inst.op == crate::format::Op::ModelCommit)
+                .map(|inst| inst.aux)
+        })
+        .collect()
 }
 
 impl LoadedModule {
@@ -2733,6 +2752,7 @@ impl VmRuntime {
             installed_exports: Vec::new(),
             installed_classes: Vec::new(),
             timer_bindings: Vec::new(),
+            commit_selectors: commit_selectors(module.view().expect("verified module")),
             module,
             model_slots: model_slots.clone(),
             app_listeners: Vec::new(),
@@ -3030,6 +3050,7 @@ impl VmRuntime {
         let mut old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].live.replace(Some(new_module.clone()));
+        self.modules[mod_pos].commit_selectors = commit_selectors(new_view);
         self.modules[mod_pos].module = new_module;
         let old_native_links = self.replace_native_links(module_id, new_native_links);
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
@@ -3180,6 +3201,8 @@ impl VmRuntime {
                 core::mem::replace(&mut self.modules[mod_pos].assets, old_assets);
             self.modules[mod_pos].namespace = old_namespace.clone();
             self.modules[mod_pos].live.replace(Some(old_module.clone()));
+            self.modules[mod_pos].commit_selectors =
+                commit_selectors(old_module.view().expect("verified module"));
             self.modules[mod_pos].module = old_module;
             self.replace_native_links(module_id, old_native_links);
             self.modules[mod_pos].revision = old_revision;
