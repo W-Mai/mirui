@@ -96,7 +96,8 @@ pub trait NativeAbi: Sized + 'static {
     /// Give back a buffer from [`Self::lend_str`] after the call.
     fn recycle_str(_cx: &mut Self::Cx<'_>, _buf: String) {}
     /// The text of a string slot for a `&'static str` argument: a string
-    /// literal of the calling code, which lives as long as the program. A
+    /// literal of the calling code, which lives as long as the program, or
+    /// a static string that came out of native code into that very slot. A
     /// slot holding any other string fails with `BadSlot(index)`.
     fn get_static_str(
         cx: &mut Self::Cx<'_>,
@@ -106,11 +107,22 @@ pub trait NativeAbi: Sized + 'static {
         Self::try_static_str(cx, slot).ok_or_else(|| Self::trap(NativeTrap::BadSlot(index)))
     }
     /// The text of a string slot when it is a string literal of the calling
-    /// code, or a `&'static str` that came out through
-    /// [`Self::put_static_str`] (see [`Self::get_static_str`]); `None` for
-    /// any other string.
+    /// code, or the slot a `&'static str` result became through
+    /// [`Self::put_static_str`] while it still holds that text (see
+    /// [`Self::get_static_str`]); `None` for any other string.
     fn try_static_str(_cx: &mut Self::Cx<'_>, _slot: Self::Slot) -> Option<&'static str> {
         None
+    }
+    /// A `&'static [T]` argument, its reference and length slots: one
+    /// copy, kept for the life of the program, of each distinct slice
+    /// literal the calling code passes. Only a runtime that keeps such
+    /// copies takes one; elsewhere the argument fails with `BadSlot`.
+    fn static_slice<T: ApiValue + PartialEq + 'static>(
+        _cx: &mut Self::Cx<'_>,
+        _slots: &[Self::Slot],
+        base: usize,
+    ) -> Result<&'static [T], Self::Trap> {
+        Err(Self::trap(NativeTrap::BadSlot(base)))
     }
     /// A string slot for a `&'static str` result, which crosses back as a
     /// `&'static str` argument.

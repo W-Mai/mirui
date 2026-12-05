@@ -572,6 +572,10 @@ enum Param {
     /// slot; the elements are decoded into a `Vec` for the call, and those
     /// of a `&mut [T]` are written back after it.
     Slice(Type, bool),
+    /// `&'static [T]`: a slice literal of the calling code, kept for the
+    /// life of the program; the runtime keeps one copy per distinct
+    /// content.
+    StaticSlice(Type),
     /// A non-escaping closure (`impl FnOnce(A..) -> R`, `FnMut`, `Fn`): its
     /// argument types and return type.
     Closure(Vec<Type>, Type),
@@ -638,6 +642,13 @@ fn classify(ty: &Type) -> Result<Param> {
     }
     if let Some(t) = into_iter_item(ty) {
         return Ok(Param::IntoIter(t));
+    }
+    if let Type::Reference(r) = ty
+        && let Type::Slice(s) = &*r.elem
+        && r.mutability.is_none()
+        && r.lifetime.as_ref().is_some_and(|l| l.ident == "static")
+    {
+        return Ok(Param::StaticSlice((*s.elem).clone()));
     }
     if is_static_ref(ty) {
         return Ok(Param::ByValue(ty.clone()));
@@ -1301,6 +1312,21 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 } else {
                     call_args.push(quote!(&#var[..]));
                 }
+            }
+            Param::StaticSlice(t) => {
+                if d {
+                    return Err(Error::new(
+                        t.span(),
+                        "slice parameters are described only for non-generic callables",
+                    ));
+                }
+                arg_slots.push(quote!(2usize));
+                decode.push(quote! {
+                    let #var: &'static [#t] =
+                        #p::__private::read_static_slice::<__A, #t>(__cx, &__args[__at..__at + 2], __at)?;
+                    __at += 2;
+                });
+                call_args.push(quote!(#var));
             }
             Param::ByRef(t) if !d => {
                 let (cd, sl) = (codec(t, d), slots_of(t, d));
@@ -4149,6 +4175,7 @@ fn push_param_types(c: &Callable, types: &mut Vec<Type>) {
             Param::ByRef(t)
             | Param::ByValue(t)
             | Param::Slice(t, _)
+            | Param::StaticSlice(t)
             | Param::IntoIter(t)
             | Param::InOut(t) => types.push(t.clone()),
             Param::Closure(args, ret) => {

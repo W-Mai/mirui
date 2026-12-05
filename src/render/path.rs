@@ -7,6 +7,7 @@ mod store;
 pub(crate) use store::PathSubscription;
 pub use store::{PathId, PathRevision, PathStore, PathStoreError};
 
+#[mirui::native]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PathCmd {
     MoveTo(Point),
@@ -41,16 +42,21 @@ pub struct PathCommandError {
     pub len: usize,
 }
 
+#[mirui::native]
+impl Path {
+    /// The path of the commands `cmds`, borrowed for the life of the
+    /// program; `path!` builds one from its literal.
+    pub const fn from_static(cmds: &'static [PathCmd]) -> Self {
+        Self {
+            cmds: Cow::Borrowed(cmds),
+        }
+    }
+}
+
 impl Path {
     pub fn new() -> Self {
         Self {
             cmds: Cow::Owned(Vec::new()),
-        }
-    }
-
-    pub const fn from_static(cmds: &'static [PathCmd]) -> Self {
-        Self {
-            cmds: Cow::Borrowed(cmds),
         }
     }
 

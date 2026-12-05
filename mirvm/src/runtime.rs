@@ -814,6 +814,12 @@ pub struct VmRuntime {
     /// copied once and kept for the rest of the program, so that what a
     /// native call kept outlives the module and its reloads.
     static_strs: alloc::collections::BTreeSet<&'static str>,
+    /// One kept copy of each distinct `&'static [T]` slice literal a module
+    /// passed to a native call, as `&'static [T]` values.
+    pub(crate) static_slices: Vec<alloc::boxed::Box<dyn core::any::Any>>,
+    /// The static strings native calls returned, by the string slot each
+    /// became; at most one entry per slot.
+    static_string_slots: alloc::collections::BTreeMap<u32, &'static str>,
     pub(crate) documents: DocumentSlots,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
@@ -1556,6 +1562,8 @@ impl VmRuntime {
             free_string_slots: Vec::new(),
             string_bufs: Vec::new(),
             static_strs: alloc::collections::BTreeSet::new(),
+            static_slices: Vec::new(),
+            static_string_slots: alloc::collections::BTreeMap::new(),
             documents: DocumentSlots::default(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
@@ -2034,15 +2042,19 @@ impl VmRuntime {
 
     /// The kept `&'static str` with the text `text`: a module literal that
     /// crossed before, or a static string a native call returned.
-    pub(crate) fn kept_static_str(&self, text: &str) -> Option<&'static str> {
-        self.static_strs.get(text).copied()
+    pub(crate) fn kept_static_str(&self, slot: u32, text: &str) -> Option<&'static str> {
+        self.static_string_slots
+            .get(&slot)
+            .copied()
+            .filter(|kept| *kept == text)
     }
 
-    /// Keep a static string a native call returned, so the string it
-    /// becomes in the module crosses back as the same `&'static str`.
-    /// Nothing is copied: the text already lives as long as the program.
-    pub(crate) fn keep_static_str(&mut self, text: &'static str) {
-        self.static_strs.insert(text);
+    /// Remember that string slot `slot` holds `text`, a static string a
+    /// native call returned, so that slot, while it still holds that text,
+    /// crosses back as the same `&'static str`. Nothing is copied: the text
+    /// already lives as long as the program.
+    pub(crate) fn keep_static_str(&mut self, slot: u32, text: &'static str) {
+        self.static_string_slots.insert(slot, text);
     }
 
     /// Give a buffer from [`Self::take_string_buf`] back.

@@ -4451,14 +4451,24 @@ impl crate::native::NativeVm for VmBridge<'_> {
             let text = self.view.get_str(slot.flags)?;
             return Some(self.rt.static_str(text));
         }
-        // A string a `&'static str` became on its way out crosses back as
-        // that same static text.
+        // The string slot a `&'static str` result became crosses back as
+        // that same static text while it holds it; any other string is
+        // refused.
+        let id = slot.as_string_slot().ok()?;
         let text = crate::native::NativeStrings::read(self, slot).ok()?;
-        self.rt.kept_static_str(text)
+        self.rt.kept_static_str(id, text)
     }
 
-    fn keep_static_str(&mut self, text: &'static str) {
-        self.rt.keep_static_str(text);
+    fn keep_static_str(&mut self, slot: Val, text: &'static str) {
+        if let Ok(id) = slot.as_string_slot() {
+            self.rt.keep_static_str(id, text);
+        }
+    }
+
+    fn static_slices(
+        &mut self,
+    ) -> Option<&mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>> {
+        Some(&mut self.rt.static_slices)
     }
 
     fn ref_write(

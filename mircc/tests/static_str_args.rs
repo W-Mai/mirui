@@ -136,3 +136,54 @@ fn a_cow_borrows_literals_and_owns_built_strings() {
         assert_eq!(borrowed, [true, false, true]);
     });
 }
+
+#[test]
+fn a_returned_static_string_crosses_back_but_an_equal_built_one_does_not() {
+    let run = |text: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/static_str_args_input.rs");
+        let apis = new_pipeline::catalog_apis(&[]);
+        let program = new_pipeline::program(&Input::Text { path: &path, text }, &apis)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+        let index = module
+            .functions
+            .iter()
+            .position(|f| f.name == "probe" || f.name.ends_with("::probe"))
+            .expect("probe");
+        let mut builder = ModuleBuilder::new().with_module_name("statics");
+        module.emit_into(&mut builder, 0).unwrap();
+        let mut app = App::headless(16, 16);
+        app.world.insert_resource(VmRuntime::new());
+        let id = VmRuntime::load_mrvm(&mut app.world, Rc::from(builder.encode())).unwrap();
+        let mut out = [Val::UNIT];
+        VmRuntime::call_slots(&mut app.world, id, FnId(index as u16), &[], &mut out)
+            .map(|_| out[0].data as i32)
+            .map_err(|e| format!("{e:?}"))
+    };
+    // `new` returns the phrase whose words `pick` takes back.
+    let picked = run(r#"
+        use mirui::core::i18n::{Locale, Phrase};
+
+        fn probe() -> i32 {
+            let back = Phrase::new("Back", "返回");
+            (back.pick(Locale::ZhCn) == "返回") as i32
+        }
+    "#);
+    assert_eq!(picked, Ok(1));
+    // A built string with the same words is not a static string.
+    let built = run(r#"
+        use mirui::core::i18n::{Locale, Phrase};
+
+        fn probe() -> i32 {
+            let back = Phrase::new("Back", "返回");
+            let same = Phrase::new("Back", "返回");
+            let words = format!("Ba{}", "ck");
+            let _ = back.pick(Locale::EnUs);
+            Phrase { en: words.as_str(), zh: same.zh }.pick(Locale::EnUs).len() as i32
+        }
+    "#);
+    assert!(
+        built.as_ref().is_err_and(|trap| trap.contains("BadSlot")),
+        "{built:?}"
+    );
+}

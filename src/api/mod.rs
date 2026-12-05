@@ -126,6 +126,87 @@ pub mod __private {
         Ok(items)
     }
 
+    /// Decode a `&'static [T]` argument: the runtime's kept copy of the
+    /// slice literal it refers to.
+    pub fn read_static_slice<A: super::NativeAbi, T: super::ApiValue + PartialEq + 'static>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<&'static [T], A::Trap> {
+        A::static_slice::<T>(cx, slots, base)
+    }
+
+    /// Where a runtime keeps the slices behind `&'static [T]` arguments.
+    pub type StaticSliceTable<A> = for<'a, 'b> fn(
+        &'a mut <A as super::NativeAbi>::Cx<'b>,
+    ) -> Option<
+        &'a mut crate::__alloc::vec::Vec<crate::__alloc::boxed::Box<dyn Any>>,
+    >;
+
+    /// The kept copy of a `&'static [T]` argument among those in the table
+    /// `table` gives: an equal slice kept before, or a new copy kept from
+    /// now on. Comparing reads the elements one at a time, so an argument
+    /// equal to a kept slice allocates nothing.
+    pub fn keep_static_slice<A: super::NativeAbi, T: super::ApiValue + PartialEq + 'static>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+        table: StaticSliceTable<A>,
+    ) -> Result<&'static [T], A::Trap> {
+        const MAX_INLINE_SLOTS: usize = 16;
+        let bad = || A::trap(super::NativeTrap::BadSlot(base));
+        let len = A::get_u32(slots[1])
+            .ok_or_else(|| A::trap(super::NativeTrap::BadSlot(base + 1)))?
+            as usize;
+        let n = T::SLOTS;
+        let mut next = 0;
+        if n <= MAX_INLINE_SLOTS {
+            loop {
+                let found = table(cx).ok_or_else(bad)?[next..]
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, kept)| {
+                        kept.downcast_ref::<&'static [T]>()
+                            .filter(|kept| kept.len() == len)
+                            .map(|kept| (next + i, *kept))
+                    });
+                let Some((at, kept)) = found else {
+                    break;
+                };
+                next = at + 1;
+                let mut buf = [A::Slot::default(); MAX_INLINE_SLOTS];
+                let mut equal = true;
+                for (i, item) in (0u32..).zip(kept) {
+                    for (k, slot) in buf[..n].iter_mut().enumerate() {
+                        *slot = A::ref_read(cx, slots[0], element_slot::<A>(i, n, k)?)?;
+                    }
+                    if T::read::<A>(cx, &buf[..n], base)? != *item {
+                        equal = false;
+                        break;
+                    }
+                }
+                if equal {
+                    return Ok(kept);
+                }
+            }
+        }
+        let items = read_slice::<A, T>(cx, slots, base)?;
+        if n > MAX_INLINE_SLOTS
+            && let Some(kept) = table(cx).ok_or_else(bad)?.iter().find_map(|kept| {
+                kept.downcast_ref::<&'static [T]>()
+                    .copied()
+                    .filter(|kept| **kept == *items)
+            })
+        {
+            return Ok(kept);
+        }
+        let kept: &'static [T] = crate::__alloc::boxed::Box::leak(items.into_boxed_slice());
+        table(cx)
+            .ok_or_else(bad)?
+            .push(crate::__alloc::boxed::Box::new(kept));
+        Ok(kept)
+    }
+
     /// Write the elements of a `&mut [T]` argument back through its
     /// reference, leaving the slots of unchanged elements untouched.
     pub fn write_slice<A: super::NativeAbi, T: super::ApiValue>(

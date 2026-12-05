@@ -279,6 +279,13 @@ impl<T: ApiValue, E: ApiValue> ApiValue for Result<T, E> {
     }
 }
 
+/// A slice literal of the calling code, kept for the life of the program
+/// (see [`NativeAbi::static_slice`]).
+impl<T: ApiType> ApiType for &'static [T] {
+    const TY: TyRef = TyRef::Ref(&TyRef::Slice(&T::TY));
+    const SLOTS: usize = 2;
+}
+
 impl<T: ApiType, const N: usize> ApiType for [T; N] {
     const TY: TyRef = TyRef::Array(&T::TY, N as u32);
     const SLOTS: usize = N * T::SLOTS;

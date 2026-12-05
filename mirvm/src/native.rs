@@ -178,10 +178,15 @@ pub trait NativeVm {
         let _ = slot;
         None
     }
-    /// Keep a `&'static str` a native call returns, so the string slot it
-    /// becomes crosses back as a `&'static str` argument.
-    fn keep_static_str(&mut self, text: &'static str) {
-        let _ = text;
+    /// Remember that the string slot `slot` holds `text`, a `&'static str`
+    /// a native call returns, so it crosses back as a `&'static str`
+    /// argument.
+    fn keep_static_str(&mut self, slot: Val, text: &'static str) {
+        let _ = (slot, text);
+    }
+    /// The runtime's kept copies of `&'static [T]` arguments.
+    fn static_slices(&mut self) -> Option<&mut Vec<alloc::boxed::Box<dyn Any>>> {
+        None
     }
     /// Give a buffer from [`Self::take_string_buf`] back.
     fn recycle_string_buf(&mut self, buf: String) {
@@ -597,11 +602,22 @@ impl NativeAbi for VmAbi {
     fn try_static_str(cx: &mut NativeCx<'_>, slot: Val) -> Option<&'static str> {
         cx.vm.as_deref_mut()?.static_str(slot)
     }
-    fn put_static_str(cx: &mut NativeCx<'_>, value: &'static str) -> Result<Val, Trap> {
-        if let Some(vm) = cx.vm.as_deref_mut() {
-            vm.keep_static_str(value);
+    fn static_slice<T: mirui::api::ApiValue + PartialEq + 'static>(
+        cx: &mut NativeCx<'_>,
+        slots: &[Val],
+        base: usize,
+    ) -> Result<&'static [T], Trap> {
+        fn table<'a>(cx: &'a mut NativeCx<'_>) -> Option<&'a mut Vec<alloc::boxed::Box<dyn Any>>> {
+            cx.vm.as_deref_mut()?.static_slices()
         }
-        Self::put_str(cx, value)
+        mirui::api::__private::keep_static_slice::<Self, T>(cx, slots, base, table)
+    }
+    fn put_static_str(cx: &mut NativeCx<'_>, value: &'static str) -> Result<Val, Trap> {
+        let slot = Self::put_str(cx, value)?;
+        if let Some(vm) = cx.vm.as_deref_mut() {
+            vm.keep_static_str(slot, value);
+        }
+        Ok(slot)
     }
     fn get_handle<T: Clone + 'static>(cx: &mut NativeCx<'_>, slot: Val) -> Result<T, Trap> {
         cx.handles()?
