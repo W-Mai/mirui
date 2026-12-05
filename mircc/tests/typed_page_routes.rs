@@ -10,8 +10,8 @@ use mirui::app::App;
 use mirui::ecs::{Entity, MonoClock, World};
 use mirui::ui::Children;
 use mirui::ui::Style;
-use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use mirvm::Val;
+use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use support::Headless;
 use support::conformance::{compile_with, dump_tree};
 
