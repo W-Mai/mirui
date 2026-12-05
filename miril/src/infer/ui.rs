@@ -203,13 +203,16 @@ impl FnCx<'_, '_> {
         let parent = self.new_local("__mirui_parent", entity_ty.clone(), false, span);
         let entity = self.new_local("__mirui_widget", entity_ty, true, span);
         let build = self.ui_build(w, &plan, parent, entity, span);
-        let class_bind = self.class_bind(&plan, parent, entity, span);
+        let class_bind = self.class_bind(&plan, parent, entity, span).map(Box::new);
         let style_bind = self.style_bind(w, &plan, parent, entity, span);
+        let text_bind = self.text_bind(w, &plan, parent, entity, span).map(Box::new);
         let mut props = Vec::new();
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
             let reactive = match authored.class {
                 Class::Property(_) => false,
+                // The text binding.
+                Class::Bound(p) if p.rust_name == "TextContent" => continue,
                 Class::Bound(_) => true,
                 // Part of the build.
                 _ => continue,
@@ -250,6 +253,7 @@ impl FnCx<'_, '_> {
             build,
             class_bind,
             style_bind,
+            text_bind,
             props,
             events,
             children,
@@ -421,6 +425,7 @@ impl FnCx<'_, '_> {
             let path = format!("__macro_support::{path}");
             out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
+        out.extend(self.text_insert(w, plan, parent, entity, span));
         for component in inserts {
             out.extend(self.attach(component, entity, span));
         }
@@ -436,7 +441,7 @@ impl FnCx<'_, '_> {
         let mut fields = StepArg::Value(Box::new(syn::parse_quote!(#explicit)));
         if let Some(preset) = preset
             && let Some(applied) = self.native_step(
-                "ui::style::apply_preset_common",
+                &format!("ui::style::apply_preset_{}", style_kind(w)),
                 vec![
                     StepArg::Widget,
                     StepArg::Into(preset.value),
@@ -507,7 +512,7 @@ impl FnCx<'_, '_> {
         let initial = self.new_local("__mirui_style_initial", Ty::Bool, false, span);
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
         let apply = self.native_step(
-            "ui::style::apply_style_binding_common",
+            &format!("ui::style::apply_style_binding_{}", style_kind(w)),
             vec![
                 StepArg::Widget,
                 StepArg::Into(preset.value),
@@ -524,6 +529,132 @@ impl FnCx<'_, '_> {
             applied,
             initial,
         }))
+    }
+
+    /// The `Text` of a text widget, as the native expansion inserts it: an
+    /// empty one reserved for its `capacity` and filled with the static text
+    /// unless the text is bound, or one holding the static text, laid out
+    /// with the widget's `paragraph` when given.
+    fn text_insert(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        parent: LocalId,
+        entity: LocalId,
+        span: Span,
+    ) -> Vec<Expr> {
+        if !text_widget(w) {
+            return Vec::new();
+        }
+        let find = |class: fn(&Class<'_>) -> bool| {
+            plan.authored().map(|(a, _)| a).find(|a| class(&a.class))
+        };
+        let text: syn::Expr = find(|c| matches!(c, Class::PrimaryText))
+            .map_or_else(|| syn::parse_quote!(""), |a| a.value.clone());
+        let paragraph = find(|c| matches!(c, Class::Paragraph)).map(|a| a.value);
+        let bound = find(|c| matches!(c, Class::Bound(p) if p.rust_name == "TextContent"));
+        let locals = [parent, entity];
+        let mut out = Vec::new();
+        if let Some(capacity) = find(|c| matches!(c, Class::Capacity { preedit: false })) {
+            let capacity = capacity.value;
+            let paragraph: syn::Expr = match paragraph {
+                Some(p) => syn::parse_quote!(Some(#p)),
+                None => syn::parse_quote!(None),
+            };
+            let reserve = self.native_step(
+                "__macro_support::widget::insert_bounded_text",
+                vec![
+                    StepArg::Widget,
+                    StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
+                    StepArg::Value(Box::new(paragraph)),
+                ],
+                &locals,
+                span,
+            );
+            if let Some(reserve) = reserve {
+                let v = self.fresh_ident("reserved");
+                let body: syn::Expr =
+                    syn::parse_quote!(#v.expect("Text capacity could not be reserved"));
+                out.push(self.with_bindings(
+                    vec![(v, reserve, false)],
+                    &body,
+                    Some(&Ty::Unit),
+                    span,
+                ));
+            }
+            if bound.is_none() {
+                out.extend(self.native_step(
+                    "ui::property::set_bounded_text",
+                    vec![
+                        StepArg::Widget,
+                        StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
+                        StepArg::Value(Box::new(syn::parse_quote!(format!("{}", #text).as_str()))),
+                    ],
+                    &locals,
+                    span,
+                ));
+            }
+        } else if let Some(paragraph) = paragraph {
+            out.extend(self.native_step(
+                "__macro_support::widget::insert_text_paragraph",
+                vec![
+                    StepArg::Widget,
+                    StepArg::Into(&text),
+                    StepArg::Into(paragraph),
+                ],
+                &locals,
+                span,
+            ));
+        } else {
+            out.extend(self.native_step(
+                "__macro_support::widget::insert_text",
+                vec![StepArg::Widget, StepArg::Into(&text)],
+                &locals,
+                span,
+            ));
+        }
+        out
+    }
+
+    /// The run of a `$` text binding: the value formatted and applied to
+    /// the widget's text, into its reserved storage when it has a capacity.
+    fn text_bind(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        parent: LocalId,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Expr> {
+        if !text_widget(w) {
+            return None;
+        }
+        let (bound, _) = plan
+            .authored()
+            .find(|(a, _)| matches!(a.class, Class::Bound(p) if p.rust_name == "TextContent"))?;
+        let value = bound.value;
+        let text: syn::Expr = syn::parse_quote!(format!("{}", #value).as_str());
+        let capacity = plan
+            .authored()
+            .find(|(a, _)| matches!(a.class, Class::Capacity { preedit: false }));
+        let (path, args) = match capacity {
+            Some((capacity, _)) => {
+                let capacity = capacity.value;
+                (
+                    "ui::property::set_bounded_text",
+                    vec![
+                        StepArg::Widget,
+                        StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
+                        StepArg::Value(Box::new(text)),
+                    ],
+                )
+            }
+            None => (
+                "ui::property::apply_text_str",
+                vec![StepArg::Widget, StepArg::Value(Box::new(text))],
+            ),
+        };
+        self.native_step(path, args, &[parent, entity], span)
     }
 
     /// The run of a `class: $ ..` binding: replacing the widget's class
@@ -1000,6 +1131,18 @@ enum StepArg<'a> {
     Typed(Expr),
     /// A value already lowered, converted as [`StepArg::Into`] converts.
     Lowered(Expr),
+}
+
+/// Whether `w` is a text widget (`Text`), built with its `Text` inserted.
+fn text_widget(w: &WidgetNodeIr) -> bool {
+    mirui_schema::widget::widget_by_name(&w.name.to_string())
+        .is_some_and(mirui_schema::widget::WidgetDescriptor::is_content_widget)
+}
+
+/// The widget type the style calls of `w` are made for: `text` for a
+/// widget showing text in its own `Text`, `common` otherwise.
+fn style_kind(w: &WidgetNodeIr) -> &'static str {
+    if text_widget(w) { "text" } else { "common" }
 }
 
 /// The base the style calls of widget `w` restore: its default direction

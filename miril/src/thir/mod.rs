@@ -341,9 +341,11 @@ pub struct WidgetNode {
     pub build: Vec<Expr>,
     /// The run of a `class: $ ..` binding, in an effect on `entity`:
     /// replacing its class list with the value read.
-    pub class_bind: Option<Expr>,
+    pub class_bind: Option<Box<Expr>>,
     /// A `style: $ ..` binding.
     pub style_bind: Option<Box<StyleBind>>,
+    /// The run of a `$` text binding, in an effect on `entity`.
+    pub text_bind: Option<Box<Expr>>,
     pub props: Vec<UiProp>,
     /// `on E(..)` bindings, in source order.
     pub events: Vec<UiEvent>,
@@ -436,8 +438,9 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(&w.build);
-                        out.extend(&w.class_bind);
+                        out.extend(w.class_bind.as_deref());
                         out.extend(w.style_bind.as_ref().map(|b| &b.apply));
+                        out.extend(w.text_bind.as_deref());
                         out.extend(w.props.iter().map(|p| &p.value));
                         out.extend(
                             w.events
@@ -466,8 +469,9 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(&mut w.build);
-                        out.extend(&mut w.class_bind);
+                        out.extend(w.class_bind.as_deref_mut());
                         out.extend(w.style_bind.as_mut().map(|b| &mut b.apply));
+                        out.extend(w.text_bind.as_deref_mut());
                         out.extend(w.props.iter_mut().map(|p| &mut p.value));
                         out.extend(
                             w.events

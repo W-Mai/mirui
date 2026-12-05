@@ -170,7 +170,7 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
     // A `class: $ ..` binding first, then static values and the `$`
     // effects, as the native expansion applies them.
     if let Some(bind) = &w.class_bind {
-        let fn_idx = class_fn(m, id, w.entity, bind)?;
+        let fn_idx = effect_fn(m, id, "class", w.entity, bind)?;
         ops.push(BlueprintOp::BindNativeProp {
             fn_idx,
             role: mirui_schema::prop::PropertyEffectRole::Display,
@@ -187,6 +187,13 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
     for prop in w.props.iter().filter(|p| !p.reactive) {
         let fn_idx = prop_fn(m, id, prop)?;
         ops.push(BlueprintOp::SetNativeProp { fn_idx });
+    }
+    if let Some(bind) = &w.text_bind {
+        let fn_idx = effect_fn(m, id, "text", w.entity, bind)?;
+        ops.push(BlueprintOp::BindNativeProp {
+            fn_idx,
+            role: mirui_schema::prop::PropertyEffectRole::Display,
+        });
     }
     for prop in w.props.iter().filter(|p| p.reactive) {
         let role = match prop.apply.item {
@@ -231,15 +238,17 @@ fn spawn_fn(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode) -> R<u16> {
     push(m, f)
 }
 
-/// `fn(widget, mode)`: the run of a `class: $ ..` binding, `bind` with
-/// the widget as `entity`.
-fn class_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, bind: &Expr) -> R<u16> {
-    let name = format!("{}#class", m.program().func(id).name);
+/// `fn(widget, mode)`: the run of a `class: $ ..` or text binding, `bind`
+/// with the widget as `entity`.
+fn effect_fn(m: &mut ModCx<'_>, id: FnId, suffix: &str, entity: LocalId, bind: &Expr) -> R<u16> {
+    let name = format!("{}#{suffix}", m.program().func(id).name);
     let mut cx = FnCx::compose_value(m, id, 2)?;
     cx.load_local(0, 1)?;
     let (off, _) = cx.local(entity)?;
     cx.store_local(off, 1)?;
-    cx.expr_n(bind, 0)?;
+    let n = cx.slots(&bind.ty)?;
+    cx.expr_n(bind, n)?;
+    cx.pop_slots(u32::from(n))?;
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 2)?;
     push(m, f)

@@ -177,14 +177,20 @@ fn static_styles_are_built_by_described_calls() {
     );
 }
 
-/// What typed code does not lower yet (a widget's text, an inline handler
-/// staging commands) keeps the compose with the role lowering.
+/// What typed code does not lower yet (an inline handler staging
+/// commands) keeps the compose with the role lowering.
 #[test]
 fn undescribed_lowerings_stay_with_the_role_lowering() {
     let program = program();
-    for name in ["text", "staging"] {
-        assert!(program.fns.iter().all(|f| f.name != name), "{name}");
-    }
+    assert!(program.fns.iter().all(|f| f.name != "staging"));
+}
+
+/// A text widget's static text is typed: its `Text` is inserted through
+/// the described construction step.
+#[test]
+fn a_text_widget_is_typed() {
+    let program = program();
+    assert!(program.fns.iter().any(|f| f.name == "text"));
 }
 
 /// An inline handler keeping more than four values (four parameters and

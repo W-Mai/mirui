@@ -129,7 +129,7 @@ impl<'a> Cx<'a> {
                 let Some(shape) = self.widgets.get(&w.name.to_string()) else {
                     return false;
                 };
-                w.kind == UiWidgetKind::Layout
+                (w.kind == UiWidgetKind::Layout || text_widget(&w.name.to_string()))
                     && w.events.iter().all(|e| self.event(e))
                     && w.enchants.is_empty()
                     && w.transitions.is_empty()
@@ -331,8 +331,29 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 },
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
                 // A layout widget's `style:` preset and `class:` list.
-                (Binding::Static, Class::Preset | Class::Classes) => true,
-                (Binding::Reactive, Class::Preset | Class::Classes) => cx.reactive_read(a.value),
+                // A text widget's preset is a `StylePreset<Text>`, which the
+                // role lowering owns.
+                (Binding::Static, Class::Preset) => !text_widget(&w.name.to_string()),
+                (Binding::Reactive, Class::Preset) => {
+                    !text_widget(&w.name.to_string()) && cx.reactive_read(a.value)
+                }
+                (Binding::Static, Class::Classes) => true,
+                (Binding::Reactive, Class::Classes) => cx.reactive_read(a.value),
+                // A text widget's static text, its capacity and paragraph,
+                // and its `$` text.
+                (Binding::Static, Class::PrimaryText) => {
+                    matches!(
+                        a.value,
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(_),
+                            ..
+                        })
+                    )
+                }
+                (Binding::Static, Class::Capacity { preedit: false } | Class::Paragraph) => true,
+                (Binding::Reactive, Class::Bound(prop)) if prop.rust_name == "TextContent" => {
+                    cx.reactive_read(a.value)
+                }
                 (Binding::Static, Class::Property(_)) => shape.props.contains(&a.name),
                 (Binding::Reactive, Class::Bound(prop)) => {
                     shape.props.contains(&a.name) && bound(prop.rust_name, a.value, cx)
@@ -344,6 +365,12 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
 
 /// A `$` value the native expansion applies with `Into::into` in a plain
 /// widget effect. Text and page bindings have their own lowerings.
+/// Whether widget `name` shows text in its own `Text` (`Text`).
+fn text_widget(name: &str) -> bool {
+    mirui_schema::widget::widget_by_name(name)
+        .is_some_and(mirui_schema::widget::WidgetDescriptor::is_content_widget)
+}
+
 fn bound(property: &str, value: &syn::Expr, cx: &Cx<'_>) -> bool {
     !["TextContent", "Page", "PageTransition"].contains(&property) && cx.reactive_read(value)
 }
