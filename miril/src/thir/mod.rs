@@ -342,11 +342,24 @@ pub struct WidgetNode {
     /// The run of a `class: $ ..` binding, in an effect on `entity`:
     /// replacing its class list with the value read.
     pub class_bind: Option<Expr>,
+    /// A `style: $ ..` binding.
+    pub style_bind: Option<Box<StyleBind>>,
     pub props: Vec<UiProp>,
     /// `on E(..)` bindings, in source order.
     pub events: Vec<UiEvent>,
     pub children: Vec<UiNode>,
     pub span: Span,
+}
+
+/// The run of a `style: $ ..` binding, in an effect on the widget: `apply`
+/// reads the preset and applies it over the fields in local `applied`, the
+/// result of the previous run (0 before the first), with `initial` set on
+/// the first run; it returns the fields it applies.
+#[derive(Clone, Debug)]
+pub struct StyleBind {
+    pub apply: Expr,
+    pub applied: LocalId,
+    pub initial: LocalId,
 }
 
 /// `on E ..`: `bind` names the event `handler` is installed for on the
@@ -424,6 +437,7 @@ impl UiTree {
                     UiNode::Widget(w) => {
                         out.extend(&w.build);
                         out.extend(&w.class_bind);
+                        out.extend(w.style_bind.as_ref().map(|b| &b.apply));
                         out.extend(w.props.iter().map(|p| &p.value));
                         out.extend(
                             w.events
@@ -453,6 +467,7 @@ impl UiTree {
                     UiNode::Widget(w) => {
                         out.extend(&mut w.build);
                         out.extend(&mut w.class_bind);
+                        out.extend(w.style_bind.as_mut().map(|b| &mut b.apply));
                         out.extend(w.props.iter_mut().map(|p| &mut p.value));
                         out.extend(
                             w.events

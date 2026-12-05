@@ -332,7 +332,7 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
                 // A layout widget's `style:` preset and `class:` list.
                 (Binding::Static, Class::Preset | Class::Classes) => true,
-                (Binding::Reactive, Class::Classes) => cx.reactive_read(a.value),
+                (Binding::Reactive, Class::Preset | Class::Classes) => cx.reactive_read(a.value),
                 (Binding::Static, Class::Property(_)) => shape.props.contains(&a.name),
                 (Binding::Reactive, Class::Bound(prop)) => {
                     shape.props.contains(&a.name) && bound(prop.rust_name, a.value, cx)

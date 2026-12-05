@@ -7,12 +7,13 @@
 //! loads them back into the compose's own locals before evaluating a value.
 
 use miril::thir::{
-    Expr, FnId, LocalId, Ty, UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp, WidgetNode,
+    Expr, FnId, LocalId, StyleBind, Ty, UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp,
+    WidgetNode,
 };
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
 
-use super::super::ops::{Inst, Op};
+use super::super::ops::{self, CmpOp, Inst, NumKind, Op};
 use super::{FnCx, R};
 use crate::codegen::{CodegenFn, ModCx, SCOPED_STRINGS};
 
@@ -175,6 +176,14 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
             role: mirui_schema::prop::PropertyEffectRole::Display,
         });
     }
+    if let Some(bind) = &w.style_bind {
+        let (fn_idx, state_slots) = style_fn(m, id, w.entity, bind)?;
+        ops.push(BlueprintOp::BindStatefulProp {
+            fn_idx,
+            role: mirui_schema::prop::PropertyEffectRole::Display,
+            state_slots,
+        });
+    }
     for prop in w.props.iter().filter(|p| !p.reactive) {
         let fn_idx = prop_fn(m, id, prop)?;
         ops.push(BlueprintOp::SetNativeProp { fn_idx });
@@ -234,6 +243,31 @@ fn class_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, bind: &Expr) -> R<u16>
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 2)?;
     push(m, f)
+}
+
+/// `fn(widget, mode, applied) -> applied`: the run of a `style: $ ..`
+/// binding, the fields it applied kept as the binding's state.
+fn style_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, bind: &StyleBind) -> R<(u16, u8)> {
+    let name = format!("{}#style", m.program().func(id).name);
+    let mask = m.slots(&bind.apply.ty)?;
+    let mut cx = FnCx::compose_value(m, id, 2 + mask)?;
+    cx.ret_slots = mask;
+    cx.load_local(0, 1)?;
+    let (off, _) = cx.local(entity)?;
+    cx.store_local(off, 1)?;
+    cx.load_local(1, 1)?;
+    cx.push_u32(PropMode::BindInitial as u32)?;
+    cx.emit(ops::cmp(CmpOp::Eq, NumKind::U32), 2, 1)?;
+    let (off, _) = cx.local(bind.initial)?;
+    cx.store_local(off, 1)?;
+    cx.load_local(2, mask)?;
+    let (off, _) = cx.local(bind.applied)?;
+    cx.store_local(off, mask)?;
+    cx.expr_n(&bind.apply, mask)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 2 + mask)?;
+    let state = u8::try_from(mask).map_err(|_| "a style binding keeps more than 255 slots")?;
+    Ok((push(m, f)?, state))
 }
 
 /// Apply one value to the widget through the prop's apply callable:

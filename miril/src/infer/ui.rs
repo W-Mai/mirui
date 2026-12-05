@@ -16,8 +16,8 @@ use crate::hir::compose::reactive_control;
 use crate::resolve::{Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, Ty, UiBind,
-    UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
+    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, StyleBind, Ty,
+    UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
 };
 use crate::ui::{EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WidgetNodeIr};
 
@@ -204,6 +204,7 @@ impl FnCx<'_, '_> {
         let entity = self.new_local("__mirui_widget", entity_ty, true, span);
         let build = self.ui_build(w, &plan, parent, entity, span);
         let class_bind = self.class_bind(&plan, parent, entity, span);
+        let style_bind = self.style_bind(w, &plan, parent, entity, span);
         let mut props = Vec::new();
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
@@ -248,6 +249,7 @@ impl FnCx<'_, '_> {
             entity,
             build,
             class_bind,
+            style_bind,
             props,
             events,
             children,
@@ -427,7 +429,8 @@ impl FnCx<'_, '_> {
         let authored = |class: fn(&Class<'_>) -> bool| {
             plan.authored().map(|(a, _)| a).find(|a| class(&a.class))
         };
-        let preset = authored(|c| matches!(c, Class::Preset));
+        let preset =
+            authored(|c| matches!(c, Class::Preset)).filter(|p| p.binding != Binding::Reactive);
         let classes = authored(|c| matches!(c, Class::Classes));
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
         let mut fields = StepArg::Value(Box::new(syn::parse_quote!(#explicit)));
@@ -464,12 +467,7 @@ impl FnCx<'_, '_> {
             span,
         ));
         if let Some(classes) = classes {
-            let (direction, clips) = crate::resolve::style_defaults(&w.name.to_string());
-            let direction = format_ident!("{direction:?}");
-            let defaults: syn::Expr = syn::parse_quote!(::mirui::ui::style::StyleDefaults {
-                direction: ::mirui::ui::layout::FlexDirection::#direction,
-                clip_children: #clips,
-            });
+            let defaults = style_defaults(w);
             let names = match classes.binding {
                 Binding::Static | Binding::Responsive => StepArg::Into(classes.value),
                 Binding::Reactive => StepArg::Value(Box::new(syn::parse_quote!(
@@ -489,6 +487,43 @@ impl FnCx<'_, '_> {
             ));
         }
         out
+    }
+
+    /// The run of a `style: $ ..` binding: applying the preset read over
+    /// the fields the previous run applied.
+    fn style_bind(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        parent: LocalId,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Box<StyleBind>> {
+        let (preset, _) = plan
+            .authored()
+            .find(|(a, _)| matches!(a.class, Class::Preset) && a.binding == Binding::Reactive)?;
+        let mask = Ty::Int(IntTy::U64);
+        let applied = self.new_local("__mirui_style_applied", mask.clone(), false, span);
+        let initial = self.new_local("__mirui_style_initial", Ty::Bool, false, span);
+        let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
+        let apply = self.native_step(
+            "ui::style::apply_style_binding_common",
+            vec![
+                StepArg::Widget,
+                StepArg::Into(preset.value),
+                StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+                StepArg::Value(Box::new(style_defaults(w))),
+                StepArg::Typed(mk(ExprKind::Local(applied), mask, span)),
+                StepArg::Typed(mk(ExprKind::Local(initial), Ty::Bool, span)),
+            ],
+            &[parent, entity],
+            span,
+        )?;
+        Some(Box::new(StyleBind {
+            apply,
+            applied,
+            initial,
+        }))
     }
 
     /// The run of a `class: $ ..` binding: replacing the widget's class
@@ -945,6 +980,17 @@ enum StepArg<'a> {
     Value(Box<syn::Expr>),
     /// A value already typed as the parameter.
     Typed(Expr),
+}
+
+/// The base the style calls of widget `w` restore: its default direction
+/// and clipping, as the native expansion spells them.
+fn style_defaults(w: &WidgetNodeIr) -> syn::Expr {
+    let (direction, clips) = crate::resolve::style_defaults(&w.name.to_string());
+    let direction = quote::format_ident!("{direction:?}");
+    syn::parse_quote!(::mirui::ui::style::StyleDefaults {
+        direction: ::mirui::ui::layout::FlexDirection::#direction,
+        clip_children: #clips,
+    })
 }
 
 /// The `prop!` parameters of a `#[compose]`.

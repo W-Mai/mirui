@@ -848,6 +848,15 @@ fn relocate_blueprint(
                     fn_idx: fn_of(fn_idx)?,
                     role,
                 },
+                BlueprintOp::BindStatefulProp {
+                    fn_idx,
+                    role,
+                    state_slots,
+                } => BlueprintOp::BindStatefulProp {
+                    fn_idx: fn_of(fn_idx)?,
+                    role,
+                    state_slots,
+                },
                 BlueprintOp::MountBranch {
                     select_fn,
                     first_bp,

@@ -5,6 +5,9 @@
 
 mod support;
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
 use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::{Entity, World};
@@ -20,6 +23,8 @@ crate::dual_module!(module {
     use mirui::ui::style::StylePreset;
 
     const CARD: StylePreset = style!(width: 30, bg_color: Color::rgb(1, 2, 3));
+    const WIDE: StylePreset = style!(width: 50, height: 8);
+    const TALL: StylePreset = style!(height: 20, bg_color: Color::rgb(7, 8, 9));
 
     #[model]
     pub struct Meter {
@@ -50,6 +55,35 @@ crate::dual_module!(module {
             }
         }
     }
+
+    #[compose(export)]
+    pub fn classy(m: model!(Meter), k: i32) -> Entity {
+        ui! {
+            Column {
+                View (width: k, class: $ if m.n() % 4 == 1 { "hero" } else { "card" })
+            }
+        }
+    }
+
+    /// `style: $` bindings: alone, beside an authored field and a static
+    /// class list, beside a class binding and beside a static class list
+    /// whose fields the binding releases; a static preset beside a class
+    /// binding.
+    #[compose(export)]
+    pub fn restyled(m: model!(Meter), k: i32) -> Entity {
+        ui! {
+            Column {
+                View (style: $ if m.n() > 2 { WIDE } else { TALL })
+                View (width: k, style: $ if m.n() > 4 { TALL } else { WIDE }, class: "card")
+                Row (
+                    style: $ if m.n() % 4 == 1 { CARD } else { TALL },
+                    class: $ if m.n() > 2 { "hero" } else { "card" },
+                )
+                Row (style: $ if m.n() % 4 == 1 { CARD } else { TALL }, class: "hero")
+                Row (style: TALL, class: $ if m.n() > 2 { "hero" } else { "card" })
+            }
+        }
+    }
 });
 
 /// The `Style` of every widget under `root`, depth first.
@@ -74,19 +108,31 @@ fn sheet() -> StyleSheet {
 
 fn typed_module() -> Module {
     let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
-    assert!(
-        module
-            .view()
-            .unwrap()
-            .find_function("styled#class")
-            .is_some(),
-        "the typed pipeline owns `styled`"
-    );
+    let view = module.view().unwrap();
+    for typed in ["styled#class", "restyled#style"] {
+        assert!(view.find_function(typed).is_some(), "{typed}");
+    }
     module
 }
 
 #[test]
 fn presets_and_classes_apply_like_native() {
+    runs_like_native("styled", module::styled);
+}
+
+#[test]
+fn style_bindings_apply_like_native() {
+    runs_like_native("restyled", module::restyled);
+}
+
+/// Mounts `name` with `k` on both sides and compares every widget's
+/// `Style` over three values of the meter.
+fn runs_like_native<F, R>(
+    name: &str,
+    compose: impl Fn(<module::Meter as mirui::core::model::Model>::Handle, i32) -> F,
+) where
+    F: FnOnce(&mut mirui::ui::UiScope<'_>) -> R,
+{
     let module = typed_module();
     for k in [0, 9] {
         let mut native: Headless = App::headless(80, 40);
@@ -94,14 +140,14 @@ fn presets_and_classes_apply_like_native() {
         native.world.insert_resource(sheet());
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
-        native.compose(native_root, module::styled(meter.clone(), k));
+        native.compose(native_root, compose(meter.clone(), k));
 
         let mut vm: Headless = App::headless(80, 40);
         vm.with_default_widgets().with_default_systems();
         vm.world.insert_resource(sheet());
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
-        VmRuntime::mount(&mut vm.world, vm_root, id, "styled", &[Val::i32(k)]).unwrap();
+        VmRuntime::mount(&mut vm.world, vm_root, id, name, &[Val::i32(k)]).unwrap();
         let slot = vm.module_model_slot(id, "Meter").unwrap();
 
         // n = 1, 3, 5: the bindings change their lists in turn.
@@ -115,7 +161,7 @@ fn presets_and_classes_apply_like_native() {
                 native.step();
                 vm.step();
             }
-            let at = format!("{k} round {round}");
+            let at = format!("{name} {k} round {round}");
             assert_eq!(
                 dump_tree(&native.world, native_root),
                 dump_tree(&vm.world, vm_root),
@@ -128,4 +174,81 @@ fn presets_and_classes_apply_like_native() {
         assert_ne!(seen[0], seen[1]);
         assert_ne!(seen[1], seen[2]);
     }
+}
+
+/// Counts the allocations of the measuring thread (tests run in parallel).
+struct CountingAlloc;
+
+thread_local! {
+    static TRACK: Cell<bool> = const { Cell::new(false) };
+    static COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if TRACK.with(Cell::get) {
+            COUNT.with(|n| n.set(n.get() + 1));
+        }
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAlloc = CountingAlloc;
+
+/// The allocations `f` makes on this thread.
+fn allocations(f: impl FnOnce()) -> usize {
+    COUNT.with(|n| n.set(0));
+    TRACK.with(|t| t.set(true));
+    f();
+    TRACK.with(|t| t.set(false));
+    COUNT.with(Cell::get)
+}
+
+/// The target: a class binding naming module string literals changes its
+/// list without allocating more than the native binding, which borrows the
+/// names. The VM converts each name through `String` until module string
+/// literals cross as borrowed names.
+#[test]
+#[ignore = "a class binding converts its names through String on each change"]
+fn class_binding_changes_allocate_like_native() {
+    let module = typed_module();
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    native.world.insert_resource(sheet());
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::classy(meter.clone(), 3));
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    vm.world.insert_resource(sheet());
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "classy", &[Val::i32(3)]).unwrap();
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+
+    let mut bump_native = || {
+        mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
+        native.step();
+    };
+    let mut bump_vm = || {
+        vm.call_model_method(id, slot, "bump", &[]).unwrap();
+        vm.step();
+    };
+    for _ in 0..30 {
+        bump_native();
+        bump_vm();
+    }
+    const CHANGES: usize = 200;
+    let native = allocations(|| (0..CHANGES).for_each(|_| bump_native()));
+    let vm = allocations(|| (0..CHANGES).for_each(|_| bump_vm()));
+    assert!(
+        vm <= native,
+        "{CHANGES} class changes allocate {vm} times under the VM, {native} natively"
+    );
 }
