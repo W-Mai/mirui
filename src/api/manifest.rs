@@ -193,6 +193,7 @@ crate::native_manifest! {
         crate::types::Point,
         crate::types::Rect,
         crate::types::dimension::Dimension,
+        crate::ui::layout::node::Padding,
         crate::core::reactive::Signal<i32>,
         crate::core::reactive::Signal<u32>,
         crate::core::reactive::Signal<bool>,

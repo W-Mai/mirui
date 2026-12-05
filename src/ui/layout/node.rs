@@ -131,6 +131,7 @@ pub struct Padding {
     pub left: Dimension,
 }
 
+#[mirui::native]
 impl Padding {
     /// Explicit zero padding on every edge.
     pub const ZERO: Self = Self {

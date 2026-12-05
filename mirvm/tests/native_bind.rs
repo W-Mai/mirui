@@ -3679,3 +3679,35 @@ fn widget_components_build_through_their_native_setters() {
     };
     assert_eq!(mirror(dynamic), mirror(native));
 }
+
+#[test]
+fn padding_constructors_through_thunks() {
+    use mirui::api::{ApiType, ApiValue};
+    use mirui::types::dimension::Dimension;
+    use mirui::ui::layout::node::Padding;
+    use mirvm::native::VmAbi;
+
+    let r = registry();
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    let slots = <Padding as ApiType>::SLOTS;
+    let mut read = |cx: &mut NativeCx, index: u32, args: &[Val]| -> Padding {
+        let mut out = vec![Val::UNIT; slots];
+        r.call(index, cx, args, &mut out).unwrap();
+        ApiValue::read::<VmAbi>(cx, &out, 0).unwrap()
+    };
+    let px = method(&r, "mirui", "Padding", "px");
+    assert_eq!(read(&mut cx, px, &[Val::i32(12)]), Padding::px(12));
+    let hv = method(&r, "mirui", "Padding", "hv_px");
+    assert_eq!(
+        read(&mut cx, hv, &[Val::i32(4), Val::i32(8)]),
+        Padding::hv_px(4, 8)
+    );
+    let mut dim = vec![Val::UNIT; <Dimension as ApiType>::SLOTS];
+    ApiValue::write::<VmAbi>(Dimension::percent(5), &mut cx, &mut dim).unwrap();
+    let all = method(&r, "mirui", "Padding", "all");
+    assert_eq!(
+        read(&mut cx, all, &dim),
+        Padding::all(Dimension::percent(5))
+    );
+}
