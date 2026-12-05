@@ -91,7 +91,11 @@ pub(crate) fn lower_fn_body(
     if def.attrs.system {
         f.bind_system_params(&sig_syn.inputs);
     }
-    for (input, ty) in sig_syn.inputs.iter().zip(sig.params.iter()) {
+    let inputs = sig_syn
+        .inputs
+        .iter()
+        .filter(|input| !(def.attrs.system && crate::hir::system::is_query(input)));
+    for (input, ty) in inputs.zip(sig.params.iter()) {
         match input {
             syn::FnArg::Receiver(r) => {
                 let id = f.new_local(

@@ -299,7 +299,7 @@ struct Builder<'a> {
     rejected_generics: std::collections::BTreeSet<String>,
     /// `#[component]` struct names of the files being collected, innermost
     /// last.
-    components: Vec<std::collections::BTreeSet<String>>,
+    components: Vec<system::Locals>,
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
@@ -435,7 +435,7 @@ impl Builder<'_> {
                 }
             }
         }
-        self.components.push(system::components(&items));
+        self.components.push(system::locals(&items));
         let mut derived = Vec::new();
         for item in items {
             self.collect_item(module, file, file_path, item, &mut derived);

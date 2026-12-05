@@ -300,3 +300,28 @@ fn labeled_query_loops_close_their_cursors() {
         );
     }
 }
+
+#[test]
+fn a_model_parameter_changes_through_its_methods() {
+    let source = r#"
+        #[model(export)]
+        struct Count { n: i32 }
+        #[model]
+        impl Count {
+            fn new() -> Self { Self { n: 0 } }
+            fn add(&mut self, amount: i32) { self.n += amount; }
+        }
+        #[system]
+        fn poke(count: model!(Count)) { count.n = 3; }
+    "#;
+    let error = Compiler::new()
+        .with_new_pipeline()
+        .compile_str(source)
+        .map(|_| ())
+        .expect_err("a field write on a model parameter is rejected")
+        .to_string();
+    assert!(
+        error.contains("a model changes through its methods"),
+        "{error}"
+    );
+}

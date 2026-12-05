@@ -102,6 +102,7 @@ fn func(name: &str, locals: Vec<Ty>, params: usize, ret: Ty, value: Expr) -> FnD
         is_const: false,
         model: None,
         public: true,
+        system: false,
     }
 }
 

@@ -423,6 +423,9 @@ pub struct FnDef {
     pub model: Option<DefId>,
     /// `pub` at module level or `pub` method.
     pub public: bool,
+    /// A `#[system]`: its `&mut M` parameters of a `#[model]` struct are the
+    /// model handles the scheduler installs.
+    pub system: bool,
 }
 
 #[derive(Clone, Debug)]

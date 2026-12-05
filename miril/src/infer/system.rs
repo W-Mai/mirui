@@ -1,4 +1,5 @@
 //! `#[system]` functions: `query!` parameters and the loops over them.
+//! A `model!` parameter is an ordinary `&mut` parameter of the model.
 //!
 //! A query parameter is no value: `for row in query` visits each matching
 //! entity, and a component of the row names that component on the entity
@@ -40,13 +41,15 @@ impl FnCx<'_, '_> {
                 continue;
             };
             let span = self.span(&pt.ty);
-            let (Ok(ComposeParamKind::Query(q)), syn::Pat::Ident(name)) =
-                (parse_role_type(&pt.ty), pt.pat.as_ref())
-            else {
+            let Ok(ComposeParamKind::Query(q)) = parse_role_type(&pt.ty) else {
+                // A `model!` is an ordinary parameter of the function.
+                continue;
+            };
+            let syn::Pat::Ident(name) = pt.pat.as_ref() else {
                 self.error(
-                    codes::UNSUPPORTED_ITEM,
+                    codes::UNSUPPORTED_PATTERN,
                     span,
-                    "a `#[system]` parameter is a `query!`",
+                    "a `query!` parameter is bound to a name",
                 );
                 continue;
             };

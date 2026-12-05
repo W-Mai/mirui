@@ -1098,8 +1098,22 @@ impl<'a> Cx<'a> {
                     receiver = Some(kind);
                     params.push(ty);
                 }
-                // A `#[system]` takes its queries from the scheduler.
-                syn::FnArg::Typed(_) if def.attrs.system => {}
+                // A `#[system]` takes its queries from the scheduler, and a
+                // model as the handle the scheduler installs.
+                syn::FnArg::Typed(pt) if def.attrs.system => {
+                    use crate::compose::{ComposeParamKind, parse_role_type};
+                    match parse_role_type(&pt.ty) {
+                        Ok(ComposeParamKind::Query(_)) => {}
+                        Ok(ComposeParamKind::ModelRead(ty)) => {
+                            let t = self.lower_ty(def.module, None, &ty, def.file, None);
+                            params.push(Ty::Ref(true, Box::new(t)));
+                        }
+                        _ => {
+                            let t = self.lower_ty(def.module, None, &pt.ty, def.file, None);
+                            params.push(t);
+                        }
+                    }
+                }
                 syn::FnArg::Typed(pt) => {
                     let t = self.lower_ty(def.module, self_ty.as_ref(), &pt.ty, def.file, None);
                     params.push(t);
@@ -1233,6 +1247,7 @@ impl<'a> Cx<'a> {
             is_const: def.attrs.is_const_fn,
             model,
             public: def.public,
+            system: def.attrs.system,
         });
     }
 

@@ -109,6 +109,8 @@ pub(super) struct FnCx<'m, 'p> {
     /// Query cursors open at this point (cursor `i` is the `i`-th
     /// enclosing query loop).
     queries: u8,
+    /// The `model!` parameters of a `#[system]`, by local.
+    model_params: Vec<(LocalId, miril::hir::DefId)>,
 }
 
 pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
@@ -125,6 +127,23 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
             mutable,
             result: matches!(def.ret, Ty::Result(..)),
         });
+    // A system's model parameter is the installed handle; typed code reads
+    // the model through its selector instead.
+    let model_params: Vec<(LocalId, miril::hir::DefId)> = if def.system {
+        body.params
+            .iter()
+            .zip(&def.params)
+            .filter_map(|(l, t)| match t {
+                Ty::Ref(_, inner) => match **inner {
+                    Ty::Adt(adt) if m.model_slots(adt).is_some() => Some((*l, adt)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut order: Vec<LocalId> = body.params.clone();
     for i in 0..body.locals.len() as u32 {
         if !body.params.contains(&LocalId(i)) {
@@ -163,6 +182,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         locals_ty: body.locals.iter().map(|l| l.ty.clone()).collect(),
         model_self,
         queries: 0,
+        model_params,
     };
     cx.expr_n(&body.value, ret_slots)?;
     if cx.reachable {
@@ -211,6 +231,7 @@ pub(super) fn compile_role_entry(
         locals_ty: Vec::new(),
         model_self: None,
         queries: 0,
+        model_params: Vec::new(),
     };
     for (i, r) in params.iter().enumerate() {
         cx.load_local(i as u16, 1)?;
@@ -270,6 +291,7 @@ pub(super) fn compile_model_init(
         locals_ty: Vec::new(),
         model_self: None,
         queries: 0,
+        model_params: Vec::new(),
     };
     cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
     let t = cx.alloc_temp(n)?;
@@ -549,7 +571,13 @@ impl FnCx<'_, '_> {
             ExprKind::Local(id) => self
                 .model_self
                 .filter(|ms| ms.local == *id)
-                .map(|ms| ms.adt),
+                .map(|ms| ms.adt)
+                .or_else(|| {
+                    self.model_params
+                        .iter()
+                        .find(|(l, _)| l == id)
+                        .map(|(_, adt)| *adt)
+                }),
             ExprKind::Deref(x) | ExprKind::Ref(_, x) => self.model_of(x),
             ExprKind::Field(base, i) => {
                 let parent = self.model_of(base)?;
@@ -614,6 +642,11 @@ impl FnCx<'_, '_> {
         match p {
             Place::Local(o) => self.store_local(o, n),
             Place::Const(_) => Err("assignment to a constant or static place".into()),
+            Place::Model { .. } | Place::Boxed { .. }
+                if !self.model_self.is_some_and(|ms| ms.mutable) =>
+            {
+                Err("a model changes through its methods".into())
+            }
             Place::Model { selector, field } => {
                 for j in (0..n).rev() {
                     self.emit(Inst::new(Op::ModelStoreField, selector, field + j), 1, 0)?;
