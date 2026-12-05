@@ -617,9 +617,12 @@ fn run_event(
     consumed
 }
 
+/// Install the effects a callback created. Signals it changed are left
+/// dirty: the dispatcher flushes them after dispatch, as for a native
+/// callback, so an effect they rerun (a rebuilt `$ match` arm binding its
+/// own handlers) never runs while the listener table is borrowed.
 fn flush_event_effects(world: &mut World) {
     install_pending_effects(world);
-    mirui::core::reactive::flush_signal_dirty(world);
 }
 
 struct CommitEventCommands;

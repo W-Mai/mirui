@@ -340,6 +340,24 @@ crate::dual_module!(module {
         }
     }
 
+    /// A tap changes the `$ match` scrutinee; the arm it rebuilds carries
+    /// its own tap handler.
+    #[compose(export)]
+    pub fn switching(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column {
+                match $ m.n() % 3 {
+                    1 => {
+                        Spacer on Tap(hit::callback(m.clone(), by))
+                    }
+                    n => {
+                        Spacer on Tap(hit::callback(m.clone(), n * 10))
+                    }
+                }
+            }
+        }
+    }
+
     #[compose(export)]
     pub fn styled(w: i32) -> Entity {
         ui! {
@@ -1071,6 +1089,58 @@ fn gestures_match_native<F, R>(
         assert_eq!(seen[2] - seen[1], 10000, "by {by}");
         assert_eq!(seen[3] - seen[2], 1100000, "by {by}");
     }
+}
+
+/// A tap handler that switches a `$ match` arm runs inside dispatch; the
+/// rebuilt arm installs its handler after dispatch, as natively, so the
+/// next tap reaches it.
+#[test]
+fn a_tap_that_switches_a_match_arm_reaches_the_new_arm_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    let by = 1;
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    native.add_resource(mirui::ecs::MonoClock::manual(0));
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::switching(meter.clone(), by));
+    native.step();
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    vm.add_resource(mirui::ecs::MonoClock::manual(0));
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "switching", &[Val::i32(by)]).unwrap();
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+    vm.step();
+
+    let mut seen = Vec::new();
+    for round in 0..5u32 {
+        let (x, y) = inner_centre(&native, native_root);
+        assert_eq!((x, y), inner_centre(&vm, vm_root), "round {round}");
+        let at = 1000 * (round + 1);
+        let tap = [
+            (at, PointerStep::Down, x, y),
+            (at + 50, PointerStep::Up, x, y),
+        ];
+        pointer(&mut native, native_root, &tap);
+        pointer(&mut vm, vm_root, &tap);
+        let n = mirui::__macro_support::with_world_scope(&mut native.world, || meter.n());
+        assert_eq!(
+            vm.read_model_field(slot, "n"),
+            Ok(Val::i32(n)),
+            "round {round}"
+        );
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "round {round}"
+        );
+        seen.push(n);
+    }
+    // 1 -> +1 -> 2 (arm `n`) -> +20 -> 22 (arm 1) -> +1 -> 23 -> +20 -> 43.
+    assert_eq!(seen, [2, 22, 23, 43, 44]);
 }
 
 #[test]
