@@ -21,8 +21,9 @@ use crate::val::{Val, ValTag};
 /// payload slots `LoadEventField` 5 to 12 read; revision 10 the `lang`
 /// intrinsics `Vec::take_at` and `Vec::drain_settle`, which renumber the
 /// intrinsics after them; revision 11 the owned children of a model schema;
-/// revision 12 the `lang` intrinsic `Vec::try_reserve`; revision 14 owned
-/// model lists in a model schema.
+/// revision 12 the `lang` intrinsic `Vec::try_reserve`; revision 13 plain
+/// slots as module-local component fields; revision 14 owned model lists in a
+/// model schema.
 pub const MRVM_FORMAT_MINOR: u16 = 14;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
@@ -1533,6 +1534,11 @@ pub struct ModuleView<'a> {
 /// The high bit of a component field's type tag represents `Option<scalar>`.
 pub const OPTIONAL_COMPONENT_FIELD: u8 = 0x80;
 
+/// A component field's type tag for one slot of a multi-slot plain value
+/// (a described value such as `Motion`): typed code reads and writes the
+/// value's slots as consecutive fields, whatever tag each slot carries.
+pub const PLAIN_COMPONENT_FIELD: u8 = ValTag::Unit as u8;
+
 /// Wire descriptor for a module-local scalar field.
 #[derive(Clone, Copy, Debug)]
 pub struct ComponentFieldSchema {
@@ -1553,6 +1559,14 @@ impl ComponentFieldSchema {
             // model handle is).
             return val.motion_slot().is_some()
                 || crate::model::ModelSlotId::of_handle(val).is_some();
+        }
+        if self.ty_tag == PLAIN_COMPONENT_FIELD {
+            // Frame-scoped values and motion slots own state a plain slot
+            // does not keep.
+            return !matches!(
+                val.tag_enum(),
+                Some(ValTag::ScratchStr | ValTag::TempArena | ValTag::EventRef)
+            ) && val.motion_slot().is_none();
         }
         if val.is_none() {
             return self.ty_tag & OPTIONAL_COMPONENT_FIELD != 0
@@ -3783,7 +3797,8 @@ pub fn verify_module<'a>(
                     || !matches!(
                         ValTag::from_u8(field.ty_tag & !OPTIONAL_COMPONENT_FIELD),
                         Some(
-                            ValTag::Bool
+                            ValTag::Unit
+                                | ValTag::Bool
                                 | ValTag::I32
                                 | ValTag::U32
                                 | ValTag::Fixed
@@ -3797,6 +3812,8 @@ pub fn verify_module<'a>(
                                 | ValTag::Handle
                         )
                     )
+                    || (field.ty_tag & !OPTIONAL_COMPONENT_FIELD == PLAIN_COMPONENT_FIELD
+                        && field.ty_tag != PLAIN_COMPONENT_FIELD)
                     || (field.ty_tag & !OPTIONAL_COMPONENT_FIELD == ValTag::Handle as u8
                         && (schema.field_count != 1
                             || field.ty_tag != ValTag::Handle as u8
@@ -6863,6 +6880,46 @@ mod local_component_format_tests {
             }],
         );
         builder
+    }
+
+    #[test]
+    fn plain_fields_hold_any_slot_and_are_never_optional() {
+        let plain = |ty_tag| {
+            let mut builder = ModuleBuilder::new();
+            let names = [builder.add_str("0"), builder.add_str("1")];
+            builder.add_component(
+                "Pulse",
+                names
+                    .iter()
+                    .map(|&name_str_idx| ComponentFieldSchema {
+                        name_str_idx,
+                        ty_tag,
+                        enum_hash: 0,
+                        default_val: Val::UNIT,
+                    })
+                    .collect(),
+            );
+            builder.encode()
+        };
+        let bytes = plain(PLAIN_COMPONENT_FIELD);
+        let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
+        let field = view.get_component(0).unwrap().get_field(1).unwrap();
+        for val in [
+            Val::i32(-3),
+            Val::u32(7),
+            Val::fixed(mirui::types::Fixed::ONE),
+            Val::NONE,
+        ] {
+            assert!(field.accepts(val), "{val:?}");
+        }
+        assert!(!field.accepts(Val::scratch_str(0, 0)));
+        assert!(matches!(
+            verify_module(
+                &plain(PLAIN_COMPONENT_FIELD | OPTIONAL_COMPONENT_FIELD),
+                &VerifyLimits::default()
+            ),
+            Err(VerifyError::InvalidComponentSchema)
+        ));
     }
 
     fn scheduled_builder() -> ModuleBuilder {
