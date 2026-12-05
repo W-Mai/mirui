@@ -9,6 +9,8 @@ use super::intrinsics::{LANG_NAMESPACE, intrinsic_id};
 use super::ops::{self, ArithOp, CmpOp, Inst, NumKind, Op, UnaryOp, trap};
 use super::{CodegenFn, ConstSlot, ModCx, SCOPED_STRINGS};
 
+pub(super) mod compose;
+
 pub(super) type R<T = ()> = Result<T, String>;
 
 /// Where a place lives once its address computation has been emitted.
@@ -1266,7 +1268,7 @@ impl FnCx<'_, '_> {
             } => self.query_loop(filter, *entity, *label, body),
             ExprKind::ComponentRow { .. } => Err("a query row is used through its fields".into()),
             ExprKind::Command { op, args } => self.command(*op, args),
-            ExprKind::Ui(_) => Err("`ui!` trees are compiled by the role lowering".into()),
+            ExprKind::Ui(_) => Err("`ui!` is only the body of a `#[compose]`".into()),
             ExprKind::ModuleEvent(adt) => {
                 self.one_slot_fields(*adt, "event")?;
                 for i in 0..self.m.adt_field_count(*adt) {

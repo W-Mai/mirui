@@ -52,8 +52,8 @@ pub struct Dual {
     pub native: Headless,
     pub vm: Headless,
     pub module: ModuleId,
-    native_root: Entity,
-    vm_root: Entity,
+    pub native_root: Entity,
+    pub vm_root: Entity,
     now_ms: u32,
 }
 

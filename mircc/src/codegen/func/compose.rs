@@ -1,0 +1,228 @@
+//! A typed `#[compose]`: an entry function that mounts a blueprint, and
+//! the blueprint whose ops run functions making the described native
+//! calls of each widget.
+//!
+//! The entry takes the parent and the parameters other than models, which
+//! `MountBlueprint` forwards as compose arguments; each generated function
+//! loads them back into the compose's own locals before evaluating a value.
+
+use miril::thir::{FnId, LocalId, Ty, UiNode, UiProp, WidgetNode};
+use mirui_schema::api::PropMode;
+use mirvm::format::{BlueprintOp, FunctionFlags};
+
+use super::super::ops::{Inst, Op};
+use super::{FnCx, R};
+use crate::codegen::{CodegenFn, ModCx, SCOPED_STRINGS};
+
+/// Most compose arguments `MountBlueprint` forwards.
+const MAX_FORWARDED: u16 = 8;
+
+/// The parameters a compose forwards (all but its models), with the
+/// compose argument index of their first slot.
+fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
+    let def = m.program().func(id);
+    let models = model_params(m, id);
+    let mut out = Vec::new();
+    let mut next = 0u16;
+    for (l, t) in def.body.params.iter().zip(&def.params) {
+        if models.iter().any(|(m, _)| m == l) {
+            continue;
+        }
+        let n = m.slots(t)?;
+        out.push((*l, next, n));
+        next += n;
+    }
+    if next > MAX_FORWARDED {
+        return Err(format!(
+            "a `#[compose]` forwards at most {MAX_FORWARDED} argument slots, `{}` has {next}",
+            def.name
+        ));
+    }
+    Ok(out)
+}
+
+/// The `model!` parameters of a compose: model handles typed code reads
+/// through the model's selector.
+pub(super) fn model_params(m: &ModCx<'_>, id: FnId) -> Vec<(LocalId, miril::hir::DefId)> {
+    let def = m.program().func(id);
+    def.body
+        .params
+        .iter()
+        .zip(&def.params)
+        .filter_map(|(l, t)| match t {
+            Ty::Ref(_, inner) => match **inner {
+                Ty::Adt(adt) if m.model_slots(adt).is_some() => Some((*l, adt)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// The entry of compose `id`: mount blueprint `bp` under the parent with
+/// the forwarded parameters and return the first widget it spawned.
+pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) -> R<CodegenFn> {
+    let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
+    let name = m.program().func(id).name.clone();
+    let mut cx = FnCx::bare(m, 1 + forwarded, 1);
+    cx.load_local(0, 1)?;
+    cx.emit(Inst::new(Op::MountBlueprint, forwarded as u8, bp), 1, 1)?;
+    cx.ret()?;
+    cx.finish(
+        name,
+        id,
+        FunctionFlags::COMPOSE.0 | SCOPED_STRINGS,
+        1 + forwarded,
+    )
+}
+
+/// The blueprint of compose `id`. The functions its ops run are appended
+/// to the module.
+pub(in crate::codegen) fn blueprint(m: &mut ModCx<'_>, id: FnId) -> R<Vec<BlueprintOp>> {
+    let def = m.program().func(id);
+    let miril::thir::ExprKind::Ui(tree) = &def.body.value.kind else {
+        return Err(format!("`{}` is not a `ui!` tree", def.name));
+    };
+    let tree = tree.clone();
+    let mut ops = Vec::new();
+    for node in &tree.nodes {
+        node_ops(m, id, node, &mut ops)?;
+    }
+    ops.push(BlueprintOp::End);
+    Ok(ops)
+}
+
+fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintOp>) -> R {
+    match node {
+        UiNode::Widget(w) => widget_ops(m, id, w, ops),
+    }
+}
+
+fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<BlueprintOp>) -> R {
+    let fn_idx = spawn_fn(m, id, w)?;
+    ops.push(BlueprintOp::SpawnNative { fn_idx });
+    for prop in &w.props {
+        let fn_idx = prop_fn(m, id, prop)?;
+        ops.push(BlueprintOp::SetNativeProp { fn_idx });
+    }
+    for child in &w.children {
+        node_ops(m, id, child, ops)?;
+    }
+    ops.push(BlueprintOp::PopWidget);
+    Ok(())
+}
+
+/// `fn(parent) -> Entity`: the widget's spawn callable.
+fn spawn_fn(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode) -> R<u16> {
+    let name = format!("{}#spawn", m.program().func(id).name);
+    let mut cx = FnCx::bare(m, 1, 1);
+    cx.load_local(0, 1)?;
+    let import = cx.m.import(w.spawn.namespace, w.spawn.id, 1, 1)?;
+    cx.emit(Inst::new(Op::NativeCall, 0, import), 1, 1)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    push(m, f)
+}
+
+/// `fn(widget)`: apply one static value to the widget through the prop's
+/// apply callable.
+fn prop_fn(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<u16> {
+    let name = format!("{}#prop", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 1)?;
+    cx.load_local(0, 1)?;
+    let n = cx.slots(&prop.value.ty)?;
+    cx.expr_n(&prop.value, n)?;
+    cx.push_u32(PropMode::Set as u32)?;
+    let params = 2 + n;
+    let import =
+        cx.m.import(prop.apply.namespace, prop.apply.id, params, 0)?;
+    cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(params), 0)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    push(m, f)
+}
+
+fn push(m: &mut ModCx<'_>, f: CodegenFn) -> R<u16> {
+    let index = u16::try_from(m.module.functions.len()).map_err(|_| "more than 65535 functions")?;
+    m.module.functions.push(f);
+    Ok(index)
+}
+
+impl<'m, 'p> FnCx<'m, 'p> {
+    /// A function with `params` parameter slots and none of a THIR body's
+    /// locals.
+    fn bare(m: &'m mut ModCx<'p>, params: u16, ret_slots: u16) -> Self {
+        FnCx {
+            m,
+            code: Vec::new(),
+            depth: 0,
+            max_depth: 0,
+            local_off: Vec::new(),
+            next_local: u32::from(params),
+            loops: Vec::new(),
+            reachable: true,
+            ret_slots,
+            locals_ty: Vec::new(),
+            model_self: None,
+            queries: 0,
+            model_params: Vec::new(),
+        }
+    }
+
+    /// A function with `params` parameter slots that evaluates expressions
+    /// of compose `id`: its locals follow, and the forwarded parameters are
+    /// loaded from the compose arguments.
+    fn compose_value(m: &'m mut ModCx<'p>, id: FnId, params: u16) -> R<Self> {
+        let forwarded = forwarded(m, id)?;
+        let model_params = model_params(m, id);
+        let body = &m.program().func(id).body;
+        let mut local_off = vec![u16::MAX; body.locals.len()];
+        let mut next = u32::from(params);
+        for (i, decl) in body.locals.iter().enumerate() {
+            local_off[i] = u16::try_from(next).map_err(|_| "more than 65535 local slots")?;
+            next += u32::from(m.slots(&decl.ty)?);
+        }
+        let locals_ty = body.locals.iter().map(|l| l.ty.clone()).collect();
+        let mut cx = FnCx {
+            m,
+            code: Vec::new(),
+            depth: 0,
+            max_depth: 0,
+            local_off,
+            next_local: next,
+            loops: Vec::new(),
+            reachable: true,
+            ret_slots: 0,
+            locals_ty,
+            model_self: None,
+            queries: 0,
+            model_params,
+        };
+        for (local, arg, n) in forwarded {
+            for k in 0..n {
+                let index = u8::try_from(arg + k).map_err(|_| "compose argument out of range")?;
+                cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+            }
+            let (off, _) = cx.local(local)?;
+            cx.store_local(off, n)?;
+        }
+        Ok(cx)
+    }
+
+    fn finish(self, name: String, source: FnId, flags: u16, param_slots: u16) -> R<CodegenFn> {
+        let local_slots = u16::try_from(self.next_local)
+            .map_err(|_| "more than 65535 local slots".to_string())?;
+        let max_stack =
+            u16::try_from(self.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+        Ok(CodegenFn {
+            name,
+            source,
+            flags,
+            param_slots,
+            ret_slots: self.ret_slots,
+            local_slots,
+            max_stack,
+            code: self.code,
+        })
+    }
+}

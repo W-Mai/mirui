@@ -926,9 +926,12 @@ impl Lowerer {
             } else {
                 format!("{prefix}::{name}")
             };
-            let fn_idx = self
-                .compile_compose_fn(&export_name, compose)
-                .map_err(|error| error.at(compose.name.span(), prefix))?;
+            let fn_idx = match self.typed_compose(&export_name) {
+                Some(index) => index,
+                None => self
+                    .compile_compose_fn(&export_name, compose)
+                    .map_err(|error| error.at(compose.name.span(), prefix))?,
+            };
             self.builder.add_export(
                 ExportKind::Compose,
                 &export_name,
@@ -1706,6 +1709,16 @@ impl Lowerer {
             .position(|f| !f.prelude && f.model.is_none() && f.name == name)?;
         module
             .role_entry(miril::thir::FnId(index as u32))
+            .map(|i| self.typed_base + i)
+    }
+
+    /// The entry of the `#[compose]` `name`, when the typed pipeline owns it.
+    fn typed_compose(&self, name: &str) -> Option<u16> {
+        let (tp, _) = self.typed.as_ref()?;
+        let module = self.typed_module.as_ref()?;
+        let index = tp.fns.iter().position(|f| f.compose && f.name == name)?;
+        module
+            .function_index(miril::thir::FnId(index as u32))
             .map(|i| self.typed_base + i)
     }
 

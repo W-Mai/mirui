@@ -107,6 +107,9 @@ pub struct CodegenModule {
     pub role_entry: Vec<Option<u16>>,
     /// Init function index per model name (see [`Models::init_fns`]).
     pub model_inits: std::collections::BTreeMap<String, u16>,
+    /// Blueprints of typed `#[compose]` functions; their ops index
+    /// [`Self::functions`] and `MountBlueprint` indexes this table.
+    pub blueprints: Vec<Vec<mirvm::format::BlueprintOp>>,
 }
 
 pub const SCOPED_STRINGS: u16 = 1 << 8;
@@ -237,11 +240,28 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         import_cache: HashMap::new(),
     };
     let mut errors = Vec::new();
+    let mut composes = Vec::new();
     for &id in &order {
         let def = program.func(id);
-        match func::compile_fn(&mut cx, id) {
+        let f = if def.compose {
+            let bp =
+                u16::try_from(composes.len()).map_err(|_| vec!["too many blueprints".into()])?;
+            composes.push(id);
+            func::compose::compile_entry(&mut cx, id, bp)
+        } else {
+            func::compile_fn(&mut cx, id)
+        };
+        match f {
             Ok(f) => cx.module.functions.push(f),
             Err(e) => errors.push(format!("{}: {e}", def.name)),
+        }
+    }
+    // A compose's blueprint runs functions generated after every function
+    // with a THIR source.
+    for &id in &composes {
+        match func::compose::blueprint(&mut cx, id) {
+            Ok(ops) => cx.module.blueprints.push(ops),
+            Err(e) => errors.push(format!("{}: {e}", program.func(id).name)),
         }
     }
     if role_abi && errors.is_empty() {
@@ -281,7 +301,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
 fn add_role_entry(cx: &mut ModCx<'_>, id: FnId) -> Result<(), String> {
     let def = cx.program().func(id);
     let method = cx.model_receiver(def).is_some();
-    if def.prelude || !(method || def.model.is_none() && def.self_ty.is_none()) {
+    if def.prelude || def.compose || !(method || def.model.is_none() && def.self_ty.is_none()) {
         return Ok(());
     }
     let skip = usize::from(method);
@@ -638,14 +658,12 @@ fn reachable_fns(
     let mut seen = vec![false; program.fns.len()];
     // Associated functions of a laid-out model (its `new`) build the model
     // as a value; the role lowering reads them for defaults, unless an init
-    // function calls `new`. The watch predicate is the VM's. The role
-    // lowering still compiles every `#[compose]`.
+    // function calls `new`. The watch predicate is the VM's.
     let mut work: Vec<FnId> = program
         .fn_ids()
         .filter(|id| {
             let f = program.func(*id);
             !f.prelude
-                && !f.compose
                 && (!(f.model.is_some_and(|m| models.contains_key(&m))
                     && model_receiver(models, f).is_none())
                     || inits.iter().any(|(_, new)| new == id)
@@ -785,6 +803,38 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     }
 }
 
+/// `ops` with their function operands moved past `fn_base`.
+fn relocate_blueprint(
+    ops: &[mirvm::format::BlueprintOp],
+    fn_base: u16,
+) -> Result<Vec<mirvm::format::BlueprintOp>, String> {
+    use mirvm::format::BlueprintOp;
+    let fn_of = |i: u16| {
+        fn_base
+            .checked_add(i)
+            .ok_or_else(|| "function index overflow".to_string())
+    };
+    ops.iter()
+        .map(|op| {
+            Ok(match *op {
+                BlueprintOp::SpawnNative { fn_idx } => BlueprintOp::SpawnNative {
+                    fn_idx: fn_of(fn_idx)?,
+                },
+                BlueprintOp::SetNativeProp { fn_idx } => BlueprintOp::SetNativeProp {
+                    fn_idx: fn_of(fn_idx)?,
+                },
+                BlueprintOp::BindNativeProp { fn_idx, role } => BlueprintOp::BindNativeProp {
+                    fn_idx: fn_of(fn_idx)?,
+                    role,
+                },
+                BlueprintOp::PopWidget => BlueprintOp::PopWidget,
+                BlueprintOp::End => BlueprintOp::End,
+                _ => return Err("a typed blueprint holds only native widget ops".into()),
+            })
+        })
+        .collect()
+}
+
 impl CodegenModule {
     /// Function index of a THIR function, if it was emitted.
     pub fn function_index(&self, id: FnId) -> Option<u16> {
@@ -913,6 +963,11 @@ impl CodegenModule {
                 builder.add_native_import(dep, i.local_id, i.param_slots, i.ret_slots)
             })
             .collect();
+        let blueprints = self
+            .blueprints
+            .iter()
+            .map(|ops| Ok(builder.add_blueprint(relocate_blueprint(ops, fn_base)?)))
+            .collect::<Result<Vec<u16>, String>>()?;
         let mut emitted = Vec::with_capacity(self.functions.len());
         for (n, f) in self.functions.iter().enumerate() {
             let mut code = f.code.clone();
@@ -927,6 +982,7 @@ impl CodegenModule {
                     }
                     Op::CallN | Op::PushFn => inst.imm = fn_of(inst.imm)?,
                     Op::NativeCall => inst.imm = imports[usize::from(inst.imm)],
+                    Op::MountBlueprint => inst.imm = blueprints[usize::from(inst.imm)],
                     _ => {}
                 }
             }
