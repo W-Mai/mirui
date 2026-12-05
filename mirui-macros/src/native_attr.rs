@@ -3120,6 +3120,16 @@ fn resource_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
             },
         ));
     }
+    thunks.push((
+        format_ident!("__try_get"),
+        quote! {
+            #p::__check_slots::<__A>(0, __args.len())?;
+            #p::__check_slots::<__A>(<::core::option::Option<#ident> as #p::ApiType>::SLOTS, __out.len())?;
+            let __v: ::core::option::Option<#ident> =
+                __A::world(__cx)?.resource::<#ident>().cloned();
+            <::core::option::Option<#ident> as #p::ApiValue>::write::<__A>(__v, __cx, __out)
+        },
+    ));
     let marker = format_ident!("__native_resource_{}", ident);
     Ok(fragment(
         &marker,

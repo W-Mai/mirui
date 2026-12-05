@@ -138,7 +138,7 @@ fn callable_ids_follow_section_order() {
         .collect();
     // The event is host-emitted, so it has a payload reader and a binding
     // callable, and no emit.
-    assert_eq!(ids.len(), 11);
+    assert_eq!(ids.len(), 12);
     let catalog = SliceCatalog(&[&DESC]);
     assert_eq!(
         catalog.find_const("demo", "Point", "ORIGIN").unwrap().id,
@@ -172,21 +172,26 @@ fn callable_ids_follow_section_order() {
     assert!(catalog.has_module("demo", "shapes"));
     assert!(catalog.find_fn("demo", "prelude::UNIT").is_none());
     assert_eq!(catalog.find_resource("demo", "Point").unwrap().id, Some(4));
-    assert_eq!(catalog.find_event("demo", "Moved").unwrap().id, Some(6));
+    // A resource's reader, its writer, then its optional reader.
     assert!(matches!(
-        catalog.callable("demo", 7),
+        catalog.callable("demo", 6),
+        Some(CallableRef::ResourceTryGet(_))
+    ));
+    assert_eq!(catalog.find_event("demo", "Moved").unwrap().id, Some(7));
+    assert!(matches!(
+        catalog.callable("demo", 8),
         Some(CallableRef::EventBind(_))
     ));
-    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(8));
+    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(9));
     assert!(matches!(
-        catalog.callable("demo", 9),
+        catalog.callable("demo", 10),
         Some(CallableRef::PropApply { .. })
     ));
     // Widget props first, then the namespace's common props.
-    assert_eq!(catalog.find_prop("demo", "Dot", "at").unwrap().id, Some(9));
+    assert_eq!(catalog.find_prop("demo", "Dot", "at").unwrap().id, Some(10));
     assert_eq!(
         catalog.find_prop("demo", "Dot", "tint").unwrap().id,
-        Some(10)
+        Some(11)
     );
     assert!(catalog.find_prop("demo", "Nope", "tint").is_none());
     assert_eq!(

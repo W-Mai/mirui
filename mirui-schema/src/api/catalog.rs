@@ -35,6 +35,9 @@ pub enum CallableRef {
     ResourceGet(&'static ResourceDesc),
     /// Replaces the resource value; argument is the new value.
     ResourceSet(&'static ResourceDesc),
+    /// Returns the resource value as an `Option`: `None` when the world
+    /// has no such resource (`res!(optional T)`).
+    ResourceTryGet(&'static ResourceDesc),
     /// `commands.<name>(..)`; staged until the callback ends.
     Command(&'static FnDesc),
     /// Returns the payload of the event being dispatched.
@@ -151,6 +154,7 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
     let resources = d.resources.iter().flat_map(|r| {
         core::iter::once(CallableRef::ResourceGet(r))
             .chain(r.writable.then_some(CallableRef::ResourceSet(r)))
+            .chain(core::iter::once(CallableRef::ResourceTryGet(r)))
     });
     let commands = d.commands.iter().map(CallableRef::Command);
     let events = d.events.iter().flat_map(|e| {

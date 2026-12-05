@@ -264,7 +264,7 @@ pub enum ExprKind {
     },
     /// The described resource of a `res!(mut T)` parameter, as the `&mut T`
     /// the expression's type names: `get` is its `ResourceGet` callable,
-    /// `ResourceSet` follows it.
+    /// `ResourceSet` follows it (and `ResourceTryGet` that).
     ResourceRow {
         namespace: &'static str,
         get: u16,

@@ -1778,6 +1778,7 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         | C::ModelPrepared { item, .. } => item.caps,
         C::Const { .. } | C::ModuleConst { .. } | C::ComponentNew(_) => Caps::PURE,
         C::ResourceGet(_)
+        | C::ResourceTryGet(_)
         | C::EventPayload(_)
         | C::ModelGet { .. }
         | C::ComponentGet(_)

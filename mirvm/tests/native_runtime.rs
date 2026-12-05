@@ -85,6 +85,11 @@ mod ext {
         }
     }
 
+    /// A resource the world may or may not hold.
+    #[native(namespace = "vmrt", resource)]
+    #[derive(Clone, Copy)]
+    pub struct Speed(pub i32);
+
     /// Placeholder; tests replace its thunk with one that reads the event.
     #[native]
     pub fn tap_x() -> i32 {
@@ -104,11 +109,12 @@ mod ext {
         types: [Token];
         impls: [Token];
         fns: [tap_x, repeat];
+        resources: [Speed];
         commands: [LogCommands_for_DeferredCommands];
     }
 }
 
-use ext::{Log, LogCommands, VmRt};
+use ext::{Log, LogCommands, Speed, VmRt};
 
 /// Local ID of a callable of the test description.
 fn local_id(name: &str) -> u16 {
@@ -885,4 +891,49 @@ fn foreign_native_calls_are_limited_in_width() {
         let loaded = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode()));
         assert_eq!(loaded.is_ok(), ok, "{params}: {loaded:?}");
     }
+}
+
+/// `res!(optional T)`: the resource as an `Option`, `None` without it,
+/// where the plain read traps.
+#[test]
+fn an_optional_resource_read_is_none_without_the_resource() {
+    let callable = |optional: bool| {
+        VmRt::description()
+            .callables()
+            .find(|(_, callable)| match callable {
+                CallableRef::ResourceTryGet(_) => optional,
+                CallableRef::ResourceGet(_) => !optional,
+                _ => false,
+            })
+            .expect("a resource callable")
+            .0
+    };
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let desc = VmRt::description();
+    let dep = b.add_native_dependency("vmrt", desc.version, desc.fingerprint);
+    let try_get = b.add_native_import(dep, callable(true), 0, 2);
+    let get = b.add_native_import(dep, callable(false), 0, 1);
+    let optional = b.add_function_slots(
+        "optional",
+        FunctionFlags::NONE,
+        slots(0, 2, 0, 2),
+        vec![Inst::new(Op::NativeCall, 0, try_get), Inst::op(Op::Ret)],
+    );
+    let plain = b.add_function_slots(
+        "plain",
+        FunctionFlags::NONE,
+        slots(0, 1, 0, 1),
+        vec![Inst::new(Op::NativeCall, 0, get), Inst::op(Op::Ret)],
+    );
+    let (mut app, module) = app_with(runtime(VmLimits::default()), &b);
+    let mut two = [Val::UNIT; 2];
+    VmRuntime::call_slots(&mut app.world, module, FnId(optional), &[], &mut two).unwrap();
+    assert_eq!(two[0], Val::u32(0));
+    let error = VmRuntime::call_slots(&mut app.world, module, FnId(plain), &[], &mut [Val::UNIT])
+        .unwrap_err();
+    assert!(matches!(error, VmError::Trap(_)), "{error:?}");
+
+    app.world.insert_resource(Speed(7));
+    VmRuntime::call_slots(&mut app.world, module, FnId(optional), &[], &mut two).unwrap();
+    assert_eq!(two, [Val::u32(1), Val::i32(7)]);
 }
