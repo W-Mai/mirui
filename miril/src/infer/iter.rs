@@ -1238,7 +1238,19 @@ impl FnCx<'_, '_> {
             }
             SourceKind::SeqRef { .. } | SourceKind::SeqVal => {
                 let base = src.base.expect("seq base");
-                let v = self.expr(base, None);
+                // `a[lo..hi].iter()`: the source borrows the sub-slice.
+                let v = match (base, &src.kind) {
+                    (syn::Expr::Index(ix), SourceKind::SeqRef { mutable })
+                        if matches!(ix.index.as_ref(), syn::Expr::Range(_)) =>
+                    {
+                        let syn::Expr::Range(range) = ix.index.as_ref() else {
+                            unreachable!()
+                        };
+                        let span = self.span(ix);
+                        self.sub_slice(&ix.expr, range, *mutable, span)
+                    }
+                    _ => self.expr(base, None),
+                };
                 let vt = self.shallow(&v.ty);
                 let seq = format_ident!("__mir_seq{}_{}", id, si, span = sp);
                 // A range value iterates like the literal range it holds.

@@ -904,6 +904,69 @@ impl FnCx<'_, '_> {
                     }
                 })
             }
+            "copy_from_slice" | "clone_from_slice" if args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let x = a(0)?;
+                let copy = if name == "copy_from_slice" {
+                    quote::quote!((*__src)[__i])
+                } else {
+                    quote::quote!((*__src)[__i].clone())
+                };
+                let message = format!(
+                    "{name}: source slice length ({{}}) does not match destination slice length ({{}})"
+                );
+                expand!(r, {
+                    let __src = #x;
+                    if (*__src).len() != (*#v).len() {
+                        panic!(#message, (*__src).len(), (*#v).len());
+                    }
+                    let mut __i = 0usize;
+                    while __i < (*#v).len() { (*#v)[__i] = #copy; __i += 1; }
+                })
+            }
+            "copy_within" if args.len() == 2 => {
+                let syn::Expr::Range(range) = a(0)? else {
+                    self.error(
+                        codes::UNSUPPORTED_EXPR,
+                        span,
+                        "`copy_within` takes a range written in place, such as `a..b` or `..`",
+                    );
+                    return Some(err_expr(span));
+                };
+                let r = self.autoref(recv, true);
+                let lo = match &range.start {
+                    Some(e) => quote::quote!(#e),
+                    None => quote::quote!(0),
+                };
+                let hi = match (&range.end, &range.limits) {
+                    (Some(e), syn::RangeLimits::Closed(_)) => quote::quote!((#e) + 1),
+                    (Some(e), _) => quote::quote!(#e),
+                    (None, _) => quote::quote!((*#v).len()),
+                };
+                let dest = a(1)?;
+                expand!(r, {
+                    let __lo: usize = #lo;
+                    let __hi: usize = #hi;
+                    let __dest: usize = #dest;
+                    let __n = (*#v).len();
+                    if __lo > __hi {
+                        panic!("slice index starts at {} but ends at {}", __lo, __hi);
+                    }
+                    if __hi > __n {
+                        panic!("range end index {} out of range for slice of length {}", __hi, __n);
+                    }
+                    if __dest > __n - (__hi - __lo) {
+                        panic!("dest is out of bounds");
+                    }
+                    if __dest <= __lo {
+                        let mut __k = 0usize;
+                        while __k < __hi - __lo { (*#v)[__dest + __k] = (*#v)[__lo + __k]; __k += 1; }
+                    } else {
+                        let mut __k = __hi - __lo;
+                        while __k > 0 { __k -= 1; (*#v)[__dest + __k] = (*#v)[__lo + __k]; }
+                    }
+                })
+            }
             "to_vec" if args.is_empty() => {
                 let r = self.autoref(recv, false);
                 expand!(r, {

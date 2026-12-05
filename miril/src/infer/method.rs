@@ -20,14 +20,16 @@ impl FnCx<'_, '_> {
         }
         let name = m.method.unraw().to_string();
         let args: Vec<&syn::Expr> = m.args.iter().collect();
-        // `s[a..b].len()`: the method auto-borrows the sub-slice.
+        // `s[a..b].len()`: the method auto-borrows the sub-slice, mutably
+        // for a method taking `&mut self`.
         let recv = match m.receiver.as_ref() {
             syn::Expr::Index(ix) if matches!(ix.index.as_ref(), syn::Expr::Range(_)) => {
                 let syn::Expr::Range(range) = ix.index.as_ref() else {
                     unreachable!()
                 };
                 let rspan = self.span(ix);
-                self.sub_slice(&ix.expr, range, false, rspan)
+                let mutable = MUT_SLICE_METHODS.contains(&name.as_str());
+                self.sub_slice(&ix.expr, range, mutable, rspan)
             }
             r => self.expr(r, None),
         };
@@ -933,3 +935,23 @@ impl FnCx<'_, '_> {
         }
     }
 }
+
+/// The slice methods taking `&mut self`.
+pub(crate) const MUT_SLICE_METHODS: &[&str] = &[
+    "swap",
+    "fill",
+    "reverse",
+    "sort",
+    "sort_unstable",
+    "sort_by",
+    "sort_unstable_by",
+    "sort_by_key",
+    "sort_unstable_by_key",
+    "get_mut",
+    "first_mut",
+    "last_mut",
+    "copy_from_slice",
+    "clone_from_slice",
+    "copy_within",
+    "iter_mut",
+];
