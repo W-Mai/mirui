@@ -5,7 +5,10 @@
 //! the crate root through the `mod` graph, so `use super::..` and
 //! `crate::..` resolve as they do natively: every `lib.rs` / `main.rs` under a
 //! group is a root, and a module file no root reaches is a root of its own
-//! (dynamic modules such as `modules/panel.rs`, gallery demos). A `lib.rs` /
+//! (dynamic modules such as `modules/panel.rs`). Each gallery demo is a
+//! crate of its own, rooted at the gallery's `mod.rs` reduced to the demo,
+//! the other demos it names and the registry's constants; the rest of that
+//! `mod.rs` is the gallery's host code. A `lib.rs` /
 //! `main.rs` root is host code: it is compiled reduced to its `mod`
 //! declarations, so the crate is its module tree. Host entry points
 //! (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`) are
@@ -31,8 +34,8 @@
 //! in; host-side and platform glue (potato-bro's `audio`, `save`, `view`,
 //! the docs examples and the example firmware crates) is out. It prints
 //! the in-scope files per group that compile on the typed pipeline and
-//! those it owns (every `#[compose]` in them compiled by the typed
-//! pipeline, none by the role lowering), lists the out-of-scope files
+//! those it owns (their crate compiles and every `#[compose]` in them was
+//! compiled by the typed pipeline, none by the role lowering), lists the out-of-scope files
 //! once, and limits `--errors` and `--list` to in-scope files. Host-side
 //! items are out of scope too, per item: the in-scope groups are checked
 //! from copies (under the target directory) in which the functions whose
@@ -68,12 +71,24 @@ struct Group {
     roots: Vec<PathBuf>,
     /// Why the group has no files, when it was not found.
     missing: Option<String>,
+    /// Each file is a demo of the gallery, a crate of its own (see
+    /// [`Group::demo_crates`]).
+    demos: bool,
 }
 
 /// One crate: a root and the unit files it loads.
 struct Crate {
     root: PathBuf,
     files: Vec<PathBuf>,
+    /// The root's text, when it is not the file's own.
+    text: Option<String>,
+}
+
+impl Crate {
+    /// The root text without host code (see [`root_text`]).
+    fn module_text(&self) -> Option<String> {
+        self.text.clone().or_else(|| root_text(&self.root))
+    }
 }
 
 /// Result of one pipeline over one crate.
@@ -90,6 +105,9 @@ struct Outcome {
     /// `#[compose]` functions the role lowering compiled, per file, when
     /// the crate compiled.
     role_lowered: BTreeMap<PathBuf, Vec<String>>,
+    /// The crate compiled through code generation, so `role_lowered` is
+    /// known.
+    generated: bool,
 }
 
 impl Outcome {
@@ -97,9 +115,10 @@ impl Outcome {
         self.other.is_empty() && !self.by_file.contains_key(file)
     }
 
-    /// The file compiles and the typed pipeline owns all of its composes.
+    /// The crate compiles and the typed pipeline owns all of the file's
+    /// composes. Unknown, so false, while the crate does not compile.
     fn typed_owned(&self, file: &Path) -> bool {
-        self.passes(file) && !self.role_lowered.contains_key(file)
+        self.generated && self.passes(file) && !self.role_lowered.contains_key(file)
     }
 
     fn crate_passes(&self) -> bool {
@@ -180,7 +199,7 @@ pub fn run(args: &[String]) -> Result {
     let templates = module_part("templates", templates.map(|dir| dir.join("templates")))?;
     let potato = module_part("potato-bro", potato)?;
     let groups = [
-        Group::top_level("gallery", &gallery),
+        Group::demos("gallery", &gallery),
         Group::recursive("docs", Some(root.join("docs/examples")), "src"),
         Group::recursive("templates", templates, ""),
         Group::recursive(
@@ -219,6 +238,7 @@ pub fn run(args: &[String]) -> Result {
         let mut shown = Vec::new();
         let mut listed = Vec::new();
         let (mut in_files, mut in_pass, mut in_owned, mut in_fallbacks) = (0, 0, 0, 0);
+        let (mut demos, mut demos_pass, mut demos_owned) = (0, 0, 0);
         for krate in &crates {
             let old = check_old(&compiler, krate);
             let mut new = check_new(&apis, &extra, krate);
@@ -233,6 +253,11 @@ pub fn run(args: &[String]) -> Result {
                     } else {
                         out_of_scope.push(format!("{}: {}", group.name, rel));
                     }
+                }
+                if group.demos {
+                    demos += 1;
+                    demos_pass += usize::from(new.crate_passes());
+                    demos_owned += usize::from(new.generated && new.role_lowered.is_empty());
                 }
             }
             tally.old_files += krate.files.iter().filter(|f| old.passes(f)).count();
@@ -301,6 +326,12 @@ pub fn run(args: &[String]) -> Result {
                  role-lowered composes {in_fallbacks:>4}",
                 group.name
             ));
+            if group.demos {
+                scope_lines.push(format!(
+                    "{:<12} demos    {demos:>4}  compile  {demos_pass:>4}  typed-owned {demos_owned:>4}",
+                    group.name
+                ));
+            }
         }
         total.files += tally.files;
         total.crates += tally.crates;
@@ -349,8 +380,10 @@ pub fn run(args: &[String]) -> Result {
 }
 
 impl Group {
-    /// The `.rs` files directly inside `dir`; their submodules load through `mod`.
-    fn top_level(name: &'static str, dir: &Path) -> Self {
+    /// The demos of the gallery: the `.rs` files directly inside `dir` but
+    /// its `mod.rs` (the gallery's registry and audit helpers, host code);
+    /// their submodules load through `mod`.
+    fn demos(name: &'static str, dir: &Path) -> Self {
         let mut files = Vec::new();
         let missing = match std::fs::read_dir(dir) {
             Ok(entries) => {
@@ -358,7 +391,7 @@ impl Group {
                     entries
                         .flatten()
                         .map(|entry| entry.path())
-                        .filter(|path| is_module_file(path)),
+                        .filter(|path| is_module_file(path) && !path.ends_with("mod.rs")),
                 );
                 None
             }
@@ -370,6 +403,7 @@ impl Group {
             files,
             roots: Vec::new(),
             missing,
+            demos: true,
         }
     }
 
@@ -381,6 +415,7 @@ impl Group {
             files: Vec::new(),
             roots: Vec::new(),
             missing: Some(why),
+            demos: false,
         };
         let Some(dir) = dir else {
             return missing("no directory given".into());
@@ -400,6 +435,7 @@ impl Group {
             files,
             roots,
             missing: None,
+            demos: false,
         }
     }
 
@@ -407,6 +443,9 @@ impl Group {
     /// that no earlier root took; files left over are roots of their own,
     /// unless another leftover file loads them.
     fn crates(&self, apis: &[&'static ApiDescription]) -> Vec<Crate> {
+        if self.demos {
+            return self.demo_crates(apis);
+        }
         let units: BTreeSet<PathBuf> = self.files.iter().map(|f| canonical(f)).collect();
         let mut taken = BTreeSet::new();
         let mut crates = Vec::new();
@@ -420,16 +459,18 @@ impl Group {
             Crate {
                 root: root.to_path_buf(),
                 files,
+                text: None,
             }
         };
+        let loads = |root: &Path| loaded_files(apis, root, root_text(root).as_deref());
         for root in &self.roots {
-            let krate = claim(root, &loaded_files(apis, root), &mut taken);
+            let krate = claim(root, &loads(root), &mut taken);
             if !krate.files.is_empty() {
                 crates.push(krate);
             }
         }
         let rest: Vec<PathBuf> = units.difference(&taken).cloned().collect();
-        let loads: Vec<BTreeSet<PathBuf>> = rest.iter().map(|f| loaded_files(apis, f)).collect();
+        let loads: Vec<BTreeSet<PathBuf>> = rest.iter().map(|f| loads(f)).collect();
         for (file, loaded) in rest.iter().zip(&loads) {
             let loaded_elsewhere = rest
                 .iter()
@@ -440,6 +481,101 @@ impl Group {
             }
         }
         crates
+    }
+
+    /// One crate per demo, rooted at the gallery's `mod.rs` reduced to the
+    /// demo's `mod` declaration, those of the other demos it names
+    /// (`super::clock`) and the registry's constants it names; each claims the
+    /// files of its own tree.
+    fn demo_crates(&self, apis: &[&'static ApiDescription]) -> Vec<Crate> {
+        let Some(dir) = self.files.first().and_then(|f| f.parent()) else {
+            return Vec::new();
+        };
+        let registry = dir.join("mod.rs");
+        let consts = registry_consts(&registry);
+        let stem = |file: &Path| {
+            let stem = file.file_stem().unwrap_or_default();
+            stem.to_string_lossy().into_owned()
+        };
+        let stems: Vec<String> = self.files.iter().map(|f| stem(f)).collect();
+        let mut crates = Vec::new();
+        for file in &self.files {
+            let name = stem(file);
+            let tree = canonical(&dir.join(&name));
+            let mut own = vec![file.clone()];
+            collect_rs(&dir.join(&name), &mut own);
+            let sources: Vec<String> = own
+                .iter()
+                .filter_map(|f| std::fs::read_to_string(f).ok())
+                .collect();
+            let mut text = String::new();
+            for (konst, source) in &consts {
+                if sources
+                    .iter()
+                    .any(|s| s.contains(&format!("super::{konst}")))
+                {
+                    text.push_str(source);
+                    text.push('\n');
+                }
+            }
+            text.push_str(&format!("pub mod {name};\n"));
+            for other in stems.iter().filter(|s| **s != name) {
+                let named = sources.iter().any(|source| {
+                    source.contains(&format!("super::{other}"))
+                        || source.contains(&format!("demos::{other}"))
+                });
+                if named {
+                    text.push_str(&format!("pub mod {other};\n"));
+                }
+            }
+            let loaded = loaded_files(apis, &registry, Some(&text));
+            let mine = canonical(file);
+            let files = loaded
+                .into_iter()
+                .filter(|f| *f == mine || f.starts_with(&tree))
+                .collect();
+            crates.push(Crate {
+                root: registry.clone(),
+                files,
+                text: Some(text),
+            });
+        }
+        crates
+    }
+}
+
+/// The `const` items of `path`: name and source.
+fn registry_consts(path: &Path) -> Vec<(String, String)> {
+    use syn::spanned::Spanned;
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(file) = syn::parse_file(&text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in &file.items {
+        if let syn::Item::Const(item) = item
+            && let Some(source) = item.span().source_text()
+        {
+            out.push((item.ident.to_string(), source));
+        }
+    }
+    out
+}
+
+/// Every `.rs` file under `dir`.
+fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
     }
 }
 
@@ -487,10 +623,13 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 /// The files the typed front end loads for the crate rooted at `root`.
-fn loaded_files(apis: &[&'static ApiDescription], root: &Path) -> BTreeSet<PathBuf> {
+fn loaded_files(
+    apis: &[&'static ApiDescription],
+    root: &Path,
+    text: Option<&str>,
+) -> BTreeSet<PathBuf> {
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let text = root_text(root);
-        new_pipeline::check(&input(root, text.as_deref()), apis)
+        new_pipeline::check(&input(root, text), apis)
     }));
     let mut files = BTreeSet::from([canonical(root)]);
     if let Ok(Ok(out)) = checked {
@@ -543,12 +682,11 @@ fn input<'a>(root: &'a Path, text: Option<&'a str>) -> Input<'a> {
 }
 
 fn check_old(compiler: &mircc::Compiler, krate: &Crate) -> Outcome {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        match root_text(&krate.root) {
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match krate.module_text() {
             Some(text) => compiler.check_root_text(&krate.root, &text).map(drop),
             None => compiler.check_file(&krate.root).map(drop),
-        }
-    }));
+        }));
     let error = match result {
         Ok(Ok(())) => return Outcome::default(),
         Ok(Err(error)) => one_line(&error.to_string()),
@@ -609,7 +747,7 @@ fn check_new(
     // Front end over the whole crate, host root included, so module files
     // see the items the root defines; each diagnostic counts against its file.
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        new_pipeline::check(&Input::File(&krate.root), apis)
+        new_pipeline::check(&input(&krate.root, krate.text.as_deref()), apis)
     }));
     match checked {
         Ok(Ok(out)) => {
@@ -640,7 +778,7 @@ fn check_new(
     }
     // The module files are clean: compile the crate without its host code.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let text = root_text(&krate.root);
+        let text = krate.module_text();
         let input = input(&krate.root, text.as_deref());
         let out = new_pipeline::check(&input, apis)?;
         if out.diagnostics.has_errors() {
@@ -668,7 +806,7 @@ fn check_new(
         Ok(None)
     }));
     match result {
-        Ok(Ok(None)) => {}
+        Ok(Ok(None)) => outcome.generated = true,
         Ok(Ok(Some(out))) => {
             // Errors only without the host root: modules use its items.
             for diag in out.diagnostics.iter() {
@@ -1004,6 +1142,52 @@ mod tests {
         );
         assert!(out.lines().nth(12).unwrap().trim().is_empty(), "{out}");
         assert!(out.contains("{install, kept}"), "{out}");
+    }
+
+    /// Each demo is a crate with the demos it names and the registry's
+    /// constants, and claims only its own tree.
+    #[test]
+    fn demos_are_crates_of_their_own() {
+        let dir = std::env::temp_dir().join(format!("dyn-corpus-demos-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a")).expect("dirs");
+        let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).expect("write");
+        write(
+            "mod.rs",
+            "pub mod a;\npub mod b;\npub const K: i32 = 2;\npub fn audit() -> Missing {}\n",
+        );
+        write(
+            "a.rs",
+            "mod part;\npub fn f() -> i32 {\n    part::g() + super::b::h()\n}\n",
+        );
+        write("a/part.rs", "pub fn g() -> i32 {\n    super::super::K\n}\n");
+        write("b.rs", "pub fn h() -> i32 {\n    1\n}\n");
+        let group = Group::demos("gallery", &dir);
+        let apis = new_pipeline::catalog_apis(&[]);
+        let crates = group.crates(&apis);
+        let shape: Vec<(Vec<String>, String)> = crates
+            .iter()
+            .map(|c| {
+                let names = c.files.iter().map(|f| f.file_name().unwrap_or_default());
+                let names = names.map(|n| n.to_string_lossy().into_owned()).collect();
+                (names, c.text.clone().unwrap_or_default())
+            })
+            .collect();
+        let passes: Vec<bool> = crates
+            .iter()
+            .map(|c| check_new(&apis, &[], c).crate_passes())
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            shape,
+            [
+                (
+                    vec!["part.rs".to_string(), "a.rs".to_string()],
+                    "pub const K: i32 = 2;\npub mod a;\npub mod b;\n".to_string()
+                ),
+                (vec!["b.rs".to_string()], "pub mod b;\n".to_string()),
+            ]
+        );
+        assert_eq!(passes, [true, true]);
     }
 
     /// A crate root claims the files it loads through `mod`; a file it does
