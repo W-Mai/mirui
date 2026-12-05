@@ -79,8 +79,10 @@ impl FnCx<'_, '_> {
         // The widget's defaults (`Kind::Default`) come with its spawn.
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
-            let Class::Property(_) = authored.class else {
-                unreachable!("the typed `#[compose]` predicate admits only static properties");
+            let reactive = match authored.class {
+                Class::Property(_) => false,
+                Class::Bound(_) => true,
+                _ => unreachable!("the typed `#[compose]` predicate admits only properties"),
             };
             let prop = &authored.name;
             let catalog = self.cx.catalog;
@@ -104,6 +106,7 @@ impl FnCx<'_, '_> {
                     item,
                 },
                 value,
+                reactive,
             });
         }
         let children = self.ui_nodes(&w.children);

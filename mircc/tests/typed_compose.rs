@@ -105,15 +105,32 @@ fn the_tree_resolves_through_the_catalog() {
     assert_eq!(props(kids[1]), [("transform", false)]);
     assert_eq!(spawned(widget(&kids[1].children[0])), "Row");
     assert_eq!(kids[0].props[0].value.ty.to_string(), "Transform");
+    assert!(!kids[0].props[0].reactive);
+}
+
+#[test]
+fn a_bound_value_applies_through_its_reactive_prop() {
+    let program = program();
+    let bound = program
+        .fns
+        .iter()
+        .find(|f| f.name == "bound")
+        .expect("bound is typed");
+    let ExprKind::Ui(tree) = &bound.body.value.kind else {
+        panic!("the body is a ui! tree");
+    };
+    let column = widget(&tree.nodes[0]);
+    assert_eq!(props(column), [("width", false)]);
+    assert!(column.props[0].reactive);
 }
 
 /// Attributes whose native lowering the catalog does not describe yet
-/// (bound values, style fields, a widget's text) keep the compose with the
+/// (static style fields, a widget's text) keep the compose with the
 /// role lowering.
 #[test]
 fn undescribed_lowerings_stay_with_the_role_lowering() {
     let program = program();
-    for name in ["bound", "styled", "text"] {
+    for name in ["styled", "text"] {
         assert!(program.fns.iter().all(|f| f.name != name), "{name}");
     }
 }

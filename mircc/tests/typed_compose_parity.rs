@@ -19,6 +19,23 @@ use support::conformance::{Dual, compile_with, dump_tree};
 crate::dual_module!(module {
     use mirui::types::transform::Transform;
 
+    #[model]
+    pub struct Meter {
+        #[observe]
+        pub n: i32,
+    }
+
+    #[model]
+    impl Meter {
+        pub fn new() -> Self {
+            Self { n: 1 }
+        }
+
+        pub fn bump(&mut self) {
+            self.n += 2;
+        }
+    }
+
     #[compose(export)]
     pub fn panel() -> Entity {
         ui! {
@@ -39,6 +56,18 @@ crate::dual_module!(module {
         ui! {
             Row (transform: Transform::translate(Fixed::from_int(dx), Fixed::ZERO)) {
                 View (transform: Transform::scale(Fixed::from_int(if wide { 2 } else { 1 }), Fixed::ONE))
+            }
+        }
+    }
+
+    #[compose(export)]
+    pub fn tracking(m: model!(Meter), dx: i32) -> Entity {
+        ui! {
+            Column (transform: Transform::translate(Fixed::from_int(dx), Fixed::ZERO)) {
+                View (transform: $ Transform::translate(Fixed::from_int(m.n() + dx), Fixed::ZERO))
+                Row (transform: $ { let k = m.n(); Transform::scale(Fixed::from_int(k), Fixed::ONE) }) {
+                    Stack (width: $ m.n() * 4)
+                }
             }
         }
     }
@@ -109,6 +138,49 @@ fn forwarded_parameters_match_native() {
             transforms(&native.world, native_root),
             transforms(&vm.world, vm_root),
             "{dx} {wide}"
+        );
+    }
+}
+
+#[test]
+fn bound_values_follow_the_model_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "tracking#bind"));
+    let dx = 3;
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::tracking(meter.clone(), dx));
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "tracking", &[Val::i32(dx)]).unwrap();
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+
+    for round in 0..4 {
+        if round > 0 {
+            mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
+            vm.call_model_method(id, slot, "bump", &[]).unwrap();
+        }
+        for _ in 0..2 {
+            native.step();
+            vm.step();
+        }
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "round {round}"
+        );
+        let expected = transforms(&native.world, native_root);
+        assert_eq!(expected, transforms(&vm.world, vm_root), "round {round}");
+        let n = 1 + 2 * round;
+        let moved = Transform::translate(Fixed::from_int(n + dx), Fixed::ZERO);
+        assert!(
+            expected.contains(&Some(moved)),
+            "round {round}: {expected:?}"
         );
     }
 }

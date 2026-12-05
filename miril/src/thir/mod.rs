@@ -316,6 +316,9 @@ pub struct WidgetNode {
 pub struct UiProp {
     pub apply: NativeRef,
     pub value: Expr,
+    /// A `$` value: applied in an effect that re-runs when what it read
+    /// changes.
+    pub reactive: bool,
 }
 
 impl UiTree {

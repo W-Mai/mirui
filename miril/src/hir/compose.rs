@@ -54,8 +54,21 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 }
         })
         && ui_body(&f.block).is_some_and(|tokens| {
-            crate::ui::parse_ui(tokens)
-                .is_ok_and(|tree| tree.root.is_none() && nodes(&tree.nodes, &described.widgets))
+            let params = f
+                .sig
+                .inputs
+                .iter()
+                .filter_map(|input| match input {
+                    syn::FnArg::Typed(pt) => match pt.pat.as_ref() {
+                        syn::Pat::Ident(i) => Some(i.ident.to_string()),
+                        _ => None,
+                    },
+                    syn::FnArg::Receiver(_) => None,
+                })
+                .collect();
+            crate::ui::parse_ui(tokens).is_ok_and(|tree| {
+                tree.root.is_none() && nodes(&tree.nodes, &described.widgets, &params)
+            })
         })
 }
 
@@ -72,7 +85,11 @@ pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
     mac.path.is_ident("ui").then(|| mac.tokens.clone())
 }
 
-fn nodes(nodes: &[UiNodeIr], widgets: &BTreeMap<String, WidgetShape>) -> bool {
+fn nodes(
+    nodes: &[UiNodeIr],
+    widgets: &BTreeMap<String, WidgetShape>,
+    params: &BTreeSet<String>,
+) -> bool {
     nodes.iter().all(|node| match node {
         UiNodeIr::Widget(w) => {
             let Some(shape) = widgets.get(&w.name.to_string()) else {
@@ -84,25 +101,58 @@ fn nodes(nodes: &[UiNodeIr], widgets: &BTreeMap<String, WidgetShape>) -> bool {
                 && w.transitions.is_empty()
                 && w.enter.is_none()
                 && w.exit.is_none()
-                && lowered(&w.resolve(), shape)
-                && self::nodes(&w.children, widgets)
+                && lowered(&w.resolve(), shape, params)
+                && self::nodes(&w.children, widgets, params)
         }
         _ => false,
     })
 }
 
 /// Whether every entry of `plan` has a native lowering the catalog
-/// describes: the widget's defaults come with its spawn callable, and a
-/// static property value goes through the prop's apply callable.
-fn lowered(plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool {
+/// describes: the widget's defaults come with its spawn callable, a static
+/// property value goes through the prop's apply callable, and a `$` value
+/// of a reactive property through the same callable in an effect.
+fn lowered(plan: &WidgetPlan<'_>, shape: &WidgetShape, params: &BTreeSet<String>) -> bool {
     plan.errors.is_empty()
         && plan.entries.iter().all(|entry| match &entry.kind {
             Kind::Default(_) => true,
             Kind::Authored(a) => {
-                a.binding == Binding::Static
-                    && matches!(a.class, Class::Property(_))
-                    && shape.props.contains(&a.name)
+                shape.props.contains(&a.name)
+                    && match (&a.binding, &a.class) {
+                        (Binding::Static, Class::Property(_)) => true,
+                        (Binding::Reactive, Class::Bound(prop)) => {
+                            bound(prop.rust_name, a.value, params)
+                        }
+                        _ => false,
+                    }
             }
             Kind::Inferred(_) => false,
         })
+}
+
+/// A `$` value the native expansion applies with `Into::into` in a plain
+/// widget effect. A bare path reads a signal, a compose input may install
+/// once, and text and page bindings have their own lowerings.
+fn bound(property: &str, value: &syn::Expr, params: &BTreeSet<String>) -> bool {
+    !["TextContent", "Page", "PageTransition"].contains(&property)
+        && !matches!(value, syn::Expr::Path(_))
+        && !direct_param(value, params)
+}
+
+/// Whether `value` is one of the compose's parameters, possibly in
+/// parentheses or a block of its own.
+fn direct_param(value: &syn::Expr, params: &BTreeSet<String>) -> bool {
+    match value {
+        syn::Expr::Path(p) => p
+            .path
+            .get_ident()
+            .is_some_and(|i| params.contains(&i.to_string())),
+        syn::Expr::Paren(p) => direct_param(&p.expr, params),
+        syn::Expr::Group(g) => direct_param(&g.expr, params),
+        syn::Expr::Block(b) => match b.block.stmts.as_slice() {
+            [syn::Stmt::Expr(e, None)] => direct_param(e, params),
+            _ => false,
+        },
+        _ => false,
+    }
 }

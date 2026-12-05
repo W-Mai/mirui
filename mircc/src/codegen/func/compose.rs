@@ -7,7 +7,7 @@
 //! loads them back into the compose's own locals before evaluating a value.
 
 use miril::thir::{FnId, LocalId, Ty, UiNode, UiProp, WidgetNode};
-use mirui_schema::api::PropMode;
+use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, FunctionFlags};
 
 use super::super::ops::{Inst, Op};
@@ -101,9 +101,21 @@ fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintO
 fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<BlueprintOp>) -> R {
     let fn_idx = spawn_fn(m, id, w)?;
     ops.push(BlueprintOp::SpawnNative { fn_idx });
-    for prop in &w.props {
+    // Static values first, then the `$` effects, as the native expansion
+    // applies them.
+    for prop in w.props.iter().filter(|p| !p.reactive) {
         let fn_idx = prop_fn(m, id, prop)?;
         ops.push(BlueprintOp::SetNativeProp { fn_idx });
+    }
+    for prop in w.props.iter().filter(|p| p.reactive) {
+        let role = match prop.apply.item {
+            CallableRef::PropApply { prop, .. } | CallableRef::CommonPropApply(prop) => {
+                prop.effect_role
+            }
+            _ => return Err("a bound value is not applied through a prop".into()),
+        };
+        let fn_idx = prop_fn(m, id, prop)?;
+        ops.push(BlueprintOp::BindNativeProp { fn_idx, role });
     }
     for child in &w.children {
         node_ops(m, id, child, ops)?;
@@ -124,21 +136,27 @@ fn spawn_fn(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode) -> R<u16> {
     push(m, f)
 }
 
-/// `fn(widget)`: apply one static value to the widget through the prop's
-/// apply callable.
+/// Apply one value to the widget through the prop's apply callable:
+/// `fn(widget)` setting a static value, or `fn(widget, mode)` the effect
+/// of a `$` value runs with its bind mode.
 fn prop_fn(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<u16> {
-    let name = format!("{}#prop", m.program().func(id).name);
-    let mut cx = FnCx::compose_value(m, id, 1)?;
+    let bound = prop.reactive;
+    let (suffix, params) = if bound { ("bind", 2) } else { ("prop", 1) };
+    let name = format!("{}#{suffix}", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, params)?;
     cx.load_local(0, 1)?;
     let n = cx.slots(&prop.value.ty)?;
     cx.expr_n(&prop.value, n)?;
-    cx.push_u32(PropMode::Set as u32)?;
-    let params = 2 + n;
-    let import =
-        cx.m.import(prop.apply.namespace, prop.apply.id, params, 0)?;
-    cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(params), 0)?;
+    if bound {
+        cx.load_local(1, 1)?;
+    } else {
+        cx.push_u32(PropMode::Set as u32)?;
+    }
+    let args = 2 + n;
+    let import = cx.m.import(prop.apply.namespace, prop.apply.id, args, 0)?;
+    cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 0)?;
     cx.ret()?;
-    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, params)?;
     push(m, f)
 }
 
