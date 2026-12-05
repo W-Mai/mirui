@@ -485,7 +485,9 @@ impl Builder<'_> {
                 }
             }
         }
-        self.components.push(system::locals(&items));
+        let mut locals = system::locals(&items);
+        locals.handlers = system::handlers(&items, &locals, &self.described);
+        self.components.push(locals);
         let mut derived = Vec::new();
         for item in items {
             self.collect_item(module, file, file_path, item, &mut derived);

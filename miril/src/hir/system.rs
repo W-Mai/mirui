@@ -16,6 +16,54 @@ pub struct Locals {
     components: BTreeSet<String>,
     models: BTreeSet<String>,
     events: BTreeSet<String>,
+    /// The `#[event]` functions typed code compiles, by name.
+    pub handlers: std::collections::BTreeMap<String, Handler>,
+}
+
+/// An event handler as a `ui!` binding sees it.
+#[derive(Clone, Debug)]
+pub struct Handler {
+    /// The installation parameters in order: the model a `model!` one
+    /// names, `None` for a scalar.
+    pub installs: Vec<Option<String>>,
+    /// The event its `event!` parameter names.
+    pub event: Option<String>,
+}
+
+/// The typed `#[event]` functions of `items` (see [`typed`]).
+pub fn handlers(
+    items: &[Item],
+    locals: &Locals,
+    described: &Described,
+) -> std::collections::BTreeMap<String, Handler> {
+    let last = |ty: &syn::Type| match ty {
+        syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    };
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fn(f) if super::has_attr(&f.attrs, "event") && typed(f, locals, described) => {
+                let mut handler = Handler {
+                    installs: Vec::new(),
+                    event: None,
+                };
+                for input in &f.sig.inputs {
+                    let syn::FnArg::Typed(pt) = input else {
+                        continue;
+                    };
+                    match parse_role_type(&pt.ty) {
+                        Ok(ComposeParamKind::ModelRead(ty)) => handler.installs.push(last(&ty)),
+                        Ok(ComposeParamKind::Plain(_)) => handler.installs.push(None),
+                        Ok(ComposeParamKind::Event(ty)) => handler.event = last(&ty),
+                        _ => {}
+                    }
+                }
+                Some((f.sig.ident.to_string(), handler))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 impl Locals {
@@ -61,6 +109,9 @@ pub fn locals(items: &[Item]) -> Locals {
 pub struct Described {
     pub resources: BTreeSet<String>,
     pub events: BTreeSet<String>,
+    /// The events whose binding callable installs a handler where a native
+    /// `on E` does: notifications without options.
+    pub bindable_events: BTreeSet<String>,
     pub components: BTreeSet<String>,
     pub widgets: std::collections::BTreeMap<String, super::compose::WidgetShape>,
 }

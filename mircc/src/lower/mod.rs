@@ -1587,6 +1587,15 @@ impl Lowerer {
         let emitted = module
             .emit_into(&mut self.builder, base)
             .map_err(|detail| CompileError::Unsupported { detail })?;
+        // A typed compose's event handlers read the widget they run on.
+        if module
+            .blueprints
+            .iter()
+            .flatten()
+            .any(|op| matches!(op, mirvm::format::BlueprintOp::BindEvent { .. }))
+        {
+            self.capabilities = self.capabilities.union(CapabilityMask::ECS_SYSTEMS);
+        }
         // Native callees get World access within the module's capabilities.
         let catalog = mirui_schema::api::SliceCatalog(apis);
         for import in &module.native_imports {

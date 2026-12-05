@@ -330,8 +330,23 @@ pub struct WidgetNode {
     /// A static `id`.
     pub id: Option<String>,
     pub props: Vec<UiProp>,
+    /// `on E(..)` bindings, in source order.
+    pub events: Vec<UiEvent>,
     pub children: Vec<UiNode>,
     pub span: Span,
+}
+
+/// `on E(handler::callback(args))`: `bind` is the event's `EventBind`
+/// callable, `handler` the typed `#[event]` function and `args` its
+/// installation arguments, evaluated when the binding is installed (a
+/// model argument is the compose's model parameter).
+#[derive(Clone, Debug)]
+pub struct UiEvent {
+    pub bind: NativeRef,
+    pub handler: FnId,
+    pub args: Vec<Expr>,
+    /// The handler stages commands, committed after it runs.
+    pub deferred: bool,
 }
 
 /// One prop value: `apply` is its `PropApply` or `CommonPropApply`
@@ -353,6 +368,7 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(w.props.iter().map(|p| &p.value));
+                        out.extend(w.events.iter().flat_map(|e| &e.args));
                         go(&w.children, out);
                     }
                     UiNode::Branches(b) => {
@@ -374,6 +390,7 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(w.props.iter_mut().map(|p| &mut p.value));
+                        out.extend(w.events.iter_mut().flat_map(|e| &mut e.args));
                         go(&mut w.children, out);
                     }
                     UiNode::Branches(b) => {

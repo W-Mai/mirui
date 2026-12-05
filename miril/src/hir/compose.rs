@@ -8,10 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use syn::ItemFn;
 
-use super::system::{Described, Locals};
+use super::system::{Described, Handler, Locals};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::resolve::{Binding, Class, Kind, WidgetPlan};
-use crate::ui::{UiNodeIr, UiWidgetKind};
+use crate::ui::{EventHandlerIr, UiNodeIr, UiWidgetKind};
 
 /// A widget as typed `ui!` code sees it.
 #[derive(Clone, Debug, Default)]
@@ -54,22 +54,21 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 }
         })
         && ui_body(&f.block).is_some_and(|tokens| {
-            let params = f
-                .sig
-                .inputs
-                .iter()
-                .filter_map(|input| match input {
-                    syn::FnArg::Typed(pt) => match pt.pat.as_ref() {
-                        syn::Pat::Ident(i) => Some(i.ident.to_string()),
-                        _ => None,
-                    },
-                    syn::FnArg::Receiver(_) => None,
-                })
-                .collect();
-            crate::ui::parse_ui(tokens).is_ok_and(|tree| {
-                tree.root.is_none() && nodes(&tree.nodes, &described.widgets, &params)
-            })
+            let cx = Cx::new(f, locals, described);
+            crate::ui::parse_ui(tokens)
+                .is_ok_and(|tree| tree.root.is_none() && cx.nodes(&tree.nodes))
         })
+}
+
+/// What the tree of one compose may refer to.
+struct Cx<'a> {
+    widgets: &'a BTreeMap<String, WidgetShape>,
+    handlers: &'a BTreeMap<String, Handler>,
+    bindable: &'a BTreeSet<String>,
+    /// The compose's parameters.
+    params: BTreeSet<String>,
+    /// Its `model!` parameters and the model each names.
+    models: BTreeMap<String, String>,
 }
 
 /// The tokens of the single `ui!` the block consists of.
@@ -85,36 +84,108 @@ pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
     mac.path.is_ident("ui").then(|| mac.tokens.clone())
 }
 
-fn nodes(
-    nodes: &[UiNodeIr],
-    widgets: &BTreeMap<String, WidgetShape>,
-    params: &BTreeSet<String>,
-) -> bool {
-    nodes.iter().all(|node| match node {
-        UiNodeIr::Widget(w) => {
-            let Some(shape) = widgets.get(&w.name.to_string()) else {
-                return false;
+impl<'a> Cx<'a> {
+    fn new(f: &ItemFn, locals: &'a Locals, described: &'a Described) -> Self {
+        let mut params = BTreeSet::new();
+        let mut models = BTreeMap::new();
+        for input in &f.sig.inputs {
+            let syn::FnArg::Typed(pt) = input else {
+                continue;
             };
-            w.kind == UiWidgetKind::Layout
-                && w.events.is_empty()
-                && w.enchants.is_empty()
-                && w.transitions.is_empty()
-                && w.enter.is_none()
-                && w.exit.is_none()
-                && lowered(&w.resolve(), shape, params)
-                && self::nodes(&w.children, widgets, params)
+            let syn::Pat::Ident(name) = pt.pat.as_ref() else {
+                continue;
+            };
+            let name = name.ident.to_string();
+            if let Ok(ComposeParamKind::ModelRead(syn::Type::Path(ty))) = parse_role_type(&pt.ty)
+                && let Some(model) = ty.path.segments.last()
+            {
+                models.insert(name.clone(), model.ident.to_string());
+            }
+            params.insert(name);
         }
-        // The native expansion rejects `$` control flow directly inside a
-        // `$ if` arm, and reads a bare-path `$` condition as a signal.
-        UiNodeIr::If(i) => i.branches.iter().all(|b| {
-            b.condition
-                .as_ref()
-                .is_none_or(|c| !i.reactive || !matches!(c, syn::Expr::Path(_)))
-                && (!i.reactive || !reactive_control(&b.body))
-                && self::nodes(&b.body, widgets, params)
-        }),
-        _ => false,
-    })
+        Cx {
+            widgets: &described.widgets,
+            handlers: &locals.handlers,
+            bindable: &described.bindable_events,
+            params,
+            models,
+        }
+    }
+
+    fn nodes(&self, nodes: &[UiNodeIr]) -> bool {
+        nodes.iter().all(|node| match node {
+            UiNodeIr::Widget(w) => {
+                let Some(shape) = self.widgets.get(&w.name.to_string()) else {
+                    return false;
+                };
+                w.kind == UiWidgetKind::Layout
+                    && w.events.iter().all(|e| self.event(e))
+                    && w.enchants.is_empty()
+                    && w.transitions.is_empty()
+                    && w.enter.is_none()
+                    && w.exit.is_none()
+                    && lowered(&w.resolve(), shape, &self.params)
+                    && self.nodes(&w.children)
+            }
+            // The native expansion rejects `$` control flow directly inside
+            // a `$ if` arm, and reads a bare-path `$` condition as a signal.
+            UiNodeIr::If(i) => i.branches.iter().all(|b| {
+                b.condition
+                    .as_ref()
+                    .is_none_or(|c| !i.reactive || !matches!(c, syn::Expr::Path(_)))
+                    && (!i.reactive || !reactive_control(&b.body))
+                    && self.nodes(&b.body)
+            }),
+            _ => false,
+        })
+    }
+
+    /// `on E(handler::callback(args))`: a described event whose binding
+    /// callable installs the handler, and a typed handler of that event
+    /// given each installation argument, a model as the compose's own
+    /// parameter.
+    fn event(&self, e: &EventHandlerIr) -> bool {
+        let name = e.name.to_string();
+        let syn::Expr::Call(call) = &e.callback else {
+            return false;
+        };
+        let syn::Expr::Path(func) = call.func.as_ref() else {
+            return false;
+        };
+        let [handler, callback] = func.path.segments.iter().collect::<Vec<_>>()[..] else {
+            return false;
+        };
+        let Some(handler) = self.handlers.get(&handler.ident.to_string()) else {
+            return false;
+        };
+        e.qualifier.is_none()
+            && e.options.is_empty()
+            && self.bindable.contains(&name)
+            && callback.ident == "callback"
+            && handler.event.as_ref().is_none_or(|event| *event == name)
+            && call.args.len() == handler.installs.len()
+            && call
+                .args
+                .iter()
+                .zip(&handler.installs)
+                .all(|(arg, model)| match model {
+                    Some(model) => model_arg(arg).and_then(|m| self.models.get(&m)) == Some(model),
+                    None => true,
+                })
+    }
+}
+
+/// The parameter a `model!` installation argument passes, as `m` or
+/// `m.clone()`.
+pub fn model_arg(arg: &syn::Expr) -> Option<String> {
+    let arg = match arg {
+        syn::Expr::MethodCall(c) if c.method == "clone" && c.args.is_empty() => &c.receiver,
+        other => other,
+    };
+    match arg {
+        syn::Expr::Path(p) => p.path.get_ident().map(ToString::to_string),
+        _ => None,
+    }
 }
 
 /// Whether `nodes` hold `$` control flow outside any widget.

@@ -679,7 +679,7 @@ impl FnCx<'_, '_> {
         ))
     }
 
-    fn entity_ty(&mut self, span: Span) -> Option<Ty> {
+    pub(super) fn entity_ty(&mut self, span: Span) -> Option<Ty> {
         match self.cx.catalog.find_type("mirui", "Entity") {
             Some(desc) => Some(self.cx.extern_ty("mirui", desc)),
             None => {

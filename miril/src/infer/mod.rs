@@ -120,6 +120,15 @@ pub fn check_source(
             .flat_map(|d| d.events)
             .map(|e| e.name.to_string())
             .collect(),
+        bindable_events: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| d.events)
+            .filter(|e| {
+                e.route == mirui_schema::api::RouteKind::Notification && e.options.is_empty()
+            })
+            .map(|e| e.name.to_string())
+            .collect(),
         components: catalog
             .descriptions()
             .iter()

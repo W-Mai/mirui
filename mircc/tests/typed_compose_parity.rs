@@ -34,6 +34,15 @@ crate::dual_module!(module {
         pub fn bump(&mut self) {
             self.n += 2;
         }
+
+        pub fn add(&mut self, by: i32) {
+            self.n += by;
+        }
+    }
+
+    #[event]
+    fn hit(m: model!(Meter), by: i32) {
+        m.add(by);
     }
 
     #[compose(export)]
@@ -94,6 +103,14 @@ crate::dual_module!(module {
                     Spacer
                 }
             }
+        }
+    }
+
+    #[compose(export)]
+    pub fn pressing(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                on Pressed(hit::callback(m.clone(), by + 1))
         }
     }
 });
@@ -276,4 +293,77 @@ fn visible(world: &World, root: Entity) -> Vec<bool> {
         }
     }
     out
+}
+
+/// Only a gesture listener makes a widget a hit target; the first widget
+/// under `root` listens to press notifications only, so mark it.
+fn hit_target(app: &mut Headless, root: Entity) {
+    let target = app.world.get::<Children>(root).unwrap().0[0];
+    app.world.insert(target, mirui::ui::HitTarget);
+}
+
+/// Press and release the first widget under `root` at its centre.
+fn press(app: &mut Headless, root: Entity, now_ms: u32) {
+    use mirui::input::event::input::{InputEvent, PointerKind};
+    let target = app.world.get::<Children>(root).unwrap().0[0];
+    let rect = app.world.get::<mirui::ui::ComputedRect>(target).unwrap().0;
+    let (x, y) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+    let (w, h) = (80, 40);
+    for event in [
+        InputEvent::PointerDown {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x,
+            y,
+        },
+        InputEvent::PointerUp {
+            kind: PointerKind::Mouse,
+            id: 0,
+            x,
+            y,
+        },
+    ] {
+        mirui::input::event::dispatch_input(&mut app.world, Some(root), &event, now_ms, w, h);
+        mirui::__macro_support::flush_entity_events(&mut app.world).expect("flush events");
+    }
+    app.step();
+}
+
+#[test]
+fn bound_handlers_run_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "pressing#on"));
+    let by = 2;
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::pressing(meter.clone(), by));
+    hit_target(&mut native, native_root);
+    native.step();
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "pressing", &[Val::i32(by)]).unwrap();
+    hit_target(&mut vm, vm_root);
+    vm.step();
+
+    for round in 1..=3 {
+        press(&mut native, native_root, round * 500);
+        press(&mut vm, vm_root, round * 500);
+        let n = mirui::__macro_support::with_world_scope(&mut native.world, || meter.n());
+        assert_eq!(n, 1 + 3 * round as i32, "round {round}");
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "round {round}"
+        );
+        assert_eq!(
+            transforms(&native.world, native_root),
+            transforms(&vm.world, vm_root),
+            "round {round}"
+        );
+    }
 }

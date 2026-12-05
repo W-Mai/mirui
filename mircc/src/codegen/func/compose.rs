@@ -6,9 +6,9 @@
 //! `MountBlueprint` forwards as compose arguments; each generated function
 //! loads them back into the compose's own locals before evaluating a value.
 
-use miril::thir::{Expr, FnId, LocalId, Ty, UiBranches, UiNode, UiProp, WidgetNode};
+use miril::thir::{Expr, FnId, LocalId, Ty, UiBranches, UiEvent, UiNode, UiProp, WidgetNode};
 use mirui_schema::api::{CallableRef, PropMode};
-use mirvm::format::{BlueprintOp, FunctionFlags};
+use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
 
 use super::super::ops::{Inst, Op};
 use super::{FnCx, R};
@@ -168,6 +168,11 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
         let fn_idx = prop_fn(m, id, prop)?;
         ops.push(BlueprintOp::BindNativeProp { fn_idx, role });
     }
+    // Event handlers after the bindings, as the native expansion installs
+    // them.
+    for event in &w.events {
+        ops.push(event_op(m, id, event)?);
+    }
     for child in &w.children {
         node_ops(m, id, child, ops)?;
     }
@@ -209,6 +214,82 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<u16> {
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, params)?;
     push(m, f)
+}
+
+/// `BindEvent` of a described event: its binding callable installs a
+/// handler function that calls the typed `#[event]` function with the
+/// installation arguments, which capture functions evaluate once.
+fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
+    if event.args.len() > 4 {
+        return Err("an event handler takes at most four installation arguments".into());
+    }
+    let mut functions = [0u16; 4];
+    for (arg, slot) in event.args.iter().zip(&mut functions) {
+        *slot = capture_fn(m, id, arg)?;
+    }
+    let fn_idx = handler_fn(m, id, event.handler)?;
+    let import = m.import(event.bind.namespace, event.bind.id, 1, 0)?;
+    let event_id = ModuleEventSchema::NATIVE_BIND_BASE
+        .checked_add(import)
+        .filter(|&e| e < ModuleEventSchema::BIND_BASE)
+        .ok_or("too many native imports for an event binding")?;
+    Ok(BlueprintOp::BindEvent {
+        event_id,
+        fn_idx,
+        captures: Some(EventCaptures {
+            deferred: event.deferred,
+            count: event.args.len() as u8,
+            functions,
+        }),
+    })
+}
+
+/// `fn() -> value`: one installation argument; a model is passed as the
+/// module model's binding.
+fn capture_fn(m: &mut ModCx<'_>, id: FnId, arg: &Expr) -> R<u16> {
+    let name = format!("{}#capture", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = 1;
+    if let Some(adt) = cx.model_of(arg) {
+        let selector = cx.m.model_slots(adt).ok_or("not a module model")?.selector;
+        cx.emit(
+            Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+            0,
+            1,
+        )?;
+    } else {
+        cx.expr_n(arg, 1)?;
+    }
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    push(m, f)
+}
+
+/// The function an event runs: the typed handler called with the captured
+/// installation arguments and, for its `entity!()`, the widget.
+fn handler_fn(m: &mut ModCx<'_>, id: FnId, handler: FnId) -> R<u16> {
+    let name = format!("{}#on", m.program().func(id).name);
+    let params = m.program().func(handler).params.clone();
+    let target = m.fn_index(handler)?;
+    let mut cx = FnCx::bare(m, 0, 0);
+    let mut arg = 0u8;
+    for t in &params {
+        if is_entity(t) {
+            cx.emit(Inst::op(Op::ReadSelfEntity), 0, 1)?;
+        } else {
+            cx.emit(Inst::new(Op::LoadComposeArg, arg, 0), 0, 1)?;
+            arg += 1;
+        }
+    }
+    let argc = u32::try_from(params.len()).map_err(|_| "too many handler parameters")?;
+    cx.emit(Inst::new(Op::CallN, 0, target), argc, 0)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, FunctionFlags::EVENT.0, 0)?;
+    push(m, f)
+}
+
+fn is_entity(t: &Ty) -> bool {
+    matches!(t, Ty::Extern(x) if x.namespace == "mirui" && x.desc.name == "Entity")
 }
 
 fn push(m: &mut ModCx<'_>, f: CodegenFn) -> R<u16> {

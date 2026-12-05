@@ -4,14 +4,17 @@
 
 use mirui_schema::api::CallableRef;
 
-use super::expr::{FnCx, err_expr, mk};
+use super::expr::{FnCx, ValueTarget, err_expr, mk};
+use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::Span;
 use crate::diag::codes;
+use crate::hir::ItemNode;
 use crate::resolve::Class;
+use crate::resolve_names::Res;
 use crate::thir::{
-    Expr, ExprKind, IntTy, NativeRef, Ty, UiBranches, UiNode, UiProp, UiTree, WidgetNode,
+    Expr, ExprKind, IntTy, NativeRef, Ty, UiBranches, UiEvent, UiNode, UiProp, UiTree, WidgetNode,
 };
-use crate::ui::{IfNodeIr, UiNodeIr, WidgetNodeIr};
+use crate::ui::{EventHandlerIr, IfNodeIr, UiNodeIr, WidgetNodeIr};
 
 impl FnCx<'_, '_> {
     /// The value of a `#[compose]` body (a single `ui!`), of type `ret`.
@@ -134,13 +137,78 @@ impl FnCx<'_, '_> {
                 reactive,
             });
         }
+        let events = w.events.iter().filter_map(|e| self.ui_event(e)).collect();
         let children = self.ui_nodes(&w.children);
         Some(WidgetNode {
             spawn,
             id: None,
             props,
+            events,
             children,
             span,
+        })
+    }
+
+    /// `on E(handler::callback(args))` (see [`crate::hir::compose`]).
+    fn ui_event(&mut self, e: &EventHandlerIr) -> Option<UiEvent> {
+        let name = e.name.to_string();
+        let span = self.span(&e.name);
+        let catalog = self.cx.catalog;
+        let Some(bind) = catalog.descriptions().iter().find_map(|d| {
+            let entry = catalog.find_callable(
+                d.namespace,
+                &mut |c| matches!(c, CallableRef::EventBind(desc) if desc.name == name),
+            )?;
+            Some(NativeRef {
+                namespace: entry.namespace,
+                id: entry.id?,
+                item: entry.item,
+            })
+        }) else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("no event `{name}` in the API catalog"),
+            );
+            return None;
+        };
+        let (syn::Expr::Call(call), Some(handler_path)) = (&e.callback, handler_path(&e.callback))
+        else {
+            unreachable!("the typed `#[compose]` predicate admits only `handler::callback(..)`");
+        };
+        let at = self.span(&call.func);
+        let Some(ValueTarget::Res(Res::Def(def))) = self.resolve_value_path(&handler_path, at)
+        else {
+            return None;
+        };
+        let sig = self.cx.fn_sig(def, None);
+        let handler = self.cx.instance(def, None);
+        let deferred = match &self.cx.def(def).node {
+            ItemNode::Fn { sig, .. } => sig.inputs.iter().any(|input| {
+                matches!(input, syn::FnArg::Typed(pt)
+                    if matches!(parse_role_type(&pt.ty), Ok(ComposeParamKind::Commands)))
+            }),
+            _ => false,
+        };
+        // The installation parameters: all but the entity.
+        let entity = self.entity_ty(span);
+        let installs = sig.params.iter().filter(|t| Some(*t) != entity.as_ref());
+        let mut args = Vec::new();
+        for (arg, ty) in call.args.iter().zip(installs) {
+            let value = match crate::hir::compose::model_arg(arg) {
+                Some(model) if matches!(ty, Ty::Ref(..)) => {
+                    let path: syn::Expr = syn::parse_str(&model).expect("an identifier");
+                    self.expr(&path, Some(ty))
+                }
+                _ => self.expr(arg, Some(ty)),
+            };
+            args.push(self.coerce(value, ty));
+        }
+        Some(UiEvent {
+            bind,
+            handler,
+            args,
+            deferred,
         })
     }
 
@@ -165,4 +233,15 @@ impl FnCx<'_, '_> {
         }
         self.coerce(e, ty)
     }
+}
+
+/// `handler` of `handler::callback(..)`.
+fn handler_path(callback: &syn::Expr) -> Option<syn::Path> {
+    let syn::Expr::Call(call) = callback else {
+        return None;
+    };
+    let syn::Expr::Path(func) = call.func.as_ref() else {
+        return None;
+    };
+    Some(syn::Path::from(func.path.segments.first()?.ident.clone()))
 }

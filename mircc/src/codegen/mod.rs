@@ -807,14 +807,16 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     }
 }
 
-/// `ops` with their function operands moved past `fn_base` and their
-/// blueprint operands past `bp_base`.
+/// `ops` with their function operands moved past `fn_base`, their
+/// blueprint operands past `bp_base` and their native imports to the
+/// builder's (`imports`).
 fn relocate_blueprint(
     ops: &[mirvm::format::BlueprintOp],
     fn_base: u16,
     bp_base: u16,
+    imports: &[u16],
 ) -> Result<Vec<mirvm::format::BlueprintOp>, String> {
-    use mirvm::format::BlueprintOp;
+    use mirvm::format::{BlueprintOp, ModuleEventSchema};
     let fn_of = |i: u16| {
         fn_base
             .checked_add(i)
@@ -856,6 +858,27 @@ fn relocate_blueprint(
                     first_bp: bp_of(first_bp)?,
                     count,
                 },
+                BlueprintOp::BindEvent {
+                    event_id,
+                    fn_idx,
+                    captures,
+                } => {
+                    let import = event_id
+                        .checked_sub(ModuleEventSchema::NATIVE_BIND_BASE)
+                        .and_then(|i| imports.get(usize::from(i)))
+                        .ok_or("a typed event binding names a native import")?;
+                    let mut captures = captures;
+                    if let Some(c) = &mut captures {
+                        for f in &mut c.functions[..usize::from(c.count)] {
+                            *f = fn_of(*f)?;
+                        }
+                    }
+                    BlueprintOp::BindEvent {
+                        event_id: ModuleEventSchema::NATIVE_BIND_BASE + import,
+                        fn_idx: fn_of(fn_idx)?,
+                        captures,
+                    }
+                }
                 BlueprintOp::PopWidget => BlueprintOp::PopWidget,
                 BlueprintOp::End => BlueprintOp::End,
                 _ => return Err("a typed blueprint holds only native widget ops".into()),
@@ -997,7 +1020,10 @@ impl CodegenModule {
         let blueprints = self
             .blueprints
             .iter()
-            .map(|ops| Ok(builder.add_blueprint(relocate_blueprint(ops, fn_base, bp_base)?)))
+            .map(|ops| {
+                let ops = relocate_blueprint(ops, fn_base, bp_base, &imports)?;
+                Ok(builder.add_blueprint(ops))
+            })
             .collect::<Result<Vec<u16>, String>>()?;
         let mut emitted = Vec::with_capacity(self.functions.len());
         for (n, f) in self.functions.iter().enumerate() {
