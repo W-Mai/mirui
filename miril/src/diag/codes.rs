@@ -102,4 +102,5 @@ codes! {
     ASSOC_TYPE = "M0325", help = "use the concrete type directly";
     CLOSURE_CAPTURE_MUT = "M0326", help = "loop with `for` and update the variable in the loop body";
     LABELED_BLOCK = "M0327", help = "use `loop { .. break 'label value; }`";
+    ERASED_NOT_PLAIN = "M0328", help = "pass a plain key instead, such as an enum or a `u32` id, and look the text, list or object up from it where the page is built";
 }

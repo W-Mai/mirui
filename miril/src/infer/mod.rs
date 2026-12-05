@@ -487,6 +487,32 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// Whether values of `ty` are plain bits throughout, so that a native
+    /// may copy, compare and drop them without looking inside: no string,
+    /// vector, reference, closure, model handle or native object anywhere.
+    pub(crate) fn is_plain(&mut self, ty: &Ty, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        match ty {
+            Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) | Ty::Never | Ty::Error => {
+                true
+            }
+            Ty::Tuple(ts) => ts.iter().all(|t| self.is_plain(t, depth + 1)),
+            Ty::Array(t, _) | Ty::Option(t) | Ty::Range(t, _) => self.is_plain(t, depth + 1),
+            Ty::Result(a, b) => self.is_plain(a, depth + 1) && self.is_plain(b, depth + 1),
+            Ty::Adt(_) | Ty::Generic(..) => match self.adt_of(ty) {
+                Some(adt) => adt
+                    .variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter())
+                    .all(|f| self.is_plain(&f.ty, depth + 1)),
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
     // ---------------------------------------------------------------- types
 
     /// Lower a syntactic type. `vars` enables `_` placeholders.

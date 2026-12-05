@@ -1351,8 +1351,10 @@ fn erased_page_setters_run_like_native() {
     );
 }
 
-/// A module type holding a string cannot fill an erased type parameter:
-/// the native would copy its handle without owning it.
+/// A module type holding a string cannot fill an erased type parameter
+/// (a native route may be any `Clone + PartialEq` type): the native would
+/// copy its handle without owning it, so the compiler says to route by a
+/// plain key instead.
 #[test]
 fn an_erased_route_holding_a_string_is_rejected() {
     const BAD: &str = r#"
@@ -1375,8 +1377,52 @@ fn an_erased_route_holding_a_string_is_rejected() {
         .compile_str(BAD)
         .expect_err("a string route compiles")
         .to_string();
-    assert!(
-        err.contains("cannot fill an erased type parameter"),
-        "{err}"
-    );
+    assert!(err.contains("M0328"), "{err}");
+    assert!(err.contains("keeps its argument as plain slots"), "{err}");
+    assert!(err.contains("help:") && err.contains("`u32` id"), "{err}");
+}
+
+/// A string literal a typed `ui!` gives a `Text` or a labelled widget
+/// crosses borrowed: the mounted text is the module's own, not a copy.
+#[test]
+fn literal_texts_mount_borrowed() {
+    use mirui::ui::widgets::{Text, TextContent};
+    use std::borrow::Cow;
+    const TEXTS: &str = r#"
+        use mirui::prelude::*;
+
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            ui! {
+                Column {
+                    Text ("hello")
+                    Button ("ok")
+                }
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(TEXTS)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let mut texts = Vec::new();
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if let Some(text) = vm.world.get::<Text>(e) {
+            match text.content() {
+                TextContent::Plain(Cow::Borrowed(s)) => texts.push(*s),
+                _ => panic!("{:?} was copied", text.resolve(None)),
+            }
+        }
+        if let Some(children) = vm.world.get::<mirui::ui::Children>(e) {
+            stack.extend(children.0.iter().rev());
+        }
+    }
+    assert_eq!(texts, ["hello", "ok"]);
 }

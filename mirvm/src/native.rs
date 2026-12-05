@@ -589,15 +589,8 @@ impl NativeAbi for VmAbi {
             vm.recycle_string_buf(buf);
         }
     }
-    fn get_static_str(
-        cx: &mut NativeCx<'_>,
-        slot: Val,
-        index: usize,
-    ) -> Result<&'static str, Trap> {
-        let bad = Trap::BadSlot {
-            index: u16::try_from(index).unwrap_or(u16::MAX),
-        };
-        cx.vm.as_deref_mut().ok_or(bad)?.static_str(slot).ok_or(bad)
+    fn try_static_str(cx: &mut NativeCx<'_>, slot: Val) -> Option<&'static str> {
+        cx.vm.as_deref_mut()?.static_str(slot)
     }
     fn get_handle<T: Clone + 'static>(cx: &mut NativeCx<'_>, slot: Val) -> Result<T, Trap> {
         cx.handles()?

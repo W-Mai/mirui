@@ -530,6 +530,11 @@ impl FnCx<'_, '_> {
                 self.vars.unify(var, ty);
             }
         }
+        for (var, param) in closures.erased.iter().zip(desc.erased) {
+            if matches!(param.kind, mirui_schema::api::ParamKind::Value { .. }) {
+                self.erased_fills.push((span, var.clone(), desc.name));
+            }
+        }
         for (a, p) in args.iter().zip(desc.params.iter()) {
             if let Some(c) = self.native_closure_arg(&mut closures, a, &p.ty, span) {
                 lowered.push(c);
@@ -540,7 +545,11 @@ impl FnCx<'_, '_> {
                 continue;
             }
             let t = self.native_ty(&closures, &p.ty, span);
-            lowered.push(self.expr_coerce(a, &t));
+            let value = self.expr_coerce(a, &t);
+            lowered.push(match p.ty {
+                TyRef::String => super::expr::literal_string(value),
+                _ => value,
+            });
         }
         self.check_closure_borrows(&closures, desc, &lowered);
         let ret = self.native_ty(&closures, &desc.ret, span);

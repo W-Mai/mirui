@@ -1210,6 +1210,13 @@ impl FnCx<'_, '_> {
         let found = self.shallow(&e.ty);
         let target = self.shallow(ty);
         if target == Ty::String && matches!(&found, Ty::Ref(_, inner) if **inner == Ty::Str) {
+            if let Some(text) = super::expr::literal_text(&e) {
+                return mk(
+                    ExprKind::Lit(crate::thir::Lit::Str(text.into())),
+                    Ty::String,
+                    e.span,
+                );
+            }
             let span = e.span;
             let v = self.fresh_ident("text");
             let body: syn::Expr = syn::parse_quote!(#v.to_string());

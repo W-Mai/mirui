@@ -99,11 +99,16 @@ pub trait NativeAbi: Sized + 'static {
     /// literal of the calling code, which lives as long as the program. A
     /// slot holding any other string fails with `BadSlot(index)`.
     fn get_static_str(
-        _cx: &mut Self::Cx<'_>,
-        _slot: Self::Slot,
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
         index: usize,
     ) -> Result<&'static str, Self::Trap> {
-        Err(Self::trap(NativeTrap::BadSlot(index)))
+        Self::try_static_str(cx, slot).ok_or_else(|| Self::trap(NativeTrap::BadSlot(index)))
+    }
+    /// The text of a string slot when it is a string literal of the calling
+    /// code (see [`Self::get_static_str`]), `None` for any other string.
+    fn try_static_str(_cx: &mut Self::Cx<'_>, _slot: Self::Slot) -> Option<&'static str> {
+        None
     }
     /// Clone the native object an opaque handle slot refers to.
     fn get_handle<T: Clone + 'static>(

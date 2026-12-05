@@ -48,6 +48,9 @@ pub(crate) struct FnCx<'c, 'a> {
     pub generic_calls: Vec<(DefId, Option<Ty>, Vec<Ty>)>,
     /// Integer literals to range-check after inference: (span, value, type).
     pub int_lits: Vec<(Span, i128, Ty)>,
+    /// Types filling erased type parameters of native calls, checked to be
+    /// plain once inferred: (span, type, callee name).
+    pub erased_fills: Vec<(Span, Ty, &'static str)>,
     /// Closure arguments of native calls, lifted into functions.
     pub closures: Vec<super::closure::PendingClosure>,
     /// `query!` parameters of a `#[system]`, by name.
@@ -82,6 +85,37 @@ const PENDING: u32 = 0xF000_0000;
 
 pub(crate) fn mk(kind: ExprKind, ty: Ty, span: Span) -> Expr {
     Expr { kind, ty, span }
+}
+
+/// The text of a string literal, seen through references and its
+/// conversions into a `String` (`"..".to_string()`, `String::from("..")`).
+pub(crate) fn literal_text(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Lit(Lit::Str(s)) => Some(s),
+        ExprKind::Ref(_, inner) | ExprKind::Deref(inner) => literal_text(inner),
+        ExprKind::Call {
+            callee: Callee::Intrinsic(name),
+            args,
+        } if args.len() == 1
+            && matches!(
+                name.as_str(),
+                "String::from" | "str::to_string" | "str::to_owned"
+            ) =>
+        {
+            literal_text(&args[0])
+        }
+        _ => None,
+    }
+}
+
+/// A `String` argument of a native call made from a string literal, as
+/// the literal itself: it crosses as module text, so a callee taking
+/// `Cow<'static, str>` borrows it and one taking `String` copies it once.
+pub(crate) fn literal_string(e: Expr) -> Expr {
+    match literal_text(&e) {
+        Some(s) if e.ty == Ty::String => mk(ExprKind::Lit(Lit::Str(s.into())), Ty::String, e.span),
+        _ => e,
+    }
 }
 
 pub(crate) fn unit(span: Span) -> Expr {
@@ -264,6 +298,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             or_binds: Vec::new(),
             deferred: Vec::new(),
             generic_calls: Vec::new(),
+            erased_fills: Vec::new(),
             int_lits: Vec::new(),
             closures: Vec::new(),
             queries: Vec::new(),
@@ -512,6 +547,21 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 ));
             }
             out.push(l);
+        }
+        for (span, ty, callee) in std::mem::take(&mut self.erased_fills) {
+            let mut unresolved = false;
+            let ty = self.vars.resolve(&ty, &mut unresolved);
+            if unresolved || self.tainted() || self.cx.is_plain(&ty, 0) {
+                continue;
+            }
+            self.cx.diags.push(Diagnostic::error(
+                codes::ERASED_NOT_PLAIN,
+                span,
+                format!(
+                    "`{callee}` keeps its argument as plain slots, and `{}` holds a string, a vector, a reference, a closure, a model handle or a native object",
+                    self.cx.ty_name(&ty)
+                ),
+            ));
         }
         // In a body with errors, a literal's type may be a default the
         // error left in place.

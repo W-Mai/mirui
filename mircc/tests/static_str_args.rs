@@ -1,7 +1,8 @@
 //! A described `&'static str` parameter: typed code passes a string
 //! literal, which the callee may keep. The VM copies a literal's text once
 //! and hands every later crossing of it the same `&'static str`; any other
-//! string is refused.
+//! string is refused. A `Cow<'static, str>` parameter takes a literal
+//! borrowed the same way and any other string owned.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -16,6 +17,7 @@ use mirvm::val::Val;
 
 thread_local! {
     static KEPT: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    static COWS: RefCell<Vec<std::borrow::Cow<'static, str>>> = const { RefCell::new(Vec::new()) };
 }
 
 mod ext_static {
@@ -26,11 +28,19 @@ mod ext_static {
         name.len() as u32
     }
 
+    /// Keep `text`, borrowed or owned, and return its length.
+    #[mirui::native(namespace = "ext_static", path = "")]
+    pub fn keep_cow(text: std::borrow::Cow<'static, str>) -> u32 {
+        let n = text.len() as u32;
+        super::COWS.with(|kept| kept.borrow_mut().push(text));
+        n
+    }
+
     mirui::native_manifest! {
         pub ExtStatic;
         namespace = "ext_static";
         version = 1;
-        fns: [keep];
+        fns: [keep, keep_cow];
     }
 }
 
@@ -99,4 +109,30 @@ fn a_built_string_is_refused() {
     )
     .unwrap_err();
     assert!(trap.contains("BadSlot"), "{trap}");
+}
+
+#[test]
+fn a_cow_borrows_literals_and_owns_built_strings() {
+    use std::borrow::Cow;
+    COWS.with(|kept| kept.borrow_mut().clear());
+    let n = run_probe(
+        r#"
+        use ext_static::keep_cow;
+
+        fn probe() -> i32 {
+            let built = format!("he{}", "ro");
+            keep_cow(String::from("card")) as i32
+                + keep_cow(built) as i32
+                + keep_cow(String::from("hero")) as i32
+        }
+    "#,
+    )
+    .unwrap();
+    assert_eq!(n, 12);
+    COWS.with(|kept| {
+        let kept = kept.borrow();
+        assert_eq!(*kept, ["card", "hero", "hero"]);
+        let borrowed: Vec<bool> = kept.iter().map(|c| matches!(c, Cow::Borrowed(_))).collect();
+        assert_eq!(borrowed, [true, false, true]);
+    });
 }
