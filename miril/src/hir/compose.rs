@@ -132,9 +132,9 @@ impl<'a> Cx<'a> {
                 (w.kind == UiWidgetKind::Layout || text_widget(&w.name.to_string()))
                     && w.events.iter().all(|e| self.event(e))
                     && w.enchants.is_empty()
-                    && w.transitions.is_empty()
-                    && w.enter.is_none()
-                    && w.exit.is_none()
+                    // A transition keyed by a component field goes with
+                    // that field's `$` binding.
+                    && w.transitions.iter().all(|t| !t.slots.is_empty())
                     && lowered(w, &w.resolve(), shape, self)
                     && self.nodes(&w.children)
             }

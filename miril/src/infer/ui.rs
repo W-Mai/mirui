@@ -435,6 +435,34 @@ impl FnCx<'_, '_> {
             let value: syn::Expr = syn::parse_quote!(::mirui::ui::#ident::default());
             out.extend(self.attach(component, &value, entity, span));
         }
+        // Its `enter:` / `exit:` presence and `animate:` transitions, as
+        // the native expansion installs them before applying its style.
+        if let Some(presence) =
+            crate::style_expand::presence_array(w.enter.as_ref(), w.exit.as_ref())
+        {
+            out.extend(self.native_step(
+                "ui::style::install_ui_presence",
+                vec![
+                    StepArg::Widget,
+                    StepArg::Value(Box::new(syn::parse_quote!(&#presence))),
+                ],
+                &[parent, entity],
+                span,
+            ));
+        }
+        if !w.transitions.is_empty() {
+            let transitions = crate::style_expand::transition_array(&w.transitions)
+                .expect("the typed `#[compose]` predicate admits built-in animation slots");
+            out.extend(self.native_step(
+                "ui::style::install_ui_transitions",
+                vec![
+                    StepArg::Widget,
+                    StepArg::Value(Box::new(syn::parse_quote!(&#transitions))),
+                ],
+                &[parent, entity],
+                span,
+            ));
+        }
         // A static `style:` applies before the widget is attached, its
         // `class:` list after, over the fields written so far.
         let authored = |class: fn(&Class<'_>) -> bool| {
