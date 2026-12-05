@@ -106,6 +106,40 @@ crate::dual_module!(module {
         }
     }
 
+    #[compose(export)]
+    pub fn matching(m: model!(Meter), k: i32, wide: bool) -> Entity {
+        ui! {
+            Column {
+                match (wide, k) {
+                    (true, 0) => {
+                        Row (transform: Transform::translate(Fixed::from_int(3), Fixed::ZERO))
+                    }
+                    (false, 1 | 2) => {
+                        Stack
+                        View
+                    }
+                    (_, 3..=9) => {}
+                    _ => {
+                        Spacer
+                    }
+                }
+                match $ m.n() % 4 {
+                    1 => {
+                        View (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                    }
+                    2 | 3 => {
+                        Row {
+                            Spacer
+                        }
+                    }
+                    _ => {
+                        Stack
+                    }
+                }
+            }
+        }
+    }
+
     /// Consumes the tap only when `by` is over 2; otherwise it bubbles on.
     #[event]
     fn inner(m: model!(Meter), by: i32) -> bool {
@@ -460,6 +494,53 @@ fn branches_follow_the_model_like_native() {
         assert_eq!(shown[0], shown[1]);
         assert_ne!(shown[1], shown[2]);
         assert_ne!(shown[2], shown[3]);
+    }
+}
+
+#[test]
+fn matches_follow_the_model_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "matching#select"));
+    for (k, wide) in [(0, true), (0, false), (2, false), (5, true), (11, false)] {
+        let mut native: Headless = App::headless(80, 40);
+        native.with_default_widgets().with_default_systems();
+        let native_root = native.spawn_root().id();
+        let meter = native.add_model(module::Meter::new()).finish();
+        native.compose(native_root, module::matching(meter.clone(), k, wide));
+
+        let mut vm: Headless = App::headless(80, 40);
+        vm.with_default_widgets().with_default_systems();
+        let vm_root = vm.spawn_root().id();
+        let id = vm.load_module(&module).unwrap().id();
+        let args = [Val::i32(k), Val::bool(wide)];
+        VmRuntime::mount(&mut vm.world, vm_root, id, "matching", &args).unwrap();
+        let slot = vm.module_model_slot(id, "Meter").unwrap();
+
+        // n = 1, 3, 5, 7, 9: the `$ match` takes arms 0, 1, 0, 1, 0.
+        let mut shown = Vec::new();
+        for round in 0..5 {
+            if round > 0 {
+                mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
+                vm.call_model_method(id, slot, "bump", &[]).unwrap();
+            }
+            for _ in 0..2 {
+                native.step();
+                vm.step();
+            }
+            let at = format!("{k} {wide} round {round}");
+            let expected = dump_tree(&native.world, native_root);
+            assert_eq!(expected, dump_tree(&vm.world, vm_root), "{at}");
+            assert_eq!(
+                transforms(&native.world, native_root),
+                transforms(&vm.world, vm_root),
+                "{at}"
+            );
+            let expected = visible(&native.world, native_root);
+            assert_eq!(expected, visible(&vm.world, vm_root), "{at}");
+            shown.push(expected);
+        }
+        assert_ne!(shown[0], shown[1]);
+        assert_ne!(shown[1], shown[2]);
     }
 }
 

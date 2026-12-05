@@ -16,7 +16,7 @@ use crate::thir::{
     Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, Ty, UiBind,
     UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
 };
-use crate::ui::{EventHandlerIr, IfNodeIr, UiNodeIr, WidgetNodeIr};
+use crate::ui::{EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WidgetNodeIr};
 
 impl FnCx<'_, '_> {
     /// The value of a `#[compose]` body (a single `ui!`), of type `ret`.
@@ -52,7 +52,10 @@ impl FnCx<'_, '_> {
                     }
                 }
                 UiNodeIr::If(i) => out.push(UiNode::Branches(self.ui_if(i))),
-                _ => unreachable!("the typed `#[compose]` predicate admits only widgets and `if`s"),
+                UiNodeIr::Match(m) => out.push(UiNode::Branches(self.ui_match(m))),
+                _ => unreachable!(
+                    "the typed `#[compose]` predicate admits only widgets, `if`s and `match`es"
+                ),
             }
         }
         out
@@ -75,6 +78,27 @@ impl FnCx<'_, '_> {
         let arms = i.branches.iter().map(|b| self.ui_nodes(&b.body)).collect();
         UiBranches {
             reactive: i.reactive,
+            select,
+            arms,
+        }
+    }
+
+    /// A `match` whose patterns bind nothing: the scrutinee matched against
+    /// the arms' patterns in source order, giving the index of the arm that
+    /// matches.
+    fn ui_match(&mut self, m: &MatchNodeIr) -> UiBranches {
+        let scrutinee = &m.scrutinee;
+        let arms = m.arms.iter().enumerate().map(|(index, arm)| {
+            let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
+            let pat = &arm.pat;
+            quote::quote!(#pat => #index,)
+        });
+        let select: syn::Expr = syn::parse_quote!(match #scrutinee { #(#arms)* });
+        let select = self.expr(&select, Some(&Ty::Int(IntTy::I32)));
+        let select = self.coerce(select, &Ty::Int(IntTy::I32));
+        let arms = m.arms.iter().map(|a| self.ui_nodes(&a.body)).collect();
+        UiBranches {
+            reactive: m.reactive,
             select,
             arms,
         }

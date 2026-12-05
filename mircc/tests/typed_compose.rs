@@ -44,6 +44,16 @@ fn text() {
 }
 
 #[compose]
+fn binding(counter: model!(Counter)) {
+    ui! {
+        match counter.count {
+            0 => { Row }
+            n => { Spacer (width: n) }
+        }
+    }
+}
+
+#[compose]
 fn staging() {
     ui! { Column on Pressed { commands!().despawn(entity!()); } }
 }
@@ -167,12 +177,13 @@ fn static_styles_are_built_by_described_calls() {
     );
 }
 
-/// What typed code does not lower yet (a widget's text, an inline handler
-/// staging commands) keeps the compose with the role lowering.
+/// What typed code does not lower yet (a widget's text, a `match` arm whose
+/// pattern binds, an inline handler staging commands) keeps the compose
+/// with the role lowering.
 #[test]
 fn undescribed_lowerings_stay_with_the_role_lowering() {
     let program = program();
-    for name in ["text", "staging"] {
+    for name in ["text", "binding", "staging"] {
         assert!(program.fns.iter().all(|f| f.name != name), "{name}");
     }
 }

@@ -1,7 +1,7 @@
 //! Which `#[compose]` functions the typed pipeline owns: those whose
 //! parameters are models declared in the same file and scalars, and whose
-//! body is one `ui!` tree of layout widgets the API catalog describes and
-//! `if`s, where every entry the shared resolver gives a widget lowers to a
+//! body is one `ui!` tree of layout widgets the API catalog describes,
+//! `if`s and `match`es, where every entry the shared resolver gives a widget lowers to a
 //! described native call. The role lowering keeps the others.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,6 +139,16 @@ impl<'a> Cx<'a> {
                     && (!i.reactive || !reactive_control(&b.body))
                     && self.nodes(&b.body)
             }),
+            // As `if`, for patterns that bind nothing: an arm whose pattern
+            // binds builds with the values it introduces.
+            UiNodeIr::Match(m) => {
+                (!m.reactive || !matches!(m.scrutinee, syn::Expr::Path(_)))
+                    && m.arms.iter().all(|a| {
+                        !pattern_binds(&a.pat)
+                            && (!m.reactive || !reactive_control(&a.body))
+                            && self.nodes(&a.body)
+                    })
+            }
             _ => false,
         })
     }
@@ -259,6 +269,32 @@ pub fn model_arg(arg: &syn::Expr) -> Option<String> {
     match arg {
         syn::Expr::Path(p) => p.path.get_ident().map(ToString::to_string),
         _ => None,
+    }
+}
+
+/// Whether `pat` introduces a binding, as the native expansion decides it:
+/// unknown forms count as binding.
+fn pattern_binds(pat: &syn::Pat) -> bool {
+    match pat {
+        syn::Pat::Const(_)
+        | syn::Pat::Lit(_)
+        | syn::Pat::Path(_)
+        | syn::Pat::Range(_)
+        | syn::Pat::Rest(_)
+        | syn::Pat::Wild(_) => false,
+        syn::Pat::Or(p) => p.cases.iter().any(pattern_binds),
+        syn::Pat::Paren(p) => pattern_binds(&p.pat),
+        syn::Pat::Reference(p) => pattern_binds(&p.pat),
+        syn::Pat::Slice(p) => p.elems.iter().any(pattern_binds),
+        syn::Pat::Struct(p) => p.fields.iter().any(|f| pattern_binds(&f.pat)),
+        syn::Pat::Tuple(p) => p.elems.iter().any(pattern_binds),
+        syn::Pat::TupleStruct(p) => p.elems.iter().any(pattern_binds),
+        syn::Pat::Type(p) => pattern_binds(&p.pat),
+        // syn reads the prelude's bare `None` as an identifier.
+        syn::Pat::Ident(p) => {
+            p.ident != "None" || p.by_ref.is_some() || p.mutability.is_some() || p.subpat.is_some()
+        }
+        _ => true,
     }
 }
 
