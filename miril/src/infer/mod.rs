@@ -200,6 +200,7 @@ pub fn check_crate(
         const_defs: Vec::new(),
         macros: krate.macro_table(),
         opaque: Default::default(),
+        erased_args: Vec::new(),
     };
     cx.collect_impls();
     cx.check_items();
@@ -247,6 +248,9 @@ pub(crate) struct Cx<'a> {
     const_defs: Vec<ConstDef>,
     pub macros: crate::hir::macros::MacroTable,
     opaque: opaque::OpaqueReturns,
+    /// The types filling the erased type parameters of the native call
+    /// being typed (`TyRef::Param(i)`), one inference variable each.
+    pub(crate) erased_args: Vec<Ty>,
 }
 
 impl<'a> Cx<'a> {
@@ -945,6 +949,18 @@ impl<'a> Cx<'a> {
                 ps.iter().map(|t| self.ty_from_ref(t, span)).collect(),
                 Box::new(self.ty_from_ref(r, span)),
             ),
+            // Filled by the native call being typed (see `infer::closure`).
+            TyRef::Param(i) => match self.erased_args.get(usize::from(*i)) {
+                Some(t) => t.clone(),
+                None => {
+                    self.error(
+                        codes::UNSUPPORTED_EXPR,
+                        span,
+                        "an erased type parameter is filled only at a call",
+                    );
+                    Ty::Error
+                }
+            },
             // Only a closure literal fits a closure parameter, and only a
             // native call instantiates a generic one (see `infer::closure`).
             TyRef::Closure(..) | TyRef::Generic(_) => {

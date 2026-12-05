@@ -152,6 +152,27 @@ pub struct Val {
 
 const _: () = assert!(core::mem::size_of::<Val>() == 8);
 
+impl Val {
+    /// The slot as 64 raw bits, as native code holding an erased value
+    /// keeps it.
+    pub const fn to_bits(self) -> u64 {
+        (self.tag as u64)
+            | ((self.aux as u64) << 8)
+            | ((self.flags as u64) << 16)
+            | ((self.data as u64) << 32)
+    }
+
+    /// The slot [`Self::to_bits`] gave.
+    pub const fn from_bits(bits: u64) -> Self {
+        Self {
+            tag: bits as u8,
+            aux: (bits >> 8) as u8,
+            flags: (bits >> 16) as u16,
+            data: (bits >> 32) as u32,
+        }
+    }
+}
+
 impl Default for Val {
     fn default() -> Self {
         Self::UNIT

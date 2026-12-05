@@ -412,6 +412,22 @@ impl FnCx<'_, '_> {
         args: &[&syn::Expr],
         span: Span,
     ) -> Expr {
+        self.native_call_with(namespace, id, item, recv, args, None, span)
+    }
+
+    /// [`Self::native_call`] with explicit type arguments, which fill the
+    /// erased type parameters of a free function in order.
+    #[allow(clippy::too_many_arguments)]
+    pub fn native_call_with(
+        &mut self,
+        namespace: &'static str,
+        id: u16,
+        item: CallableRef,
+        recv: Option<Expr>,
+        args: &[&syn::Expr],
+        turbofish: Option<Vec<Ty>>,
+        span: Span,
+    ) -> Expr {
         let desc = match item {
             CallableRef::Method { item, .. }
             | CallableRef::Fn { item, .. }
@@ -496,6 +512,24 @@ impl FnCx<'_, '_> {
             return err_expr(span);
         }
         let mut closures = self.native_closures(desc);
+        if let Some(given) = turbofish {
+            if given.len() != closures.erased.len() {
+                self.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "`{}` takes {} type argument(s) but {} were supplied",
+                        desc.name,
+                        closures.erased.len(),
+                        given.len()
+                    ),
+                );
+                return err_expr(span);
+            }
+            for (var, ty) in closures.erased.iter().zip(&given) {
+                self.vars.unify(var, ty);
+            }
+        }
         for (a, p) in args.iter().zip(desc.params.iter()) {
             if let Some(c) = self.native_closure_arg(&mut closures, a, &p.ty, span) {
                 lowered.push(c);

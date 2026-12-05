@@ -149,6 +149,34 @@ impl<'a> Layout<'a> {
         })
     }
 
+    /// Whether values of `ty` are plain bits throughout, so a native may
+    /// copy, compare and drop them without looking inside: no string,
+    /// vector, reference, closure, model handle or native object anywhere.
+    pub fn is_plain(&self, ty: &Ty) -> Result<bool, String> {
+        self.is_plain_at(ty, 0)
+    }
+
+    fn is_plain_at(&self, ty: &Ty, depth: u32) -> Result<bool, String> {
+        if depth > MAX_DEPTH {
+            return Err(format!("type `{ty}` nests too deeply (recursive type?)"));
+        }
+        Ok(match ty {
+            Ty::Unit | Ty::Never | Ty::Bool | Ty::Char | Ty::Int(_) | Ty::Float(_) => true,
+            Ty::Array(t, _) | Ty::Range(t, _) => self.is_plain_at(t, depth + 1)?,
+            Ty::Tuple(_) | Ty::Option(_) | Ty::Result(..) | Ty::Adt(_) => {
+                for fields in self.variants(ty)? {
+                    for f in &fields {
+                        if !self.is_plain_at(f, depth + 1)? {
+                            return Ok(false);
+                        }
+                    }
+                }
+                true
+            }
+            _ => false,
+        })
+    }
+
     /// Whether values of `ty` carry a tag slot.
     pub fn is_enum(&self, ty: &Ty) -> Result<bool, String> {
         Ok(match ty {
@@ -261,7 +289,7 @@ impl<'a> Layout<'a> {
                     .collect::<Result<_, _>>()?,
                 boxed(ret)?,
             ),
-            TyRef::Closure(..) | TyRef::Generic(_) => {
+            TyRef::Closure(..) | TyRef::Generic(_) | TyRef::Param(_) => {
                 return Err("a closure or a type parameter is not a field type".into());
             }
         })
@@ -393,6 +421,8 @@ impl<'a> Layout<'a> {
             TyRef::Generic(_) => {
                 return Err("a generic native type is sized by each call site".into());
             }
+            // An erased value crosses padded to the erased width.
+            TyRef::Param(_) => u32::from(mirui::api::MAX_ERASED_SLOTS),
         })
     }
 }

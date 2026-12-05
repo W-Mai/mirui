@@ -32,6 +32,7 @@ static DESC: ApiDescription = ApiDescription {
             ret: TyRef::Tuple(&[TyRef::I64, TyRef::Bool]),
             caps: Caps::WRITE_WORLD,
             is_const: false,
+            erased: &[],
         }],
     }],
     ..ApiDescription::EMPTY

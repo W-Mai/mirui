@@ -1650,8 +1650,14 @@ impl FnCx<'_, '_> {
             return self.native_ref_call(namespace, *id, write_back, recv, rest, rets);
         }
         let native = matches!(callee, Callee::Native { .. });
+        // An erased callable's arguments and result cross padded to the
+        // erased width of each type parameter.
+        let erased = match callee {
+            Callee::Native { item, .. } => erased_fn(item),
+            _ => None,
+        };
         let mut params = 0u32;
-        for a in &args[skip.min(args.len())..] {
+        for (i, a) in args[skip.min(args.len())..].iter().enumerate() {
             let n = self.slots(&a.ty)?;
             if native {
                 self.native_arg(a, n)?;
@@ -1659,7 +1665,21 @@ impl FnCx<'_, '_> {
                 self.expr_n(a, n)?;
             }
             params += u32::from(n);
+            if let Some(desc) = erased
+                && let Some(p) = desc.params.get(i)
+            {
+                let pad = self.erased_pad(&p.ty, &a.ty)?;
+                for _ in 0..pad {
+                    self.emit(Inst::op(Op::PushUnit), 0, 1)?;
+                }
+                params += u32::from(pad);
+            }
         }
+        let ret_pad = match erased {
+            Some(desc) => self.erased_pad(&desc.ret, ret)?,
+            None => 0,
+        };
+        let rets = rets + ret_pad;
         let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
         match callee {
             Callee::Fn(id) => {
@@ -1679,7 +1699,11 @@ impl FnCx<'_, '_> {
             }
             Callee::Native { namespace, id, .. } => {
                 let i = self.m.import(namespace, *id, p16, rets)?;
-                self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(rets))
+                self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(rets))?;
+                for _ in 0..ret_pad {
+                    self.emit(Inst::op(Op::Pop), 1, 0)?;
+                }
+                Ok(())
             }
             Callee::Intrinsic(name) if name == "Vec::from_array" => {
                 let (elem, owns) = self.vec_elem(ret)?;
@@ -1697,6 +1721,34 @@ impl FnCx<'_, '_> {
                 )
             }
         }
+    }
+
+    /// The slots padding a value of `vm` crossing as `desc`, an erased
+    /// parameter or result: the erased width less the module type's own.
+    fn erased_pad(&mut self, desc: &mirui_schema::api::TyRef, vm: &Ty) -> Result<u16, String> {
+        match erased_at_tail(desc) {
+            None => return Ok(0),
+            Some(false) => {
+                return Err(
+                    "an erased type parameter must end the layout of the value it is part of"
+                        .into(),
+                );
+            }
+            Some(true) => {}
+        }
+        if !self.m.layout.is_plain(vm)? {
+            return Err(format!(
+                "`{vm}` cannot fill an erased type parameter: it holds a string, a vector, a reference, a closure, a model handle or a native object"
+            ));
+        }
+        let width = self.m.layout.tyref_slots(desc)?;
+        let own = self.slots(vm)?;
+        width.checked_sub(own).ok_or_else(|| {
+            format!(
+                "`{vm}` takes {own} slots, more than an erased type parameter's {}",
+                mirui::api::MAX_ERASED_SLOTS
+            )
+        })
     }
 
     /// A native method whose `&self` / `&mut self` receiver crosses as a
@@ -2201,6 +2253,49 @@ fn opaque(t: &Ty) -> bool {
     matches!(t, Ty::Extern(x) if matches!(x.desc.kind, mirui_schema::api::TypeKind::Opaque { .. }))
 }
 
+/// The description of an erased native callable: one with type
+/// parameters every module type fills through a single instantiation.
+fn erased_fn(item: &mirui_schema::api::CallableRef) -> Option<&'static mirui_schema::api::FnDesc> {
+    use mirui_schema::api::CallableRef;
+    match item {
+        CallableRef::Fn { item, .. } | CallableRef::Method { item, .. }
+            if !item.erased.is_empty() =>
+        {
+            Some(*item)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the erased parameters of `t` end its layout: the padding of an
+/// erased value goes after it, so nothing may follow it.
+fn erased_at_tail(t: &mirui_schema::api::TyRef) -> Option<bool> {
+    use mirui_schema::api::TyRef;
+    match t {
+        TyRef::Param(_) => Some(true),
+        TyRef::Option(inner) | TyRef::Into(inner) => erased_at_tail(inner),
+        TyRef::Tuple(ts) => {
+            let (last, rest) = ts.split_last()?;
+            if rest.iter().any(|t| erased_at_tail(t).is_some()) {
+                return Some(false);
+            }
+            erased_at_tail(last)
+        }
+        TyRef::Result(a, b) => {
+            (erased_at_tail(a).is_some() || erased_at_tail(b).is_some()).then_some(false)
+        }
+        TyRef::Array(inner, _)
+        | TyRef::Slice(inner)
+        | TyRef::Ref(inner)
+        | TyRef::RefMut(inner)
+        | TyRef::Vec(inner)
+        | TyRef::BoundedVec(inner, _) => erased_at_tail(inner).map(|_| false),
+        _ => None,
+    }
+}
+
+/// Whether `t` is a plain value an erased parameter takes: no strings,
+/// vectors, references or native objects in its own slots.
 fn native_by_ref(item: &mirui_schema::api::CallableRef) -> Option<bool> {
     use mirui_schema::api::{CallableRef, Receiver};
     let (desc, value_type) = match item {

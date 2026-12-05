@@ -4023,7 +4023,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             ValueTarget::Res(Res::Extern(ExternRes::Callable(ns, id))) => {
                 match self.cx.catalog.callable(ns, id) {
                     Some(item @ mirui_schema::api::CallableRef::Fn { .. }) => {
-                        self.native_call(ns, id, item, None, args, span)
+                        let turbofish = self.turbofish(path);
+                        self.native_call_with(ns, id, item, None, args, turbofish, span)
                     }
                     _ => {
                         self.error(codes::NOT_CALLABLE, span, "expected a function");

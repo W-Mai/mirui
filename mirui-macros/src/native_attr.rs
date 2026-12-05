@@ -40,6 +40,8 @@ pub(crate) struct Args {
     enchant: bool,
     io: bool,
     skip: bool,
+    /// A generic free function run through one erased instantiation.
+    erased: bool,
     name: Option<String>,
     /// Module path override for a free fn or module constant (re-exported
     /// items keep their defining path; this replaces it).
@@ -258,6 +260,7 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             }
             "io" => args.io = true,
             "skip" => args.skip = true,
+            "erased" => args.erased = true,
             "builders" => args.impl_builders = Some(meta.path.span()),
             "name" => args.name = Some(string(&meta)?),
             "path" => args.path = Some(string(&meta)?),
@@ -639,6 +642,10 @@ struct Callable {
     /// The method's one type parameter: the return type of its closure
     /// argument and of the method, fixed by each call site.
     generic: Option<Ident>,
+    /// `TypeParamDesc`s of an erased callable's type parameters.
+    erased: Vec<TokenStream>,
+    /// The erased instantiation's type arguments, spelled at the call.
+    turbofish: Option<TokenStream>,
 }
 
 impl Callable {
@@ -774,6 +781,8 @@ fn analyze_sig(
         caps,
         is_const: sig.constness.is_some(),
         generic,
+        erased: Vec::new(),
+        turbofish: None,
     })
 }
 
@@ -841,6 +850,7 @@ fn fn_desc(c: &Callable) -> Result<TokenStream> {
     let ret = desc_ty_ref(c, &c.ret)?;
     let caps = caps_tokens(c.caps);
     let is_const = c.is_const;
+    let erased = &c.erased;
     Ok(quote!(#p::FnDesc {
         name: #name,
         receiver: #p::Receiver::#recv,
@@ -848,6 +858,7 @@ fn fn_desc(c: &Callable) -> Result<TokenStream> {
         ret: #ret,
         caps: #caps,
         is_const: #is_const,
+        erased: &[#(#erased),*],
     }))
 }
 
@@ -1184,7 +1195,10 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         }
         Target::Handle(_) | Target::Prepared(_) => quote!(__recv.#name(#(#call_args),*)),
         Target::PreparedNew(raw) => quote!(<#raw>::#name(#(#call_args),*)),
-        Target::Free => quote!(#name(#(#call_args),*)),
+        Target::Free => {
+            let turbofish = c.turbofish.as_ref().map(|args| quote!(::<#args>));
+            quote!(#name #turbofish(#(#call_args),*))
+        }
         Target::Commands(None) => quote!(__A::commands(__cx)?.#name(#(#call_args),*)),
         Target::Commands(Some(accessor)) => {
             quote!(__A::commands(__cx)?.#accessor().#name(#(#call_args),*))
@@ -1436,6 +1450,42 @@ fn fragment_with(
 
 /// Generics without lifetimes, with `ApiValue + Clone + 'static` added to
 /// every type parameter.
+/// What a type argument of parameter `param` must be, from the bounds
+/// on it: a model for `Model` / `ModelHandle`, else a plain value that
+/// compares (`PartialEq`, `Eq`) or orders (`PartialOrd`, `Ord`) when the
+/// bounds ask.
+fn param_kind(generics: &syn::Generics, param: &Ident) -> TokenStream {
+    let p = p();
+    let mut bounds: Vec<&syn::TypeParamBound> = generics
+        .type_params()
+        .filter(|t| t.ident == *param)
+        .flat_map(|t| t.bounds.iter())
+        .collect();
+    if let Some(w) = &generics.where_clause {
+        for pred in &w.predicates {
+            if let syn::WherePredicate::Type(t) = pred
+                && matches!(&t.bounded_ty, Type::Path(tp) if tp.path.is_ident(param))
+            {
+                bounds.extend(t.bounds.iter());
+            }
+        }
+    }
+    let names: Vec<String> = bounds
+        .iter()
+        .filter_map(|b| match b {
+            syn::TypeParamBound::Trait(t) => t.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        })
+        .collect();
+    let has = |list: &[&str]| names.iter().any(|n| list.contains(&n.as_str()));
+    if has(&["Model", "ModelHandle"]) {
+        return quote!(#p::ParamKind::Model);
+    }
+    let eq = has(&["PartialEq", "Eq", "PartialOrd", "Ord"]);
+    let ord = has(&["PartialOrd", "Ord"]);
+    quote!(#p::ParamKind::Value { eq: #eq, ord: #ord })
+}
+
 fn fragment_generics(generics: &syn::Generics) -> syn::Generics {
     fragment_generics_with(generics, |_| true)
 }
@@ -1810,7 +1860,11 @@ fn expand_fn(args: Args, item: ItemFn) -> Result<TokenStream> {
         !args.checks.is_empty(),
         args.no_panic.is_some(),
     )?;
-    let mut c = analyze_sig(&item.sig, None, &[], extra)?;
+    let mut c = if args.erased {
+        erased_sig(&item.sig, extra)?
+    } else {
+        analyze_sig(&item.sig, None, &[], extra)?
+    };
     c.checks = args.checks.clone();
     let mut desc_c = Callable {
         name: args.name.clone().unwrap_or_else(|| ident.to_string()),
@@ -1829,6 +1883,66 @@ fn expand_fn(args: Args, item: ItemFn) -> Result<TokenStream> {
         vec![(format_ident!("__call"), body)],
     );
     Ok(quote! { #item #frag })
+}
+
+/// A generic function with every type parameter erased: each `T` of the
+/// signature becomes the erased stand-in `DynValue<i>` (or `DynModel<i>`
+/// for a model parameter), described as `TyRef::Param(i)`, and the thunk
+/// calls the one instantiation at the stand-ins.
+fn erased_sig(sig: &syn::Signature, extra: u8) -> Result<Callable> {
+    let p = p();
+    let mut substituted = sig.clone();
+    let mut erased = Vec::new();
+    let mut args = Vec::new();
+    let mut names = Vec::new();
+    for (i, t) in sig.generics.type_params().enumerate() {
+        let index =
+            u8::try_from(i).map_err(|_| Error::new(t.span(), "too many type parameters"))?;
+        let kind = param_kind(&sig.generics, &t.ident);
+        let name = t.ident.to_string();
+        erased.push(quote!(#p::TypeParamDesc { name: #name, kind: #kind }));
+        args.push(quote!(#p::DynValue<#index>));
+        names.push(t.ident.clone());
+    }
+    if sig.generics.const_params().next().is_some() {
+        return Err(Error::new(
+            sig.generics.span(),
+            "an erased function takes type parameters only",
+        ));
+    }
+    substituted.generics = syn::Generics::default();
+    let mut replace = ReplaceParams {
+        names: &names,
+        args: &args,
+    };
+    for input in &mut substituted.inputs {
+        replace.visit_fn_arg_mut(input);
+    }
+    replace.visit_return_type_mut(&mut substituted.output);
+    let mut c = analyze_sig(&substituted, None, &[], extra)?;
+    c.erased = erased;
+    c.turbofish = Some(quote!(#(#args),*));
+    Ok(c)
+}
+
+/// Replaces each named type parameter with its erased stand-in.
+struct ReplaceParams<'a> {
+    names: &'a [Ident],
+    args: &'a [TokenStream],
+}
+
+impl VisitMut for ReplaceParams<'_> {
+    fn visit_type_mut(&mut self, ty: &mut Type) {
+        if let Type::Path(tp) = ty
+            && tp.qself.is_none()
+            && let Some(i) = self.names.iter().position(|n| tp.path.is_ident(n))
+        {
+            let arg = &self.args[i];
+            *ty = syn::parse_quote!(#arg);
+            return;
+        }
+        syn::visit_mut::visit_type_mut(self, ty);
+    }
 }
 
 /// The defining module's path inside its crate, or the `path = ".."` override.
@@ -2017,7 +2131,15 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         .type_params()
         .map(|t| t.ident.clone())
         .collect();
-    let generic_names: Vec<String> = type_params.iter().map(|t| t.to_string()).collect();
+    let generic_params: Vec<TokenStream> = input
+        .generics
+        .type_params()
+        .map(|t| {
+            let name = t.ident.to_string();
+            let kind = param_kind(&input.generics, &t.ident);
+            quote!(#p::TypeParamDesc { name: #name, kind: #kind })
+        })
+        .collect();
     let mut out = TokenStream::new();
 
     if !type_params.is_empty() && !args.opaque {
@@ -2329,7 +2451,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         quote!(#p::TypeDesc),
         quote!(#p::TypeDesc {
             name: #name,
-            generics: &[#(#generic_names),*],
+            generics: &[#(#generic_params),*],
             kind: #kind,
             derives: #derives_tokens,
         }),
@@ -2531,6 +2653,7 @@ fn fmt_impl(self_ty: &Type, trait_name: &str) -> Result<(TokenStream, (Ident, To
             ret: <::mirui::__alloc::string::String as #p::ApiType>::TY,
             caps: #p::Caps::PURE,
             is_const: false,
+            erased: &[],
         }],
     });
     let body = quote! {
@@ -2712,12 +2835,12 @@ fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Re
         let set_name = format!("set_{name}");
         fns.push(quote!(#p::FnDesc {
             name: #name, receiver: #getter, params: &[],
-            ret: #tr, caps: #p::Caps::PURE, is_const: true,
+            ret: #tr, caps: #p::Caps::PURE, is_const: true, erased: &[],
         }));
         fns.push(quote!(#p::FnDesc {
             name: #set_name, receiver: #p::Receiver::RefMut,
             params: &[#p::ParamDesc { name: "value", ty: #tr }],
-            ret: #p::TyRef::Unit, caps: #p::Caps::PURE, is_const: true,
+            ret: #p::TyRef::Unit, caps: #p::Caps::PURE, is_const: true, erased: &[],
         }));
         thunks.push((
             format_ident!("__get_{}", name),

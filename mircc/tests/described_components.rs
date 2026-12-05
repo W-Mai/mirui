@@ -1218,3 +1218,165 @@ fn text_construction_steps_run_like_native() {
         assert_eq!(shape(&vm.world, e), shape(&vm.world, *n), "{id}");
     }
 }
+
+/// The erased page setters from a typed system: a module enum route, an
+/// `i32` route, a route cleared by a turbofished `None`, and the
+/// transitions of a page view and a navigation stack, as native calls
+/// leave them.
+#[test]
+fn erased_page_setters_run_like_native() {
+    use mirui::api::DynValue;
+    use mirui::prelude::SNAPPY;
+    use mirui::ui::widgets::navigation::NavigationStack;
+    use mirui::ui::widgets::page_view::PageView;
+    use mirui::ui::widgets::{PageDirection, PageTransition};
+    type Route = DynValue<0>;
+    const STEPS: &str = r#"
+        use ext_comp::Total;
+        use mirui::prelude::*;
+        use mirui::ui::widgets::{
+            PageDirection, PageTransition, set_page, set_page_transition, set_stack_transition,
+        };
+
+        enum Tab {
+            Home,
+            Feed(i32),
+        }
+
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! {
+                Column (id: "list") {
+                    View (id: "a")
+                    View (id: "b")
+                    View (id: "c")
+                    View (id: "d")
+                    View (id: "e")
+                    View (id: "f")
+                    View (id: "g")
+                }
+            }
+        }
+
+        #[system(export)]
+        fn route(q: query!(Entity, Total)) {
+            for (e, t) in q {
+                match t.count {
+                    0 | 1 => set_page(e, Some(Tab::Feed(t.sum))),
+                    2 => set_page(e, Some(Tab::Home)),
+                    3 => set_page::<Tab>(e, None),
+                    4 => set_page(e, Some(t.sum)),
+                    5 => set_page_transition::<Tab>(e, PageTransition::fade(SNAPPY)),
+                    _ => set_stack_transition::<Tab>(
+                        e,
+                        PageTransition::slide(SNAPPY).with_direction(PageDirection::Backward),
+                    ),
+                }
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(STEPS)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext_comp::ExtComp>()
+            .unwrap(),
+    );
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let ids = ["a", "b", "c", "d", "e", "f", "g"];
+    for (count, id) in ids.iter().enumerate() {
+        let e = entity(&vm.world, id);
+        vm.world.insert(
+            e,
+            ext_comp::Total {
+                sum: 7,
+                count: count as u32,
+            },
+        );
+        if count == 6 {
+            vm.world.insert(e, NavigationStack::<Route>::default());
+        } else {
+            vm.world
+                .insert(e, PageView::new(Route::from_raw(&[u64::MAX])));
+        }
+    }
+    vm.add_system(handle.system("route").unwrap());
+    vm.systems.run_all(&mut vm.world).unwrap();
+
+    let page = |id: &str| {
+        let w = &vm.world;
+        let view = w.get::<PageView<Route>>(entity(w, id)).unwrap();
+        (view.page, view.transition)
+    };
+    let (a, b, c, d, e, f) = (
+        page("a"),
+        page("b"),
+        page("c"),
+        page("d"),
+        page("e"),
+        page("f"),
+    );
+    let unset = Some(Route::from_raw(&[u64::MAX]));
+    assert!(a.0.is_some() && a.0 != unset);
+    assert_eq!(a.0, b.0, "the same route twice");
+    assert!(c.0.is_some() && c.0 != unset && c.0 != a.0);
+    assert_eq!(d.0, None);
+    assert_eq!(e.0.map(|r| r.raw()[0]), Some(mirvm::Val::i32(7).to_bits()));
+    assert_eq!(f.0, unset);
+
+    let w = &mut vm.world;
+    let native = mirui::__macro_support::WidgetBuilder::new(w).id();
+    w.insert(native, PageView::new(Route::from_raw(&[u64::MAX])));
+    mirui::ui::widgets::set_page_transition::<Route>(w, native, PageTransition::fade(SNAPPY));
+    assert!(f.1 == w.get::<PageView<Route>>(native).unwrap().transition);
+    assert!(f.1 != PageTransition::None);
+    let stack = mirui::__macro_support::WidgetBuilder::new(w).id();
+    w.insert(stack, NavigationStack::<Route>::default());
+    mirui::ui::widgets::set_stack_transition::<Route>(
+        w,
+        stack,
+        PageTransition::slide(SNAPPY).with_direction(PageDirection::Backward),
+    );
+    let g = entity(w, "g");
+    assert!(
+        w.get::<NavigationStack<Route>>(g).unwrap().transition
+            == w.get::<NavigationStack<Route>>(stack).unwrap().transition
+    );
+}
+
+/// A module type holding a string cannot fill an erased type parameter:
+/// the native would copy its handle without owning it.
+#[test]
+fn an_erased_route_holding_a_string_is_rejected() {
+    const BAD: &str = r#"
+        use ext_comp::Total;
+        use mirui::prelude::*;
+        use mirui::ui::widgets::set_page;
+
+        struct Named {
+            name: String,
+        }
+
+        #[system(export)]
+        fn route(q: query!(Entity, Total)) {
+            for (e, _t) in q {
+                set_page(e, Some(Named { name: String::from("home") }));
+            }
+        }
+    "#;
+    let err = compiler()
+        .compile_str(BAD)
+        .expect_err("a string route compiles")
+        .to_string();
+    assert!(
+        err.contains("cannot fill an erased type parameter"),
+        "{err}"
+    );
+}

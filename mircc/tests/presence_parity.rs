@@ -174,6 +174,7 @@ fn app() -> TestApp {
     let mut app = App::headless(128, 192);
     app.with_default_widgets()
         .with_widget(mirui::ui::widgets::page_view::view::<u32>())
+        .with_widget(mirui::ui::widgets::page_view::view::<mirui::api::DynValue<0>>())
         .with_default_systems();
     app.with_offscreen_pool_budget(100_000);
     app.world.insert_resource(MonoClock::manual(0));
@@ -434,7 +435,7 @@ fn page_slide_and_fade_accept_spring_presets() {
     ] {
         let page = vm
             .world
-            .get::<PageView<u32>>(entity(&vm.world, name))
+            .get::<PageView<mirui::api::DynValue<0>>>(entity(&vm.world, name))
             .unwrap();
         assert!(page.transition == transition);
     }

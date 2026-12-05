@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 16;
+pub const API_FORMAT_VERSION: u16 = 17;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -82,6 +82,11 @@ pub enum TyRef {
     /// may pass any type with a `From` conversion into `T` the API
     /// describes, converted before the call.
     Into(&'static TyRef),
+    /// The `n`th erased type parameter of the callable
+    /// ([`FnDesc::erased`]), such as the route `R` of `set_page::<R>`,
+    /// fixed by each call. The native side runs one erased instantiation
+    /// for every argument; see [`ParamKind`].
+    Param(u8),
 }
 
 /// `(namespace, name)` of a native type, plus generic arguments.
@@ -178,12 +183,36 @@ pub enum TypeKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TypeDesc {
     pub name: &'static str,
-    /// Generic parameter names (`Signal<T>` → `["T"]`).
-    pub generics: &'static [&'static str],
+    /// Generic parameters (`Signal<T>` → `[T]`).
+    pub generics: &'static [TypeParamDesc],
     pub kind: TypeKind,
     /// Standard traits implemented by the native type.
     pub derives: Derives,
 }
+
+/// A type parameter of a described generic type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypeParamDesc {
+    pub name: &'static str,
+    pub kind: ParamKind,
+}
+
+/// What a type argument must be for the parameter's erased instantiation:
+/// the native side holds every argument in one erased form, so typed code
+/// may fill the parameter with a type of its own module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ParamKind {
+    /// A plain value of at most [`MAX_ERASED_SLOTS`] slots, without strings,
+    /// vectors or handles inside; `eq` / `ord` when the parameter is bound
+    /// by `PartialEq` / `Ord`, which the argument must then derive.
+    Value { eq: bool, ord: bool },
+    /// A model; it crosses as its one-slot handle.
+    Model,
+}
+
+/// Slots of an erased value argument: every value of a [`ParamKind::Value`]
+/// parameter crosses in this many slots, padded.
+pub const MAX_ERASED_SLOTS: u16 = 8;
 
 /// Bit set of standard traits relevant to the front end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -236,6 +265,11 @@ pub struct FnDesc {
     pub ret: TyRef,
     pub caps: Caps,
     pub is_const: bool,
+    /// Type parameters of the native callable that every module type
+    /// fills through one erased instantiation; [`TyRef::Param`]`(i)` in the
+    /// signature names the `i`th. A method of a generic type lists the
+    /// type's parameters here.
+    pub erased: &'static [TypeParamDesc],
 }
 
 /// Associated or module-level constant; its value is read through a

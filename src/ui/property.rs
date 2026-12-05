@@ -974,6 +974,8 @@ pub mod schema_dispatch {
         Transform(Transform),
         Origin(crate::ui::widgets::TransformOrigin),
         Str(&'a str),
+        /// A route of a module's `PageView`, held erased.
+        Route(crate::api::DynValue<0>),
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1220,21 +1222,17 @@ pub mod schema_dispatch {
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        let DynamicPropValue::U32(route) = value else {
+        let DynamicPropValue::Route(route) = value else {
             return Err(PropDispatchError::TypeMismatch { prop: PropId::Page });
         };
+        type Route = crate::api::DynValue<0>;
         if !world
-            .get::<crate::ui::widgets::page_view::PageView<u32>>(entity)
+            .get::<crate::ui::widgets::page_view::PageView<Route>>(entity)
             .is_some_and(|pv| pv.page != Some(route))
         {
             return Ok(PropertyChange::Unchanged);
         }
-        let Some(page_view) = world.get_mut::<crate::ui::widgets::page_view::PageView<u32>>(entity)
-        else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        page_view.page = Some(route);
-        super::invalidate_for_change(world, entity, PropertyChange::Layout);
+        crate::ui::widgets::set_page::<Route>(world, entity, Some(route));
         Ok(PropertyChange::Layout)
     }
     fn parse_ease(name: &str) -> Option<&'static crate::anim::Easing> {
@@ -1324,21 +1322,21 @@ pub mod schema_dispatch {
         if parts.next().is_some() {
             return Err(invalid());
         }
-        if let Some(existing) = world.get::<PageView<u32>>(entity) {
+        if let Some(existing) = world.get::<PageView<crate::api::DynValue<0>>>(entity) {
             if existing.transition == transition {
                 return Ok(PropertyChange::Unchanged);
             }
-            if let Some(pv) = world.get_mut::<PageView<u32>>(entity) {
+            if let Some(pv) = world.get_mut::<PageView<crate::api::DynValue<0>>>(entity) {
                 pv.transition = transition;
                 super::invalidate_for_change(world, entity, PropertyChange::Visual);
                 return Ok(PropertyChange::Visual);
             }
         }
-        if let Some(existing) = world.get::<NavigationStack<u32>>(entity) {
+        if let Some(existing) = world.get::<NavigationStack<crate::api::DynValue<0>>>(entity) {
             if existing.transition == transition {
                 return Ok(PropertyChange::Unchanged);
             }
-            if let Some(stack) = world.get_mut::<NavigationStack<u32>>(entity) {
+            if let Some(stack) = world.get_mut::<NavigationStack<crate::api::DynValue<0>>>(entity) {
                 stack.transition = transition;
                 super::invalidate_for_change(world, entity, PropertyChange::Visual);
                 return Ok(PropertyChange::Visual);

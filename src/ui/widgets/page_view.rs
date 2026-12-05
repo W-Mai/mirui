@@ -226,6 +226,86 @@ fn reconcile<R: Clone + PartialEq + 'static>(world: &mut World, entity: Entity) 
     true
 }
 
+/// Select `page` on the `PageView<R>` of `entity`; the `page:` value of a
+/// `PageView` in `ui!`. A change invalidates the widget.
+#[mirui::native(path = "ui::widgets", erased)]
+pub fn set_page<R: Clone + PartialEq + 'static>(
+    world: &mut World,
+    entity: Entity,
+    page: Option<R>,
+) {
+    if let Some(view) = world.get_mut::<PageView<R>>(entity)
+        && view.page != page
+    {
+        view.page = page;
+        world.invalidate(entity);
+    }
+}
+
+/// Set the `transition:` of the `PageView<R>` of `entity`. A change
+/// invalidates the widget.
+#[mirui::native(path = "ui::widgets", erased)]
+pub fn set_page_transition<R: Clone + PartialEq + 'static>(
+    world: &mut World,
+    entity: Entity,
+    transition: PageTransition,
+) {
+    if let Some(view) = world.get_mut::<PageView<R>>(entity)
+        && view.transition != transition
+    {
+        view.transition = transition;
+        world.invalidate(entity);
+    }
+}
+
+/// The setters a `ui!` binding of a page widget calls, chosen by the
+/// widget's component type.
+#[doc(hidden)]
+pub trait PageWidget: crate::ecs::Component {
+    /// The type of the `page:` value, for a widget that has one.
+    type Route;
+    fn set_page(world: &mut World, entity: Entity, page: Option<Self::Route>);
+    fn set_transition(world: &mut World, entity: Entity, transition: PageTransition);
+}
+
+impl<R: Clone + PartialEq + 'static> PageWidget for PageView<R> {
+    type Route = R;
+    fn set_page(world: &mut World, entity: Entity, page: Option<R>) {
+        set_page::<R>(world, entity, page);
+    }
+    fn set_transition(world: &mut World, entity: Entity, transition: PageTransition) {
+        set_page_transition::<R>(world, entity, transition);
+    }
+}
+
+impl<R: Clone + 'static> PageWidget for crate::ui::widgets::NavigationStack<R> {
+    type Route = core::convert::Infallible;
+    fn set_page(_: &mut World, _: Entity, _: Option<core::convert::Infallible>) {}
+    fn set_transition(world: &mut World, entity: Entity, transition: PageTransition) {
+        crate::ui::widgets::set_stack_transition::<R>(world, entity, transition);
+    }
+}
+
+/// `page:` of the page widget whose component `kind` names.
+#[doc(hidden)]
+pub fn set_page_of<C: PageWidget>(
+    _kind: core::marker::PhantomData<fn() -> C>,
+    entity: Entity,
+    page: Option<C::Route>,
+) {
+    crate::core::reactive::with_world(|world| C::set_page(world, entity, page));
+}
+
+/// `transition:` of the page widget whose component `kind` names.
+#[doc(hidden)]
+pub fn set_transition_of<C: PageWidget>(
+    _kind: core::marker::PhantomData<fn() -> C>,
+    entity: Entity,
+    transition: PageTransition,
+) {
+    crate::core::reactive::with_world(|world| C::set_transition(world, entity, transition));
+}
+
 #[crate::view(component = PageView<R>, name = "PageView", invalidation = Layout)]
 fn page_view<R: Clone + PartialEq + 'static>() {}
 

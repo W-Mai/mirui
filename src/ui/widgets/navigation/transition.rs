@@ -6,6 +6,7 @@ use crate::ecs::{Entity, World};
 use crate::types::Fixed;
 
 /// Horizontal page movement, independent of the motion algorithm.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageDirection {
     /// The destination enters from the right; the current page leaves to the left.
@@ -15,6 +16,7 @@ pub enum PageDirection {
 }
 
 /// Visual replacement of two page subtrees. The first page is shown immediately.
+#[mirui::native]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum PageTransition {
     #[default]
@@ -30,6 +32,7 @@ pub enum PageTransition {
     },
 }
 
+#[mirui::native]
 impl PageTransition {
     /// Slide horizontally using the configured transition.
     pub fn slide(transition: impl Into<Transition>) -> Self {

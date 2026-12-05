@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 use super::{
     AliasDesc, ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc,
     ConstDesc, Derives, EventDesc, EventSourceDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc,
-    ModuleDesc, ParamDesc, PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef,
-    TypeAliasDesc, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
+    ModuleDesc, ParamDesc, ParamKind, PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef,
+    TypeAliasDesc, TypeDesc, TypeKind, TypeParamDesc, TypePath, VariantDesc, WidgetDesc,
 };
 use crate::widget::DefaultDirection;
 
@@ -158,6 +158,10 @@ impl W {
                 self.u8(30);
                 self.ty(t);
             }
+            TyRef::Param(n) => {
+                self.u8(31);
+                self.u8(*n);
+            }
         }
     }
 
@@ -193,10 +197,25 @@ impl W {
         self.ty(&f.ret);
         self.u8(f.caps.0);
         self.bool(f.is_const);
+        self.type_params(f.erased);
     }
 
     fn fns(&mut self, list: &[FnDesc]) {
         self.list(list, |w, f| w.fn_desc(f));
+    }
+
+    fn type_params(&mut self, list: &[TypeParamDesc]) {
+        self.list(list, |w, g| {
+            w.str(g.name);
+            match g.kind {
+                ParamKind::Value { eq, ord } => {
+                    w.u8(0);
+                    w.bool(eq);
+                    w.bool(ord);
+                }
+                ParamKind::Model => w.u8(1),
+            }
+        });
     }
 
     fn consts(&mut self, list: &[ConstDesc]) {
@@ -209,7 +228,7 @@ impl W {
 
     fn type_desc(&mut self, t: &TypeDesc) {
         self.str(t.name);
-        self.list(t.generics, |w, g| w.str(g));
+        self.type_params(t.generics);
         self.u16(t.derives.0);
         match t.kind {
             TypeKind::Struct { shape, fields } => {
@@ -454,6 +473,7 @@ impl R<'_> {
             }
             29 => TyRef::Generic(self.u8()?),
             30 => TyRef::Into(leak_one(self.ty()?)),
+            31 => TyRef::Param(self.u8()?),
             tag => return Err(WireError::BadTag { what: "type", tag }),
         })
     }
@@ -523,6 +543,22 @@ impl R<'_> {
             ret: self.ty()?,
             caps: Caps(self.u8()?),
             is_const: self.bool()?,
+            erased: self.type_params()?,
+        })
+    }
+
+    fn type_params(&mut self) -> Res<&'static [TypeParamDesc]> {
+        self.list(|r| {
+            let name = r.str()?;
+            let kind = match r.u8()? {
+                0 => ParamKind::Value {
+                    eq: r.bool()?,
+                    ord: r.bool()?,
+                },
+                1 => ParamKind::Model,
+                tag => return Err(WireError::BadTag { what: "param", tag }),
+            };
+            Ok(TypeParamDesc { name, kind })
         })
     }
 
@@ -542,7 +578,7 @@ impl R<'_> {
 
     fn type_desc(&mut self) -> Res<TypeDesc> {
         let name = self.str()?;
-        let generics = self.list(|r| r.str())?;
+        let generics = self.type_params()?;
         let derives = Derives(self.u16()?);
         let kind = match self.u8()? {
             0 => TypeKind::Struct {

@@ -78,6 +78,11 @@ pub trait NativeAbi: Sized + 'static {
     fn get_color(slot: Self::Slot) -> Option<Color>;
     fn put_entity(value: Entity) -> Self::Slot;
     fn get_entity(slot: Self::Slot) -> Option<Entity>;
+    /// A slot's bits, kept by native code that holds an erased value
+    /// ([`crate::api::DynValue`]) without looking inside.
+    fn get_raw(slot: Self::Slot) -> u64;
+    /// The slot [`Self::get_raw`] read.
+    fn put_raw(bits: u64) -> Self::Slot;
 
     fn get_str<'c>(cx: &'c mut Self::Cx<'_>, slot: Self::Slot) -> Result<&'c str, Self::Trap>;
     fn put_str(cx: &mut Self::Cx<'_>, value: &str) -> Result<Self::Slot, Self::Trap>;

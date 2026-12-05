@@ -17,6 +17,22 @@ pub struct NavigationStack<R: Clone + 'static> {
     pub transition: PageTransition,
 }
 
+/// Set the `transition:` of the `NavigationStack<R>` of `entity`. A change
+/// invalidates the widget.
+#[mirui::native(path = "ui::widgets", erased)]
+pub fn set_stack_transition<R: Clone + 'static>(
+    world: &mut World,
+    entity: Entity,
+    transition: PageTransition,
+) {
+    if let Some(stack) = world.get_mut::<NavigationStack<R>>(entity)
+        && stack.transition != transition
+    {
+        stack.transition = transition;
+        world.invalidate(entity);
+    }
+}
+
 impl<R: Clone + 'static> Default for NavigationStack<R> {
     fn default() -> Self {
         Self {

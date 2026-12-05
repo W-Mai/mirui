@@ -84,6 +84,8 @@ struct PlaceUse {
 pub(crate) struct NativeClosures {
     generic: Option<Ty>,
     captures: Vec<PlaceUse>,
+    /// One variable per erased type parameter, fixed by this call.
+    pub(crate) erased: Vec<Ty>,
 }
 
 fn has_generic(t: &TyRef) -> bool {
@@ -100,9 +102,11 @@ impl FnCx<'_, '_> {
     pub(crate) fn native_closures(&mut self, desc: &FnDesc) -> NativeClosures {
         let generic = (desc.params.iter().any(|p| has_generic(&p.ty)) || has_generic(&desc.ret))
             .then(|| self.vars.general());
+        let erased = desc.erased.iter().map(|_| self.vars.general()).collect();
         NativeClosures {
             generic,
             captures: Vec::new(),
+            erased,
         }
     }
 
@@ -111,7 +115,12 @@ impl FnCx<'_, '_> {
     pub(crate) fn native_ty(&mut self, closures: &NativeClosures, t: &TyRef, span: Span) -> Ty {
         match (t, &closures.generic) {
             (TyRef::Generic(_), Some(g)) => g.clone(),
-            _ => self.cx.ty_from_ref(t, span),
+            _ => {
+                let outer = core::mem::replace(&mut self.cx.erased_args, closures.erased.clone());
+                let ty = self.cx.ty_from_ref(t, span);
+                self.cx.erased_args = outer;
+                ty
+            }
         }
     }
 

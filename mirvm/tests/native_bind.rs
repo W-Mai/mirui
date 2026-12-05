@@ -2171,7 +2171,10 @@ fn style_presets_are_values_with_native_consts_and_merges() {
     let r = registry();
     let desc = mirui::api::Mirui::description();
     let preset = desc.find_type("StylePreset").unwrap();
-    assert_eq!(preset.generics, &["W"]);
+    assert_eq!(
+        preset.generics.iter().map(|g| g.name).collect::<Vec<_>>(),
+        ["W"]
+    );
     let mut handles = HandleTable::new();
     let get = |name: &str, handles: &mut HandleTable| {
         let c = r.find_const("mirui", "StylePreset", name).unwrap();

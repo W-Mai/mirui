@@ -82,6 +82,12 @@ impl NativeAbi for ConstAbi {
     fn get_char(slot: Val) -> Option<char> {
         slot.as_u32().ok().and_then(char::from_u32)
     }
+    fn get_raw(slot: Val) -> u64 {
+        slot.to_bits()
+    }
+    fn put_raw(bits: u64) -> Val {
+        Val::from_bits(bits)
+    }
     fn put_fixed(value: Fixed) -> Val {
         Val::fixed(value)
     }
@@ -443,6 +449,7 @@ mod tests {
             ret: RET,
             caps: Caps::PURE,
             is_const: true,
+            erased: &[],
         };
         static IO: FnDesc = FnDesc {
             caps: Caps::IO,

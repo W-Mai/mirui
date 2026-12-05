@@ -1489,7 +1489,7 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
     let go_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(240, 120);
-    app.with_widget(mirui::ui::widgets::page_view::view::<u32>());
+    app.with_widget(mirui::ui::widgets::page_view::view::<mirui::api::DynValue<0>>());
     let root = app.spawn_root().id();
     let mod_id = app
         .load_module(&load_mrvm_mod(out.mrvm_bytes))
@@ -1899,7 +1899,11 @@ fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
     let expected_tr = PageTransition::slide(TweenConfig::new(250, &ease::IN_OUT_CUBIC))
         .with_direction(PageDirection::Backward);
     assert!(
-        app.world.get::<PageView<u32>>(pv_e).unwrap().transition == expected_tr,
+        app.world
+            .get::<PageView<mirui::api::DynValue<0>>>(pv_e)
+            .unwrap()
+            .transition
+            == expected_tr,
         "PageView transition mismatch"
     );
 }

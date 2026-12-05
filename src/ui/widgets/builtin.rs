@@ -254,7 +254,10 @@ pub struct PageView;
 /// Spawns a `PageView` under `parent`.
 pub fn spawn_page_view(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::PageView, |world, e| {
-        world.insert(e, crate::ui::widgets::PageView::<u32>::default());
+        world.insert(
+            e,
+            crate::ui::widgets::PageView::<crate::api::DynValue<0>>::default(),
+        );
     })
 }
 
@@ -266,7 +269,10 @@ pub struct NavigationStack;
 /// Spawns a `NavigationStack` under `parent`.
 pub fn spawn_navigation_stack(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::NavigationStack, |world, e| {
-        world.insert(e, crate::ui::widgets::NavigationStack::<u32>::default());
+        world.insert(
+            e,
+            crate::ui::widgets::NavigationStack::<crate::api::DynValue<0>>::default(),
+        );
     })
 }
 

@@ -403,23 +403,18 @@ impl MiruiRune {
             let expr = &binding.expr;
             let mounted = quote::format_ident!("{prepared}_mounted");
             let body = if property == "Page" || property == "PageTransition" {
+                // The setters typed code calls, for the widget's route type.
                 let kind = quote::format_ident!("{var}_kind");
-                let field = quote::format_ident!(
-                    "{}",
-                    if property == "Page" {
-                        "page"
-                    } else {
-                        "transition"
-                    }
-                );
+                let setter = if property == "Page" {
+                    quote!(set_page_of)
+                } else {
+                    quote!(set_transition_of)
+                };
                 quote! {
                     let __value = #expr;
-                    ::mirui::__macro_support::apply_component_field(#kind, #var, __value, |component, value| {
-                        let value = ::core::convert::Into::into(value);
-                        if component.#field == value { return false; }
-                        component.#field = value;
-                        true
-                    });
+                    ::mirui::__macro_support::#setter(
+                        #kind, #var, ::core::convert::Into::into(__value),
+                    );
                 }
             } else if property == "TextContent"
                 && holds_text

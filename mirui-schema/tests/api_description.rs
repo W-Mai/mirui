@@ -40,6 +40,7 @@ const DESC: ApiDescription = ApiDescription {
             ret: TyRef::I32,
             caps: Caps::PURE,
             is_const: false,
+            erased: &[],
         }],
     }],
     modules: &[ModuleDesc {
@@ -56,6 +57,7 @@ const DESC: ApiDescription = ApiDescription {
             ret: TyRef::I32,
             caps: Caps::PURE,
             is_const: false,
+            erased: &[],
         }],
     }],
     aliases: &[

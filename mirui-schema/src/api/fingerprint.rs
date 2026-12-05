@@ -2,8 +2,9 @@
 
 use super::{
     API_FORMAT_VERSION, AliasDesc, ApiDescription, ComponentDesc, ComposeDesc, ConstDesc,
-    EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc, PropDesc,
-    ResourceDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
+    EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc, ParamKind, PropDesc,
+    ResourceDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, TypeParamDesc, TypePath, VariantDesc,
+    WidgetDesc,
 };
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -104,6 +105,7 @@ const fn ty(h: u64, t: &TyRef) -> u64 {
         TyRef::Closure(args, ret) => ty(tys(byte(h, 28), args), ret),
         TyRef::Generic(n) => byte(byte(h, 29), *n),
         TyRef::Into(t) => ty(byte(h, 30), t),
+        TyRef::Param(n) => byte(byte(h, 31), *n),
     }
 }
 
@@ -143,12 +145,7 @@ const fn variants(h: u64, list: &[VariantDesc]) -> u64 {
 
 const fn type_desc(h: u64, t: &TypeDesc) -> u64 {
     let mut h = str_(h, t.name);
-    h = u32_(h, t.generics.len() as u32);
-    let mut i = 0;
-    while i < t.generics.len() {
-        h = str_(h, t.generics[i]);
-        i += 1;
-    }
+    h = type_params(h, t.generics);
     h = u16_(h, t.derives.0);
     match t.kind {
         TypeKind::Struct { shape, fields: f } => fields(byte(byte(h, 0), shape as u8), f),
@@ -164,7 +161,22 @@ const fn fn_desc(h: u64, f: &FnDesc) -> u64 {
     h = params(h, f.params);
     h = ty(h, &f.ret);
     h = byte(h, f.caps.0);
-    bool_(h, f.is_const)
+    h = bool_(h, f.is_const);
+    type_params(h, f.erased)
+}
+
+const fn type_params(h: u64, list: &[TypeParamDesc]) -> u64 {
+    let mut h = u32_(h, list.len() as u32);
+    let mut i = 0;
+    while i < list.len() {
+        h = str_(h, list[i].name);
+        h = match list[i].kind {
+            ParamKind::Value { eq, ord } => byte(byte(byte(h, 0), eq as u8), ord as u8),
+            ParamKind::Model => byte(h, 1),
+        };
+        i += 1;
+    }
+    h
 }
 
 const fn fn_list(h: u64, list: &[FnDesc]) -> u64 {

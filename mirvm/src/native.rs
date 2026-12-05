@@ -562,6 +562,12 @@ impl NativeAbi for VmAbi {
     fn get_entity(slot: Val) -> Option<Entity> {
         slot.as_entity()
     }
+    fn get_raw(slot: Val) -> u64 {
+        slot.to_bits()
+    }
+    fn put_raw(bits: u64) -> Val {
+        Val::from_bits(bits)
+    }
 
     fn get_str<'c>(cx: &'c mut NativeCx<'_>, slot: Val) -> Result<&'c str, Trap> {
         let strings: &'c mut dyn NativeStrings = cx.strings()?;

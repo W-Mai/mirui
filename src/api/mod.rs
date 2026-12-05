@@ -33,6 +33,7 @@
 //! result slots, followed by its return value.
 
 mod abi;
+mod erased;
 mod fmt;
 mod impls;
 mod manifest;
@@ -44,6 +45,7 @@ pub use abi::Lent as __Lent;
 #[doc(hidden)]
 pub use abi::check_slots as __check_slots;
 pub use abi::{ApiType, ApiValue, EventHandler, NativeAbi, NativeFragment, NativeTrap, Thunk};
+pub use erased::DynValue;
 pub use manifest::Mirui;
 #[cfg(feature = "audio")]
 pub use manifest::MiruiAudio;
@@ -179,6 +181,7 @@ pub mod __private {
         ret: TyRef::Unit,
         caps: Caps::PURE,
         is_const: false,
+        erased: &[],
     };
 
     /// Filler for `const` array assembly in `native_manifest!`.

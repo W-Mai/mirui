@@ -34,6 +34,9 @@ use mirui::ui::widgets::follow_bounds::FollowBounds;
 use mirui::ui::widgets::mirror::MirrorOf;
 use mirui::ui::widgets::navigation::NavigationStack;
 use mirui::ui::widgets::page_view::PageView;
+
+/// The route of a module's page widget, held erased.
+type Route = mirui::api::DynValue<0>;
 use mirui::ui::widgets::temporal_mix::TemporalMix;
 use mirui::ui::widgets::text_editing::TextEditing;
 use mirui::ui::widgets::{
@@ -515,13 +518,13 @@ fn spawn_icon(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
 
 fn spawn_page_view(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::PageView, |world, e| {
-        world.insert(e, PageView::<u32>::default());
+        world.insert(e, PageView::<Route>::default());
     })
 }
 
 fn spawn_navigation_stack(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::NavigationStack, |world, e| {
-        world.insert(e, NavigationStack::<u32>::default());
+        world.insert(e, NavigationStack::<Route>::default());
     })
 }
 
@@ -1057,8 +1060,8 @@ fn bind_create_page(
     entity: Entity,
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
-    let run_create = move |world: &mut World, route: u32, target: Entity| -> Option<Entity> {
-        let route_val = Val::u32(route);
+    let run_create = move |world: &mut World, route: Route, target: Entity| -> Option<Entity> {
+        let route_val = Val::from_bits(route.raw()[0]);
         let page = VmRuntime::with_runtime_checked(world, false, |rt, world| {
             let ctx = ExecContext {
                 layout_values: [Fixed::ZERO; 4],
@@ -1084,20 +1087,20 @@ fn bind_create_page(
         install_pending_effects(world);
         page
     };
-    if world.has::<PageView<u32>>(entity) {
-        let cb = PageView::<u32>::CreatePage.__bind_world_decision::<NodeContext>(
+    if world.has::<PageView<Route>>(entity) {
+        let cb = PageView::<Route>::CreatePage.__bind_world_decision::<NodeContext>(
             "mirvm::PageView::CreatePage",
             move |world, event, target| run_create(world, *event.route(), target),
         );
-        install_entity_event(world, entity, PageView::<u32>::CreatePage, cb);
+        install_entity_event(world, entity, PageView::<Route>::CreatePage, cb);
         return Ok(());
     }
-    if world.has::<NavigationStack<u32>>(entity) {
-        let cb = NavigationStack::<u32>::CreatePage.__bind_world_decision::<NodeContext>(
+    if world.has::<NavigationStack<Route>>(entity) {
+        let cb = NavigationStack::<Route>::CreatePage.__bind_world_decision::<NodeContext>(
             "mirvm::NavigationStack::CreatePage",
             move |world, event, target| run_create(world, *event.route(), target),
         );
-        install_entity_event(world, entity, NavigationStack::<u32>::CreatePage, cb);
+        install_entity_event(world, entity, NavigationStack::<Route>::CreatePage, cb);
         return Ok(());
     }
     Err(VmError::TypeMismatch)

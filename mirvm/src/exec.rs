@@ -4767,14 +4767,9 @@ pub(crate) fn apply_val_to_prop(
             DynamicPropValue::U32(v)
         }
         PropId::Page => {
+            type Route = mirui::api::DynValue<0>;
             if val.is_none() {
-                if let Some(pv) =
-                    world.get_mut::<mirui::ui::widgets::page_view::PageView<u32>>(entity)
-                    && pv.page.is_some()
-                {
-                    pv.page = None;
-                    world.invalidate(entity);
-                }
+                mirui::ui::widgets::set_page::<Route>(world, entity, None);
                 return Ok(());
             }
             let route = match val.tag_enum() {
@@ -4782,7 +4777,7 @@ pub(crate) fn apply_val_to_prop(
                 Some(ValTag::I32) => val.as_i32()?.max(0) as u32,
                 _ => return Err(VmError::TypeMismatch),
             };
-            DynamicPropValue::U32(route)
+            DynamicPropValue::Route(Route::from_raw(&[Val::u32(route).to_bits()]))
         }
         PropId::RenderKey => DynamicPropValue::U64(u64::from(val.as_u32()?)),
         PropId::FontSize => {
