@@ -164,7 +164,9 @@ pub mod __macro_support {
         AnimatedFieldProperty, DirectFieldProperty, FieldProperty, ForwardProp,
         apply_component_field, component_event, component_type, init_scroll_container,
     };
-    pub use crate::ui::widgets::page_view::{PageWidget, set_page_of, set_transition_of};
+    pub use crate::ui::widgets::page_view::{
+        PageWidget, insert_page_widget, set_page_of, set_transition_of,
+    };
     pub fn despawn_subtree(world: &mut crate::ecs::World, entity: crate::ecs::Entity) {
         crate::ui::despawn_subtree(world, entity);
     }

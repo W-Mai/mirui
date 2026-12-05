@@ -226,6 +226,17 @@ fn reconcile<R: Clone + PartialEq + 'static>(world: &mut World, entity: Entity) 
     true
 }
 
+/// Give `entity` a default `PageView<R>`: no page and no transition. The
+/// component a `PageView` in `ui!` starts from.
+#[mirui::native(
+    path = "ui::widgets",
+    erased,
+    no_panic = "World::insert skips a dead entity"
+)]
+pub fn insert_page_view<R: Clone + PartialEq + 'static>(world: &mut World, entity: Entity) {
+    world.insert(entity, PageView::<R>::default());
+}
+
 /// Select `page` on the `PageView<R>` of `entity`; the `page:` value of a
 /// `PageView` in `ui!`. A change invalidates the widget.
 #[mirui::native(path = "ui::widgets", erased)]
@@ -264,12 +275,17 @@ pub fn set_page_transition<R: Clone + PartialEq + 'static>(
 pub trait PageWidget: crate::ecs::Component {
     /// The type of the `page:` value, for a widget that has one.
     type Route;
+    /// Give `entity` the widget's default component.
+    fn insert(world: &mut World, entity: Entity);
     fn set_page(world: &mut World, entity: Entity, page: Option<Self::Route>);
     fn set_transition(world: &mut World, entity: Entity, transition: PageTransition);
 }
 
 impl<R: Clone + PartialEq + 'static> PageWidget for PageView<R> {
     type Route = R;
+    fn insert(world: &mut World, entity: Entity) {
+        insert_page_view::<R>(world, entity);
+    }
     fn set_page(world: &mut World, entity: Entity, page: Option<R>) {
         set_page::<R>(world, entity, page);
     }
@@ -280,10 +296,23 @@ impl<R: Clone + PartialEq + 'static> PageWidget for PageView<R> {
 
 impl<R: Clone + 'static> PageWidget for crate::ui::widgets::NavigationStack<R> {
     type Route = core::convert::Infallible;
+    fn insert(world: &mut World, entity: Entity) {
+        crate::ui::widgets::insert_navigation_stack::<R>(world, entity);
+    }
     fn set_page(_: &mut World, _: Entity, _: Option<core::convert::Infallible>) {}
     fn set_transition(world: &mut World, entity: Entity, transition: PageTransition) {
         crate::ui::widgets::set_stack_transition::<R>(world, entity, transition);
     }
+}
+
+/// Insert the default component of page widget `C` on `entity` and lend
+/// it for the widget's authored fields.
+#[doc(hidden)]
+pub fn insert_page_widget<C: PageWidget>(world: &mut World, entity: Entity) -> &mut C {
+    C::insert(world, entity);
+    world
+        .get_mut::<C>(entity)
+        .expect("a `ui!` widget's entity is alive")
 }
 
 /// `page:` of the page widget whose component `kind` names.

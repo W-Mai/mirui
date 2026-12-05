@@ -72,6 +72,14 @@ impl WidgetDescriptor {
         matches!(self.id, WidgetId::Button)
     }
 
+    /// Whether `ui!` inserts the widget's generic component through its
+    /// erased insert step and routes `page:` / `transition:` through its
+    /// setters (`PageView`, `NavigationStack`).
+    #[doc(hidden)]
+    pub const fn is_page_widget(&self) -> bool {
+        matches!(self.id, WidgetId::PageView | WidgetId::NavigationStack)
+    }
+
     /// Whether this widget stores its text in a `TextEditing` document (`TextInput`).
     #[doc(hidden)]
     pub const fn is_text_editing_widget(&self) -> bool {

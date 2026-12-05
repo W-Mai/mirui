@@ -1658,12 +1658,15 @@ impl FnCx<'_, '_> {
         };
         let mut params = 0u32;
         for (i, a) in args[skip.min(args.len())..].iter().enumerate() {
-            let n = self.slots(&a.ty)?;
-            if native {
+            let n = if native {
+                let n = self.native_arg_slots(&a.ty)?;
                 self.native_arg(a, n)?;
+                n
             } else {
+                let n = self.slots(&a.ty)?;
                 self.expr_n(a, n)?;
-            }
+                n
+            };
             params += u32::from(n);
             if let Some(desc) = erased
                 && let Some(p) = desc.params.get(i)
@@ -1798,7 +1801,7 @@ impl FnCx<'_, '_> {
             }
             let mut params = u32::from(n);
             for a in rest {
-                let k = self.slots(&a.ty)?;
+                let k = self.native_arg_slots(&a.ty)?;
                 self.native_arg(a, k)?;
                 params += u32::from(k);
             }
@@ -1820,7 +1823,7 @@ impl FnCx<'_, '_> {
         self.load(p, n, 0)?;
         let mut params = u32::from(n);
         for a in rest {
-            let k = self.slots(&a.ty)?;
+            let k = self.native_arg_slots(&a.ty)?;
             self.native_arg(a, k)?;
             params += u32::from(k);
         }
@@ -1840,7 +1843,25 @@ impl FnCx<'_, '_> {
     /// One argument of a native call. A `&T` / `&mut T` of an opaque type
     /// crosses as the object's handle, which the callee borrows in place,
     /// not as the address of the place holding it.
+    /// The slots a native argument of type `t` takes: a reference to a
+    /// described value type crosses as the value it refers to.
+    fn native_arg_slots(&self, t: &Ty) -> R<u16> {
+        match by_value_ref(t) {
+            Some(inner) => self.slots(inner),
+            None => self.slots(t),
+        }
+    }
+
     fn native_arg(&mut self, a: &Expr, n: u16) -> R {
+        if by_value_ref(&a.ty).is_some() {
+            return match &a.kind {
+                ExprKind::Ref(_, place) => self.expr_n(place, n),
+                _ => {
+                    self.expr(a)?;
+                    self.load(Place::Ref(0), n, 0)
+                }
+            };
+        }
         if let Ty::Ref(_, inner) = &a.ty
             && opaque(inner)
         {
@@ -2249,6 +2270,15 @@ fn is_string_like(ty: &Ty) -> bool {
 /// local's `&mut self` method; a model handle's methods act on the model it
 /// names).
 /// A described opaque type: one handle slot naming the object.
+/// The described value type a shared-reference native argument of type
+/// `t` refers to: the callee reads `&T` as a `T` passed in its slots.
+fn by_value_ref(t: &Ty) -> Option<&Ty> {
+    match t {
+        Ty::Ref(false, inner) if matches!(**inner, Ty::Extern(_)) && !opaque(inner) => Some(inner),
+        _ => None,
+    }
+}
+
 fn opaque(t: &Ty) -> bool {
     matches!(t, Ty::Extern(x) if matches!(x.desc.kind, mirui_schema::api::TypeKind::Opaque { .. }))
 }

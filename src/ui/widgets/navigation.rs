@@ -6,5 +6,5 @@ pub(crate) mod stack;
 pub(crate) mod transition;
 
 pub use path::{NavigationError, NavigationPath};
-pub use stack::{CreatePage, NavigationStack, set_stack_transition, view};
+pub use stack::{CreatePage, NavigationStack, insert_navigation_stack, set_stack_transition, view};
 pub use transition::{PageDirection, PageTransition};

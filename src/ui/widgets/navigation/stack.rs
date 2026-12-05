@@ -17,6 +17,17 @@ pub struct NavigationStack<R: Clone + 'static> {
     pub transition: PageTransition,
 }
 
+/// Give `entity` a default `NavigationStack<R>`: no path and no
+/// transition. The component a `NavigationStack` in `ui!` starts from.
+#[mirui::native(
+    path = "ui::widgets",
+    erased,
+    no_panic = "World::insert skips a dead entity"
+)]
+pub fn insert_navigation_stack<R: Clone + 'static>(world: &mut World, entity: Entity) {
+    world.insert(entity, NavigationStack::<R>::default());
+}
+
 /// Set the `transition:` of the `NavigationStack<R>` of `entity`. A change
 /// invalidates the widget.
 #[mirui::native(path = "ui::widgets", erased)]

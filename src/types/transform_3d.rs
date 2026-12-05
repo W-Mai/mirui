@@ -22,6 +22,7 @@ fn try_div(a: Fixed64, b: Fixed64) -> Option<Fixed64> {
     if b.is_zero() { None } else { Some(a / b) }
 }
 
+#[mirui::native]
 impl Transform3D {
     pub const IDENTITY: Self = Self {
         m00: Fixed64::ONE,
@@ -293,6 +294,7 @@ impl Transform3D {
     ///
     /// Closed-form per Paul Heckbert, "Fundamentals of Texture Mapping
     /// and Image Warping" (1989), §A.
+    #[native(no_panic = "constant indices below 4 into a `[Point; 4]`")]
     pub fn from_quad(src_rect: Rect, dst_quad: &[Point; 4]) -> Option<Self> {
         let ux = Fixed64::from_fixed(src_rect.w);
         let uy = Fixed64::from_fixed(src_rect.h);

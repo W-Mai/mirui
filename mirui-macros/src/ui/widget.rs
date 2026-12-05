@@ -201,6 +201,24 @@ impl MiruiRune {
                     (#world).insert(#var, #comp_name::new() #(#setters)*);
                     #editing
                 });
+            } else if desc.is_some_and(WidgetDescriptor::is_page_widget) {
+                // The insert step typed code calls, at the route type the
+                // widget's bindings and events infer; authored fields are
+                // written into the inserted component.
+                let comp_fields = &cmd.component_fields;
+                let field_bindings = &cmd.field_bindings;
+                let kind = quote::format_ident!("{var}_kind");
+                tokens.extend(quote! {
+                    let (#kind, #(#field_bindings,)*) = {
+                        #[allow(unused_mut, unused_variables)]
+                        let mut __c = ::mirui::__macro_support::insert_page_widget::<#comp_name<_>>(
+                            #world, #var,
+                        );
+                        #(#comp_fields)*
+                        let __kind = ::mirui::__macro_support::component_type(&*__c);
+                        (__kind, #(#field_bindings,)*)
+                    };
+                });
             } else {
                 let comp_fields = &cmd.component_fields;
                 let field_bindings = &cmd.field_bindings;

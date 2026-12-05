@@ -23,6 +23,7 @@ pub struct TransformOrigin {
 
 impl crate::ecs::Component for TransformOrigin {}
 
+#[mirui::native]
 impl TransformOrigin {
     pub const CENTRE: Self = Self {
         x: Fixed::HALF,

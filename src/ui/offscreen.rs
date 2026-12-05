@@ -82,6 +82,7 @@ impl Default for OffscreenRender {
     }
 }
 
+#[mirui::native]
 impl OffscreenRender {
     pub const fn new() -> Self {
         Self {

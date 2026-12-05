@@ -160,6 +160,7 @@ pub enum FontSize {
     Pixels(u16),
 }
 
+#[mirui::native]
 impl FontSize {
     pub const fn pixels(size: u16) -> Self {
         Self::Pixels(if size == 0 { 1 } else { size })

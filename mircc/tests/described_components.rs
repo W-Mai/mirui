@@ -1426,3 +1426,174 @@ fn literal_texts_mount_borrowed() {
     }
     assert_eq!(texts, ["hello", "ok"]);
 }
+
+/// The described constants and constructors of transform and style value
+/// types from typed code: `TransformOrigin` in a `ui!` and `Transform3D`
+/// and `FontSize` in a system, as native code builds them.
+#[test]
+fn transform_value_types_build_like_native() {
+    use mirui::types::{Fixed, Transform3D};
+    use mirui::ui::widgets::transform_3d::TransformOrigin;
+    const VALUES: &str = r#"
+        use ext_comp::Gauge;
+        use mirui::prelude::*;
+        use mirui::types::Transform3D;
+        use mirui::ui::style::typography::FontSize;
+        use mirui::ui::widgets::transform_3d::TransformOrigin;
+
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            ui! {
+                Column {
+                    View (width: 4, height: 4, rotate: 10, origin: TransformOrigin::CENTRE)
+                    View (width: 4, height: 4, rotate: 10, origin: TransformOrigin::new(1, 0))
+                    View (width: 4, height: 4, rotate: 10, origin: TransformOrigin::TOP_LEFT)
+                }
+            }
+        }
+
+        #[system(export)]
+        fn probe(q: query!(mut Gauge)) {
+            for g in q {
+                let t = Transform3D::scale(Fixed::from_int(2), Fixed::ONE)
+                    .compose(&Transform3D::rotate_y_deg(Fixed::from_int(g.level)));
+                g.on = !t.is_identity() && Transform3D::IDENTITY.is_identity() && t.inverse().is_some();
+                g.rate = TransformOrigin::new(1, 0).x + TransformOrigin::CENTRE.y;
+                g.level = match FontSize::pixels(0) {
+                    FontSize::Pixels(n) => n as i32,
+                    _ => -1,
+                };
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(VALUES)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext_comp::ExtComp>()
+            .unwrap(),
+    );
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let mut origins = Vec::new();
+    let mut probe = None;
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if let Some(origin) = vm.world.get::<TransformOrigin>(e) {
+            origins.push(*origin);
+            probe = Some(e);
+        }
+        if let Some(children) = vm.world.get::<mirui::ui::Children>(e) {
+            stack.extend(children.0.iter().rev());
+        }
+    }
+    // `CENTRE` is the default origin, which the property leaves absent.
+    assert_eq!(
+        origins,
+        [TransformOrigin::new(1, 0), TransformOrigin::TOP_LEFT]
+    );
+
+    // A system's query sees the widgets the module mounted.
+    let probe = probe.unwrap();
+    let start = Gauge {
+        level: 30,
+        rate: Fixed::ZERO,
+        on: false,
+    };
+    vm.world.insert(probe, start);
+    vm.add_system(handle.system("probe").unwrap());
+    vm.systems.run_all(&mut vm.world).unwrap();
+    let t = Transform3D::scale(Fixed::from_int(2), Fixed::ONE)
+        .compose(&Transform3D::rotate_y_deg(Fixed::from_int(30)));
+    let expected = Gauge {
+        level: 1,
+        rate: TransformOrigin::new(1, 0).x + TransformOrigin::CENTRE.y,
+        on: !t.is_identity() && t.inverse().is_some(),
+    };
+    assert!(expected.on);
+    assert_eq!(*vm.world.get::<Gauge>(probe).unwrap(), expected);
+}
+
+/// The erased insert steps of the page widgets from a typed system: each
+/// leaves the default component the native `ui!` starts from.
+#[test]
+fn erased_page_inserts_run_like_native() {
+    use mirui::api::DynValue;
+    use mirui::ui::widgets::navigation::NavigationStack;
+    use mirui::ui::widgets::page_view::PageView;
+    use mirui::ui::widgets::{PageTransition, insert_navigation_stack, insert_page_view};
+    type Route = DynValue<0>;
+    const STEPS: &str = r#"
+        use ext_comp::Total;
+        use mirui::prelude::*;
+        use mirui::ui::widgets::{insert_navigation_stack, insert_page_view};
+
+        enum Tab {
+            Home,
+            Feed(i32),
+        }
+
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! {
+                Column (id: "list") {
+                    View (id: "a")
+                    View (id: "b")
+                }
+            }
+        }
+
+        #[system(export)]
+        fn insert(q: query!(Entity, Total)) {
+            for (e, t) in q {
+                if t.count == 0 {
+                    insert_page_view::<Tab>(e);
+                } else {
+                    insert_navigation_stack::<Tab>(e);
+                }
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(STEPS)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext_comp::ExtComp>()
+            .unwrap(),
+    );
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    for (count, id) in ["a", "b"].iter().enumerate() {
+        let e = entity(&vm.world, id);
+        let count = count as u32;
+        vm.world.insert(e, ext_comp::Total { sum: 0, count });
+    }
+    vm.add_system(handle.system("insert").unwrap());
+    vm.systems.run_all(&mut vm.world).unwrap();
+
+    let w = &mut vm.world;
+    let (a, b) = (entity(w, "a"), entity(w, "b"));
+    let native = mirui::__macro_support::WidgetBuilder::new(w).id();
+    insert_page_view::<Route>(w, native);
+    insert_navigation_stack::<Route>(w, native);
+    let view = w.get::<PageView<Route>>(a).unwrap();
+    let expected = w.get::<PageView<Route>>(native).unwrap();
+    assert_eq!(view.page, expected.page);
+    assert!(view.transition == expected.transition && view.transition == PageTransition::None);
+    let stack = w.get::<NavigationStack<Route>>(b).unwrap();
+    assert!(stack.path.is_none() && stack.transition == PageTransition::None);
+    assert!(w.get::<NavigationStack<Route>>(a).is_none());
+    assert!(w.get::<PageView<Route>>(b).is_none());
+}
