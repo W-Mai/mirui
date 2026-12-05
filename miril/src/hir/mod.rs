@@ -304,6 +304,13 @@ fn is_style_preset(expr: &syn::Expr) -> bool {
     matches!(expr, syn::Expr::Macro(m) if m.mac.path.is_ident("style"))
 }
 
+/// `StylePreset` without a widget target: typed code builds it through
+/// the described constructors.
+fn is_plain_preset(ty: &syn::Type) -> bool {
+    matches!(ty, syn::Type::Path(p) if p.qself.is_none()
+        && p.path.segments.last().is_some_and(|s| s.ident == "StylePreset" && s.arguments.is_none()))
+}
+
 fn is_public(vis: &syn::Visibility) -> bool {
     !matches!(vis, syn::Visibility::Inherited)
 }
@@ -599,8 +606,9 @@ impl Builder<'_> {
                     },
                 );
             }
-            Item::Const(c) if is_style_preset(&c.expr) => {
-                // A style preset only `ui!` code reads; the role lowering owns it.
+            Item::Const(c) if is_style_preset(&c.expr) && !is_plain_preset(&c.ty) => {
+                // A text or button style preset only `ui!` code reads; the
+                // role lowering owns it.
                 self.add(
                     module,
                     module,

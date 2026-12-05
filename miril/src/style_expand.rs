@@ -75,6 +75,19 @@ fn assign_fields(
 }
 
 pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
+    expand_with(input, false)
+}
+
+/// [`expand`] for dynamic modules: the preset is built with the described
+/// constructors (`from_common`, `from_text`, `from_button`) and one
+/// `with_transition` per animated slot (the slot as its `u8` id), then
+/// `with_enter` / `with_exit`, which native code checks to build the same
+/// preset as the `'static` lists of [`expand`].
+pub fn expand_dynamic(input: TokenStream) -> syn::Result<TokenStream> {
+    expand_with(input, true)
+}
+
+fn expand_with(input: TokenStream, dynamic: bool) -> syn::Result<TokenStream> {
     let ir = parse_style(input)?;
     let mut common = Vec::new();
     let mut button = Vec::new();
@@ -183,6 +196,52 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         quote!(::mirui::ui::style::TransformStyleFields),
         transforms.into_iter().flatten(),
     );
+    let common = quote! {
+        ::mirui::ui::style::StyleFields {
+            transform: #transform,
+            #(#common,)*
+            ..::mirui::ui::style::StyleFields::EMPTY
+        }
+    };
+    if dynamic {
+        let preset = match (paragraph, button.is_empty()) {
+            (None, true) => quote! { ::mirui::ui::StylePreset::from_common(#common) },
+            (Some(paragraph), true) => {
+                quote! { ::mirui::ui::StylePreset::from_text(#common, #paragraph) }
+            }
+            (None, false) => {
+                let button = assign_fields(quote!(::mirui::ui::style::ButtonStyleFields), button);
+                quote! { ::mirui::ui::StylePreset::from_button(#common, #button) }
+            }
+            (Some(_), false) => unreachable!("miril already rejects mixed text/button fields"),
+        };
+        let mut calls = Vec::new();
+        for (index, entry) in ir.transitions.iter().enumerate() {
+            if entry.slots.is_empty() {
+                return Err(syn::Error::new(entry.key.span(), "unknown animation key"));
+            }
+            let name = syn::Ident::new(
+                &format!("__mirui_transition_{index}"),
+                proc_macro2::Span::mixed_site(),
+            );
+            let value = &entry.value;
+            locals.push((name.clone(), quote!(#value)));
+            for &slot in &entry.slots {
+                let id = slot as u8;
+                calls.push(quote!(.with_transition(#id, #name)));
+            }
+        }
+        if let Some(enter) = &ir.enter {
+            calls.push(quote!(.with_enter(#enter)));
+        }
+        if let Some(exit) = &ir.exit {
+            calls.push(quote!(.with_exit(#exit)));
+        }
+        let bindings = locals
+            .into_iter()
+            .map(|(ident, expr)| quote! { let #ident = #expr; });
+        return Ok(quote! {{ #(#bindings)* #preset #(#calls)* }});
+    }
     let presence = presence_array(ir.enter.as_ref(), ir.exit.as_ref());
     let presence = presence.map_or_else(|| quote!(&[]), |entries| quote!(const { &#entries }));
     let transitions = if ir.transitions.is_empty() {
@@ -190,13 +249,6 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     } else {
         let values = transition_array(&ir.transitions)?;
         quote!(const { &#values })
-    };
-    let common = quote! {
-        ::mirui::ui::style::StyleFields {
-            transform: #transform,
-            #(#common,)*
-            ..::mirui::ui::style::StyleFields::EMPTY
-        }
     };
     let preset = match (paragraph, button.is_empty()) {
         (None, true) => {

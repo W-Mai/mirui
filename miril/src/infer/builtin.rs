@@ -1091,7 +1091,7 @@ impl FnCx<'_, '_> {
                     .segments
                     .last()
                     .map_or(mac.delimiter.span().join(), |s| s.ident.span());
-                let expanded = crate::style_expand::expand(mac.tokens.clone())
+                let expanded = crate::style_expand::expand_dynamic(mac.tokens.clone())
                     .map(|t| respan_generated(t, at))
                     .and_then(syn::parse2::<syn::Expr>);
                 match expanded {
