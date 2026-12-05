@@ -808,15 +808,22 @@ fn module_items_resolve_at_their_real_and_reexported_paths() {
     };
     let mut handles = HandleTable::new();
 
-    // A `static` reads as its address: the handle holds `&ease::OUT` itself.
+    // A `static` reads as its address: a built-in curve crosses as a plain
+    // word naming it, which reads back as `&ease::OUT` itself.
     let (item, out) = read("anim::ease::OUT", &mut handles, 1);
     let CallableRef::ModuleConst { module, item } = item else {
         panic!()
     };
     assert_eq!(module.path, "anim::ease");
     assert!(item.is_static);
-    let held = mirvm::native::NativeHandles::get(&handles, out[0]).unwrap();
-    let curve = *held.downcast_ref::<&'static mirui::anim::Easing>().unwrap();
+    assert!(mirvm::native::NativeHandles::get(&handles, out[0]).is_err());
+    let curve =
+        <&'static mirui::anim::Easing as mirui::api::ApiValue>::read::<mirvm::native::VmAbi>(
+            &mut NativeCx::pure().with_handles(&mut handles),
+            &out,
+            0,
+        )
+        .unwrap();
     assert!(core::ptr::eq(curve, &ease::OUT));
 
     // A `const` reads as its value, by its defining path or the prelude's.

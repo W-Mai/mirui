@@ -410,7 +410,7 @@ fn step(world: &World, container: Entity, mut motion: PagePair, dt: u16) -> Opti
         crate::warn!("page fade outputs are unavailable; completing the switch without animation");
         motion.complete = true;
     } else {
-        crate::anim::generated::advance_motion(&mut motion, dt);
+        crate::anim::generated::step_motion(motion.motion_mut(), dt);
         if let Some(custom) = &mut motion.custom {
             custom.enter_motion.tick(dt);
         }

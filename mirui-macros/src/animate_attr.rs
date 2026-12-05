@@ -140,7 +140,10 @@ fn lower(
         ) {
             let #delta_ms = #delta.map_or(16, |value| value.0);
             for (#entity, #motion, #(#component_names,)*) in #rows {
-                let #frame = ::mirui::__macro_support::advance_motion(#motion, #delta_ms);
+                let #frame = ::mirui::__macro_support::step_motion(
+                    ::mirui::__macro_support::MotionComponent::motion_mut(#motion),
+                    #delta_ms,
+                );
                 #helper_name(#(#helper_arguments),*);
                 if #frame.done {
                     #commands.remove::<#motion_component>(#entity);
@@ -251,7 +254,7 @@ mod tests {
         );
         assert!(output.contains("mut AnimateThumbX"));
         assert!(output.contains("mut Transform"));
-        assert!(output.contains("advance_motion"));
+        assert!(output.contains("step_motion"));
         assert!(output.contains("remove :: < AnimateThumbX >"));
         assert!(output.contains("BindType > :: Shared"));
         assert!(output.contains("fn system"));

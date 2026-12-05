@@ -302,7 +302,6 @@ impl Transition {
     }
 
     /// Create motion advanced by the existing animation system.
-    #[native(skip)]
     pub fn motion(self, from: Fixed, to: Fixed) -> Motion {
         let from = if self.is_immediate() { to } else { from };
         match self {
@@ -312,7 +311,6 @@ impl Transition {
     }
 
     /// Redirect finite motion from its displayed value. Matching springs retain velocity; unchanged tween targets and configurations retain progress. Switching kinds starts new motion without inheriting velocity.
-    #[native(skip)]
     pub fn retarget(self, motion: &mut Motion, target: Fixed) {
         if self.is_immediate() {
             *motion = self.motion(target, target);
@@ -352,13 +350,16 @@ pub const BOUNCY: Transition = Transition::spring(500, Fixed::from_ratio(77, 256
 #[mirui::native]
 pub const INTERACTIVE: Transition = Transition::spring(200, Fixed::ZERO);
 
+#[mirui::native]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpringMode {
     Once,
     Repeat,
 }
 
-#[mirui::native(opaque)]
+/// A plain value: its private fields cross with it, under names typed code
+/// cannot write.
+#[mirui::native]
 #[derive(Clone, Copy)]
 pub struct Spring {
     stiffness: Fixed,
@@ -556,12 +557,15 @@ fn config_to_params(config: SpringConfig) -> (Fixed, Fixed) {
     (stiffness.to_fixed(), damping.to_fixed())
 }
 
+/// A running tween or spring: a plain value advanced in place.
+#[mirui::native]
 #[derive(Clone, Copy)]
 pub enum Motion {
     Tween(Tween),
     Spring(Spring),
 }
 
+#[mirui::native]
 impl Motion {
     pub fn tick(&mut self, dt_ms: u16) {
         match self {
@@ -585,12 +589,14 @@ impl Motion {
     }
 }
 
+#[mirui::native]
 impl From<Tween> for Motion {
     fn from(t: Tween) -> Self {
         Self::Tween(t)
     }
 }
 
+#[mirui::native]
 impl From<Spring> for Motion {
     fn from(s: Spring) -> Self {
         Self::Spring(s)
@@ -623,19 +629,21 @@ pub trait MotionComponent: Component {
 }
 
 pub(crate) mod generated {
-    use super::{Fixed, MotionComponent};
+    use super::{Fixed, Motion};
 
     /// One typed animation step consumed by generated `#[animate]` systems.
+    #[mirui::native(path = "__macro_support")]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct MotionFrame {
         pub value: Fixed,
         pub done: bool,
     }
 
-    /// Advance one motion component without exposing or borrowing the ECS World.
-    pub fn advance_motion<T: MotionComponent>(component: &mut T, delta_ms: u16) -> MotionFrame {
-        component.motion_mut().tick(delta_ms);
-        let motion = component.motion();
+    /// Advance one motion by `delta_ms`: the step a generated `#[animate]`
+    /// system runs per entity and frame, without the ECS World.
+    #[mirui::native(path = "__macro_support")]
+    pub fn step_motion(motion: &mut Motion, delta_ms: u16) -> MotionFrame {
+        motion.tick(delta_ms);
         MotionFrame {
             value: motion.value(),
             done: motion.is_done(),
@@ -735,7 +743,7 @@ mod tests {
         );
         let allocations = tracked_allocations(|| {
             for _ in 0..16 {
-                let frame = generated::advance_motion(&mut motion, 16);
+                let frame = generated::step_motion(motion.motion_mut(), 16);
                 assert!(!frame.done);
             }
         });

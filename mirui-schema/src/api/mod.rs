@@ -141,6 +141,8 @@ impl Caps {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FieldDesc {
+    /// The field's name; `#name` for a field private to its crate, which
+    /// crosses with the value but which no code outside the crate names.
     pub name: &'static str,
     pub ty: TyRef,
 }

@@ -578,6 +578,10 @@ enum Param {
     /// `impl IntoIterator<Item = T>`: a slice of the caller's array or
     /// `Vec`, decoded into the `Vec<T>` the callee receives.
     IntoIter(Type),
+    /// `&mut T` of a value type: the value crosses in, and the callee's
+    /// updated value is returned after the result, for the caller to store
+    /// back where it lives.
+    InOut(Type),
 }
 
 /// The arguments and return type of `impl FnOnce(A..) -> R` (or `FnMut`,
@@ -650,10 +654,7 @@ fn classify(ty: &Type) -> Result<Param> {
             }));
         }
         if r.mutability.is_some() {
-            return Err(Error::new(
-                ty.span(),
-                "`&mut` parameters other than `&mut World` cannot cross the native boundary; take the value and return the updated value",
-            ));
+            return Ok(Param::InOut((*r.elem).clone()));
         }
         return Ok(Param::ByRef((*r.elem).clone()));
     }
@@ -1209,9 +1210,32 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         ));
     }
     let mut call_args = Vec::new();
+    // The updated values of `&mut T` parameters, written after the result.
+    let mut in_out_slots = Vec::new();
+    let mut in_out_writes = Vec::new();
     for (i, param) in c.call_params.iter().enumerate() {
         let var = format_ident!("__p{}", i);
         match param {
+            Param::InOut(t) => {
+                if d {
+                    return Err(Error::new(
+                        t.span(),
+                        "`&mut` parameters are described only for non-generic callables",
+                    ));
+                }
+                let (cd, sl) = (codec(t, d), slots_of(t, d));
+                arg_slots.push(sl.clone());
+                decode.push(quote! {
+                    let mut #var: #t = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
+                });
+                call_args.push(quote!(&mut #var));
+                in_out_writes.push(quote! {
+                    #cd::write::<__A>(#var, __cx, &mut __out[__o..__o + #sl])?;
+                    __o += #sl;
+                });
+                in_out_slots.push(sl);
+            }
             Param::Ctx(Ctx::World) => {
                 call_args.push(quote!(__A::world(__cx)?));
             }
@@ -1376,6 +1400,12 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         quote!()
     };
     let gate = c.panic_gate.as_ref().map(|g| quote!(let () = Self::#g;));
+    if !in_out_slots.is_empty() && (matches!(target, Target::PreparedNew(_)) || c.is_generic(ret)) {
+        return Err(Error::new(
+            format_ident!("{}", c.name).span(),
+            "`&mut` parameters are described only for callables with a concrete result",
+        ));
+    }
     if let Target::PreparedNew(raw) = target {
         // The constructed value becomes a prepared local.
         return Ok(quote! {
@@ -1430,10 +1460,18 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         });
     }
     let (ret_cd, ret_sl) = (codec(ret, d), slots_of(ret, d));
+    let in_out = if in_out_writes.is_empty() {
+        quote!()
+    } else {
+        quote! {
+            __o += #ret_sl;
+            #(#in_out_writes)*
+        }
+    };
     Ok(quote! {
         #gate
         #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
-        #p::__check_slots::<__A>(#out_recv + #ret_sl, __out.len())?;
+        #p::__check_slots::<__A>(#out_recv + #ret_sl #(+ #in_out_slots)*, __out.len())?;
         #[allow(unused_mut, unused_variables, unused_assignments)]
         let mut __at = 0usize;
         #(#decode)*
@@ -1445,7 +1483,8 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         #[allow(unused_mut, unused_assignments)]
         let mut __o = 0usize;
         #write_back
-        #ret_cd::write::<__A>(__r, __cx, &mut __out[__o..])?;
+        #ret_cd::write::<__A>(__r, __cx, &mut __out[__o..__o + #ret_sl])?;
+        #in_out
         Ok(())
     })
 }
@@ -2236,7 +2275,17 @@ fn derives_of(attrs: &[Attribute]) -> u16 {
     bits
 }
 
-fn field_list(fields: &Fields) -> Result<(TokenStream, TokenStream, Vec<FieldInfo>)> {
+/// Whether `field` of a struct is private to its crate: it crosses with the
+/// value but is described under a name code cannot write (`#name`), so
+/// typed code cannot read, match or build it, as Rust's privacy rules.
+fn is_private_field(field: &syn::Field) -> bool {
+    !matches!(field.vis, syn::Visibility::Public(_))
+}
+
+fn field_list(
+    fields: &Fields,
+    of_struct: bool,
+) -> Result<(TokenStream, TokenStream, Vec<FieldInfo>)> {
     let p = p();
     let shape = match fields {
         Fields::Named(_) => quote!(#p::Shape::Named),
@@ -2259,7 +2308,12 @@ fn field_list(fields: &Fields) -> Result<(TokenStream, TokenStream, Vec<FieldInf
             }
         };
         let tr = ty_ref(&normalize(&f.ty))?;
-        descs.push(quote!(#p::FieldDesc { name: #name, ty: #tr }));
+        let described = if of_struct && is_private_field(f) {
+            format!("#{name}")
+        } else {
+            name.clone()
+        };
+        descs.push(quote!(#p::FieldDesc { name: #described, ty: #tr }));
         list.push((name, f.ty.clone(), access));
     }
     Ok((shape, quote!(&[#(#descs),*]), list))
@@ -2431,11 +2485,18 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
             };
         }
         Data::Struct(s) => {
-            let (shape, fields_desc, list) = field_list(&s.fields)?;
+            let (shape, fields_desc, list) = field_list(&s.fields, true)?;
             if args.packed {
                 kind = quote!(#p::TypeKind::Packed { slots: 1, fields: #fields_desc });
                 slots_expr = quote!(1usize);
-                accessors = field_accessors(ident, &list, quote!(#p::Receiver::Value))?;
+                let public: Vec<FieldInfo> = s
+                    .fields
+                    .iter()
+                    .zip(&list)
+                    .filter(|(field, _)| !is_private_field(field))
+                    .map(|(_, info)| info.clone())
+                    .collect();
+                accessors = field_accessors(ident, &public, quote!(#p::Receiver::Value))?;
             } else {
                 kind = quote!(#p::TypeKind::Struct { shape: #shape, fields: #fields_desc });
                 let tys: Vec<_> = list.iter().map(|(_, t, _)| t.clone()).collect();
@@ -2495,7 +2556,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
             for (index, v) in e.variants.iter().enumerate() {
                 let vname = v.ident.to_string();
                 let vid = &v.ident;
-                let (shape, fields_desc, list) = field_list(&v.fields)?;
+                let (shape, fields_desc, list) = field_list(&v.fields, false)?;
                 let disc = if fieldless {
                     quote!(#ident::#vid as i64)
                 } else {
@@ -4073,9 +4134,11 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
 fn push_param_types(c: &Callable, types: &mut Vec<Type>) {
     for param in &c.call_params {
         match param {
-            Param::ByRef(t) | Param::ByValue(t) | Param::Slice(t, _) | Param::IntoIter(t) => {
-                types.push(t.clone())
-            }
+            Param::ByRef(t)
+            | Param::ByValue(t)
+            | Param::Slice(t, _)
+            | Param::IntoIter(t)
+            | Param::InOut(t) => types.push(t.clone()),
             Param::Closure(args, ret) => {
                 for arg in args {
                     match arg {

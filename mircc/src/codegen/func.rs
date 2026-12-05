@@ -1670,8 +1670,15 @@ impl FnCx<'_, '_> {
             _ => None,
         };
         let mut params = 0u32;
+        // The places of `&mut T` arguments of a native callee, with the
+        // local holding the reference of a place behind one.
+        let mut in_out: Vec<(Place, Option<u16>, u16)> = Vec::new();
         for (i, a) in args[skip.min(args.len())..].iter().enumerate() {
-            let n = if native {
+            let n = if native && let Some(inner) = in_out_ref(&a.ty) {
+                let n = self.slots(inner)?;
+                in_out.push(self.in_out_arg(a, n)?);
+                n
+            } else if native {
                 let n = self.native_arg_slots(&a.ty)?;
                 self.native_arg(a, n)?;
                 n
@@ -1714,8 +1721,27 @@ impl FnCx<'_, '_> {
                 self.emit(Inst::new(Op::CallN, 0, i), params, u32::from(rets))
             }
             Callee::Native { namespace, id, .. } => {
-                let i = self.m.import(namespace, *id, p16, rets)?;
-                self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(rets))?;
+                let back: u16 = in_out.iter().map(|&(_, _, n)| n).sum();
+                let i = self.m.import(namespace, *id, p16, rets + back)?;
+                self.emit(
+                    Inst::new(Op::NativeCall, 0, i),
+                    params,
+                    u32::from(rets + back),
+                )?;
+                // The updated values follow the result, last on top: each
+                // goes back to its place.
+                for (place, reference, n) in in_out.into_iter().rev() {
+                    match reference {
+                        Some(r) => {
+                            let t = self.alloc_temp(n)?;
+                            self.store_local(t, n)?;
+                            self.load_local(r, 1)?;
+                            self.load_local(t, n)?;
+                            self.store(place, n)?;
+                        }
+                        None => self.store(place, n)?,
+                    }
+                }
                 for _ in 0..ret_pad {
                     self.emit(Inst::op(Op::Pop), 1, 0)?;
                 }
@@ -1783,6 +1809,9 @@ impl FnCx<'_, '_> {
             Ty::Ref(_, t) => (**t).clone(),
             t => return Err(format!("native receiver of type `{t}` is not a reference")),
         };
+        if rest.iter().any(|a| in_out_ref(&a.ty).is_some()) {
+            return Err("a native method with a `&self` or `&mut self` receiver and a `&mut` parameter is not supported yet".into());
+        }
         let n = self.slots(&inner_ty)?;
         let p = match &recv.kind {
             ExprKind::Ref(_, inner) => self.place(inner)?,
@@ -1863,6 +1892,29 @@ impl FnCx<'_, '_> {
             Some(inner) => self.slots(inner),
             None => self.slots(t),
         }
+    }
+
+    /// Load a `&mut T` argument's value, `n` slots, for a native callee
+    /// that hands back the updated value: the place it is stored to then,
+    /// and the local holding the reference when the place is behind one.
+    fn in_out_arg(&mut self, a: &Expr, n: u16) -> R<(Place, Option<u16>, u16)> {
+        let place = match &a.kind {
+            ExprKind::Ref(_, inner) => self.place(inner)?,
+            _ => {
+                self.expr(a)?;
+                Place::Ref(0)
+            }
+        };
+        let reference = if let Place::Ref(_) = place {
+            let r = self.alloc_temp(1)?;
+            self.store_local(r, 1)?;
+            self.load_local(r, 1)?;
+            Some(r)
+        } else {
+            None
+        };
+        self.load(place, n, 0)?;
+        Ok((place, reference, n))
     }
 
     fn native_arg(&mut self, a: &Expr, n: u16) -> R {
@@ -2285,6 +2337,15 @@ fn is_string_like(ty: &Ty) -> bool {
 /// A described opaque type: one handle slot naming the object.
 /// The described value type a shared-reference native argument of type
 /// `t` refers to: the callee reads `&T` as a `T` passed in its slots.
+/// The value a `&mut T` argument of a native callee passes in and gets
+/// back: a described value type (an opaque one is changed where it lives).
+fn in_out_ref(t: &Ty) -> Option<&Ty> {
+    match t {
+        Ty::Ref(true, inner) if matches!(**inner, Ty::Extern(_)) && !opaque(inner) => Some(inner),
+        _ => None,
+    }
+}
+
 fn by_value_ref(t: &Ty) -> Option<&Ty> {
     match t {
         Ty::Ref(false, inner) if matches!(**inner, Ty::Extern(_)) && !opaque(inner) => Some(inner),

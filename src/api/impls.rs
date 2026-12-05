@@ -408,7 +408,9 @@ impl<T: ApiValue, const N: usize> ApiValue for crate::core::BoundedVec<T, N> {
     }
 }
 
-/// A `'static` easing curve crosses as an opaque handle to the descriptor.
+/// A `'static` easing curve: a built-in one crosses as its `EaseId`, a
+/// plain scalar that values holding it (a `Tween`, a `Motion`) keep without
+/// allocating; any other one as an opaque handle to the descriptor.
 impl ApiType for &'static crate::anim::Easing {
     const TY: TyRef = TyRef::Ref(&<crate::anim::Easing as ApiType>::TY);
     const SLOTS: usize = 1;
@@ -420,10 +422,22 @@ impl ApiValue for &'static crate::anim::Easing {
         slots: &[A::Slot],
         _base: usize,
     ) -> Result<Self, A::Trap> {
+        if let Some(id) = A::get_u32(slots[0])
+            .and_then(|raw| u8::try_from(raw).ok())
+            .and_then(mirui_schema::ease::EaseId::from_u8)
+        {
+            return Ok(crate::anim::wire_easing(id));
+        }
         A::get_handle::<Self>(cx, slots[0])
     }
     fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
-        out[0] = A::put_handle::<Self>(cx, self)?;
+        let builtin = mirui_schema::ease::BUILTIN_EASES
+            .iter()
+            .find(|&&(id, _)| core::ptr::eq(crate::anim::wire_easing(id), self));
+        out[0] = match builtin {
+            Some(&(id, _)) => A::put_u32(u32::from(id as u8)),
+            None => A::put_handle::<Self>(cx, self)?,
+        };
         Ok(())
     }
 }
