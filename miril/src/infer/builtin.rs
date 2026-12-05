@@ -764,6 +764,40 @@ impl FnCx<'_, '_> {
                     out
                 })
             }
+            "resize" if is_vec && args.len() == 2 => {
+                let r = self.autoref(recv, true);
+                let n = a(0)?;
+                // The fill value is lowered once, as the element type.
+                let fill = self.expr_coerce(a(1)?, &elem);
+                let x = self.fresh_ident("fill");
+                let body: syn::Expr = syn::parse_quote_spanned!(sp=> {
+                    let n: usize = #n;
+                    if n < (*#v).len() {
+                        (*#v).truncate(n);
+                    }
+                    while (*#v).len() < n {
+                        (*#v).push(#x.clone());
+                    }
+                });
+                Some(self.with_bindings(
+                    vec![(tmp.clone(), r, false), (x, fill, false)],
+                    &body,
+                    expected,
+                    span,
+                ))
+            }
+            // The VM grows a vector on demand and has no allocation failure
+            // to report, so a reservation always succeeds.
+            "try_reserve" | "try_reserve_exact" if is_vec && args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let n = a(0)?;
+                expand!(r, {
+                    let _reserve: usize = #n;
+                    let _len = (*#v).len();
+                    let ok: Result<(), ()> = Ok(());
+                    ok
+                })
+            }
             "capacity" if is_vec => {
                 let r = self.autoref(recv, false);
                 Some(intrinsic(self, "capacity", vec![r], Ty::usize(), args, &[]))

@@ -63,6 +63,21 @@ pub trait NativeApi {
     fn thunks<A: NativeAbi>() -> alloc::vec::Vec<Thunk<A>>;
 }
 
+/// Visits the APIs of the feature namespaces this build of mirui links (see
+/// [`visit_feature_apis`]).
+pub trait FeatureApiVisitor {
+    fn visit<N: NativeApi>(&mut self);
+}
+
+/// Visit each feature namespace this build links (`mirui_persistence` with
+/// the `persistence` feature), so a compiler's catalog and a runtime's
+/// registry hold the same namespaces as the native build.
+pub fn visit_feature_apis(visitor: &mut impl FeatureApiVisitor) {
+    #[cfg(feature = "persistence")]
+    visitor.visit::<MiruiPersistence>();
+    let _ = visitor;
+}
+
 /// The description file (`mircc --extension <file>`) of a crate's API.
 pub fn encode_description<N: NativeApi>() -> alloc::vec::Vec<u8> {
     wire::encode(N::description())

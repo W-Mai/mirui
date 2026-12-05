@@ -1,6 +1,7 @@
 use crate::core::storage::StorageError;
 
 /// Failure to register, restore, or save persisted state.
+#[mirui::native(path = "core::persistence")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PersistenceError {
     /// No persistence plugin is installed in this application.

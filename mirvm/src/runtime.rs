@@ -1470,6 +1470,15 @@ impl VmRuntime {
                 registry
                     .register_native::<mirui::api::Mirui>()
                     .expect("the mirui API description is consistent");
+                struct Register<'r>(&'r mut ModuleRegistry);
+                impl mirui::api::FeatureApiVisitor for Register<'_> {
+                    fn visit<N: mirui::api::NativeApi>(&mut self) {
+                        self.0
+                            .register_native::<N>()
+                            .expect("a feature API description is consistent");
+                    }
+                }
+                mirui::api::visit_feature_apis(&mut Register(&mut registry));
                 registry
             },
             limits: VerifyLimits::default(),

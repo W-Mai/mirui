@@ -6,6 +6,7 @@ use super::{PersistenceError, archive, value::PersistValue};
 use crate::core::model::{Model, PersistModel};
 
 /// Whether encoding produced a complete record or postponed saving.
+#[mirui::native(path = "core::persistence")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EncodeOutcome {
     /// Submit the complete output buffer to storage, including an empty record.

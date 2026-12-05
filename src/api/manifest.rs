@@ -579,6 +579,10 @@ crate::native_manifest! {
     namespace = "mirui_persistence";
     mount = "mirui::core::persistence";
     version = 1;
+    types: [
+        crate::core::persistence::error::PersistenceError,
+        crate::core::persistence::model_codec::EncodeOutcome,
+    ];
     commands: [
         crate::core::persistence::commands::PersistenceCommands,
     ];
