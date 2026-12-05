@@ -1730,6 +1730,19 @@ pub fn lower_program_with_extensions(
     if let Some(number) = &program.wide_number {
         return Err(number.error());
     }
+    if let Some((prefix, item)) = program.traits.first() {
+        let start = item.ident.span().start();
+        return Err(CompileError::Denylist {
+            file: format!(
+                "{}:{}:{}",
+                source_file(program, prefix),
+                start.line,
+                start.column + 1
+            ),
+            feature: "trait definition",
+            guidance: "traits are compiled by the typed pipeline (`--new-pipeline`)",
+        });
+    }
     if let Some((prefix, item)) = program.plain_impls.first() {
         let error = miril::module::unsupported_impl(item);
         return Err(CompileError::Parse {

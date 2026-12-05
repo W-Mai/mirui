@@ -115,6 +115,7 @@ impl<'a> Layout<'a> {
             | Ty::Generic(..)
             | Ty::Param(_)
             | Ty::ConstArg(_)
+            | Ty::Opaque(_)
             | Ty::ArrayParam(..) => {
                 return Err(format!("type `{ty}` reached code generation"));
             }

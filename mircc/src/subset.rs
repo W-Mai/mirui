@@ -273,21 +273,8 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             );
             return;
         }
-        if node.trait_.is_some() {
-            // Allow `impl Default for T` only; reject arbitrary trait impls.
-            let is_default = node
-                .trait_
-                .as_ref()
-                .and_then(|(_, path, _)| path.segments.last())
-                .is_some_and(|seg| seg.ident == "Default");
-            if !is_default {
-                self.deny(node.span(),
-                    "trait impl",
-                    "custom trait implementations are outside the dynamic subset; keep them on the host",
-                );
-                return;
-            }
-        }
+        // Trait impls are compiled by the typed front end; the role
+        // lowering rejects them itself.
         visit::visit_item_impl(self, node);
     }
 
@@ -308,11 +295,17 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     }
 
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
-        self.deny(node.span(),
-            "trait definition",
-            "custom traits are outside the dynamic subset; use concrete structs/enums or host exports",
-        );
-        let _ = node;
+        // Traits are compiled by the typed front end; the role lowering
+        // rejects them itself.
+        if node.unsafety.is_some() {
+            self.deny(
+                node.span(),
+                "unsafe trait",
+                "unsafe traits must live in host Rust",
+            );
+            return;
+        }
+        visit::visit_item_trait(self, node);
     }
 
     fn visit_item_macro(&mut self, node: &'ast ItemMacro) {

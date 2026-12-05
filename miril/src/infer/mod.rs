@@ -25,6 +25,7 @@ mod iter;
 mod method;
 mod mono;
 mod pat;
+mod traits;
 mod unify;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -200,6 +201,7 @@ impl<'a> Cx<'a> {
         match ty {
             Ty::Adt(id) => self.krate.path_of(*id),
             Ty::Generic(id, args) => self.generic_name(*id, args),
+            Ty::Opaque(i) => self.opaque_name(*i),
             Ty::ArrayParam(t, n) => format!("[{}; {}]", self.ty_name(t), self.ty_name(n)),
             Ty::Tuple(ts) => {
                 let inner: Vec<String> = ts.iter().map(|t| self.ty_name(t)).collect();
@@ -278,7 +280,7 @@ impl<'a> Cx<'a> {
 
     pub(crate) fn impl_items(&self, impl_def: DefId) -> &'a [DefId] {
         match &self.krate.def(impl_def).node {
-            ItemNode::Impl { items, .. } | ItemNode::Trait { items } => items,
+            ItemNode::Impl { items, .. } | ItemNode::Trait { items, .. } => items,
             _ => &[],
         }
     }
@@ -313,6 +315,9 @@ impl<'a> Cx<'a> {
         only: Option<DefId>,
         name: &str,
     ) -> Option<(DefId, DefId)> {
+        if let Some(found) = self.trait_item_by_bounds(ty, only, name) {
+            return found;
+        }
         for info in self
             .impls
             .iter()
@@ -342,6 +347,9 @@ impl<'a> Cx<'a> {
 
     /// `true` when `ty` implements trait `tr` (by impl or built in).
     pub(crate) fn implements(&self, ty: &Ty, lang: &str) -> bool {
+        if matches!(ty, Ty::Opaque(_)) {
+            return self.bound_implements(ty, lang);
+        }
         let Some(tr) = self.lang_trait(lang) else {
             return false;
         };
@@ -388,6 +396,7 @@ impl<'a> Cx<'a> {
             // A handle names a registered instance; a prepared local owns one.
             Ty::Model(m) => !m.prepared,
             Ty::Adt(_) | Ty::Generic(..) => self.implements(ty, "Copy"),
+            Ty::Opaque(_) => self.bound_implements(ty, "Copy"),
             _ => false,
         }
     }
@@ -488,13 +497,8 @@ impl<'a> Cx<'a> {
                 Ty::Error
             }
             syn::Type::Path(p) => {
-                if p.qself.is_some() {
-                    self.error(
-                        codes::ASSOC_TYPE,
-                        span,
-                        "qualified paths in types are not supported",
-                    );
-                    return Ty::Error;
+                if let Some(q) = &p.qself {
+                    return self.qualified_ty(module, self_ty, q, &p.path, file, span);
                 }
                 self.lower_path_ty(module, self_ty, &p.path, file, vars)
             }
@@ -618,6 +622,9 @@ impl<'a> Cx<'a> {
                 .and_then(|scope| scope.get(&segs[0]))
         {
             return t.clone();
+        }
+        if let Some(t) = self.assoc_path_ty(self_ty, &segs, span) {
+            return t;
         }
         let last = path.segments.last().expect("non-empty path");
         let Some(pr) = self.res.resolve_segments(module, &segs, Ns::Type) else {
@@ -1175,8 +1182,10 @@ impl<'a> Cx<'a> {
 
     fn lower_fn_instance(&mut self, id: FnId) {
         let (item, self_ty, args) = self.instance_keys[id.0 as usize].clone();
-        self.with_generics(item, &args.clone(), |cx| {
-            cx.lower_fn_instance_inner(id, item, self_ty, &args)
+        self.quietly_if_failed(item, |cx| {
+            cx.with_generics(item, &args.clone(), |cx| {
+                cx.lower_fn_instance_inner(id, item, self_ty, &args)
+            })
         });
     }
 
@@ -1233,6 +1242,7 @@ impl<'a> Cx<'a> {
                     self.adt(id);
                 }
                 DefKind::Fn => {
+                    self.check_definition(id);
                     let parent_kind = def.parent.map(|p| self.krate.def(p).kind);
                     if parent_kind == Some(DefKind::Trait) {
                         continue;

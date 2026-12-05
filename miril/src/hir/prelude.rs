@@ -52,8 +52,8 @@ impl Ord for Ordering {
 }
 
 #[lang = "Clone"] pub trait Clone { fn clone(&self) -> Self; }
-#[lang = "Copy"] pub trait Copy {}
-#[lang = "Eq"] pub trait Eq {}
+#[lang = "Copy"] pub trait Copy: Clone {}
+#[lang = "Eq"] pub trait Eq: PartialEq {}
 #[lang = "Hash"] pub trait Hash {}
 #[lang = "PartialEq"]
 pub trait PartialEq {
@@ -61,7 +61,7 @@ pub trait PartialEq {
     fn ne(&self, other: &Self) -> bool { !self.eq(other) }
 }
 #[lang = "PartialOrd"]
-pub trait PartialOrd {
+pub trait PartialOrd: PartialEq {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering>;
     fn lt(&self, other: &Self) -> bool { match self.partial_cmp(other) { Some(Ordering::Less) => true, _ => false } }
     fn le(&self, other: &Self) -> bool { match self.partial_cmp(other) { Some(Ordering::Less) | Some(Ordering::Equal) => true, _ => false } }
@@ -69,7 +69,7 @@ pub trait PartialOrd {
     fn ge(&self, other: &Self) -> bool { match self.partial_cmp(other) { Some(Ordering::Greater) | Some(Ordering::Equal) => true, _ => false } }
 }
 #[lang = "Ord"]
-pub trait Ord {
+pub trait Ord: Eq + PartialOrd {
     fn cmp(&self, other: &Self) -> Ordering;
     fn max(self, other: Self) -> Self { match self.cmp(&other) { Ordering::Greater => self, _ => other } }
     fn min(self, other: Self) -> Self { match self.cmp(&other) { Ordering::Greater => other, _ => self } }
@@ -129,6 +129,33 @@ impl Formatter {
         Ok(())
     }
 }
+
+// ---- Operator traits (`std::ops`). Their impls for primitive types are
+// built into the trait solver (`infer/traits.rs`); structs and enums
+// implement them to overload the operators.
+#[lang = "Add"] pub trait Add<Rhs = Self> { type Output; fn add(self, rhs: Rhs) -> Self::Output; }
+#[lang = "Sub"] pub trait Sub<Rhs = Self> { type Output; fn sub(self, rhs: Rhs) -> Self::Output; }
+#[lang = "Mul"] pub trait Mul<Rhs = Self> { type Output; fn mul(self, rhs: Rhs) -> Self::Output; }
+#[lang = "Div"] pub trait Div<Rhs = Self> { type Output; fn div(self, rhs: Rhs) -> Self::Output; }
+#[lang = "Rem"] pub trait Rem<Rhs = Self> { type Output; fn rem(self, rhs: Rhs) -> Self::Output; }
+#[lang = "BitAnd"] pub trait BitAnd<Rhs = Self> { type Output; fn bitand(self, rhs: Rhs) -> Self::Output; }
+#[lang = "BitOr"] pub trait BitOr<Rhs = Self> { type Output; fn bitor(self, rhs: Rhs) -> Self::Output; }
+#[lang = "BitXor"] pub trait BitXor<Rhs = Self> { type Output; fn bitxor(self, rhs: Rhs) -> Self::Output; }
+#[lang = "Shl"] pub trait Shl<Rhs = Self> { type Output; fn shl(self, rhs: Rhs) -> Self::Output; }
+#[lang = "Shr"] pub trait Shr<Rhs = Self> { type Output; fn shr(self, rhs: Rhs) -> Self::Output; }
+#[lang = "Neg"] pub trait Neg { type Output; fn neg(self) -> Self::Output; }
+#[lang = "Not"] pub trait Not { type Output; fn not(self) -> Self::Output; }
+#[lang = "AddAssign"] pub trait AddAssign<Rhs = Self> { fn add_assign(&mut self, rhs: Rhs); }
+#[lang = "SubAssign"] pub trait SubAssign<Rhs = Self> { fn sub_assign(&mut self, rhs: Rhs); }
+#[lang = "MulAssign"] pub trait MulAssign<Rhs = Self> { fn mul_assign(&mut self, rhs: Rhs); }
+#[lang = "DivAssign"] pub trait DivAssign<Rhs = Self> { fn div_assign(&mut self, rhs: Rhs); }
+#[lang = "RemAssign"] pub trait RemAssign<Rhs = Self> { fn rem_assign(&mut self, rhs: Rhs); }
+#[lang = "BitAndAssign"] pub trait BitAndAssign<Rhs = Self> { fn bitand_assign(&mut self, rhs: Rhs); }
+#[lang = "BitOrAssign"] pub trait BitOrAssign<Rhs = Self> { fn bitor_assign(&mut self, rhs: Rhs); }
+#[lang = "BitXorAssign"] pub trait BitXorAssign<Rhs = Self> { fn bitxor_assign(&mut self, rhs: Rhs); }
+#[lang = "ShlAssign"] pub trait ShlAssign<Rhs = Self> { fn shl_assign(&mut self, rhs: Rhs); }
+#[lang = "ShrAssign"] pub trait ShrAssign<Rhs = Self> { fn shr_assign(&mut self, rhs: Rhs); }
+// ---- end of operator traits
 
 impl Default for bool { fn default() -> bool { false } }
 impl Default for char { fn default() -> char { '\0' } }
@@ -379,6 +406,11 @@ pub mod std {
         pub fn take<T: Default>(dest: &mut T) -> T { let old = *dest; *dest = T::default(); old }
     }
     pub mod clone { pub use super::super::Clone; }
+    pub mod ops {
+        pub use super::super::{Add, Sub, Mul, Div, Rem, Neg, Not, BitAnd, BitOr, BitXor, Shl, Shr};
+        pub use super::super::{AddAssign, SubAssign, MulAssign, DivAssign, RemAssign};
+        pub use super::super::{BitAndAssign, BitOrAssign, BitXorAssign, ShlAssign, ShrAssign};
+    }
     pub mod default { pub use super::super::Default; }
     pub mod fmt {
         pub use super::super::Debug;

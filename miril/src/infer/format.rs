@@ -487,7 +487,7 @@ impl FnCx<'_, '_> {
         // A module type's `Debug` / `Display` impl writes into a
         // `Formatter` carrying the placeholder's options; as in Rust, the
         // impl itself decides whether to pad.
-        if let Ty::Adt(_) = &t {
+        if let Ty::Adt(_) | Ty::Opaque(_) = &t {
             let lang = if spec.debug { "Debug" } else { "Display" };
             if self.cx.implements(&t, lang) {
                 let sp = PSpan::call_site();
@@ -525,7 +525,7 @@ impl FnCx<'_, '_> {
         let o = self.fresh_ident("dbgout");
         let v = self.fresh_ident("dbgval");
         let body: syn::Expr = match &t {
-            Ty::Adt(_) | Ty::Generic(..) => {
+            Ty::Adt(_) | Ty::Generic(..) | Ty::Opaque(_) => {
                 if self.cx.trait_item(&t, "fmt_debug").is_none() {
                     let shown = self.show(&t);
                     self.error(

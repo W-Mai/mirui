@@ -85,6 +85,10 @@ pub enum Ty {
     Param(u32),
     /// Value of a const generic argument.
     ConstArg(i128),
+    /// A generic parameter, or a projection such as `T::Output`, while the
+    /// body of a generic item is checked against its bounds: a type known
+    /// only through them. Indexes the placeholders of that check.
+    Opaque(u32),
     /// `[T; N]` whose length `N` is a const generic parameter or an
     /// inference variable ([`Ty::Param`] / [`Ty::Infer`]); becomes
     /// [`Ty::Array`] once the length is known.
@@ -148,6 +152,24 @@ impl Ty {
         }
     }
 
+    /// Mentions a placeholder of a generic definition being checked.
+    pub fn contains_opaque(&self) -> bool {
+        match self {
+            Ty::Opaque(_) => true,
+            Ty::Tuple(ts) | Ty::Generic(_, ts) => ts.iter().any(Ty::contains_opaque),
+            Ty::ArrayParam(t, n) => t.contains_opaque() || n.contains_opaque(),
+            Ty::FnPtr(ps, r) => ps.iter().any(Ty::contains_opaque) || r.contains_opaque(),
+            Ty::Array(t, _)
+            | Ty::Slice(t)
+            | Ty::Ref(_, t)
+            | Ty::Option(t)
+            | Ty::Vec(t)
+            | Ty::Range(t, _) => t.contains_opaque(),
+            Ty::Result(a, b) => a.contains_opaque() || b.contains_opaque(),
+            _ => false,
+        }
+    }
+
     pub fn contains_error(&self) -> bool {
         match self {
             Ty::Error => true,
@@ -206,6 +228,7 @@ impl fmt::Display for Ty {
             }
             Ty::Param(i) => write!(f, "param#{i}"),
             Ty::ConstArg(n) => write!(f, "{n}"),
+            Ty::Opaque(i) => write!(f, "opaque#{i}"),
             Ty::ArrayParam(t, n) => write!(f, "[{t}; {n}]"),
             Ty::Option(t) => write!(f, "Option<{t}>"),
             Ty::Result(a, b) => write!(f, "Result<{a}, {b}>"),

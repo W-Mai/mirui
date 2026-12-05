@@ -27,6 +27,7 @@ pub struct ProgramIr {
     pub components: Vec<(String, ComponentStructIr)>,
     pub plain_structs: Vec<(String, ItemStruct)>,
     pub plain_impls: Vec<(String, syn::ItemImpl)>,
+    pub traits: Vec<(String, syn::ItemTrait)>,
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<(String, ComposeFnIr)>,
@@ -61,6 +62,9 @@ impl ProgramIr {
         }
         for i in ir.plain_impls {
             self.plain_impls.push((prefix.to_string(), i));
+        }
+        for t in ir.traits {
+            self.traits.push((prefix.to_string(), t));
         }
         self.models.extend(ir.models);
         self.model_impls.extend(ir.model_impls);

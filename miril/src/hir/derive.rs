@@ -110,11 +110,20 @@ fn with_generics(item: Item, generics: &syn::Generics) -> Item {
         return Item::Impl(imp);
     }
     let mut params = generics.clone();
+    // As rustc does: each type parameter must implement the derived trait.
+    let bound: Option<syn::TypeParamBound> = imp
+        .trait_
+        .as_ref()
+        .map(|(_, path, _)| syn::TypeParamBound::Trait(syn::parse_quote!(#path)));
     for p in params.params.iter_mut() {
         match p {
             syn::GenericParam::Type(t) => {
                 t.eq_token = None;
                 t.default = None;
+                if let Some(b) = &bound {
+                    t.colon_token.get_or_insert_with(Default::default);
+                    t.bounds.push(b.clone());
+                }
             }
             syn::GenericParam::Const(c) => {
                 c.eq_token = None;

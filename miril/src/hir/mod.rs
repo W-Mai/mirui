@@ -32,6 +32,9 @@ pub enum DefKind {
     Trait,
     Impl,
     TypeAlias,
+    /// An associated type of a trait (bounds, optional default) or of an
+    /// impl (its value).
+    AssocTy,
     Macro,
     /// A role function (`#[compose]`, `#[system]`, ...) compiled by the DSL path.
     RoleFn,
@@ -77,6 +80,14 @@ pub enum ItemNode {
     },
     Trait {
         items: Vec<DefId>,
+        /// `trait Foo<T>` parameters and `where` clauses.
+        generics: Box<syn::Generics>,
+        /// `trait Foo: Bar + Baz`.
+        supertraits: Vec<syn::TypeParamBound>,
+    },
+    AssocTy {
+        bounds: Vec<syn::TypeParamBound>,
+        ty: Option<Box<syn::Type>>,
     },
     Impl {
         self_ty: Box<syn::Type>,
@@ -316,7 +327,7 @@ impl Builder<'_> {
     fn push_child(&mut self, parent: DefId, child: DefId) {
         match &mut self.defs[parent.0 as usize].node {
             ItemNode::Mod { items, .. }
-            | ItemNode::Trait { items }
+            | ItemNode::Trait { items, .. }
             | ItemNode::Impl { items, .. } => items.push(child),
             ItemNode::Enum { variants, .. } => variants.push(child),
             _ => {}
@@ -676,7 +687,11 @@ impl Builder<'_> {
                         lang: lang_attr(&t.attrs),
                         ..Default::default()
                     },
-                    ItemNode::Trait { items: Vec::new() },
+                    ItemNode::Trait {
+                        items: Vec::new(),
+                        generics: Box::new(t.generics),
+                        supertraits: t.supertraits.into_iter().collect(),
+                    },
                 );
                 for ti in t.items {
                     let ispan = Span::of_node(file, &ti);
@@ -715,11 +730,29 @@ impl Builder<'_> {
                                 },
                             );
                         }
-                        syn::TraitItem::Type(_) => self.diags.error(
-                            codes::ASSOC_TYPE,
-                            ispan,
-                            "associated types are not supported in dynamic modules",
-                        ),
+                        syn::TraitItem::Type(a) => {
+                            if !a.generics.params.is_empty() {
+                                self.diags.error(
+                                    codes::GENERICS,
+                                    ispan,
+                                    "generic associated types are not supported in dynamic modules",
+                                );
+                            }
+                            self.add(
+                                id,
+                                module,
+                                file,
+                                DefKind::AssocTy,
+                                a.ident.to_string(),
+                                ispan,
+                                true,
+                                DefAttrs::default(),
+                                ItemNode::AssocTy {
+                                    bounds: a.bounds.into_iter().collect(),
+                                    ty: a.default.map(|(_, t)| Box::new(t)),
+                                },
+                            );
+                        }
                         other => self.diags.error(
                             codes::UNSUPPORTED_ITEM,
                             Span::of_node(file, &other),
@@ -805,11 +838,29 @@ impl Builder<'_> {
                                 },
                             );
                         }
-                        syn::ImplItem::Type(_) => self.diags.error(
-                            codes::ASSOC_TYPE,
-                            ispan,
-                            "associated types are not supported in dynamic modules",
-                        ),
+                        syn::ImplItem::Type(a) => {
+                            if !a.generics.params.is_empty() {
+                                self.diags.error(
+                                    codes::GENERICS,
+                                    ispan,
+                                    "generic associated types are not supported in dynamic modules",
+                                );
+                            }
+                            self.add(
+                                id,
+                                module,
+                                file,
+                                DefKind::AssocTy,
+                                a.ident.to_string(),
+                                ispan,
+                                true,
+                                DefAttrs::default(),
+                                ItemNode::AssocTy {
+                                    bounds: Vec::new(),
+                                    ty: Some(Box::new(a.ty)),
+                                },
+                            );
+                        }
                         other => self.diags.error(
                             codes::UNSUPPORTED_ITEM,
                             Span::of_node(file, &other),

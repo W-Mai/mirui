@@ -472,6 +472,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             return FnId(0);
         }
+        let (item, self_ty, args) = self.cx.resolve_trait_call(item, self_ty, args);
+        if !self.cx.check_bounds(item, self_ty.as_ref(), &args, span) {
+            return FnId(0);
+        }
         self.cx.instance_with(item, self_ty, args)
     }
 
@@ -1167,6 +1171,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 }
                 let e = self.expr(&u.expr, expected);
                 let t = self.shallow(&e.ty);
+                let e = match self.overloaded_unary("Neg", "neg", e, span) {
+                    Ok(e) => return e,
+                    Err(e) => *e,
+                };
                 let ok = match &t {
                     Ty::Int(k) => k.signed(),
                     Ty::Float(_) | Ty::Error => true,
@@ -1187,6 +1195,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             syn::UnOp::Not(_) => {
                 let e = self.expr(&u.expr, expected);
                 let t = self.shallow(&e.ty);
+                let e = match self.overloaded_unary("Not", "not", e, span) {
+                    Ok(e) => return e,
+                    Err(e) => *e,
+                };
                 if !(matches!(t, Ty::Bool | Ty::Int(_) | Ty::Error) || self.vars.is_int_var(&t)) {
                     let shown = self.show(&t);
                     self.error(
@@ -1309,6 +1321,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Ty::Unit,
                     span,
                 );
+            }
+            if self.overloadable(&lt) {
+                let r = self.expr(&b.right, None);
+                match self.overloaded_binary(op, true, place, r, span) {
+                    Ok(e) => return e,
+                    Err(operands) => return err_expr(operands.0.span),
+                }
             }
             let rhs = if matches!(op, BinOp::Shl | BinOp::Shr) {
                 self.expr(&b.right, None)
@@ -1433,6 +1452,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
         } else {
             (l, r)
+        };
+        let (l, r) = match self.overloaded_binary(op, false, l, r, span) {
+            Ok(e) => return e,
+            Err(operands) => *operands,
         };
         let r = self.coerce(r, &lt);
         self.check_arith(op, &l.ty, &r.ty, span);
@@ -1632,7 +1655,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 );
                 err_expr(span)
             }
-            Ty::Adt(_) | Ty::Generic(..) => self.trait_comparison(op, l, r, span),
+            Ty::Adt(_) | Ty::Generic(..) | Ty::Opaque(_) => self.trait_comparison(op, l, r, span),
             Ty::Tuple(ts) if !ts.is_empty() && !matches!(op, BinOp::Eq | BinOp::Ne) => {
                 self.tuple_ordering(op, l, r, ts.len(), span)
             }
@@ -1725,7 +1748,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     span,
                     format!("`{}` needs `{tr}` on `{shown}`", op.symbol()),
                 )
-                .help(format!("add `#[derive({tr})]` to the type")),
+                .help(self.comparison_help(&t, tr)),
             );
             return err_expr(span);
         };
@@ -3130,6 +3153,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
             ValueTarget::SelfCtor(t) => self.unit_ctor(t, 0, span),
             ValueTarget::Assoc(owner, item) => {
                 let def = self.cx.def(item);
+                if let Some(e) = self.bound_const(&owner, item, span) {
+                    return e;
+                }
                 match def.kind {
                     DefKind::Const => match self.cx.const_value(item) {
                         Some((ty, _)) => mk(ExprKind::Const(item), ty, span),
@@ -3784,6 +3810,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         for (a, t) in args.iter().zip(params) {
             lowered.push(self.expr_coerce(a, t));
         }
+        let sig = self.settle_projections(item, self_ty.as_ref(), &gargs, sig);
         if self.in_const
             && !self.cx.def(item).attrs.is_const_fn
             && !self.cx.def(item).attrs.intrinsic
@@ -3808,7 +3835,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             } else {
                 format!("{owner}::{}", def.name)
             })
-        } else if !gargs.is_empty() {
+        } else if !gargs.is_empty() || self_ty.as_ref().is_some_and(Ty::contains_infer) {
+            // A method of a type still being inferred is named once it is known.
             Callee::Fn(self.pending_instance(item, self_ty, gargs))
         } else {
             Callee::Fn(self.cx.instance(item, self_ty))

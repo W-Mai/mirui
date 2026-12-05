@@ -65,6 +65,7 @@ codes! {
     NOT_CONST = "M0219", help = "call only `const fn` functions and use literal operands inside `const` and `static` items";
     CONST_EVAL = "M0220";
     MACRO_EXPANSION = "M0221";
+    TRAIT_BOUND = "M0222", help = "add the missing bound to the generic parameter, or implement the trait for the type";
 
     // Rejected constructs (design §6, marked ↪).
     GENERICS = "M0300", help = "write the function or type for each concrete type it is used with";

@@ -44,14 +44,19 @@ pub(crate) struct MonoState {
     /// Types of the const parameters in each generic scope, parallel to
     /// `Cx::generic_scopes`.
     const_tys: Vec<HashMap<String, Ty>>,
+    /// The item whose parameters each generic scope binds, parallel to
+    /// `Cx::generic_scopes`.
+    pub(crate) scope_items: Vec<DefId>,
+    /// Bounds, impl selection and the check of generic definitions.
+    pub(crate) traits: super::traits::TraitState,
 }
 
-fn own_generics(node: &ItemNode) -> Option<&syn::Generics> {
+pub(crate) fn own_generics(node: &ItemNode) -> Option<&syn::Generics> {
     match node {
         ItemNode::Fn { sig, .. } => Some(&sig.generics),
         ItemNode::Struct(s) => Some(&s.generics),
         ItemNode::Enum { item, .. } => Some(&item.generics),
-        ItemNode::Impl { generics, .. } => Some(generics),
+        ItemNode::Impl { generics, .. } | ItemNode::Trait { generics, .. } => Some(generics),
         _ => None,
     }
 }
@@ -125,15 +130,15 @@ pub(crate) fn impl_matches(pattern: &Ty, ty: &Ty) -> bool {
 }
 
 impl Cx<'_> {
-    /// Generic parameters of `item`: for a method of a generic impl, the
-    /// impl's parameters first, then the item's own.
+    /// Generic parameters of `item`: for an item of a generic impl or
+    /// trait, the impl's or trait's parameters first, then the item's own.
     pub(crate) fn params_of(&self, item: DefId) -> Vec<GenericParam> {
         let def = self.krate.def(item);
         let mut out = Vec::new();
-        if def.kind == DefKind::Fn
+        if matches!(def.kind, DefKind::Fn | DefKind::Const | DefKind::AssocTy)
             && let Some(parent) = def.parent
             && let Some(g) = own_generics(&self.krate.def(parent).node)
-            && self.krate.def(parent).kind == DefKind::Impl
+            && matches!(self.krate.def(parent).kind, DefKind::Impl | DefKind::Trait)
         {
             params_in(g, &mut out);
         }
@@ -168,11 +173,13 @@ impl Cx<'_> {
             .collect();
         self.generic_scopes.push(scope);
         self.mono.const_tys.push(const_tys);
+        self.mono.scope_items.push(item);
     }
 
     pub(crate) fn pop_generic_scope(&mut self) {
         self.generic_scopes.pop();
         self.mono.const_tys.pop();
+        self.mono.scope_items.pop();
     }
 
     /// Run `f` with the generic parameters of `item` as [`Ty::Param`]s: the
@@ -709,6 +716,20 @@ impl FnCx<'_, '_> {
         let Some(parent) = self.cx.def(item).parent else {
             return;
         };
+        if self.cx.def(parent).kind == DefKind::Trait {
+            // A trait's own item: its parameters are the trait's arguments
+            // for `Self`, when the bound or the only impl gives them.
+            let st = self.shallow(st);
+            let n = self.cx.params_of(parent).len().min(args.len());
+            if n > 0
+                && let Some(targs) = self.cx.trait_args_of(&st, parent)
+            {
+                for (a, t) in args[..n].iter().zip(targs) {
+                    self.vars.unify(a, &t);
+                }
+            }
+            return;
+        }
         if self.cx.def(parent).kind != DefKind::Impl || self.cx.params_of_impl(parent).is_empty() {
             return;
         }

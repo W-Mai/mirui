@@ -167,9 +167,11 @@ pub struct ModuleIr {
     /// Component declarations in this source module.
     pub components: Vec<ComponentStructIr>,
     pub plain_structs: Vec<ItemStruct>,
-    /// Inherent `impl` blocks of plain structs and enums; only the typed
-    /// pipeline compiles them.
+    /// `impl` blocks of plain structs and enums (inherent and trait
+    /// impls); only the typed pipeline compiles them.
     pub plain_impls: Vec<syn::ItemImpl>,
+    /// Trait definitions; only the typed pipeline compiles them.
+    pub traits: Vec<syn::ItemTrait>,
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<ComposeFnIr>,
@@ -401,12 +403,11 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     reject_model_impl_options(&attribute_arguments(attr))?;
                     validate_model_methods(item_impl)?;
                     module.model_impls.push(parse_model_impl(item_impl)?);
-                } else if item_impl.trait_.is_none() {
-                    module.plain_impls.push(item_impl.clone());
                 } else if !is_default_via_new(item_impl) {
-                    return Err(unsupported_impl(item_impl));
+                    module.plain_impls.push(item_impl.clone());
                 }
             }
+            Item::Trait(item_trait) => module.traits.push(item_trait.clone()),
             Item::Fn(item_fn) => {
                 if let Some(compose_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "compose")) {
                     let exported = parse_compose_export(&attribute_arguments(compose_attr))?;
