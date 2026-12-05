@@ -693,6 +693,15 @@ fn module_items_resolve_at_their_real_and_reexported_paths() {
     assert!(r.has_module("mirui", "anim::ease"));
     assert!(r.has_module("mirui", "prelude"));
     assert!(r.find_fn("mirui", "core::i18n::locale").is_some());
+    // Feature namespaces sit at their native module paths.
+    let mut r = r;
+    r.register::<mirui::api::MiruiAudio>().unwrap();
+    r.register::<mirui::api::MiruiPersistence>().unwrap();
+    assert_eq!(r.mounted_at("mirui", "audio"), Some("mirui_audio"));
+    assert_eq!(
+        r.mounted_at("mirui", "core::persistence"),
+        Some("mirui_persistence")
+    );
 }
 
 #[test]

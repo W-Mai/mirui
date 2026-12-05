@@ -5,6 +5,7 @@ const POINT: TyRef = TyRef::Named(TypePath::new("demo", "Point"));
 
 const DESC: ApiDescription = ApiDescription {
     namespace: "demo",
+    mount: "",
     version: 1,
     types: &[TypeDesc {
         name: "Point",

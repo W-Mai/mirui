@@ -5,6 +5,7 @@ use mirui_schema::api::*;
 
 static DESC: ApiDescription = ApiDescription {
     namespace: "demo_ext",
+    mount: "",
     version: 3,
     types: &[TypeDesc {
         name: "Knob",

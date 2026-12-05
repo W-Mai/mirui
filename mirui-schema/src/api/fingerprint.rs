@@ -278,6 +278,7 @@ macro_rules! each {
 pub const fn description_fingerprint(d: &ApiDescription) -> u64 {
     let mut h = u16_(FNV_OFFSET_BASIS, API_FORMAT_VERSION);
     h = str_(h, d.namespace);
+    h = str_(h, d.mount);
     h = u32_(h, d.version);
     each!(h, d.types, type_desc);
     each!(h, d.impls, impl_desc);

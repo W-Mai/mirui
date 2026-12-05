@@ -669,6 +669,10 @@ impl<'a> Resolver<'a> {
                         } else {
                             format!("{base}::{name}")
                         };
+                        // A feature namespace mounted here (`mirui::audio`
+                        // is `mirui_audio`) continues at the same path, which
+                        // its items are described under.
+                        let ext = self.catalog.mounted_at(ext, &path).unwrap_or(ext);
                         return Some(Res::Extern(ExternRes::Module(
                             ext,
                             self.intern_module(&path),

@@ -271,6 +271,15 @@ pub trait ApiCatalog {
             .find(|d| d.namespace == namespace)
     }
 
+    /// The namespace mounted at `path` inside `namespace` (see
+    /// [`ApiDescription::mount`]): `("mirui", "audio")` → `"mirui_audio"`.
+    fn mounted_at(&self, namespace: &str, path: &str) -> Option<&'static str> {
+        self.descriptions().iter().find_map(|d| {
+            let rest = d.mount.strip_prefix(namespace)?.strip_prefix("::")?;
+            (rest == path).then_some(d.namespace)
+        })
+    }
+
     fn find_type(&self, namespace: &str, name: &str) -> Option<&'static TypeDesc> {
         self.description(namespace)?
             .types

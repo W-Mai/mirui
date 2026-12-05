@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 6;
+pub const API_FORMAT_VERSION: u16 = 7;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -440,6 +440,11 @@ pub struct ComposeDesc {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ApiDescription {
     pub namespace: &'static str,
+    /// Module path at which a feature namespace's items appear in the crate
+    /// that re-exports them: `"mirui::audio"` for `mirui_audio`, so
+    /// `mirui::audio::Waveform` names its `Waveform`. Empty for a namespace
+    /// reached by its own name.
+    pub mount: &'static str,
     pub version: u32,
     /// [`description_fingerprint`] of the other fields.
     pub fingerprint: u64,
@@ -463,6 +468,7 @@ pub struct ApiDescription {
 impl ApiDescription {
     pub const EMPTY: Self = Self {
         namespace: "",
+        mount: "",
         version: 0,
         fingerprint: 0,
         types: &[],

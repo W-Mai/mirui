@@ -337,6 +337,7 @@ crate::native_manifest! {
 crate::native_manifest! {
     pub MiruiAudio;
     namespace = "mirui_audio";
+    mount = "mirui::audio";
     version = 1;
     types: [
         crate::audio::bank::Waveform,
@@ -360,6 +361,7 @@ crate::native_manifest! {
 crate::native_manifest! {
     pub MiruiPersistence;
     namespace = "mirui_persistence";
+    mount = "mirui::core::persistence";
     version = 1;
     commands: [
         crate::core::persistence::commands::PersistenceCommands,

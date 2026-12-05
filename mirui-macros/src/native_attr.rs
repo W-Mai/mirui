@@ -2345,6 +2345,8 @@ struct Manifest {
     vis: Visibility,
     name: Ident,
     namespace: Option<LitStr>,
+    /// `mount = "crate::module"`: where a feature namespace's items appear.
+    mount: Option<LitStr>,
     version: Expr,
     sections: Vec<(Ident, Vec<Type>)>,
     /// `alias = target`: a public re-export path and the defining path, both
@@ -2358,6 +2360,7 @@ impl Parse for Manifest {
         let name: Ident = input.parse()?;
         input.parse::<Token![;]>()?;
         let mut namespace = None;
+        let mut mount = None;
         let mut version: Expr = syn::parse_quote!(0);
         let mut sections = Vec::new();
         let mut aliases = Vec::new();
@@ -2367,6 +2370,10 @@ impl Parse for Manifest {
                 "namespace" => {
                     input.parse::<Token![=]>()?;
                     namespace = Some(input.parse()?);
+                }
+                "mount" => {
+                    input.parse::<Token![=]>()?;
+                    mount = Some(input.parse()?);
                 }
                 "version" => {
                     input.parse::<Token![=]>()?;
@@ -2404,6 +2411,7 @@ impl Parse for Manifest {
             vis,
             name,
             namespace,
+            mount,
             version,
             sections,
             aliases,
@@ -2435,6 +2443,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
             .or_else(|| std::env::var("CARGO_CRATE_NAME").ok())
             .unwrap_or_else(|| "crate".into());
         let version = &m.version;
+        let mount = m.mount.as_ref().map(|l| l.value()).unwrap_or_default();
         let section = |key: &str| -> Vec<Type> {
             m.sections
                 .iter()
@@ -2598,6 +2607,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                 };
                 const DESC: #p::ApiDescription = #p::ApiDescription {
                     namespace: #ns,
+                    mount: #mount,
                     version: #version,
                     fingerprint: 0,
                     types: #types_d,

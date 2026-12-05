@@ -231,6 +231,7 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
     w.0.extend_from_slice(MAGIC);
     w.u16(super::API_FORMAT_VERSION);
     w.str(d.namespace);
+    w.str(d.mount);
     w.u32(d.version);
     w.u64(d.fingerprint);
     w.list(d.types, |w, t| w.type_desc(t));
@@ -552,6 +553,7 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
     }
     let desc = ApiDescription {
         namespace: r.str()?,
+        mount: r.str()?,
         version: r.u32()?,
         fingerprint: r.u64()?,
         types: r.list(|r| r.type_desc())?,
