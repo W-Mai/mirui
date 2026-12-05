@@ -1,12 +1,14 @@
 //! A module-local component holding a described `Motion`: inserted by a
 //! typed system, stepped in place every frame with `step_motion` and
-//! removed when done, as native code does; a VM frame that only steps the
-//! motions allocates nothing.
+//! removed when done, as native code does, with the frame time read through
+//! `res!(optional ..)`; a VM frame that only steps the motions allocates
+//! nothing.
 
 use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::{DeltaTimeMs, Entity};
 use mirui::ui::{IdMap, Style};
+use mirvm::format::{Inst, Op};
 use mirvm::runtime::VmLocalComponents;
 use mirvm::{MirvmAppExt, Module, VmRuntime};
 
@@ -28,6 +30,20 @@ fn motions_in_components_step_and_retire_like_native() {
         .compile_str(SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
+    // The typed pipeline compiled `pulse`: the frame time is read through
+    // the resource's described optional read, not the built-in read.
+    let view = module.view().unwrap();
+    let header = view
+        .get_function(view.find_function("pulse").unwrap())
+        .unwrap();
+    let ops: Vec<Op> = view
+        .function_code(header)
+        .unwrap()
+        .chunks_exact(4)
+        .filter_map(|bytes| Inst::from_bytes(bytes.try_into().unwrap()))
+        .map(|inst| inst.op)
+        .collect();
+    assert!(ops.contains(&Op::NativeCall) && !ops.contains(&Op::ReadBuiltinRes));
 
     let mut aot = App::headless(40, 16);
     aot.with_default_widgets();
@@ -55,8 +71,15 @@ fn motions_in_components_step_and_retire_like_native() {
     let mut stepped_frames = 0;
     let mut had = [false; 2];
     for frame in 0..40u32 {
-        aot.world.insert_resource(DeltaTimeMs(10));
-        vm.world.insert_resource(DeltaTimeMs(10));
+        // Every third frame runs without the resource: the optional read
+        // gives `None` and the system falls back to 16 ms.
+        for world in [&mut aot.world, &mut vm.world] {
+            if frame % 3 == 2 {
+                world.remove_resource::<DeltaTimeMs>();
+            } else {
+                world.insert_resource(DeltaTimeMs(10));
+            }
+        }
         aot.step();
         let allocations = tracking_allocator::tracked_allocations(|| {
             vm.step();

@@ -52,7 +52,11 @@ impl FnCx<'_, '_> {
                     continue;
                 }
                 Ok(ComposeParamKind::ResourceRead(ty)) => {
-                    prologue.extend(self.read_resource(&pt.pat, &ty, span));
+                    prologue.extend(self.read_resource(&pt.pat, &ty, false, span));
+                    continue;
+                }
+                Ok(ComposeParamKind::ResourceOptional(ty)) => {
+                    prologue.extend(self.read_resource(&pt.pat, &ty, true, span));
                     continue;
                 }
                 Ok(ComposeParamKind::ResourceMut(ty)) => {
@@ -121,16 +125,35 @@ impl FnCx<'_, '_> {
     }
 
     /// `let name = <resource>;` for `name: res!(T)`: native code reads the
-    /// resource in place, and nothing changes it while a system runs.
-    fn read_resource(&mut self, pat: &syn::Pat, ty: &syn::Type, span: Span) -> Option<Stmt> {
+    /// resource in place, and nothing changes it while a system runs. With
+    /// `optional` (`res!(optional T)`), an `Option<T>` that is `None` when
+    /// the world has no such resource.
+    fn read_resource(
+        &mut self,
+        pat: &syn::Pat,
+        ty: &syn::Type,
+        optional: bool,
+        span: Span,
+    ) -> Option<Stmt> {
         let (r, entry) = self.described_resource(ty, span)?;
-        let rty = self.cx.ty_from_ref(&r.ty, span);
+        let mut rty = self.cx.ty_from_ref(&r.ty, span);
+        let get = entry.id.unwrap_or(0);
+        let (id, item) = if optional {
+            rty = Ty::Option(Box::new(rty));
+            // `ResourceSet` of a writable resource, then `ResourceTryGet`.
+            (
+                get + 1 + u16::from(r.writable),
+                mirui_schema::api::CallableRef::ResourceTryGet(entry.item),
+            )
+        } else {
+            (get, mirui_schema::api::CallableRef::ResourceGet(entry.item))
+        };
         let init = mk(
             ExprKind::Call {
                 callee: Callee::Native {
                     namespace: entry.namespace,
-                    id: entry.id.unwrap_or(0),
-                    item: mirui_schema::api::CallableRef::ResourceGet(entry.item),
+                    id,
+                    item,
                 },
                 args: Vec::new(),
             },

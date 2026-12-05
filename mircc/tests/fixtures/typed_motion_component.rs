@@ -35,8 +35,15 @@ pub fn start(rows: query!(Entity, Seed; without Started;), c: commands!()) {
 }
 
 #[system(order = Animation, export)]
-pub fn pulse(delta: res!(DeltaTimeMs), rows: query!(Entity, mut Pulse, mut Style), c: commands!()) {
-    let ms = delta.0;
+pub fn pulse(
+    delta: res!(optional DeltaTimeMs),
+    rows: query!(Entity, mut Pulse, mut Style),
+    c: commands!(),
+) {
+    let ms = match delta {
+        Some(delta) => delta.0,
+        None => 16,
+    };
     for (e, pulse, style) in rows {
         let mut motion = pulse.0;
         let frame = mirui::__macro_support::step_motion(&mut motion, ms);

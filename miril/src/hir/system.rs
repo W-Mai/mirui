@@ -125,8 +125,8 @@ pub struct Described {
 /// Whether `f` is a `#[system]` or `#[event]` typed code compiles: no
 /// generics, no result (an event handler may return `bool`, which decides
 /// a bubbling event as a native `bool` callback does), and every parameter a `query!` over local or
-/// described components, a `model!` of a local model, a `res!` or
-/// `res!(mut ..)` the API catalog describes or a `commands!` used only for local or described components; an event
+/// described components, a `model!` of a local model, a `res!`,
+/// `res!(mut ..)` or `res!(optional ..)` the API catalog describes or a `commands!` used only for local or described components; an event
 /// handler may also take its described `event!`, its `entity!()` and
 /// scalar installation parameters.
 pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
@@ -169,9 +169,11 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                     }) && q.filters.iter().all(|f| queried(&f.ty))
                 }
                 Ok(ComposeParamKind::ModelRead(ty)) => named(&ty, &locals.models),
-                Ok(ComposeParamKind::ResourceRead(ty) | ComposeParamKind::ResourceMut(ty)) => {
-                    last(&ty, &described.resources)
-                }
+                Ok(
+                    ComposeParamKind::ResourceRead(ty)
+                    | ComposeParamKind::ResourceMut(ty)
+                    | ComposeParamKind::ResourceOptional(ty),
+                ) => last(&ty, &described.resources),
                 Ok(ComposeParamKind::Event(ty)) => {
                     event && (named(&ty, &locals.events) || last(&ty, &described.events))
                 }
