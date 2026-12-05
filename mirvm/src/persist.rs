@@ -4,7 +4,9 @@
 //! A module lists its persistent Models with their persisted fields and type
 //! codes ([`persist_ty`]). Each root with a key registers with the app's
 //! persistence registry after its initialiser ran, restoring a stored record
-//! first; an owned child is saved inside its owner's record. A record is
+//! first; an owned child is saved inside its owner's record, and an owned
+//! list as the sequence of its items' records, as `ModelList` saves. A
+//! record is
 //! prepared completely, allocating its strings and vectors, before any field
 //! changes; a missing field keeps its value and an incompatible one is
 //! reported and kept, as for generated Models.
@@ -85,6 +87,12 @@ fn field_schema(view: &ModuleView<'_>, ty: &[u8], depth: usize) -> Result<Vec<u8
     if ty[0] == persist_ty::RECORD {
         return record_schema(view, u16::from_le_bytes([ty[1], ty[2]]), depth + 1);
     }
+    if ty[0] == persist_ty::MODEL_LIST {
+        let item = record_schema(view, u16::from_le_bytes([ty[1], ty[2]]), depth + 1)?;
+        let mut out = alloc::vec![persist_ty::SEQUENCE];
+        sized(&mut out, &item);
+        return Ok(out);
+    }
     let mut out = Vec::new();
     type_schema(ty, &mut out);
     Ok(out)
@@ -151,21 +159,39 @@ struct Encoder<'a> {
 }
 
 impl Encoder<'_> {
-    fn record(&self, writer: &mut Writer<'_>, model: u16, depth: usize) -> Result<()> {
+    /// Encode the record of instance `instance` of `model`.
+    fn record(
+        &self,
+        writer: &mut Writer<'_>,
+        model: u16,
+        instance: ModelSlotId,
+        depth: usize,
+    ) -> Result<()> {
         if depth > persist_ty::MAX_DEPTH {
             return Err(PersistenceError::Encoding);
         }
         let entry = entry_of(&self.view, model).ok_or(PersistenceError::Encoding)?;
         let slot = self
-            .slots
-            .get(usize::from(model))
-            .and_then(|&slot| self.rt.get_model_slot(slot))
+            .rt
+            .get_model_slot(instance)
             .ok_or(PersistenceError::ModelBusy)?;
         for field in entry.fields().flatten() {
             writer.sized(|writer| {
                 if field.ty[0] == persist_ty::RECORD {
                     let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
-                    return self.record(writer, child, depth + 1);
+                    let child_slot =
+                        child_slot(self.rt, &self.view, self.slots, model, instance, child)
+                            .ok_or(PersistenceError::Encoding)?;
+                    return self.record(writer, child, child_slot, depth + 1);
+                }
+                if field.ty[0] == persist_ty::MODEL_LIST {
+                    let item = u16::from_le_bytes([field.ty[1], field.ty[2]]);
+                    let items = self.rt.list_items(instance, field.slot)?;
+                    writer.count(items.len())?;
+                    for item_slot in items {
+                        writer.sized(|writer| self.record(writer, item, item_slot, depth + 1))?;
+                    }
+                    return Ok(());
                 }
                 let values: Vec<Val> = slot
                     .fields
@@ -304,7 +330,58 @@ struct Prepared {
     values: Vec<Val>,
 }
 
+/// The items prepared for one owned list, waiting to replace its items.
+struct PreparedList {
+    owner: ModelSlotId,
+    list: u16,
+    items: Vec<ModelSlotId>,
+}
+
+/// What restoring one record prepares before anything changes.
+#[derive(Default)]
+struct Restore {
+    fields: Vec<Prepared>,
+    lists: Vec<PreparedList>,
+    /// Item slots made for the restored lists.
+    made: Vec<ModelSlotId>,
+}
+
+/// The slot of the instance `instance` (of `model`) owns as `child`: its
+/// own, for an item, else the declaration's.
+fn child_slot(
+    rt: &VmRuntime,
+    view: &ModuleView<'_>,
+    slots: &[ModelSlotId],
+    model: u16,
+    instance: ModelSlotId,
+    child: u16,
+) -> Option<ModelSlotId> {
+    let slot = rt.get_model_slot(instance)?;
+    if !slot.item {
+        return slots.get(usize::from(child)).copied();
+    }
+    let position = view
+        .iter_models()
+        .nth(usize::from(model))
+        .flatten()?
+        .children()
+        .position(|entry| entry == child)?;
+    slot.children.get(position).copied().flatten()
+}
+
 impl VmRuntime {
+    /// The item slots of `instance`'s owned list `list`, in order.
+    fn list_items(&self, instance: ModelSlotId, list: u16) -> Result<Vec<ModelSlotId>> {
+        let model = self
+            .get_model_slot(instance)
+            .and_then(|slot| slot.model.as_ref())
+            .ok_or(PersistenceError::Encoding)?;
+        if !model.ready(false) {
+            return Err(PersistenceError::ModelBusy);
+        }
+        crate::lang::model_list::list_items(self, instance, list).ok_or(PersistenceError::Encoding)
+    }
+
     fn module_parts(
         &self,
         module: ModuleId,
@@ -329,7 +406,9 @@ impl VmRuntime {
             view,
             slots: &slots,
         };
-        archive::encode_with_schema(&schema, output, |writer| encoder.record(writer, model, 0))
+        archive::encode_with_schema(&schema, output, |writer| {
+            encoder.record(writer, model, slot, 0)
+        })
     }
 
     /// Register the persistent roots of `module` that are not registered
@@ -409,28 +488,35 @@ impl VmRuntime {
         }
     }
 
-    /// Restore `model` from a stored record: prepare every field, then
-    /// replace the live values and notify their observers.
+    /// Restore `model` from a stored record: prepare every field and
+    /// every list item, then replace the live values and items and notify
+    /// their observers, one update per tree.
     fn restore_record(&mut self, module: ModuleId, model: u16, stored: &[u8]) -> Result<()> {
         let (bytes, slots) = self
             .module_parts(module)
             .ok_or(PersistenceError::Unregistered)?;
         let view = bytes.view().ok_or(PersistenceError::Unregistered)?;
         let root = archive::Archive::parse(stored)?.root();
-        let mut prepared = Vec::new();
-        let result = self.prepare_record(module, &view, &slots, model, root, &mut prepared, 0);
+        let slot = *slots
+            .get(usize::from(model))
+            .ok_or(PersistenceError::Unregistered)?;
+        let mut restore = Restore::default();
+        let result = self.prepare_record(module, &view, &slots, model, slot, root, &mut restore, 0);
         if let Err(error) = result {
-            for values in prepared {
+            for values in restore.fields {
                 self.drop_values(module, &values.values);
+            }
+            for slot in restore.made {
+                self.release_item_slot(slot);
             }
             return Err(error);
         }
-        let mut changed = Vec::new();
+        let mut trees: Vec<Rc<mirui::core::model::DynModel>> = Vec::new();
         for Prepared {
             slot,
             first,
             values,
-        } in prepared
+        } in restore.fields
         {
             for (offset, value) in values.into_iter().enumerate() {
                 let index = first + offset as u16;
@@ -445,21 +531,88 @@ impl VmRuntime {
                     self.drop_values(module, &[old]);
                 }
             }
-            if !changed.contains(&slot) {
-                changed.push(slot);
+            if let Some(model) = self.get_model_slot(slot).and_then(|s| s.model.clone())
+                && !trees.iter().any(|tree| tree.same_tree(&model))
+            {
+                trees.push(model);
             }
         }
-        for slot in changed {
-            if let Some(instance) = self.get_model_slot(slot) {
-                // The restored values reach their observers through the
-                // instance's root, as an accepted update's do, which marks
-                // the candidate.
-                if let Some(model) = instance.model.clone()
-                    && model.ready(true)
-                {
-                    model.update(|_| true);
-                }
+        // Only lists whose owner is in a tree are loaded; the others belong
+        // to restored items and are part of their values.
+        let lists = core::mem::take(&mut restore.lists);
+        let item_lists = |owner: ModelSlotId, list: u16| {
+            lists
+                .iter()
+                .find(|prepared| prepared.owner == owner && prepared.list == list)
+                .map(|prepared| prepared.items.clone())
+                .unwrap_or_default()
+        };
+        let mut loads = Vec::new();
+        for prepared in &lists {
+            let Some(owner) = self
+                .get_model_slot(prepared.owner)
+                .and_then(|slot| slot.model.clone())
+            else {
+                continue;
+            };
+            let values: Option<Vec<_>> = prepared
+                .items
+                .iter()
+                .map(|&item| {
+                    crate::lang::model_list::item_node(self, item, &item_lists)
+                        .map(mirui::core::model::DynRoot::new)
+                })
+                .collect();
+            if !trees.iter().any(|tree| tree.same_tree(&owner)) {
+                trees.push(Rc::clone(&owner));
             }
+            loads.push((owner, prepared.list, values.unwrap_or_default()));
+        }
+        // The restored values reach their observers through each tree's
+        // root, as an accepted update's do, which marks the candidate.
+        let mut dropped = Vec::new();
+        let mut loaded = Vec::new();
+        for tree in trees {
+            if !tree.ready(true) {
+                continue;
+            }
+            tree.update(|root| {
+                for (owner, list, values) in &mut loads {
+                    if !owner.same_tree(&tree) {
+                        continue;
+                    }
+                    let Some(items) = owner.locate_mut(root).and_then(|v| v.list_mut(*list)) else {
+                        continue;
+                    };
+                    let mut old = Vec::new();
+                    crate::lang::model_list::note_all(items, &mut old);
+                    if items.load(core::mem::take(values)).is_ok() {
+                        dropped.extend(old);
+                        for (id, item) in items.entries() {
+                            if let Some(slot) = crate::lang::model_list::slot_of_value(item) {
+                                loaded.push((owner.item(*list, id), slot));
+                            }
+                        }
+                    }
+                }
+                true
+            });
+        }
+        let assigned: Vec<ModelSlotId> = loaded.iter().map(|(_, slot)| *slot).collect();
+        for (node, slot) in loaded {
+            crate::lang::model_list::assign_item(self, slot, node);
+        }
+        // Restored items no list took (a list that could not load) end.
+        for slot in restore.made {
+            let placed = self
+                .get_model_slot(slot)
+                .is_some_and(|instance| instance.model.is_some());
+            if !placed && !assigned.contains(&slot) {
+                self.release_item_slot(slot);
+            }
+        }
+        for slot in dropped {
+            self.release_item_slot(slot);
         }
         Ok(())
     }
@@ -471,17 +624,15 @@ impl VmRuntime {
         view: &ModuleView<'_>,
         slots: &[ModelSlotId],
         model: u16,
+        slot: ModelSlotId,
         record: Value<'_>,
-        prepared: &mut Vec<Prepared>,
+        restore: &mut Restore,
         depth: usize,
     ) -> Result<()> {
         if !record.matches_encoded(&record_schema(view, model, depth)?) {
             return Err(PersistenceError::InvalidArchive);
         }
         let entry = entry_of(view, model).ok_or(PersistenceError::InvalidArchive)?;
-        let slot = *slots
-            .get(usize::from(model))
-            .ok_or(PersistenceError::Unregistered)?;
         for field in entry.fields().flatten() {
             let name = view.get_str(field.name_str_idx).unwrap_or("");
             let Some(value) = record.field(name)? else {
@@ -493,7 +644,56 @@ impl VmRuntime {
             }
             if field.ty[0] == persist_ty::RECORD {
                 let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
-                self.prepare_record(module, view, slots, child, value, prepared, depth + 1)?;
+                let child_slot = child_slot(self, view, slots, model, slot, child)
+                    .ok_or(PersistenceError::InvalidArchive)?;
+                self.prepare_record(
+                    module,
+                    view,
+                    slots,
+                    child,
+                    child_slot,
+                    value,
+                    restore,
+                    depth + 1,
+                )?;
+                continue;
+            }
+            if field.ty[0] == persist_ty::MODEL_LIST {
+                let item = u16::from_le_bytes([field.ty[1], field.ty[2]]);
+                let records = value.items()?;
+                let needed = crate::lang::model_list::slots_needed(view, item, 0)
+                    .map_err(|_| PersistenceError::InvalidArchive)?;
+                if !self.can_alloc_item_slots(needed.saturating_mul(records.len())) {
+                    return Err(PersistenceError::Capacity);
+                }
+                let mut items = Vec::with_capacity(records.len());
+                for record in records {
+                    let item_slot = crate::lang::model_list::alloc_item(
+                        self,
+                        module,
+                        view,
+                        item,
+                        &mut None,
+                        &mut restore.made,
+                    )
+                    .map_err(|_| PersistenceError::InvalidArchive)?;
+                    self.prepare_record(
+                        module,
+                        view,
+                        slots,
+                        item,
+                        item_slot,
+                        record,
+                        restore,
+                        depth + 1,
+                    )?;
+                    items.push(item_slot);
+                }
+                restore.lists.push(PreparedList {
+                    owner: slot,
+                    list: field.slot,
+                    items,
+                });
                 continue;
             }
             let mut values = Vec::new();
@@ -505,7 +705,7 @@ impl VmRuntime {
             } else {
                 self.decode(module, field.ty, value, &mut values)?;
             }
-            prepared.push(Prepared {
+            restore.fields.push(Prepared {
                 slot,
                 first: field.slot,
                 values,

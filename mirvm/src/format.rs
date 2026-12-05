@@ -747,6 +747,10 @@ pub mod persist_ty {
     pub const SEQUENCE: u8 = 34;
     /// `u32` length, then the item type.
     pub const ARRAY: u8 = 35;
+    /// `u16` item model index: an owned `ModelList` saved as a sequence of
+    /// its items' records; the field's `slot` is the list's index among
+    /// the model's children. Only a whole field has this type.
+    pub const MODEL_LIST: u8 = 36;
     pub const BOOL: u8 = 1;
     pub const U8: u8 = 2;
     pub const U16: u8 = 3;
@@ -779,7 +783,7 @@ pub mod persist_ty {
             0 => (0, 1),
             U64 | I64 | F64 => (2, 1),
             1..=17 if !matches!(ty[0], 6 | 11) => (1, 1),
-            RECORD => (0, 3),
+            RECORD | MODEL_LIST => (0, 3),
             OPTION => {
                 let (slots, len) = item(ty.get(1..)?, depth)?;
                 (slots.checked_add(1)?, len + 1)
@@ -798,9 +802,8 @@ pub mod persist_ty {
     }
 
     fn item(ty: &[u8], depth: usize) -> Option<(u32, usize)> {
-        (ty.first() != Some(&RECORD))
-            .then(|| walk(ty, depth + 1))
-            .flatten()
+        let nested = matches!(ty.first(), Some(&(RECORD | MODEL_LIST)));
+        (!nested).then(|| walk(ty, depth + 1)).flatten()
     }
 }
 
@@ -2927,18 +2930,34 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
                 (PersistForm::Value, _) => 1,
                 (PersistForm::Slots, _) => slots,
             };
+            // A list's slot names a child of the model, checked below.
+            let fits = field.ty[0] == persist_ty::MODEL_LIST
+                || u32::from(field.slot) + slots <= u32::from(count);
             if previous.is_some_and(|previous| previous.as_bytes() >= name.as_bytes())
                 || len != field.ty.len()
-                || u32::from(field.slot) + slots > u32::from(count)
+                || !fits
             {
                 return Err(invalid);
             }
             previous = Some(name);
         }
     }
-    // Nested records name listed Models the record's Model owns.
+    // Nested records name listed Models the record's Model owns; a list
+    // names the record's Model's list of a listed item Model.
     for entry in view.iter_model_persist().flatten() {
         for field in entry.fields().flatten() {
+            if field.ty[0] == persist_ty::MODEL_LIST {
+                let item = u16::from_le_bytes([field.ty[1], field.ty[2]]);
+                let owns = view
+                    .iter_models()
+                    .nth(usize::from(entry.model))
+                    .flatten()
+                    .and_then(|model| model.get_child(field.slot))
+                    == Some(ModelSchema::CHILD_LIST | item);
+                if !listed.contains(&item) || !owns {
+                    return Err(VerifyError::InvalidModelPersist { index: entry.model });
+                }
+            }
             if field.ty[0] == persist_ty::RECORD {
                 let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
                 let owned = view

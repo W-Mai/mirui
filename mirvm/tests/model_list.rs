@@ -478,8 +478,9 @@ mod nested_fn {
 }
 
 /// `Shelf { books: ModelList<Book> }`, `Book { [isbn,] pages, cover: Cover,
-/// notes: ModelList<Note> }`, `Cover { color }`, `Note { text }`.
-fn nested(isbn: bool) -> Rc<[u8]> {
+/// notes: ModelList<Note>[, stamp: Stamp] }`, `Cover { color }`,
+/// `Note { text }`, `Stamp { mark: 5 }`.
+fn nested(isbn: bool, stamp: bool) -> Rc<[u8]> {
     let id = |name: &str| intrinsic_id(name).unwrap_or_else(|| panic!("no `{name}`"));
     let mut b = ModuleBuilder::new()
         .with_capabilities(CapabilityMask::MODELS.union(CapabilityMask::ECS_SYSTEMS));
@@ -492,7 +493,12 @@ fn nested(isbn: bool) -> Rc<[u8]> {
     let cover = b.add_model("Cover", false, &[("color", OBSERVED, Val::i32(0))]);
     let note = b.add_model("Note", false, &[("text", OBSERVED, Val::i32(0))]);
     b.set_model_children(shelf, vec![ModelSchema::CHILD_LIST | book]);
-    b.set_model_children(book, vec![cover, ModelSchema::CHILD_LIST | note]);
+    if stamp {
+        let stamp = b.add_model("Stamp", false, &[("mark", OBSERVED, Val::i32(5))]);
+        b.set_model_children(book, vec![cover, ModelSchema::CHILD_LIST | note, stamp]);
+    } else {
+        b.set_model_children(book, vec![cover, ModelSchema::CHILD_LIST | note]);
+    }
     let dep = b.add_native_dependency(NAMESPACE, 0, 0);
     let book_slots = 2 + u16::from(isbn);
     let push_book = b.add_native_import(dep, id("ModelList::try_push"), 3 + book_slots, 2);
@@ -570,7 +576,7 @@ fn items_own_instances_and_lists_of_their_own() {
     use nested_fn::*;
     let mut app: Headless = App::headless(16, 16);
     app.world.insert_resource(VmRuntime::new());
-    let id = VmRuntime::load_mrvm(&mut app.world, nested(false)).expect("load");
+    let id = VmRuntime::load_mrvm(&mut app.world, nested(false, false)).expect("load");
     let call = |app: &mut Headless, f: u16, args: &[Val], rets: usize| {
         let mut out = vec![Val::UNIT; rets];
         VmRuntime::call_slots(&mut app.world, id, FnId(f), args, &mut out).map(|_| out)
@@ -599,7 +605,7 @@ fn items_own_instances_and_lists_of_their_own() {
     assert_eq!(got, [Val::u32(1), note]);
 
     // A reload that adds a field keeps the items, their values and handles.
-    let reloaded = mirvm::Module::from_mrvm(nested(true).to_vec()).expect("module");
+    let reloaded = mirvm::Module::from_mrvm(nested(true, false).to_vec()).expect("module");
     VmRuntime::reload_module(&mut app.world, id, &reloaded).expect("reload");
     assert_eq!(call(&mut app, PAGES, &[book], 1).unwrap()[0], Val::i32(100));
     assert_eq!(call(&mut app, FIELD0, &[book], 1).unwrap()[0], Val::i32(-1));
@@ -645,6 +651,72 @@ fn items_own_instances_and_lists_of_their_own() {
             .filter_map(|i| rt.get_model_slot(ModelSlotId(i)))
             .all(|slot| slot.owner_module.is_none())
     );
+}
+
+#[test]
+fn a_reload_that_reshapes_the_trees_carries_the_items_over() {
+    use nested_fn::*;
+    let mut app: Headless = App::headless(16, 16);
+    app.world.insert_resource(VmRuntime::new());
+    let id = VmRuntime::load_mrvm(&mut app.world, nested(false, false)).expect("load");
+    let call = |app: &mut Headless, f: u16, args: &[Val], rets: usize| {
+        let mut out = vec![Val::UNIT; rets];
+        VmRuntime::call_slots(&mut app.world, id, FnId(f), args, &mut out).map(|_| out)
+    };
+    let reload = |app: &mut Headless, stamp: bool| {
+        let module = mirvm::Module::from_mrvm(nested(false, stamp).to_vec()).expect("module");
+        VmRuntime::reload_module(&mut app.world, id, &module).expect("reload");
+    };
+    let live = |app: &Headless| {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        (0..64)
+            .filter_map(|i| rt.get_model_slot(ModelSlotId(i)))
+            .filter(|slot| slot.owner_module.is_some())
+            .count()
+    };
+    let shelf = call(&mut app, SHELF, &[], 1).unwrap()[0];
+    call(&mut app, RESERVE, &[shelf, Val::u32(0), Val::u32(2)], 2).unwrap();
+    let book = call(&mut app, ADD_BOOK, &[Val::i32(100), Val::i32(7)], 2).unwrap()[1];
+    let other = call(&mut app, ADD_BOOK, &[Val::i32(3), Val::i32(1)], 2).unwrap()[1];
+    call(&mut app, RESERVE, &[book, Val::u32(1), Val::u32(1)], 2).unwrap();
+    let note = call(&mut app, ADD_NOTE, &[book, Val::i32(42)], 2).unwrap()[1];
+    let cover = call(&mut app, CHILD, &[book, Val::u32(0)], 1).unwrap()[0];
+    assert_eq!(live(&app), 4 + 2 * 2 + 1);
+
+    // Each book gains an owned stamp: the lists keep their items, in
+    // order, with their handles, values and what they own.
+    reload(&mut app, true);
+    assert_eq!(
+        call(&mut app, LEN, &[shelf, Val::u32(0)], 1).unwrap()[0],
+        Val::u32(2)
+    );
+    let got = call(&mut app, GET, &[shelf, Val::u32(0), Val::u32(1)], 2).unwrap();
+    assert_eq!(got, [Val::u32(1), other]);
+    assert_eq!(call(&mut app, PAGES, &[book], 1).unwrap()[0], Val::i32(100));
+    assert_eq!(
+        call(&mut app, CHILD, &[book, Val::u32(0)], 1).unwrap()[0],
+        cover
+    );
+    assert_eq!(call(&mut app, FIELD0, &[cover], 1).unwrap()[0], Val::i32(7));
+    let stamp = call(&mut app, CHILD, &[book, Val::u32(2)], 1).unwrap()[0];
+    assert_eq!(call(&mut app, FIELD0, &[stamp], 1).unwrap()[0], Val::i32(5));
+    let got = call(&mut app, GET, &[book, Val::u32(1), Val::u32(0)], 2).unwrap();
+    assert_eq!(got, [Val::u32(1), note]);
+    assert_eq!(call(&mut app, FIELD0, &[note], 1).unwrap()[0], Val::i32(42));
+    assert_eq!(live(&app), 5 + 2 * 3 + 1);
+
+    // The stamps go again with their model; the rest stays.
+    reload(&mut app, false);
+    assert!(call(&mut app, FIELD0, &[stamp], 1).is_err());
+    assert_eq!(call(&mut app, FIELD0, &[note], 1).unwrap()[0], Val::i32(42));
+    assert_eq!(
+        call(&mut app, LEN, &[shelf, Val::u32(0)], 1).unwrap()[0],
+        Val::u32(2)
+    );
+    assert_eq!(live(&app), 4 + 2 * 2 + 1);
+    let removed = call(&mut app, REMOVE, &[shelf, Val::u32(0), book], 2).unwrap();
+    assert_eq!(removed, [Val::u32(0), Val::bool(true)]);
+    assert_eq!(live(&app), 4 + 2);
 }
 
 #[test]

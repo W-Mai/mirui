@@ -1584,7 +1584,8 @@ impl VmRuntime {
     /// Register the native nodes of the trees whose roots are among `roots`,
     /// in `slots`, a module's instances by model index: one tree per
     /// instance no other owns, its owned instances as child nodes and its
-    /// lists as empty lists, in schema order. A model that only ever is a
+    /// lists holding the items `items` gives for each owner and list, in
+    /// schema order. A model that only ever is a
     /// list item has no tree of its own. A root that had a save candidate
     /// keeps it on its new node.
     fn register_model_trees(
@@ -1593,6 +1594,7 @@ impl VmRuntime {
         view: ModuleView<'_>,
         slots: &[ModelSlotId],
         roots: &[ModelSlotId],
+        items: &dyn Fn(ModelSlotId, u16) -> Vec<ModelSlotId>,
     ) {
         let models: Vec<_> = view.iter_models().flatten().collect();
         let mut owned = alloc::vec![false; slots.len()];
@@ -1608,7 +1610,7 @@ impl VmRuntime {
             if owned[index] || !roots.contains(&slot) {
                 continue;
             }
-            let Some(node) = self.model_node(&models, slots, index) else {
+            let Some(node) = self.model_node(&models, slots, index, items) else {
                 continue;
             };
             let root = DynModel::register(world, node);
@@ -1630,20 +1632,29 @@ impl VmRuntime {
         models: &[crate::format::ModelView<'_>],
         slots: &[ModelSlotId],
         index: usize,
+        items: &dyn Fn(ModelSlotId, u16) -> Vec<ModelSlotId>,
     ) -> Option<mirui::core::model::DynNode> {
-        let host = self.get_model_slot(*slots.get(index)?)?.host();
+        let slot = *slots.get(index)?;
+        let host = self.get_model_slot(slot)?.host();
         let mut children = Vec::new();
-        for entry in models
-            .get(index)
-            .into_iter()
-            .flat_map(|model| model.children())
-        {
+        for (j, entry) in (0u16..).zip(
+            models
+                .get(index)
+                .into_iter()
+                .flat_map(|model| model.children()),
+        ) {
             children.push(match ModelSchema::child_entry(entry) {
-                (true, _) => mirui::core::model::DynChildInit::List(Vec::new()),
+                (true, _) => mirui::core::model::DynChildInit::List(
+                    items(slot, j)
+                        .into_iter()
+                        .map(|item| crate::lang::model_list::item_node(self, item, items))
+                        .collect::<Option<_>>()?,
+                ),
                 (false, child) => mirui::core::model::DynChildInit::Model(self.model_node(
                     models,
                     slots,
                     usize::from(child),
+                    items,
                 )?),
             });
         }
@@ -1659,13 +1670,26 @@ impl VmRuntime {
         index: usize,
         node: DynModel,
     ) {
+        let mut items = Vec::new();
         if let Some(model) = models.get(index) {
             for (i, entry) in (0u16..).zip(model.children()) {
                 let (list, child) = ModelSchema::child_entry(entry);
                 if !list && slots.get(usize::from(child)).is_some() {
                     self.assign_model_nodes(models, slots, usize::from(child), node.child(i));
+                } else if list && node.ready(false) {
+                    node.read(|root| {
+                        let entries = node.locate(root).and_then(|value| value.list(i));
+                        for (id, item) in entries.into_iter().flat_map(|list| list.entries()) {
+                            if let Some(item) = crate::lang::model_list::slot_of_value(item) {
+                                items.push((i, id, item));
+                            }
+                        }
+                    });
                 }
             }
+        }
+        for (list, id, item) in items {
+            crate::lang::model_list::assign_item(self, item, node.item(list, id));
         }
         if let Some(&slot) = slots.get(index) {
             self.model_slots[slot.0 as usize].model = Some(Rc::new(node));
@@ -1746,6 +1770,158 @@ impl VmRuntime {
             .filter(|(_, slot)| slot.item && slot.owner_module == Some(module_id))
             .map(|(id, _)| ModelSlotId(id))
             .collect()
+    }
+
+    /// The lists of a module's instances (`slots`, by model index, then its
+    /// `items`) under the schema of `view`: each owner, its list index,
+    /// the list's item model name and its items in order.
+    fn owned_lists(
+        &self,
+        view: ModuleView<'_>,
+        slots: &[ModelSlotId],
+        items: &[ModelSlotId],
+    ) -> Vec<(ModelSlotId, String, Vec<ModelSlotId>)> {
+        let models: Vec<_> = view.iter_models().flatten().collect();
+        let name = |index: u16| {
+            models
+                .get(usize::from(index))
+                .and_then(|model| view.get_str(model.name_str_idx))
+        };
+        let mut lists = Vec::new();
+        let owners = slots
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, slot)| (Some(i), slot));
+        for (index, owner) in owners.chain(items.iter().map(|&slot| (None, slot))) {
+            let model = match index {
+                Some(i) => models.get(i),
+                None => models.iter().find(|model| {
+                    view.get_str(model.name_str_idx)
+                        == Some(self.model_slots[owner.0 as usize].name.as_str())
+                }),
+            };
+            for (j, entry) in (0u16..).zip(model.into_iter().flat_map(|model| model.children())) {
+                let (list, child) = ModelSchema::child_entry(entry);
+                if let (true, Some(child)) = (list, name(child))
+                    && let Some(members) = crate::lang::model_list::list_items(self, owner, j)
+                {
+                    lists.push((owner, String::from(child), members));
+                }
+            }
+        }
+        lists
+    }
+
+    /// Give each of `items` not in `dropped` the owned instances of its
+    /// model in `view`: the old one of the same model where it had one, a
+    /// new one with its defaults (recorded in `made`) where not. Whether
+    /// every new instance had a slot.
+    fn reshape_items(
+        &mut self,
+        module: ModuleId,
+        view: ModuleView<'_>,
+        items: &[ModelSlotId],
+        dropped: &[ModelSlotId],
+        made: &mut Vec<ModelSlotId>,
+    ) -> bool {
+        let models: Vec<_> = view.iter_models().flatten().collect();
+        let name = |index: u16| {
+            models
+                .get(usize::from(index))
+                .and_then(|model| view.get_str(model.name_str_idx))
+        };
+        for &item in items.iter().filter(|item| !dropped.contains(item)) {
+            let Some(model) = models.iter().find(|model| {
+                view.get_str(model.name_str_idx)
+                    == Some(self.model_slots[item.0 as usize].name.as_str())
+            }) else {
+                continue;
+            };
+            let mut old = self.model_slots[item.0 as usize].children.clone();
+            let mut children = Vec::with_capacity(usize::from(model.child_count));
+            for entry in model.children() {
+                let (list, child) = ModelSchema::child_entry(entry);
+                if list {
+                    children.push(None);
+                    continue;
+                }
+                let kept = old.iter().position(|slot| {
+                    slot.is_some_and(|slot| {
+                        Some(self.model_slots[slot.0 as usize].name.as_str()) == name(child)
+                    })
+                });
+                let slot = match kept {
+                    Some(position) => old[position].take(),
+                    None => {
+                        if !self.can_alloc_item_slots(
+                            crate::lang::model_list::slots_needed(&view, child, 0)
+                                .unwrap_or(usize::MAX),
+                        ) {
+                            return false;
+                        }
+                        crate::lang::model_list::alloc_item(
+                            self, module, &view, child, &mut None, made,
+                        )
+                        .ok()
+                    }
+                };
+                children.push(Some(match slot {
+                    Some(slot) => slot,
+                    None => return false,
+                }));
+            }
+            self.model_slots[item.0 as usize].children = children;
+        }
+        true
+    }
+
+    /// The items each list of the module's new instances (`slots` by model
+    /// index in `view`, then `items`) takes from `old`: those of the same
+    /// owner's old list of the same item model.
+    fn carried_lists(
+        &self,
+        view: ModuleView<'_>,
+        slots: &[ModelSlotId],
+        items: &[ModelSlotId],
+        mut old: Vec<(ModelSlotId, String, Vec<ModelSlotId>)>,
+    ) -> Vec<(ModelSlotId, u16, Vec<ModelSlotId>)> {
+        let models: Vec<_> = view.iter_models().flatten().collect();
+        let mut lists = Vec::new();
+        let owners = slots
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, slot)| (Some(i), slot));
+        for (index, owner) in owners.chain(items.iter().map(|&slot| (None, slot))) {
+            let model = match index {
+                Some(i) => models.get(i),
+                None => models.iter().find(|model| {
+                    view.get_str(model.name_str_idx)
+                        == Some(self.model_slots[owner.0 as usize].name.as_str())
+                }),
+            };
+            for (j, entry) in (0u16..).zip(model.into_iter().flat_map(|model| model.children())) {
+                let (list, child) = ModelSchema::child_entry(entry);
+                let Some(child) = models
+                    .get(usize::from(child))
+                    .and_then(|model| view.get_str(model.name_str_idx))
+                else {
+                    continue;
+                };
+                if !list {
+                    continue;
+                }
+                if let Some(position) = old
+                    .iter()
+                    .position(|(o, name, _)| *o == owner && name == child)
+                {
+                    let (_, _, members) = old.remove(position);
+                    lists.push((owner, j, members));
+                }
+            }
+        }
+        lists
     }
 
     pub(crate) fn alloc_signal(
@@ -3096,7 +3272,7 @@ impl VmRuntime {
             let slot_id = self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields));
             model_slots.push(slot_id);
         }
-        self.register_model_trees(world, view, &model_slots, &model_slots);
+        self.register_model_trees(world, view, &model_slots, &model_slots, &|_, _| Vec::new());
         self.install_documents(world, id, view, &model_slots);
 
         let mut assets = ScopedAssets::new();
@@ -3438,14 +3614,51 @@ impl VmRuntime {
             self.model_slots[sid.0 as usize].migrate_schema(&new_fields, old_view, new_view);
         }
         // Instances keep their native nodes while the ownership trees keep
-        // their shape; otherwise the module's trees register again, their
-        // lists empty, and the items of the old trees are released.
+        // their shape; otherwise the module's trees register again, each
+        // list taking the items of the owner's old list of the same item
+        // model. Items no new tree reaches are released.
+        let mut made_items = Vec::new();
         if model_tree_shape(old_view, &existing_slots) == model_tree_shape(new_view, &updated_slots)
         {
-            self.register_model_trees(world, new_view, &updated_slots, &newly_allocated_slots);
+            self.register_model_trees(
+                world,
+                new_view,
+                &updated_slots,
+                &newly_allocated_slots,
+                &|_, _| Vec::new(),
+            );
         } else {
-            self.register_model_trees(world, new_view, &updated_slots, &updated_slots);
-            dropped_items.clone_from(&existing_items);
+            let old_lists = self.owned_lists(old_view, &existing_slots, &existing_items);
+            let carried = self.reshape_items(
+                module_id,
+                new_view,
+                &existing_items,
+                &dropped_items,
+                &mut made_items,
+            );
+            let lists = if carried {
+                self.carried_lists(new_view, &updated_slots, &existing_items, old_lists)
+            } else {
+                Vec::new()
+            };
+            for &sid in &existing_items {
+                self.model_slots[sid.0 as usize].model = None;
+            }
+            let items = |owner: ModelSlotId, list: u16| {
+                lists
+                    .iter()
+                    .find(|(o, l, _)| *o == owner && *l == list)
+                    .map(|(_, _, items)| items.clone())
+                    .unwrap_or_default()
+            };
+            self.register_model_trees(world, new_view, &updated_slots, &updated_slots, &items);
+            dropped_items = existing_items
+                .iter()
+                .chain(&made_items)
+                .copied()
+                .filter(|&sid| self.model_slots[sid.0 as usize].model.is_none())
+                .collect();
+            made_items.retain(|sid| !dropped_items.contains(sid));
         }
         self.install_documents(world, module_id, new_view, &updated_slots);
 
@@ -3686,6 +3899,9 @@ impl VmRuntime {
             }
             for sid in newly_allocated_slots {
                 self.release_model_slot(sid);
+            }
+            for sid in made_items {
+                self.release_item_slot(sid);
             }
             for (sid, snapshot) in old_slots_snapshot {
                 // The snapshot shares the instance's root and publisher, which

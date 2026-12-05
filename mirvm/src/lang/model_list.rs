@@ -78,12 +78,33 @@ pub(crate) fn slot_of_handle(rt: &VmRuntime, module: ModuleId, handle: Val) -> O
 }
 
 /// The slot of the instance whose fields `value` holds.
-fn slot_of_value(value: &DynRoot) -> Option<ModelSlotId> {
+pub(crate) fn slot_of_value(value: &DynRoot) -> Option<ModelSlotId> {
     value
         .host()
         .as_any()
         .downcast_ref::<DynPublish>()
         .map(|host| ModelSlotId(host.slot.get()))
+}
+
+/// The item slots of the list `list` of instance `owner`, in order, while
+/// its tree can be read.
+pub(crate) fn list_items(
+    rt: &VmRuntime,
+    owner: ModelSlotId,
+    list: u16,
+) -> Option<Vec<ModelSlotId>> {
+    let model = rt.get_model_slot(owner)?.model.as_ref()?;
+    if !model.ready(false) {
+        return None;
+    }
+    model.read(|root| {
+        model
+            .locate(root)?
+            .list(list)?
+            .iter()
+            .map(|item| slot_of_value(item))
+            .collect::<Option<Vec<_>>>()
+    })
 }
 
 /// The registered node of the owner `handle` names.
@@ -199,7 +220,7 @@ fn put_result(o: &mut [Val], result: Result<Val, CollectionError>) -> R {
 // ------------------------------------------------------------- new items
 
 /// Schema of model `index` of `view`.
-fn model_view<'a>(view: &ModuleView<'a>, index: u16) -> R<ModelView<'a>> {
+pub(crate) fn model_view<'a>(view: &ModuleView<'a>, index: u16) -> R<ModelView<'a>> {
     view.iter_models()
         .nth(usize::from(index))
         .flatten()
@@ -208,7 +229,7 @@ fn model_view<'a>(view: &ModuleView<'a>, index: u16) -> R<ModelView<'a>> {
 
 /// Slots model `index` needs for one item: its own and those of the
 /// instances it owns.
-fn slots_needed(view: &ModuleView<'_>, index: u16, depth: usize) -> R<usize> {
+pub(crate) fn slots_needed(view: &ModuleView<'_>, index: u16, depth: usize) -> R<usize> {
     if depth > mirui::core::model::DYN_MAX_DEPTH {
         return Err(BAD);
     }
@@ -252,60 +273,113 @@ fn stored_value(cx: &mut LangCx<'_>, value: Val) -> R<Val> {
     Ok(Val::string_slot(id))
 }
 
-/// Allocate the slots of a new item of model `index` with `fields`, and the
-/// value its native list holds.
-fn new_item(cx: &mut LangCx<'_>, index: u16, fields: &mut &[Val]) -> R<(ModelSlotId, DynNode)> {
-    let view = cx.view;
-    let model = model_view(&view, index)?;
+/// Allocate the slots of a new item of model `index` of `view` and of the
+/// instances it owns, with `fields` (its own values, then each owned
+/// instance's, consumed from the front) or the schema defaults. Its lists
+/// start empty. On failure the slots made so far stay allocated in `made`.
+pub(crate) fn alloc_item(
+    rt: &mut VmRuntime,
+    module: ModuleId,
+    view: &ModuleView<'_>,
+    index: u16,
+    fields: &mut Option<&[Val]>,
+    made: &mut Vec<ModelSlotId>,
+) -> R<ModelSlotId> {
+    let model = model_view(view, index)?;
     let name = view.get_str(model.name_str_idx).ok_or(BAD)?;
     let count = usize::from(model.field_count);
-    let (own, rest) = fields.split_at_checked(count).ok_or(BAD)?;
-    *fields = rest;
+    let own = match fields {
+        Some(values) => {
+            let (own, rest) = values.split_at_checked(count).ok_or(BAD)?;
+            *values = rest;
+            Some(own)
+        }
+        None => None,
+    };
     let mut initial = Vec::with_capacity(count);
-    for (i, &value) in (0..model.field_count).zip(own) {
+    for i in 0..model.field_count {
         let field = model.get_field(i).ok_or(BAD)?;
         let fname = view.get_str(field.name_str_idx).ok_or(BAD)?;
-        let value = stored_value(cx, value)?;
+        let value = own.map_or(field.default_val, |own| own[usize::from(i)]);
         initial.push((fname, value, field.flags));
     }
-    let mut slot = DynamicModelSlot::new(cx.module, name, &initial);
+    let mut slot = DynamicModelSlot::new(module, name, &initial);
     slot.item = true;
+    let id = rt.alloc_model_slot(slot);
+    made.push(id);
     let mut children = Vec::with_capacity(usize::from(model.child_count));
     for entry in model.children() {
         children.push(match ModelSchema::child_entry(entry) {
-            (true, _) => (None, DynChildInit::List(Vec::new())),
-            (false, child) => {
-                let (child_slot, node) = new_item(cx, child, fields)?;
-                (Some(child_slot), DynChildInit::Model(node))
-            }
+            (true, _) => None,
+            (false, child) => Some(alloc_item(rt, module, view, child, fields, made)?),
         });
     }
-    let (child_slots, child_nodes) = children.into_iter().unzip();
-    slot.children = child_slots;
-    // Fields of a new item publish nothing until a later update writes them.
-    slot.clear_dirty();
-    let host = slot.host();
-    let id = cx.rt.alloc_model_slot(slot);
-    Ok((
-        id,
-        DynNode {
-            host,
-            children: child_nodes,
-        },
-    ))
+    if let Some(slot) = rt.get_model_slot_mut(id) {
+        slot.children = children;
+    }
+    Ok(id)
 }
 
-/// Give item `slot` and the instances it owns their native nodes, now that
-/// `node` is its place in its tree.
-fn assign_item(rt: &mut VmRuntime, slot: ModelSlotId, node: DynModel) {
+/// The native value of item `slot` and what it owns: its owned instances,
+/// and in each list the items `items` gives for it, in order.
+pub(crate) fn item_node(
+    rt: &VmRuntime,
+    slot: ModelSlotId,
+    items: &dyn Fn(ModelSlotId, u16) -> Vec<ModelSlotId>,
+) -> Option<DynNode> {
+    let instance = rt.get_model_slot(slot)?;
+    let mut children = Vec::with_capacity(instance.children.len());
+    for (j, child) in (0u16..).zip(&instance.children) {
+        children.push(match child {
+            Some(child) => DynChildInit::Model(item_node(rt, *child, items)?),
+            None => DynChildInit::List(
+                items(slot, j)
+                    .into_iter()
+                    .map(|item| item_node(rt, item, items))
+                    .collect::<Option<_>>()?,
+            ),
+        });
+    }
+    Some(DynNode {
+        host: instance.host(),
+        children,
+    })
+}
+
+/// Give item `slot` and what it owns their native nodes, now that `node`
+/// is its place in its tree: its owned instances, and the items its lists
+/// hold.
+pub(crate) fn assign_item(rt: &mut VmRuntime, slot: ModelSlotId, node: DynModel) {
     let children = rt
         .get_model_slot(slot)
         .map(|slot| slot.children.clone())
         .unwrap_or_default();
+    let mut items = Vec::new();
+    if children.iter().any(Option::is_none) && node.ready(false) {
+        node.read(|root| {
+            let Some(value) = node.locate(root) else {
+                return;
+            };
+            for (j, child) in (0u16..).zip(&children) {
+                if child.is_none()
+                    && let Some(list) = value.list(j)
+                {
+                    for (id, item) in list.entries() {
+                        if let Some(item) = slot_of_value(item) {
+                            items.push((j, id, item));
+                        }
+                    }
+                }
+            }
+        });
+    }
     for (i, child) in (0u16..).zip(children) {
         if let Some(child) = child {
             assign_item(rt, child, node.child(i));
         }
+    }
+    for (j, id, item) in items {
+        assign_item(rt, item, node.item(j, id));
     }
     if let Some(slot) = rt.get_model_slot_mut(slot) {
         slot.model = Some(Rc::new(node));
@@ -326,7 +400,7 @@ fn add(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], at_index: bool) -> R {
         (None, a.get(2..).ok_or(BAD)?)
     };
     let model = u16::try_from(u32_at(rest, 0)?).map_err(|_| BAD)?;
-    let mut fields = rest.get(1..).ok_or(BAD)?;
+    let fields = rest.get(1..).ok_or(BAD)?;
     if fields.len() != field_slots(&cx.view, model, 0)? {
         return Err(BAD);
     }
@@ -337,7 +411,28 @@ fn add(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], at_index: bool) -> R {
         return put_result(o, Err(CollectionError::Allocation));
     }
     let given = fields;
-    let (slot, node) = new_item(cx, model, &mut fields)?;
+    let mut values = Vec::with_capacity(fields.len());
+    for &value in fields {
+        values.push(stored_value(cx, value)?);
+    }
+    let mut made = Vec::new();
+    let slot = match alloc_item(
+        cx.rt,
+        cx.module,
+        &cx.view,
+        model,
+        &mut Some(&values),
+        &mut made,
+    ) {
+        Ok(slot) => slot,
+        Err(error) => {
+            for slot in made {
+                cx.rt.release_item_slot(slot);
+            }
+            return Err(error);
+        }
+    };
+    let node = item_node(cx.rt, slot, &|_, _| Vec::new()).ok_or(BAD)?;
     let value = DynRoot::new(node);
     let added = match target(&mut cx.rt.open_roots, &owner, list)? {
         Target::Open(items) => match index {
@@ -389,7 +484,7 @@ pub(super) fn try_insert(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 
 /// Note the item slots `items` holds before an operation that may drop
 /// them all.
-fn note_all(items: &ModelList<DynRoot>, dropped: &mut Vec<ModelSlotId>) {
+pub(crate) fn note_all(items: &ModelList<DynRoot>, dropped: &mut Vec<ModelSlotId>) {
     for item in items.iter() {
         note_dropped(item, dropped);
     }
