@@ -1908,6 +1908,11 @@ impl FnCx<'_, '_> {
             args: vec![t.clone()],
         };
         let Some(source) = self.cx.solve(&to, &trr) else {
+            if let Ty::Extern(x) = &to
+                && !self.described_from(x, span).is_empty()
+            {
+                return Some(self.described_into(recv.clone(), x, span));
+            }
             // Nothing else converts into a module type, `String` or `char`.
             let own = matches!(to, Ty::Adt(_) | Ty::Generic(..) | Ty::String | Ty::Char)
                 && !matches!(t, Ty::Extern(_) | Ty::Model(_))
@@ -1973,6 +1978,13 @@ impl FnCx<'_, '_> {
         let Some(to) = expected.map(|e| self.shallow(e)) else {
             return Some(fallback);
         };
+        if let Ty::Extern(x) = &to {
+            let span = Span::default();
+            return Some(
+                self.described_from_literal(x, int, span)
+                    .unwrap_or(fallback),
+            );
+        }
         let Some(tr) = self.cx.lang_trait("From") else {
             return Some(fallback);
         };

@@ -22,6 +22,7 @@ mod closure;
 mod consteval;
 mod exhaust;
 mod expr;
+mod extern_from;
 mod format;
 mod inline;
 mod iter;

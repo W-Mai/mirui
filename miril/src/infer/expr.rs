@@ -3852,7 +3852,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             ValueTarget::LangAssoc(owner, name) => {
                 self.lang_assoc_call(owner, &name, args, expected, span)
             }
-            ValueTarget::ExternCall(_owner, ns, id, item) => {
+            ValueTarget::ExternCall(owner, ns, id, item) => {
+                if let Some(e) = self.described_from_call(&owner, &item, args, span) {
+                    return e;
+                }
                 self.native_call(ns, id, item, None, args, span)
             }
             ValueTarget::ExternVariant(owner, v) => {

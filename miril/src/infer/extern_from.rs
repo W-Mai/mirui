@@ -1,0 +1,149 @@
+//! `From` conversions the API catalog describes for framework types:
+//! `Fixed::from(7)` and `let f: Fixed = 7.into()` pick the described
+//! `impl From<S> for T` whose source `S` is the argument's type, as rustc
+//! selects the impl; a numeric literal takes the one numeric source of
+//! its kind, else `i32` / `f64`.
+
+use mirui_schema::api::{CallableRef, CatalogEntry, TyRef};
+
+use crate::diag::{Diagnostic, Span, codes};
+use crate::thir::ty::ExternTy;
+use crate::thir::*;
+
+use super::expr::{FnCx, err_expr, mk};
+
+impl FnCx<'_, '_> {
+    /// The described `From` impls of `x`, as `(entry, source type)`.
+    pub(crate) fn described_from(
+        &mut self,
+        x: &ExternTy,
+        span: Span,
+    ) -> Vec<(CatalogEntry<CallableRef>, Ty)> {
+        let mut out = Vec::new();
+        for d in self.cx.catalog.descriptions() {
+            for (id, c) in d.callables() {
+                let CallableRef::Method { owner, item } = c else {
+                    continue;
+                };
+                let TyRef::Named(p) = &owner.self_ty else {
+                    continue;
+                };
+                if owner.trait_name != Some("From")
+                    || item.name != "from"
+                    || item.params.len() != 1
+                    || p.name != x.desc.name
+                    || p.namespace != x.namespace
+                {
+                    continue;
+                }
+                let src = self.cx.ty_from_ref(&item.params[0].ty, span);
+                let entry = CatalogEntry {
+                    namespace: d.namespace,
+                    id: Some(id),
+                    item: c,
+                };
+                out.push((entry, src));
+            }
+        }
+        out
+    }
+
+    /// The source type a numeric literal takes when converted into `x`.
+    pub(crate) fn described_from_literal(
+        &mut self,
+        x: &ExternTy,
+        int: bool,
+        span: Span,
+    ) -> Option<Ty> {
+        let sources: Vec<Ty> = self
+            .described_from(x, span)
+            .into_iter()
+            .map(|(_, s)| s)
+            .filter(|s| {
+                if int {
+                    s.is_integer()
+                } else {
+                    matches!(s, Ty::Float(_))
+                }
+            })
+            .collect();
+        match sources.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        }
+    }
+
+    /// `T::from(arg)` on a described type with `From` impls; `None` when
+    /// the call is not one.
+    pub(crate) fn described_from_call(
+        &mut self,
+        owner: &Ty,
+        item: &CallableRef,
+        args: &[&syn::Expr],
+        span: Span,
+    ) -> Option<Expr> {
+        let (Ty::Extern(x), CallableRef::Method { owner: o, item: f }, [arg]) = (owner, item, args)
+        else {
+            return None;
+        };
+        if o.trait_name != Some("From") || f.name != "from" {
+            return None;
+        }
+        let value = self.expr(arg, None);
+        Some(self.described_into(value, x, span))
+    }
+
+    /// Convert `value` into the described type `x` through its `From` impls.
+    pub(crate) fn described_into(&mut self, value: Expr, x: &ExternTy, span: Span) -> Expr {
+        let impls = self.described_from(x, span);
+        let mut t = self.shallow(&value.ty);
+        if self.vars.is_int_var(&t) || self.vars.is_float_var(&t) {
+            let int = self.vars.is_int_var(&t);
+            let pick = self.described_from_literal(x, int, span).unwrap_or(if int {
+                Ty::Int(crate::resolve_names::IntTy::I32)
+            } else {
+                Ty::Float(crate::resolve_names::FloatTy::F64)
+            });
+            self.vars.unify(&t, &pick);
+            t = pick;
+        }
+        let mut unresolved = false;
+        let t = self.vars.resolve(&t, &mut unresolved);
+        let found = impls.into_iter().find(|(_, src)| {
+            *src == t || matches!((src, &t), (Ty::Ref(false, a), Ty::Ref(_, b)) if a == b)
+        });
+        let Some((entry, src)) = found else {
+            if !t.contains_error() && !unresolved {
+                let d = Diagnostic::error(
+                    codes::TRAIT_BOUND,
+                    span,
+                    format!(
+                        "the trait bound `{}: From<{}>` is not satisfied",
+                        x.desc.name,
+                        self.show(&t)
+                    ),
+                )
+                .note("the API catalog describes no such `From` impl");
+                self.push_diag(d);
+            }
+            return err_expr(span);
+        };
+        let value = self.coerce(value, &src);
+        let ret = match entry.item {
+            CallableRef::Method { item, .. } => self.cx.ty_from_ref(&item.ret, span),
+            _ => Ty::Extern(*x),
+        };
+        mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: entry.namespace,
+                    id: entry.id.unwrap_or(0),
+                    item: entry.item,
+                },
+                args: vec![value],
+            },
+            ret,
+            span,
+        )
+    }
+}
