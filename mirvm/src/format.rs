@@ -1317,17 +1317,17 @@ pub enum BlueprintOp {
     SpawnNative {
         fn_idx: u16,
     },
-    /// Run function `fn_idx` (no parameters, no result) with the current
-    /// widget as its entity: static values applied through described
-    /// native calls.
+    /// Run function `fn_idx` (`fn(widget: Entity)`, no result) on the
+    /// current widget: static values applied through described native
+    /// calls.
     SetNativeProp {
         fn_idx: u16,
     },
     /// Bind a reactive value applied through described native calls:
-    /// function `fn_idx` (`fn(mode: u8)`, no result) runs in an effect of
-    /// `role` on the current widget, the way `BindReactiveProp` does,
-    /// with `mode` = `PropMode::BindInitial` on its first run and
-    /// `PropMode::BindUpdate` on later ones.
+    /// function `fn_idx` (`fn(widget: Entity, mode: u8)`, no result) runs
+    /// in an effect of `role` on the current widget, the way
+    /// `BindReactiveProp` does, with `mode` = `PropMode::BindInitial` on
+    /// its first run and `PropMode::BindUpdate` on later ones.
     BindNativeProp {
         fn_idx: u16,
         role: mirui_schema::prop::PropertyEffectRole,
@@ -4595,7 +4595,7 @@ pub fn verify_module<'a>(
                 BlueprintOp::SetNativeProp { fn_idx } => {
                     if depth == 0
                         || !view.get_function(fn_idx).is_some_and(|function| {
-                            function.param_slots == 0 && function.ret_slots == 0
+                            function.param_slots == 1 && function.ret_slots == 0
                         })
                     {
                         return Err(VerifyError::InvalidBlueprint);
@@ -4604,7 +4604,7 @@ pub fn verify_module<'a>(
                 BlueprintOp::BindNativeProp { fn_idx, .. } => {
                     if depth == 0
                         || !view.get_function(fn_idx).is_some_and(|function| {
-                            function.param_slots == 1 && function.ret_slots == 0
+                            function.param_slots == 2 && function.ret_slots == 0
                         })
                     {
                         return Err(VerifyError::InvalidBlueprint);

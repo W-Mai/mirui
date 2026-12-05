@@ -3923,7 +3923,7 @@ impl VmRuntime {
                         world,
                         st.module_id,
                         fn_idx,
-                        &[],
+                        &[Val::from_entity(current)],
                         &st.ctx,
                         fuel,
                         st.depth + 1,
@@ -5220,12 +5220,12 @@ struct BoundTarget {
 
 /// Run `target`'s function in an effect of `role` on its entity: the reads
 /// it makes are observed and it re-runs when one changes. `args` gives its
-/// arguments and `apply` takes its result, both told whether this is the
-/// first run.
+/// arguments (the first `n` of the array) and `apply` takes its result,
+/// both told whether this is the first run.
 fn install_bound_effect(
     target: BoundTarget,
     role: BindingRole,
-    args: impl Fn(bool) -> &'static [Val] + 'static,
+    args: impl Fn(bool) -> ([Val; 2], usize) + 'static,
     apply: impl Fn(&mut VmRuntime, &mut World, Val, bool) + 'static,
 ) {
     let BoundTarget {
@@ -5251,7 +5251,8 @@ fn install_bound_effect(
                     default_model_slot,
                 };
                 let initial = !mounted.get();
-                if let Ok(val) = rt.call_inner(world, module_id, fn_id, args(initial), ctx) {
+                let (args, n) = args(initial);
+                if let Ok(val) = rt.call_inner(world, module_id, fn_id, &args[..n], ctx) {
                     mounted.set(true);
                     apply(rt, world, val, initial);
                 }
@@ -5414,7 +5415,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     install_bound_effect(
                         target,
                         role,
-                        |_| &[],
+                        |_| ([Val::UNIT; 2], 0),
                         move |rt, world, val, initial| {
                             if let Some(loaded) = rt.get_module(module_id) {
                                 let view = loaded.view();
@@ -5433,10 +5434,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     );
                 }
                 PendingEffectKind::NativeProp { fn_id, role } => {
-                    const MODES: [[Val; 1]; 2] = [
-                        [Val::u32(PropMode::BindUpdate as u32)],
-                        [Val::u32(PropMode::BindInitial as u32)],
-                    ];
+                    let widget = Val::from_entity(entity);
                     let target = BoundTarget {
                         entity,
                         module_id,
@@ -5448,7 +5446,14 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     install_bound_effect(
                         target,
                         role,
-                        |initial| &MODES[usize::from(initial)],
+                        move |initial| {
+                            let mode = if initial {
+                                PropMode::BindInitial
+                            } else {
+                                PropMode::BindUpdate
+                            };
+                            ([widget, Val::u32(mode as u32)], 2)
+                        },
                         |_, _, _, _| {},
                     );
                 }

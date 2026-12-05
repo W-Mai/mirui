@@ -1085,7 +1085,7 @@ fn verifier_checks_native_widget_ops() {
         allowed_capabilities: CapabilityMask::ALL,
         ..VerifyLimits::default()
     };
-    // Function 0: fn(parent) -> Entity; 1: fn(); 2: fn(mode).
+    // Function 0: fn(parent) -> Entity; 1: fn(widget); 2: fn(widget, mode).
     let verify = |ops: Vec<BlueprintOp>| {
         let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
         let ret = vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::ReturnVal)];
@@ -1097,8 +1097,8 @@ fn verifier_checks_native_widget_ops() {
             max_stack: 1,
         };
         let done = || vec![Inst::op(Op::Return)];
-        builder.add_function_slots("set", FunctionFlags::NONE, slots(0), done());
-        builder.add_function_slots("bind", FunctionFlags::NONE, slots(1), done());
+        builder.add_function_slots("set", FunctionFlags::NONE, slots(1), done());
+        builder.add_function_slots("bind", FunctionFlags::NONE, slots(2), done());
         builder.add_blueprint(ops);
         verify_module(&builder.encode(), &limits).map(|_| ())
     };
