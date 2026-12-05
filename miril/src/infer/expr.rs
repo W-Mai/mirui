@@ -2643,8 +2643,46 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if mutable {
             self.check_mutable_place(&e);
         }
+        // `&[..]` of constants is `'static` data, as a slice constant.
+        if !mutable
+            && !self.in_const
+            && matches!(r.expr.as_ref(), syn::Expr::Array(_))
+            && self.settled(&e.ty)
+        {
+            let mut unresolved = false;
+            let ty = self.vars.resolve(&e.ty, &mut unresolved);
+            if !unresolved
+                && let Some((id, ty)) = self.cx.promote_borrow(
+                    self.module,
+                    self.self_ty.as_ref(),
+                    &r.expr,
+                    self.file,
+                    &ty,
+                )
+            {
+                return mk(ExprKind::Const(id), ty, span);
+            }
+        }
         let ty = Ty::Ref(mutable, Box::new(e.ty.clone()));
         mk(ExprKind::Ref(mutable, Box::new(e)), ty, span)
+    }
+
+    /// Whether `ty` has no inference variable left, numeric literals'
+    /// included, so that nothing later can change it.
+    fn settled(&self, ty: &Ty) -> bool {
+        match self.shallow(ty) {
+            Ty::Infer(_) | Ty::Error | Ty::ArrayParam(..) | Ty::Param(_) | Ty::Opaque(_) => false,
+            Ty::FnPtr(ps, r) => ps.iter().all(|t| self.settled(t)) && self.settled(&r),
+            Ty::Tuple(ts) | Ty::Generic(_, ts) => ts.iter().all(|t| self.settled(t)),
+            Ty::Array(t, _)
+            | Ty::Slice(t)
+            | Ty::Vec(t)
+            | Ty::Option(t)
+            | Ty::Ref(_, t)
+            | Ty::Range(t, _) => self.settled(&t),
+            Ty::Result(a, b) => self.settled(&a) && self.settled(&b),
+            _ => true,
+        }
     }
 
     pub(crate) fn sub_slice(

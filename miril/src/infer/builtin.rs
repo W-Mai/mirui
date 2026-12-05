@@ -1552,7 +1552,8 @@ fn framework_macro(
         "debug" => log_macro("Debug", tokens, module_path),
         "trace" => log_macro("Trace", tokens, module_path),
         // The native expansions name their data through a block `const`;
-        // a borrowed array of the same constants is the same `'static` data.
+        // a borrowed array of the same constants is promoted to the same
+        // `'static` data.
         "path" => crate::vector::path_commands(tokens.clone())
             .map(|cmds| quote::quote!(::mirui::render::path::Path::from_static(&[#(#cmds),*]))),
         "scene" => crate::vector::scene_ops(tokens.clone()).map(|ops| quote::quote!(&[#(#ops),*])),

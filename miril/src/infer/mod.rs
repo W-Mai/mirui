@@ -198,6 +198,7 @@ pub fn check_crate(
         queue: VecDeque::new(),
         consts: HashMap::new(),
         const_defs: Vec::new(),
+        next_promoted: krate.defs.len() as u32,
         macros: krate.macro_table(),
         opaque: Default::default(),
         erased_args: Vec::new(),
@@ -246,6 +247,9 @@ pub(crate) struct Cx<'a> {
     mono: mono::MonoState,
     consts: HashMap<DefId, ConstState>,
     const_defs: Vec<ConstDef>,
+    /// The id the next promoted borrow takes as a constant of its own,
+    /// past every item of the crate.
+    next_promoted: u32,
     pub macros: crate::hir::macros::MacroTable,
     opaque: opaque::OpaqueReturns,
     /// The types filling the erased type parameters of the native call
@@ -1648,6 +1652,42 @@ impl<'a> Cx<'a> {
             Err(err) if err.message == consteval::NATIVE_CALL => Some(body),
             _ => None,
         }
+    }
+
+    /// `&expr` of a function body as a constant of its own, as Rust
+    /// promotes a borrow of a constant expression to `'static` data: when
+    /// `expr`, lowered on its own as a constant of type `ty`, evaluates,
+    /// the borrow names that value in the module's constant data instead
+    /// of a temporary. `None` when it does not evaluate (it reads a local,
+    /// or calls something that cannot run at compile time).
+    pub(crate) fn promote_borrow(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        expr: &syn::Expr,
+        file: FileId,
+        ty: &Ty,
+    ) -> Option<(DefId, Ty)> {
+        let mut probe = Diagnostics::default();
+        std::mem::swap(&mut probe, &mut self.diags);
+        let body =
+            expr::lower_const_body(self, module, self_ty.cloned(), file, expr, Some(ty.clone()));
+        let value = body.and_then(|body| consteval::eval_body(self, &body, Vec::new()).ok());
+        std::mem::swap(&mut probe, &mut self.diags);
+        let value = ConstValue::Ref(Box::new(value?));
+        let id = DefId(self.next_promoted);
+        self.next_promoted += 1;
+        let ty = Ty::Ref(false, Box::new(ty.clone()));
+        self.const_defs.push(ConstDef {
+            def: id,
+            name: format!("{}::<promoted {}>", self.krate.path_of(module), id.0),
+            ty: ty.clone(),
+            value: value.clone(),
+            is_static: false,
+        });
+        self.consts
+            .insert(id, ConstState::Done(Some((ty.clone(), value))));
+        Some((id, ty))
     }
 
     /// Lower and evaluate a constant expression.

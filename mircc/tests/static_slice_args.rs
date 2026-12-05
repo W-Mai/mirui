@@ -1,11 +1,12 @@
 //! A described `&'static [T]` parameter (`Path::from_static`, which
 //! `path!` expands to): typed code passes a slice constant, which the
 //! compiler folds into the module's constant data, framework `const fn`
-//! values included. The VM keeps one copy of
-//! each distinct content for the life of the program; a constant that
-//! crossed before crosses again by where it sits, with no comparison and no
-//! allocation. A slice that is not a constant is refused, as native refuses
-//! it as not `'static`.
+//! values included. A borrowed array of constants (`path!`'s commands) is
+//! such a constant, as Rust promotes it to `'static` data. The VM keeps one
+//! copy of each distinct content for the life of the program; a constant
+//! that crossed before crosses again by where it sits, with no comparison
+//! and no allocation. A slice that is not a constant is refused, as native
+//! refuses it as not `'static`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -90,6 +91,14 @@ const SOURCE: &str = r#"
         Path::from_static(WING)
     }
 
+    fn drawn() -> Path {
+        mirui::path!("M 6 -4 C 20 -46 58 -86 100 -74 L 66 12 Z")
+    }
+
+    fn borrowed() -> u32 {
+        command_count(&[PathCmd::MoveTo(at(0, 0)), PathCmd::Close])
+    }
+
     fn written() -> Path {
         Path::from_static(WRITTEN)
     }
@@ -99,7 +108,11 @@ const SOURCE: &str = r#"
     }
 
     fn counts() -> u32 {
-        command_count(WING) + command_count(OTHER) + name_len("wing")
+        command_count(WING) + command_count(OTHER) + name_len("wing") + borrowed()
+    }
+
+    fn built_inline(x: i32) -> Path {
+        Path::from_static(&[PathCmd::MoveTo(at(x, 0)), PathCmd::Close])
     }
 
     fn built(x: i32) -> Path {
@@ -181,8 +194,8 @@ fn call(world: &mut World, id: ModuleId, f: u16, args: &[Val]) -> Result<Path, S
 
 #[test]
 fn slice_constants_cross_as_one_kept_static_slice() {
-    let (bytes, fns) = compile(SOURCE, &["wing", "written", "other"]);
-    let [wing, written, other] = fns[..] else {
+    let (bytes, fns) = compile(SOURCE, &["wing", "written", "other", "drawn"]);
+    let [wing, written, other, drawn] = fns[..] else {
         unreachable!()
     };
     let mut app = App::headless(16, 16);
@@ -202,6 +215,9 @@ fn slice_constants_cross_as_one_kept_static_slice() {
     assert_eq!(by_hand, native);
     assert!(core::ptr::eq(first.commands(), again.commands()));
     assert!(core::ptr::eq(first.commands(), by_hand.commands()));
+    // `path!` borrows its commands as a constant, as native does.
+    let drawn = call(world, id, drawn, &[]).unwrap();
+    assert!(core::ptr::eq(first.commands(), drawn.commands()));
     // Another constant is another copy.
     let other = call(world, id, other, &[]).unwrap();
     assert_eq!(other, mirui::path!("M 0 0 L 1 1 Z"));
@@ -218,7 +234,7 @@ fn a_constant_that_crossed_crosses_again_without_allocating() {
     let world = &mut app.world;
     let mut out = [Val::UNIT];
     VmRuntime::call_slots(world, id, FnId(fns[0]), &[], &mut out).unwrap();
-    assert_eq!(out[0].as_u32(), Ok(4 + 3 + 4));
+    assert_eq!(out[0].as_u32(), Ok(4 + 3 + 4 + 2));
     let n = allocations(|| {
         for _ in 0..8 {
             VmRuntime::call_slots(world, id, FnId(fns[0]), &[], &mut out).unwrap();
@@ -229,13 +245,15 @@ fn a_constant_that_crossed_crosses_again_without_allocating() {
 
 #[test]
 fn a_slice_built_at_run_time_is_refused() {
-    let (bytes, fns) = compile(SOURCE, &["built"]);
+    let (bytes, fns) = compile(SOURCE, &["built", "built_inline"]);
     let mut app = App::headless(16, 16);
     app.world
         .insert_resource(VmRuntime::new().with_native_api::<ExtSlices>().unwrap());
     let id = VmRuntime::load_mrvm(&mut app.world, Rc::from(bytes)).unwrap();
-    let trap = call(&mut app.world, id, fns[0], &[Val::i32(3)]).unwrap_err();
-    assert!(trap.contains("BadSlot"), "{trap}");
+    for f in fns {
+        let trap = call(&mut app.world, id, f, &[Val::i32(3)]).unwrap_err();
+        assert!(trap.contains("BadSlot"), "{trap}");
+    }
 }
 
 #[test]
