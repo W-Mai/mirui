@@ -16,6 +16,7 @@
     clippy::type_complexity
 )]
 
+mod borrows;
 mod builtin;
 mod bytes;
 mod closure;

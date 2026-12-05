@@ -86,12 +86,25 @@ fn inline_at(stmts: &[syn::Stmt], i: usize) -> Option<Vec<syn::Stmt>> {
         return None;
     }
     let mut out = stmts[..i].to_vec();
+    // The chain borrows its source from here to the use, as the iterator
+    // would: a generated local holds that borrow for the borrow checker.
+    let held = source_place(&init.expr).map(|place| {
+        let held = quote::format_ident!("__mir_held_{}", name);
+        let at = syn::spanned::Spanned::span(&init.expr);
+        out.push(syn::parse_quote_spanned!(at=> let #held = &#place;));
+        held
+    });
     let value: syn::Expr = syn::Expr::Paren(syn::ExprParen {
         attrs: Vec::new(),
         paren_token: Default::default(),
         expr: init.expr.clone(),
     });
-    for s in rest {
+    for (k, s) in rest.iter().enumerate() {
+        if k == at
+            && let Some(held) = &held
+        {
+            out.push(syn::parse_quote!(let _ = &#held;));
+        }
         let mut s = s.clone();
         Replace {
             name: &name,
@@ -297,6 +310,41 @@ impl VisitMut for Replace<'_> {
     }
 
     fn visit_item_mut(&mut self, _: &mut syn::Item) {}
+}
+
+/// The place a chain's source borrows (`v` in `v.iter().map(..)`), when it
+/// is a local or a field of one.
+fn source_place(e: &syn::Expr) -> Option<syn::Expr> {
+    let mut cur = e;
+    let (recv, source) = loop {
+        match cur {
+            syn::Expr::Paren(p) => cur = &p.expr,
+            syn::Expr::Group(g) => cur = &g.expr,
+            syn::Expr::MethodCall(m) => {
+                let name = m.method.unraw().to_string();
+                if SOURCES.contains(&name.as_str()) {
+                    break (&*m.receiver, name);
+                }
+                cur = &m.receiver;
+            }
+            _ => return None,
+        }
+    };
+    // `v.into_iter()` moves `v` rather than borrowing it.
+    let recv = match recv {
+        syn::Expr::Reference(r) => &*r.expr,
+        _ if source == "into_iter" => return None,
+        r => r,
+    };
+    let mut p = recv;
+    loop {
+        match p {
+            syn::Expr::Field(f) => p = &f.base,
+            syn::Expr::Paren(x) => p = &x.expr,
+            syn::Expr::Path(_) if single_ident(p).is_some() => return Some(recv.clone()),
+            _ => return None,
+        }
+    }
 }
 
 /// Whether `e` builds an iterator: a source call (`v.iter()`), or a

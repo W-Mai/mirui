@@ -70,6 +70,7 @@ codes! {
     CLOSURE_BORROW = "M0224", help = "copy what the closure needs into a local before the call, or use it only inside the closure";
     USE_AFTER_MOVE = "M0225", help = "borrow the value (`&x`) instead of moving it, call `.clone()` where it is moved, or assign it a new value before using it again";
     MOVE_OUT_OF_BORROW = "M0226", help = "borrow the value instead of moving it, or `.clone()` it";
+    BORROW_CONFLICT = "M0227", help = "end the other borrow before this use (use it last before here), or `.clone()` what it reads";
 
     // Rejected constructs (design §6, marked ↪).
     GENERICS = "M0300", help = "write the function or type for each concrete type it is used with";

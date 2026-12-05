@@ -17,17 +17,29 @@ use crate::diag::{Diagnostic, Span, codes};
 use crate::thir::*;
 
 use super::Cx;
+use super::borrows::{Access, LiveMap, Liveness, LoanMap, holders};
 
 type Path = (LocalId, Vec<u32>);
-/// Moved places with where they moved; `None` once the code is unreachable.
-type State = Option<BTreeMap<Path, Span>>;
+
+/// Moved places with where they moved, and the borrows each local holds.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Flow {
+    moved: BTreeMap<Path, Span>,
+    pub loans: LoanMap,
+}
+
+/// The flow state; `None` once the code is unreachable.
+pub(super) type State = Option<Flow>;
 
 fn join(a: State, b: State) -> State {
     match (a, b) {
         (None, s) | (s, None) => s,
         (Some(mut a), Some(b)) => {
-            for (k, v) in b {
-                a.entry(k).or_insert(v);
+            for (k, v) in b.moved {
+                a.moved.entry(k).or_insert(v);
+            }
+            for (k, v) in b.loans {
+                a.loans.entry(k).or_default().extend(v);
             }
             Some(a)
         }
@@ -40,12 +52,18 @@ struct Loop {
     continues: State,
 }
 
-struct Checker<'c, 'a> {
+pub(super) struct Checker<'c, 'a> {
     cx: &'c Cx<'a>,
-    body: &'c Body,
+    pub body: &'c Body,
     diags: Vec<Diagnostic>,
     reported: BTreeSet<(Span, &'static str)>,
     loops: Vec<Loop>,
+    /// Locals that can hold a borrow, and which of them are live after
+    /// each expression.
+    pub holders: BTreeSet<LocalId>,
+    pub live: LiveMap,
+    /// Borrows held by the calls being evaluated.
+    pub temps: Vec<super::borrows::Loan>,
 }
 
 impl Cx<'_> {
@@ -60,14 +78,23 @@ impl Cx<'_> {
             if f.prelude {
                 continue;
             }
+            let holders = holders(&f.body);
+            let mut liveness = Liveness::new(&holders);
+            if !holders.is_empty() {
+                liveness.expr(&f.body.value, BTreeSet::new());
+            }
+            let live = liveness.map;
             let mut c = Checker {
                 cx: self,
                 body: &f.body,
                 diags: Vec::new(),
                 reported: BTreeSet::new(),
                 loops: Vec::new(),
+                holders,
+                live,
+                temps: Vec::new(),
             };
-            let mut st = Some(BTreeMap::new());
+            let mut st = Some(Flow::default());
             c.consume(&f.body.value, &mut st);
             diags.extend(c.diags);
         }
@@ -78,11 +105,11 @@ impl Cx<'_> {
 }
 
 impl Checker<'_, '_> {
-    fn name(&self, l: LocalId) -> &str {
+    pub(super) fn name(&self, l: LocalId) -> &str {
         &self.body.local(l).name
     }
 
-    fn generated(&self, l: LocalId) -> bool {
+    pub(super) fn generated(&self, l: LocalId) -> bool {
         self.name(l).starts_with("__mir_")
     }
 
@@ -102,14 +129,14 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn report(&mut self, span: Span, kind: &'static str, d: Diagnostic) {
+    pub(super) fn report(&mut self, span: Span, kind: &'static str, d: Diagnostic) {
         if self.reported.insert((span, kind)) {
             self.diags.push(d);
         }
     }
 
     /// Name and type of field `i` of a struct type.
-    fn field(&self, ty: &Ty, i: u32) -> Option<(String, Ty)> {
+    pub(super) fn field_of(&self, ty: &Ty, i: u32) -> Option<(String, Ty)> {
         let (Ty::Adt(id) | Ty::Generic(id, _)) = ty else {
             return None;
         };
@@ -122,7 +149,7 @@ impl Checker<'_, '_> {
         let mut s = self.name(p.0).to_string();
         let mut cur = Some(self.body.local(p.0).ty.clone());
         for &i in &p.1 {
-            let field = cur.as_ref().and_then(|t| self.field(t, i));
+            let field = cur.as_ref().and_then(|t| self.field_of(t, i));
             let named = match &field {
                 Some((n, _)) if !n.is_empty() => n.clone(),
                 _ => i.to_string(),
@@ -153,7 +180,7 @@ impl Checker<'_, '_> {
 
     /// Report a use of `p` if it, a part of it, or what contains it moved.
     fn check_use(&mut self, p: &Path, span: Span, st: &State) {
-        let Some(moved) = st else {
+        let Some(Flow { moved, .. }) = st else {
             return;
         };
         if self.generated(p.0) {
@@ -185,7 +212,7 @@ impl Checker<'_, '_> {
             return;
         }
         if let Some(m) = st {
-            m.insert(p, span);
+            m.moved.insert(p, span);
         }
     }
 
@@ -250,16 +277,22 @@ impl Checker<'_, '_> {
         self.report(e.span, "out", d);
     }
 
-    /// Use `e` as a place without moving it (borrow, length, match).
+    /// Use `e` as a place without moving it (length, comparison, match).
     fn read_place(&mut self, e: &Expr, st: &mut State) {
+        self.access(e, Access::Read, e, st);
+        self.read_moves(e, st);
+    }
+
+    /// The moves side of using `e` as a place.
+    pub(super) fn read_moves(&mut self, e: &Expr, st: &mut State) {
         if let Some(p) = self.place(e) {
             self.check_use(&p, e.span, st);
             return;
         }
         match &e.kind {
-            ExprKind::Field(b, _) | ExprKind::Deref(b) => self.read_place(b, st),
+            ExprKind::Field(b, _) | ExprKind::Deref(b) => self.read_moves(b, st),
             ExprKind::Index(b, i) => {
-                self.read_place(b, st);
+                self.read_moves(b, st);
                 self.consume(i, st);
             }
             _ => self.consume(e, st),
@@ -274,6 +307,12 @@ impl Checker<'_, '_> {
         match &e.kind {
             ExprKind::Local(_) | ExprKind::Field(..) if self.place(e).is_some() => {
                 let p = self.place(e).expect("place");
+                let kind = if self.is_copy(&e.ty) {
+                    Access::Read
+                } else {
+                    Access::Move
+                };
+                self.access(e, kind, e, st);
                 self.move_place(p, &e.ty, e.span, st);
             }
             ExprKind::Field(b, _) => {
@@ -282,13 +321,15 @@ impl Checker<'_, '_> {
                 {
                     self.move_out_error(kind, e);
                 }
-                self.read_place(b, st);
+                self.access(e, Access::Read, e, st);
+                self.read_moves(b, st);
             }
             ExprKind::Deref(inner) => {
                 if !self.is_copy(&e.ty) && Self::root_local(inner) {
                     self.move_out_error("deref", e);
                 }
-                self.read_place(inner, st);
+                self.access(e, Access::Read, e, st);
+                self.read_moves(inner, st);
             }
             ExprKind::Index(b, i) => {
                 self.read_place(b, st);
@@ -297,7 +338,10 @@ impl Checker<'_, '_> {
                     self.move_out_error("index", e);
                 }
             }
-            ExprKind::Ref(_, inner) => self.read_place(inner, st),
+            ExprKind::Ref(m, inner) => {
+                self.access(inner, Access::Borrow(*m), e, st);
+                self.read_moves(inner, st);
+            }
             ExprKind::Len(x) | ExprKind::VariantIndex(x) => self.read_place(x, st),
             ExprKind::SubSlice {
                 base, start, end, ..
@@ -326,13 +370,16 @@ impl Checker<'_, '_> {
             }
             ExprKind::Assign(l, r) => {
                 self.consume(r, st);
+                self.access(l, Access::Assign, e, st);
                 self.assign(l, st);
+                self.assign_loans(l, r, st);
             }
             ExprKind::AssignOp(_, l, r) => {
                 self.consume(r, st);
-                self.read_place(l, st);
+                self.access(l, Access::Assign, e, st);
+                self.read_moves(l, st);
             }
-            ExprKind::Call { callee, args } => self.call(callee, args, st),
+            ExprKind::Call { callee, args } => self.call(e, callee, args, st),
             ExprKind::Adt { fields: xs, .. }
             | ExprKind::Tuple(xs)
             | ExprKind::Array(xs)
@@ -405,7 +452,7 @@ impl Checker<'_, '_> {
     /// of a built-in method and every formatting argument (passed as values
     /// to the code generator), and the `&self` / `&T` parameters of a
     /// described function.
-    fn call(&mut self, callee: &Callee, args: &[Expr], st: &mut State) {
+    fn call(&mut self, call: &Expr, callee: &Callee, args: &[Expr], st: &mut State) {
         let borrowed = |i: usize| -> bool {
             match callee {
                 Callee::Intrinsic(name) => name.starts_with("fmt::") || i == 0,
@@ -436,23 +483,25 @@ impl Checker<'_, '_> {
         if let Callee::Indirect(f) = callee {
             self.consume(f, st);
         }
-        for (i, a) in args.iter().enumerate() {
+        let mut eval = |c: &mut Self, i: usize, st: &mut State| {
             if borrowed(i) {
-                self.read_place(a, st);
+                c.read_place(&args[i], st);
             } else {
-                self.consume(a, st);
+                c.consume(&args[i], st);
             }
-        }
+        };
+        self.call_borrows(call, args, &mut eval, st);
     }
 
     /// `place = value`: the place holds a value again.
     fn assign(&mut self, l: &Expr, st: &mut State) {
         let Some(p) = self.place(l) else {
-            return self.read_place(l, st);
+            return self.read_moves(l, st);
         };
         if let Some(m) = st {
             // Assigning into a field of a moved value (E0382 in rustc).
             let whole = m
+                .moved
                 .iter()
                 .find(|((ml, mf), _)| *ml == p.0 && mf.len() < p.1.len() && p.1.starts_with(mf))
                 .map(|(k, _)| k.clone());
@@ -462,7 +511,8 @@ impl Checker<'_, '_> {
             }
         }
         if let Some(m) = st {
-            m.retain(|(ml, mf), _| !(*ml == p.0 && mf.starts_with(&p.1)));
+            m.moved
+                .retain(|(ml, mf), _| !(*ml == p.0 && mf.starts_with(&p.1)));
         }
     }
 
@@ -478,6 +528,7 @@ impl Checker<'_, '_> {
                 } => {
                     if let Some(init) = init {
                         self.bind(pat, init, st);
+                        self.bind_loans(pat, init, st);
                     }
                     if let Some(o) = otherwise {
                         let mut alt = st.clone();
@@ -498,7 +549,7 @@ impl Checker<'_, '_> {
         let mut locals = Vec::new();
         pat_locals(pat, &mut locals);
         if let Some(m) = st {
-            m.retain(|(l, _), _| !locals.contains(l));
+            m.moved.retain(|(l, _), _| !locals.contains(l));
         }
     }
 
@@ -514,6 +565,12 @@ impl Checker<'_, '_> {
         }
         match self.place(init) {
             Some(p) if !self.generated(p.0) => {
+                let kind = if self.binds_by_value(pat) {
+                    Access::Move
+                } else {
+                    Access::Read
+                };
+                self.access(init, kind, init, st);
                 self.check_use(&p, init.span, st);
                 self.pat_moves(pat, Some(p), false, init.span, st);
             }
@@ -626,7 +683,15 @@ impl Checker<'_, '_> {
         let behind_ref =
             matches!(scrutinee.kind, ExprKind::Deref(_)) && !self.root_generated(scrutinee);
         match &place {
-            Some(p) => self.check_use(p, scrutinee.span, st),
+            Some(p) => {
+                let kind = if arms.iter().any(|a| self.binds_by_value(&a.pat)) {
+                    Access::Move
+                } else {
+                    Access::Read
+                };
+                self.access(scrutinee, kind, scrutinee, st);
+                self.check_use(p, scrutinee.span, st);
+            }
             None if behind_ref => self.read_place(scrutinee, st),
             None => {
                 if arms.iter().any(|a| self.binds_by_value(&a.pat)) {
@@ -644,6 +709,7 @@ impl Checker<'_, '_> {
                 self.pat_moves(&arm.pat, place.clone(), behind_ref, scrutinee.span, &mut a);
             }
             self.reinit(&arm.pat, &mut a);
+            self.bind_loans(&arm.pat, scrutinee, &mut a);
             if let Some(g) = &arm.guard {
                 self.consume(g, &mut a);
             }
@@ -680,7 +746,7 @@ impl Checker<'_, '_> {
     }
 }
 
-fn pat_locals(pat: &Pat, out: &mut Vec<LocalId>) {
+pub(super) fn pat_locals(pat: &Pat, out: &mut Vec<LocalId>) {
     match &pat.kind {
         PatKind::Binding { local, sub, .. } => {
             out.push(*local);

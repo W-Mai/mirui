@@ -62,8 +62,8 @@ impl Lifted {
 }
 
 /// One projection of a place path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Proj {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Proj {
     Field(u32),
     Deref,
 }
@@ -526,13 +526,13 @@ impl super::Cx<'_> {
 }
 
 /// Whether one path is a prefix of the other: the places overlap.
-fn overlaps(a: &[Proj], b: &[Proj]) -> bool {
+pub(super) fn overlaps(a: &[Proj], b: &[Proj]) -> bool {
     a.iter().zip(b).all(|(x, y)| x == y)
 }
 
 /// The root local and path of a place expression; an index covers the
 /// whole indexed place.
-fn place_path(e: &Expr) -> Option<(LocalId, Vec<Proj>)> {
+pub(super) fn place_path(e: &Expr) -> Option<(LocalId, Vec<Proj>)> {
     match &e.kind {
         ExprKind::Local(l) => Some((*l, Vec::new())),
         ExprKind::Field(base, n) => {
