@@ -122,12 +122,9 @@ fn fresh_values_after_a_move_run_like_native() {
     assert_eq!(run_probe(source), native());
 }
 
-/// `peek(&t)` compiles, but typed codegen passes the address of the local
-/// where the ABI takes the handle slot of a `&T` opaque argument, and the
-/// call traps `InvalidHandle`. Un-ignore with the codegen fix that passes
-/// the handle.
+/// `peek(&t)` passes the ticket's handle, which the callee borrows in
+/// place, before `redeem(t)` moves it.
 #[test]
-#[ignore = "typed codegen passes a `&T` opaque argument by address, not as its handle"]
 fn borrows_before_the_move_run_like_native() {
     fn native() -> i32 {
         let t = Ticket::new(7);

@@ -2257,6 +2257,15 @@ fn opaque_fields_get_and_set_like_native_field_access() {
         1,
     )[0];
     let fields = call_h(set("set_transform"), &[fields, transform], 1)[0];
+    // Setters change the object in place and hand back the same handle.
+    for _ in 0..300 {
+        let again = call_h(
+            set("set_align"),
+            &[fields, Val::u32(1), Val::u32(AlignItems::Center as u32)],
+            1,
+        )[0];
+        assert_eq!(again, fields);
+    }
     let align = call_h(method(&r, "mirui", "StyleFields", "align"), &[fields], 2);
     assert_eq!(align, [Val::u32(1), Val::u32(AlignItems::Center as u32)]);
     let clip = call_h(
@@ -2273,6 +2282,8 @@ fn opaque_fields_get_and_set_like_native_field_access() {
         opacity: Some(128),
         ..TransformStyleFields::EMPTY
     };
+    // `EMPTY` twice; no setter added a handle.
+    assert_eq!(handles.len(), 2);
     let thunk = handles
         .get(fields)
         .unwrap()

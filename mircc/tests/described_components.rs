@@ -58,14 +58,37 @@ mod ext_comp {
         pub peak: i32,
     }
 
+    /// An opaque component: rows of it are borrowed where they live.
+    #[mirui::component]
+    #[mirui::native(namespace = "ext_comp", opaque, component)]
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Ledger {
+        entries: [i32; 4],
+        next: u32,
+    }
+
+    #[mirui::native]
+    impl Ledger {
+        pub fn record(&mut self, n: i32) {
+            if let Some(entry) = self.entries.get_mut((self.next % 4) as usize) {
+                *entry = entry.wrapping_add(n);
+            }
+            self.next = self.next.wrapping_add(1);
+        }
+
+        pub fn sum(&self) -> i32 {
+            self.entries.iter().fold(0, |a, b| a.wrapping_add(*b))
+        }
+    }
+
     mirui::native_manifest! {
         pub ExtComp;
         namespace = "ext_comp";
         version = 1;
-        types: [Gauge, Frozen, Total, Meter];
-        impls: [Gauge];
+        types: [Gauge, Frozen, Total, Meter, Ledger];
+        impls: [Gauge, Ledger];
         resources: [Meter];
-        components: [Gauge, Frozen, Total];
+        components: [Gauge, Frozen, Total, Ledger];
     }
 }
 
@@ -771,4 +794,102 @@ fn a_read_only_resource_rejects_res_mut() {
         .expect_err("rejected")
         .to_string();
     assert!(error.contains("read-only resource"), "{error}");
+}
+
+/// Methods called on rows of an opaque component borrow the component on
+/// its entity: frame after frame they change it in place as native code
+/// does and create no native handle.
+#[test]
+fn opaque_row_methods_change_components_in_place() {
+    use ext_comp::Ledger;
+    const LEDGER: &str = r#"
+        use ext_comp::{Ledger, Total};
+
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! {
+                Column (id: "sum") {
+                    View (id: "a")
+                    View (id: "b")
+                    View (id: "c")
+                }
+            }
+        }
+
+        #[system(export)]
+        fn log(q: query!(mut Ledger)) {
+            for l in q {
+                l.record(3);
+            }
+        }
+
+        #[system(export)]
+        fn tally(q: query!(Ledger), out: query!(mut Total)) {
+            let mut sum = 0;
+            let mut count = 0;
+            for l in q {
+                sum += l.sum();
+                count += 1;
+            }
+            for t in out {
+                t.sum = sum;
+                t.count = count;
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(LEDGER)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext_comp::ExtComp>()
+            .unwrap(),
+    );
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let mut native = Vec::new();
+    for (id, start) in [("a", 1), ("b", 5), ("c", -2)] {
+        let mut ledger = Ledger::default();
+        ledger.record(start);
+        let e = entity(&vm.world, id);
+        vm.world.insert(e, ledger.clone());
+        native.push((e, ledger));
+    }
+    let sum = entity(&vm.world, "sum");
+    vm.world.insert(sum, Total { sum: 0, count: 0 });
+    vm.add_system(handle.system("log").unwrap());
+    vm.add_system(handle.system("tally").unwrap());
+    let before = vm_handles(&vm.world);
+    for frame in 0..300 {
+        vm.systems.run_all(&mut vm.world).unwrap();
+        for (_, ledger) in &mut native {
+            ledger.record(3);
+        }
+        let expected: i32 = native.iter().map(|(_, l)| l.sum()).sum();
+        assert_eq!(
+            *vm.world.get::<Total>(sum).unwrap(),
+            Total {
+                sum: expected,
+                count: 3
+            },
+            "frame {frame}"
+        );
+    }
+    for (e, ledger) in &native {
+        assert_eq!(vm.world.get::<Ledger>(*e), Some(ledger));
+    }
+    assert_eq!(vm_handles(&vm.world), before);
+    assert_eq!(before.0, 0);
+}
+
+fn vm_handles(world: &World) -> (usize, usize) {
+    world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .native_handle_counts()
 }

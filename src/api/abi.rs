@@ -197,6 +197,40 @@ pub trait ApiValue: ApiType + Sized {
     ) -> Result<(), A::Trap> {
         Ok(())
     }
+
+    /// Run `f` on the receiver of a `&self` method or a field getter.
+    /// Values decode a copy; an opaque object is borrowed where it lives
+    /// ([`NativeAbi::with_receiver`]): in its handle, or on the entity of
+    /// a query row slot.
+    #[doc(hidden)]
+    #[inline]
+    fn __with_ref<A: NativeAbi, R>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+        f: impl FnOnce(&Self) -> R,
+    ) -> Result<R, A::Trap> {
+        let value = Self::read::<A>(cx, slots, base)?;
+        Ok(f(&value))
+    }
+
+    /// Run `f` on the receiver of a `&mut self` method or a field setter
+    /// and write the receiver's slots to `out`: a value is encoded again,
+    /// an opaque object changes in place and `out` names the same object.
+    #[doc(hidden)]
+    #[inline]
+    fn __with_mut<A: NativeAbi, R>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+        out: &mut [A::Slot],
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Result<R, A::Trap> {
+        let mut value = Self::read::<A>(cx, slots, base)?;
+        let result = f(&mut value);
+        value.write::<A>(cx, out)?;
+        Ok(result)
+    }
 }
 
 /// Thunk generated for one callable entry.

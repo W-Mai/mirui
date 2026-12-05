@@ -1649,10 +1649,15 @@ impl FnCx<'_, '_> {
         {
             return self.native_ref_call(namespace, *id, write_back, recv, rest, rets);
         }
+        let native = matches!(callee, Callee::Native { .. });
         let mut params = 0u32;
         for a in &args[skip.min(args.len())..] {
             let n = self.slots(&a.ty)?;
-            self.expr_n(a, n)?;
+            if native {
+                self.native_arg(a, n)?;
+            } else {
+                self.expr_n(a, n)?;
+            }
             params += u32::from(n);
         }
         let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
@@ -1719,6 +1724,36 @@ impl FnCx<'_, '_> {
                 Place::Ref(0)
             }
         };
+        // An opaque receiver is borrowed where it lives: the callee gets
+        // its handle, or the entity of a query row, and changes it in
+        // place; the receiver slot it hands back is dropped.
+        if opaque(&inner_ty) {
+            match p {
+                Place::NativeComp {
+                    entity: Some(entity),
+                    off: 0,
+                    ..
+                } => self.load_local(entity, 1)?,
+                p => self.load(p, n, 0)?,
+            }
+            let mut params = u32::from(n);
+            for a in rest {
+                let k = self.slots(&a.ty)?;
+                self.native_arg(a, k)?;
+                params += u32::from(k);
+            }
+            let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
+            let outs = if write_back { n + rets } else { rets };
+            let i = self.m.import(namespace, id, p16, outs)?;
+            self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(outs))?;
+            if write_back {
+                let t = self.alloc_temp(rets)?;
+                self.store_local(t, rets)?;
+                self.emit(Inst::op(Op::Pop), 1, 0)?;
+                self.load_local(t, rets)?;
+            }
+            return Ok(());
+        }
         if write_back && let Place::Ref(_) = p {
             self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
         }
@@ -1726,7 +1761,7 @@ impl FnCx<'_, '_> {
         let mut params = u32::from(n);
         for a in rest {
             let k = self.slots(&a.ty)?;
-            self.expr_n(a, k)?;
+            self.native_arg(a, k)?;
             params += u32::from(k);
         }
         let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
@@ -1740,6 +1775,24 @@ impl FnCx<'_, '_> {
             self.load_local(t, rets)?;
         }
         Ok(())
+    }
+
+    /// One argument of a native call. A `&T` / `&mut T` of an opaque type
+    /// crosses as the object's handle, which the callee borrows in place,
+    /// not as the address of the place holding it.
+    fn native_arg(&mut self, a: &Expr, n: u16) -> R {
+        if let Ty::Ref(_, inner) = &a.ty
+            && opaque(inner)
+        {
+            return match &a.kind {
+                ExprKind::Ref(_, place) => self.expr_n(place, 1),
+                _ => {
+                    self.expr(a)?;
+                    self.load(Place::Ref(0), 1, 0)
+                }
+            };
+        }
+        self.expr_n(a, n)
     }
 
     fn reference(&mut self, x: &Expr) -> R {
@@ -2128,6 +2181,11 @@ fn is_string_like(ty: &Ty) -> bool {
 /// whether the updated receiver comes back (a value type's or a prepared
 /// local's `&mut self` method; a model handle's methods act on the model it
 /// names).
+/// A described opaque type: one handle slot naming the object.
+fn opaque(t: &Ty) -> bool {
+    matches!(t, Ty::Extern(x) if matches!(x.desc.kind, mirui_schema::api::TypeKind::Opaque { .. }))
+}
+
 fn native_by_ref(item: &mirui_schema::api::CallableRef) -> Option<bool> {
     use mirui_schema::api::{CallableRef, Receiver};
     let (desc, value_type) = match item {
