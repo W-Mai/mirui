@@ -5,7 +5,8 @@
 //!
 //! A closure bound (`impl Fn(i32) -> i32`) gives the returned closure its
 //! parameter types. Supported for functions without type parameters, whose
-//! body alone fixes the type; returning an iterator needs iterator values.
+//! body alone fixes the type. An iterator is returned as an iterator value
+//! (see `iter_shape`).
 
 use std::collections::HashMap;
 
@@ -14,6 +15,7 @@ use crate::hir::{DefId, ItemNode};
 use crate::thir::{Body, Ty};
 
 use super::expr::FnCx;
+use super::iter_shape::IterShape;
 use super::{Cx, FnSig, RecvKind};
 
 type Key = (DefId, Option<Ty>);
@@ -22,6 +24,8 @@ type Key = (DefId, Option<Ty>);
 enum Seed {
     /// A closure with these parameter and result types.
     Closure(Vec<Ty>, Ty),
+    /// An iterator value, with the declared item type.
+    Iter(Option<Ty>),
     Any,
 }
 
@@ -34,6 +38,19 @@ pub(crate) struct OpaqueReturns {
     seed: Option<Seed>,
     /// The result type of that body, once checked.
     resolved: Option<Ty>,
+    /// The layout of the iterator value each function returns.
+    shapes: HashMap<Key, IterShape>,
+    /// The layout of the iterator value the body lowered last returns.
+    pub(crate) shape_out: Option<IterShape>,
+    /// Names of the functions returning `impl Iterator`.
+    pub(crate) iter_names: Option<std::collections::HashSet<String>>,
+}
+
+impl OpaqueReturns {
+    /// The layout of the iterator value `item` returns.
+    pub(crate) fn shape_of(&self, item: DefId, instance: Option<&Ty>) -> Option<IterShape> {
+        self.shapes.get(&(item, instance.cloned())).cloned()
+    }
 }
 
 impl Cx<'_> {
@@ -85,8 +102,10 @@ impl Cx<'_> {
             };
             match seg.ident.to_string().as_str() {
                 "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator" | "IntoIterator" => {
-                    let msg = "returning an iterator is not supported in dynamic modules; return a `Vec`, or consume the chain in the function";
-                    return fail(self, msg);
+                    let self_ty = self.self_ty_of(item, instance);
+                    let item_ty = super::iter_shape::item_binding(it)
+                        .map(|t| self.lower_ty(def.module, self_ty.as_ref(), t, def.file, None));
+                    seed = Seed::Iter(item_ty);
                 }
                 "Fn" | "FnMut" | "FnOnce" => {
                     if let syn::PathArguments::Parenthesized(p) = &seg.arguments {
@@ -120,6 +139,9 @@ impl Cx<'_> {
         self.opaque.active.pop();
         self.opaque.seed = None;
         let ty = self.opaque.resolved.take().unwrap_or(Ty::Error);
+        if let Some(shape) = self.opaque.shape_out.take() {
+            self.opaque.shapes.insert(key.clone(), shape);
+        }
         self.opaque.types.insert(key.clone(), ty.clone());
         self.opaque.bodies.insert(key, body);
         ty
@@ -139,6 +161,10 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.closure_ty(args, ret) {
                     self.ret_ty = t;
                 }
+            }
+            Some(Seed::Iter(item)) => {
+                self.ret_ty = self.vars.general();
+                self.iter_ret = Some(item);
             }
             Some(Seed::Any) => self.ret_ty = self.vars.general(),
             None => return,

@@ -1060,6 +1060,10 @@ impl FnCx<'_, '_> {
         // Built once, so its instances can be laid out.
         let _ = self.cx.adt(cs);
         let mut lifted = self.lift_closure(c, &arg_tys, ret, false, true);
+        self.last_closure = Some((
+            c.capture.is_some(),
+            lifted.captures.iter().map(|p| p.local).collect(),
+        ));
         // A `move` closure value owns its environment, so it can outlive
         // the scope it was made in (a closure pushed in a loop).
         if let Some(v) = lifted.env_value.take() {

@@ -160,7 +160,7 @@ fn rejected_constructs_have_codes_and_help() {
         ("pub struct S<'a> { x: &'a i32 }", codes::REF_IN_STRUCT),
         ("pub fn f(x: &dyn Fn()) {}", codes::DYN_TRAIT),
         (
-            "pub fn f(v: &Vec<i32>) -> impl Iterator<Item = i32> + '_ { v.iter().copied() }",
+            "pub fn f<T: Copy>(v: &Vec<T>) -> impl Iterator<Item = T> + '_ { v.iter().copied() }",
             codes::IMPL_TRAIT,
         ),
         ("pub fn f() -> Box<i32> { Box::new(1) }", codes::BOX_RC_CELL),
@@ -174,7 +174,7 @@ fn rejected_constructs_have_codes_and_help() {
         ("pub fn f() { unsafe {} }", codes::UNSAFE),
         ("pub fn f() { println!(\"x\"); }", codes::PRINT_MACRO),
         (
-            "pub fn f() { let v = vec![1]; let it = v.iter().map(|x| x + 1); }",
+            "pub fn f() { let s = \"ab\"; let it = s.chars().map(|c| c); }",
             codes::UNBOUNDED_ITERATOR,
         ),
         ("pub async fn f() {}", codes::ASYNC),

@@ -64,6 +64,17 @@ pub(crate) struct FnCx<'c, 'a> {
     pub errors_before: usize,
     /// The result type is the body's own (`impl Trait` return).
     pub opaque_ret: bool,
+    /// The body returns an iterator value, with this declared item type.
+    pub iter_ret: Option<Option<Ty>>,
+    /// Iterator values used in the body (see `iter_shape`).
+    pub shape_uses: super::iter_shape::ShapeUses,
+    /// Whether the closure value lowered last was `move`, and the locals
+    /// it captures.
+    pub last_closure: Option<(bool, Vec<LocalId>)>,
+    /// The locals before this index are the function's parameters.
+    pub n_params: usize,
+    /// Statements binding the iterator values of the chain being expanded.
+    pub iv_stmts: Vec<Stmt>,
 }
 
 /// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
@@ -144,6 +155,33 @@ pub(crate) fn lower_fn_body(
             }
         }
     }
+    f.n_params = f.locals.len();
+    // A returned iterator: the tail chain becomes the iterator value.
+    let shaped_block;
+    let block = match block {
+        Some(b) if f.iter_ret.is_some() => {
+            let mut b = b.clone();
+            match b.stmts.last_mut() {
+                Some(syn::Stmt::Expr(e, None)) => {
+                    let inner = e.clone();
+                    *e = syn::parse_quote_spanned!(syn::spanned::Spanned::span(&inner)=> __mir_iter_shape!(#inner));
+                }
+                _ => f.push_diag(
+                    Diagnostic::error(
+                        codes::IMPL_TRAIT,
+                        def.span,
+                        "a function returning `impl Iterator` must end in the iterator it returns",
+                    )
+                    .help(
+                        "make the iterator chain the last expression of the body, without `return`",
+                    ),
+                ),
+            }
+            shaped_block = b;
+            Some(&shaped_block)
+        }
+        other => other,
+    };
     let value = match block {
         Some(b) if def.attrs.compose => {
             let ret = f.ret_ty.clone();
@@ -230,6 +268,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
             commands: Vec::new(),
             errors_before,
             opaque_ret: false,
+            iter_ret: None,
+            shape_uses: Default::default(),
+            last_closure: None,
+            n_params: 0,
+            iv_stmts: Vec::new(),
         }
     }
 
@@ -447,6 +490,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     // ------------------------------------------------------------ finishing
 
     pub fn finish(mut self, params: Vec<LocalId>, mut value: Expr) -> Body {
+        self.report_unclaimed_iterators();
         let mut reported = std::collections::BTreeSet::new();
         self.zonk_expr(&mut value, &mut reported);
         self.check_matches(&value);
@@ -837,6 +881,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             other => (other, self.vars.general()),
         };
+        if let Some(init) = &local.init
+            && init.diverge.is_none()
+            && let Some(s) = self.iterator_let(local, pat_syn, &ty, span)
+        {
+            return s;
+        }
         let (init, otherwise) = match &local.init {
             Some(init) => {
                 let v = self.expr(&init.expr, Some(&ty));
@@ -2976,6 +3026,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     return row;
                 }
                 let ty = self.locals[id.0 as usize].ty.clone();
+                self.note_iterator_local(id, span);
                 return mk(ExprKind::Local(id), ty, span);
             }
             if let Some(e) = self.const_param_expr(&segs[0], span) {
@@ -4095,6 +4146,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 ),
             );
         }
+        self.note_iterator_call(item, self_ty.as_ref(), span);
         let def = self.cx.def(item);
         let callee = if def.attrs.intrinsic {
             let owner = match self.cx.self_ty_of(item, self_ty.as_ref()) {

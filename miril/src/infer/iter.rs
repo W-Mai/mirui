@@ -67,15 +67,15 @@ pub(super) const TERMINALS: &[&str] = &[
     "nth",
 ];
 
-struct Call<'e> {
-    name: String,
-    args: Vec<&'e syn::Expr>,
-    turbofish: Option<&'e syn::AngleBracketedGenericArguments>,
-    span: PSpan,
+pub(super) struct Call<'e> {
+    pub(super) name: String,
+    pub(super) args: Vec<&'e syn::Expr>,
+    pub(super) turbofish: Option<&'e syn::AngleBracketedGenericArguments>,
+    pub(super) span: PSpan,
 }
 
 #[allow(clippy::large_enum_variant)]
-enum SourceKind {
+pub(super) enum SourceKind {
     /// `a..b` / `a..=b`.
     Range {
         start: syn::Expr,
@@ -114,6 +114,8 @@ struct Plan<'e> {
     segments: Vec<Segment<'e>>,
     /// Adapters after the last `chain`.
     stages: Vec<Call<'e>>,
+    /// Iterator values the chain consumes, bound before it runs.
+    bound: Vec<(proc_macro2::Ident, Expr)>,
 }
 
 fn peel(e: &syn::Expr) -> &syn::Expr {
@@ -126,7 +128,7 @@ fn peel(e: &syn::Expr) -> &syn::Expr {
 
 /// Split `e` into base and the method calls applied to it (innermost first),
 /// stopping at the first call that is not an iterator source or adapter.
-fn split_chain(e: &syn::Expr) -> (&syn::Expr, Vec<Call<'_>>) {
+pub(super) fn split_chain(e: &syn::Expr) -> (&syn::Expr, Vec<Call<'_>>) {
     let mut calls = Vec::new();
     let mut cur = peel(e);
     while let syn::Expr::MethodCall(m) = cur {
@@ -163,7 +165,59 @@ impl FnCx<'_, '_> {
         let first_is_source = calls
             .peek()
             .is_some_and(|c| SOURCES.contains(&c.name.as_str()));
-        let source = if first_is_source {
+        let mut bound = Vec::new();
+        let mut prefix: Vec<Call<'e>> = Vec::new();
+        let shaped = if first_is_source {
+            None
+        } else {
+            self.shaped_base(base)
+        };
+        let source = if let Some(r) = shaped {
+            let v = match r {
+                Ok((v, shape)) => {
+                    self.tmp += 1;
+                    let sp = base.span();
+                    let name = format_ident!("__mir_iv{}", self.tmp, span = sp);
+                    let acc: syn::Expr = syn::parse_quote_spanned!(sp=> #name);
+                    let (kind, b, rev, stages) = self.shape_parts(&shape, &acc, sp);
+                    bound.push((name, v));
+                    prefix = stages;
+                    Ok(Source {
+                        kind,
+                        base: Some(b),
+                        rev,
+                    })
+                }
+                Err(v) => Err(v),
+            };
+            match v {
+                Ok(src) => src,
+                // Not an iterator value after all: a plain value for `for`.
+                Err(v) if allow_value && calls.peek().is_none() => {
+                    self.tmp += 1;
+                    let sp = base.span();
+                    let name = format_ident!("__mir_iv{}", self.tmp, span = sp);
+                    let acc: &'static syn::Expr =
+                        Box::leak(Box::new(syn::parse_quote_spanned!(sp=> #name)));
+                    bound.push((name, v));
+                    Source {
+                        kind: SourceKind::SeqVal,
+                        base: Some(acc),
+                        rev: false,
+                    }
+                }
+                Err(v) => {
+                    if !v.ty.contains_error() {
+                        self.error(
+                            codes::UNSUPPORTED_ITER_ADAPTER,
+                            span,
+                            "this value is not an iterator",
+                        );
+                    }
+                    return Some(Err(()));
+                }
+            }
+        } else if first_is_source {
             let c = calls.next().expect("source");
             let kind = match c.name.as_str() {
                 "iter" => SourceKind::SeqRef { mutable: false },
@@ -223,7 +277,7 @@ impl FnCx<'_, '_> {
         };
         let mut segments = vec![Segment {
             source,
-            stages: Vec::new(),
+            stages: prefix,
         }];
         let mut downstream: Vec<Call<'e>> = Vec::new();
         let mut chained = false;
@@ -250,6 +304,7 @@ impl FnCx<'_, '_> {
                 };
                 match self.plan(other, true, span) {
                     Some(Ok(p)) if p.stages.is_empty() || p.segments.len() == 1 => {
+                        bound.extend(p.bound);
                         // Segments of the other chain keep their own stages.
                         for mut s in p.segments {
                             if !p.stages.is_empty() {
@@ -265,7 +320,7 @@ impl FnCx<'_, '_> {
                         // Stages seen so far belong to the first segment(s).
                         let first_stages = std::mem::take(&mut downstream);
                         if !chained {
-                            segments[0].stages = first_stages;
+                            segments[0].stages.extend(first_stages);
                         } else {
                             downstream = first_stages;
                         }
@@ -282,11 +337,12 @@ impl FnCx<'_, '_> {
             downstream.push(c);
         }
         if !chained {
-            segments[0].stages = std::mem::take(&mut downstream);
+            segments[0].stages.extend(std::mem::take(&mut downstream));
         }
         Some(Ok(Plan {
             segments,
             stages: downstream,
+            bound,
         }))
     }
 
@@ -352,7 +408,38 @@ impl FnCx<'_, '_> {
         self.expand(plan, sink, Some(&Ty::Unit), span, f.span())
     }
 
+    /// [`Self::expand_inner`] after binding the iterator values the chain
+    /// consumes, in Rust's order: before the terminal's arguments.
     fn expand(
+        &mut self,
+        mut plan: Plan<'_>,
+        sink: Sink<'_>,
+        expected: Option<&Ty>,
+        span: Span,
+        sp: PSpan,
+    ) -> Expr {
+        let saved = std::mem::take(&mut self.iv_stmts);
+        for (n, v) in std::mem::take(&mut plan.bound) {
+            let (s, _) = self.temp_stmt(&n, v, true);
+            self.iv_stmts.push(s);
+        }
+        let value = self.expand_inner(plan, sink, expected, span, sp);
+        let stmts = std::mem::replace(&mut self.iv_stmts, saved);
+        if stmts.is_empty() {
+            return value;
+        }
+        let ty = value.ty.clone();
+        super::expr::mk(
+            ExprKind::Block(Block {
+                stmts,
+                tail: Some(Box::new(value)),
+            }),
+            ty,
+            span,
+        )
+    }
+
+    fn expand_inner(
         &mut self,
         plan: Plan<'_>,
         sink: Sink<'_>,
@@ -363,6 +450,8 @@ impl FnCx<'_, '_> {
         self.tmp += 1;
         let id = self.tmp;
         let done = syn::Lifetime::new(&format!("'__mir_done{id}"), sp);
+        // Iterator values first: Rust evaluates the receiver chain before
+        // the terminal's arguments.
         let mut bindings: Vec<(proc_macro2::Ident, Expr, bool)> = Vec::new();
         let mut pre = TokenStream::new();
 
@@ -865,12 +954,16 @@ impl FnCx<'_, '_> {
             let mut zip = None;
             if s.name == "zip" {
                 let other = s.args.first().ok_or("`zip` takes 1 argument")?;
-                let plan = match self.plan(other, true, Span::default()) {
+                let mut plan = match self.plan(other, true, Span::default()) {
                     Some(Ok(p)) if p.segments.len() == 1 => p,
                     _ => {
                         return Err("the argument of `.zip()` must be one range, array, slice, `Vec` or string iterator (with adapters, without `chain`)".into());
                     }
                 };
+                for (n, v) in std::mem::take(&mut plan.bound) {
+                    let (s, _) = self.temp_stmt(&n, v, true);
+                    self.iv_stmts.push(s);
+                }
                 let seg = &plan.segments[0];
                 let stages: Vec<&Call<'_>> = seg.stages.iter().chain(plan.stages.iter()).collect();
                 if stages.iter().any(|c| c.name == "zip") {
