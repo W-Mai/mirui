@@ -1076,3 +1076,62 @@ fn verifier_checks_documents_and_text_editing_bindings() {
         }
     }
 }
+
+#[test]
+fn verifier_checks_native_widget_ops() {
+    use mirui_schema::prop::PropertyEffectRole;
+
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    // Function 0: fn(parent) -> Entity; 1: fn(); 2: fn(mode).
+    let verify = |ops: Vec<BlueprintOp>| {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        let ret = vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::ReturnVal)];
+        builder.add_function("spawn", FunctionFlags::NONE, 1, 1, 2, ret);
+        let slots = |param_slots| mirvm::format::FunctionSlots {
+            param_slots,
+            ret_slots: 0,
+            local_slots: param_slots,
+            max_stack: 1,
+        };
+        let done = || vec![Inst::op(Op::Return)];
+        builder.add_function_slots("set", FunctionFlags::NONE, slots(0), done());
+        builder.add_function_slots("bind", FunctionFlags::NONE, slots(1), done());
+        builder.add_blueprint(ops);
+        verify_module(&builder.encode(), &limits).map(|_| ())
+    };
+    let tree = |spawn: u16, set: u16, bind: u16| {
+        vec![
+            BlueprintOp::SpawnNative { fn_idx: spawn },
+            BlueprintOp::SetNativeProp { fn_idx: set },
+            BlueprintOp::BindNativeProp {
+                fn_idx: bind,
+                role: PropertyEffectRole::Display,
+            },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]
+    };
+    assert_eq!(verify(tree(0, 1, 2)), Ok(()));
+    for (spawn, set, bind) in [(1, 1, 2), (0, 0, 2), (0, 1, 1), (0, 1, 9)] {
+        assert!(matches!(
+            verify(tree(spawn, set, bind)),
+            Err(VerifyError::InvalidBlueprint)
+        ));
+    }
+    // Props need a widget to apply to.
+    for op in [
+        BlueprintOp::SetNativeProp { fn_idx: 1 },
+        BlueprintOp::BindNativeProp {
+            fn_idx: 2,
+            role: PropertyEffectRole::Ordinary,
+        },
+    ] {
+        assert!(matches!(
+            verify(vec![op, BlueprintOp::End]),
+            Err(VerifyError::InvalidBlueprint)
+        ));
+    }
+}

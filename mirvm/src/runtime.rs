@@ -37,6 +37,7 @@ use mirui::ui::{
     Children, ClassList, LayoutAxis, LayoutDependency, NamedId, Parent, Style, despawn_subtree,
 };
 use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
+use mirui_schema::api::PropMode;
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
 
@@ -513,6 +514,10 @@ enum PendingEffectKind {
     Prop {
         prop_id: u16,
         fn_id: FnId,
+    },
+    NativeProp {
+        fn_id: FnId,
+        role: BindingRole,
     },
     Text {
         fn_id: FnId,
@@ -3907,6 +3912,23 @@ impl VmRuntime {
                 BlueprintOp::BindTextEditing { fn_idx } => {
                     self.mount_text_editing(world, &mut st, current, fn_idx, fuel)?
                 }
+                BlueprintOp::SpawnNative { fn_idx } => {
+                    self.mount_native_widget(world, &mut st, current, fn_idx, fuel)?
+                }
+                BlueprintOp::SetNativeProp { fn_idx } => {
+                    st.require_widget()?;
+                    st.enter(current);
+                    exec_function(
+                        self,
+                        world,
+                        st.module_id,
+                        fn_idx,
+                        &[],
+                        &st.ctx,
+                        fuel,
+                        st.depth + 1,
+                    )?;
+                }
                 BlueprintOp::BindEvent {
                     event_id,
                     fn_idx,
@@ -4150,6 +4172,43 @@ impl VmRuntime {
                 depth,
             )?;
         }
+        Ok(())
+    }
+
+    /// Spawn a widget through its construction function and push it.
+    #[inline(never)]
+    fn mount_native_widget(
+        &mut self,
+        world: &mut World,
+        st: &mut MountState<'_>,
+        current: Entity,
+        fn_idx: u16,
+        fuel: &mut u32,
+    ) -> Result<(), VmError> {
+        if st.bp_depth >= st.parent_stack.len() {
+            return Err(VmError::StackOverflow);
+        }
+        let module_id = st.module_id;
+        st.enter(current);
+        let entity = exec_function(
+            self,
+            world,
+            module_id,
+            fn_idx,
+            &[Val::from_entity(current)],
+            &st.ctx,
+            fuel,
+            st.depth + 1,
+        )?
+        .as_entity()
+        .filter(|entity| world.is_alive(*entity))
+        .ok_or(VmError::InvalidEntity)?;
+        world.insert(entity, VmEntityOwner(module_id));
+        if st.first_spawned.is_none() {
+            st.first_spawned = Some(entity);
+        }
+        st.parent_stack[st.bp_depth] = entity;
+        st.bp_depth += 1;
         Ok(())
     }
 
@@ -4584,6 +4643,16 @@ impl VmRuntime {
                     },
                 ));
             }
+            BlueprintOp::BindNativeProp { fn_idx, role } => {
+                st.require_widget()?;
+                self.pending_effects.push(st.effect(
+                    current,
+                    PendingEffectKind::NativeProp {
+                        fn_id: FnId(fn_idx),
+                        role: binding_role(role),
+                    },
+                ));
+            }
             BlueprintOp::BindReactiveText { fn_idx, capacity } => {
                 st.require_widget()?;
                 if capacity > 0
@@ -4720,6 +4789,8 @@ impl VmRuntime {
             | BlueprintOp::AttachEnchantDynamic { .. }
             | BlueprintOp::SetAnimSlotDynamic { .. }
             | BlueprintOp::BindTextEditing { .. }
+            | BlueprintOp::SpawnNative { .. }
+            | BlueprintOp::SetNativeProp { .. }
             | BlueprintOp::BindEvent { .. } => unreachable!("handled by mount_blueprint_ops"),
         }
         Ok(())
@@ -5128,6 +5199,68 @@ fn cleanup_spawned_children(world: &mut World, parent: Entity, before: usize) {
     }
 }
 
+/// The effect order of a binding of a property with `role`.
+fn binding_role(role: mirui_schema::prop::PropertyEffectRole) -> BindingRole {
+    match role {
+        mirui_schema::prop::PropertyEffectRole::Display => BindingRole::Display,
+        mirui_schema::prop::PropertyEffectRole::Maintenance => BindingRole::Maintenance,
+        mirui_schema::prop::PropertyEffectRole::Ordinary => BindingRole::Ordinary,
+    }
+}
+
+/// The function a bound value runs and the context it runs in.
+#[derive(Clone, Copy)]
+struct BoundTarget {
+    entity: Entity,
+    module_id: ModuleId,
+    fn_id: FnId,
+    compose_args: [Val; 8],
+    default_model_slot: Option<ModelSlotId>,
+}
+
+/// Run `target`'s function in an effect of `role` on its entity: the reads
+/// it makes are observed and it re-runs when one changes. `args` gives its
+/// arguments and `apply` takes its result, both told whether this is the
+/// first run.
+fn install_bound_effect(
+    target: BoundTarget,
+    role: BindingRole,
+    args: impl Fn(bool) -> &'static [Val] + 'static,
+    apply: impl Fn(&mut VmRuntime, &mut World, Val, bool) + 'static,
+) {
+    let BoundTarget {
+        entity,
+        module_id,
+        fn_id,
+        compose_args,
+        default_model_slot,
+    } = target;
+    let mounted = core::cell::Cell::new(false);
+    effect_with_role(entity, role, move || {
+        with_world(|world| {
+            if !world.is_alive(entity) {
+                return;
+            }
+            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                let ctx = ExecContext {
+                    layout_values: [Fixed::ZERO; 4],
+                    event_fields: [Val::UNIT; 4],
+                    event_origin: None,
+                    compose_args,
+                    self_entity: Some(entity),
+                    default_model_slot,
+                };
+                let initial = !mounted.get();
+                if let Ok(val) = rt.call_inner(world, module_id, fn_id, args(initial), ctx) {
+                    mounted.set(true);
+                    apply(rt, world, val, initial);
+                }
+                Ok(())
+            });
+        });
+    });
+}
+
 /// Install reactive effects queued during blueprint mounting while [`VmRuntime`] is
 /// back inside `world`. Fast-paths with zero allocations when no effects are pending.
 pub(crate) fn install_pending_effects(world: &mut World) {
@@ -5266,55 +5399,58 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     });
                 }
                 PendingEffectKind::Prop { prop_id, fn_id } => {
-                    let mounted = core::cell::Cell::new(false);
                     let role = PropId::from_u16(prop_id)
                         .and_then(mirui_schema::prop::prop_by_id)
                         .map_or(BindingRole::Ordinary, |descriptor| {
-                            match descriptor.effect_role {
-                                mirui_schema::prop::PropertyEffectRole::Display => {
-                                    BindingRole::Display
-                                }
-                                mirui_schema::prop::PropertyEffectRole::Maintenance => {
-                                    BindingRole::Maintenance
-                                }
-                                mirui_schema::prop::PropertyEffectRole::Ordinary => {
-                                    BindingRole::Ordinary
-                                }
-                            }
+                            binding_role(descriptor.effect_role)
                         });
-                    effect_with_role(entity, role, move || {
-                        with_world(|world| {
-                            if !world.is_alive(entity) {
-                                return;
+                    let target = BoundTarget {
+                        entity,
+                        module_id,
+                        fn_id,
+                        compose_args,
+                        default_model_slot,
+                    };
+                    install_bound_effect(
+                        target,
+                        role,
+                        |_| &[],
+                        move |rt, world, val, initial| {
+                            if let Some(loaded) = rt.get_module(module_id) {
+                                let view = loaded.view();
+                                let _ = rt.apply_prop_by_id(
+                                    world,
+                                    module_id,
+                                    entity,
+                                    prop_id,
+                                    val,
+                                    view,
+                                    &rt.arena,
+                                    Some(initial),
+                                );
                             }
-                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
-                                let ctx = ExecContext {
-                                    layout_values: [Fixed::ZERO; 4],
-                                    event_fields: [Val::UNIT; 4],
-                                    event_origin: None,
-                                    compose_args,
-                                    self_entity: Some(entity),
-                                    default_model_slot,
-                                };
-                                if let Ok(val) = rt.call_inner(world, module_id, fn_id, &[], ctx)
-                                    && let Some(loaded) = rt.get_module(module_id)
-                                {
-                                    let view = loaded.view();
-                                    let _ = rt.apply_prop_by_id(
-                                        world,
-                                        module_id,
-                                        entity,
-                                        prop_id,
-                                        val,
-                                        view,
-                                        &rt.arena,
-                                        Some(!mounted.replace(true)),
-                                    );
-                                }
-                                Ok(())
-                            });
-                        });
-                    });
+                        },
+                    );
+                }
+                PendingEffectKind::NativeProp { fn_id, role } => {
+                    const MODES: [[Val; 1]; 2] = [
+                        [Val::u32(PropMode::BindUpdate as u32)],
+                        [Val::u32(PropMode::BindInitial as u32)],
+                    ];
+                    let target = BoundTarget {
+                        entity,
+                        module_id,
+                        fn_id,
+                        compose_args,
+                        default_model_slot,
+                    };
+                    // The function applies the value itself.
+                    install_bound_effect(
+                        target,
+                        role,
+                        |initial| &MODES[usize::from(initial)],
+                        |_, _, _, _| {},
+                    );
                 }
                 PendingEffectKind::Text { fn_id } => {
                     effect_with_role(entity, BindingRole::Display, move || {

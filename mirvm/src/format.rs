@@ -15,7 +15,7 @@ use crate::val::{Val, ValTag};
 /// with any other revision are rejected: revision 1 introduced slot-width
 /// function headers, typed numeric instructions, constant data, references
 /// and native calls; revision 2 added Model initialisers and persistence.
-pub const MRVM_FORMAT_MINOR: u16 = 2;
+pub const MRVM_FORMAT_MINOR: u16 = 3;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1311,6 +1311,27 @@ pub enum BlueprintOp {
         transition_fn: u16,
         value_fn: u16,
     },
+    /// Spawn a widget under the current parent through function `fn_idx`
+    /// (`fn(parent: Entity) -> Entity`, making the described native calls
+    /// of the widget's construction) and push it onto the parent stack.
+    SpawnNative {
+        fn_idx: u16,
+    },
+    /// Run function `fn_idx` (no parameters, no result) with the current
+    /// widget as its entity: static values applied through described
+    /// native calls.
+    SetNativeProp {
+        fn_idx: u16,
+    },
+    /// Bind a reactive value applied through described native calls:
+    /// function `fn_idx` (`fn(mode: u8)`, no result) runs in an effect of
+    /// `role` on the current widget, the way `BindReactiveProp` does,
+    /// with `mode` = `PropMode::BindInitial` on its first run and
+    /// `PropMode::BindUpdate` on later ones.
+    BindNativeProp {
+        fn_idx: u16,
+        role: mirui_schema::prop::PropertyEffectRole,
+    },
     /// End of blueprint stream.
     End,
 }
@@ -1362,6 +1383,9 @@ const BP_TAG_SET_CLASS_FIELD: u8 = 29;
 const BP_TAG_SET_TEXT_EDITING_CAPACITY: u8 = 30;
 const BP_TAG_SET_STYLE_EXPLICIT: u8 = 31;
 const BP_TAG_BIND_TEXT_EDITING: u8 = 32;
+const BP_TAG_SPAWN_NATIVE: u8 = 33;
+const BP_TAG_SET_NATIVE_PROP: u8 = 34;
+const BP_TAG_BIND_NATIVE_PROP: u8 = 35;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -2411,6 +2435,37 @@ impl Iterator for BlueprintIter<'_> {
                 BlueprintOp::SetClassField {
                     field,
                     const_idx: u16::from_le_bytes(index),
+                }
+            }
+            BP_TAG_SPAWN_NATIVE => {
+                let Some(index) = self.take() else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                BlueprintOp::SpawnNative {
+                    fn_idx: u16::from_le_bytes(index),
+                }
+            }
+            BP_TAG_SET_NATIVE_PROP => {
+                let Some(index) = self.take() else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                BlueprintOp::SetNativeProp {
+                    fn_idx: u16::from_le_bytes(index),
+                }
+            }
+            BP_TAG_BIND_NATIVE_PROP => {
+                let (Some(index), Some([raw])) = (self.take(), self.take()) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                let role = match raw {
+                    0 => mirui_schema::prop::PropertyEffectRole::Ordinary,
+                    1 => mirui_schema::prop::PropertyEffectRole::Display,
+                    2 => mirui_schema::prop::PropertyEffectRole::Maintenance,
+                    _ => return Some(Err(VerifyError::InvalidBlueprint)),
+                };
+                BlueprintOp::BindNativeProp {
+                    fn_idx: u16::from_le_bytes(index),
+                    role,
                 }
             }
             BP_TAG_END => BlueprintOp::End,
@@ -4526,6 +4581,35 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
+                BlueprintOp::SpawnNative { fn_idx } => {
+                    if !view.get_function(fn_idx).is_some_and(|function| {
+                        function.param_slots == 1 && function.ret_slots == 1
+                    }) {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    depth = depth.saturating_add(1);
+                    if depth >= 32 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::SetNativeProp { fn_idx } => {
+                    if depth == 0
+                        || !view.get_function(fn_idx).is_some_and(|function| {
+                            function.param_slots == 0 && function.ret_slots == 0
+                        })
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::BindNativeProp { fn_idx, .. } => {
+                    if depth == 0
+                        || !view.get_function(fn_idx).is_some_and(|function| {
+                            function.param_slots == 1 && function.ret_slots == 0
+                        })
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
                 BlueprintOp::PopWidget => {
                     depth = depth.checked_sub(1).ok_or(VerifyError::InvalidBlueprint)?;
                 }
@@ -5561,6 +5645,19 @@ impl ModuleBuilder {
                         data.extend_from_slice(&widget_id.to_le_bytes());
                     }
                     BlueprintOp::PopWidget => data.push(BP_TAG_POP_WIDGET),
+                    BlueprintOp::SpawnNative { fn_idx } => {
+                        data.push(BP_TAG_SPAWN_NATIVE);
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                    }
+                    BlueprintOp::SetNativeProp { fn_idx } => {
+                        data.push(BP_TAG_SET_NATIVE_PROP);
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                    }
+                    BlueprintOp::BindNativeProp { fn_idx, role } => {
+                        data.push(BP_TAG_BIND_NATIVE_PROP);
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                        data.push(role as u8);
+                    }
                     BlueprintOp::SetConstProp { prop_id, const_idx } => {
                         data.push(BP_TAG_SET_CONST_PROP);
                         data.extend_from_slice(&prop_id.to_le_bytes());
