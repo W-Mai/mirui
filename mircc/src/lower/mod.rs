@@ -34,7 +34,7 @@ use syn::{FnArg, Pat, ReturnType};
 use self::expr::FnCompiler;
 use self::types::{
     ConstValue, EnumMeta, ExprTy, FnMeta, ModelMeta, SignalElem, collect_use_compose_aliases,
-    default_val_for_ty, fnv1a64, return_type_short_name, type_short_name,
+    default_val_for_ty, fnv1a64, ident_name, return_type_short_name, type_short_name,
 };
 use crate::error::CompileError;
 use crate::graph::ProgramIr;
@@ -374,7 +374,7 @@ impl Lowerer {
                 .fields
                 .iter()
                 .filter(|f| f.owned_child_ty.is_some())
-                .map(|f| f.name.to_string())
+                .map(|f| ident_name(&f.name))
                 .collect();
             if !owned.is_empty() {
                 owned_fields_by_model.insert(mname, owned);
@@ -396,7 +396,7 @@ impl Lowerer {
                 .filter(|m| m.name == model_name)
                 .flat_map(|m| &m.fields)
                 .filter(|f| is_document_field(program, f))
-                .map(|f| f.name.to_string())
+                .map(|f| ident_name(&f.name))
                 .collect();
             for method in &imp.methods {
                 if method.name != "new" {
@@ -425,7 +425,7 @@ impl Lowerer {
             let mut field_infos = Vec::new();
 
             for field in &model.fields {
-                let fname = field.name.to_string();
+                let fname = ident_name(&field.name);
                 // In typed code an owned document is a framework model handle,
                 // and a field may have any type with a slot layout.
                 if let Some(typed) = &typed_fields
@@ -537,11 +537,28 @@ impl Lowerer {
                 if let Some(slots) = typed_only[i] {
                     // Written by the init function; one schema field per slot.
                     let flags = flags | ModelFieldSchema::FLAG_EXPORT_SKIPPED;
+                    // Each slot keeps its value across a hot reload while the
+                    // field's declared type stays the same.
+                    let ty = quote::ToTokens::to_token_stream(&field.ty).to_string();
+                    let vec = slots == 1 && type_short_name(&field.ty) == "Vec";
+                    let document = is_document_field(program, field);
                     for j in 0..slots {
                         let name = if j == 0 {
                             fname.clone()
                         } else {
                             format!("{fname}#{j}")
+                        };
+                        let flags = if document {
+                            flags
+                        } else {
+                            let tag = if vec {
+                                mirvm::val::ValTag::Vec as u8
+                            } else {
+                                ModelFieldSchema::TYPED_SLOT_TAG
+                            };
+                            let hash = fnv1a64(format!("{ty}#{j}").as_bytes());
+                            let hash7 = 1 + (hash % 127) as u8;
+                            ModelFieldSchema::with_type_meta(flags, false, tag, hash7)
                         };
                         schema_fields.push((name, flags, Val::UNIT));
                     }
@@ -1193,7 +1210,8 @@ impl Lowerer {
         }
         let body_ty = fc.compile_block_value(&method.body)?;
         if method.mut_self {
-            fc.emit(Inst::new(Op::ModelCommit, slot_index, 0));
+            let imm = fc.commit_imm(body_ty);
+            fc.emit(Inst::new(Op::ModelCommit, slot_index, imm));
         }
         if ret_ty == ExprTy::Unit {
             if body_ty != ExprTy::Unit {
@@ -1309,8 +1327,8 @@ impl Lowerer {
         });
         let mut fields = Vec::new();
         for field in model.fields.iter().filter(|field| field.persisted) {
-            let fname = field.name.to_string();
-            let stored = syn::ext::IdentExt::unraw(&field.name).to_string();
+            let fname = ident_name(&field.name);
+            let stored = fname.clone();
             let reject = |ty: String| {
                 CompileError::Unsupported {
                     detail: format!(
@@ -1560,7 +1578,8 @@ impl Lowerer {
         for adt in tp.adts.iter().filter(|a| a.is_model) {
             for f in adt.variants.iter().flat_map(|v| &v.fields) {
                 if let Ok(slots) = layout.slots(&f.ty) {
-                    out.insert((adt.name.clone(), f.name.clone()), slots);
+                    let name = f.name.strip_prefix("r#").unwrap_or(&f.name);
+                    out.insert((adt.name.clone(), name.to_owned()), slots);
                 }
             }
         }

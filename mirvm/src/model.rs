@@ -141,6 +141,17 @@ impl DynamicModelSlot {
         self.dirty_overflow.fill(0);
     }
 
+    /// End a rejected mutation: its writes stay but notify no reader. The
+    /// record is still a save candidate, as `ModelRoot::update_path`
+    /// marks it before learning the update was rejected.
+    pub fn discard(&mut self) {
+        #[cfg(feature = "persistence")]
+        if let Some(persistence) = &self.persistence {
+            mirui::core::model::PersistenceState::changed(&*persistence.candidate);
+        }
+        self.clear_dirty();
+    }
+
     /// Flush dirty bits to field `Signal`s with zero heap allocations. A
     /// commit ends a mutation, which makes a persistent root a save candidate.
     pub fn commit(&mut self) -> u32 {

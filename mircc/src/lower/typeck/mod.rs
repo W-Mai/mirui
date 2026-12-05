@@ -314,7 +314,7 @@ fn collect(program: &ProgramIr) -> Items {
                     Some(child) => model(&items, child),
                     None => written(&items, &field.ty),
                 };
-                (field.name.to_string(), ty)
+                (syn::ext::IdentExt::unraw(&field.name).to_string(), ty)
             })
             .collect();
         if let Some(entry) = items.models.get_mut(&item.name.to_string()) {

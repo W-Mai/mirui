@@ -19,7 +19,7 @@ use super::Lowerer;
 use super::ecs::EcsBindings;
 use super::types::{
     ComposeEnv, ConstValue, ExprTy, LoopTarget, ModelBinding, SignalElem, host_field_slot_hint,
-    parse_format_spec_flags, path_to_string, type_short_name, unwrap_expr_wrappers,
+    ident_name, parse_format_spec_flags, path_to_string, type_short_name, unwrap_expr_wrappers,
 };
 use crate::error::CompileError;
 
@@ -73,6 +73,15 @@ impl<'a> FnCompiler<'a> {
             loops: Vec::new(),
             animation_returns: Vec::new(),
             by_ref_locals: BTreeSet::new(),
+        }
+    }
+
+    /// The `ModelCommit` immediate for a returned value of type `ty`.
+    pub(super) fn commit_imm(&self, ty: ExprTy) -> u16 {
+        if ty == ExprTy::Result && self.ret_ty == ExprTy::Result {
+            Inst::COMMIT_RESULT
+        } else {
+            0
         }
     }
 
@@ -393,7 +402,8 @@ impl<'a> FnCompiler<'a> {
                     let ty = self.compile_expr(val_expr)?;
                     self.close_queries_from(0);
                     if self.mut_self {
-                        self.emit(Inst::new(Op::ModelCommit, self_slot, 0));
+                        let imm = self.commit_imm(ty);
+                        self.emit(Inst::new(Op::ModelCommit, self_slot, imm));
                     }
                     if ty == ExprTy::Unit {
                         self.emit(Inst::op(Op::Return));
@@ -716,7 +726,7 @@ impl<'a> FnCompiler<'a> {
                 detail: "tuple index access not yet supported".into(),
             });
         };
-        let fname = field_ident.to_string();
+        let fname = ident_name(field_ident);
 
         if fname == "item"
             && let Expr::Path(base) = f.base.as_ref()
@@ -1101,7 +1111,7 @@ impl<'a> FnCompiler<'a> {
                         detail: "tuple field assignment".into(),
                     });
                 };
-                let fname = field_ident.to_string();
+                let fname = ident_name(field_ident);
                 if let Some((mname, true)) = self.resolve_local_model_receiver(&f.base) {
                     if !self.mut_self {
                         return Err(CompileError::Unsupported {
@@ -1153,7 +1163,7 @@ impl<'a> FnCompiler<'a> {
 
     /// A `TextDocument` method whose receiver is already on the stack.
     fn compile_document_method(&mut self, mc: &ExprMethodCall) -> Result<ExprTy, CompileError> {
-        let method = mc.method.to_string();
+        let method = ident_name(&mc.method);
         let (kind, ty) = match (method.as_str(), mc.args.len()) {
             ("read", 1) => (DocumentOpKind::Text, ExprTy::Str),
             ("len", 0) => (DocumentOpKind::Len, ExprTy::U32),
@@ -1785,7 +1795,7 @@ impl<'a> FnCompiler<'a> {
                     .models
                     .get(&parent_name)?
                     .owned_children
-                    .get(&mc.method.to_string())?
+                    .get(&ident_name(&mc.method))?
                     .clone();
                 Some((child, is_self))
             }
@@ -1799,7 +1809,7 @@ impl<'a> FnCompiler<'a> {
                     .models
                     .get(&parent_name)?
                     .owned_children
-                    .get(&ident.to_string())?
+                    .get(&ident_name(ident))?
                     .clone();
                 Some((child, is_self))
             }
@@ -1817,7 +1827,7 @@ impl<'a> FnCompiler<'a> {
         if let Some(ty) = self.compile_ecs_method(mc)? {
             return Ok(ty);
         }
-        let mname = mc.method.to_string();
+        let mname = ident_name(&mc.method);
         if mname == "get"
             && mc.args.is_empty()
             && let Expr::Path(path) = mc.receiver.as_ref()
@@ -1948,7 +1958,7 @@ impl<'a> FnCompiler<'a> {
                 .lowerer
                 .models
                 .get(model_name)
-                .and_then(|m| m.fields.get(&field_ident.to_string()))
+                .and_then(|m| m.fields.get(&ident_name(field_ident)))
         {
             if !self.mut_self {
                 return Err(CompileError::Unsupported {

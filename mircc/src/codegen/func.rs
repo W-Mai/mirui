@@ -71,6 +71,8 @@ struct ModelSelf {
     adt: miril::hir::DefId,
     selector: u8,
     mutable: bool,
+    /// The method returns `Result`: an `Err` discards its transaction.
+    result: bool,
 }
 
 struct LoopCx {
@@ -108,6 +110,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
             adt,
             selector,
             mutable,
+            result: matches!(def.ret, Ty::Result(..)),
         });
     let mut order: Vec<LocalId> = body.params.clone();
     for i in 0..body.locals.len() as u32 {
@@ -514,7 +517,8 @@ impl FnCx<'_, '_> {
         if let Some(ms) = self.model_self
             && ms.mutable
         {
-            self.emit(Inst::new(Op::ModelCommit, ms.selector, 0), 0, 0)?;
+            let imm = if ms.result { Inst::COMMIT_RESULT } else { 0 };
+            self.emit(Inst::new(Op::ModelCommit, ms.selector, imm), 0, 0)?;
         }
         self.emit(Inst::op(Op::Ret), u32::from(self.ret_slots), 0)
     }

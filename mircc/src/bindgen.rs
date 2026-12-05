@@ -391,6 +391,10 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
             getter = format!("field_{getter}");
         }
         used_names.push(getter.clone());
+        if syn::parse_str::<syn::Ident>(&getter).is_err() {
+            // A field declared `r#type`.
+            getter = format!("r#{getter}");
+        }
         let rust_ty = scalar_rust_type(&field.ty_name);
         let extract = val_to_rust_expr("val", &field.ty_name);
         let _ = writeln!(out);

@@ -1126,7 +1126,9 @@ impl Checker<'_> {
                 return Ok(result);
             }
             if arity == 0
-                && let Some(ty) = self.items.model_field(model, &name)
+                && let Some(ty) = self
+                    .items
+                    .model_field(model, &syn::ext::IdentExt::unraw(&call.method).to_string())
             {
                 return Ok(ty);
             }
@@ -1179,7 +1181,10 @@ impl Checker<'_> {
     fn field(&mut self, base: &Ty, name: &syn::Ident) -> Check {
         let field = name.to_string();
         Ok(match base {
-            Ty::Model(model) => self.items.model_field(model, &field).unwrap_or(Ty::Any),
+            Ty::Model(model) => {
+                let field = syn::ext::IdentExt::unraw(name).to_string();
+                self.items.model_field(model, &field).unwrap_or(Ty::Any)
+            }
             Ty::User(owner) => self.items.struct_field(owner, &field).unwrap_or(Ty::Any),
             ty if *ty == Ty::Bool || *ty == Ty::Unit || self.vars.is_integer(ty) => {
                 return Err(self.fail(

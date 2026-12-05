@@ -26,7 +26,7 @@ use syn::{
 
 use super::Lowerer;
 use super::types::{
-    ComposeEnv, ConstValue, ExprTy, path_tail, path_to_string, unwrap_expr_wrappers,
+    ComposeEnv, ConstValue, ExprTy, ident_name, path_tail, path_to_string, unwrap_expr_wrappers,
 };
 use crate::error::CompileError;
 
@@ -42,7 +42,7 @@ impl Lowerer {
             let syn::Member::Named(ident) = member else {
                 continue;
             };
-            let fname = ident.to_string();
+            let fname = ident_name(ident);
             if skip_fields.is_some_and(|skip| skip.contains(&fname)) {
                 continue;
             }
@@ -135,7 +135,7 @@ impl Lowerer {
             let syn::Member::Named(ident) = member else {
                 continue;
             };
-            let field = ident.to_string();
+            let field = ident_name(ident);
             if !documents.contains(&field) {
                 continue;
             }

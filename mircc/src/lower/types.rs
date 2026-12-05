@@ -215,6 +215,12 @@ pub(super) fn path_to_string(path: &syn::Path) -> String {
         .join("::")
 }
 
+/// The name an identifier declares: `r#count` and `count` name the same
+/// field or method.
+pub(super) fn ident_name(ident: &syn::Ident) -> String {
+    syn::ext::IdentExt::unraw(ident).to_string()
+}
+
 pub(super) fn type_short_name(ty: &Type) -> String {
     match ty {
         Type::Path(tp) => tp

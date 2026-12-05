@@ -91,7 +91,8 @@ fn builder() -> (ModuleBuilder, u16) {
             Inst::op(Op::ReturnVal),
         ],
     );
-    // 4: fallible(tag, change) -> Result<u32, ()> in slot layout.
+    // 4: fallible(tag, change) -> Result<u32, ()> in slot layout, after
+    // `n += 1`.
     b.add_function_slots(
         "M::fallible",
         FunctionFlags::NONE,
@@ -102,9 +103,13 @@ fn builder() -> (ModuleBuilder, u16) {
             max_stack: 4,
         },
         vec![
+            Inst::new(Op::ModelLoadFieldUntracked, 0, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::op(Op::Add),
+            Inst::new(Op::ModelStoreField, 0, 0),
             Inst::new(Op::LoadLocal, 0, 0),
             Inst::new(Op::LoadLocal, 1, 0),
-            Inst::new(Op::ModelCommit, 0, 0),
+            Inst::new(Op::ModelCommit, 0, Inst::COMMIT_RESULT),
             Inst::op(Op::Ret),
         ],
     );
@@ -125,6 +130,18 @@ fn module() -> Module {
         ],
     });
     Module::from_mrvm(b.encode()).expect("valid module")
+}
+
+/// `n`, and how often its readers were notified.
+fn n(world: &World, id: ModuleId) -> (i32, u32) {
+    let rt = world.resource::<VmRuntime>().unwrap();
+    let slot = rt
+        .get_model_slot(rt.module_model_slots(id).unwrap()[0])
+        .unwrap();
+    (
+        slot.fields[0].value.as_i32().unwrap(),
+        slot.fields[0].signal.get_untracked(),
+    )
 }
 
 /// `(a, b)` revisions, and how often the readers of `a` were notified.
@@ -163,11 +180,44 @@ fn outermost_changes_advance_the_selected_revisions() {
     call(&mut app, PLAIN, &[]);
     assert_eq!(revisions(&app.world, id), (3, 1, 3));
 
-    // `Err` publishes nothing; `Ok` publishes its change.
+    // `Err` publishes nothing, though its writes stay; `Ok` publishes its
+    // fields and its change.
+    let (before, notified) = n(&app.world, id);
     call(&mut app, FALLIBLE, &[Val::i32(1), Val::u32(1)]);
     assert_eq!(revisions(&app.world, id), (3, 1, 3));
+    assert_eq!(n(&app.world, id), (before + 1, notified));
     call(&mut app, FALLIBLE, &[Val::i32(0), Val::u32(2)]);
     assert_eq!(revisions(&app.world, id), (3, 2, 3));
+    assert_eq!(n(&app.world, id), (before + 2, notified + 1));
+}
+
+#[test]
+fn verification_rejects_malformed_commit_immediates() {
+    let commit = |ret_slots: u16, imm: u16| {
+        let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::MODELS);
+        b.add_model("M", false, &[("n", OBSERVED, Val::i32(0))]);
+        let mut code = vec![Inst::new(Op::PushSmallI32, 0, 0)];
+        code.extend([Inst::new(Op::ModelCommit, 0, imm), Inst::op(Op::Ret)]);
+        if ret_slots == 0 {
+            code.remove(0);
+        }
+        b.add_function_slots(
+            "M::f",
+            FunctionFlags::NONE,
+            FunctionSlots {
+                param_slots: 0,
+                ret_slots,
+                local_slots: 0,
+                max_stack: 2,
+            },
+            code,
+        );
+        verify_module(&b.encode(), &VerifyLimits::default()).is_ok()
+    };
+    assert!(commit(1, Inst::COMMIT_RESULT));
+    assert!(commit(0, 0));
+    assert!(!commit(0, Inst::COMMIT_RESULT), "nothing is returned");
+    assert!(!commit(1, 2), "an unknown immediate");
 }
 
 #[test]

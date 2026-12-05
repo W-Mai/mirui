@@ -2843,6 +2843,13 @@ fn op_model_commit(
     let module_id = at.module_id;
     let ctx = *at.ctx;
     let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+    if inst.imm & Inst::COMMIT_RESULT != 0 && returns_err(rt, at, frame)? {
+        // `Err` publishes nothing: no field, revision or event.
+        rt.get_model_slot_mut(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?
+            .discard();
+        return Ok(());
+    }
     if at.view.has_model_watch()
         && let Some((model, mask)) = watch_selection(rt, world, at, frame, slot_id, fuel)?
     {
@@ -2852,6 +2859,18 @@ fn op_model_commit(
         .ok_or(VmError::ModelSlotNotFound)?
         .commit();
     Ok(())
+}
+
+/// Whether the `Result` on top of the stack is an `Err`: a wrapped value in
+/// the one-slot form, a non-zero variant tag otherwise.
+fn returns_err(rt: &VmRuntime, at: &At<'_>, frame: &Frame) -> Result<bool, VmError> {
+    let ret = usize::from(at.hdr.ret_slots);
+    let start = frame.sp.checked_sub(ret).ok_or(VmError::StackUnderflow)?;
+    Ok(match rt.vstack.get(start) {
+        Some(tag) if ret == 1 => tag.is_err(),
+        Some(tag) => tag.data != 0,
+        None => false,
+    })
 }
 
 /// The watches a returning mutating method selects: its Model's index and
@@ -2898,18 +2917,11 @@ fn watch_selection(
     let start = frame.sp.checked_sub(ret).ok_or(VmError::StackUnderflow)?;
     let mut change = &rt.vstack[start..frame.sp];
     if method.result {
-        let Some(&tag) = change.first() else {
+        if returns_err(rt, at, frame)? {
             return Ok(None);
-        };
-        if ret == 1 {
-            // One-value form: an `Err` is wrapped, an `Ok` is its payload.
-            if tag.is_err() {
-                return Ok(None);
-            }
-        } else {
-            if tag.data != 0 {
-                return Ok(None);
-            }
+        }
+        // An `Ok` is its payload in the one-slot form, after the tag otherwise.
+        if ret > 1 {
             change = &change[1..];
         }
     }

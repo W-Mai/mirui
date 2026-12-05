@@ -35,7 +35,7 @@ crate::dual_module!(prefs {
     pub struct Prefs {
         #[persist]
         #[observe]
-        pub count: i32,
+        pub r#count: i32,
         #[persist]
         #[observe]
         pub level: u8,
@@ -73,6 +73,11 @@ crate::dual_module!(prefs {
             self.name = String::from("ada");
             self.limit = Some(7);
             self.transient = 99;
+        }
+
+        pub fn reject(&mut self) -> Result<(), u8> {
+            self.count = 5;
+            Err(1)
         }
     }
 });
@@ -171,4 +176,36 @@ fn a_native_model_restores_a_dynamic_record() {
     assert_eq!(restored.level(), 200);
     assert_eq!(restored.name(), "ada");
     assert_eq!(restored.limit(), Some(7));
+}
+
+/// A rejected update keeps its writes and, as a Model handle does, makes the
+/// record a save candidate without publishing.
+#[test]
+fn a_rejected_update_is_saved_like_the_native_build() {
+    let native = SharedStore::default();
+    let mut native_app = app(&native);
+    let handle = native_app.add_model(prefs::Prefs::new()).finish();
+    native_app.persistence().save_all().unwrap();
+    native.clone().remove("prefs").unwrap();
+    assert_eq!(handle.reject(), Err(1));
+    native_app.persistence().save_all().unwrap();
+
+    let dynamic = SharedStore::default();
+    let (mut vm_app, id) = vm(&dynamic);
+    vm_app.persistence().save_all().unwrap();
+    dynamic.clone().remove("prefs").unwrap();
+    let slot = prefs_slot(&vm_app, id);
+    let notified = |app: &Headless| {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        let slot = rt.get_model_slot(slot).unwrap();
+        let count = slot.field_index("count").unwrap();
+        slot.fields[usize::from(count)].signal.get_untracked()
+    };
+    let before = notified(&vm_app);
+    VmRuntime::call_model_method(&mut vm_app.world, id, slot, "reject", &[]).unwrap();
+    assert_eq!(read(&vm_app, id, "count"), Val::i32(5));
+    assert_eq!(notified(&vm_app), before, "an Err publishes nothing");
+    vm_app.persistence().save_all().unwrap();
+
+    assert_eq!(stored(&dynamic), stored(&native));
 }

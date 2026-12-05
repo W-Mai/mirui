@@ -1,0 +1,98 @@
+//! Models compiled by the typed pipeline: fields only typed code reads keep
+//! their values across a hot reload while their declared types stay the same,
+//! and a rejected update publishes nothing.
+
+mod support;
+
+use mircc::Compiler;
+use mirui::app::App;
+use mirvm::format::{Inst, Op};
+use mirvm::runtime::{MirvmAppExt, VmRuntime};
+use support::Headless;
+use support::conformance::{compile_with, tap, text};
+
+const SOURCE: &str = r#"
+        #[model(export)]
+        pub struct Bag {
+            #[observe]
+            pub total: i32,
+            pub items: Vec<i32>,
+            pub big: i64,
+            pub pair: (u8, i16),
+        }
+
+        #[model]
+        impl Bag {
+            pub fn new() -> Self {
+                Self { total: 0, items: Vec::new(), big: 0, pair: (0, 0) }
+            }
+
+            pub fn add(&mut self) {
+                self.items.push(1);
+                self.big += 1 << 33;
+                self.pair.1 -= 1;
+                self.total = self.items.len() as i32 * 100
+                    + (self.big >> 33) as i32 * 10
+                    - self.pair.1 as i32;
+            }
+
+            pub fn reject(&mut self) -> Result<(), u8> {
+                self.total = -1;
+                Err(1)
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(Bag)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "out", capacity: 8, "{}", m.total())
+                    Button (id: "add", "add") on Tap { m.add(); }
+                }
+            }
+        }
+    "#;
+
+#[test]
+fn typed_fields_survive_a_reload() {
+    let compiler = Compiler::new().with_new_pipeline();
+    let module = || compile_with(&compiler, SOURCE).unwrap_or_else(|error| panic!("{error}"));
+    let mut app: Headless = App::headless(160, 80);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module()).expect("load").id();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");
+    let mut now = 0;
+    let mut add = |app: &mut Headless| {
+        now += 10_000;
+        tap(app, "add", now);
+        app.step();
+        text(&app.world, "out").unwrap()
+    };
+    app.step();
+    add(&mut app);
+    assert_eq!(add(&mut app), "222");
+
+    VmRuntime::reload_module(&mut app.world, id, &module()).expect("reload");
+    assert_eq!(add(&mut app), "333");
+}
+
+#[test]
+fn a_fallible_method_commits_as_a_result() {
+    let compiler = Compiler::new().with_new_pipeline();
+    let module = compile_with(&compiler, SOURCE).unwrap_or_else(|error| panic!("{error}"));
+    let view = module.view().unwrap();
+    let commits = |method: &str| -> Vec<u16> {
+        let index = view.find_function(method).unwrap();
+        let code = view
+            .function_code(view.get_function(index).unwrap())
+            .unwrap();
+        code.chunks_exact(4)
+            .filter_map(|bytes| Inst::from_bytes(bytes.try_into().unwrap()))
+            .filter(|inst| inst.op == Op::ModelCommit)
+            .map(|inst| inst.imm)
+            .collect()
+    };
+    assert_eq!(commits("Bag::reject"), [Inst::COMMIT_RESULT]);
+    assert_eq!(commits("Bag::add"), [0]);
+}

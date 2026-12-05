@@ -196,7 +196,7 @@ pub enum Op {
     ModelLoadField = 41,          // aux: model_local_or_slot, imm: field_idx
     ModelLoadFieldUntracked = 42, // aux: model_local_or_slot, imm: field_idx
     ModelStoreField = 43,         // aux: model_local_or_slot, imm: field_idx
-    ModelCommit = 44,             // aux: model_local_or_slot
+    ModelCommit = 44,             // aux: model_local_or_slot, imm: Inst::COMMIT_RESULT
     HostModelGetField = 45,       // aux: import_idx, imm: field_idx
     HostModelCallMethod = 46, // aux: import_idx, imm: method_idx (pops argc from aux? fixed: imm=method_idx, argc in next or 0; use CallImport for args)
     MakeColorRgba = 47,       // pops r,g,b,a i32
@@ -543,6 +543,10 @@ impl Inst {
         Self::new(op, 0, 0)
     }
 
+    /// `ModelCommit` immediate of a method returning `Result`: the returned
+    /// value is on top of the stack, and an `Err` discards the transaction.
+    pub const COMMIT_RESULT: u16 = 1;
+
     pub const fn to_bytes(self) -> [u8; 4] {
         let imm = self.imm.to_le_bytes();
         [self.op as u8, self.aux, imm[0], imm[1]]
@@ -637,6 +641,10 @@ impl ModelFieldSchema {
     /// [`ValTag`]. Its default is a `ConstStr` holding the initial text, with the
     /// byte capacity in `data`; the runtime installs the document.
     pub const DOCUMENT_TAG: u8 = 31;
+    /// Inner type tag of one slot of a field only typed code reads. Its enum
+    /// hash identifies the declared type, so a hot reload keeps the slot
+    /// while that type stays the same.
+    pub const TYPED_SLOT_TAG: u8 = 30;
     const TYPE_TAG_SHIFT: u16 = 4;
     const TYPE_TAG_MASK: u16 = 0x1F << Self::TYPE_TAG_SHIFT;
     const ENUM_HASH_SHIFT: u16 = 9;
@@ -3900,6 +3908,16 @@ pub fn verify_module<'a>(
                 Op::MakeTransform3D
                     if inst.imm != 0
                         || crate::val::Transform3DConstructor::from_u8(inst.aux).is_none() =>
+                {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
+                }
+                Op::ModelCommit
+                    if inst.imm & !Inst::COMMIT_RESULT != 0
+                        || inst.imm == Inst::COMMIT_RESULT && hdr.ret_slots == 0 =>
                 {
                     return Err(VerifyError::InvalidOpcode {
                         fn_index: fn_idx,
