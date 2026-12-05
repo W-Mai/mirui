@@ -9,6 +9,7 @@ pub struct FrameSize {
 }
 
 /// Selects the raster dimensions independently of layout.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Resolution {
     /// Render at one pixel per logical viewport unit.

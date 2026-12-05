@@ -21,7 +21,7 @@ use mirui::{
 mod content;
 mod content_draw;
 mod output;
-mod resolution;
+pub(crate) mod resolution;
 use output::Output;
 pub use resolution::{FrameSize, Resolution};
 mod draw;
@@ -34,6 +34,7 @@ pub use draw::ViewProjection;
 pub use overlay::ViewportOverlay;
 
 /// Camera around a world point or a moving object. Positive pitch looks down.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Camera {
     pub center: [Fixed; 3],
@@ -45,6 +46,7 @@ pub struct Camera {
     /// Half-extent in world units of the sampled terrain around the target.
     pub range: Fixed,
 }
+#[mirui::native]
 impl Default for Camera {
     fn default() -> Self {
         Self {
@@ -57,6 +59,7 @@ impl Default for Camera {
         }
     }
 }
+#[mirui::native]
 impl Camera {
     pub fn overhead() -> Self {
         Self {

@@ -71,10 +71,17 @@ mod native_api {
         types: [
             crate::asset::SpriteStackAsset,
             crate::geometry::Pose,
+            crate::viewport::Camera,
+            crate::viewport::resolution::Resolution,
             crate::widget::LayerSpacing,
             crate::widget::SpriteStack,
         ];
-        impls: [crate::geometry::Pose, crate::widget::SpriteStack];
+        impls: [
+            crate::geometry::Pose,
+            crate::widget::SpriteStack,
+            crate::viewport::Camera,
+            crate::viewport::Default_for_Camera,
+        ];
         widgets: [crate::widget::SpriteStack];
     }
 }
