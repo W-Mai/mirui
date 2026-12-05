@@ -142,14 +142,13 @@ impl<'a> Cx<'a> {
                     && lowered(w, &w.resolve(), shape, self)
                     && self.nodes(&w.children)
             }
-            // The native expansion rejects `$` control flow directly inside
-            // a `$ if` arm, and reads a bare-path `$` condition as a signal
-            // unless it names a `prop!` parameter.
+            // The native expansion reads a bare-path `$` condition as a
+            // signal unless it names a `prop!` parameter. `$` control flow
+            // directly inside a `$` arm is the front end's error, as native.
             UiNodeIr::If(i) => i.branches.iter().all(|b| {
                 b.condition
                     .as_ref()
                     .is_none_or(|c| !i.reactive || self.reactive_read(c))
-                    && (!i.reactive || !reactive_control(&b.body))
                     && self.nodes(&b.body)
             }),
             // As `if`. An arm whose pattern binds builds with the values it
@@ -159,7 +158,7 @@ impl<'a> Cx<'a> {
                     && m.arms.iter().all(|a| {
                         let names = pattern_names(&a.pat);
                         self.bound.set(self.bound.get() + names);
-                        let ok = (!m.reactive || !reactive_control(&a.body)) && self.nodes(&a.body);
+                        let ok = self.nodes(&a.body);
                         self.bound.set(self.bound.get() - names);
                         ok
                     })
@@ -342,7 +341,7 @@ pub(crate) fn pattern_binds(pat: &syn::Pat) -> bool {
 }
 
 /// Whether `nodes` hold `$` control flow outside any widget.
-fn reactive_control(nodes: &[UiNodeIr]) -> bool {
+pub(crate) fn reactive_control(nodes: &[UiNodeIr]) -> bool {
     nodes.iter().any(|node| match node {
         UiNodeIr::If(i) => i.reactive || i.branches.iter().any(|b| reactive_control(&b.body)),
         UiNodeIr::Match(m) => m.reactive || m.arms.iter().any(|a| reactive_control(&a.body)),

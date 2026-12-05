@@ -10,9 +10,9 @@ use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
 use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
-use crate::diag::Span;
-use crate::diag::codes;
+use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::ItemNode;
+use crate::hir::compose::reactive_control;
 use crate::resolve::{Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
@@ -69,6 +69,11 @@ impl FnCx<'_, '_> {
     /// arm whose condition holds, as the native expansion tests them, or
     /// `-1` when no arm does.
     fn ui_if(&mut self, i: &IfNodeIr) -> UiBranches {
+        if i.reactive && i.branches.iter().any(|b| reactive_control(&b.body)) {
+            let outer = i.branches[0].condition.as_ref().map(|c| self.span(c));
+            let arms = i.branches.iter().map(|b| b.body.as_slice());
+            self.uncontained(arms, outer, "a cached `if` branch");
+        }
         let mut select: syn::Expr = syn::parse_quote!(-1);
         for (index, branch) in i.branches.iter().enumerate().rev() {
             let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
@@ -93,6 +98,11 @@ impl FnCx<'_, '_> {
     /// pattern binds matches the scrutinee again, irrefutably, to give the
     /// bindings their values.
     fn ui_match(&mut self, m: &MatchNodeIr) -> UiBranches {
+        if m.reactive && m.arms.iter().any(|a| reactive_control(&a.body)) {
+            let outer = Some(self.span(&m.scrutinee));
+            let arms = m.arms.iter().map(|a| a.body.as_slice());
+            self.uncontained(arms, outer, "a reactive `match` arm");
+        }
         let scrutinee = &m.scrutinee;
         let arms = m.arms.iter().enumerate().map(|(index, arm)| {
             let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
@@ -133,6 +143,39 @@ impl FnCx<'_, '_> {
             arms,
             binds,
         }
+    }
+
+    /// The native expansion's error for `$` control flow directly inside
+    /// the arms of a `$ if` or `$ match` (`place`), at the first such node.
+    fn uncontained<'a>(
+        &mut self,
+        arms: impl Iterator<Item = &'a [UiNodeIr]>,
+        outer: Option<Span>,
+        place: &str,
+    ) {
+        let at = arms
+            .flat_map(|body| body.iter())
+            .find(|n| reactive_control(std::slice::from_ref(*n)))
+            .map(|n| match n {
+                UiNodeIr::If(i) => i
+                    .branches
+                    .first()
+                    .and_then(|b| b.condition.as_ref())
+                    .map(|c| self.span(c)),
+                UiNodeIr::Match(m) => Some(self.span(&m.scrutinee)),
+                _ => None,
+            });
+        let Some(span) = at.flatten().or(outer) else {
+            return;
+        };
+        self.push_diag(
+            Diagnostic::error(
+                codes::MACRO_EXPANSION,
+                span,
+                format!("reactive control flow directly inside {place} needs a widget parent"),
+            )
+            .help("put the inner `$` control flow inside a widget of the arm, e.g. `Column { if $ .. { .. } }`"),
+        );
     }
 
     /// Whether the catalog describes widget `name`.
