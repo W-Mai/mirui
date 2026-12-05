@@ -427,7 +427,9 @@ impl FnCx<'_, '_> {
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
         for component in inserts {
-            out.extend(self.attach(component, entity, span));
+            let ident = quote::format_ident!("{component}");
+            let value: syn::Expr = syn::parse_quote!(::mirui::ui::#ident::default());
+            out.extend(self.attach(component, &value, entity, span));
         }
         // A static `style:` applies before the widget is attached, its
         // `class:` list after, over the fields written so far.
@@ -451,7 +453,7 @@ impl FnCx<'_, '_> {
                 span,
             )
         {
-            if classes.is_some() {
+            if classes.is_some() || labelled(w) {
                 let ty = applied.ty.clone();
                 let local = self.new_local("__mirui_style_fields", ty.clone(), false, span);
                 let place = mk(ExprKind::Local(local), ty, span);
@@ -464,6 +466,18 @@ impl FnCx<'_, '_> {
             } else {
                 out.push(applied);
             }
+        }
+        if labelled(w) {
+            let fields = match &fields {
+                StepArg::Typed(place) => StepArg::Typed(place.clone()),
+                _ => StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+            };
+            out.extend(self.native_step(
+                "ui::style::mark_button_layout",
+                vec![StepArg::Widget, fields],
+                &[parent, entity],
+                span,
+            ));
         }
         out.extend(self.native_step(
             "__macro_support::finish_widget_static",
@@ -543,26 +557,39 @@ impl FnCx<'_, '_> {
         entity: LocalId,
         span: Span,
     ) -> Vec<Expr> {
-        if !text_widget(w) {
+        if !holds_text(w) {
             return Vec::new();
         }
+        let labelled = labelled(w);
         let find = |class: fn(&Class<'_>) -> bool| {
             plan.authored().map(|(a, _)| a).find(|a| class(&a.class))
         };
-        let text: syn::Expr = find(|c| matches!(c, Class::PrimaryText))
-            .map_or_else(|| syn::parse_quote!(""), |a| a.value.clone());
+        let primary = find(|c| matches!(c, Class::PrimaryText));
+        let text: syn::Expr = primary.map_or_else(|| syn::parse_quote!(""), |a| a.value.clone());
         let paragraph = find(|c| matches!(c, Class::Paragraph)).map(|a| a.value);
         let bound = find(|c| matches!(c, Class::Bound(p) if p.rust_name == "TextContent"));
         let locals = [parent, entity];
         let mut out = Vec::new();
+        // A labelled widget's own component first, then its label.
+        if labelled {
+            let name = w.name.to_string();
+            let ident = quote::format_ident!("{name}");
+            let value: syn::Expr = syn::parse_quote!(::mirui::ui::widgets::#ident::default());
+            out.extend(self.attach(&name, &value, entity, span));
+        }
         if let Some(capacity) = find(|c| matches!(c, Class::Capacity { preedit: false })) {
             let capacity = capacity.value;
             let paragraph: syn::Expr = match paragraph {
                 Some(p) => syn::parse_quote!(Some(#p)),
                 None => syn::parse_quote!(None),
             };
+            let (path, what) = if labelled {
+                ("__macro_support::widget::insert_bounded_label", "Button")
+            } else {
+                ("__macro_support::widget::insert_bounded_text", "Text")
+            };
             let reserve = self.native_step(
-                "__macro_support::widget::insert_bounded_text",
+                path,
                 vec![
                     StepArg::Widget,
                     StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
@@ -573,8 +600,8 @@ impl FnCx<'_, '_> {
             );
             if let Some(reserve) = reserve {
                 let v = self.fresh_ident("reserved");
-                let body: syn::Expr =
-                    syn::parse_quote!(#v.expect("Text capacity could not be reserved"));
+                let message = format!("{what} capacity could not be reserved");
+                let body: syn::Expr = syn::parse_quote!(#v.expect(#message));
                 out.push(self.with_bindings(
                     vec![(v, reserve, false)],
                     &body,
@@ -605,10 +632,42 @@ impl FnCx<'_, '_> {
                 &locals,
                 span,
             ));
+        } else if labelled {
+            // A label without text gets its `Text` on the first run of its
+            // `$` text.
+            if primary.is_some() {
+                out.extend(self.native_step(
+                    "__macro_support::widget::insert_label",
+                    vec![StepArg::Widget, StepArg::Into(&text)],
+                    &locals,
+                    span,
+                ));
+            }
         } else {
             out.extend(self.native_step(
                 "__macro_support::widget::insert_text",
                 vec![StepArg::Widget, StepArg::Into(&text)],
+                &locals,
+                span,
+            ));
+        }
+        // A component that fills the viewport by default.
+        let name = w.name.to_string();
+        let catalog = self.cx.catalog;
+        let greedy = !text_widget(w)
+            && catalog
+                .descriptions()
+                .iter()
+                .find_map(|d| catalog.find_widget(d.namespace, &name))
+                .is_some_and(|desc| desc.item.greedy_viewport);
+        if greedy {
+            let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
+            out.extend(self.native_step(
+                "ui::style::apply_greedy_viewport_defaults",
+                vec![
+                    StepArg::Widget,
+                    StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+                ],
                 &locals,
                 span,
             ));
@@ -626,7 +685,7 @@ impl FnCx<'_, '_> {
         entity: LocalId,
         span: Span,
     ) -> Option<Expr> {
-        if !text_widget(w) {
+        if !holds_text(w) {
             return None;
         }
         let (bound, _) = plan
@@ -753,7 +812,13 @@ impl FnCx<'_, '_> {
 
     /// Insert the framework component `name` with its default value into
     /// the widget now, as construction inserts it.
-    fn attach(&mut self, name: &str, entity: LocalId, span: Span) -> Option<Expr> {
+    fn attach(
+        &mut self,
+        name: &str,
+        value: &syn::Expr,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Expr> {
         let catalog = self.cx.catalog;
         let found = catalog.find_callable(
             FRAMEWORK,
@@ -768,9 +833,7 @@ impl FnCx<'_, '_> {
             );
             return None;
         };
-        let ident = quote::format_ident!("{name}");
-        let value: syn::Expr = syn::parse_quote!(::mirui::ui::#ident::default());
-        let value = self.expr(&value, None);
+        let value = self.expr(value, None);
         let entity_ty = self.locals[entity.0 as usize].ty.clone();
         Some(mk(
             ExprKind::Call {
@@ -1139,10 +1202,29 @@ fn text_widget(w: &WidgetNodeIr) -> bool {
         .is_some_and(mirui_schema::widget::WidgetDescriptor::is_content_widget)
 }
 
-/// The widget type the style calls of `w` are made for: `text` for a
-/// widget showing text in its own `Text`, `common` otherwise.
+/// Whether `w` shows text (`Text`, `Button`), in a `Text` of its own or a
+/// label beside its component.
+fn holds_text(w: &WidgetNodeIr) -> bool {
+    mirui_schema::widget::widget_by_name(&w.name.to_string())
+        .is_some_and(|desc| desc.default_paragraph().is_some())
+}
+
+/// Whether `w` shows its text in a label beside its component (`Button`).
+fn labelled(w: &WidgetNodeIr) -> bool {
+    mirui_schema::widget::widget_by_name(&w.name.to_string())
+        .is_some_and(mirui_schema::widget::WidgetDescriptor::has_label)
+}
+
+/// The widget type the style calls of `w` are made for: `text` or
+/// `button` for a widget showing text, `common` otherwise.
 fn style_kind(w: &WidgetNodeIr) -> &'static str {
-    if text_widget(w) { "text" } else { "common" }
+    if labelled(w) {
+        "button"
+    } else if text_widget(w) {
+        "text"
+    } else {
+        "common"
+    }
 }
 
 /// The base the style calls of widget `w` restore: its default direction

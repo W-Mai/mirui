@@ -331,8 +331,8 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 },
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
                 // A layout widget's `style:` preset and `class:` list.
-                // A text widget's preset is a `StylePreset<Text>`, which the
-                // role lowering owns.
+                // A text widget's preset is a `StylePreset<Text>` (or
+                // `<Button>`), which the role lowering owns.
                 (Binding::Static, Class::Preset) => !text_widget(&w.name.to_string()),
                 (Binding::Reactive, Class::Preset) => {
                     !text_widget(&w.name.to_string()) && cx.reactive_read(a.value)
@@ -365,10 +365,11 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
 
 /// A `$` value the native expansion applies with `Into::into` in a plain
 /// widget effect. Text and page bindings have their own lowerings.
-/// Whether widget `name` shows text in its own `Text` (`Text`).
+/// Whether widget `name` shows text (`Text`, `Button`), in a `Text` of its
+/// own or a label beside its component.
 fn text_widget(name: &str) -> bool {
     mirui_schema::widget::widget_by_name(name)
-        .is_some_and(mirui_schema::widget::WidgetDescriptor::is_content_widget)
+        .is_some_and(|desc| desc.default_paragraph().is_some())
 }
 
 fn bound(property: &str, value: &syn::Expr, cx: &Cx<'_>) -> bool {
