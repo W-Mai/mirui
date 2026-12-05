@@ -289,7 +289,9 @@ mod ext_a {
         pub shape: Shape,
     }
 
-    impl Component for Speed {}
+    impl Component for Speed {
+        const DEFAULT_GREEDY_VIEWPORT: bool = true;
+    }
 
     mirui::native_manifest! {
         pub ExtA;
@@ -3424,4 +3426,33 @@ fn construction_callables_run_like_native() {
     for i in 0..3 {
         assert_eq!(show(dynamic[i]), show(native[i]), "widget {i}");
     }
+}
+
+/// A described component's `impl Component` carries the native
+/// `DEFAULT_GREEDY_VIEWPORT`, which `apply_component_layout_defaults`
+/// branches on.
+#[test]
+fn components_describe_their_greedy_viewport_const() {
+    use mirui::api::ApiType;
+    use mirui::ecs::Component;
+    use mirui::ui::id::NamedId;
+
+    let r = registry();
+    let read = |ty: mirui::api::TyRef| {
+        let entry = r
+            .find_const_of(&ty, "DEFAULT_GREEDY_VIEWPORT")
+            .unwrap_or_else(|| panic!("{ty:?}"));
+        let out = call(&r, link(&r, entry.namespace, entry.id.unwrap()), &[], 1);
+        out[0].as_bool().unwrap()
+    };
+    assert!(read(<ext_a::Speed as ApiType>::TY));
+    assert_eq!(
+        read(<ext_a::Speed as ApiType>::TY),
+        <ext_a::Speed as Component>::DEFAULT_GREEDY_VIEWPORT
+    );
+    assert!(!read(<NamedId as ApiType>::TY));
+    assert_eq!(
+        read(<NamedId as ApiType>::TY),
+        <NamedId as Component>::DEFAULT_GREEDY_VIEWPORT
+    );
 }
