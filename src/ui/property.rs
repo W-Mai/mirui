@@ -663,21 +663,39 @@ pub mod prop {
         }
     }
 
+    /// The value of [`Translate`] and [`Scale`]: the x and y channels.
     #[doc(hidden)]
-    pub struct TransformPair(Fixed, Fixed);
+    #[mirui::native]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct TransformPair {
+        pub x: Fixed,
+        pub y: Fixed,
+    }
+
+    #[mirui::native]
+    impl TransformPair {
+        /// `(x, y).into()`.
+        pub fn new(x: impl Into<Fixed>, y: impl Into<Fixed>) -> Self {
+            Self {
+                x: x.into(),
+                y: y.into(),
+            }
+        }
+    }
 
     impl<X: Into<Fixed>, Y: Into<Fixed>> From<(X, Y)> for TransformPair {
         fn from((x, y): (X, Y)) -> Self {
-            Self(x.into(), y.into())
+            Self::new(x, y)
         }
     }
 
     macro_rules! uniform_scale {
         ($($ty:ty),*) => {$(
+            #[mirui::native]
             impl From<$ty> for TransformPair {
                 fn from(value: $ty) -> Self {
                     let value = Fixed::from(value);
-                    Self(value, value)
+                    Self { x: value, y: value }
                 }
             }
         )*};
@@ -691,7 +709,7 @@ pub mod prop {
                 type Value = TransformPair;
 
                 fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-                    $x::apply(world, entity, value.0).merge($y::apply(world, entity, value.1))
+                    $x::apply(world, entity, value.x).merge($y::apply(world, entity, value.y))
                 }
 
                 fn apply_binding(
@@ -700,8 +718,8 @@ pub mod prop {
                     value: Self::Value,
                     initial: bool,
                 ) {
-                    $x::apply_binding(world, entity, value.0, initial);
-                    $y::apply_binding(world, entity, value.1, initial);
+                    $x::apply_binding(world, entity, value.x, initial);
+                    $y::apply_binding(world, entity, value.y, initial);
                 }
             }
         };

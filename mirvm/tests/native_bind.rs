@@ -3201,3 +3201,88 @@ fn widget_steps_build_like_the_native_builder() {
     assert_eq!(found, Some(dynamic));
     assert_eq!(world.find_by_id("native"), Some(native));
 }
+
+/// `translate` and `scale` apply through the same `Property` native `ui!`
+/// output applies, with the pair built by the described constructor and
+/// `From` impl.
+#[test]
+fn paired_transform_props_apply_like_native() {
+    use mirui::prelude::*;
+    use mirui::ui::property::prop::{self, TransformPair};
+    use mirui::ui::widgets::WidgetTransform;
+
+    let r = registry();
+    let ns = "mirui";
+    let prop_apply = |name: &str| {
+        let entry = r
+            .find_callable(
+                ns,
+                &mut |c| matches!(c, CallableRef::CommonPropApply(p) if p.name == name),
+            )
+            .unwrap_or_else(|| panic!("{name}"));
+        link(&r, ns, entry.id.unwrap())
+    };
+    let new = method(&r, ns, "TransformPair", "new");
+    use mirui::api::ApiType;
+    let uniform = method_of(
+        &r,
+        <TransformPair as ApiType>::TY,
+        "from",
+        Some(<Fixed as ApiType>::TY),
+    );
+
+    let mut app = App::headless(16, 16);
+    let native = mirui::__macro_support::WidgetBuilder::new(&mut app.world).id();
+    let dynamic = mirui::__macro_support::WidgetBuilder::new(&mut app.world).id();
+    mirui::ui::property::apply_to_world::<prop::Translate>(
+        &mut app.world,
+        native,
+        (3, Fixed::HALF).into(),
+    );
+    mirui::ui::property::apply_to_world::<prop::Scale>(&mut app.world, native, 2.into());
+
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL);
+    let mut pair = [Val::UNIT; 2];
+    r.call(
+        new,
+        &mut cx,
+        &[Val::fixed(Fixed::from_int(3)), Val::fixed(Fixed::HALF)],
+        &mut pair,
+    )
+    .unwrap();
+    let e = Val::from_entity(dynamic);
+    let set = Val::u32(mirui::api::PropMode::Set as u32);
+    r.call(
+        prop_apply("translate"),
+        &mut cx,
+        &[e, pair[0], pair[1], set],
+        &mut [],
+    )
+    .unwrap();
+    r.call(
+        uniform,
+        &mut cx,
+        &[Val::fixed(Fixed::from_int(2))],
+        &mut pair,
+    )
+    .unwrap();
+    r.call(
+        prop_apply("scale"),
+        &mut cx,
+        &[e, pair[0], pair[1], set],
+        &mut [],
+    )
+    .unwrap();
+
+    let world = &app.world;
+    let transform = |e| format!("{:?}", world.get::<WidgetTransform>(e));
+    assert!(world.get::<WidgetTransform>(native).is_some());
+    assert_eq!(transform(dynamic), transform(native));
+    assert_eq!(
+        TransformPair::from(2),
+        TransformPair {
+            x: Fixed::from_int(2),
+            y: Fixed::from_int(2)
+        }
+    );
+}
