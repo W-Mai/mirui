@@ -17,8 +17,8 @@ use crate::val::{Val, ValTag};
 /// and native calls; revision 2 added Model initialisers and persistence;
 /// revision 5 added the option arguments of a described event binding;
 /// revision 6 added `RebuildBranch`; revision 7 the capture record of an
-/// event binding.
-pub const MRVM_FORMAT_MINOR: u16 = 7;
+/// event binding; revision 8 `BindStatefulProp`.
+pub const MRVM_FORMAT_MINOR: u16 = 8;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1381,6 +1381,16 @@ pub enum BlueprintOp {
         fn_idx: u16,
         role: mirui_schema::prop::PropertyEffectRole,
     },
+    /// `BindNativeProp` whose function keeps a value of `state_slots`
+    /// slots (1 to [`MAX_BIND_STATE_SLOTS`]) between runs:
+    /// `fn(widget: Entity, mode: u8, state) -> state`, the state zero words
+    /// on the first run and the previous run's result on later ones, owned
+    /// by the effect. A `style: $ ..` binding keeps the fields it applied.
+    BindStatefulProp {
+        fn_idx: u16,
+        role: mirui_schema::prop::PropertyEffectRole,
+        state_slots: u8,
+    },
     /// Run function `select_fn` (no parameters, an `i32` result) once and,
     /// when it returns `i` in `0..count`, mount blueprint `first_bp + i`
     /// in place under the current parent: a `ui!` `if` or `match` without
@@ -1467,6 +1477,9 @@ const BP_TAG_BIND_NATIVE_PROP: u8 = 35;
 const BP_TAG_MOUNT_BRANCH: u8 = 38;
 const BP_TAG_BIND_BRANCHES: u8 = 39;
 const BP_TAG_REBUILD_BRANCH: u8 = 40;
+const BP_TAG_BIND_STATEFUL_PROP: u8 = 41;
+/// Most slots of state a [`BlueprintOp::BindStatefulProp`] keeps.
+pub const MAX_BIND_STATE_SLOTS: u8 = 4;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -2559,9 +2572,17 @@ impl Iterator for BlueprintIter<'_> {
                     fn_idx: u16::from_le_bytes(index),
                 }
             }
-            BP_TAG_BIND_NATIVE_PROP => {
+            tag @ (BP_TAG_BIND_NATIVE_PROP | BP_TAG_BIND_STATEFUL_PROP) => {
                 let (Some(index), Some([raw])) = (self.take(), self.take()) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                let state_slots = if tag == BP_TAG_BIND_STATEFUL_PROP {
+                    let Some([n]) = self.take() else {
+                        return Some(Err(VerifyError::InvalidBlueprint));
+                    };
+                    n
+                } else {
+                    0
                 };
                 let role = match raw {
                     0 => mirui_schema::prop::PropertyEffectRole::Ordinary,
@@ -2569,9 +2590,15 @@ impl Iterator for BlueprintIter<'_> {
                     2 => mirui_schema::prop::PropertyEffectRole::Maintenance,
                     _ => return Some(Err(VerifyError::InvalidBlueprint)),
                 };
-                BlueprintOp::BindNativeProp {
-                    fn_idx: u16::from_le_bytes(index),
-                    role,
+                let fn_idx = u16::from_le_bytes(index);
+                if tag == BP_TAG_BIND_NATIVE_PROP {
+                    BlueprintOp::BindNativeProp { fn_idx, role }
+                } else {
+                    BlueprintOp::BindStatefulProp {
+                        fn_idx,
+                        role,
+                        state_slots,
+                    }
                 }
             }
             tag @ (BP_TAG_MOUNT_BRANCH | BP_TAG_BIND_BRANCHES | BP_TAG_REBUILD_BRANCH) => {
@@ -4741,6 +4768,21 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
+                BlueprintOp::BindStatefulProp {
+                    fn_idx,
+                    state_slots,
+                    ..
+                } => {
+                    let n = u16::from(state_slots);
+                    if depth == 0
+                        || !(1..=MAX_BIND_STATE_SLOTS).contains(&state_slots)
+                        || !view.get_function(fn_idx).is_some_and(|function| {
+                            function.param_slots == 2 + n && function.ret_slots == n
+                        })
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
                 BlueprintOp::PopWidget => {
                     depth = depth.checked_sub(1).ok_or(VerifyError::InvalidBlueprint)?;
                 }
@@ -5838,6 +5880,16 @@ impl ModuleBuilder {
                         data.push(BP_TAG_BIND_NATIVE_PROP);
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                         data.push(role as u8);
+                    }
+                    BlueprintOp::BindStatefulProp {
+                        fn_idx,
+                        role,
+                        state_slots,
+                    } => {
+                        data.push(BP_TAG_BIND_STATEFUL_PROP);
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                        data.push(role as u8);
+                        data.push(state_slots);
                     }
                     BlueprintOp::MountBranch {
                         select_fn,

@@ -48,8 +48,9 @@ use crate::exec::{
     exec_function_with_receiver, resolve_str_val,
 };
 use crate::format::{
-    BlueprintIter, BlueprintOp, BundleAssetKind, ComponentView, EventCaptures, MAX_LOCALS,
-    ModelFieldSchema, ModelSchema, ModuleView, VerifyLimits, append_module_strings, verify_module,
+    BlueprintIter, BlueprintOp, BundleAssetKind, ComponentView, EventCaptures,
+    MAX_BIND_STATE_SLOTS, MAX_LOCALS, ModelFieldSchema, ModelSchema, ModuleView, VerifyLimits,
+    append_module_strings, verify_module,
 };
 use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
@@ -518,6 +519,12 @@ enum PendingEffectKind {
     NativeProp {
         fn_id: FnId,
         role: BindingRole,
+    },
+    /// A `BindStatefulProp`.
+    StatefulProp {
+        fn_id: FnId,
+        role: BindingRole,
+        state_slots: u8,
     },
     /// The selection effect of cached branches; `set` indexes the branch
     /// roots pending beside the effects.
@@ -3714,6 +3721,37 @@ impl VmRuntime {
         }
     }
 
+    /// [`Self::call_inner`] of a function whose result fills `out`.
+    pub(crate) fn call_inner_slots(
+        &mut self,
+        world: &mut World,
+        module_id: ModuleId,
+        fn_id: FnId,
+        args: &[Val],
+        out: &mut [Val],
+        ctx: ExecContext,
+    ) -> Result<(), VmError> {
+        self.scratch.clear();
+        self.arena.reset();
+        let mut fuel = self.fuel_budget;
+        self.discard_staged_commands();
+        self.ecs_call_active = true;
+        let result = crate::exec::exec_function_slots(
+            self, world, module_id, fn_id.0, args, out, &ctx, &mut fuel, 0,
+        );
+        self.ecs_call_active = false;
+        match result {
+            Ok(_) => {
+                self.flush_staged_commands_direct(world)?;
+                Ok(())
+            }
+            Err(error) => {
+                self.discard_staged_commands();
+                Err(error)
+            }
+        }
+    }
+
     pub(crate) fn run_staged(
         &mut self,
         world: &mut World,
@@ -4925,6 +4963,21 @@ impl VmRuntime {
                     },
                 ));
             }
+            BlueprintOp::BindStatefulProp {
+                fn_idx,
+                role,
+                state_slots,
+            } => {
+                st.require_widget()?;
+                self.pending_effects.push(st.effect(
+                    current,
+                    PendingEffectKind::StatefulProp {
+                        fn_id: FnId(fn_idx),
+                        role: binding_role(role),
+                        state_slots,
+                    },
+                ));
+            }
             BlueprintOp::BindReactiveText { fn_idx, capacity } => {
                 st.require_widget()?;
                 if capacity > 0
@@ -5735,6 +5788,61 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                         },
                         |_, _, _, _| {},
                     );
+                }
+                PendingEffectKind::StatefulProp {
+                    fn_id,
+                    role,
+                    state_slots,
+                } => {
+                    // The state lives in the effect: zero words before the
+                    // first run, then what the previous run returned.
+                    let n = usize::from(state_slots);
+                    let state =
+                        core::cell::Cell::new([Val::word(0); MAX_BIND_STATE_SLOTS as usize]);
+                    let mounted = core::cell::Cell::new(false);
+                    effect_with_role(entity, role, move || {
+                        with_world(|world| {
+                            if !world.is_alive(entity) {
+                                return;
+                            }
+                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                let ctx = ExecContext {
+                                    layout_values: [Fixed::ZERO; 4],
+                                    event_fields: [Val::UNIT; 4],
+                                    event_origin: None,
+                                    compose_args,
+                                    self_entity: Some(entity),
+                                    default_model_slot,
+                                };
+                                let mode = if mounted.get() {
+                                    PropMode::BindUpdate
+                                } else {
+                                    PropMode::BindInitial
+                                };
+                                let kept = state.get();
+                                let mut args = [Val::UNIT; 2 + MAX_BIND_STATE_SLOTS as usize];
+                                args[0] = Val::from_entity(entity);
+                                args[1] = Val::u32(mode as u32);
+                                args[2..2 + n].copy_from_slice(&kept[..n]);
+                                let mut out = kept;
+                                if rt
+                                    .call_inner_slots(
+                                        world,
+                                        module_id,
+                                        fn_id,
+                                        &args[..2 + n],
+                                        &mut out[..n],
+                                        ctx,
+                                    )
+                                    .is_ok()
+                                {
+                                    mounted.set(true);
+                                    state.set(out);
+                                }
+                                Ok(())
+                            });
+                        });
+                    });
                 }
                 PendingEffectKind::Text { fn_id } => {
                     effect_with_role(entity, BindingRole::Display, move || {

@@ -1136,6 +1136,82 @@ fn verifier_checks_native_widget_ops() {
     }
 }
 
+/// A stateful bind's function takes the widget, the mode and its state and
+/// returns the state; the state is 1 to 4 slots, on a widget.
+#[test]
+fn verifier_checks_stateful_binds() {
+    use mirui_schema::prop::PropertyEffectRole;
+
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    // Function 0: fn(parent) -> Entity; 1: fn(widget, mode, a, b) -> (a, b);
+    // 2: fn(widget, mode).
+    let verify = |ops: Vec<BlueprintOp>| {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        let ret = vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::ReturnVal)];
+        builder.add_function("spawn", FunctionFlags::NONE, 1, 1, 2, ret);
+        let kept = mirvm::format::FunctionSlots {
+            param_slots: 4,
+            ret_slots: 2,
+            local_slots: 4,
+            max_stack: 2,
+        };
+        let back = vec![
+            Inst::new(Op::LoadLocal, 0, 2),
+            Inst::new(Op::LoadLocal, 0, 3),
+            Inst::op(Op::Ret),
+        ];
+        builder.add_function_slots("style", FunctionFlags::NONE, kept, back);
+        let plain = mirvm::format::FunctionSlots {
+            param_slots: 2,
+            ret_slots: 0,
+            local_slots: 2,
+            max_stack: 1,
+        };
+        builder.add_function_slots(
+            "bind",
+            FunctionFlags::NONE,
+            plain,
+            vec![Inst::op(Op::Return)],
+        );
+        builder.add_blueprint(ops);
+        verify_module(&builder.encode(), &limits).map(|_| ())
+    };
+    let tree = |fn_idx: u16, state_slots: u8| {
+        vec![
+            BlueprintOp::SpawnNative { fn_idx: 0 },
+            BlueprintOp::BindStatefulProp {
+                fn_idx,
+                role: PropertyEffectRole::Display,
+                state_slots,
+            },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]
+    };
+    assert_eq!(verify(tree(1, 2)), Ok(()));
+    for (fn_idx, state_slots) in [(1, 1), (1, 0), (1, 5), (2, 2), (0, 2), (9, 2)] {
+        assert!(
+            matches!(
+                verify(tree(fn_idx, state_slots)),
+                Err(VerifyError::InvalidBlueprint)
+            ),
+            "{fn_idx} {state_slots}"
+        );
+    }
+    let bare = BlueprintOp::BindStatefulProp {
+        fn_idx: 1,
+        role: PropertyEffectRole::Display,
+        state_slots: 2,
+    };
+    assert!(matches!(
+        verify(vec![bare, BlueprintOp::End]),
+        Err(VerifyError::InvalidBlueprint)
+    ));
+}
+
 #[test]
 fn verifier_checks_branch_ops() {
     let limits = VerifyLimits {
