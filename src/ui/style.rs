@@ -98,8 +98,8 @@ pub use binding::{StyleDefaults, apply_style_binding, prepare_style_binding};
 pub(crate) mod classes;
 pub(crate) use classes::{ClassBinding, StaticClasses, reconcile_classes, set_or_replace_classes};
 pub use classes::{
-    ClassList, ClassRule, StyleSheet, StyleSheetPlugin, install_classes, prepare_class_binding,
-    replace_classes,
+    ClassList, ClassRule, ClassValue, StyleSheet, StyleSheetPlugin, install_classes,
+    prepare_class_binding, replace_class_str, replace_classes,
 };
 pub(crate) use classes::{
     has_class_membership, remove_class_membership, resume_class_reconciliation,

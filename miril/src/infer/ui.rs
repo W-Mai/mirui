@@ -538,9 +538,21 @@ impl FnCx<'_, '_> {
         let (classes, _) = plan
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Classes) && a.binding == Binding::Reactive)?;
+        // A string literal goes through the step the native expansion
+        // takes for one, which borrows it instead of building a list.
+        let value = self.expr(classes.value, None);
+        let found = self.shallow(&value.ty);
+        if matches!(&found, Ty::Ref(_, inner) if **inner == Ty::Str) {
+            return self.native_step(
+                "ui::style::replace_class_str",
+                vec![StepArg::Widget, StepArg::Typed(value)],
+                &[parent, entity],
+                span,
+            );
+        }
         self.native_step(
             "ui::style::replace_classes",
-            vec![StepArg::Widget, StepArg::Into(classes.value)],
+            vec![StepArg::Widget, StepArg::Lowered(value)],
             &[parent, entity],
             span,
         )
@@ -584,6 +596,7 @@ impl FnCx<'_, '_> {
                     mk(ExprKind::Local(local), ty.clone(), span)
                 }
                 StepArg::Into(value) => self.ui_value(value, &ty),
+                StepArg::Lowered(e) => self.ui_value_of(e, &ty),
                 StepArg::Value(value) => {
                     let e = self.expr(&value, Some(&ty));
                     self.coerce(e, &ty)
@@ -891,6 +904,11 @@ impl FnCx<'_, '_> {
     /// and from `&str` to `String`.
     fn ui_value(&mut self, value: &syn::Expr, ty: &Ty) -> Expr {
         let e = self.expr(value, None);
+        self.ui_value_of(e, ty)
+    }
+
+    /// [`Self::ui_value`] of a value already lowered.
+    fn ui_value_of(&mut self, e: Expr, ty: &Ty) -> Expr {
         let found = self.shallow(&e.ty);
         let target = self.shallow(ty);
         if target == Ty::String && matches!(&found, Ty::Ref(_, inner) if **inner == Ty::Str) {
@@ -980,6 +998,8 @@ enum StepArg<'a> {
     Value(Box<syn::Expr>),
     /// A value already typed as the parameter.
     Typed(Expr),
+    /// A value already lowered, converted as [`StepArg::Into`] converts.
+    Lowered(Expr),
 }
 
 /// The base the style calls of widget `w` restore: its default direction

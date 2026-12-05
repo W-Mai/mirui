@@ -494,6 +494,30 @@ pub fn replace_classes(world: &mut World, entity: Entity, names: ClassList) {
     queue_member(world, entity);
 }
 
+/// [`replace_classes`] with a class list of one string literal, borrowed:
+/// the run of a reactive `class:` binding reading a `&'static str`.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn replace_class_str(world: &mut World, entity: Entity, names: &'static str) {
+    replace_classes(world, entity, ClassList::from(names));
+}
+
+/// A value a reactive `class:` binding reads. A string literal goes
+/// through [`replace_class_str`], the step typed code takes for one.
+#[doc(hidden)]
+pub trait ClassValue {
+    fn replace_in(self, world: &mut World, entity: Entity);
+}
+
+impl<T: Into<ClassList> + 'static> ClassValue for T {
+    fn replace_in(self, world: &mut World, entity: Entity) {
+        match (&self as &dyn core::any::Any).downcast_ref::<&'static str>() {
+            Some(name) => replace_class_str(world, entity, name),
+            None => replace_classes(world, entity, self.into()),
+        }
+    }
+}
+
 pub(crate) fn set_or_replace_classes(world: &mut World, entity: Entity, names: ClassList) {
     if world.get::<Membership>(entity).is_some() {
         replace_classes(world, entity, names);
@@ -539,7 +563,7 @@ pub(super) fn release_inline_fields<W, S: StyleInput<W>>(
 }
 
 #[doc(hidden)]
-pub fn prepare_class_binding<L: Into<ClassList>>(
+pub fn prepare_class_binding<L: ClassValue>(
     entity: Entity,
     read: impl Fn() -> L + 'static,
 ) -> impl FnOnce(&mut World, bool) {
@@ -547,8 +571,8 @@ pub fn prepare_class_binding<L: Into<ClassList>>(
         entity,
         BindingRole::Display,
         move || {
-            let names = read().into();
-            with_world(|world| replace_classes(world, entity, names));
+            let names = read();
+            with_world(|world| names.replace_in(world, entity));
         },
     );
     move |world, once| {
@@ -792,7 +816,7 @@ impl<F> ClassBinding<F> {
     }
 }
 
-impl<L: Into<ClassList>, F: Fn() -> L + 'static> PropertyBindings for ClassBinding<F> {
+impl<L: ClassValue, F: Fn() -> L + 'static> PropertyBindings for ClassBinding<F> {
     const HAS_CLASSES: bool = true;
 
     fn install(self, world: &mut World, entity: Entity) {

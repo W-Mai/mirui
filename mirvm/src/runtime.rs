@@ -749,6 +749,10 @@ pub struct VmRuntime {
     /// Buffers of freed string slots, reused by the next ones so that a
     /// string built every frame allocates nothing once warm.
     string_bufs: Vec<String>,
+    /// Module string literals given to `&'static str` arguments, each text
+    /// copied once and kept for the rest of the program, so that what a
+    /// native call kept outlives the module and its reloads.
+    static_strs: alloc::collections::BTreeSet<&'static str>,
     pub(crate) documents: DocumentSlots,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
@@ -1466,6 +1470,7 @@ impl VmRuntime {
             string_slots: Vec::new(),
             free_string_slots: Vec::new(),
             string_bufs: Vec::new(),
+            static_strs: alloc::collections::BTreeSet::new(),
             documents: DocumentSlots::default(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
@@ -1605,6 +1610,18 @@ impl VmRuntime {
     /// A cleared buffer of a freed string slot, or a new one.
     pub(crate) fn take_string_buf(&mut self) -> String {
         self.string_bufs.pop().unwrap_or_default()
+    }
+
+    /// `text`, a module string literal, as a `&'static str`: the copy made
+    /// the first time a literal of that text crossed, shared by every later
+    /// crossing.
+    pub(crate) fn static_str(&mut self, text: &str) -> &'static str {
+        if let Some(kept) = self.static_strs.get(text) {
+            return kept;
+        }
+        let kept: &'static str = alloc::boxed::Box::leak(alloc::boxed::Box::<str>::from(text));
+        self.static_strs.insert(kept);
+        kept
     }
 
     /// Give a buffer from [`Self::take_string_buf`] back.

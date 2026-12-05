@@ -209,12 +209,9 @@ fn allocations(f: impl FnOnce()) -> usize {
     COUNT.with(Cell::get)
 }
 
-/// The target: a class binding naming module string literals changes its
-/// list without allocating more than the native binding, which borrows the
-/// names. The VM converts each name through `String` until module string
-/// literals cross as borrowed names.
+/// A class binding naming module string literals changes its list without
+/// allocating more than the native binding: both borrow the names.
 #[test]
-#[ignore = "a class binding converts its names through String on each change"]
 fn class_binding_changes_allocate_like_native() {
     let module = typed_module();
     let mut native: Headless = App::headless(80, 40);

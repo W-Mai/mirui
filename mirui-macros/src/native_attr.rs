@@ -356,6 +356,13 @@ fn is_str_ref(ty: &Type) -> bool {
     false
 }
 
+/// `&'static str`.
+fn is_static_str(ty: &Type) -> bool {
+    is_str_ref(ty)
+        && matches!(ty, Type::Reference(r)
+            if r.lifetime.as_ref().is_some_and(|l| l.ident == "static"))
+}
+
 /// `&'static T` (other than `str`) is a value with its own codec, such as an
 /// easing curve descriptor, not a borrow of a decoded `T`.
 fn is_static_ref(ty: &Type) -> bool {
@@ -430,6 +437,8 @@ enum Ctx {
 enum Param {
     Ctx(Ctx),
     Str,
+    /// `&'static str`: a string literal of the calling code.
+    StaticStr,
     ByRef(Type),
     ByValue(Type),
     /// `&[T]` (`false`) or `&mut [T]` (`true`): a reference and a length
@@ -484,7 +493,11 @@ fn classify(ty: &Type) -> Result<Param> {
         return Ok(Param::Closure(args, ret));
     }
     if is_str_ref(ty) {
-        return Ok(Param::Str);
+        return Ok(if is_static_str(ty) {
+            Param::StaticStr
+        } else {
+            Param::Str
+        });
     }
     if let Some(t) = into_target(ty) {
         return Ok(Param::ByValue(t));
@@ -1066,6 +1079,14 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 });
                 call_args.push(quote!(&#var));
                 after_call.push(quote!(__A::recycle_str(__cx, #var);));
+            }
+            Param::StaticStr => {
+                arg_slots.push(quote!(1usize));
+                decode.push(quote! {
+                    let #var: &'static str = __A::get_static_str(__cx, __args[__at], __at)?;
+                    __at += 1;
+                });
+                call_args.push(quote!(#var));
             }
             Param::Slice(t, write) => {
                 if d {
@@ -3790,7 +3811,7 @@ fn push_param_types(c: &Callable, types: &mut Vec<Type>) {
                     types.push(ret.clone());
                 }
             }
-            Param::Ctx(_) | Param::Str => {}
+            Param::Ctx(_) | Param::Str | Param::StaticStr => {}
         }
     }
 }

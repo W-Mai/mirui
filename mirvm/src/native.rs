@@ -172,6 +172,12 @@ pub trait NativeVm {
     fn take_string_buf(&mut self) -> String {
         String::new()
     }
+    /// The text of a string literal of the calling module, for a
+    /// `&'static str` argument; `None` for any other string.
+    fn static_str(&mut self, slot: Val) -> Option<&'static str> {
+        let _ = slot;
+        None
+    }
     /// Give a buffer from [`Self::take_string_buf`] back.
     fn recycle_string_buf(&mut self, buf: String) {
         drop(buf);
@@ -576,6 +582,16 @@ impl NativeAbi for VmAbi {
         if let Some(vm) = cx.vm.as_deref_mut() {
             vm.recycle_string_buf(buf);
         }
+    }
+    fn get_static_str(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        index: usize,
+    ) -> Result<&'static str, Trap> {
+        let bad = Trap::BadSlot {
+            index: u16::try_from(index).unwrap_or(u16::MAX),
+        };
+        cx.vm.as_deref_mut().ok_or(bad)?.static_str(slot).ok_or(bad)
     }
     fn get_handle<T: Clone + 'static>(cx: &mut NativeCx<'_>, slot: Val) -> Result<T, Trap> {
         cx.handles()?

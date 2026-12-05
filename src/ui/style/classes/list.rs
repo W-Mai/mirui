@@ -71,6 +71,7 @@ impl<T: Into<Cow<'static, str>>> From<Vec<T>> for ClassList {
     }
 }
 
+#[mirui::native]
 impl From<&'static str> for ClassList {
     fn from(name: &'static str) -> Self {
         [name].into()

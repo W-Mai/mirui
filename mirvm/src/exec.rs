@@ -4281,6 +4281,14 @@ impl crate::native::NativeVm for VmBridge<'_> {
         self.rt.recycle_string_buf(buf);
     }
 
+    fn static_str(&mut self, slot: Val) -> Option<&'static str> {
+        if slot.tag != ValTag::ConstStr as u8 {
+            return None;
+        }
+        let text = self.view.get_str(slot.flags)?;
+        Some(self.rt.static_str(text))
+    }
+
     fn ref_write(
         &mut self,
         reference: Val,

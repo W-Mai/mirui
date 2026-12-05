@@ -201,7 +201,7 @@ macro_rules! widget_builder_classes {
             }
 
             /// Bind the class list to reactive values.
-            pub fn bind_class<L: Into<$crate::ui::ClassList>>(
+            pub fn bind_class<L: $crate::ui::style::ClassValue>(
                 self,
                 read: impl Fn() -> L + 'static,
             ) -> $builder<P, B, S, impl $crate::__macro_support::PropertyBindings> {

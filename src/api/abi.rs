@@ -90,6 +90,16 @@ pub trait NativeAbi: Sized + 'static {
     }
     /// Give back a buffer from [`Self::lend_str`] after the call.
     fn recycle_str(_cx: &mut Self::Cx<'_>, _buf: String) {}
+    /// The text of a string slot for a `&'static str` argument: a string
+    /// literal of the calling code, which lives as long as the program. A
+    /// slot holding any other string fails with `BadSlot(index)`.
+    fn get_static_str(
+        _cx: &mut Self::Cx<'_>,
+        _slot: Self::Slot,
+        index: usize,
+    ) -> Result<&'static str, Self::Trap> {
+        Err(Self::trap(NativeTrap::BadSlot(index)))
+    }
     /// Clone the native object an opaque handle slot refers to.
     fn get_handle<T: Clone + 'static>(
         cx: &mut Self::Cx<'_>,
