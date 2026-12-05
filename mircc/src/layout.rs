@@ -250,7 +250,8 @@ impl<'a> Layout<'a> {
                     .collect::<Result<_, _>>()?,
             ),
             TyRef::Array(t, n) => Ty::Array(boxed(t)?, *n),
-            TyRef::Slice(t) => Ty::Ref(false, Box::new(Ty::Slice(boxed(t)?))),
+            // Unsized: a parameter is `Ref(&Slice(T))` or `RefMut(&Slice(T))`.
+            TyRef::Slice(t) => Ty::Slice(boxed(t)?),
             TyRef::Ref(t) => Ty::Ref(false, boxed(t)?),
             TyRef::RefMut(t) => Ty::Ref(true, boxed(t)?),
             TyRef::Vec(t) | TyRef::BoundedVec(t, _) => Ty::Vec(boxed(t)?),

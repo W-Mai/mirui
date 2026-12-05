@@ -134,6 +134,17 @@ impl NativeAbi for ConstAbi {
     ) -> Result<R, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
+    fn ref_read(_cx: &mut ConstCx, _reference: Val, _extra: u32) -> Result<Val, ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
+    fn ref_write(
+        _cx: &mut ConstCx,
+        _reference: Val,
+        _extra: u32,
+        _value: Val,
+    ) -> Result<(), ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
     fn take_handle<T: 'static>(_cx: &mut ConstCx, _slot: Val) -> Result<T, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }

@@ -321,6 +321,19 @@ mod ext_a {
     }
 
     #[native]
+    pub fn total_x(points: &[Vec2], bias: i32) -> i32 {
+        points.iter().map(|p| p.x).sum::<i32>() + bias
+    }
+
+    #[native]
+    pub fn scale_all(points: &mut [Vec2], k: i32) -> usize {
+        for p in points.iter_mut() {
+            p.scale(k);
+        }
+        points.len()
+    }
+
+    #[native]
     pub fn peek(ticket: &Ticket) -> u32 {
         ticket.id
     }
@@ -336,7 +349,7 @@ mod ext_a {
         version = 1;
         types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Dial, ExtCommon, Speed, Trail, Ticket];
         impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>, Ticket];
-        fns: [dot, score_value, read_sensor, greet, wide_step, wide_u64, wide_f64, peek, redeem];
+        fns: [dot, score_value, read_sensor, greet, wide_step, wide_u64, wide_f64, peek, redeem, total_x, scale_all];
         type_aliases: [Pair, Path2];
         resources: [Score];
         commands: [ScoreCommands_for_DeferredCommands];
@@ -2760,6 +2773,8 @@ struct Closures {
     strings: Strings,
     handles: HandleTable,
     calls: Vec<(u16, Vec<Val>)>,
+    /// The caller's locals that stack references point into.
+    stack: Vec<Val>,
 }
 
 impl mirvm::native::NativeVm for Closures {
@@ -2771,6 +2786,22 @@ impl mirvm::native::NativeVm for Closures {
     }
     fn commands(&mut self) -> Option<mirui::__macro_support::DeferredCommands<'_>> {
         None
+    }
+    fn ref_read(&self, reference: Val, extra: u32) -> Result<Val, Trap> {
+        let (_, _, offset) = reference.as_reference().ok_or(Trap::OutOfBounds)?;
+        self.stack
+            .get((offset + extra) as usize)
+            .copied()
+            .ok_or(Trap::OutOfBounds)
+    }
+    fn ref_write(&mut self, reference: Val, extra: u32, value: Val) -> Result<(), Trap> {
+        let (_, _, offset) = reference.as_reference().ok_or(Trap::OutOfBounds)?;
+        let slot = self
+            .stack
+            .get_mut((offset + extra) as usize)
+            .ok_or(Trap::OutOfBounds)?;
+        *slot = value;
+        Ok(())
     }
     fn call(
         &mut self,
@@ -3844,4 +3875,95 @@ fn clock_and_storage_errors_through_thunks() {
         let back: StorageError = ApiValue::read::<VmAbi>(&mut cx, &slots, 0).unwrap();
         assert_eq!(back, e);
     }
+}
+
+/// A `&[T]` argument crosses as a reference and a length: the thunk reads
+/// the elements through the VM, and writes those of a `&mut [T]` back.
+#[test]
+fn slice_arguments_read_and_write_through_the_reference() {
+    use mirui::api::{ApiType, TyRef};
+    use mirvm::val::RefRegion;
+
+    let r = registry();
+    let ns = "ext_a";
+    let f = |name: &str| {
+        r.find_callable(
+            ns,
+            &mut |c| matches!(c, CallableRef::Fn { item, .. } if item.name == name),
+        )
+        .unwrap_or_else(|| panic!("{name}"))
+    };
+    let (total, scale) = (f("total_x"), f("scale_all"));
+    const VEC2: TyRef = <ext_a::Vec2 as ApiType>::TY;
+    const SLICE: TyRef = TyRef::Slice(&VEC2);
+    let CallableRef::Fn { item, .. } = total.item else {
+        unreachable!()
+    };
+    assert_eq!(item.params[0].ty, TyRef::Ref(&SLICE));
+    let CallableRef::Fn { item, .. } = scale.item else {
+        unreachable!()
+    };
+    assert_eq!(item.params[0].ty, TyRef::RefMut(&SLICE));
+    let (total, scale) = (
+        link(&r, ns, total.id.unwrap()),
+        link(&r, ns, scale.id.unwrap()),
+    );
+
+    let mut points = [ext_a::Vec2::new(1, 2), ext_a::Vec2::new(3, -4)];
+    // The caller's locals: one unrelated slot, then the two points.
+    let mut vm = Closures {
+        stack: vec![
+            Val::i32(99),
+            Val::i32(1),
+            Val::i32(2),
+            Val::i32(3),
+            Val::i32(-4),
+        ],
+        ..Closures::default()
+    };
+    let slice = [Val::reference(RefRegion::Stack, 0, 1), Val::u32(2)];
+    let mut world = World::new();
+    let mut out = [Val::UNIT];
+    let mut cx = NativeCx::new(&mut world, Caps::ALL).with_vm(&mut vm);
+    r.call(
+        total,
+        &mut cx,
+        &[slice[0], slice[1], Val::i32(10)],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(
+        out[0].as_i32().unwrap(),
+        ext_a::total_x(&points, 10),
+        "total_x"
+    );
+    r.call(scale, &mut cx, &[slice[0], slice[1], Val::i32(3)], &mut out)
+        .unwrap();
+    assert_eq!(
+        out[0].as_u32().unwrap() as usize,
+        ext_a::scale_all(&mut points, 3)
+    );
+    drop(cx);
+    let written: Vec<i32> = vm.stack.iter().map(|v| v.as_i32().unwrap()).collect();
+    assert_eq!(
+        written,
+        [99, points[0].x, points[0].y, points[1].x, points[1].y]
+    );
+    // A length past the referenced slots traps instead of reading on.
+    let mut cx = NativeCx::new(&mut world, Caps::ALL).with_vm(&mut vm);
+    assert_eq!(
+        r.call(
+            total,
+            &mut cx,
+            &[slice[0], Val::u32(3), Val::i32(0)],
+            &mut out
+        ),
+        Err(Trap::OutOfBounds)
+    );
+    // Without a VM there is nothing to read through.
+    let mut cx = NativeCx::new(&mut world, Caps::ALL);
+    assert_eq!(
+        r.call(total, &mut cx, &[slice[0], slice[1], Val::i32(0)], &mut out),
+        Err(Trap::NoVm)
+    );
 }

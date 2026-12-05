@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 13;
+pub const API_FORMAT_VERSION: u16 = 15;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -60,6 +60,8 @@ pub enum TyRef {
     Result(&'static TyRef, &'static TyRef),
     Tuple(&'static [TyRef]),
     Array(&'static TyRef, u32),
+    /// `[T]`, unsized: a slice parameter is `Ref(&Slice(T))` or
+    /// `RefMut(&Slice(T))`, a reference and a length slot.
     Slice(&'static TyRef),
     Ref(&'static TyRef),
     RefMut(&'static TyRef),

@@ -86,6 +86,61 @@ pub mod __private {
 
     use super::{Caps, FnDesc, ImplDesc, ParamDesc, PropDesc, Receiver, TyRef};
 
+    /// Decode a `&[T]` argument, its reference and length slots, into the
+    /// elements it refers to.
+    pub fn read_slice<A: super::NativeAbi, T: super::ApiValue>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<crate::__alloc::vec::Vec<T>, A::Trap> {
+        let len =
+            A::get_u32(slots[1]).ok_or_else(|| A::trap(super::NativeTrap::BadSlot(base + 1)))?;
+        let n = T::SLOTS;
+        let mut items = crate::__alloc::vec::Vec::with_capacity(len as usize);
+        let mut buf = crate::__alloc::vec![A::Slot::default(); n];
+        for i in 0..len {
+            for (k, slot) in buf.iter_mut().enumerate() {
+                *slot = A::ref_read(cx, slots[0], element_slot::<A>(i, n, k)?)?;
+            }
+            items.push(T::read::<A>(cx, &buf, base)?);
+        }
+        Ok(items)
+    }
+
+    /// Write the elements of a `&mut [T]` argument back through its
+    /// reference, leaving the slots of unchanged elements untouched.
+    pub fn write_slice<A: super::NativeAbi, T: super::ApiValue>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        items: crate::__alloc::vec::Vec<T>,
+    ) -> Result<(), A::Trap> {
+        let n = T::SLOTS;
+        let mut buf = crate::__alloc::vec![A::Slot::default(); n];
+        for (i, item) in (0u32..).zip(items) {
+            item.write::<A>(cx, &mut buf)?;
+            for (k, &value) in buf.iter().enumerate() {
+                let at = element_slot::<A>(i, n, k)?;
+                if A::ref_read(cx, slots[0], at)? != value {
+                    A::ref_write(cx, slots[0], at, value)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Slot `k` of element `index`, counted from the reference.
+    fn element_slot<A: super::NativeAbi>(
+        index: u32,
+        slots: usize,
+        k: usize,
+    ) -> Result<u32, A::Trap> {
+        u32::try_from(slots)
+            .ok()
+            .and_then(|n| index.checked_mul(n))
+            .and_then(|at| at.checked_add(u32::try_from(k).ok()?))
+            .ok_or_else(|| A::trap(super::NativeTrap::OutOfBounds))
+    }
+
     /// Stands for a type alias's `N`th type parameter in its described
     /// target.
     pub struct AliasParam<const N: u8>;

@@ -52,7 +52,7 @@ pub struct EventHandler {
 /// VM (such as `mirui` itself) can describe and bind its API.
 pub trait NativeAbi: Sized + 'static {
     type Cx<'w>;
-    type Slot: Copy + Default;
+    type Slot: Copy + Default + PartialEq;
     type Trap;
 
     fn trap(trap: NativeTrap) -> Self::Trap;
@@ -101,6 +101,20 @@ pub trait NativeAbi: Sized + 'static {
         slot: Self::Slot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Self::Trap>;
+    /// Read slot `extra` past `reference`, the reference slot of a `&[T]`
+    /// argument (its elements' slots in order).
+    fn ref_read(
+        cx: &mut Self::Cx<'_>,
+        reference: Self::Slot,
+        extra: u32,
+    ) -> Result<Self::Slot, Self::Trap>;
+    /// Write slot `extra` past the reference slot of a `&mut [T]` argument.
+    fn ref_write(
+        cx: &mut Self::Cx<'_>,
+        reference: Self::Slot,
+        extra: u32,
+        value: Self::Slot,
+    ) -> Result<(), Self::Trap>;
     /// Move the native object out of an opaque handle slot: a by-value
     /// argument of an `opaque(owned)` type. The handle stays allocated,
     /// empty, until it is released; using it again traps.

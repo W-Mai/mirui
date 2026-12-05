@@ -401,6 +401,10 @@ fn ty_ref(ty: &Type) -> Result<TokenStream> {
         return Ok(quote!(<#ty as #p::ApiType>::TY));
     }
     match ty {
+        Type::Slice(s) => {
+            let inner = ty_ref(&s.elem)?;
+            Ok(quote!(#p::TyRef::Slice(&#inner)))
+        }
         Type::Reference(r) => {
             let inner = ty_ref(&r.elem)?;
             Ok(if r.mutability.is_some() {
@@ -428,6 +432,10 @@ enum Param {
     Str,
     ByRef(Type),
     ByValue(Type),
+    /// `&[T]` (`false`) or `&mut [T]` (`true`): a reference and a length
+    /// slot; the elements are decoded into a `Vec` for the call, and those
+    /// of a `&mut [T]` are written back after it.
+    Slice(Type, bool),
     /// A non-escaping closure (`impl FnOnce(A..) -> R`, `FnMut`, `Fn`): its
     /// argument types and return type.
     Closure(Vec<Type>, Type),
@@ -485,6 +493,9 @@ fn classify(ty: &Type) -> Result<Param> {
         return Ok(Param::ByValue(ty.clone()));
     }
     if let Type::Reference(r) = ty {
+        if let Type::Slice(s) = &*r.elem {
+            return Ok(Param::Slice((*s.elem).clone(), r.mutability.is_some()));
+        }
         if last_ident(&r.elem).is_some_and(|i| i == "World") {
             return Ok(Param::Ctx(if r.mutability.is_some() {
                 Ctx::WorldMut
@@ -967,6 +978,8 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     // Borrowed arguments handed back after the call: (variable, slot
     // index variable, codec, slots).
     let mut lent = Vec::new();
+    // Statements after the call: `&mut [T]` write-backs.
+    let mut after_call: Vec<TokenStream> = Vec::new();
     if decoded_recv {
         let st = recv_ty.as_ref().expect("receiver type");
         let (cd, sl) = (codec(st, d), slots_of(st, d));
@@ -1040,6 +1053,31 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 });
                 call_args.push(quote!(&#var));
             }
+            Param::Slice(t, write) => {
+                if d {
+                    return Err(Error::new(
+                        t.span(),
+                        "slice parameters are described only for non-generic callables",
+                    ));
+                }
+                arg_slots.push(quote!(2usize));
+                let at = format_ident!("__p{}_at", i);
+                decode.push(quote! {
+                    let #at = __at;
+                    #[allow(unused_mut)]
+                    let mut #var: ::mirui::__alloc::vec::Vec<#t> =
+                        #p::__private::read_slice::<__A, #t>(__cx, &__args[__at..__at + 2], __at)?;
+                    __at += 2;
+                });
+                if *write {
+                    call_args.push(quote!(&mut #var[..]));
+                    after_call.push(quote! {
+                        #p::__private::write_slice::<__A, #t>(__cx, &__args[#at..#at + 2], #var)?;
+                    });
+                } else {
+                    call_args.push(quote!(&#var[..]));
+                }
+            }
             Param::ByRef(t) if !d => {
                 let (cd, sl) = (codec(t, d), slots_of(t, d));
                 arg_slots.push(sl.clone());
@@ -1079,7 +1117,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     let give_back = lent.iter().map(
         |(var, at, cd, sl)| quote!(#cd::give_back::<__A>(#var, __cx, &__args[#at..#at + #sl])?;),
     );
-    let give_back = quote!(#(#give_back)*);
+    let give_back = quote!(#(#give_back)* #(#after_call)*);
     let checks = precheck_tokens(c, target)?;
     let name = format_ident!("{}", c.name);
     let ret = &c.ret;
@@ -3661,7 +3699,7 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
 fn push_param_types(c: &Callable, types: &mut Vec<Type>) {
     for param in &c.call_params {
         match param {
-            Param::ByRef(t) | Param::ByValue(t) => types.push(t.clone()),
+            Param::ByRef(t) | Param::ByValue(t) | Param::Slice(t, _) => types.push(t.clone()),
             Param::Closure(args, ret) => {
                 for arg in args {
                     match arg {

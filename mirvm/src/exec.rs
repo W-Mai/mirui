@@ -2735,6 +2735,8 @@ fn op_native_call(
         depth: at.depth,
         staging,
         failed: None,
+        frame_base: frame.base,
+        live_end: frame.stack_base,
     };
     let result = {
         let mut cx = NativeCx::new(world, granted).with_vm(&mut bridge);
@@ -4220,6 +4222,10 @@ struct VmBridge<'a> {
     staging: bool,
     /// The error a called-back closure stopped with.
     failed: Option<VmError>,
+    /// The calling frame's base and the end of its locals, which bound the
+    /// stack references a `&[T]` argument may hold.
+    frame_base: usize,
+    live_end: usize,
 }
 
 impl crate::native::NativeStrings for VmBridge<'_> {
@@ -4253,6 +4259,45 @@ impl crate::native::NativeStrings for VmBridge<'_> {
 impl crate::native::NativeVm for VmBridge<'_> {
     fn strings(&mut self) -> &mut dyn crate::native::NativeStrings {
         self
+    }
+
+    fn ref_read(&self, reference: Val, extra: u32) -> Result<Val, crate::native::Trap> {
+        ref_read(
+            self.rt,
+            self.view,
+            self.module,
+            self.live_end,
+            reference,
+            extra,
+        )
+        .ok_or(crate::native::Trap::OutOfBounds)
+    }
+
+    fn ref_write(
+        &mut self,
+        reference: Val,
+        extra: u32,
+        value: Val,
+    ) -> Result<(), crate::native::Trap> {
+        // A string or handle the native call made is released when the call
+        // ends, so it cannot be stored into the caller's slots.
+        if matches!(
+            ValTag::from_u8(value.tag),
+            Some(ValTag::ScratchStr | ValTag::TempArena | ValTag::Handle)
+        ) {
+            return Err(crate::native::Trap::Unsupported);
+        }
+        ref_write(
+            self.rt,
+            self.module,
+            self.frame_base,
+            self.live_end,
+            reference,
+            extra,
+            value,
+        )
+        .then_some(())
+        .ok_or(crate::native::Trap::OutOfBounds)
     }
 
     fn handles(&mut self) -> &mut dyn crate::native::NativeHandles {

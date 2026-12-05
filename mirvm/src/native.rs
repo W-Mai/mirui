@@ -157,6 +157,12 @@ pub trait NativeVm {
         args: &[Val],
         out: &mut [Val],
     ) -> Result<(), Trap>;
+    /// Read slot `extra` past `reference`, an element slot of a `&[T]`
+    /// argument.
+    fn ref_read(&self, reference: Val, extra: u32) -> Result<Val, Trap>;
+    /// Write slot `extra` past `reference`, an element slot of a `&mut [T]`
+    /// argument.
+    fn ref_write(&mut self, reference: Val, extra: u32, value: Val) -> Result<(), Trap>;
 }
 
 /// Simple [`NativeHandles`] table: handle `n` is slot `n` of a vector.
@@ -380,6 +386,24 @@ impl<'w> NativeCx<'w> {
         }
     }
 
+    /// Read slot `extra` past a reference argument; see
+    /// [`NativeVm::ref_read`].
+    pub fn ref_read(&self, reference: Val, extra: u32) -> Result<Val, Trap> {
+        self.vm
+            .as_deref()
+            .ok_or(Trap::NoVm)?
+            .ref_read(reference, extra)
+    }
+
+    /// Write slot `extra` past a reference argument; see
+    /// [`NativeVm::ref_write`].
+    pub fn ref_write(&mut self, reference: Val, extra: u32, value: Val) -> Result<(), Trap> {
+        self.vm
+            .as_deref_mut()
+            .ok_or(Trap::NoVm)?
+            .ref_write(reference, extra, value)
+    }
+
     pub fn handles(&mut self) -> Result<&mut dyn NativeHandles, Trap> {
         match self.vm.as_deref_mut() {
             Some(vm) => Ok(vm.handles()),
@@ -562,6 +586,17 @@ impl NativeAbi for VmAbi {
                 .ok_or(Trap::InvalidHandle)?,
         };
         Ok(f(recv))
+    }
+    fn ref_read(cx: &mut NativeCx<'_>, reference: Val, extra: u32) -> Result<Val, Trap> {
+        NativeCx::ref_read(cx, reference, extra)
+    }
+    fn ref_write(
+        cx: &mut NativeCx<'_>,
+        reference: Val,
+        extra: u32,
+        value: Val,
+    ) -> Result<(), Trap> {
+        NativeCx::ref_write(cx, reference, extra, value)
     }
     fn take_handle<T: 'static>(cx: &mut NativeCx<'_>, slot: Val) -> Result<T, Trap> {
         let handles = cx.handles()?;
