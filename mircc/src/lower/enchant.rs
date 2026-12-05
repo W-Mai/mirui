@@ -96,6 +96,24 @@ impl Lowerer {
         Ok(())
     }
 
+    /// The slot count of field `index` of the component `name` when the
+    /// typed pipeline compiles the module and holds that field as a plain
+    /// value of more than one slot, or of one slot with no scalar form.
+    fn typed_plain_field_slots(&self, name: &str, index: usize) -> Option<u16> {
+        let (tp, apis) = self.typed.as_ref()?;
+        let adt = tp
+            .adts
+            .iter()
+            .find(|a| a.kind == miril::thir::AdtKind::Struct && a.name == name)?;
+        let ty = &adt.variants.first()?.fields.get(index)?.ty;
+        let catalog = mirui_schema::api::SliceCatalog(apis);
+        crate::layout::Layout::new(tp)
+            .with_catalog(&catalog)
+            .slots(ty)
+            .ok()
+            .filter(|&n| n > 0)
+    }
+
     pub(super) fn register_local_components(
         &mut self,
         components: &[(String, ComponentStructIr)],
@@ -157,6 +175,33 @@ impl Lowerer {
                         })
                         .map_or(ExprTy::Unknown, |meta| ExprTy::Enum(meta.type_id)),
                 };
+                if ty == ExprTy::Unknown
+                    && !optional
+                    && let Some(slots) = self.typed_plain_field_slots(&name, index)
+                {
+                    // A multi-slot plain value the typed pipeline holds: one
+                    // plain schema field per slot.
+                    for k in 0..slots {
+                        let slot_name = if k == 0 {
+                            field_name.clone()
+                        } else {
+                            format!("{field_name}#{k}")
+                        };
+                        wire.push(ComponentFieldSchema {
+                            name_str_idx: self.builder.add_str(&slot_name),
+                            ty_tag: mirvm::format::PLAIN_COMPONENT_FIELD,
+                            enum_hash: 0,
+                            default_val: Val::UNIT,
+                        });
+                        fields.push(LocalField {
+                            name: slot_name,
+                            ty: ExprTy::Unknown,
+                            optional: false,
+                            default: Val::UNIT,
+                        });
+                    }
+                    continue;
+                }
                 let wire_tag = match ty {
                     ExprTy::Bool => ValTag::Bool,
                     ExprTy::I32 => ValTag::I32,

@@ -58,10 +58,16 @@ impl Place {
                 .ok_or_else(|| "slot offset overflow".to_string())
         };
         Ok(match self {
-            Place::Component { .. } if k == 0 => self,
-            Place::Component { .. } => {
-                return Err("a component field is read and written as a whole".into());
-            }
+            // Each slot of a component field is its own schema field.
+            Place::Component {
+                entity,
+                comp,
+                field,
+            } => Place::Component {
+                entity,
+                comp,
+                field: u8::try_from(u16::from(field) + k).map_err(|_| "component field index")?,
+            },
             Place::NativeComp {
                 entity,
                 namespace,
@@ -643,11 +649,13 @@ impl FnCx<'_, '_> {
                 comp,
                 field,
             } => {
-                if n != 1 {
-                    return Err(format!("a component field of {n} slots"));
+                for j in 0..n {
+                    let field =
+                        u8::try_from(u16::from(field) + j).map_err(|_| "component field index")?;
+                    self.load_local(entity, 1)?;
+                    self.emit(Inst::new(Op::LocalCompLoadField, field, comp), 1, 1)?;
                 }
-                self.load_local(entity, 1)?;
-                self.emit(Inst::new(Op::LocalCompLoadField, field, comp), 1, 1)
+                Ok(())
             }
             Place::NativeComp {
                 entity,
@@ -721,14 +729,16 @@ impl FnCx<'_, '_> {
                 comp,
                 field,
             } => {
-                if n != 1 {
-                    return Err(format!("a component field of {n} slots"));
+                let t = self.alloc_temp(n)?;
+                self.store_local(t, n)?;
+                for j in 0..n {
+                    let field =
+                        u8::try_from(u16::from(field) + j).map_err(|_| "component field index")?;
+                    self.load_local(entity, 1)?;
+                    self.load_local(t + j, 1)?;
+                    self.emit(Inst::new(Op::LocalCompStoreField, field, comp), 2, 0)?;
                 }
-                let t = self.alloc_temp(1)?;
-                self.store_local(t, 1)?;
-                self.load_local(entity, 1)?;
-                self.load_local(t, 1)?;
-                self.emit(Inst::new(Op::LocalCompStoreField, field, comp), 2, 0)
+                Ok(())
             }
             Place::NativeComp {
                 entity,
@@ -904,14 +914,14 @@ impl FnCx<'_, '_> {
         if let ExprKind::Field(base, i) = &e.kind
             && let Some((entity, adt)) = self.component_of(base)
         {
-            if !matches!(self.m.repr(&e.ty), Ok(super::boundary::Repr::Direct)) {
+            if matches!(self.m.repr(&e.ty), Ok(r) if r != super::boundary::Repr::Direct) {
                 return Err(format!(
                     "field #{i} of component `{}` is held in a form typed code does not read yet",
                     self.m.adt_name(adt)
                 ));
             }
             let comp = self.m.component_id(adt)?;
-            let field = u8::try_from(*i).map_err(|_| "component field index")?;
+            let field = self.component_field_offset(adt, *i)?;
             let entity = self.local(entity)?.0;
             return Ok(Place::Component {
                 entity,
@@ -2210,22 +2220,41 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The field count of a component or event struct whose fields the VM
-    /// holds as one schema value each.
+    /// The schema value count of a component or event struct: one per
+    /// field the VM holds as one value, and for a component one per slot
+    /// of a multi-slot plain field (see `component_field_offset`).
     fn one_slot_fields(&mut self, adt: miril::hir::DefId, what: &str) -> R<u8> {
         let fields = self.m.adt_field_count(adt);
+        let mut count = 0u16;
         for i in 0..fields {
             let ty = self.m.adt_field_ty(adt, i as u32).ok_or("struct field")?;
-            if !matches!(self.m.repr(&ty), Ok(super::boundary::Repr::Direct))
-                || self.slots(&ty)? != 1
-            {
-                return Err(format!(
-                    "field #{i} of {what} `{}` is held in a form typed code does not handle yet",
-                    self.m.adt_name(adt)
-                ));
-            }
+            count += match self.m.repr(&ty) {
+                Ok(super::boundary::Repr::Direct) => 1,
+                Err(_) if what == "component" => self.slots(&ty)?,
+                _ => {
+                    return Err(format!(
+                        "field #{i} of {what} `{}` is held in a form typed code does not handle yet",
+                        self.m.adt_name(adt)
+                    ));
+                }
+            };
         }
-        u8::try_from(fields).map_err(|_| format!("too many {what} fields"))
+        u8::try_from(count).map_err(|_| format!("too many {what} fields"))
+    }
+
+    /// The schema index of field `i` of a module-local component: a field
+    /// with a one-value form takes one schema field, a multi-slot plain
+    /// value one per slot.
+    fn component_field_offset(&mut self, adt: miril::hir::DefId, i: u32) -> R<u8> {
+        let mut offset = 0u16;
+        for j in 0..i {
+            let ty = self.m.adt_field_ty(adt, j).ok_or("struct field")?;
+            offset += match self.m.repr(&ty) {
+                Ok(_) => 1,
+                Err(_) => self.slots(&ty)?,
+            };
+        }
+        u8::try_from(offset).map_err(|_| "component field index".into())
     }
 
     /// Close the query cursors from `from` on (before leaving their loops).
