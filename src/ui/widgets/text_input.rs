@@ -10,6 +10,7 @@ use super::text_document::TextEditError;
 use super::text_editing::{CursorBlinkPhase, TextEditing};
 
 /// Single-line editor appearance. TextEditing supplies its document and input behavior.
+#[mirui::native(component)]
 #[crate::component]
 #[derive(Clone)]
 pub struct TextInput {
@@ -22,6 +23,7 @@ pub struct TextInput {
     pub lines: u8,
 }
 
+#[mirui::native]
 impl TextInput {
     pub fn new() -> Self {
         Self {
@@ -52,6 +54,7 @@ impl TextInput {
         self
     }
 
+    #[native(skip)]
     pub fn build() -> TextInputBuilder {
         TextInputBuilder {
             text_input: TextInput::new(),
@@ -64,6 +67,7 @@ impl TextInput {
     }
 }
 
+#[mirui::native]
 impl Default for TextInput {
     fn default() -> Self {
         Self::new()

@@ -10,13 +10,16 @@ use crate::ui::offscreen::WidgetTexture;
 use crate::ui::outputs::Outputs;
 use crate::ui::view::{PaintCtx, PaintMeasurement, SourceGeometry, View};
 
+#[mirui::native(component)]
 #[crate::component]
+#[derive(Clone, Copy)]
 pub struct MirrorOf {
     #[depends_on(WidgetTexture)]
     pub source: Entity,
     pub fade: u8,
 }
 
+#[mirui::native]
 impl MirrorOf {
     pub fn new(source: Entity) -> Self {
         Self { source, fade: 0 }

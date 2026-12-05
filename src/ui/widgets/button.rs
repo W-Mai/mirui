@@ -6,6 +6,7 @@ use crate::ui::style::{ExplicitButtonLayout, StyleField, StyleInput, mark_button
 use crate::ui::theme::{ColorToken, ThemedColor};
 use crate::ui::{HitTarget, InteractionFeedback, Style};
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ButtonSize {
     /// Tight metrics for constrained and embedded interfaces.
@@ -71,8 +72,9 @@ impl ButtonSize {
     }
 }
 
-#[mirui::native(opaque(ty_only))]
+#[mirui::native(component)]
 #[crate::component]
+#[derive(Clone, Copy)]
 pub struct Button {
     pub size: ButtonSize,
     pub normal_color: ThemedColor,
@@ -82,6 +84,7 @@ pub struct Button {
     pub pressed_text_color: Option<ThemedColor>,
 }
 
+#[mirui::native]
 impl Default for Button {
     fn default() -> Self {
         Self {
@@ -93,6 +96,7 @@ impl Default for Button {
     }
 }
 
+#[mirui::native]
 impl Button {
     pub fn new() -> Self {
         Self::default()
@@ -118,6 +122,7 @@ impl Button {
         self
     }
 
+    #[native(skip)]
     pub fn build() -> ButtonBuilder {
         ButtonBuilder {
             button: Button::new(),

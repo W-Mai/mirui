@@ -3570,3 +3570,112 @@ fn owned_opaque_values_move_into_by_value_arguments() {
         );
     }
 }
+
+/// Button, TextInput and MirrorOf are described components: a module
+/// builds them through the same constructors and `with_*` setters native
+/// `ui!` output uses and attaches them, with the same result.
+#[test]
+fn widget_components_build_through_their_native_setters() {
+    use mirui::api::ApiType;
+    use mirui::prelude::*;
+    use mirui::ui::theme::ThemedColor;
+    use mirui::ui::widgets::{Button, MirrorOf, TextInput};
+
+    let r = registry();
+    let ns = "mirui";
+    let attach = |name: &str| {
+        let entry = r
+            .find_callable(
+                ns,
+                &mut |c| matches!(c, CallableRef::ComponentAttach(c) if c.name == name),
+            )
+            .unwrap_or_else(|| panic!("{name}"));
+        link(&r, ns, entry.id.unwrap())
+    };
+    let red = ThemedColor::from(Color::rgb(200, 10, 10));
+
+    let mut app = App::headless(16, 16);
+    let source = app.world.spawn_empty();
+    let native = app.world.spawn_empty();
+    let dynamic = app.world.spawn_empty();
+    app.world
+        .insert(native, Button::default().with_pressed_color(red));
+    app.world.insert(
+        native,
+        TextInput::new().with_lines(0).with_cursor_color(red),
+    );
+    app.world
+        .insert(native, MirrorOf::new(source).with_fade(160));
+
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL);
+    let mut color = vec![Val::UNIT; <ThemedColor as ApiType>::SLOTS];
+    mirui::api::ApiValue::write::<mirvm::native::VmAbi>(red, &mut cx, &mut color).unwrap();
+    let e = Val::from_entity(dynamic);
+    let mut chain = |ty: &str, start: (&str, Vec<Val>), steps: &[(&str, Vec<Val>)], slots| {
+        let mut value = vec![Val::UNIT; slots];
+        r.call(method(&r, ns, ty, start.0), &mut cx, &start.1, &mut value)
+            .unwrap();
+        for (name, args) in steps {
+            let mut next = vec![Val::UNIT; slots];
+            r.call(
+                method(&r, ns, ty, name),
+                &mut cx,
+                &[&value[..], args].concat(),
+                &mut next,
+            )
+            .unwrap();
+            value = next;
+        }
+        r.call(attach(ty), &mut cx, &[&[e][..], &value].concat(), &mut [])
+            .unwrap();
+    };
+    chain(
+        "Button",
+        ("default", vec![]),
+        &[("with_pressed_color", color.clone())],
+        <Button as ApiType>::SLOTS,
+    );
+    chain(
+        "TextInput",
+        ("new", vec![]),
+        &[
+            ("with_lines", vec![Val::u32(0)]),
+            ("with_cursor_color", color.clone()),
+        ],
+        <TextInput as ApiType>::SLOTS,
+    );
+    chain(
+        "MirrorOf",
+        ("new", vec![Val::from_entity(source)]),
+        &[("with_fade", vec![Val::u32(160)])],
+        <MirrorOf as ApiType>::SLOTS,
+    );
+
+    let world = &app.world;
+    let button = |e| {
+        let b = world.get::<Button>(e).unwrap();
+        (
+            b.size,
+            b.normal_color,
+            b.pressed_color,
+            b.pressed_text_color,
+        )
+    };
+    assert_eq!(button(dynamic), button(native));
+    let input = |e| {
+        let t = world.get::<TextInput>(e).unwrap();
+        (
+            t.placeholder_color,
+            t.cursor_color,
+            t.focus_border_color,
+            t.lines,
+        )
+    };
+    assert_eq!(input(dynamic), input(native));
+    assert_eq!(input(dynamic).3, 1, "with_lines keeps at least one line");
+    let mirror = |e| {
+        let m = world.get::<MirrorOf>(e).unwrap();
+        (m.source, m.fade)
+    };
+    assert_eq!(mirror(dynamic), mirror(native));
+}
