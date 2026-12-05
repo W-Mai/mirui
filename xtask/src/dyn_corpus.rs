@@ -25,6 +25,15 @@
 //! line; `--group` limits the run to one group. Corpus files are only parsed and compiled; nothing in them is
 //! built or run.
 //!
+//! `--scoped` marks each unit file in or out of the acceptance scope: the
+//! module part of potato-bro (`data`, `sim`, `model`, `ui`, `i18n`,
+//! `theme`, `input`, `systems`), the gallery demos and the templates are
+//! in; host-side and platform glue (potato-bro's `audio`, `save`, `view`,
+//! the docs examples and the example firmware crates) is out. It prints
+//! the in-scope files passing on the typed pipeline per group, lists the
+//! out-of-scope files once, and limits `--errors` and `--list` to
+//! in-scope files.
+//!
 //! Both pipelines see the APIs the potato-bro build has: `mirui` with its
 //! `audio` and `persistence` namespaces, and the sprite-stack extension,
 //! whose description file its `native_api` example writes (as for
@@ -41,7 +50,7 @@ use crate::Result;
 
 const USAGE: &str = "usage: cargo xtask dyn-corpus [--templates <dir>] [--examples <dir>] \
                      [--potato <dir>] [--extension <api.mrapi>]... [--new-pipeline] \
-                     [--group <name>] [--failures] [--errors] [--list]";
+                     [--group <name>] [--failures] [--errors] [--list] [--scoped]";
 
 const HOST_FILES: &[&str] = &["lib.rs", "main.rs", "web.rs", "build.rs"];
 
@@ -110,6 +119,7 @@ pub fn run(args: &[String]) -> Result {
     let mut extension_files = Vec::new();
     let mut only = None;
     let mut list = false;
+    let mut scoped = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -119,6 +129,7 @@ pub fn run(args: &[String]) -> Result {
             "--failures" => failures = true,
             "--errors" => errors = true,
             "--list" => list = true,
+            "--scoped" => scoped = true,
             "--group" => only = Some(args.next().ok_or(USAGE)?.clone()),
             "--new-pipeline" => new_pipeline = true,
             "--extension" => extension_files.push(PathBuf::from(args.next().ok_or(USAGE)?)),
@@ -147,6 +158,8 @@ pub fn run(args: &[String]) -> Result {
     let apis = new_pipeline::catalog_apis(&extra);
     let mut total = Tally::default();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out_of_scope = Vec::new();
+    let mut scope_lines = Vec::new();
     println!(
         "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
         "group", "files", "old pass", "new pass", "crates", "old pass", "new pass"
@@ -167,13 +180,29 @@ pub fn run(args: &[String]) -> Result {
         };
         let mut shown = Vec::new();
         let mut listed = Vec::new();
+        let (mut in_files, mut in_pass) = (0usize, 0usize);
         for krate in &crates {
             let old = check_old(&compiler, krate);
-            let new = check_new(&apis, &extra, krate);
+            let mut new = check_new(&apis, &extra, krate);
+            if scoped {
+                for file in &krate.files {
+                    let rel = file.strip_prefix(&root).unwrap_or(file);
+                    if in_scope(group.name, file) {
+                        in_files += 1;
+                        in_pass += usize::from(new.passes(file));
+                    } else {
+                        out_of_scope.push(format!("{}: {}", group.name, rel.display()));
+                    }
+                }
+            }
             tally.old_files += krate.files.iter().filter(|f| old.passes(f)).count();
             tally.new_files += krate.files.iter().filter(|f| new.passes(f)).count();
             tally.old_crates += usize::from(old.crate_passes());
             tally.new_crates += usize::from(new.crate_passes());
+            if scoped {
+                new.by_file.retain(|file, _| in_scope(group.name, file));
+                new.host.clear();
+            }
             let chosen = if new_pipeline { &new } else { &old };
             if new_pipeline {
                 let all = chosen.by_file.values().flatten();
@@ -222,6 +251,12 @@ pub fn run(args: &[String]) -> Result {
         for line in listed {
             println!("  {line}");
         }
+        if scoped {
+            scope_lines.push(format!(
+                "{:<12} in scope {in_pass:>4} / {in_files:<4} typed",
+                group.name
+            ));
+        }
         total.files += tally.files;
         total.crates += tally.crates;
         total.old_files += tally.old_files;
@@ -239,6 +274,16 @@ pub fn run(args: &[String]) -> Result {
         total.old_crates,
         total.new_crates
     );
+    if scoped {
+        println!();
+        for line in &scope_lines {
+            println!("{line}");
+        }
+        println!("\nout of scope ({}):", out_of_scope.len());
+        for file in &out_of_scope {
+            println!("  {file}");
+        }
+    }
     if errors {
         let mut kinds: Vec<_> = kinds.into_iter().collect();
         kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -585,6 +630,38 @@ fn one_line(message: &str) -> String {
 }
 
 /// An error message with positions, names and literals removed, for grouping.
+/// Whether unit `file` of group `group` is in the acceptance scope (see
+/// the module docs).
+fn in_scope(group: &str, file: &Path) -> bool {
+    match group {
+        "gallery" | "templates" => true,
+        // An archive's resource forks (`__MACOSX/._name.rs`) are no code.
+        _ if file.components().any(|c| c.as_os_str() == "__MACOSX")
+            || file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("._")) =>
+        {
+            false
+        }
+        "potato-bro" => {
+            let parts: Vec<String> = file
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let Some(src) = parts.iter().rposition(|p| p == "src") else {
+                return false;
+            };
+            let first = parts.get(src + 1).map(String::as_str).unwrap_or("");
+            let first = first.strip_suffix(".rs").unwrap_or(first);
+            [
+                "data", "sim", "model", "ui", "i18n", "theme", "input", "systems",
+            ]
+            .contains(&first)
+        }
+        _ => false,
+    }
+}
+
 fn kind(error: &str) -> String {
     let without_position = error.split(" (line ").next().unwrap_or(error);
     let mut out = String::new();
@@ -615,6 +692,25 @@ mod tests {
             "error[M0101]: unresolved import `_`"
         );
         assert_eq!(kind("bad thing (line 3)"), "bad thing");
+    }
+
+    #[test]
+    fn scope_marks_the_module_part_of_the_game() {
+        let at = |p: &str| Path::new(p).to_path_buf();
+        assert!(in_scope("potato-bro", &at("/g/src/sim/bot.rs")));
+        assert!(in_scope("potato-bro", &at("/g/src/model.rs")));
+        assert!(in_scope("potato-bro", &at("/g/src/ui/arena.rs")));
+        assert!(!in_scope("potato-bro", &at("/g/src/view/mod.rs")));
+        assert!(!in_scope("potato-bro", &at("/g/src/audio.rs")));
+        assert!(!in_scope(
+            "potato-bro",
+            &at("/g/__MACOSX/src/data/._wave.rs")
+        ));
+        assert!(in_scope("gallery", &at("/m/src/gallery/demos/clock.rs")));
+        assert!(!in_scope(
+            "docs",
+            &at("/m/docs/examples/first-app/src/model.rs")
+        ));
     }
 
     /// A crate root claims the files it loads through `mod`; a file it does
