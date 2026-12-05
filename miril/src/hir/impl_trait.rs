@@ -43,4 +43,53 @@ pub(super) fn desugar_impl_args(sig: &mut syn::Signature) {
     for p in c.params {
         sig.generics.params.push(syn::GenericParam::Type(p));
     }
+    desugar_std_iterators(sig);
+}
+
+/// A returned `std::vec::Drain<'a, T>` is the iterator it is: `impl
+/// DoubleEndedIterator<Item = T> + 'a`, an iterator value whose chain the
+/// body decides and the caller consumes.
+fn desugar_std_iterators(sig: &mut syn::Signature) {
+    let syn::ReturnType::Type(_, t) = &mut sig.output else {
+        return;
+    };
+    let syn::Type::Path(tp) = t.as_ref() else {
+        return;
+    };
+    if tp.qself.is_some() {
+        return;
+    }
+    let names: Vec<String> = tp
+        .path
+        .segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    if !matches!(
+        names[..],
+        ["std" | "alloc", "vec", "Drain"] | ["vec", "Drain"]
+    ) {
+        return;
+    }
+    let Some(syn::PathArguments::AngleBracketed(a)) = tp.path.segments.last().map(|s| &s.arguments)
+    else {
+        return;
+    };
+    let mut item = None;
+    let mut lifetime = None;
+    for arg in &a.args {
+        match arg {
+            syn::GenericArgument::Type(t) => item = Some(t.clone()),
+            syn::GenericArgument::Lifetime(l) => lifetime = Some(l.clone()),
+            _ => {}
+        }
+    }
+    let Some(item) = item else {
+        return;
+    };
+    **t = match lifetime {
+        Some(l) => syn::parse_quote!(impl DoubleEndedIterator<Item = #item> + #l),
+        None => syn::parse_quote!(impl DoubleEndedIterator<Item = #item>),
+    };
 }

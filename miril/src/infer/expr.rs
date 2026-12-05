@@ -530,6 +530,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     pub fn finish(mut self, params: Vec<LocalId>, mut value: Expr) -> Body {
         self.report_unclaimed_iterators();
+        self.settle_into_literals();
         let mut reported = std::collections::BTreeSet::new();
         self.zonk_expr(&mut value, &mut reported);
         self.check_matches(&value);
@@ -587,6 +588,24 @@ impl<'c, 'a> FnCx<'c, 'a> {
             params,
             locals: out,
             value,
+        }
+    }
+
+    /// A numeric literal passed to a `T: Into<Target>` parameter of a
+    /// generic call: the one `From` source of its kind on `Target`, else
+    /// `i32` / `f64`, as rustc infers (`fixed(5.5)` is `f32` when `Fixed`
+    /// converts only from `f32`).
+    fn settle_into_literals(&mut self) {
+        for k in 0..self.generic_calls.len() {
+            let (item, _, args) = self.generic_calls[k].clone();
+            for (param, target) in self.cx.written_into_bounds(item) {
+                let arg = super::mono::subst(&param, &args);
+                let target = super::mono::subst(&target, &args);
+                let target = self.shallow(&target);
+                if let Some(t) = self.literal_type_for_into(&arg, Some(&target)) {
+                    self.vars.unify(&arg, &t);
+                }
+            }
         }
     }
 
@@ -1500,6 +1519,25 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Err(operands) => return err_expr(operands.0.span),
                 }
             }
+            // `x op= y` on a described value type through its native
+            // `OpAssign` impl, which updates the place as native does.
+            let place = if let Ty::Extern(x) = &lt
+                && !is_fixed(x)
+                && self.packed_field(&place).is_none()
+            {
+                let r = self.expr(&b.right, None);
+                let r = self.auto_deref_operand(r);
+                match self.extern_operator(op, true, *x, place, r, span) {
+                    Ok(e) => return e,
+                    Err(operands) => {
+                        let (place, r) = *operands;
+                        self.check_arith(op, &place.ty, &r.ty, span);
+                        return err_expr(span);
+                    }
+                }
+            } else {
+                place
+            };
             let rhs = if matches!(op, BinOp::Shl | BinOp::Shr) {
                 self.expr(&b.right, None)
             } else {
@@ -1617,7 +1655,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 || matches!(rt, Ty::Int(_))
                 || matches!(&rt, Ty::Extern(_)) && !is_fixed(&x))
         {
-            match self.extern_int_operator(op, x, l, r, span) {
+            match self.extern_operator(op, false, x, l, r, span) {
                 Ok(e) => return e,
                 Err(operands) => *operands,
             }
@@ -1634,12 +1672,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
         mk(ExprKind::Binary(op, Box::new(l), Box::new(r)), ty, span)
     }
 
-    /// `native_value op integer` through the native impl whose right-hand
-    /// side is an integer (`impl Mul<i32> for Fixed`); the operands back when
-    /// there is none.
-    fn extern_int_operator(
+    /// `native_value op rhs` through the native impl whose right-hand side
+    /// is an integer (`impl Mul<i32> for Fixed`) or the right operand's
+    /// described type; with `assign`, `place op= rhs` through the
+    /// `OpAssign` impl. The operands back when there is none.
+    fn extern_operator(
         &mut self,
         op: BinOp,
+        assign: bool,
         x: crate::thir::ty::ExternTy,
         l: Expr,
         r: Expr,
@@ -1656,6 +1696,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
             BinOp::BitOr => "BitOr",
             BinOp::BitXor => "BitXor",
             _ => return Err(Box::new((l, r))),
+        };
+        let assign_name;
+        let trait_name = if assign {
+            assign_name = format!("{trait_name}Assign");
+            assign_name.as_str()
+        } else {
+            trait_name
         };
         let rt = self.shallow(&r.ty);
         let rhs_extern = match &rt {
@@ -1703,6 +1750,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let rhs = self.cx.ty_from_ref(&item.params[0].ty, span);
         let r = self.coerce(r, &rhs);
         let ret = self.cx.ty_from_ref(&item.ret, span);
+        let l = if assign { self.reborrow(l, true) } else { l };
         Ok(mk(
             ExprKind::Call {
                 callee: Callee::Native {

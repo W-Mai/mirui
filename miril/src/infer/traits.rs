@@ -430,6 +430,68 @@ impl Cx<'_> {
         result
     }
 
+    /// `(parameter, target)` of each `T: Into<Target>` bound written on the
+    /// generics of fn `item`. `Into` is checked per instance only, but a
+    /// numeric literal argument takes its type from the target's `From`
+    /// impls first, as rustc infers.
+    pub(crate) fn written_into_bounds(&mut self, item: DefId) -> Vec<(Ty, Ty)> {
+        let krate = self.krate;
+        let def = krate.def(item);
+        if def.kind != DefKind::Fn {
+            return Vec::new();
+        }
+        let Some(g) = own_generics(&def.node) else {
+            return Vec::new();
+        };
+        let (module, file) = (def.module, def.file);
+        self.with_param_scope(item, |cx| {
+            let mut out = Vec::new();
+            let written = g
+                .type_params()
+                .map(|p| (cx.generic_param(&p.ident.to_string()), &p.bounds))
+                .collect::<Vec<_>>();
+            let wheres = g
+                .where_clause
+                .iter()
+                .flat_map(|w| &w.predicates)
+                .filter_map(|w| match w {
+                    syn::WherePredicate::Type(pt) => Some(pt),
+                    _ => None,
+                })
+                .map(|pt| {
+                    (
+                        Some(cx.lower_ty(module, None, &pt.bounded_ty, file, None)),
+                        &pt.bounds,
+                    )
+                })
+                .collect::<Vec<_>>();
+            for (ty, bounds) in written.into_iter().chain(wheres) {
+                let Some(ty @ Ty::Param(_)) = ty else {
+                    continue;
+                };
+                for b in bounds {
+                    let syn::TypeParamBound::Trait(tb) = b else {
+                        continue;
+                    };
+                    let Some(seg) = tb.path.segments.last() else {
+                        continue;
+                    };
+                    if seg.ident != "Into" {
+                        continue;
+                    }
+                    let syn::PathArguments::AngleBracketed(a) = &seg.arguments else {
+                        continue;
+                    };
+                    if let [syn::GenericArgument::Type(t)] = a.args.iter().collect::<Vec<_>>()[..] {
+                        let target = cx.lower_ty(module, None, t, file, None);
+                        out.push((ty.clone(), target));
+                    }
+                }
+            }
+            out
+        })
+    }
+
     /// The supertraits of a bound, as bounds on the same type.
     fn supertraits(&mut self, p: &Pred) -> Vec<Pred> {
         let tdef = self.krate.def(p.tr.def);

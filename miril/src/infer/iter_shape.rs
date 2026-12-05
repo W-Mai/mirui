@@ -325,6 +325,15 @@ impl FnCx<'_, '_> {
             };
             comps.push(v);
             (ShapeSource::Range, item)
+        } else if let Some(drain) = calls.next_if(|c| c.name == "drain") {
+            // The drained elements, taken out when the chain is built as
+            // the `drain` call does where it is consumed in place.
+            let args = &drain.args;
+            let call: syn::Expr = syn::parse_quote!((#base).drain(#(#args),*));
+            let v = self.expr(&call, None);
+            let elem = self.seq_elem(&v.ty);
+            comps.push(v);
+            (ShapeSource::SeqVal, elem)
         } else {
             let src =
                 calls.next_if(|c| matches!(c.name.as_str(), "iter" | "iter_mut" | "into_iter"));
@@ -332,7 +341,7 @@ impl FnCx<'_, '_> {
                 self.error(
                     codes::UNBOUNDED_ITERATOR,
                     span,
-                    "only chains over a range, an array, a slice or a `Vec` (`iter`, `iter_mut`, `into_iter`) can be kept as iterator values",
+                    "only chains over a range, an array, a slice or a `Vec` (`iter`, `iter_mut`, `into_iter`, `drain`) can be kept as iterator values",
                 );
                 return None;
             };

@@ -348,7 +348,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Strip `Ref(Deref(x))` to `x`.
-    fn reborrow(&mut self, e: Expr, mutable: bool) -> Expr {
+    pub(super) fn reborrow(&mut self, e: Expr, mutable: bool) -> Expr {
         if let ExprKind::Deref(inner) = &e.kind
             && let Ty::Ref(m, _) = self.shallow(&inner.ty)
             && (m || !mutable)
