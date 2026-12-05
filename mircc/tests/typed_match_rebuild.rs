@@ -10,7 +10,8 @@ use std::cell::Cell;
 
 use mircc::Compiler;
 use mirui::app::App;
-use mirui::ecs::{Entity, World};
+use mirui::ecs::{Entity, MonoClock, World};
+use mirui::types::Fixed;
 use mirui::types::transform::Transform;
 use mirui::ui::Children;
 use mirui::ui::widgets::WidgetTransform;
@@ -36,6 +37,26 @@ crate::dual_module!(module {
 
         pub fn bump(&mut self) {
             self.n += 2;
+        }
+
+        pub fn add(&mut self, k: i32) {
+            self.n += k;
+        }
+    }
+
+    #[compose(export)]
+    pub fn tapping(m: model!(Meter)) -> Entity {
+        ui! {
+            Column (width: 80, height: 40) {
+                match $ m.n() % 4 {
+                    0 => {
+                        View (width: 80, height: 40) on Tap { m.add(3); }
+                    }
+                    n => {
+                        Spacer on Tap { m.add(n * 10); }
+                    }
+                }
+            }
         }
     }
 
@@ -238,4 +259,87 @@ fn many_rebuilds_retain_no_more_than_native() {
         vm <= native.max(0) + slack,
         "{CHANGES} rebuilds retain {vm} bytes under the VM, {native} natively"
     );
+}
+
+/// The centre of the widget the `match` built under `root`'s column.
+fn arm_centre(app: &Headless, root: Entity) -> (Fixed, Fixed) {
+    let column = app.world.get::<Children>(root).unwrap().0[0];
+    let target = app.world.get::<Children>(column).unwrap().0[0];
+    let rect = app.world.get::<mirui::ui::ComputedRect>(target).unwrap().0;
+    assert!(rect.w > Fixed::ZERO && rect.h > Fixed::ZERO, "{rect:?}");
+    (rect.x + rect.w / 2, rect.y + rect.h / 2)
+}
+
+/// A tap at (`x`, `y`) at `now_ms`, as a host dispatches it.
+fn tap(app: &mut Headless, root: Entity, now_ms: u32, x: Fixed, y: Fixed) {
+    use mirui::input::event::input::{InputEvent, PointerKind};
+    let kind = PointerKind::Mouse;
+    for (at, event) in [
+        (now_ms, InputEvent::PointerDown { kind, id: 0, x, y }),
+        (now_ms + 50, InputEvent::PointerUp { kind, id: 0, x, y }),
+    ] {
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .set_ns(u64::from(at) * 1_000_000);
+        mirui::input::event::dispatch_input(&mut app.world, Some(root), &event, at, 80, 40);
+        mirui::__macro_support::flush_entity_events(&mut app.world).expect("flush events");
+    }
+    app.step();
+}
+
+/// The arm's own handler changes the scrutinee: each tap retires the arm
+/// it reached and builds the one the new value selects, with its binding.
+#[test]
+fn a_tap_in_a_bound_arm_rebuilds_it_like_native() {
+    let module = typed_module();
+    assert!(
+        module
+            .view()
+            .unwrap()
+            .find_function("tapping#select")
+            .is_some()
+    );
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    native.add_resource(MonoClock::manual(0));
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::tapping(meter.clone()));
+    native.step();
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    vm.add_resource(MonoClock::manual(0));
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "tapping", &[]).unwrap();
+    vm.step();
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+
+    let mut seen = Vec::new();
+    for round in 1..=6u32 {
+        let (x, y) = arm_centre(&native, native_root);
+        assert_eq!((x, y), arm_centre(&vm, vm_root), "round {round}");
+        tap(&mut native, native_root, round * 1000, x, y);
+        tap(&mut vm, vm_root, round * 1000, x, y);
+        vm.step();
+        native.step();
+        let n = mirui::__macro_support::with_world_scope(&mut native.world, || meter.n());
+        let vm_n = VmRuntime::read_model_field_named(&vm.world, slot, "n").unwrap();
+        assert_eq!(vm_n.data as i32, n, "round {round}");
+        seen.push(n);
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "round {round}"
+        );
+        assert_eq!(
+            transforms(&native.world, native_root),
+            transforms(&vm.world, vm_root),
+            "round {round}"
+        );
+    }
+    // n = 1 → 11 (n % 4 = 3) → 41 (1) → 51 (3) → 81 (1) → 91 (3) → 121.
+    assert_eq!(seen, [11, 41, 51, 81, 91, 121]);
 }
