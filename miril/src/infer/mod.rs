@@ -1089,11 +1089,18 @@ impl<'a> Cx<'a> {
             match input {
                 syn::FnArg::Receiver(r) => {
                     let Some(st) = self_ty.clone() else {
-                        self.error(
-                            codes::UNRESOLVED_NAME,
-                            Span::of_node(def.file, r),
-                            "`self` parameter outside an impl",
-                        );
+                        // In an impl whose trait or type failed, the
+                        // error was reported on the impl.
+                        let in_impl = def
+                            .parent
+                            .is_some_and(|p| self.krate.def(p).kind == DefKind::Impl);
+                        if !in_impl {
+                            self.error(
+                                codes::UNRESOLVED_NAME,
+                                Span::of_node(def.file, r),
+                                "`self` parameter outside an impl",
+                            );
+                        }
                         params.push(Ty::Error);
                         continue;
                     };
