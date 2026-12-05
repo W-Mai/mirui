@@ -11,7 +11,7 @@ fn print_usage() {
          mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--extension <api.mrapi>]...\n  \
          mircc pack <mirvm.toml> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--icu <bin>] [--cache-dir <dir>] [--no-cache] [--offline]\n  \
          mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--frames <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
-         mircc check <input.rs>\n  \
+         mircc check <input.rs> [--new-pipeline] [--extension <api.mrapi>]...\n  \
          mircc inspect <input.mirx|input.mrvm>\n  \
          mircc --version"
     );
@@ -444,20 +444,37 @@ fn run_pack(args: &[String]) -> ExitCode {
 }
 
 fn run_check(args: &[String]) -> ExitCode {
-    let new_pipeline = args.iter().any(|a| a == "--new-pipeline");
-    let args: Vec<String> = args
-        .iter()
-        .filter(|a| *a != "--new-pipeline")
-        .cloned()
-        .collect();
-    if args.len() != 1 || args[0].starts_with('-') {
+    let mut new_pipeline = false;
+    let mut compiler = Compiler::new();
+    let mut inputs = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--new-pipeline" => new_pipeline = true,
+            "--extension" => {
+                let Some(path) = it.next() else {
+                    eprintln!("--extension requires a value");
+                    return ExitCode::FAILURE;
+                };
+                compiler = match compiler.with_api_file(PathBuf::from(path)) {
+                    Ok(compiler) => compiler,
+                    Err(msg) => {
+                        eprintln!("error: {msg}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+            }
+            _ => inputs.push(a.clone()),
+        }
+    }
+    if inputs.len() != 1 || inputs[0].starts_with('-') {
         eprintln!("mircc check requires exactly one <input.rs>");
         return ExitCode::FAILURE;
     }
     if new_pipeline {
-        return run_check_new_pipeline(&args[0]);
+        return run_check_new_pipeline(compiler, &inputs[0]);
     }
-    match Compiler::new().check_file(&args[0]) {
+    match compiler.check_file(&inputs[0]) {
         Ok(summary) => {
             println!(
                 "ok: {} ({} files, {} models, {} composes, {} fns, {} B bytecode)",
@@ -478,8 +495,8 @@ fn run_check(args: &[String]) -> ExitCode {
 }
 
 /// `mircc check --new-pipeline`: every front-end diagnostic, then a summary.
-fn run_check_new_pipeline(path: &str) -> ExitCode {
-    match Compiler::new().check_new_pipeline_file(path) {
+fn run_check_new_pipeline(compiler: Compiler, path: &str) -> ExitCode {
+    match compiler.check_new_pipeline_file(path) {
         Ok(out) => {
             if !out.diagnostics.is_empty() {
                 eprint!("{}", out.diagnostics.render(&out.sources));
