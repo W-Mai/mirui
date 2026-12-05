@@ -134,7 +134,7 @@ impl FnCx<'_, '_> {
         )
     }
 
-    fn closure_arg_error(&mut self, span: Span, msg: &str) -> Expr {
+    pub(super) fn closure_arg_error(&mut self, span: Span, msg: &str) -> Expr {
         self.error(codes::ESCAPING_CLOSURE, span, msg.to_string());
         err_expr(span)
     }

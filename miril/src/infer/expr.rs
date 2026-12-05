@@ -4070,12 +4070,46 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 );
             }
         }
+        if let ["core" | "std", "array", "from_fn"] =
+            segs.iter().map(String::as_str).collect::<Vec<_>>()[..]
+            && let [f] = c.args.iter().collect::<Vec<_>>()[..]
+        {
+            return self.array_from_fn(f, expected, span);
+        }
         let Some(target) = self.resolve_value_path(&p.path, span) else {
             self.discard_args(&c.args);
             return err_expr(span);
         };
         let args: Vec<&syn::Expr> = c.args.iter().collect();
         self.call_target(target, &p.path, &args, expected, span)
+    }
+
+    /// `core::array::from_fn(f)`: the array of `f(0)`, `f(1)`, .. in
+    /// order, its type `[T; N]` from the context.
+    fn array_from_fn(&mut self, f: &syn::Expr, expected: Option<&Ty>, span: Span) -> Expr {
+        let expected = expected.map(|t| self.shallow(t));
+        let Some(Ty::Array(_, n)) = expected else {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::TYPE_ANNOTATIONS_NEEDED,
+                    span,
+                    "type annotations needed for the array `core::array::from_fn` builds",
+                )
+                .help("give the array type, e.g. `let a: [T; N] = core::array::from_fn(..);`"),
+            );
+            self.discard_args(std::iter::once(f));
+            return err_expr(span);
+        };
+        let sp = f.span();
+        let mut elems = Vec::with_capacity(n as usize);
+        for i in 0..n as usize {
+            match super::builtin::inline_call(f, &[quote::quote_spanned!(sp=> #i)], sp) {
+                Ok(e) => elems.push(e),
+                Err(m) => return self.closure_arg_error(span, m),
+            }
+        }
+        let array: syn::Expr = syn::parse_quote_spanned!(sp=> [#(#elems),*]);
+        self.expr(&array, expected.as_ref())
     }
 
     fn indirect_call(
