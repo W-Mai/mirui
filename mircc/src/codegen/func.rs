@@ -156,23 +156,22 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
             mutable,
             result: matches!(def.ret, Ty::Result(..)),
         });
-    // A system's model parameter is the installed handle; typed code reads
-    // the model through its selector instead.
-    let model_params: Vec<(LocalId, miril::hir::DefId)> = if def.system {
-        body.params
-            .iter()
-            .zip(&def.params)
-            .filter_map(|(l, t)| match t {
-                Ty::Ref(_, inner) => match **inner {
-                    Ty::Adt(adt) if m.model_slots(adt).is_some() => Some((*l, adt)),
-                    _ => None,
-                },
+    // A model parameter (a system's installed handle, or a `&NameHandle`
+    // a helper takes) carries no value: typed code reads the model through
+    // its selector.
+    let model_params: Vec<(LocalId, miril::hir::DefId)> = body
+        .params
+        .iter()
+        .zip(&def.params)
+        .filter(|(l, _)| model_self.is_none_or(|ms| ms.local != **l))
+        .filter_map(|(l, t)| match t {
+            Ty::Ref(_, inner) => match **inner {
+                Ty::Adt(adt) if m.model_slots(adt).is_some() => Some((*l, adt)),
                 _ => None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+            },
+            _ => None,
+        })
+        .collect();
     let mut order: Vec<LocalId> = body.params.clone();
     for i in 0..body.locals.len() as u32 {
         if !body.params.contains(&LocalId(i)) {
@@ -1154,6 +1153,15 @@ impl FnCx<'_, '_> {
     }
 
     fn expr_kind(&mut self, e: &Expr) -> R {
+        // A model handle passed on carries no value (see `model_params`).
+        if let Ty::Ref(_, inner) = &e.ty
+            && let Ty::Adt(adt) = **inner
+            && self.m.model_slots(adt).is_some()
+            && self.model_of(e).is_some()
+        {
+            let n = self.slots(&e.ty)?;
+            return self.push_slots(vec![ConstSlot::Unit; usize::from(n)]);
+        }
         match &e.kind {
             ExprKind::Lit(l) => self.lit(l, &e.ty),
             ExprKind::Local(_)

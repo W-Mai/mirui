@@ -361,6 +361,41 @@ fn has_attr(attrs: &[Attribute], name: &str) -> bool {
         .any(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
 }
 
+/// The names the native `#[model]` expansion defines next to `Name` that
+/// module code uses: `NameHandle`, the type of a `model!(Name)` parameter,
+/// which is the model itself here, and, when a field is observed,
+/// `NameObservedSnapshot`, the type the framework compares observations
+/// with, which module code only re-exports.
+fn model_names(s: &syn::ItemStruct) -> Vec<Item> {
+    if !s.generics.params.is_empty() {
+        return Vec::new();
+    }
+    let (vis, name) = (&s.vis, &s.ident);
+    let handle = quote::format_ident!("{}Handle", name);
+    let mut out = vec![syn::parse_quote!(#vis type #handle = #name;)];
+    if s.fields.iter().any(|f| has_attr(&f.attrs, "observe")) {
+        let observed = quote::format_ident!("{}ObservedSnapshot", name);
+        out.push(syn::parse_quote!(#[doc(hidden)] #vis struct #observed;));
+    }
+    out
+}
+
+/// `NameDerivedSnapshot` of a `#[model] impl Name` with observed methods,
+/// as [`model_names`].
+fn derived_snapshot(i: &syn::ItemImpl) -> Option<Item> {
+    let syn::Type::Path(ty) = i.self_ty.as_ref() else {
+        return None;
+    };
+    let name = &ty.path.segments.last()?.ident;
+    let observed = i
+        .items
+        .iter()
+        .any(|item| matches!(item, syn::ImplItem::Fn(f) if has_attr(&f.attrs, "observe")));
+    let derived = quote::format_ident!("{}DerivedSnapshot", name);
+    (observed && i.generics.params.is_empty())
+        .then(|| syn::parse_quote!(#[doc(hidden)] pub struct #derived;))
+}
+
 fn is_public(vis: &syn::Visibility) -> bool {
     !matches!(vis, syn::Visibility::Inherited)
 }
@@ -574,6 +609,7 @@ impl Builder<'_> {
                 ));
                 if model {
                     derived.extend(watch::expand(&s));
+                    derived.extend(model_names(&s));
                 }
                 let id = self.add(
                     module,
@@ -857,6 +893,9 @@ impl Builder<'_> {
                 if i.unsafety.is_some() {
                     self.diags
                         .error(codes::UNSAFE, span, "`unsafe impl` is not supported");
+                }
+                if has_attr(&i.attrs, "model") {
+                    derived.extend(derived_snapshot(&i));
                 }
                 let model = has_attr(&i.attrs, "model");
                 let id = self.add(
