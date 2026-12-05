@@ -542,6 +542,40 @@ pub struct Pat {
     pub span: Span,
 }
 
+impl Pat {
+    /// The locals the pattern binds, each once, in source order.
+    pub fn bindings(&self) -> Vec<LocalId> {
+        fn go(pat: &Pat, out: &mut Vec<LocalId>) {
+            match &pat.kind {
+                PatKind::Binding { local, sub, .. } => {
+                    if !out.contains(local) {
+                        out.push(*local);
+                    }
+                    if let Some(s) = sub {
+                        go(s, out);
+                    }
+                }
+                PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter().for_each(|p| go(p, out)),
+                PatKind::Adt { fields, .. } => fields.iter().for_each(|(_, p)| go(p, out)),
+                PatKind::LangVariant { value: Some(p), .. } | PatKind::Deref(p) => go(p, out),
+                PatKind::Slice {
+                    prefix,
+                    rest,
+                    suffix,
+                } => prefix
+                    .iter()
+                    .chain(suffix)
+                    .chain(rest.as_deref())
+                    .for_each(|p| go(p, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        go(self, &mut out);
+        out
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum PatKind {
     Wild,

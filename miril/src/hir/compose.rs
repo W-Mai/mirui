@@ -74,6 +74,9 @@ struct Cx<'a> {
     props: BTreeSet<String>,
     /// Its `model!` parameters and the model each names.
     models: BTreeMap<String, String>,
+    /// How many names the binding `match` arms around the node being
+    /// checked introduce.
+    bound: std::cell::Cell<usize>,
 }
 
 /// The tokens of the single `ui!` the block consists of.
@@ -120,6 +123,7 @@ impl<'a> Cx<'a> {
             params,
             props,
             models,
+            bound: std::cell::Cell::new(0),
         }
     }
 
@@ -149,14 +153,15 @@ impl<'a> Cx<'a> {
                     && self.nodes(&b.body)
             }),
             // As `if`. An arm whose pattern binds builds with the values it
-            // introduces, which an inline handler running later would not
-            // see as they were.
+            // introduces; an inline handler under it keeps them as captures.
             UiNodeIr::Match(m) => {
                 (!m.reactive || self.reactive_read(&m.scrutinee))
                     && m.arms.iter().all(|a| {
-                        (!pattern_binds(&a.pat) || !inline_handlers(&a.body))
-                            && (!m.reactive || !reactive_control(&a.body))
-                            && self.nodes(&a.body)
+                        let names = pattern_names(&a.pat);
+                        self.bound.set(self.bound.get() + names);
+                        let ok = (!m.reactive || !reactive_control(&a.body)) && self.nodes(&a.body);
+                        self.bound.set(self.bound.get() - names);
+                        ok
                     })
             }
             _ => false,
@@ -234,7 +239,7 @@ impl Cx<'_> {
             && c.lifetimes.is_none()
             && matches!(c.output, syn::ReturnType::Default)
             && !body.foreign
-            && self.params.len() - self.models.len() <= MAX_CAPTURES
+            && self.params.len() - self.models.len() + self.bound.get() <= MAX_CAPTURES
     }
 }
 
@@ -282,19 +287,32 @@ pub fn model_arg(arg: &syn::Expr) -> Option<String> {
     }
 }
 
-/// Whether a widget of `nodes` has an inline event closure.
-fn inline_handlers(nodes: &[UiNodeIr]) -> bool {
-    nodes.iter().any(|node| match node {
-        UiNodeIr::Widget(w) => {
-            w.events
-                .iter()
-                .any(|e| inline_closure(&e.callback).is_some())
-                || inline_handlers(&w.children)
+/// How many names `pat` binds, as the native expansion reads bindings.
+fn pattern_names(pat: &syn::Pat) -> usize {
+    let mut names = BTreeSet::new();
+    fn go(pat: &syn::Pat, names: &mut BTreeSet<String>) {
+        match pat {
+            syn::Pat::Ident(p) => {
+                if pattern_binds(pat) {
+                    names.insert(p.ident.to_string());
+                }
+                if let Some((_, sub)) = &p.subpat {
+                    go(sub, names);
+                }
+            }
+            syn::Pat::Or(p) => p.cases.iter().for_each(|c| go(c, names)),
+            syn::Pat::Paren(p) => go(&p.pat, names),
+            syn::Pat::Reference(p) => go(&p.pat, names),
+            syn::Pat::Slice(p) => p.elems.iter().for_each(|e| go(e, names)),
+            syn::Pat::Struct(p) => p.fields.iter().for_each(|f| go(&f.pat, names)),
+            syn::Pat::Tuple(p) => p.elems.iter().for_each(|e| go(e, names)),
+            syn::Pat::TupleStruct(p) => p.elems.iter().for_each(|e| go(e, names)),
+            syn::Pat::Type(p) => go(&p.pat, names),
+            _ => {}
         }
-        UiNodeIr::If(i) => i.branches.iter().any(|b| inline_handlers(&b.body)),
-        UiNodeIr::Match(m) => m.arms.iter().any(|a| inline_handlers(&a.body)),
-        _ => true,
-    })
+    }
+    go(pat, &mut names);
+    names.len()
 }
 
 /// Whether `pat` introduces a binding, as the native expansion decides it:

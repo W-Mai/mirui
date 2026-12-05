@@ -258,15 +258,29 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
         }
         UiHandler::Inline(body) => {
             let forwarded = forwarded(m, id)?;
-            if forwarded.len() > functions.len() || forwarded.iter().any(|(_, _, n)| *n != 1) {
+            let bound = bound_locals(m);
+            let count = forwarded.len() + bound.len();
+            let one_slot = bound
+                .iter()
+                .map(|l| m.slots(&m.program().func(id).body.locals[l.0 as usize].ty))
+                .collect::<R<Vec<_>>>()?
+                .into_iter()
+                .chain(forwarded.iter().map(|(_, _, n)| *n))
+                .all(|n| n == 1);
+            if count > functions.len() || !one_slot {
                 return Err(
-                    "an inline event handler keeps at most four one-slot compose parameters".into(),
+                    "an inline event handler keeps at most four one-slot values: \
+                     the compose parameters and the bindings of its `match` arms"
+                        .into(),
                 );
             }
             for ((_, arg, _), slot) in forwarded.iter().zip(&mut functions) {
                 *slot = forward_fn(m, id, *arg)?;
             }
-            (inline_fn(m, id, body)?, forwarded.len())
+            for (local, slot) in bound.iter().zip(&mut functions[forwarded.len()..]) {
+                *slot = binding_fn(m, id, *local)?;
+            }
+            (inline_fn(m, id, body, &bound, forwarded.len())?, count)
         }
     };
     if event.options.len() > mirui_schema::api::MAX_EVENT_OPTION_SLOTS {
@@ -308,18 +322,68 @@ fn forward_fn(m: &mut ModCx<'_>, id: FnId, arg: u16) -> R<u16> {
     push(m, f)
 }
 
+/// The locals the `match` arms around the blueprint being built bind.
+fn bound_locals(m: &ModCx<'_>) -> Vec<LocalId> {
+    let mut out = Vec::new();
+    for bind in &m.compose_binds {
+        let miril::thir::ExprKind::Block(block) = &bind.kind else {
+            continue;
+        };
+        for stmt in &block.stmts {
+            if let miril::thir::Stmt::Let { pat, .. } = stmt {
+                out.extend(pat.bindings());
+            }
+        }
+    }
+    out
+}
+
+/// `fn() -> value`: the value a `match` arm binds to `local`, kept for an
+/// inline handler.
+fn binding_fn(m: &mut ModCx<'_>, id: FnId, local: LocalId) -> R<u16> {
+    let name = format!("{}#capture", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = 1;
+    // One slot: the handler keeps only one-slot values.
+    let (off, _) = cx.local(local)?;
+    cx.load_local(off, 1)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    push(m, f)
+}
+
 /// The function an inline handler runs: its captures, the compose's
-/// forwarded parameters in order, loaded back into the compose's locals,
-/// then the body, whose value it returns.
-fn inline_fn(m: &mut ModCx<'_>, id: FnId, body: &Expr) -> R<u16> {
+/// forwarded parameters in order and then the values of the `bound`
+/// locals, loaded back into the compose's locals, then the body, whose
+/// value it returns.
+fn inline_fn(m: &mut ModCx<'_>, id: FnId, body: &Expr, bound: &[LocalId], base: usize) -> R<u16> {
+    // The bindings come from the captures, not from matching again.
+    let binds = std::mem::take(&mut m.compose_binds);
+    let f = inline_body(m, id, body, bound, base);
+    m.compose_binds = binds;
+    push(m, f?)
+}
+
+fn inline_body(
+    m: &mut ModCx<'_>,
+    id: FnId,
+    body: &Expr,
+    bound: &[LocalId],
+    base: usize,
+) -> R<CodegenFn> {
     let name = format!("{}#on", m.program().func(id).name);
     let mut cx = FnCx::compose_value(m, id, 0)?;
+    for (k, local) in bound.iter().enumerate() {
+        let index = u8::try_from(base + k).map_err(|_| "compose argument out of range")?;
+        cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+        let (off, _) = cx.local(*local)?;
+        cx.store_local(off, 1)?;
+    }
     // A bubbling event's `bool` decides it.
     cx.ret_slots = cx.slots(&body.ty)?;
     cx.expr_n(body, cx.ret_slots)?;
     cx.ret()?;
-    let f = cx.finish(name, id, FunctionFlags::EVENT.0 | SCOPED_STRINGS, 0)?;
-    push(m, f)
+    cx.finish(name, id, FunctionFlags::EVENT.0 | SCOPED_STRINGS, 0)
 }
 
 /// `fn() -> value`: one installation argument; a model is passed as the

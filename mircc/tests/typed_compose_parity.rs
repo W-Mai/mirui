@@ -23,12 +23,18 @@ crate::dual_module!(module {
     pub struct Meter {
         #[observe]
         pub n: i32,
+        #[observe]
+        pub hits: i32,
     }
 
     #[model]
     impl Meter {
         pub fn new() -> Self {
-            Self { n: 1 }
+            Self { n: 1, hits: 0 }
+        }
+
+        pub fn record(&mut self, k: i32) {
+            self.hits += k;
         }
 
         pub fn bump(&mut self) {
@@ -204,6 +210,41 @@ crate::dual_module!(module {
                     }
                     _ => {
                         Stack (transform: $ Transform::translate(Fixed::from_int(size.get()), Fixed::ZERO))
+                    }
+                }
+            }
+        }
+    }
+
+    #[compose(export)]
+    pub fn pressing_bound_inline(m: model!(Meter), by: i32) {
+        ui! {
+            match (by, by > 1) {
+                (0, _) => {
+                    Row
+                }
+                (n, true) => {
+                    Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                        on Pressed(|e| if e.x >= Fixed::ZERO { m.add(n * 3) })
+                }
+                (n, _) => {
+                    Column on Pressed { m.add(n); }
+                }
+            }
+        }
+    }
+
+    #[compose(export)]
+    pub fn pressing_rebound(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column (width: 80, height: 40) {
+                match $ m.n() {
+                    n @ 0..=4 => {
+                        View (width: 80, height: 40, transform: $ Transform::translate(Fixed::from_int(m.n() + n), Fixed::ZERO))
+                            on Tap(|_e| m.record(n * by))
+                    }
+                    _ => {
+                        View (width: 80, height: 40) on Tap(|_e| m.record(1))
                     }
                 }
             }
@@ -693,6 +734,74 @@ fn prop_parameters_read_like_native() {
             );
         }
     }
+}
+
+#[test]
+fn inline_handlers_keep_match_bindings_like_native() {
+    presses_match_native("pressing_bound_inline", module::pressing_bound_inline, 6);
+
+    // The `$ match` rebuilds its arm on every change of `n`, so the
+    // captured binding follows it: n = 1, 3, 5, 7 record 2, 6, 1, 1.
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "pressing_rebound#select"));
+    let by = 2;
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    native.add_resource(mirui::ecs::MonoClock::manual(0));
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::pressing_rebound(meter.clone(), by));
+    native.step();
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    vm.add_resource(mirui::ecs::MonoClock::manual(0));
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(
+        &mut vm.world,
+        vm_root,
+        id,
+        "pressing_rebound",
+        &[Val::i32(by)],
+    )
+    .unwrap();
+    vm.step();
+
+    let mut seen = Vec::new();
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+    for round in 1..=4 {
+        if round > 1 {
+            mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
+            vm.call_model_method(id, slot, "bump", &[]).unwrap();
+            native.step();
+            vm.step();
+        }
+        let (x, y) = inner_centre(&native, native_root);
+        assert_eq!((x, y), inner_centre(&vm, vm_root));
+        let at = round * 1000;
+        let tap = [
+            (at, PointerStep::Down, x, y),
+            (at + 50, PointerStep::Up, x, y),
+        ];
+        pointer(&mut native, native_root, &tap);
+        pointer(&mut vm, vm_root, &tap);
+        let hits = mirui::__macro_support::with_world_scope(&mut native.world, || meter.hits());
+        let vm_hits = VmRuntime::read_model_field_named(&vm.world, slot, "hits").unwrap();
+        assert_eq!(vm_hits.data as i32, hits, "round {round}");
+        seen.push(hits);
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "round {round}"
+        );
+        assert_eq!(
+            transforms(&native.world, native_root),
+            transforms(&vm.world, vm_root),
+            "round {round}"
+        );
+    }
+    assert_eq!(seen, [2, 8, 9, 10]);
 }
 
 /// Whether each widget under `root` is drawn, depth first.
