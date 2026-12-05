@@ -2727,6 +2727,31 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 span,
             );
         }
+        if let Some(conds) = let_chain(&i.cond) {
+            // `if a && let P = e && b { x } else { y }`: the conditions
+            // nested, the value of `x` taken out when they all hold.
+            let then = &i.then_branch;
+            let sp = i.if_token.span;
+            let Some((_, otherwise)) = &i.else_branch else {
+                let nested = nest_conditions(&conds, quote::quote_spanned!(sp=> #then));
+                return self.expr(&syn::parse_quote_spanned!(sp=> { #nested }), expected);
+            };
+            let taken = self.fresh_ident("chain");
+            let value = self.fresh_ident("value");
+            let nested = nest_conditions(
+                &conds,
+                quote::quote_spanned!(sp=> { #taken = Some(#then); }),
+            );
+            let desugared: syn::Expr = syn::parse_quote_spanned!(sp=> {
+                let mut #taken = None;
+                #nested
+                match #taken {
+                    Some(#value) => #value,
+                    None => #otherwise,
+                }
+            });
+            return self.expr(&desugared, expected);
+        }
         if contains_let(&i.cond) {
             self.error(
                 codes::LET_CHAIN,
@@ -3091,6 +3116,19 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     fn while_expr(&mut self, w: &syn::ExprWhile) -> Expr {
         let span = self.span(w);
+        if let Some(conds) = let_chain(&w.cond) {
+            // `while a && let P = e { body }`: a loop running the body
+            // while the nested conditions hold.
+            let sp = w.while_token.span;
+            let body = &w.body;
+            let label = &w.label;
+            let nested = nest_conditions(&conds, quote::quote_spanned!(sp=> { #body continue; }));
+            let desugared: syn::Expr = syn::parse_quote_spanned!(sp=> #label loop {
+                #nested
+                break;
+            });
+            return self.expr(&desugared, Some(&Ty::Unit));
+        }
         let name = w.label.as_ref().map(|x| x.name.ident.unraw().to_string());
         let id = self.push_loop(name, None);
         let body = if let syn::Expr::Let(l) = w.cond.as_ref() {
@@ -4605,6 +4643,37 @@ fn is_block_like(e: &syn::Expr) -> bool {
             | syn::Expr::Block(_)
             | syn::Expr::Unsafe(_)
     )
+}
+
+/// The conditions of a `let` chain, `a && let P = e && b`, in order: `None`
+/// for a condition without a `let`.
+fn let_chain(e: &syn::Expr) -> Option<Vec<&syn::Expr>> {
+    fn flatten<'e>(e: &'e syn::Expr, out: &mut Vec<&'e syn::Expr>) {
+        match e {
+            syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_)) => {
+                flatten(&b.left, out);
+                flatten(&b.right, out);
+            }
+            other => out.push(other),
+        }
+    }
+    let mut conds = Vec::new();
+    flatten(e, &mut conds);
+    (conds.len() > 1 && conds.iter().any(|c| matches!(c, syn::Expr::Let(_)))).then_some(conds)
+}
+
+/// `inner` under `conds`, each a nested `if` or `if let`.
+fn nest_conditions(
+    conds: &[&syn::Expr],
+    inner: proc_macro2::TokenStream,
+) -> proc_macro2::TokenStream {
+    conds.iter().rev().fold(inner, |acc, cond| match cond {
+        syn::Expr::Let(l) => {
+            let (pat, expr) = (&l.pat, &l.expr);
+            quote::quote_spanned!(l.let_token.span=> if let #pat = #expr { #acc })
+        }
+        cond => quote::quote!(if #cond { #acc }),
+    })
 }
 
 fn contains_let(e: &syn::Expr) -> bool {
