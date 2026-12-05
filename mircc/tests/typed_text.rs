@@ -21,7 +21,11 @@ use support::Headless;
 use support::conformance::{compile_with, dump_tree};
 
 crate::dual_module!(module {
+    use mirui::ui::style::StylePreset;
     use mirui::ui::widgets::ParagraphStyle;
+
+    const LABEL: StylePreset<Text> = style!(max_lines: 2, left: 4, text_color: Color::rgb(1, 2, 3));
+    const PLAIN: StylePreset<Text> = style!(left: 9, max_lines: 1);
 
     #[model]
     pub struct Meter {
@@ -61,6 +65,8 @@ crate::dual_module!(module {
                 Text (text: $ m.n() * k)
                 Text (text: $ if m.n() > 2 { "big" } else { "small" }, paragraph: ParagraphStyle::label())
                 Text (text: $ m.n() * 4000, capacity: 4)
+                Text ("styled", style: LABEL)
+                Text (text: $ m.n() + k, style: $ if m.n() > 2 { LABEL } else { PLAIN })
                 Text ("classy", class: "hero")
                 Text (text: $ m.n() + k, class: $ if m.n() > 2 { "hero" } else { "card" })
             }

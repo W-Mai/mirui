@@ -333,10 +333,8 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 // A layout widget's `style:` preset and `class:` list.
                 // A text widget's preset is a `StylePreset<Text>` (or
                 // `<Button>`), which the role lowering owns.
-                (Binding::Static, Class::Preset) => !text_widget(&w.name.to_string()),
-                (Binding::Reactive, Class::Preset) => {
-                    !text_widget(&w.name.to_string()) && cx.reactive_read(a.value)
-                }
+                (Binding::Static, Class::Preset) => true,
+                (Binding::Reactive, Class::Preset) => cx.reactive_read(a.value),
                 (Binding::Static, Class::Classes) => true,
                 (Binding::Reactive, Class::Classes) => cx.reactive_read(a.value),
                 // A text widget's static text, its capacity and paragraph,

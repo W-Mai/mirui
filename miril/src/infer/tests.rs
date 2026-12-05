@@ -504,14 +504,12 @@ fn signed_hex_formats_at_own_width() {
 
 #[test]
 fn role_code_names_stay_unchecked_until_used() {
-    // Imports only role code uses, text and button style presets,
-    // `#[mirui::event]` handlers and `model!` fields are left to the role
-    // lowering.
+    // Imports only role code uses, `#[mirui::event]` handlers and `model!`
+    // fields are left to the role lowering.
     ok(r#"
         use mirui::ui::widgets::Text;
         use crate::host::Audio;
         use super::*;
-        const TITLE: TextStylePreset = style! { text_align: TextAlign::Center };
         #[model]
         pub struct Child { pub n: i32 }
         #[model]

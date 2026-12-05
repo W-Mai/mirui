@@ -19,7 +19,11 @@ use support::Headless;
 use support::conformance::{compile_with, dump_tree};
 
 crate::dual_module!(module {
+    use mirui::ui::style::StylePreset;
     use mirui::ui::widgets::ParagraphStyle;
+
+    const KEY: StylePreset<Button> = style!(pressed_color: Color::rgb(9, 8, 7), padding: 6);
+    const SOFT: StylePreset<Button> = style!(normal_color: Color::rgb(1, 2, 3), height: 40);
 
     #[model]
     pub struct Meter {
@@ -51,6 +55,9 @@ crate::dual_module!(module {
                 Button (text: $ m.n() * k)
                 Button (text: $ if m.n() > 2 { "big" } else { "small" }, paragraph: ParagraphStyle::label())
                 Button (padding: 4, height: 30, "padded")
+                Button ("keyed", style: KEY)
+                Button ("keyed", style: KEY, class: "hero")
+                Button (text: $ m.n(), style: $ if m.n() > 2 { KEY } else { SOFT })
                 Button ("classy", class: "hero")
                 Button (text: $ m.n() + k, class: $ if m.n() > 2 { "hero" } else { "card" })
                 Button

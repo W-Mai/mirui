@@ -359,17 +359,6 @@ fn has_attr(attrs: &[Attribute], name: &str) -> bool {
         .any(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
 }
 
-fn is_style_preset(expr: &syn::Expr) -> bool {
-    matches!(expr, syn::Expr::Macro(m) if m.mac.path.is_ident("style"))
-}
-
-/// `StylePreset` without a widget target: typed code builds it through
-/// the described constructors.
-fn is_plain_preset(ty: &syn::Type) -> bool {
-    matches!(ty, syn::Type::Path(p) if p.qself.is_none()
-        && p.path.segments.last().is_some_and(|s| s.ident == "StylePreset" && s.arguments.is_none()))
-}
-
 fn is_public(vis: &syn::Visibility) -> bool {
     !matches!(vis, syn::Visibility::Inherited)
 }
@@ -698,21 +687,6 @@ impl Builder<'_> {
                         }),
                         body: Some(f.block),
                     },
-                );
-            }
-            Item::Const(c) if is_style_preset(&c.expr) && !is_plain_preset(&c.ty) => {
-                // A text or button style preset only `ui!` code reads; the
-                // role lowering owns it.
-                self.add(
-                    module,
-                    module,
-                    file,
-                    DefKind::RoleFn,
-                    c.ident.unraw().to_string(),
-                    span,
-                    is_public(&c.vis),
-                    DefAttrs::default(),
-                    ItemNode::RoleFn,
                 );
             }
             Item::Const(c) => {
