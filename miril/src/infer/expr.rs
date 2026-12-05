@@ -1865,23 +1865,65 @@ impl<'c, 'a> FnCx<'c, 'a> {
         else {
             return None;
         };
-        let [base] = args.as_slice() else {
+        let [arg] = args.as_slice() else {
             return None;
+        };
+        // An opaque handle's getter borrows its receiver.
+        let base = match (self.shallow(&arg.ty), &arg.kind) {
+            (Ty::Ref(..), ExprKind::Ref(_, base)) => (**base).clone(),
+            (Ty::Ref(_, inner), _) => {
+                // A reborrowed `&mut` local reads as shared; its own type
+                // decides whether the field can be written.
+                let mut arg = arg.clone();
+                if let ExprKind::Local(id) = arg.kind {
+                    arg.ty = self.locals[id.0 as usize].ty.clone();
+                }
+                mk(ExprKind::Deref(Box::new(arg)), *inner, e.span)
+            }
+            _ => arg.clone(),
         };
         let Ty::Extern(x) = self.shallow(&base.ty) else {
             return None;
         };
-        let mirui_schema::api::TypeKind::Packed { fields, .. } = x.desc.kind else {
-            return None;
-        };
-        if !fields.iter().any(|f| f.name == item.name) {
-            return None;
+        match x.desc.kind {
+            mirui_schema::api::TypeKind::Packed { fields, .. } => {
+                if !fields.iter().any(|f| f.name == item.name) {
+                    return None;
+                }
+            }
+            mirui_schema::api::TypeKind::Opaque { .. } => {
+                self.handle_field(&x, item.name)?;
+            }
+            _ => return None,
         }
         let setter =
             self.cx
                 .catalog
                 .find_method(x.namespace, x.desc.name, &format!("set_{}", item.name))?;
-        Some((base.clone(), setter))
+        Some((base, setter))
+    }
+
+    /// The getter of an opaque handle's `pub` field `name`: a `&self`
+    /// method without parameters next to a `set_{name}` setter.
+    fn handle_field(
+        &self,
+        x: &ExternTy,
+        name: &str,
+    ) -> Option<mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>> {
+        let getter = self
+            .cx
+            .catalog
+            .find_method(x.namespace, x.desc.name, name)?;
+        let mirui_schema::api::CallableRef::Method { item, .. } = getter.item else {
+            return None;
+        };
+        if item.receiver != mirui_schema::api::Receiver::Ref || !item.params.is_empty() {
+            return None;
+        }
+        self.cx
+            .catalog
+            .find_method(x.namespace, x.desc.name, &format!("set_{name}"))?;
+        Some(getter)
     }
 
     /// `base.field = value` on a packed native value: its setter, which
@@ -2160,12 +2202,18 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     let ty = self.cx.ty_from_ref(&fields[i].ty, span);
                     return mk(ExprKind::Field(Box::new(base), i as u32), ty, span);
                 }
-                // A packed value reads a field through its getter.
-                if let mirui_schema::api::TypeKind::Packed { fields, .. } = x.desc.kind
-                    && fields.iter().any(|fd| fd.name == name)
-                    && let Some(entry) =
+                // A packed value or an opaque handle reads a field through
+                // its getter.
+                let getter = match x.desc.kind {
+                    mirui_schema::api::TypeKind::Packed { fields, .. }
+                        if fields.iter().any(|fd| fd.name == name) =>
+                    {
                         self.cx.catalog.find_method(x.namespace, x.desc.name, &name)
-                {
+                    }
+                    mirui_schema::api::TypeKind::Opaque { .. } => self.handle_field(x, &name),
+                    _ => None,
+                };
+                if let Some(entry) = getter {
                     return self.native_call(
                         entry.namespace,
                         entry.id.unwrap_or(0),
@@ -3330,6 +3378,39 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 return err_expr(span);
             }
         };
+        // An opaque handle's fields are set on its base through setters.
+        if let Ty::Extern(x) = &ty
+            && matches!(x.desc.kind, mirui_schema::api::TypeKind::Opaque { .. })
+        {
+            let Some(rest) = &s.rest else {
+                for f in &s.fields {
+                    let _ = self.expr(&f.expr, None);
+                }
+                self.error(
+                    codes::NOT_A_TYPE,
+                    span,
+                    format!(
+                        "`{}` is a native handle; build it from a base value: `..{}::EMPTY`",
+                        x.desc.name, x.desc.name
+                    ),
+                );
+                return err_expr(span);
+            };
+            if s.fields.is_empty() {
+                return self.expr(rest, Some(&ty));
+            }
+            let t = self.fresh_ident("fields");
+            let sets = s.fields.iter().map(|f| {
+                let (m, e) = (&f.member, &f.expr);
+                quote::quote!(#t.#m = #e;)
+            });
+            let block: syn::Expr = syn::parse_quote!({
+                let mut #t = #rest;
+                #(#sets)*
+                #t
+            });
+            return self.expr(&block, Some(&ty));
+        }
         let fields: Vec<FieldDef> = match &ty {
             Ty::Adt(_) | Ty::Generic(..) => match self.cx.adt_of(&ty) {
                 Some(adt) => adt.variants[variant as usize].fields.clone(),
@@ -3452,6 +3533,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 let d = self.cx.def(id);
                 let ty = self.cx.lower_ty(d.module, None, t, d.file, None);
                 return Some(ValueTarget::SelfCtor(ty));
+            }
+            // A native handle built from a base value (`T { a, ..base }`).
+            if let Res::Extern(ExternRes::Type(ns, desc)) = pr.res
+                && matches!(desc.kind, mirui_schema::api::TypeKind::Opaque { .. })
+            {
+                return Some(ValueTarget::SelfCtor(self.cx.extern_ty(ns, desc)));
             }
         }
         self.resolve_value_path(path, span)
