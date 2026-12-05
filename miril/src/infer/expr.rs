@@ -705,9 +705,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     pub fn block(&mut self, b: &syn::Block, expected: Option<&Ty>) -> Expr {
         let span = self.span(b);
+        let outer = self.module;
+        self.module = self.cx.krate.block_module(span).unwrap_or(outer);
         self.scopes.push(Vec::new());
         let e = self.stmts(&b.stmts, expected, span);
         self.scopes.pop();
+        self.module = outer;
         e
     }
 
@@ -724,6 +727,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 }
                 syn::Stmt::Item(item) => {
                     let span = self.span(item);
+                    if self.cx.krate.is_block_item(span) {
+                        continue;
+                    }
                     self.push_diag(
                         Diagnostic::error(
                             codes::UNSUPPORTED_ITEM,

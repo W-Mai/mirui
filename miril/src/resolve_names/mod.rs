@@ -459,14 +459,20 @@ impl<'a> Resolver<'a> {
     /// First segment of a path: `crate`, `self`, `super`, an in-scope name,
     /// an extern namespace, or a prelude name.
     fn lookup_root_segment(&self, module: DefId, name: &str, ns: Ns) -> Option<Res> {
+        let named = self.krate.named_module(module);
         match name {
             "crate" => return Some(Res::Def(self.krate.root)),
-            "self" => return Some(Res::Def(module)),
-            "super" => return self.parent_module(module).map(Res::Def),
+            "self" => return Some(Res::Def(named)),
+            "super" => return self.parent_module(named).map(Res::Def),
             _ => {}
         }
-        if let Some(res) = self.lookup_scope(module, name, ns, &mut BTreeSet::new()) {
-            return Some(res);
+        // A block's items, then the enclosing blocks' and the module's.
+        let mut scope = Some(module);
+        while let Some(m) = scope {
+            if let Some(res) = self.lookup_scope(m, name, ns, &mut BTreeSet::new()) {
+                return Some(res);
+            }
+            scope = self.krate.lexical_parent(m);
         }
         if ns == Ns::Type {
             if STD_ROOTS.contains(&name) {

@@ -4,6 +4,7 @@
 //!
 //! Bodies stay as `syn` syntax; [`crate::infer`] turns them into typed THIR.
 
+pub mod blocks;
 pub mod derive;
 pub mod macros;
 pub mod prelude;
@@ -192,6 +193,8 @@ pub struct Crate {
     /// Names of generic parameters that were rejected; uses of them are
     /// not reported again as unresolved.
     pub rejected_generics: std::collections::BTreeSet<String>,
+    /// Items declared inside function bodies.
+    pub blocks: blocks::BlockScopes,
 }
 
 impl Crate {
@@ -209,7 +212,7 @@ impl Crate {
         let mut cur = Some(id);
         while let Some(c) = cur {
             let def = self.def(c);
-            if def.parent.is_some() && def.kind != DefKind::Impl {
+            if def.parent.is_some() && def.kind != DefKind::Impl && !def.name.is_empty() {
                 parts.push(def.name.clone());
             }
             cur = def.parent;
@@ -262,6 +265,9 @@ impl Crate {
             ),
         }
 
+        let mut blocks = blocks::BlockScopes::default();
+        builder.collect_block_items(0, &mut blocks);
+
         let prelude_file = builder.sources.add("<prelude>");
         let prelude = builder.new_def(Def {
             kind: DefKind::Mod,
@@ -289,6 +295,7 @@ impl Crate {
             root,
             prelude,
             rejected_generics: builder.rejected_generics,
+            blocks,
         }
     }
 }

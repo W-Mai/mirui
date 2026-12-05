@@ -1,8 +1,6 @@
-// A fn item inside a fn body is rejected with help `move this item into a
-// host extension crate`; moving it to module level works and is the
-// alternative to suggest. The call then adds M0100 `cannot find value inner`.
-// expect-errors: 1
-// help-contains: module
+// A fn item inside a fn body is accepted, as rustc accepts it (it used to
+// be rejected with a help to move it to module level).
+// expect: 9
 fn probe() -> i32 {
     fn inner() -> i32 {
         9
