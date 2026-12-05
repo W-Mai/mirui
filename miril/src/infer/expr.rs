@@ -1096,12 +1096,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 };
                 mk(ExprKind::Lit(Lit::Float(value)), ty, span)
             }
-            syn::Lit::ByteStr(_) | syn::Lit::CStr(_) => {
+            syn::Lit::ByteStr(b) => self.byte_string(&b.value(), b.span(), expected),
+            syn::Lit::CStr(_) => {
                 self.push_diag(
                     Diagnostic::error(
                         codes::UNSUPPORTED_EXPR,
                         span,
-                        "byte string literals are not supported in dynamic modules",
+                        "C string literals are not supported in dynamic modules",
                     )
                     .help("write the bytes as an array, e.g. `[b'a', b'b']`"),
                 );

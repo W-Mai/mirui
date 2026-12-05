@@ -7,6 +7,7 @@
 pub mod blocks;
 pub mod derive;
 mod impl_trait;
+pub mod include;
 pub mod macros;
 pub mod prelude;
 pub mod system;
@@ -142,12 +143,24 @@ pub struct Def {
 pub trait SourceLoader {
     /// Returns `(path, text)`.
     fn load_submodule(&mut self, parent_file: &str, name: &str) -> Option<(String, String)>;
+
+    /// The bytes of `rel`, relative to the file `from_file`
+    /// (`include_str!` / `include_bytes!`).
+    fn load_file(&mut self, from_file: &str, rel: &str) -> Option<Vec<u8>> {
+        let _ = (from_file, rel);
+        None
+    }
 }
 
 /// Loader for in-memory files keyed by `name.rs` or `name/mod.rs`.
 pub struct VirtualLoader<'a>(pub &'a BTreeMap<String, String>);
 
 impl SourceLoader for VirtualLoader<'_> {
+    fn load_file(&mut self, _from_file: &str, rel: &str) -> Option<Vec<u8>> {
+        let key = rel.strip_prefix("./").unwrap_or(rel);
+        self.0.get(key).map(|t| t.as_bytes().to_vec())
+    }
+
     fn load_submodule(&mut self, _parent: &str, name: &str) -> Option<(String, String)> {
         for key in [format!("{name}.rs"), format!("{name}/mod.rs")] {
             if let Some(text) = self.0.get(&key) {
@@ -162,6 +175,12 @@ impl SourceLoader for VirtualLoader<'_> {
 pub struct FsLoader;
 
 impl SourceLoader for FsLoader {
+    fn load_file(&mut self, from_file: &str, rel: &str) -> Option<Vec<u8>> {
+        let path = std::path::Path::new(from_file);
+        let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::read(dir.join(rel)).ok()
+    }
+
     fn load_submodule(&mut self, parent: &str, name: &str) -> Option<(String, String)> {
         use std::path::Path;
         let path = Path::new(parent);
@@ -196,6 +215,8 @@ pub struct Crate {
     pub rejected_generics: std::collections::BTreeSet<String>,
     /// Items declared inside function bodies.
     pub blocks: blocks::BlockScopes,
+    /// Files read by `include_str!` / `include_bytes!`.
+    pub includes: include::Includes,
 }
 
 impl Crate {
@@ -240,6 +261,7 @@ impl Crate {
             depth: 0,
             rejected_generics: std::collections::BTreeSet::new(),
             components: Vec::new(),
+            includes: include::Includes::new(),
         };
         let root = builder.new_def(Def {
             kind: DefKind::Mod,
@@ -258,7 +280,16 @@ impl Crate {
         let file = builder.sources.add(root_path);
         builder.defs[root.0 as usize].file = file;
         match syn::parse_file(root_text) {
-            Ok(parsed) => builder.collect_items(root, file, root_path, parsed.items),
+            Ok(parsed) => {
+                include::collect(
+                    &parsed,
+                    file,
+                    root_path,
+                    builder.loader,
+                    &mut builder.includes,
+                );
+                builder.collect_items(root, file, root_path, parsed.items)
+            }
             Err(err) => builder.diags.error(
                 codes::PARSE,
                 Span::of(file, err.span()),
@@ -297,6 +328,7 @@ impl Crate {
             prelude,
             rejected_generics: builder.rejected_generics,
             blocks,
+            includes: builder.includes,
         }
     }
 }
@@ -314,6 +346,7 @@ struct Builder<'a> {
     components: Vec<system::Locals>,
     /// What the API catalog describes for typed systems and handlers.
     described: system::Described,
+    includes: include::Includes,
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
@@ -493,7 +526,16 @@ impl Builder<'_> {
                     let sub_file = self.sources.add(path.clone());
                     self.defs[id.0 as usize].file = sub_file;
                     match syn::parse_file(&text) {
-                        Ok(parsed) => self.collect_items(id, sub_file, &path, parsed.items),
+                        Ok(parsed) => {
+                            include::collect(
+                                &parsed,
+                                sub_file,
+                                &path,
+                                self.loader,
+                                &mut self.includes,
+                            );
+                            self.collect_items(id, sub_file, &path, parsed.items)
+                        }
                         Err(err) => self.diags.error(
                             codes::PARSE,
                             Span::of(sub_file, err.span()),

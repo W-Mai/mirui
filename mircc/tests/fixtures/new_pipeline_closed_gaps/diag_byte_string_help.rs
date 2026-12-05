@@ -1,8 +1,6 @@
-// A byte string literal is rejected; the message suggests `[u8; N]` but the
-// attached help is the unrelated `rewrite with if, match, loop and plain
-// function calls`.
-// expect-errors: 1
-// help-not: rewrite with
+// A byte string literal is accepted, as in Rust (it used to be rejected
+// with an unrelated help).
+// expect: 2
 fn probe() -> i32 {
     let b = b"ab";
     b.len() as i32

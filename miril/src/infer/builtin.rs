@@ -952,6 +952,7 @@ impl FnCx<'_, '_> {
             Ok(p.into_iter().collect())
         };
         match name.as_str() {
+            "include_str" | "include_bytes" => self.include_macro(mac, &name, expected, span),
             "__mir_trap" => {
                 let args = parse_args(&mac.tokens).unwrap_or_default();
                 let code: u32 = match args.first() {

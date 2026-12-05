@@ -17,6 +17,7 @@
 )]
 
 mod builtin;
+mod bytes;
 mod closure;
 mod consteval;
 mod exhaust;
