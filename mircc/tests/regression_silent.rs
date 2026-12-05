@@ -158,10 +158,13 @@ fn impl_blocks_without_model_are_rejected() {
 }
 
 #[test]
-fn model_watch_options_are_rejected() {
+fn model_change_needs_the_typed_pipeline() {
     let source = "pub enum C { A }\n#[model(change = C)]\npub struct S { #[observe] pub n: i32 }\n#[model]\nimpl S { pub fn new() -> Self { Self { n: 0 } } }";
     let message = rejection(source);
-    assert!(message.contains("help:"), "{source}\n{message}");
+    assert!(
+        message.contains("needs the typed pipeline"),
+        "{source}\n{message}"
+    );
 }
 
 #[test]

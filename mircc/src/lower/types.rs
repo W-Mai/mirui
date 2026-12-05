@@ -120,6 +120,8 @@ pub(super) struct ModelMeta {
     pub(super) fields: BTreeMap<String, (u16, ExprTy)>,
     pub(super) owned_children: BTreeMap<String, String>,
     pub(super) methods: BTreeMap<String, (u16, bool, ExprTy)>, // (fn_idx, mut_self, ret_ty)
+    /// `{watch}_revision` fields: a `u64` in two schema fields.
+    pub(super) revisions: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy)]

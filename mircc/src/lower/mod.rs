@@ -604,6 +604,35 @@ impl Lowerer {
                     });
                 schema_fields.push((fname.clone(), flags, default_val));
             }
+            if model.change.is_some() && self.typed.is_none() {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "`#[model(change = ..)]` on `{mname}` needs the typed pipeline"
+                    ),
+                }
+                .at(model.name.span(), ""));
+            }
+            // Each watch revision is a `u64` in two observed fields after the
+            // declared ones; `{name}_revision()` reads it.
+            let mut revisions = BTreeSet::new();
+            for (watch, _) in &model.watches {
+                let name = format!("{}_revision", ident_name(watch));
+                if field_map.contains_key(&name) {
+                    return Err(CompileError::Unsupported {
+                        detail: format!("`{mname}` declares both a field `{name}` and a watch"),
+                    }
+                    .at(watch.span(), ""));
+                }
+                let flags = ModelFieldSchema::FLAG_OBSERVED | ModelFieldSchema::FLAG_EXPORT_SKIPPED;
+                let index =
+                    u16::try_from(schema_fields.len()).map_err(|_| CompileError::Unsupported {
+                        detail: "model has too many field slots".into(),
+                    })?;
+                schema_fields.push((name.clone(), flags, Val::word(0)));
+                schema_fields.push((format!("{name}#1"), flags, Val::word(0)));
+                field_map.insert(name.clone(), (index, ExprTy::U32));
+                revisions.insert(name);
+            }
             let model_idx = self.builder.add_model(
                 &mname,
                 model.exported,
@@ -637,6 +666,7 @@ impl Lowerer {
                     fields: field_map,
                     owned_children,
                     methods: BTreeMap::new(),
+                    revisions,
                 },
             );
             self.compiled_models.push(CompiledModelInfo {
@@ -1486,11 +1516,14 @@ impl Lowerer {
                 .variants
                 .first()
                 .map(|v| {
-                    let declared = v.fields.iter().map(|f| match meta.fields.get(&f.name) {
-                        // The role lowering keeps an owned document as
-                        // its own value, not a model handle.
-                        Some((_, ExprTy::Document)) | None => None,
-                        Some((index, _)) => Some(*index),
+                    let declared = v.fields.iter().map(|f| {
+                        let name = f.name.strip_prefix("r#").unwrap_or(&f.name);
+                        match meta.fields.get(name) {
+                            // The role lowering keeps an owned document as
+                            // its own value, not a model handle.
+                            Some((_, ExprTy::Document)) | None => None,
+                            Some((index, _)) => Some(*index),
+                        }
                     });
                     // Then each watch revision, as its first schema field.
                     let revisions = adt.watches.iter().map(|w| {
@@ -1548,6 +1581,57 @@ impl Lowerer {
                 self.builder
                     .set_model_init(u16::from(meta.slot_index), base + index);
             }
+        }
+        // Watched models: the predicate, the revisions, and the functions
+        // that commit each mutating method.
+        let typed_fn = |name: &str| {
+            tp.fns
+                .iter()
+                .position(|f| !f.prelude && f.model.is_some() && f.name == name)
+                .and_then(|i| module.function_index(miril::thir::FnId(i as u32)))
+                .map(|i| base + i)
+        };
+        for model in program.models.iter().filter(|m| !m.watches.is_empty()) {
+            let mname = model.name.to_string();
+            let Some(meta) = self.models.get(&mname) else {
+                continue;
+            };
+            let missing = |what: String| CompileError::Unsupported {
+                detail: format!("`{mname}` watches: {what} was not generated"),
+            };
+            let predicate_name = format!("{mname}::{}", miril::hir::watch::PREDICATE);
+            let predicate =
+                typed_fn(&predicate_name).ok_or_else(|| missing(format!("`{predicate_name}`")))?;
+            let revisions = model
+                .watches
+                .iter()
+                .map(|(watch, _)| {
+                    let name = format!("{}_revision", ident_name(watch));
+                    meta.fields
+                        .get(&name)
+                        .map(|&(index, _)| index)
+                        .ok_or_else(|| missing(format!("`{name}`")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let methods = program
+                .model_impls
+                .iter()
+                .filter(|imp| type_short_name(&imp.self_ty) == mname)
+                .flat_map(|imp| &imp.methods)
+                .filter(|method| method.mut_self)
+                .filter_map(|method| {
+                    let function = typed_fn(&format!("{mname}::{}", ident_name(&method.name)))?;
+                    let result = return_type_short_name(&method.return_ty) == "Result";
+                    Some(mirvm::format::WatchedMethod { function, result })
+                })
+                .collect();
+            self.builder
+                .add_model_watch(mirvm::format::ModelWatchSchema {
+                    model: u16::from(meta.slot_index),
+                    predicate,
+                    revisions,
+                    methods,
+                });
         }
         for (n, f) in emitted.into_iter().enumerate() {
             self.fn_count += 1;

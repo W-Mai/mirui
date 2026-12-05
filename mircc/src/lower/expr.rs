@@ -1878,18 +1878,24 @@ impl<'a> FnCompiler<'a> {
                 return Ok(ret_ty);
             }
             if mc.args.is_empty()
-                && let Some((slot_idx, (fidx, fty))) = self
-                    .lowerer
-                    .models
-                    .get(&model_name)
-                    .and_then(|m| m.fields.get(&mname).copied().map(|f| (m.slot_index, f)))
+                && let Some(meta) = self.lowerer.models.get(&model_name)
+                && let Some(&(fidx, fty)) = meta.fields.get(&mname)
             {
+                let slot_idx = meta.slot_index;
+                let revision = meta.revisions.contains(&mname);
                 let op = if is_self_chain && self.mut_self {
                     Op::ModelLoadFieldUntracked
                 } else {
                     Op::ModelLoadField
                 };
                 self.emit(Inst::new(op, slot_idx, fidx));
+                if revision {
+                    // Role code holds the `u64` as its low 32 bits.
+                    use mirvm::num::NumKind;
+                    self.emit(Inst::new(op, slot_idx, fidx + 1));
+                    let cast = ((NumKind::U64 as u8) << 4) | NumKind::U32 as u8;
+                    self.emit(Inst::new(Op::Cast, cast, 0));
+                }
                 return Ok(fty);
             }
         }

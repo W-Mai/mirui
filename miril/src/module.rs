@@ -360,14 +360,6 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 if let Some(model_attr) = item_struct.attrs.iter().find(|a| attr_is(a, "model")) {
                     let options = parse_model_options(attribute_arguments(model_attr))?;
                     validate_model_fields(item_struct, &options)?;
-                    if let Some(change) = &options.change {
-                        return Err(syn::Error::new_spanned(
-                            change,
-                            "`#[model(change = ..)]` and `watch(..)` are not supported in dynamic \
-                             modules; help: observe the fields with `#[observe]` and read them \
-                             in `ui!` with `${ .. }`, or keep this model in native code",
-                        ));
-                    }
                     module
                         .models
                         .push(parse_model_struct(item_struct, &options)?);
