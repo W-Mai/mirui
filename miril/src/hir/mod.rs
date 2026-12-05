@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use syn::spanned::Spanned;
 use syn::{Attribute, Item, UseTree};
 
-use crate::diag::{Diagnostics, FileId, SourceMap, Span, codes};
+use crate::diag::{Diagnostic, Diagnostics, FileId, SourceMap, Span, codes};
 
 /// Identifier of one item in the [`Crate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -732,11 +732,7 @@ impl Builder<'_> {
                         }
                         syn::TraitItem::Type(a) => {
                             if !a.generics.params.is_empty() {
-                                self.diags.error(
-                                    codes::GENERICS,
-                                    ispan,
-                                    "generic associated types are not supported in dynamic modules",
-                                );
+                                self.diags.push(gat_error(&a.ident, ispan));
                             }
                             self.add(
                                 id,
@@ -840,11 +836,7 @@ impl Builder<'_> {
                         }
                         syn::ImplItem::Type(a) => {
                             if !a.generics.params.is_empty() {
-                                self.diags.error(
-                                    codes::GENERICS,
-                                    ispan,
-                                    "generic associated types are not supported in dynamic modules",
-                                );
+                                self.diags.push(gat_error(&a.ident, ispan));
                             }
                             self.add(
                                 id,
@@ -1047,4 +1039,18 @@ fn flatten_use(
 /// Span helper used by phases holding a syntax node and its file.
 pub fn span_of(file: FileId, node: &impl Spanned) -> Span {
     Span::of_node(file, node)
+}
+
+/// A generic associated type (`type Item<T>;`, `type Iter<'a>;`) is outside
+/// the dynamic-module subset.
+fn gat_error(name: &syn::Ident, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        codes::GENERICS,
+        span,
+        format!("generic associated type `{name}` is not supported in dynamic modules"),
+    )
+    .note("associated types with their own generic or lifetime parameters are not part of the dynamic-module subset")
+    .help(format!(
+        "declare `type {name};` without parameters, or move the parameter onto the trait (`trait Tr<T> {{ type {name}; }}`)"
+    ))
 }
