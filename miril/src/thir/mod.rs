@@ -376,6 +376,10 @@ pub struct AdtDef {
     /// A struct has exactly one variant.
     pub variants: Vec<VariantDef>,
     pub is_model: bool,
+    /// `#[model(watch(..))]` names in declaration order: a typed
+    /// `{name}_revision()` reads watch `i` as a `u64` held after the
+    /// declared fields.
+    pub watches: Vec<String>,
     pub is_copy: bool,
 }
 

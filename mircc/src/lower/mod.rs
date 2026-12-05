@@ -1468,15 +1468,19 @@ impl Lowerer {
                 .variants
                 .first()
                 .map(|v| {
-                    v.fields
-                        .iter()
-                        .map(|f| match meta.fields.get(&f.name) {
-                            // The role lowering keeps an owned document as
-                            // its own value, not a model handle.
-                            Some((_, ExprTy::Document)) | None => None,
-                            Some((index, _)) => Some(*index),
-                        })
-                        .collect()
+                    let declared = v.fields.iter().map(|f| match meta.fields.get(&f.name) {
+                        // The role lowering keeps an owned document as
+                        // its own value, not a model handle.
+                        Some((_, ExprTy::Document)) | None => None,
+                        Some((index, _)) => Some(*index),
+                    });
+                    // Then each watch revision, as its first schema field.
+                    let revisions = adt.watches.iter().map(|w| {
+                        meta.fields
+                            .get(&format!("{w}_revision"))
+                            .map(|(index, _)| *index)
+                    });
+                    declared.chain(revisions).collect()
                 })
                 .unwrap_or_default();
             models.models.insert(

@@ -947,6 +947,11 @@ impl<'a> Cx<'a> {
                         discriminant: 0,
                     }],
                     is_model: def.attrs.model,
+                    watches: if def.attrs.model {
+                        crate::hir::watch::watch_names(&s.attrs)
+                    } else {
+                        Vec::new()
+                    },
                     is_copy: false,
                 })
             }
@@ -983,6 +988,7 @@ impl<'a> Cx<'a> {
                     kind: AdtKind::Enum,
                     variants,
                     is_model: false,
+                    watches: Vec::new(),
                     is_copy: false,
                 })
             }

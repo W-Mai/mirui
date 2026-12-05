@@ -360,6 +360,7 @@ mod tests {
                 0,
             )],
             is_model: false,
+            watches: Vec::new(),
             is_copy: true,
         };
         let shape = AdtDef {
@@ -376,6 +377,7 @@ mod tests {
                 ),
             ],
             is_model: false,
+            watches: Vec::new(),
             is_copy: true,
         };
         let unit = AdtDef {
@@ -384,6 +386,7 @@ mod tests {
             kind: AdtKind::Struct,
             variants: vec![variant("Marker", vec![], 0)],
             is_model: false,
+            watches: Vec::new(),
             is_copy: true,
         };
         Program {

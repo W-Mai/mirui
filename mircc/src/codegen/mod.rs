@@ -336,6 +336,14 @@ impl<'p> ModCx<'p> {
         Some(def.variants.first()?.fields.get(field as usize)?.ty.clone())
     }
 
+    /// Declared fields of a struct.
+    pub fn adt_field_count(&self, adt: DefId) -> usize {
+        self.program()
+            .adt(adt)
+            .and_then(|a| a.variants.first())
+            .map_or(0, |v| v.fields.len())
+    }
+
     pub fn adt_name(&self, adt: DefId) -> &str {
         self.program().adt(adt).map_or("?", |a| a.name.as_str())
     }
@@ -588,7 +596,7 @@ fn reachable_fns(
     let mut seen = vec![false; program.fns.len()];
     // Associated functions of a laid-out model (its `new`) build the model
     // as a value; the role lowering reads them for defaults, unless an init
-    // function calls `new`.
+    // function calls `new`. The watch predicate is the VM's.
     let mut work: Vec<FnId> = program
         .fn_ids()
         .filter(|id| {
@@ -596,7 +604,9 @@ fn reachable_fns(
             !f.prelude
                 && (!(f.model.is_some_and(|m| models.contains_key(&m))
                     && model_receiver(models, f).is_none())
-                    || inits.iter().any(|(_, new)| new == id))
+                    || inits.iter().any(|(_, new)| new == id)
+                    || f.model.is_some()
+                        && f.name.rsplit("::").next() == Some(miril::hir::watch::PREDICATE))
         })
         .collect();
     for id in &work {

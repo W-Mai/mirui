@@ -196,6 +196,21 @@ impl FnCx<'_, '_> {
                     let ty = adt.variants[0].fields[i].ty.clone();
                     return mk(ExprKind::Field(Box::new(cur), i as u32), ty, span);
                 }
+                // `{watch}_revision()`: a `u64` held after the declared fields.
+                if let Ty::Adt(id) = &t
+                    && args.is_empty()
+                    && let Some(adt) = self.cx.adt(*id).filter(|a| a.is_model)
+                    && let Some(k) = name
+                        .strip_suffix("_revision")
+                        .and_then(|w| adt.watches.iter().position(|n| n == w))
+                {
+                    let i = adt.variants[0].fields.len() + k;
+                    return mk(
+                        ExprKind::Field(Box::new(cur), i as u32),
+                        Ty::Int(IntTy::U64),
+                        span,
+                    );
+                }
                 if let Ty::Extern(x) = &t
                     && let Some(entry) = self.cx.catalog.find_method(x.namespace, x.desc.name, name)
                 {

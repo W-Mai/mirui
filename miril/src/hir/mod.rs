@@ -7,6 +7,7 @@
 pub mod derive;
 pub mod macros;
 pub mod prelude;
+pub mod watch;
 
 use std::collections::BTreeMap;
 
@@ -488,6 +489,9 @@ impl Builder<'_> {
                     file,
                     self.diags,
                 ));
+                if model {
+                    derived.extend(watch::expand(&s));
+                }
                 let id = self.add(
                     module,
                     module,

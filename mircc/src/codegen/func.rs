@@ -255,7 +255,9 @@ pub(super) fn compile_model_init(
     cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
     let t = cx.alloc_temp(n)?;
     cx.store_local(t, n)?;
-    for (i, field) in fields.iter().enumerate() {
+    // Watch revisions after the declared fields are the VM's.
+    let declared = cx.m.adt_field_count(adt);
+    for (i, field) in fields.iter().enumerate().take(declared) {
         let Some(field) = *field else { continue };
         let fty =
             cx.m.adt_field_ty(adt, i as u32)
