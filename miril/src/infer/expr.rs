@@ -1683,6 +1683,36 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         .derives
                         .contains(mirui_schema::api::Derives::PARTIAL_EQ)
                 {
+                    // Through the described `eq` / `ne`; a fieldless enum
+                    // without them compares its tag.
+                    let name = if op == BinOp::Eq { "eq" } else { "ne" };
+                    let x = *x;
+                    let entry = self.cx.catalog.find_callable(x.namespace, &mut |c| {
+                        matches!(c, mirui_schema::api::CallableRef::Method { owner, item }
+                            if owner.trait_name == Some("PartialEq")
+                                && matches!(&owner.self_ty,
+                                    mirui_schema::api::TyRef::Named(p) if p.name == x.desc.name)
+                                && item.name == name)
+                    });
+                    if let Some(entry) = entry {
+                        let by_ref = |e: Expr| {
+                            let (ty, span) = (Ty::Ref(false, Box::new(e.ty.clone())), e.span);
+                            mk(ExprKind::Ref(false, Box::new(e)), ty, span)
+                        };
+                        return mk(
+                            ExprKind::Call {
+                                callee: Callee::Native {
+                                    namespace: entry.namespace,
+                                    id: entry.id.unwrap_or(0),
+                                    item: entry.item,
+                                },
+                                // A native `&Self` parameter crosses as the value.
+                                args: vec![by_ref(l), r],
+                            },
+                            Ty::Bool,
+                            span,
+                        );
+                    }
                     return mk(
                         ExprKind::Binary(op, Box::new(l), Box::new(r)),
                         Ty::Bool,

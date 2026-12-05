@@ -1,5 +1,6 @@
 //! `#[system]` functions: `query!` parameters and the loops over them.
-//! A `model!` parameter is an ordinary `&mut` parameter of the model.
+//! A `model!` parameter is an ordinary `&mut` parameter of the model, as
+//! are an event handler's `entity!()` and installation parameters.
 //!
 //! A query parameter is no value: `for row in query` visits each matching
 //! entity, and a component of the row names that component on the entity
@@ -53,6 +54,10 @@ impl FnCx<'_, '_> {
                 }
                 Ok(ComposeParamKind::ResourceRead(ty)) => {
                     prologue.extend(self.read_resource(&pt.pat, &ty, span));
+                    continue;
+                }
+                Ok(ComposeParamKind::Event(ty)) => {
+                    prologue.extend(self.read_event(&pt.pat, &ty, span));
                     continue;
                 }
                 // A `model!` is an ordinary parameter of the function.
@@ -150,6 +155,50 @@ impl FnCx<'_, '_> {
             span,
         );
         let pat = self.pat(pat, &rty);
+        Some(Stmt::Let {
+            pat,
+            init: Some(init),
+            otherwise: None,
+            span,
+        })
+    }
+
+    /// `let name = <payload>;` for `name: event!(T)`, the event being
+    /// dispatched.
+    fn read_event(&mut self, pat: &syn::Pat, ty: &syn::Type, span: Span) -> Option<Stmt> {
+        let name = match ty {
+            syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.unraw().to_string()),
+            _ => None,
+        };
+        let found = name.as_deref().and_then(|name| {
+            self.cx
+                .catalog
+                .descriptions()
+                .iter()
+                .find_map(|d| self.cx.catalog.find_event(d.namespace, name))
+        });
+        let Some(entry) = found else {
+            self.error(
+                codes::UNKNOWN_EXTERN,
+                span,
+                "this event is missing from the API catalog",
+            );
+            return None;
+        };
+        let pty = self.cx.ty_from_ref(&entry.item.payload, span);
+        let init = mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: entry.namespace,
+                    id: entry.id.unwrap_or(0),
+                    item: mirui_schema::api::CallableRef::EventPayload(entry.item),
+                },
+                args: Vec::new(),
+            },
+            pty.clone(),
+            span,
+        );
+        let pat = self.pat(pat, &pty);
         Some(Stmt::Let {
             pat,
             init: Some(init),

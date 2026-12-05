@@ -1,7 +1,8 @@
-//! Which `#[system]` functions the typed pipeline owns: those whose
-//! parameters are queries over components declared in the same file,
-//! models declared there, described resources and commands on those
-//! components. The role lowering keeps the others.
+//! Which `#[system]` and `#[event]` functions the typed pipeline owns:
+//! those whose parameters are queries over components declared in the same
+//! file, models declared there, described resources and events, commands on
+//! those components and, for an event handler, its entity and scalar
+//! installation parameters. The role lowering keeps the others.
 
 use std::collections::BTreeSet;
 
@@ -33,21 +34,40 @@ pub fn locals(items: &[Item]) -> Locals {
     locals
 }
 
-/// Whether `f` is a `#[system]` typed code compiles: no generics, no
-/// result, and every parameter a `query!` over local components, a
-/// `model!` of a local model, a `res!` the API catalog describes or a
-/// `commands!` used only for local components.
-pub fn typed(f: &ItemFn, locals: &Locals, resources: &BTreeSet<String>) -> bool {
+/// The resources and events the API catalog describes, by type name.
+#[derive(Default)]
+pub struct Described {
+    pub resources: BTreeSet<String>,
+    pub events: BTreeSet<String>,
+}
+
+/// Whether `f` is a `#[system]` or `#[event]` typed code compiles: no
+/// generics, no result, and every parameter a `query!` over local
+/// components, a `model!` of a local model, a `res!` the API catalog
+/// describes or a `commands!` used only for local components; an event
+/// handler may also take its described `event!`, its `entity!()` and
+/// scalar installation parameters.
+pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
+    let event = super::has_attr(&f.attrs, "event");
+    let role = if event { "event" } else { "system" };
+    let last = |ty: &syn::Type, set: &BTreeSet<String>| {
+        matches!(ty, syn::Type::Path(p)
+            if p.path.segments.last().is_some_and(|s| set.contains(&s.ident.to_string())))
+    };
+    let scalar = |ty: &syn::Type| {
+        matches!(ty, syn::Type::Path(p) if p.qself.is_none()
+            && p.path.get_ident().is_some_and(|i| ["bool", "i32", "u32", "Fixed"].iter().any(|s| i == s)))
+    };
     let named = |ty: &syn::Type, set: &BTreeSet<String>| {
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
             && p.path.segments.len() == 1
             && set.contains(&p.path.segments[0].ident.to_string()))
     };
     let local = |ty: &syn::Type| named(ty, &locals.components);
-    super::has_attr(&f.attrs, "system")
+    super::has_attr(&f.attrs, role)
         && super::ROLE_ATTRS
             .iter()
-            .filter(|r| **r != "system")
+            .filter(|r| **r != role)
             .all(|r| !super::has_attr(&f.attrs, r))
         && f.sig.generics.params.is_empty()
         && matches!(f.sig.output, syn::ReturnType::Default)
@@ -63,8 +83,12 @@ pub fn typed(f: &ItemFn, locals: &Locals, resources: &BTreeSet<String>) -> bool 
                     }) && q.filters.iter().all(|f| local(&f.ty))
                 }
                 Ok(ComposeParamKind::ModelRead(ty)) => named(&ty, &locals.models),
-                Ok(ComposeParamKind::ResourceRead(ty)) => matches!(&ty, syn::Type::Path(p)
-                    if p.path.segments.last().is_some_and(|s| resources.contains(&s.ident.to_string()))),
+                Ok(ComposeParamKind::ResourceRead(ty)) => last(&ty, &described.resources),
+                Ok(ComposeParamKind::Event(ty)) => event && last(&ty, &described.events),
+                Ok(ComposeParamKind::Entity) => event,
+                Ok(ComposeParamKind::Plain(ty)) => {
+                    event && scalar(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
+                }
                 Ok(ComposeParamKind::Commands) => match pt.pat.as_ref() {
                     syn::Pat::Ident(name) => local_commands(&f.block, &name.ident, &local),
                     _ => false,
@@ -152,14 +176,16 @@ fn local_commands(
     uses.uses == uses.staged
 }
 
-/// Whether a parameter of a typed `#[system]` is a `query!`, `res!` or
-/// `commands!`, which are no parameters of the compiled function.
+/// Whether a parameter of a typed `#[system]` or `#[event]` is a
+/// `query!`, `res!`, `commands!` or `event!`, which are no parameters of
+/// the compiled function.
 pub fn is_scheduled(input: &syn::FnArg) -> bool {
     matches!(input, syn::FnArg::Typed(pt)
     if matches!(
         parse_role_type(&pt.ty),
         Ok(ComposeParamKind::Query(_)
             | ComposeParamKind::ResourceRead(_)
-            | ComposeParamKind::Commands)
+            | ComposeParamKind::Commands
+            | ComposeParamKind::Event(_))
     ))
 }

@@ -98,16 +98,24 @@ pub fn check_source(
     catalog: &dyn ApiCatalog,
 ) -> FrontendOutput {
     let mut diagnostics = Diagnostics::default();
-    let resources = catalog
-        .descriptions()
-        .iter()
-        .flat_map(|d| d.resources)
-        .filter_map(|r| match &r.ty {
-            mirui_schema::api::TyRef::Named(p) => Some(p.name.to_string()),
-            _ => None,
-        })
-        .collect();
-    let krate = Crate::build(root_path, root_text, loader, resources, &mut diagnostics);
+    let described = crate::hir::system::Described {
+        resources: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| d.resources)
+            .filter_map(|r| match &r.ty {
+                mirui_schema::api::TyRef::Named(p) => Some(p.name.to_string()),
+                _ => None,
+            })
+            .collect(),
+        events: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| d.events)
+            .map(|e| e.name.to_string())
+            .collect(),
+    };
+    let krate = Crate::build(root_path, root_text, loader, described, &mut diagnostics);
     let program = check_crate(&krate, catalog, &mut diagnostics);
     FrontendOutput {
         program,
@@ -1116,8 +1124,13 @@ impl<'a> Cx<'a> {
                         Ok(
                             ComposeParamKind::Query(_)
                             | ComposeParamKind::ResourceRead(_)
-                            | ComposeParamKind::Commands,
+                            | ComposeParamKind::Commands
+                            | ComposeParamKind::Event(_),
                         ) => {}
+                        Ok(ComposeParamKind::Entity) => {
+                            let entity = self.catalog.find_type("mirui", "Entity");
+                            params.push(entity.map_or(Ty::Error, |d| self.extern_ty("mirui", d)));
+                        }
                         Ok(ComposeParamKind::ModelRead(ty)) => {
                             let t = self.lower_ty(def.module, None, &ty, def.file, None);
                             params.push(Ty::Ref(true, Box::new(t)));

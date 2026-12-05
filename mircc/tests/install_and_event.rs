@@ -21,7 +21,18 @@ use mirvm::{MirvmAppExt, Module, ModuleResourcesPlugin, Val, VmError, VmRuntime}
 mod native;
 
 fn compile(source: &str) -> Module {
-    let output = Compiler::new().compile_str(source).expect("compile module");
+    compile_with(false, source)
+}
+
+/// Compile with the role lowering, or with the typed pipeline owning the
+/// bodies it can compile.
+fn compile_with(typed: bool, source: &str) -> Module {
+    let compiler = if typed {
+        Compiler::new().with_new_pipeline()
+    } else {
+        Compiler::new()
+    };
+    let output = compiler.compile_str(source).expect("compile module");
     Module::from_mrvm(output.mrvm_bytes).expect("verify module")
 }
 
@@ -44,7 +55,18 @@ fn tap(world: &mut World) {
 
 #[test]
 fn named_tap_matches_native_and_discards_commands_on_trap() {
-    let module = compile(include_str!("fixtures/install_and_event.rs"));
+    for typed in [false, true] {
+        named_tap_matches_native_and_discards_commands_on_trap_with(typed);
+    }
+}
+
+fn named_tap_matches_native_and_discards_commands_on_trap_with(typed: bool) {
+    let module = compile_with(typed, include_str!("fixtures/install_and_event.rs"));
+    // The typed pipeline holds the handler's body under its own name.
+    assert_eq!(
+        module.view().unwrap().find_function("tapped").is_some(),
+        typed
+    );
     let mut aot = App::headless(32, 20);
     aot.with_event_capacity(
         EventCapacity::new().commands(CommandCapacity::new().remove::<native::Mark>(1)),
@@ -90,7 +112,13 @@ fn named_tap_matches_native_and_discards_commands_on_trap() {
 
 #[test]
 fn installers_register_private_system_and_timer_with_native_timing() {
-    let module = compile(include_str!("fixtures/install_and_event.rs"));
+    for typed in [false, true] {
+        installers_register_private_system_and_timer_with_native_timing_with(typed);
+    }
+}
+
+fn installers_register_private_system_and_timer_with_native_timing_with(typed: bool) {
+    let module = compile_with(typed, include_str!("fixtures/install_and_event.rs"));
     assert_eq!(module.meta().installs, ["setup"]);
     let mut aot = App::headless(32, 20);
     aot.with_default_systems()
@@ -365,6 +393,12 @@ fn poll_ready_advances_loading_without_app_ticks() {
 
 #[test]
 fn named_value_and_hover_callbacks_receive_notification_payloads() {
+    for typed in [false, true] {
+        named_value_and_hover_callbacks_receive_notification_payloads_with(typed);
+    }
+}
+
+fn named_value_and_hover_callbacks_receive_notification_payloads_with(typed: bool) {
     use mirui::input::event::hover::HoverChanged;
     use mirui::ui::widgets::slider::ValueChanged;
 
@@ -397,7 +431,7 @@ fn named_value_and_hover_callbacks_receive_notification_payloads() {
         app.step();
     }
 
-    let module = compile(include_str!("fixtures/install_and_event.rs"));
+    let module = compile_with(typed, include_str!("fixtures/install_and_event.rs"));
     let capacity = EventCapacity::new()
         .commands(CommandCapacity::new().remove::<native::Mark>(1))
         .notifications::<ValueChanged>(1)

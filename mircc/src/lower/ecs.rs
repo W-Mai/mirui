@@ -73,7 +73,8 @@ enum EcsFnContext {
     Scheduled,
     Animation(u16),
     Install(String),
-    Event(u16),
+    /// A handler of the event, and the typed function holding its body.
+    Event(u16, Option<u16>),
 }
 
 pub(super) fn named_factory<'a>(
@@ -1418,14 +1419,20 @@ impl super::Lowerer {
         event: &miril::module::EventFnIr,
         event_id: u16,
     ) -> Result<u16, CompileError> {
-        let name = self.next_synth_name(&event.name.to_string());
+        let short = event.name.to_string();
+        let typed = self.typed_system(&if prefix.is_empty() {
+            short.clone()
+        } else {
+            format!("{prefix}::{short}")
+        });
+        let name = self.next_synth_name(&short);
         let (_, desc, _) = self.compile_ecs_fn(
             prefix,
             &name,
             &event.params,
             &event.body,
             SystemDesc::default(),
-            EcsFnContext::Event(event_id),
+            EcsFnContext::Event(event_id, typed),
         )?;
         Ok(desc.fn_idx)
     }
@@ -1449,6 +1456,10 @@ impl super::Lowerer {
             EcsFnContext::Scheduled if !desc.timer => self.typed_system(&name),
             _ => None,
         };
+        let typed_handler = match context {
+            EcsFnContext::Event(_, typed) => typed,
+            _ => None,
+        };
         let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
         fc.module_path = prefix.into();
         let mut env = ComposeEnv {
@@ -1457,7 +1468,7 @@ impl super::Lowerer {
         };
         let mut enum_signature = String::new();
         let event_id = match context {
-            EcsFnContext::Event(id) => Some(id),
+            EcsFnContext::Event(id, _) => Some(id),
             _ => None,
         };
         fc.named_event = event_id.and_then(mirui_schema::event::EventId::from_u16);
@@ -1601,7 +1612,27 @@ impl super::Lowerer {
             let signature = super::types::fnv1a64(enum_signature.as_bytes());
             return Ok((name, desc, signature));
         }
-        if let Some(type_id) = animation {
+        if let Some(fn_idx) = typed_handler {
+            // The typed function takes the installation parameters and the
+            // entity in declaration order; the rest it reads itself.
+            let mut arg = 0u8;
+            let mut argc = 0u8;
+            for param in params {
+                match param.kind {
+                    ComposeParamKind::ModelRead(_) | ComposeParamKind::Plain(_) => {
+                        fc.emit(Inst::new(Op::LoadComposeArg, arg, 0));
+                        arg += 1;
+                    }
+                    ComposeParamKind::Entity => {
+                        fc.emit(Inst::op(Op::ReadSelfEntity));
+                    }
+                    _ => continue,
+                }
+                argc += 1;
+            }
+            fc.emit(Inst::new(Op::Call, argc, fn_idx));
+            fc.emit(Inst::op(Op::Pop));
+        } else if let Some(type_id) = animation {
             fc.compile_animation_body(type_id, params, body)?;
         } else {
             fc.record_idle_requirements(body, &mut desc);
