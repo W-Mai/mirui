@@ -5,29 +5,42 @@
 use std::collections::BTreeMap;
 
 use mircc::new_pipeline::{self, Input};
-use miril::thir::{ExprKind, Lit, Program, UiNode, WidgetNode};
+use miril::thir::{ExprKind, Program, UiNode, WidgetNode};
 use mirui_schema::api::CallableRef;
 
 const SOURCE: &str = r#"
+use mirui::types::transform::Transform;
+
 #[model]
 struct Counter {
     count: i32,
 }
 
 #[compose(export)]
-fn card(on: bool, rank: i32, counter: model!(Counter)) -> Entity {
+fn card(shift: i32, counter: model!(Counter)) -> Entity {
     ui! {
-        Column (id: "card") {
-            Text ("hello")
-            Switch (on: on, visible: true)
-            TabBar (count: 3, selected: 1)
+        Column () {
+            View (transform: Transform::translate(Fixed::from_int(shift), Fixed::from_int(4)))
+            Scroll (transform: Transform::scale(Fixed::ONE, Fixed::from_int(2))) {
+                Row ()
+            }
         }
     }
 }
 
 #[compose]
 fn bound(counter: model!(Counter)) {
-    ui! { Text (text: $ format!("{}", counter.count)) }
+    ui! { Column (width: $ counter.count) }
+}
+
+#[compose]
+fn styled() {
+    ui! { Column (width: 10) }
+}
+
+#[compose]
+fn text() {
+    ui! { Text ("hi") }
 }
 "#;
 
@@ -75,32 +88,32 @@ fn the_tree_resolves_through_the_catalog() {
         .find(|f| f.name == "card")
         .expect("card is typed");
     assert!(card.compose);
-    assert_eq!(card.params.len(), 3);
+    assert_eq!(card.params.len(), 2);
     let ExprKind::Ui(tree) = &card.body.value.kind else {
         panic!("the body is a ui! tree");
     };
     assert_eq!(tree.nodes.len(), 1);
     let column = widget(&tree.nodes[0]);
     assert_eq!(spawned(column), "Column");
-    assert_eq!(column.id.as_deref(), Some("card"));
     assert!(column.props.is_empty());
     let kids: Vec<&WidgetNode> = column.children.iter().map(widget).collect();
     assert_eq!(
         kids.iter().map(|w| spawned(w)).collect::<Vec<_>>(),
-        ["Text", "Switch", "TabBar"]
+        ["View", "Scroll"]
     );
-    // The positional argument sets the primary prop, a common one.
-    assert_eq!(props(kids[0]), [("text", false)]);
-    assert_eq!(props(kids[1]), [("on", true), ("visible", false)]);
-    assert_eq!(props(kids[2]), [("count", true), ("selected", true)]);
-    let ExprKind::Lit(Lit::Int(3)) = kids[2].props[0].value.kind else {
-        panic!("count is the literal 3");
-    };
-    assert_eq!(kids[2].props[0].value.ty.to_string(), "u8");
+    assert_eq!(props(kids[0]), [("transform", false)]);
+    assert_eq!(props(kids[1]), [("transform", false)]);
+    assert_eq!(spawned(widget(&kids[1].children[0])), "Row");
+    assert_eq!(kids[0].props[0].value.ty.to_string(), "Transform");
 }
 
+/// Attributes whose native lowering the catalog does not describe yet
+/// (bound values, style fields, a widget's text) keep the compose with the
+/// role lowering.
 #[test]
-fn bound_values_stay_with_the_role_lowering() {
+fn undescribed_lowerings_stay_with_the_role_lowering() {
     let program = program();
-    assert!(program.fns.iter().all(|f| f.name != "bound"));
+    for name in ["bound", "styled", "text"] {
+        assert!(program.fns.iter().all(|f| f.name != name), "{name}");
+    }
 }

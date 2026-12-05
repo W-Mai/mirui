@@ -1,8 +1,8 @@
 //! Which `#[compose]` functions the typed pipeline owns: those whose
 //! parameters are models declared in the same file and scalars, and whose
-//! body is one `ui!` tree of widgets the API catalog describes, each
-//! attribute a static value of a prop the catalog lists for the widget.
-//! The role lowering keeps the others.
+//! body is one `ui!` tree of layout widgets the API catalog describes,
+//! where every entry the shared resolver gives a widget lowers to a
+//! described native call. The role lowering keeps the others.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,15 +10,13 @@ use syn::ItemFn;
 
 use super::system::{Described, Locals};
 use crate::compose::{ComposeParamKind, parse_role_type};
-use crate::ui::UiNodeIr;
+use crate::resolve::{Binding, Class, Kind, WidgetPlan};
+use crate::ui::{UiNodeIr, UiWidgetKind};
 
 /// A widget as typed `ui!` code sees it.
 #[derive(Clone, Debug, Default)]
 pub struct WidgetShape {
-    /// The prop a positional argument sets.
-    pub primary: Option<String>,
-    /// The widget's own props and the common props of its namespace whose
-    /// values `ui!` passes as written.
+    /// The widget's own props and the common props of its namespace.
     pub props: BTreeSet<String>,
 }
 
@@ -80,30 +78,31 @@ fn nodes(nodes: &[UiNodeIr], widgets: &BTreeMap<String, WidgetShape>) -> bool {
             let Some(shape) = widgets.get(&w.name.to_string()) else {
                 return false;
             };
-            w.events.is_empty()
+            w.kind == UiWidgetKind::Layout
+                && w.events.is_empty()
                 && w.enchants.is_empty()
                 && w.transitions.is_empty()
                 && w.enter.is_none()
                 && w.exit.is_none()
-                && w.attrs.iter().all(|attr| {
-                    !attr.reactive
-                        && match &attr.name {
-                            Some(name) if name == "id" => matches!(
-                                &attr.value,
-                                syn::Expr::Lit(syn::ExprLit {
-                                    lit: syn::Lit::Str(_),
-                                    ..
-                                })
-                            ),
-                            Some(name) => shape.props.contains(&name.to_string()),
-                            None => shape
-                                .primary
-                                .as_ref()
-                                .is_some_and(|p| shape.props.contains(p)),
-                        }
-                })
+                && lowered(&w.resolve(), shape)
                 && self::nodes(&w.children, widgets)
         }
         _ => false,
     })
+}
+
+/// Whether every entry of `plan` has a native lowering the catalog
+/// describes: the widget's defaults come with its spawn callable, and a
+/// static property value goes through the prop's apply callable.
+fn lowered(plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool {
+    plan.errors.is_empty()
+        && plan.entries.iter().all(|entry| match &entry.kind {
+            Kind::Default(_) => true,
+            Kind::Authored(a) => {
+                a.binding == Binding::Static
+                    && matches!(a.class, Class::Property(_))
+                    && shape.props.contains(&a.name)
+            }
+            Kind::Inferred(_) => false,
+        })
 }

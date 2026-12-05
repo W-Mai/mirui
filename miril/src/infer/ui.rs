@@ -2,11 +2,12 @@
 //! grammar, each widget and prop resolved through the API catalog and each
 //! attribute value checked against its prop's type.
 
-use mirui_schema::api::{CallableRef, WidgetDesc};
+use mirui_schema::api::CallableRef;
 
 use super::expr::{FnCx, err_expr, mk};
 use crate::diag::Span;
 use crate::diag::codes;
+use crate::resolve::Class;
 use crate::thir::{Expr, ExprKind, NativeRef, Ty, UiNode, UiProp, UiTree, WidgetNode};
 use crate::ui::{UiNodeIr, WidgetNodeIr};
 
@@ -50,25 +51,22 @@ impl FnCx<'_, '_> {
     }
 
     /// The widget of the first namespace that describes `name`.
-    fn find_widget(&self, name: &str) -> Option<(NativeRef, &'static WidgetDesc)> {
+    fn find_widget(&self, name: &str) -> Option<NativeRef> {
         let catalog = self.cx.catalog;
         catalog.descriptions().iter().find_map(|d| {
             let entry = catalog.find_widget(d.namespace, name)?;
-            Some((
-                NativeRef {
-                    namespace: entry.namespace,
-                    id: entry.id?,
-                    item: CallableRef::WidgetSpawn(entry.item),
-                },
-                entry.item,
-            ))
+            Some(NativeRef {
+                namespace: entry.namespace,
+                id: entry.id?,
+                item: CallableRef::WidgetSpawn(entry.item),
+            })
         })
     }
 
     fn ui_widget(&mut self, w: &WidgetNodeIr) -> Option<WidgetNode> {
         let name = w.name.to_string();
         let span = self.span(&w.name);
-        let Some((spawn, desc)) = self.find_widget(&name) else {
+        let Some(spawn) = self.find_widget(&name) else {
             self.error(
                 codes::UNRESOLVED_NAME,
                 span,
@@ -76,38 +74,18 @@ impl FnCx<'_, '_> {
             );
             return None;
         };
-        let mut id = None;
+        let plan = w.resolve();
         let mut props = Vec::new();
-        for attr in w.attrs.iter() {
-            let at = match &attr.name {
-                Some(n) => self.span(n),
-                None => self.span(&attr.value),
+        // The widget's defaults (`Kind::Default`) come with its spawn.
+        for (authored, at) in plan.authored() {
+            let at = Span::of(self.file, at);
+            let Class::Property(_) = authored.class else {
+                unreachable!("the typed `#[compose]` predicate admits only static properties");
             };
-            let prop = match (&attr.name, desc.primary_prop) {
-                (Some(n), _) if n == "id" => {
-                    match &attr.value {
-                        syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Str(s),
-                            ..
-                        }) => id = Some(s.value()),
-                        _ => self.error(codes::TYPE_MISMATCH, at, "an `id` is a string literal"),
-                    }
-                    continue;
-                }
-                (Some(n), _) => n.to_string(),
-                (None, Some(primary)) => primary.to_string(),
-                (None, None) => {
-                    self.error(
-                        codes::WRONG_ARG_COUNT,
-                        at,
-                        format!("`{name}` takes no positional argument"),
-                    );
-                    continue;
-                }
-            };
+            let prop = &authored.name;
             let catalog = self.cx.catalog;
             let Some((entry, item)) = catalog
-                .find_prop(spawn.namespace, &name, &prop)
+                .find_prop(spawn.namespace, &name, prop)
                 .and_then(|e| Some((e, catalog.callable(e.namespace, e.id?)?)))
             else {
                 self.error(
@@ -118,7 +96,7 @@ impl FnCx<'_, '_> {
                 continue;
             };
             let ty = self.cx.ty_from_ref(&entry.item.ty, at);
-            let value = self.ui_value(&attr.value, &ty);
+            let value = self.ui_value(authored.value, &ty);
             props.push(UiProp {
                 apply: NativeRef {
                     namespace: entry.namespace,
@@ -131,25 +109,31 @@ impl FnCx<'_, '_> {
         let children = self.ui_nodes(&w.children);
         Some(WidgetNode {
             spawn,
-            id,
+            id: None,
             props,
             children,
             span,
         })
     }
 
-    /// An attribute value as the prop type `ty`; a string prop also takes a
-    /// `&str`, as `ui!` converts it.
+    /// An attribute value as the prop type `ty`, converted as `ui!` does
+    /// with `Into::into`: through a described `From` impl of the prop type,
+    /// and from `&str` to `String`.
     fn ui_value(&mut self, value: &syn::Expr, ty: &Ty) -> Expr {
-        if *ty != Ty::String {
-            return self.expr_coerce(value, ty);
-        }
         let e = self.expr(value, None);
-        if matches!(self.shallow(&e.ty), Ty::Ref(_, inner) if *inner == Ty::Str) {
+        let found = self.shallow(&e.ty);
+        let target = self.shallow(ty);
+        if target == Ty::String && matches!(&found, Ty::Ref(_, inner) if **inner == Ty::Str) {
             let span = e.span;
             let v = self.fresh_ident("text");
             let body: syn::Expr = syn::parse_quote!(#v.to_string());
             return self.with_bindings(vec![(v, e, false)], &body, Some(ty), span);
+        }
+        if let Ty::Extern(x) = &target
+            && found != target
+        {
+            let span = e.span;
+            return self.described_into(e, x, span);
         }
         self.coerce(e, ty)
     }

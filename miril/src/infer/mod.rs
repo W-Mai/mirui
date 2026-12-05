@@ -138,39 +138,19 @@ pub fn check_source(
 }
 
 /// The widgets of `catalog` by name (the first namespace that describes a
-/// name wins, as in [`ui`]), with the props whose values typed `ui!` code
-/// passes unchanged: booleans, integers and strings.
+/// name wins, as in [`ui`]) with their props.
 fn described_widgets(
     catalog: &dyn ApiCatalog,
 ) -> BTreeMap<String, crate::hir::compose::WidgetShape> {
-    use mirui_schema::api::TyRef;
-    let plain = |p: &&mirui_schema::api::PropDesc| {
-        matches!(
-            p.ty,
-            TyRef::Bool
-                | TyRef::I8
-                | TyRef::I16
-                | TyRef::I32
-                | TyRef::I64
-                | TyRef::U8
-                | TyRef::U16
-                | TyRef::U32
-                | TyRef::U64
-                | TyRef::Str
-                | TyRef::String
-        )
-    };
     let mut out = BTreeMap::new();
     for d in catalog.descriptions() {
         for w in d.widgets {
             out.entry(w.name.to_string())
                 .or_insert_with(|| crate::hir::compose::WidgetShape {
-                    primary: w.primary_prop.map(str::to_string),
                     props: w
                         .props
                         .iter()
                         .chain(d.common_props)
-                        .filter(plain)
                         .map(|p| p.name.to_string())
                         .collect(),
                 });
