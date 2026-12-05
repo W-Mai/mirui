@@ -20,7 +20,7 @@ struct NodeSlot<M: Model> {
     generation: Cell<u64>,
 }
 
-pub(super) struct ListState<M: Model> {
+pub(in crate::core::model) struct ListState<M: Model> {
     pub(super) owner: BindingOwner,
     identity: u64,
     pub(super) revision: Cell<u64>,
@@ -33,7 +33,7 @@ pub(super) struct ListState<M: Model> {
 }
 
 impl<M: Model> ListState<M> {
-    pub(super) fn node(&self, index: usize) -> Rc<ChildNode<M>> {
+    pub(in crate::core::model) fn node(&self, index: usize) -> Rc<ChildNode<M>> {
         self.nodes.borrow()[index].node.clone()
     }
 
@@ -41,7 +41,7 @@ impl<M: Model> ListState<M> {
         self.nodes.borrow()[index].generation.set(generation);
     }
 
-    pub(super) fn generation(&self, index: usize) -> Option<u64> {
+    pub(in crate::core::model) fn generation(&self, index: usize) -> Option<u64> {
         self.nodes
             .borrow()
             .get(index)
@@ -197,7 +197,7 @@ impl<M: Model> ListState<M> {
 
 /// Prepared child storage for a model list.
 #[doc(hidden)]
-pub struct ListChildren<M: Model>(pub(super) Rc<ListState<M>>);
+pub struct ListChildren<M: Model>(pub(in crate::core::model) Rc<ListState<M>>);
 
 impl<M: Model> ModelChildren<ModelList<M>> for ListChildren<M> {
     fn register<R: Model, P: ModelPath<R, Target = ModelList<M>>>(

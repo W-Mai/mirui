@@ -15,8 +15,8 @@ use mirui_schema::prop::PropId;
 use mirui_schema::widget::WidgetId;
 use mirvm::error::{VerifyError, VmError};
 use mirvm::format::{
-    BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, ModuleBuilder, Op,
-    VerifyLimits, verify_module,
+    BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, ModelSchema,
+    ModuleBuilder, Op, VerifyLimits, verify_module,
 };
 use mirvm::linker::HostComposeBridge;
 use mirvm::runtime::{FnId, MirvmAppExt, VmRuntime};
@@ -169,12 +169,31 @@ fn verifier_rejects_forged_entity_and_handle_constants_and_model_defaults() {
             }
         }
     };
+    // Owned lists: any number of models may list one, and list edges count
+    // toward cycles and depth like owned instances.
+    let list = ModelSchema::CHILD_LIST;
+    let listed = |n: usize| {
+        move |i: usize| {
+            if i + 1 < n {
+                vec![list | (i as u16 + 1)]
+            } else {
+                vec![]
+            }
+        }
+    };
     assert!(chain(deepest + 1, &linked(deepest + 1)).is_ok());
+    assert!(chain(deepest + 1, &listed(deepest + 1)).is_ok());
+    assert!(chain(3, &|i| if i < 2 { vec![list | 2] } else { vec![] }).is_ok());
+    assert!(chain(2, &|i| if i == 0 { vec![1, list | 1] } else { vec![] }).is_ok());
     for bad in [
         chain(deepest + 2, &linked(deepest + 2)),
+        chain(deepest + 2, &listed(deepest + 2)),
         chain(2, &|i| vec![1 - i as u16]),
+        chain(2, &|i| vec![list | (1 - i as u16)]),
+        chain(1, &|_| vec![list]),
         chain(3, &|i| if i < 2 { vec![2] } else { vec![] }),
         chain(1, &|_| vec![7]),
+        chain(1, &|_| vec![list | 7]),
     ] {
         assert!(
             matches!(bad, Err(VerifyError::InvalidModelChild { .. })),

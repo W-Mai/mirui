@@ -22,6 +22,36 @@ use crate::val::{HandleKind, Val, ValTag};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModelSlotId(pub u32);
 
+/// Live model slots a runtime can hold: the slot index of a handle is 16
+/// bits, the other 32 its generation.
+pub const MAX_MODEL_SLOTS: u32 = 1 << 16;
+
+impl ModelSlotId {
+    /// The handle of this slot at `generation` (0 for a declaration's
+    /// instance): the index in the low half of `data`, the generation's high
+    /// half in its high half and its low half in `flags`.
+    pub(crate) fn handle(self, generation: u32) -> Val {
+        let mut handle = Val::handle(
+            HandleKind::ModelSlot,
+            (self.0 & 0xffff) | (generation & 0xffff_0000),
+        );
+        handle.flags = generation as u16;
+        handle
+    }
+
+    /// The slot and generation `handle` names.
+    pub(crate) fn of_handle(handle: Val) -> Option<(Self, u32)> {
+        (handle.tag == ValTag::Handle as u8 && handle.aux == HandleKind::ModelSlot as u8).then(
+            || {
+                (
+                    Self(handle.data & 0xffff),
+                    (handle.data & 0xffff_0000) | u32::from(handle.flags),
+                )
+            },
+        )
+    }
+}
+
 impl crate::val::IntoVal for ModelSlotId {
     fn into_val(self) -> Val {
         Val::handle(crate::val::HandleKind::ModelSlot, self.0)
@@ -43,6 +73,9 @@ pub struct DynamicField {
 /// runtime.
 #[derive(Default)]
 pub(crate) struct DynPublish {
+    /// The slot of the instance, so the item of a native list tells which
+    /// slot holds its fields.
+    pub(crate) slot: Cell<u32>,
     dirty_low: Cell<u64>,
     dirty_overflow: RefCell<Vec<u64>>,
     /// Per field, the `Signal` of an observed field.
@@ -118,6 +151,10 @@ impl mirui::core::model::ErasedModelHost for DynPublish {
     fn discard(&self) {
         self.clear();
     }
+
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
 }
 
 #[derive(Clone)]
@@ -133,6 +170,18 @@ pub struct DynamicModelSlot {
     /// The storage key of a persistent root instance.
     #[cfg(feature = "persistence")]
     pub(crate) persistence: Option<crate::persist::SlotPersistence>,
+    /// Whether this is an item of an owned model list (or an instance an
+    /// item owns), created by `ModelList::new_item` rather than one per
+    /// model declaration.
+    pub(crate) item: bool,
+    /// Bumped when an item slot is released; an item's handle carries it,
+    /// so a handle to a removed item never names the item that reuses the
+    /// slot. A slot whose generation reaches its limit is never reused,
+    /// so it never wraps.
+    pub(crate) generation: u32,
+    /// For an item, the slot of each owned instance of its schema (none
+    /// for an owned list), in schema order.
+    pub(crate) children: Vec<Option<ModelSlotId>>,
 }
 
 impl DynamicModelSlot {
@@ -161,7 +210,15 @@ impl DynamicModelSlot {
             model: None,
             #[cfg(feature = "persistence")]
             persistence: None,
+            item: false,
+            generation: 0,
+            children: Vec::new(),
         }
+    }
+
+    /// The handle bytecode addresses this instance by.
+    pub(crate) fn handle(&self, id: ModelSlotId) -> Val {
+        id.handle(self.generation)
     }
 
     /// The host the instance's native node publishes through.
@@ -297,6 +354,10 @@ impl DynamicModelSlot {
         #[cfg(feature = "persistence")]
         {
             self.persistence = None;
+        }
+        self.children = Vec::new();
+        if self.item {
+            self.generation = self.generation.saturating_add(1);
         }
     }
 }

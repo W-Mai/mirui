@@ -17,6 +17,7 @@
 //! slot owned by the calling frame.
 
 mod fmt;
+pub(crate) mod model_list;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1472,6 +1473,18 @@ fn vec_from_elem(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 
 /// Every intrinsic, sorted by name.
 const TABLE: &[(&str, Thunk)] = &[
+    ("Model::child", model_list::child),
+    ("ModelList::clear", model_list::clear),
+    ("ModelList::get", model_list::get),
+    ("ModelList::len", model_list::len),
+    ("ModelList::move_to", model_list::move_to),
+    ("ModelList::remove", model_list::remove),
+    ("ModelList::reserve", model_list::reserve),
+    ("ModelList::retain", model_list::retain),
+    ("ModelList::rotate_left", model_list::rotate_left),
+    ("ModelList::swap", model_list::swap),
+    ("ModelList::try_insert", model_list::try_insert),
+    ("ModelList::try_push", model_list::try_push),
     ("String::add", string_add),
     ("String::as_str", string_as_str),
     ("String::capacity", string_capacity),
@@ -1662,7 +1675,7 @@ mod tests {
 
     #[test]
     fn ids_resolve_by_name() {
-        assert_eq!(intrinsic_id("String::add"), Some(0));
+        assert_eq!(intrinsic_id("Model::child"), Some(0));
         assert_eq!(
             intrinsic_id("vec::push_handle"),
             Some(TABLE.len() as u16 - 1)

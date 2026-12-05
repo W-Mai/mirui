@@ -12,9 +12,10 @@ use core::any::Any;
 use core::cell::{OnceCell, RefCell};
 
 use super::{
-    BindingOwner, ChildNode, Model, ModelChildren, ModelHandle, ModelItemId, ModelList,
-    ModelListOwned, ModelMetadata, ModelMethods, ModelPath, ModelRef, ModelRoot, ModelUpdate,
-    ModelWatch, OwnedModel, OwnedStorage, RegisteredModel, projection::RootPath,
+    BindingOwner, ChildNode, Model, ModelAccess, ModelChildren, ModelHandle, ModelItemId,
+    ModelList, ModelListHandle, ModelListOwned, ModelMetadata, ModelMethods, ModelPath, ModelRef,
+    ModelRoot, ModelUpdate, ModelWatch, OwnedModel, OwnedStorage, RegisteredModel,
+    projection::RootPath,
 };
 use crate::core::reactive::ModelSource;
 
@@ -29,6 +30,10 @@ pub trait ErasedModelHost {
     /// Forget the fields written since the last publish without notifying
     /// anyone: the root rejected the update that wrote them.
     fn discard(&self);
+
+    /// The host itself, so its owner can tell which of its instances an
+    /// item of an owned list is.
+    fn as_any(&self) -> &dyn Any;
 }
 
 /// One dynamic instance and what it owns, by the order its schema lists it.
@@ -622,6 +627,14 @@ impl From<DynRoot> for DynOwned {
     }
 }
 
+impl core::ops::Deref for DynOwned {
+    type Target = DynRoot;
+
+    fn deref(&self) -> &DynRoot {
+        &self.0.value
+    }
+}
+
 impl OwnedModel for DynOwned {
     type Data = DynRoot;
 
@@ -806,6 +819,14 @@ impl DynModel {
         self.root().ready_path(&RootPath, write)
     }
 
+    /// Whether an operation through a [`list`](Self::list) handle would run
+    /// instead of panicking: as [`ready(true)`](Self::ready), except that a
+    /// list being iterated is the operation's own
+    /// [`CollectionError::Iterating`](super::CollectionError::Iterating).
+    pub fn can_update(&self) -> bool {
+        self.root().can_update()
+    }
+
     /// This instance's value inside `root`, its tree's root value; none for
     /// a removed list item.
     pub fn locate<'a>(&self, root: &'a DynRoot) -> Option<&'a DynRoot> {
@@ -827,6 +848,88 @@ impl DynModel {
         Some(value)
     }
 
+    /// Item `id` of this instance's owned list `list`, when this instance
+    /// is that item of `owner`.
+    pub fn item_of(&self, owner: &Self, list: u16) -> Option<ModelItemId> {
+        let (last, parent) = self.steps.split_last()?;
+        match *last {
+            DynStep::Item(index, id)
+                if index == list && self.same_tree(owner) && parent == owner.steps.as_slice() =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
+    /// The registered metadata of this instance, when it is still in its
+    /// tree.
+    fn with_metadata(&self, read: &mut dyn FnMut(&ModelMetadata<DynRoot>)) {
+        fn walk(
+            metadata: &ModelMetadata<DynRoot>,
+            steps: &[DynStep],
+            read: &mut dyn FnMut(&ModelMetadata<DynRoot>),
+        ) {
+            let Some((step, rest)) = steps.split_first() else {
+                read(metadata);
+                return;
+            };
+            match (*step, metadata.children().nodes()) {
+                (DynStep::Child(i), nodes) => {
+                    if let Some(DynChildNode::Model(node)) = nodes.get(usize::from(i)) {
+                        walk(node.metadata(), rest, read);
+                    }
+                }
+                (DynStep::Item(list, id), nodes) => {
+                    if let Some(DynChildNode::List(node)) = nodes.get(usize::from(list)) {
+                        let state = &node.metadata().children().0;
+                        if state.generation(id.slot) == Some(id.generation) {
+                            walk(state.node(id.slot).metadata(), rest, read);
+                        }
+                    }
+                }
+            }
+        }
+        ModelAccess::metadata(self.root(), &mut |metadata| {
+            walk(metadata, &self.steps, read);
+        });
+    }
+
+    /// The registered handle of this instance's owned list `index`, whose
+    /// operations each run as an update of the tree, as a declared model's
+    /// list handle's do; none for a removed item or a list the schema does
+    /// not have.
+    pub fn list(&self, index: u16) -> Option<ModelListHandle<DynRoot>> {
+        let mut out = None;
+        self.with_metadata(&mut |metadata| {
+            if let Some(DynChildNode::List(node)) =
+                metadata.children().nodes().get(usize::from(index))
+            {
+                out = Some(node.handle());
+            }
+        });
+        out
+    }
+
+    /// Read this instance's owned list `index` outside an update, tracking
+    /// its structure as a declared model's list handle's reads do; none for
+    /// a removed item or a list the schema does not have.
+    ///
+    /// # Panics
+    ///
+    /// When [`ready(false)`](Self::ready) is false.
+    pub fn read_list<O>(
+        &self,
+        index: u16,
+        read: impl FnOnce(&ModelList<DynRoot>) -> O,
+    ) -> Option<O> {
+        let handle = self.list(index)?;
+        Some(super::read_model(&handle, |value, metadata| {
+            metadata.sources[0].track();
+            read(value)
+        }))
+    }
+
     /// Read the tree's root value outside an update.
     ///
     /// # Panics
@@ -835,7 +938,7 @@ impl DynModel {
     pub fn read<O>(&self, read: impl FnOnce(&DynRoot) -> O) -> O {
         let mut read = Some(read);
         let mut out = None;
-        super::ModelAccess::read(self.root(), &mut |value, _| {
+        ModelAccess::read(self.root(), &mut |value, _| {
             out = read.take().map(|read| read(value));
         });
         out.expect("the root was read")
@@ -894,6 +997,10 @@ mod tests {
 
         fn discard(&self) {
             self.discarded.set(self.discarded.get() + 1);
+        }
+
+        fn as_any(&self) -> &dyn core::any::Any {
+            self
         }
     }
 
@@ -1024,5 +1131,53 @@ mod tests {
         assert!(root.read(|value| item.locate(value).is_some()));
         assert!(root.read(|value| root.item(0, first).locate(value).is_none()));
         assert_eq!(item_hosts[1].published.get(), 2);
+    }
+
+    #[test]
+    fn list_reads_track_its_structure_and_handle_edits_are_updates() {
+        use crate::core::reactive::{Computed, with_world_scope};
+        let mut app = crate::app::App::headless(32, 32);
+        let root_host = Rc::new(Host::default());
+        let item_host = Rc::new(Host::default());
+        let root = Rc::new(DynModel::register(
+            &mut app.world,
+            DynNode {
+                host: root_host.clone(),
+                children: alloc::vec![DynChildInit::List(Vec::new())],
+            },
+        ));
+        let watched = root.clone();
+        let len = with_world_scope(&mut app.world, || {
+            Computed::new(move || watched.read_list(0, super::ModelList::len).unwrap())
+        });
+        assert_eq!(len.get(), 0);
+        let list = root.list(0).unwrap();
+        assert_eq!(
+            list.try_push(DynRoot::new(leaf(&item_host)))
+                .err()
+                .map(|e| e.0),
+            Some(super::super::CollectionError::Capacity)
+        );
+        assert_eq!(
+            root_host.published.get(),
+            0,
+            "a rejected edit publishes nothing"
+        );
+        list.reserve(1).unwrap();
+        let id = list
+            .try_push(DynRoot::new(leaf(&item_host)))
+            .unwrap_or_else(|_| panic!("push"));
+        assert_eq!(len.get(), 1, "the read tracked the list's structure");
+        assert_eq!(item_host.published.get(), 1);
+        let item = root.item(0, id);
+        assert_eq!(item.item_of(&root, 0), Some(id));
+        assert_eq!(item.item_of(&root, 1), None);
+        assert!(item.list(0).is_none(), "a leaf owns no list");
+        assert!(list.remove(id).unwrap().is_some());
+        assert_eq!(len.get(), 0);
+        assert!(root.can_update());
+        assert!(!crate::core::model::with_model_read_only(
+            || root.can_update()
+        ));
     }
 }

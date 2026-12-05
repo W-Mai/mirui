@@ -21,8 +21,9 @@ use crate::val::{Val, ValTag};
 /// payload slots `LoadEventField` 5 to 12 read; revision 10 the `lang`
 /// intrinsics `Vec::take_at` and `Vec::drain_settle`, which renumber the
 /// intrinsics after them; revision 11 the owned children of a model schema;
-/// revision 12 the `lang` intrinsic `Vec::try_reserve`.
-pub const MRVM_FORMAT_MINOR: u16 = 12;
+/// revision 12 the `lang` intrinsic `Vec::try_reserve`; revision 14 owned
+/// model lists in a model schema.
+pub const MRVM_FORMAT_MINOR: u16 = 14;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -701,15 +702,24 @@ pub struct ModelSchema {
     /// [`ModelSchema::NO_INIT`] to keep the schema defaults.
     pub init_fn: u16,
     pub fields: Vec<ModelFieldSchema>,
-    /// The models this one owns (`model!(owned Child)` fields), by model
-    /// index. A model has at most one owner, and a chain of owners is
-    /// acyclic and at most [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH)
-    /// deep.
+    /// What this model owns (`model!(owned Child)` and
+    /// `model!(owned ModelList<Item>)` fields), by model index, a list
+    /// flagged with [`CHILD_LIST`](Self::CHILD_LIST). A model is an owned
+    /// instance of at most one model, and chains of ownership are acyclic
+    /// and at most [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH) long.
     pub children: Vec<u16>,
 }
 
 impl ModelSchema {
     pub const NO_INIT: u16 = u16::MAX;
+    /// Flag of a [`children`](Self::children) entry that owns a
+    /// `ModelList` of the model it names rather than one instance.
+    pub const CHILD_LIST: u16 = 1 << 15;
+
+    /// Whether `entry` owns a list, and the model it names.
+    pub const fn child_entry(entry: u16) -> (bool, u16) {
+        (entry & Self::CHILD_LIST != 0, entry & !Self::CHILD_LIST)
+    }
 }
 
 /// How a Model holds one persisted field.
@@ -1539,7 +1549,10 @@ pub struct ComponentFieldSchema {
 impl ComponentFieldSchema {
     pub(crate) fn accepts(self, val: Val) -> bool {
         if self.ty_tag == ValTag::Handle as u8 {
-            return val.motion_slot().is_some();
+            // A motion slot, or a model handle (a plain value, as a native
+            // model handle is).
+            return val.motion_slot().is_some()
+                || crate::model::ModelSlotId::of_handle(val).is_some();
         }
         if val.is_none() {
             return self.ty_tag & OPTIONAL_COMPONENT_FIELD != 0
@@ -2822,34 +2835,52 @@ fn verify_model_watch(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(),
     Ok(())
 }
 
-/// Each model has at most one owner, and following owners from any model
-/// ends within [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH) steps,
-/// so ownership is acyclic and its trees are shallow enough to register.
+/// Each model is an owned instance of at most one model (any number of
+/// models may own lists of it), and the chains of owned instances and list
+/// items below any model are acyclic and at most
+/// [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH) long, so ownership
+/// trees are finite and shallow enough to register.
 fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
     let count = usize::from(view.model_count());
-    let mut owner: Vec<Option<u16>> = alloc::vec![None; count];
-    for (model_idx, model) in view.iter_models().flatten().enumerate() {
+    let models: Vec<_> = view.iter_models().flatten().collect();
+    let mut owned = alloc::vec![false; count];
+    for (model_idx, model) in models.iter().enumerate() {
         let model_index = model_idx as u16;
-        for child in model.children() {
-            let slot = owner
+        for entry in model.children() {
+            let (list, child) = ModelSchema::child_entry(entry);
+            let seen = owned
                 .get_mut(usize::from(child))
                 .ok_or(VerifyError::InvalidModelChild { model_index })?;
-            if slot.replace(model_index).is_some() {
+            if !list && core::mem::replace(seen, true) {
                 return Err(VerifyError::InvalidModelChild { model_index });
             }
         }
     }
-    for start in 0..count {
-        let mut current = start;
-        let mut depth = 0;
-        while let Some(parent) = owner[current] {
-            depth += 1;
-            if depth > mirui::core::model::DYN_MAX_DEPTH {
-                return Err(VerifyError::InvalidModelChild {
-                    model_index: parent,
-                });
+    // The longest chain below each model, relaxed until it settles; one
+    // that still grows after `count` rounds runs through a cycle.
+    let mut below = alloc::vec![0usize; count];
+    for round in 0..=count {
+        let mut changed = false;
+        for (model_idx, model) in models.iter().enumerate() {
+            for entry in model.children() {
+                let (_, child) = ModelSchema::child_entry(entry);
+                let depth = below[usize::from(child)] + 1;
+                if depth > below[model_idx] {
+                    below[model_idx] = depth;
+                    changed = true;
+                }
+                if depth > mirui::core::model::DYN_MAX_DEPTH {
+                    return Err(VerifyError::InvalidModelChild {
+                        model_index: model_idx as u16,
+                    });
+                }
             }
-            current = usize::from(parent);
+        }
+        if !changed {
+            break;
+        }
+        if round == count {
+            return Err(VerifyError::InvalidModelChild { model_index: 0 });
         }
     }
     Ok(())
@@ -2901,6 +2932,7 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
                     .nth(usize::from(entry.model))
                     .flatten()
                     .is_some_and(|model| model.children().any(|c| c == child));
+                // A record nests an owned instance, never a list entry.
                 if !listed.contains(&child) || !owned {
                     return Err(VerifyError::InvalidModelPersist { index: entry.model });
                 }
@@ -7298,5 +7330,25 @@ mod module_event_format_tests {
             verify_module(&twice.encode(), &limits).err(),
             Some(VerifyError::InvalidModuleEvent { index: 1 })
         );
+    }
+}
+
+#[cfg(test)]
+mod component_handle_tests {
+    use super::*;
+    use crate::model::ModelSlotId;
+
+    #[test]
+    fn a_handle_field_holds_a_model_handle_as_a_plain_value() {
+        let field = ComponentFieldSchema {
+            name_str_idx: 0,
+            ty_tag: ValTag::Handle as u8,
+            enum_hash: 0,
+            default_val: Val::UNIT,
+        };
+        assert!(field.accepts(ModelSlotId(3).handle(0)));
+        assert!(field.accepts(ModelSlotId(3).handle(0x0001_0002)));
+        assert!(!field.accepts(Val::handle(crate::val::HandleKind::StringSlot, 3)));
+        assert!(!field.accepts(Val::i32(3)));
     }
 }

@@ -626,6 +626,7 @@ fn tight_limits_run_a_representative_callback() {
         value_stack_slots: 1024,
         string_bytes: 8 * 1024,
         heap_bytes: 8 * 1024,
+        ..VmLimits::default()
     };
     // Value stack, one module's strings and heap fit in 24 KiB of SRAM.
     assert!(limits.ram_bytes() <= 24 * 1024, "{}", limits.ram_bytes());

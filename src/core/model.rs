@@ -30,7 +30,7 @@ pub use set::{ModelSetHandle, ModelSetOwned};
 
 #[doc(hidden)]
 pub use dynamic::{
-    DYN_MAX_DEPTH, DynChildInit, DynModel, DynNode, DynRoot, DynStep, ErasedModelHost,
+    DYN_MAX_DEPTH, DynChildInit, DynModel, DynNode, DynOwned, DynRoot, DynStep, ErasedModelHost,
 };
 #[doc(hidden)]
 pub use identity::ModelRef;
@@ -535,6 +535,17 @@ impl<M: Model> ModelRoot<M> {
             && crate::core::reactive::current_world_id().is_none_or(|a| a == owner)
             && !self.updating.get()
             && path.metadata(&self.metadata, |metadata| metadata.children.is_writable())
+            && self.value.try_borrow_mut().is_ok()
+    }
+
+    /// [`ready_path`](Self::ready_path) for a write, without the check
+    /// that no list on the path is being iterated.
+    fn can_update(&self) -> bool {
+        self.generation().is_some()
+            && !self.poisoned.get()
+            && crate::core::reactive::model_writes_allowed()
+            && crate::core::reactive::current_world_id().is_none_or(|a| a == self.metadata.owner)
+            && !self.updating.get()
             && self.value.try_borrow_mut().is_ok()
     }
 

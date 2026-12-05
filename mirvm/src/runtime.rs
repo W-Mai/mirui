@@ -419,12 +419,13 @@ pub(crate) struct CommitSite {
 
 /// [`LoadedModule::commit_selectors`] of `view`. A function's commits all
 /// address its own instance, so the first one tells.
-/// The owned instances of each owner among `slots` (a module's instances by
-/// model index), by slot.
+/// What each owner among `slots` (a module's instances by model index)
+/// owns, by slot: its owned instances, and the item models of its lists
+/// (flagged `true`).
 fn model_tree_shape(
     view: ModuleView<'_>,
     slots: &[ModelSlotId],
-) -> Vec<(ModelSlotId, Vec<ModelSlotId>)> {
+) -> Vec<(ModelSlotId, Vec<(bool, ModelSlotId)>)> {
     let mut shape: Vec<_> = view
         .iter_models()
         .flatten()
@@ -433,7 +434,10 @@ fn model_tree_shape(
         .map(|(model, &slot)| {
             let children = model
                 .children()
-                .filter_map(|child| slots.get(usize::from(child)).copied())
+                .filter_map(|entry| {
+                    let (list, child) = ModelSchema::child_entry(entry);
+                    Some((list, *slots.get(usize::from(child))?))
+                })
                 .collect();
             (slot, children)
         })
@@ -780,6 +784,16 @@ pub struct VmRuntime {
     modules: Vec<LoadedModule>,
     model_slots: Vec<DynamicModelSlot>,
     free_model_slots: Vec<ModelSlotId>,
+    /// Released item slots, reused only by items so that a handle to a
+    /// removed item (checked by generation) never names another instance.
+    free_item_slots: Vec<ModelSlotId>,
+    /// The root value of each tree whose update a mutating method is
+    /// running, innermost last; set only while that update runs.
+    pub(crate) open_roots: Vec<crate::lang::model_list::OpenRoot>,
+    /// The host of the placeholder an open root value leaves behind.
+    pub(crate) placeholder_host: Rc<dyn mirui::core::model::ErasedModelHost>,
+    /// The item slots a list operation dropped, reused between operations.
+    pub(crate) dropped_items: Vec<ModelSlotId>,
     signal_slots: Vec<Option<DynamicSignalSlot>>,
     free_signal_slots: Vec<u32>,
     pub(crate) string_slots: Vec<Option<DynamicStringSlot>>,
@@ -857,6 +871,15 @@ pub struct VmLimits {
     pub string_bytes: u32,
     /// Bytes of each module's heap vectors (`Vec<T>`).
     pub heap_bytes: u32,
+    /// Live model instances of every module together: one per model
+    /// declaration, `ModelList` item and instance an item owns. At most
+    /// [`MAX_MODEL_SLOTS`](crate::model::MAX_MODEL_SLOTS); a new item past
+    /// it fails as an allocation would.
+    pub model_slots: u32,
+    /// Times one item slot is reused before it retires, so a handle to a
+    /// removed item never names a later one (as a native list slot retires
+    /// when its generation is exhausted). At most `u32::MAX`.
+    pub item_generations: u32,
 }
 
 impl VmLimits {
@@ -879,6 +902,8 @@ impl Default for VmLimits {
             // 128 string slots of the former 256-byte cap.
             string_bytes: 128 * 256,
             heap_bytes: 16 * 1024,
+            model_slots: crate::model::MAX_MODEL_SLOTS,
+            item_generations: u32::MAX,
         }
     }
 }
@@ -1512,6 +1537,10 @@ impl VmRuntime {
             modules: Vec::new(),
             model_slots: Vec::new(),
             free_model_slots: Vec::new(),
+            free_item_slots: Vec::new(),
+            open_roots: Vec::new(),
+            placeholder_host: Rc::new(crate::model::DynPublish::default()),
+            dropped_items: Vec::new(),
             signal_slots: Vec::new(),
             free_signal_slots: Vec::new(),
             string_slots: Vec::new(),
@@ -1554,8 +1583,10 @@ impl VmRuntime {
 
     /// Register the native nodes of the trees whose roots are among `roots`,
     /// in `slots`, a module's instances by model index: one tree per
-    /// instance no other owns, its owned instances as child nodes in schema
-    /// order. A root that had a save candidate keeps it on its new node.
+    /// instance no other owns, its owned instances as child nodes and its
+    /// lists as empty lists, in schema order. A model that only ever is a
+    /// list item has no tree of its own. A root that had a save candidate
+    /// keeps it on its new node.
     fn register_model_trees(
         &mut self,
         world: &mut World,
@@ -1566,7 +1597,8 @@ impl VmRuntime {
         let models: Vec<_> = view.iter_models().flatten().collect();
         let mut owned = alloc::vec![false; slots.len()];
         for model in &models {
-            for child in model.children() {
+            for entry in model.children() {
+                let (_, child) = ModelSchema::child_entry(entry);
                 if let Some(owned) = owned.get_mut(usize::from(child)) {
                     *owned = true;
                 }
@@ -1600,13 +1632,21 @@ impl VmRuntime {
         index: usize,
     ) -> Option<mirui::core::model::DynNode> {
         let host = self.get_model_slot(*slots.get(index)?)?.host();
-        let children = models.get(index).map_or_else(Vec::new, |model| {
-            model
-                .children()
-                .filter_map(|child| self.model_node(models, slots, usize::from(child)))
-                .map(mirui::core::model::DynChildInit::Model)
-                .collect()
-        });
+        let mut children = Vec::new();
+        for entry in models
+            .get(index)
+            .into_iter()
+            .flat_map(|model| model.children())
+        {
+            children.push(match ModelSchema::child_entry(entry) {
+                (true, _) => mirui::core::model::DynChildInit::List(Vec::new()),
+                (false, child) => mirui::core::model::DynChildInit::Model(self.model_node(
+                    models,
+                    slots,
+                    usize::from(child),
+                )?),
+            });
+        }
         Some(mirui::core::model::DynNode { host, children })
     }
 
@@ -1620,8 +1660,9 @@ impl VmRuntime {
         node: DynModel,
     ) {
         if let Some(model) = models.get(index) {
-            for (i, child) in (0u16..).zip(model.children()) {
-                if slots.get(usize::from(child)).is_some() {
+            for (i, entry) in (0u16..).zip(model.children()) {
+                let (list, child) = ModelSchema::child_entry(entry);
+                if !list && slots.get(usize::from(child)).is_some() {
                     self.assign_model_nodes(models, slots, usize::from(child), node.child(i));
                 }
             }
@@ -1631,24 +1672,80 @@ impl VmRuntime {
         }
     }
 
-    fn alloc_model_slot(&mut self, slot: DynamicModelSlot) -> ModelSlotId {
-        if let Some(slot_id) = self.free_model_slots.pop() {
-            self.model_slots[slot_id.0 as usize] = slot;
+    pub(crate) fn alloc_model_slot(&mut self, mut slot: DynamicModelSlot) -> ModelSlotId {
+        let free = if slot.item {
+            &mut self.free_item_slots
+        } else {
+            &mut self.free_model_slots
+        };
+        let slot_id = if let Some(slot_id) = free.pop() {
+            let old = &mut self.model_slots[slot_id.0 as usize];
+            slot.generation = old.generation;
+            *old = slot;
             slot_id
         } else {
             let slot_id = ModelSlotId(self.model_slots.len() as u32);
             self.model_slots.push(slot);
             slot_id
-        }
+        };
+        self.model_slots[slot_id.0 as usize]
+            .publish
+            .slot
+            .set(slot_id.0);
+        slot_id
     }
 
-    fn release_model_slot(&mut self, slot_id: ModelSlotId) {
+    pub(crate) fn release_model_slot(&mut self, slot_id: ModelSlotId) {
         if let Some(slot) = self.model_slots.get_mut(slot_id.0 as usize)
             && slot.owner_module.is_some()
         {
+            let item = slot.item;
             slot.release();
-            self.free_model_slots.push(slot_id);
+            if item {
+                if slot.generation < self.vm_limits.item_generations {
+                    self.free_item_slots.push(slot_id);
+                }
+            } else {
+                self.free_model_slots.push(slot_id);
+            }
         }
+    }
+
+    /// Whether `count` more item slots fit the runtime's slot limit.
+    pub(crate) fn can_alloc_item_slots(&self, count: usize) -> bool {
+        let limit = self
+            .vm_limits
+            .model_slots
+            .min(crate::model::MAX_MODEL_SLOTS) as usize;
+        let fresh = limit.saturating_sub(self.model_slots.len());
+        self.free_item_slots.len() + fresh >= count
+    }
+
+    /// Release an item slot and the values its fields own; the instances
+    /// it owns are released with it, as the dropped native item held them.
+    pub(crate) fn release_item_slot(&mut self, slot_id: ModelSlotId) {
+        let Some(slot) = self.model_slots.get_mut(slot_id.0 as usize) else {
+            return;
+        };
+        let Some(module) = slot.owner_module.filter(|_| slot.item) else {
+            return;
+        };
+        let values: Vec<Val> = slot.fields.iter().map(|field| field.value).collect();
+        for value in values {
+            if value.as_string_slot().is_ok() || value.as_vec_handle().is_some() {
+                self.drop_value(module, value);
+            }
+        }
+        self.release_model_slot(slot_id);
+    }
+
+    /// The item slots of module `module_id`.
+    fn item_slots_of(&self, module_id: ModuleId) -> Vec<ModelSlotId> {
+        (0u32..)
+            .zip(&self.model_slots)
+            .filter(|(_, slot)| slot.item && slot.owner_module == Some(module_id))
+            .map(|(id, _)| ModelSlotId(id))
+            .collect()
     }
 
     pub(crate) fn alloc_signal(
@@ -3244,8 +3341,10 @@ impl VmRuntime {
         let old_namespace = self.modules[mod_pos].namespace.clone();
         let old_revision = self.modules[mod_pos].revision;
         let existing_slots = self.modules[mod_pos].model_slots.clone();
+        let existing_items = self.item_slots_of(module_id);
         let old_slots_snapshot: Vec<(ModelSlotId, DynamicModelSlot)> = existing_slots
             .iter()
+            .chain(&existing_items)
             .map(|&sid| (sid, self.model_slots[sid.0 as usize].clone()))
             .collect();
 
@@ -3317,13 +3416,36 @@ impl VmRuntime {
                 updated_slots.push(slot_id);
             }
         }
+        // Items take the fields of their model of the same name; those whose
+        // model is gone are released with the old module.
+        let mut dropped_items = Vec::new();
+        for &sid in &existing_items {
+            let name = self.model_slots[sid.0 as usize].name.clone();
+            let Some(model) = new_models
+                .iter()
+                .find(|model| new_view.get_str(model.name_str_idx) == Some(name.as_str()))
+            else {
+                dropped_items.push(sid);
+                continue;
+            };
+            let new_fields: Vec<_> = (0..model.field_count)
+                .filter_map(|fidx| model.get_field(fidx))
+                .map(|field| {
+                    let fname = new_view.get_str(field.name_str_idx).expect("verified str");
+                    (fname, field.default_val, field.flags)
+                })
+                .collect();
+            self.model_slots[sid.0 as usize].migrate_schema(&new_fields, old_view, new_view);
+        }
         // Instances keep their native nodes while the ownership trees keep
-        // their shape; otherwise the module's trees register again.
+        // their shape; otherwise the module's trees register again, their
+        // lists empty, and the items of the old trees are released.
         if model_tree_shape(old_view, &existing_slots) == model_tree_shape(new_view, &updated_slots)
         {
             self.register_model_trees(world, new_view, &updated_slots, &newly_allocated_slots);
         } else {
             self.register_model_trees(world, new_view, &updated_slots, &updated_slots);
+            dropped_items.clone_from(&existing_items);
         }
         self.install_documents(world, module_id, new_view, &updated_slots);
 
@@ -3427,7 +3549,8 @@ impl VmRuntime {
         // Release old compose-local handles before remounting (preventing cap exhaustion on reload
         // and preserving fresh handles created during remount), while keeping any handles referenced
         // by `old_slots_snapshot` alive until commit in case remount rolls back.
-        let retained_slots = self.modules[mod_pos].model_slots.clone();
+        let mut retained_slots = self.modules[mod_pos].model_slots.clone();
+        retained_slots.extend(self.item_slots_of(module_id));
         let (mut keep_signals, mut keep_strings, mut keep_motions) =
             self.collect_retained_handles(world, module_id, &retained_slots);
         let mut snapshot_only_signals = Vec::new();
@@ -3601,7 +3724,8 @@ impl VmRuntime {
             );
             failed_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
             self.resync_module_timers(world, mod_pos);
-            let restored_slots = self.modules[mod_pos].model_slots.clone();
+            let mut restored_slots = self.modules[mod_pos].model_slots.clone();
+            restored_slots.extend(self.item_slots_of(module_id));
             let (keep_sig, keep_str, keep_mot) =
                 self.collect_retained_handles(world, module_id, &restored_slots);
             self.reclaim_unreachable(world, module_id, &restored_slots, &[]);
@@ -3648,6 +3772,9 @@ impl VmRuntime {
                 self.release_model_slot(sid);
             }
         }
+        for sid in dropped_items {
+            self.release_item_slot(sid);
+        }
         for id in snapshot_only_signals {
             if let Some(slot) = self.signal_slots.get_mut(id as usize)
                 && slot.as_ref().is_some_and(|s| s.owner_module == module_id)
@@ -3668,7 +3795,8 @@ impl VmRuntime {
             self.motions
                 .release(module_id, Val::handle(crate::val::HandleKind::Motion, id));
         }
-        let committed_slots = self.modules[mod_pos].model_slots.clone();
+        let mut committed_slots = self.modules[mod_pos].model_slots.clone();
+        committed_slots.extend(self.item_slots_of(module_id));
         self.release_documents(module_id, &committed_slots);
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
         #[cfg(feature = "persistence")]
@@ -3985,6 +4113,9 @@ impl VmRuntime {
         }
         for slot_id in &loaded.model_slots {
             self.release_model_slot(*slot_id);
+        }
+        for slot_id in self.item_slots_of(module_id) {
+            self.release_model_slot(slot_id);
         }
         remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);

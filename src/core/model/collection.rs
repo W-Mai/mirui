@@ -17,6 +17,7 @@ pub struct ModelItemEffect<E> {
 }
 
 /// A collection operation that could not be completed.
+#[mirui::native(path = "core::model")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CollectionError {
     Capacity,

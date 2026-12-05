@@ -474,11 +474,15 @@ fn call_in_update(
         return Err(error);
     }
     let mut outcome = None;
-    model.update(|_| {
+    model.update(|root| {
+        // The VM edits the root value (its owned lists) while the method
+        // runs; it holds it until then.
+        let open = crate::lang::model_list::open(rt, &model, root);
         let result = call_frame_plain(rt, world, call, fuel).and_then(|(base, count)| {
             let accepted = finish_update(rt, world, &call, fuel, slot, site, base, count)?;
             Ok(((base, count), accepted))
         });
+        crate::lang::model_list::close(rt, open, root);
         let accepted = matches!(result, Ok((_, true)));
         outcome = Some(result.map(|(results, _)| results));
         accepted
@@ -4618,15 +4622,9 @@ fn resolve_model_slot_by(
         }
     } else if aux >= 0x80 {
         let local_idx = usize::from(aux & 0x7f);
-        if let Some(local) = local(local_idx) {
-            if local.tag == ValTag::Handle as u8 && local.aux == HandleKind::ModelSlot as u8 {
-                ModelSlotId(local.data)
-            } else {
-                return Err(VmError::ModelSlotNotFound);
-            }
-        } else {
-            return Err(VmError::ModelSlotNotFound);
-        }
+        let handle = local(local_idx).ok_or(VmError::ModelSlotNotFound)?;
+        return crate::lang::model_list::slot_of_handle(rt, module_id, handle)
+            .ok_or(VmError::ModelSlotNotFound);
     } else {
         rt.get_module(module_id)
             .and_then(|m| m.model_slots.get(usize::from(aux)).copied())

@@ -20,6 +20,7 @@ crate::native_manifest! {
         crate::core::reactive::Signal,
         crate::core::cache::handle::Handle,
         crate::core::model::collection::ModelItemId,
+        crate::core::model::collection::CollectionError,
         crate::input::event::scroll::components::ScrollOffset,
         crate::input::event::scroll::commands::ScrollTarget,
         crate::input::event::scroll::commands::ScrollPosition,
