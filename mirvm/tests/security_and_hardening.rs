@@ -1172,6 +1172,11 @@ fn verifier_checks_branch_ops() {
                 first_bp,
                 count,
             },
+            BlueprintOp::RebuildBranch {
+                select_fn,
+                first_bp,
+                count,
+            },
         ]
     };
     for op in ops(0, 1, 2) {

@@ -15,8 +15,9 @@ use crate::val::{Val, ValTag};
 /// with any other revision are rejected: revision 1 introduced slot-width
 /// function headers, typed numeric instructions, constant data, references
 /// and native calls; revision 2 added Model initialisers and persistence;
-/// revision 5 added the option arguments of a described event binding.
-pub const MRVM_FORMAT_MINOR: u16 = 5;
+/// revision 5 added the option arguments of a described event binding;
+/// revision 6 added `RebuildBranch`.
+pub const MRVM_FORMAT_MINOR: u16 = 6;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1385,6 +1386,16 @@ pub enum BlueprintOp {
         first_bp: u16,
         count: u8,
     },
+    /// In a maintenance effect of the current parent, run `select_fn` (as
+    /// for `BindBranches`) and mount blueprint `first_bp + i` anew on every
+    /// run, retiring the roots the previous run mounted; the roots keep the
+    /// op's place among their siblings: a `$ match` whose patterns bind,
+    /// whose arm is built from the values of each run.
+    RebuildBranch {
+        select_fn: u16,
+        first_bp: u16,
+        count: u8,
+    },
     /// End of blueprint stream.
     End,
 }
@@ -1441,6 +1452,7 @@ const BP_TAG_SET_NATIVE_PROP: u8 = 34;
 const BP_TAG_BIND_NATIVE_PROP: u8 = 35;
 const BP_TAG_MOUNT_BRANCH: u8 = 38;
 const BP_TAG_BIND_BRANCHES: u8 = 39;
+const BP_TAG_REBUILD_BRANCH: u8 = 40;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -2535,25 +2547,29 @@ impl Iterator for BlueprintIter<'_> {
                     role,
                 }
             }
-            tag @ (BP_TAG_MOUNT_BRANCH | BP_TAG_BIND_BRANCHES) => {
+            tag @ (BP_TAG_MOUNT_BRANCH | BP_TAG_BIND_BRANCHES | BP_TAG_REBUILD_BRANCH) => {
                 let (Some(select), Some(first), Some([count])) =
                     (self.take(), self.take(), self.take())
                 else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
                 let (select_fn, first_bp) = (u16::from_le_bytes(select), u16::from_le_bytes(first));
-                if tag == BP_TAG_MOUNT_BRANCH {
-                    BlueprintOp::MountBranch {
+                match tag {
+                    BP_TAG_MOUNT_BRANCH => BlueprintOp::MountBranch {
                         select_fn,
                         first_bp,
                         count,
-                    }
-                } else {
-                    BlueprintOp::BindBranches {
+                    },
+                    BP_TAG_BIND_BRANCHES => BlueprintOp::BindBranches {
                         select_fn,
                         first_bp,
                         count,
-                    }
+                    },
+                    _ => BlueprintOp::RebuildBranch {
+                        select_fn,
+                        first_bp,
+                        count,
+                    },
                 }
             }
             BP_TAG_END => BlueprintOp::End,
@@ -4710,6 +4726,11 @@ pub fn verify_module<'a>(
                     select_fn,
                     first_bp,
                     count,
+                }
+                | BlueprintOp::RebuildBranch {
+                    select_fn,
+                    first_bp,
+                    count,
                 } => {
                     let selects = view.get_function(select_fn).is_some_and(|function| {
                         function.param_slots == 0 && function.ret_slots == 1
@@ -5787,11 +5808,16 @@ impl ModuleBuilder {
                         select_fn,
                         first_bp,
                         count,
+                    }
+                    | BlueprintOp::RebuildBranch {
+                        select_fn,
+                        first_bp,
+                        count,
                     } => {
-                        data.push(if matches!(op, BlueprintOp::MountBranch { .. }) {
-                            BP_TAG_MOUNT_BRANCH
-                        } else {
-                            BP_TAG_BIND_BRANCHES
+                        data.push(match op {
+                            BlueprintOp::MountBranch { .. } => BP_TAG_MOUNT_BRANCH,
+                            BlueprintOp::BindBranches { .. } => BP_TAG_BIND_BRANCHES,
+                            _ => BP_TAG_REBUILD_BRANCH,
                         });
                         data.extend_from_slice(&select_fn.to_le_bytes());
                         data.extend_from_slice(&first_bp.to_le_bytes());

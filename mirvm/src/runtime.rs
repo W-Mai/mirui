@@ -526,6 +526,14 @@ enum PendingEffectKind {
         count: u8,
         set: u16,
     },
+    /// The effect of a `RebuildBranch`.
+    Rebuild {
+        select_fn: FnId,
+        first_bp: u16,
+        count: u8,
+        depth: u8,
+        region: mirui::__macro_support::SiblingRegion,
+    },
     Text {
         fn_id: FnId,
     },
@@ -3939,6 +3947,23 @@ impl VmRuntime {
                 } => {
                     self.mount_branches(world, &mut st, current, select_fn, first_bp, count, fuel)?
                 }
+                BlueprintOp::RebuildBranch {
+                    select_fn,
+                    first_bp,
+                    count,
+                } => {
+                    let region = mirui::__macro_support::declare_sibling_region(world, current);
+                    self.pending_effects.push(st.effect(
+                        current,
+                        PendingEffectKind::Rebuild {
+                            select_fn: FnId(select_fn),
+                            first_bp,
+                            count,
+                            depth: st.depth.min(usize::from(u8::MAX)) as u8,
+                            region,
+                        },
+                    ));
+                }
                 BlueprintOp::SetNativeProp { fn_idx } => {
                     st.require_widget()?;
                     st.enter(current);
@@ -4963,6 +4988,7 @@ impl VmRuntime {
             | BlueprintOp::SpawnNative { .. }
             | BlueprintOp::MountBranch { .. }
             | BlueprintOp::BindBranches { .. }
+            | BlueprintOp::RebuildBranch { .. }
             | BlueprintOp::SetNativeProp { .. }
             | BlueprintOp::BindEvent { .. } => unreachable!("handled by mount_blueprint_ops"),
         }
@@ -5811,6 +5837,87 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     world, &branches, previous, next, initial,
                                 );
                                 selected.set(next);
+                            }
+                        });
+                    });
+                }
+                PendingEffectKind::Rebuild {
+                    select_fn,
+                    first_bp,
+                    count,
+                    depth,
+                    region,
+                } => {
+                    // The roots the last run mounted, in one buffer reused
+                    // across runs, as the native expansion keeps them.
+                    let mounted = core::cell::Cell::new(false);
+                    let roots: RefCell<Vec<Entity>> = RefCell::new(Vec::new());
+                    effect_with_role(entity, BindingRole::Maintenance, move || {
+                        with_world(|world| {
+                            if !world.is_alive(entity) {
+                                return;
+                            }
+                            let Ok(mut roots) = roots.try_borrow_mut() else {
+                                return;
+                            };
+                            let ctx = ExecContext {
+                                compose_args,
+                                self_entity: Some(entity),
+                                default_model_slot,
+                                ..ExecContext::default()
+                            };
+                            let next =
+                                VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                    rt.call_inner(world, module_id, select_fn, &[], ctx)
+                                });
+                            let Ok(next) =
+                                next.and_then(|v| v.as_i32().map_err(|_| VmError::TypeMismatch))
+                            else {
+                                return;
+                            };
+                            let initial = !mounted.replace(true);
+                            for root in roots.drain(..) {
+                                if world.is_alive(root) {
+                                    mirui::ui::retire_or_despawn_subtree(world, root);
+                                }
+                            }
+                            let Some(arm) =
+                                u16::try_from(next).ok().filter(|&i| i < u16::from(count))
+                            else {
+                                return;
+                            };
+                            let start = world.get::<Children>(entity).map_or(0, |c| c.0.len());
+                            let built =
+                                VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                    let mut fuel = rt.fuel_budget;
+                                    rt.mount_blueprint_nested(
+                                        world,
+                                        module_id,
+                                        entity,
+                                        first_bp + arm,
+                                        &compose_args,
+                                        &mut fuel,
+                                        usize::from(depth) + 1,
+                                    )
+                                });
+                            if built.is_err() {
+                                cleanup_spawned_children(world, entity, start);
+                                return;
+                            }
+                            if let Some(children) = world.get::<Children>(entity) {
+                                roots.extend_from_slice(children.0.get(start..).unwrap_or(&[]));
+                            }
+                            mirui::__macro_support::place_sibling_region(
+                                world,
+                                entity,
+                                region,
+                                roots.iter().copied(),
+                            );
+                            install_pending_effects(world);
+                            if !initial {
+                                for &root in roots.iter() {
+                                    mirui::__macro_support::queue_pending_enter(world, root);
+                                }
                             }
                         });
                     });
