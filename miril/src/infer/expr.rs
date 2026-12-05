@@ -1825,6 +1825,16 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let r = self.auto_deref_operand(r);
         let lt = self.shallow(&l.ty);
         let rt = self.shallow(&r.ty);
+        // `Fixed` against an `i32`, as the native `PartialOrd<i32>` impls
+        // compare.
+        let fixed = |t: &Ty| matches!(t, Ty::Extern(x) if is_fixed(x));
+        let int = |cx: &Self, t: &Ty| *t == Ty::Int(IntTy::I32) || cx.vars.is_int_var(t);
+        if fixed(&lt) && int(self, &rt) {
+            return self.fixed_int_comparison(op, l, r, false, span);
+        }
+        if int(self, &lt) && fixed(&rt) {
+            return self.fixed_int_comparison(op, l, r, true, span);
+        }
         // Strings: compare as `&str`.
         let is_strish = |t: &Ty| {
             matches!(t, Ty::String)
@@ -1886,18 +1896,26 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         match &t {
             Ty::Extern(x) => {
-                if matches!(op, BinOp::Eq | BinOp::Ne)
-                    && x.desc
-                        .derives
-                        .contains(mirui_schema::api::Derives::PARTIAL_EQ)
-                {
-                    // Through the described `eq` / `ne`; a fieldless enum
-                    // without them compares its tag.
-                    let name = if op == BinOp::Eq { "eq" } else { "ne" };
+                use mirui_schema::api::Derives;
+                let (derive, trait_name) = match op {
+                    BinOp::Eq | BinOp::Ne => (Derives::PARTIAL_EQ, "PartialEq"),
+                    _ => (Derives::PARTIAL_ORD, "PartialOrd"),
+                };
+                if x.desc.derives.contains(derive) {
+                    // Through the described `eq` / `ne` / `lt` / ..; a
+                    // fieldless enum without them compares its tag.
+                    let name = match op {
+                        BinOp::Eq => "eq",
+                        BinOp::Ne => "ne",
+                        BinOp::Lt => "lt",
+                        BinOp::Le => "le",
+                        BinOp::Gt => "gt",
+                        _ => "ge",
+                    };
                     let x = *x;
                     let entry = self.cx.catalog.find_callable(x.namespace, &mut |c| {
                         matches!(c, mirui_schema::api::CallableRef::Method { owner, item }
-                            if owner.trait_name == Some("PartialEq")
+                            if owner.trait_name == Some(trait_name)
                                 && matches!(&owner.self_ty,
                                     mirui_schema::api::TyRef::Named(p) if p.name == x.desc.name)
                                 && item.name == name
@@ -1925,11 +1943,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
                             span,
                         );
                     }
-                    return mk(
-                        ExprKind::Binary(op, Box::new(l), Box::new(r)),
-                        Ty::Bool,
-                        span,
-                    );
+                    if derive == Derives::PARTIAL_EQ {
+                        return mk(
+                            ExprKind::Binary(op, Box::new(l), Box::new(r)),
+                            Ty::Bool,
+                            span,
+                        );
+                    }
                 }
                 let shown = self.show(&t);
                 self.error(
@@ -2064,6 +2084,108 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     /// Element-wise `==` for `Option`, `Result`, tuples and arrays.
+    /// `l op r` for a `Fixed` and an `i32` (the `i32` on the left when
+    /// `int_left`), exact as the native impls compare: an integer beyond
+    /// the `Fixed` range is greater (or less) than every value, the others
+    /// compare as `Fixed`.
+    fn fixed_int_comparison(
+        &mut self,
+        op: BinOp,
+        l: Expr,
+        r: Expr,
+        int_left: bool,
+        span: Span,
+    ) -> Expr {
+        let i32_ty = Ty::Int(IntTy::I32);
+        let (l, r) = if int_left {
+            (self.coerce(l, &i32_ty), r)
+        } else {
+            (l, self.coerce(r, &i32_ty))
+        };
+        let fixed_ty = if int_left { r.ty.clone() } else { l.ty.clone() };
+        let Ty::Extern(x) = self.shallow(&fixed_ty) else {
+            unreachable!("one operand is `Fixed`");
+        };
+        let a = self.fresh_ident("l");
+        let b = self.fresh_ident("r");
+        let (s1, la) = self.temp_stmt(&a, l, false);
+        let (s2, lb) = self.temp_stmt(&b, r, false);
+        let (fl, il) = if int_left { (lb, la) } else { (la, lb) };
+        let local = |id: LocalId, ty: &Ty| mk(ExprKind::Local(id), ty.clone(), span);
+        let int_lit = |v: i128| mk(ExprKind::Lit(Lit::Int(v)), Ty::Int(IntTy::I32), span);
+        let boolean = |v: bool| mk(ExprKind::Lit(Lit::Bool(v)), Ty::Bool, span);
+        // The ordering of the `Fixed` against the integer when the integer
+        // is out of range: `Less` above it, `Greater` below.
+        let holds = |fixed_less: bool| {
+            let (less, greater) = if int_left {
+                (!fixed_less, fixed_less)
+            } else {
+                (fixed_less, !fixed_less)
+            };
+            match op {
+                BinOp::Lt | BinOp::Le => less,
+                BinOp::Gt | BinOp::Ge => greater,
+                BinOp::Ne => true,
+                _ => false,
+            }
+        };
+        let converted = self.described_into(local(il, &i32_ty), &x, span);
+        let (cl, cr) = if int_left {
+            (converted, local(fl, &fixed_ty))
+        } else {
+            (local(fl, &fixed_ty), converted)
+        };
+        let in_range = mk(
+            ExprKind::Binary(op, Box::new(cl), Box::new(cr)),
+            Ty::Bool,
+            span,
+        );
+        let below = mk(
+            ExprKind::Binary(
+                BinOp::Lt,
+                Box::new(local(il, &i32_ty)),
+                Box::new(int_lit(-32768)),
+            ),
+            Ty::Bool,
+            span,
+        );
+        let above = mk(
+            ExprKind::Binary(
+                BinOp::Gt,
+                Box::new(local(il, &i32_ty)),
+                Box::new(int_lit(32767)),
+            ),
+            Ty::Bool,
+            span,
+        );
+        let inner = mk(
+            ExprKind::If {
+                cond: Box::new(below),
+                then: Box::new(boolean(holds(false))),
+                otherwise: Some(Box::new(in_range)),
+            },
+            Ty::Bool,
+            span,
+        );
+        let value = mk(
+            ExprKind::If {
+                cond: Box::new(above),
+                then: Box::new(boolean(holds(true))),
+                otherwise: Some(Box::new(inner)),
+            },
+            Ty::Bool,
+            span,
+        );
+        mk(
+            ExprKind::Block(Block {
+                stmts: vec![s1, s2],
+                tail: Some(Box::new(value)),
+            }),
+            Ty::Bool,
+            span,
+        )
+    }
+
     /// An operand of a comparison: `a[lo..hi]` compares the sub-slice it
     /// borrows.
     fn compared(&mut self, e: &syn::Expr, expected: Option<&Ty>) -> Expr {
