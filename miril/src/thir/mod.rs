@@ -295,6 +295,18 @@ pub struct UiTree {
 #[derive(Clone, Debug)]
 pub enum UiNode {
     Widget(WidgetNode),
+    Branches(UiBranches),
+}
+
+/// An `if` of a `ui!` tree: `select` (an `i32`) is the index of the arm
+/// to mount, or `-1` for none. Without `$` it is evaluated once and the
+/// chosen arm runs in place; with `$` every arm is built as a cached
+/// branch and `select` re-runs in an effect.
+#[derive(Clone, Debug)]
+pub struct UiBranches {
+    pub reactive: bool,
+    pub select: Expr,
+    pub arms: Vec<Vec<UiNode>>,
 }
 
 /// A widget the catalog describes: spawned under the enclosing node, then
@@ -331,6 +343,10 @@ impl UiTree {
                         out.extend(w.props.iter().map(|p| &p.value));
                         go(&w.children, out);
                     }
+                    UiNode::Branches(b) => {
+                        out.push(&b.select);
+                        b.arms.iter().for_each(|arm| go(arm, out));
+                    }
                 }
             }
         }
@@ -347,6 +363,10 @@ impl UiTree {
                     UiNode::Widget(w) => {
                         out.extend(w.props.iter_mut().map(|p| &mut p.value));
                         go(&mut w.children, out);
+                    }
+                    UiNode::Branches(b) => {
+                        out.push(&mut b.select);
+                        b.arms.iter_mut().for_each(|arm| go(arm, out));
                     }
                 }
             }

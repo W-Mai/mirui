@@ -8,8 +8,10 @@ use super::expr::{FnCx, err_expr, mk};
 use crate::diag::Span;
 use crate::diag::codes;
 use crate::resolve::Class;
-use crate::thir::{Expr, ExprKind, NativeRef, Ty, UiNode, UiProp, UiTree, WidgetNode};
-use crate::ui::{UiNodeIr, WidgetNodeIr};
+use crate::thir::{
+    Expr, ExprKind, IntTy, NativeRef, Ty, UiBranches, UiNode, UiProp, UiTree, WidgetNode,
+};
+use crate::ui::{IfNodeIr, UiNodeIr, WidgetNodeIr};
 
 impl FnCx<'_, '_> {
     /// The value of a `#[compose]` body (a single `ui!`), of type `ret`.
@@ -44,10 +46,33 @@ impl FnCx<'_, '_> {
                         out.push(UiNode::Widget(w));
                     }
                 }
-                _ => unreachable!("the typed `#[compose]` predicate admits only widgets"),
+                UiNodeIr::If(i) => out.push(UiNode::Branches(self.ui_if(i))),
+                _ => unreachable!("the typed `#[compose]` predicate admits only widgets and `if`s"),
             }
         }
         out
+    }
+
+    /// An `if`: its conditions in a cascade giving the index of the first
+    /// arm whose condition holds, as the native expansion tests them, or
+    /// `-1` when no arm does.
+    fn ui_if(&mut self, i: &IfNodeIr) -> UiBranches {
+        let mut select: syn::Expr = syn::parse_quote!(-1);
+        for (index, branch) in i.branches.iter().enumerate().rev() {
+            let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
+            select = match &branch.condition {
+                Some(cond) => syn::parse_quote!(if #cond { #index } else { #select }),
+                None => syn::parse_quote!(#index),
+            };
+        }
+        let select = self.expr(&select, Some(&Ty::Int(IntTy::I32)));
+        let select = self.coerce(select, &Ty::Int(IntTy::I32));
+        let arms = i.branches.iter().map(|b| self.ui_nodes(&b.body)).collect();
+        UiBranches {
+            reactive: i.reactive,
+            select,
+            arms,
+        }
     }
 
     /// The widget of the first namespace that describes `name`.

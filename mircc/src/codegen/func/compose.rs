@@ -6,7 +6,7 @@
 //! `MountBlueprint` forwards as compose arguments; each generated function
 //! loads them back into the compose's own locals before evaluating a value.
 
-use miril::thir::{FnId, LocalId, Ty, UiNode, UiProp, WidgetNode};
+use miril::thir::{Expr, FnId, LocalId, Ty, UiBranches, UiNode, UiProp, WidgetNode};
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, FunctionFlags};
 
@@ -95,7 +95,58 @@ pub(in crate::codegen) fn blueprint(m: &mut ModCx<'_>, id: FnId) -> R<Vec<Bluepr
 fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintOp>) -> R {
     match node {
         UiNode::Widget(w) => widget_ops(m, id, w, ops),
+        UiNode::Branches(b) => branch_ops(m, id, b, ops),
     }
+}
+
+/// An `if`: its selector, and each arm a blueprint of its own; the arms'
+/// blueprints are consecutive.
+fn branch_ops(m: &mut ModCx<'_>, id: FnId, b: &UiBranches, ops: &mut Vec<BlueprintOp>) -> R {
+    let select_fn = select_fn(m, id, &b.select)?;
+    let mut arms = Vec::with_capacity(b.arms.len());
+    for arm in &b.arms {
+        let mut arm_ops = Vec::new();
+        for node in arm {
+            node_ops(m, id, node, &mut arm_ops)?;
+        }
+        arm_ops.push(BlueprintOp::End);
+        arms.push(arm_ops);
+    }
+    let count = u8::try_from(arms.len()).map_err(|_| "an `if` has more than 255 arms")?;
+    let first_bp = push_blueprints(m, arms)?;
+    ops.push(if b.reactive {
+        BlueprintOp::BindBranches {
+            select_fn,
+            first_bp,
+            count,
+        }
+    } else {
+        BlueprintOp::MountBranch {
+            select_fn,
+            first_bp,
+            count,
+        }
+    });
+    Ok(())
+}
+
+/// `fn() -> i32`: the arm an `if` selects.
+fn select_fn(m: &mut ModCx<'_>, id: FnId, select: &Expr) -> R<u16> {
+    let name = format!("{}#select", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = 1;
+    cx.expr_n(select, 1)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    push(m, f)
+}
+
+/// Append `blueprints` to the module; the index of the first.
+fn push_blueprints(m: &mut ModCx<'_>, blueprints: Vec<Vec<BlueprintOp>>) -> R<u16> {
+    let first =
+        u16::try_from(m.module.blueprints.len()).map_err(|_| "more than 65535 blueprints")?;
+    m.module.blueprints.extend(blueprints);
+    Ok(first)
 }
 
 fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<BlueprintOp>) -> R {

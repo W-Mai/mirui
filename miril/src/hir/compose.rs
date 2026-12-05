@@ -1,7 +1,7 @@
 //! Which `#[compose]` functions the typed pipeline owns: those whose
 //! parameters are models declared in the same file and scalars, and whose
-//! body is one `ui!` tree of layout widgets the API catalog describes,
-//! where every entry the shared resolver gives a widget lowers to a
+//! body is one `ui!` tree of layout widgets the API catalog describes and
+//! `if`s, where every entry the shared resolver gives a widget lowers to a
 //! described native call. The role lowering keeps the others.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,6 +104,26 @@ fn nodes(
                 && lowered(&w.resolve(), shape, params)
                 && self::nodes(&w.children, widgets, params)
         }
+        // The native expansion rejects `$` control flow directly inside a
+        // `$ if` arm, and reads a bare-path `$` condition as a signal.
+        UiNodeIr::If(i) => i.branches.iter().all(|b| {
+            b.condition
+                .as_ref()
+                .is_none_or(|c| !i.reactive || !matches!(c, syn::Expr::Path(_)))
+                && (!i.reactive || !reactive_control(&b.body))
+                && self::nodes(&b.body, widgets, params)
+        }),
+        _ => false,
+    })
+}
+
+/// Whether `nodes` hold `$` control flow outside any widget.
+fn reactive_control(nodes: &[UiNodeIr]) -> bool {
+    nodes.iter().any(|node| match node {
+        UiNodeIr::If(i) => i.reactive || i.branches.iter().any(|b| reactive_control(&b.body)),
+        UiNodeIr::Match(m) => m.reactive || m.arms.iter().any(|a| reactive_control(&a.body)),
+        UiNodeIr::Walk(w) => w.reactive || reactive_control(&w.body),
+        UiNodeIr::Niche(n) => reactive_control(&n.body),
         _ => false,
     })
 }

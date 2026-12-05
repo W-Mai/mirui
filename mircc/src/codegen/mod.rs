@@ -257,10 +257,12 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         }
     }
     // A compose's blueprint runs functions generated after every function
-    // with a THIR source.
-    for &id in &composes {
+    // with a THIR source. Blueprint `k` is the `k`th compose's; the arms of
+    // its `if`s follow.
+    cx.module.blueprints = vec![Vec::new(); composes.len()];
+    for (k, &id) in composes.iter().enumerate() {
         match func::compose::blueprint(&mut cx, id) {
-            Ok(ops) => cx.module.blueprints.push(ops),
+            Ok(ops) => cx.module.blueprints[k] = ops,
             Err(e) => errors.push(format!("{}: {e}", program.func(id).name)),
         }
     }
@@ -803,16 +805,23 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     }
 }
 
-/// `ops` with their function operands moved past `fn_base`.
+/// `ops` with their function operands moved past `fn_base` and their
+/// blueprint operands past `bp_base`.
 fn relocate_blueprint(
     ops: &[mirvm::format::BlueprintOp],
     fn_base: u16,
+    bp_base: u16,
 ) -> Result<Vec<mirvm::format::BlueprintOp>, String> {
     use mirvm::format::BlueprintOp;
     let fn_of = |i: u16| {
         fn_base
             .checked_add(i)
             .ok_or_else(|| "function index overflow".to_string())
+    };
+    let bp_of = |i: u16| {
+        bp_base
+            .checked_add(i)
+            .ok_or_else(|| "blueprint index overflow".to_string())
     };
     ops.iter()
         .map(|op| {
@@ -826,6 +835,24 @@ fn relocate_blueprint(
                 BlueprintOp::BindNativeProp { fn_idx, role } => BlueprintOp::BindNativeProp {
                     fn_idx: fn_of(fn_idx)?,
                     role,
+                },
+                BlueprintOp::MountBranch {
+                    select_fn,
+                    first_bp,
+                    count,
+                } => BlueprintOp::MountBranch {
+                    select_fn: fn_of(select_fn)?,
+                    first_bp: bp_of(first_bp)?,
+                    count,
+                },
+                BlueprintOp::BindBranches {
+                    select_fn,
+                    first_bp,
+                    count,
+                } => BlueprintOp::BindBranches {
+                    select_fn: fn_of(select_fn)?,
+                    first_bp: bp_of(first_bp)?,
+                    count,
                 },
                 BlueprintOp::PopWidget => BlueprintOp::PopWidget,
                 BlueprintOp::End => BlueprintOp::End,
@@ -963,10 +990,12 @@ impl CodegenModule {
                 builder.add_native_import(dep, i.local_id, i.param_slots, i.ret_slots)
             })
             .collect();
+        // Added in order, so blueprint `k` lands at `bp_base + k`.
+        let bp_base = builder.next_blueprint();
         let blueprints = self
             .blueprints
             .iter()
-            .map(|ops| Ok(builder.add_blueprint(relocate_blueprint(ops, fn_base)?)))
+            .map(|ops| Ok(builder.add_blueprint(relocate_blueprint(ops, fn_base, bp_base)?)))
             .collect::<Result<Vec<u16>, String>>()?;
         let mut emitted = Vec::with_capacity(self.functions.len());
         for (n, f) in self.functions.iter().enumerate() {

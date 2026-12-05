@@ -71,6 +71,31 @@ crate::dual_module!(module {
             }
         }
     }
+
+    #[compose(export)]
+    pub fn choosing(m: model!(Meter), wide: bool) -> Entity {
+        ui! {
+            Column {
+                if wide {
+                    Row (transform: Transform::translate(Fixed::from_int(7), Fixed::ZERO))
+                    Stack
+                } else {
+                    View
+                }
+                if $ m.n() > 4 {
+                    View (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                } else {
+                    Row {
+                        Spacer
+                    }
+                    Stack
+                }
+                if $ m.n() > 6 {
+                    Spacer
+                }
+            }
+        }
+    }
 });
 
 fn typed() -> Compiler {
@@ -183,4 +208,72 @@ fn bound_values_follow_the_model_like_native() {
             "round {round}: {expected:?}"
         );
     }
+}
+
+#[test]
+fn branches_follow_the_model_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "choosing#select"));
+    for wide in [true, false] {
+        let mut native: Headless = App::headless(80, 40);
+        native.with_default_widgets().with_default_systems();
+        let native_root = native.spawn_root().id();
+        let meter = native.add_model(module::Meter::new()).finish();
+        native.compose(native_root, module::choosing(meter.clone(), wide));
+
+        let mut vm: Headless = App::headless(80, 40);
+        vm.with_default_widgets().with_default_systems();
+        let vm_root = vm.spawn_root().id();
+        let id = vm.load_module(&module).unwrap().id();
+        VmRuntime::mount(&mut vm.world, vm_root, id, "choosing", &[Val::bool(wide)]).unwrap();
+        let slot = vm.module_model_slot(id, "Meter").unwrap();
+
+        // n = 1, 3, 5, 7: the else arm twice, then the first; the last `if`
+        // shows its arm only at 7.
+        let mut shown = Vec::new();
+        for round in 0..4 {
+            if round > 0 {
+                mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
+                vm.call_model_method(id, slot, "bump", &[]).unwrap();
+            }
+            for _ in 0..2 {
+                native.step();
+                vm.step();
+            }
+            let expected = dump_tree(&native.world, native_root);
+            assert_eq!(
+                expected,
+                dump_tree(&vm.world, vm_root),
+                "{wide} round {round}"
+            );
+            assert_eq!(
+                transforms(&native.world, native_root),
+                transforms(&vm.world, vm_root),
+                "{wide} round {round}"
+            );
+            let expected = visible(&native.world, native_root);
+            assert_eq!(
+                expected,
+                visible(&vm.world, vm_root),
+                "{wide} round {round}"
+            );
+            shown.push(expected);
+        }
+        assert_eq!(shown[0], shown[1]);
+        assert_ne!(shown[1], shown[2]);
+        assert_ne!(shown[2], shown[3]);
+    }
+}
+
+/// Whether each widget under `root` is drawn, depth first.
+fn visible(world: &World, root: Entity) -> Vec<bool> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        out.push(!mirui::ui::branch::is_hidden_in_tree(world, entity));
+        if let Some(children) = world.get::<Children>(entity) {
+            stack.extend(children.0.iter().rev());
+        }
+    }
+    out
 }

@@ -57,6 +57,7 @@ fn program() -> Program {
 fn widget(node: &UiNode) -> &WidgetNode {
     match node {
         UiNode::Widget(w) => w,
+        UiNode::Branches(_) => panic!("not a widget"),
     }
 }
 
