@@ -26,6 +26,23 @@ mod ext_own {
         pub fn new(id: u32) -> Self {
             Self { id }
         }
+
+        pub fn plus(&self, other: &Ticket) -> u32 {
+            self.id + other.id
+        }
+
+        pub fn absorb(&mut self, other: &Ticket) {
+            self.id += other.id;
+        }
+
+        pub fn id(&self) -> u32 {
+            self.id
+        }
+    }
+
+    #[mirui::native(path = "")]
+    pub fn pair(a: &Ticket, b: &Ticket) -> u32 {
+        a.id * 100 + b.id
     }
 
     #[mirui::native(path = "")]
@@ -44,11 +61,11 @@ mod ext_own {
         version = 1;
         types: [Ticket];
         impls: [Ticket];
-        fns: [peek, redeem];
+        fns: [peek, redeem, pair];
     }
 }
 
-use ext_own::{ExtOwn, Ticket, peek, redeem};
+use ext_own::{ExtOwn, Ticket, pair, peek, redeem};
 
 fn input(text: &str) -> Result<miril::thir::Program, String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/owned_opaque_moves_input.rs");
@@ -141,6 +158,48 @@ fn borrows_before_the_move_run_like_native() {
         }
     "#;
     assert_eq!(run_probe(source), native());
+}
+
+/// Shared borrows alias as in Rust: `t.plus(&t)` and `pair(&t, &t)`
+/// borrow one ticket twice, and `a.absorb(&b)` changes `a` while `b` is
+/// borrowed.
+#[test]
+fn shared_borrows_of_one_ticket_run_like_native() {
+    fn native() -> i32 {
+        let t = Ticket::new(7);
+        let twice = t.plus(&t);
+        let both = pair(&t, &t);
+        let mut a = Ticket::new(3);
+        let b = Ticket::new(4);
+        a.absorb(&b);
+        a.absorb(&b);
+        (twice + both + a.id() * 1000 + redeem(t)) as i32
+    }
+    let source = r#"
+        use ext_own::{Ticket, pair, redeem};
+
+        fn probe() -> i32 {
+            let t = Ticket::new(7);
+            let twice = t.plus(&t);
+            let both = pair(&t, &t);
+            let mut a = Ticket::new(3);
+            let b = Ticket::new(4);
+            a.absorb(&b);
+            a.absorb(&b);
+            (twice + both + a.id() * 1000 + redeem(t)) as i32
+        }
+    "#;
+    assert_eq!(run_probe(source), native());
+}
+
+/// `t.absorb(&t)` borrows `t` mutably and shared at once, which rustc
+/// rejects (E0502) and the typed front end does too.
+#[test]
+fn an_exclusive_and_a_shared_borrow_of_one_ticket_are_rejected() {
+    let source = "use ext_own::Ticket;\nfn probe() -> i32 { let mut t = Ticket::new(1); t.absorb(&t); t.id() as i32 }\n";
+    let errors = errors(source);
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].contains("error[M0227]"), "{errors:#?}");
 }
 
 #[test]

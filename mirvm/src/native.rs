@@ -404,6 +404,18 @@ impl<'w> NativeCx<'w> {
             .ref_write(reference, extra, value)
     }
 
+    /// The World and the handles at once, without a capability check.
+    fn parts(&mut self) -> (Option<&mut World>, Option<&mut dyn NativeHandles>) {
+        let handles = match self.vm.as_deref_mut() {
+            Some(vm) => Some(vm.handles()),
+            None => self
+                .handles
+                .as_deref_mut()
+                .map(|handles| handles as &mut dyn NativeHandles),
+        };
+        (self.world.as_deref_mut(), handles)
+    }
+
     pub fn handles(&mut self) -> Result<&mut dyn NativeHandles, Trap> {
         match self.vm.as_deref_mut() {
             Some(vm) => Ok(vm.handles()),
@@ -468,8 +480,14 @@ fn word(slot: Val) -> Option<u32> {
     (slot.tag == ValTag::U32 as u8 || slot.tag == ValTag::I32 as u8).then_some(slot.data)
 }
 
+/// Shared access to the opaque handles of one native call
+/// ([`NativeAbi::Shared`]).
+#[derive(Clone, Copy)]
+pub struct SharedHandles<'c>(Option<&'c dyn NativeHandles>);
+
 impl NativeAbi for VmAbi {
     type Cx<'w> = NativeCx<'w>;
+    type Shared<'c> = SharedHandles<'c>;
     type Slot = Val;
     type Trap = Trap;
 
@@ -553,39 +571,71 @@ impl NativeAbi for VmAbi {
     fn put_handle<T: 'static>(cx: &mut NativeCx<'_>, value: T) -> Result<Val, Trap> {
         cx.handles()?.put(Box::new(value))
     }
+    fn shared<'s, T: 'static>(shared: &'s SharedHandles<'_>, slot: Val) -> Result<&'s T, Trap> {
+        shared
+            .0
+            .ok_or(Trap::InvalidHandle)?
+            .get(slot)?
+            .downcast_ref::<T>()
+            .ok_or(Trap::InvalidHandle)
+    }
+    fn with_shared<R>(
+        cx: &mut NativeCx<'_>,
+        f: impl FnOnce(&SharedHandles<'_>) -> R,
+    ) -> Result<R, Trap> {
+        let (_, handles) = cx.parts();
+        Ok(f(&SharedHandles(handles.map(|h| &*h))))
+    }
     fn with_receiver<T: 'static, R>(
         cx: &mut NativeCx<'_>,
         slot: Val,
-        f: impl FnOnce(&T) -> R,
+        f: impl FnOnce(&T, &SharedHandles<'_>) -> R,
     ) -> Result<R, Trap> {
-        let recv = match slot.as_entity() {
-            Some(entity) => NativeCx::world(cx)?
+        let entity = slot.as_entity();
+        if entity.is_some() {
+            cx.check(Caps::READ_WORLD)?;
+        }
+        let (world, handles) = cx.parts();
+        let handles = handles.map(|h| &*h);
+        let recv = match entity {
+            Some(entity) => world
+                .ok_or(Trap::NoWorld)?
                 .get::<T>(entity)
                 .ok_or(Trap::MissingComponent)?,
-            None => cx
-                .handles()?
+            None => handles
+                .ok_or(Trap::InvalidHandle)?
                 .get(slot)?
                 .downcast_ref::<T>()
                 .ok_or(Trap::InvalidHandle)?,
         };
-        Ok(f(recv))
+        Ok(f(recv, &SharedHandles(handles)))
     }
     fn with_receiver_mut<T: 'static, R>(
         cx: &mut NativeCx<'_>,
         slot: Val,
-        f: impl FnOnce(&mut T) -> R,
+        f: impl FnOnce(&mut T, &SharedHandles<'_>) -> R,
     ) -> Result<R, Trap> {
-        let recv = match slot.as_entity() {
-            Some(entity) => NativeCx::world_mut(cx)?
+        if let Some(entity) = slot.as_entity() {
+            cx.check(Caps::WRITE_WORLD)?;
+            let (world, handles) = cx.parts();
+            let recv = world
+                .ok_or(Trap::NoWorld)?
                 .get_mut::<T>(entity)
-                .ok_or(Trap::MissingComponent)?,
-            None => cx
-                .handles()?
-                .get_mut(slot)?
-                .downcast_mut::<T>()
-                .ok_or(Trap::InvalidHandle)?,
-        };
-        Ok(f(recv))
+                .ok_or(Trap::MissingComponent)?;
+            return Ok(f(recv, &SharedHandles(handles.map(|h| &*h))));
+        }
+        // The receiver leaves its entry for the call, so that the other
+        // handles stay shared; a shared argument naming it traps.
+        let handles = cx.handles()?;
+        if !handles.get(slot)?.is::<T>() {
+            return Err(Trap::InvalidHandle);
+        }
+        let mut recv = handles.take(slot)?;
+        let result = recv
+            .downcast_mut::<T>()
+            .map(|recv| f(recv, &SharedHandles(Some(&*handles))));
+        handles.restore(slot, recv)?;
+        result.ok_or(Trap::InvalidHandle)
     }
     fn ref_read(cx: &mut NativeCx<'_>, reference: Val, extra: u32) -> Result<Val, Trap> {
         NativeCx::ref_read(cx, reference, extra)

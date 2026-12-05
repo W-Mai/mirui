@@ -3635,14 +3635,15 @@ fn receivers_borrow_in_place() {
     let mut handles = HandleTable::new();
     let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
     let handle = VmAbi::put_handle(&mut cx, Style::default()).unwrap();
-    VmAbi::with_receiver_mut::<Style, _>(&mut cx, handle, |s| s.border_width = Fixed::ONE).unwrap();
+    VmAbi::with_receiver_mut::<Style, _>(&mut cx, handle, |s, _| s.border_width = Fixed::ONE)
+        .unwrap();
     let row = Val::from_entity(e);
-    VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s| s.clip_children = true).unwrap();
-    let width = VmAbi::with_receiver::<Style, _>(&mut cx, handle, |s| s.border_width).unwrap();
+    VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s, _| s.clip_children = true).unwrap();
+    let width = VmAbi::with_receiver::<Style, _>(&mut cx, handle, |s, _| s.border_width).unwrap();
     assert_eq!(width, Fixed::ONE);
-    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s| s.clip_children).unwrap());
+    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s, _| s.clip_children).unwrap());
     assert_eq!(
-        VmAbi::with_receiver::<Style, _>(&mut cx, Val::from_entity(bare), |_| ()),
+        VmAbi::with_receiver::<Style, _>(&mut cx, Val::from_entity(bare), |_, _| ()),
         Err(Trap::MissingComponent)
     );
     drop(cx);
@@ -3652,9 +3653,9 @@ fn receivers_borrow_in_place() {
 
     // A row receiver changes the World only with write access to it.
     let mut cx = NativeCx::new(&mut app.world, Caps::READ_WORLD).with_handles(&mut handles);
-    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s| s.clip_children).unwrap());
+    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s, _| s.clip_children).unwrap());
     assert!(
-        VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s| s.clip_children = false).is_err()
+        VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s, _| s.clip_children = false).is_err()
     );
 }
 

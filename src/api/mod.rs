@@ -40,6 +40,8 @@ mod route;
 
 pub use abi::CLOSURE_SLOTS as __CLOSURE_SLOTS;
 #[doc(hidden)]
+pub use abi::Lent as __Lent;
+#[doc(hidden)]
 pub use abi::check_slots as __check_slots;
 pub use abi::{ApiType, ApiValue, EventHandler, NativeAbi, NativeFragment, NativeTrap, Thunk};
 pub use manifest::Mirui;

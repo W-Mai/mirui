@@ -35,6 +35,7 @@ const STR_TAG: u8 = 0xFE;
 
 impl NativeAbi for ConstAbi {
     type Cx<'w> = ConstCx;
+    type Shared<'c> = ();
     type Slot = Val;
     type Trap = ConstTrap;
 
@@ -120,17 +121,23 @@ impl NativeAbi for ConstAbi {
     fn put_handle<T: 'static>(_cx: &mut ConstCx, _value: T) -> Result<Val, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
+    fn shared<T: 'static>(_shared: &(), _slot: Val) -> Result<&T, ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
+    fn with_shared<R>(_cx: &mut ConstCx, f: impl FnOnce(&()) -> R) -> Result<R, ConstTrap> {
+        Ok(f(&()))
+    }
     fn with_receiver<T: 'static, R>(
         _cx: &mut ConstCx,
         _slot: Val,
-        _f: impl FnOnce(&T) -> R,
+        _f: impl FnOnce(&T, &()) -> R,
     ) -> Result<R, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
     fn with_receiver_mut<T: 'static, R>(
         _cx: &mut ConstCx,
         _slot: Val,
-        _f: impl FnOnce(&mut T) -> R,
+        _f: impl FnOnce(&mut T, &()) -> R,
     ) -> Result<R, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
