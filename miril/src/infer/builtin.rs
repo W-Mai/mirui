@@ -227,6 +227,22 @@ impl FnCx<'_, '_> {
                         let f = closure!(a(0), [x.clone()]);
                         expand!(recv, false, match #v { Some(#x) => #f, None => None })
                     }
+                    // `Option<Option<T>>` only, as rustc.
+                    "flatten" if want(0, self) => {
+                        let Ty::Option(inner) = t else { unreachable!() };
+                        let it = self.shallow(inner);
+                        let numeric = self.vars.is_int_var(&it) || self.vars.is_float_var(&it);
+                        if numeric || !matches!(it, Ty::Option(_) | Ty::Infer(_)) {
+                            let shown = self.show(t);
+                            self.error(
+                                codes::NO_METHOD,
+                                span,
+                                format!("no method named `flatten` found for `{shown}`"),
+                            );
+                            return Some(err_expr(span));
+                        }
+                        expand!(recv, false, match #v { Some(x) => x, None => None })
+                    }
                     "map_or" if want(2, self) => {
                         let d = a(0)?;
                         let f = closure!(a(1), [x.clone()]);

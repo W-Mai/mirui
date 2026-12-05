@@ -29,6 +29,8 @@ pub(super) const ADAPTERS: &[&str] = &[
     "map",
     "filter",
     "filter_map",
+    "flat_map",
+    "flatten",
     "enumerate",
     "zip",
     "rev",
@@ -956,6 +958,13 @@ impl FnCx<'_, '_> {
                 let c = call(&[cur.clone()])?;
                 quote_spanned!(sp=> let #next = match #c { Some(__mir_v) => __mir_v, None => continue #seg };)
             }
+            // Over `Option` items only: a nested iterator needs a loop of
+            // its own, so other items are rejected as mismatched types.
+            "flat_map" => {
+                let c = call(&[cur.clone()])?;
+                quote_spanned!(sp=> let Some(#next) = (#c) else { continue #seg; };)
+            }
+            "flatten" => quote_spanned!(sp=> let Some(#next) = (#cur) else { continue #seg; };),
             "map_while" => {
                 let c = call(&[cur.clone()])?;
                 quote_spanned!(sp=> let #next = match #c { Some(__mir_v) => __mir_v, None => break #exit };)
