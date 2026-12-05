@@ -72,6 +72,9 @@ pub struct CompiledComposeInfo {
     pub exported: bool,
     pub fn_idx: u16,
     pub plain_params: Vec<(String, String)>,
+    /// Compiled by the role lowering, not by the typed pipeline (always
+    /// true without it).
+    pub role_lowered: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -926,7 +929,8 @@ impl Lowerer {
             } else {
                 format!("{prefix}::{name}")
             };
-            let fn_idx = match self.typed_compose(&export_name) {
+            let typed = self.typed_compose(&export_name);
+            let fn_idx = match typed {
                 Some(index) => index,
                 None => self
                     .compile_compose_fn(&export_name, compose)
@@ -953,6 +957,7 @@ impl Lowerer {
                 exported: compose.exported,
                 fn_idx,
                 plain_params,
+                role_lowered: typed.is_none(),
             });
         }
 

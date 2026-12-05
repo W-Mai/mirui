@@ -30,9 +30,15 @@
 //! `theme`, `input`, `systems`), the gallery demos and the templates are
 //! in; host-side and platform glue (potato-bro's `audio`, `save`, `view`,
 //! the docs examples and the example firmware crates) is out. It prints
-//! the in-scope files passing on the typed pipeline per group, lists the
-//! out-of-scope files once, and limits `--errors` and `--list` to
-//! in-scope files.
+//! the in-scope files per group that compile on the typed pipeline and
+//! those it owns (every `#[compose]` in them compiled by the typed
+//! pipeline, none by the role lowering), lists the out-of-scope files
+//! once, and limits `--errors` and `--list` to in-scope files. Host-side
+//! items are out of scope too, per item: the in-scope groups are checked
+//! from copies (under the target directory) in which the functions whose
+//! signature names `App` (`setup_app`, with its `with_widget`
+//! registrations) and the `DemoSize` constants are blanked out; they are
+//! listed once.
 //!
 //! Both pipelines see the APIs the potato-bro build has: `mirui` with its
 //! `audio` and `persistence` namespaces, and the sprite-stack extension,
@@ -81,11 +87,19 @@ struct Outcome {
     /// Diagnostics in host code (a `lib.rs` / `main.rs` root, `web.rs`);
     /// listed, but not held against the module files.
     host: Vec<String>,
+    /// `#[compose]` functions the role lowering compiled, per file, when
+    /// the crate compiled.
+    role_lowered: BTreeMap<PathBuf, Vec<String>>,
 }
 
 impl Outcome {
     fn passes(&self, file: &Path) -> bool {
         self.other.is_empty() && !self.by_file.contains_key(file)
+    }
+
+    /// The file compiles and the typed pipeline owns all of its composes.
+    fn typed_owned(&self, file: &Path) -> bool {
+        self.passes(file) && !self.role_lowered.contains_key(file)
     }
 
     fn crate_passes(&self) -> bool {
@@ -141,10 +155,34 @@ pub fn run(args: &[String]) -> Result {
         .parent()
         .ok_or("xtask has no parent directory")?
         .to_path_buf();
+    // With `--scoped`, the in-scope groups are checked from copies without
+    // their host-side items.
+    let mut paths = Paths {
+        root: root.clone(),
+        copies: Vec::new(),
+    };
+    let mut host_items = Vec::new();
+    let mut module_part = |name: &str, dir: Option<PathBuf>| -> Result<Option<PathBuf>> {
+        match dir {
+            Some(dir) if scoped && dir.is_dir() => {
+                let copy = scoped_copy_dir(&root)?.join(name);
+                if copy.exists() {
+                    std::fs::remove_dir_all(&copy)?;
+                }
+                copy_without_host_items(&dir, &copy, &mut host_items)?;
+                paths.copies.push((canonical(&copy), dir));
+                Ok(Some(copy))
+            }
+            dir => Ok(dir),
+        }
+    };
+    let gallery = module_part("gallery", Some(root.join("src/gallery/demos")))?.unwrap_or_default();
+    let templates = module_part("templates", templates.map(|dir| dir.join("templates")))?;
+    let potato = module_part("potato-bro", potato)?;
     let groups = [
-        Group::top_level("gallery", &root.join("src/gallery/demos")),
+        Group::top_level("gallery", &gallery),
         Group::recursive("docs", Some(root.join("docs/examples")), "src"),
-        Group::recursive("templates", templates.map(|dir| dir.join("templates")), ""),
+        Group::recursive("templates", templates, ""),
         Group::recursive(
             "examples",
             examples.map(|dir| dir.join("examples")),
@@ -180,18 +218,20 @@ pub fn run(args: &[String]) -> Result {
         };
         let mut shown = Vec::new();
         let mut listed = Vec::new();
-        let (mut in_files, mut in_pass) = (0usize, 0usize);
+        let (mut in_files, mut in_pass, mut in_owned, mut in_fallbacks) = (0, 0, 0, 0);
         for krate in &crates {
             let old = check_old(&compiler, krate);
             let mut new = check_new(&apis, &extra, krate);
             if scoped {
                 for file in &krate.files {
-                    let rel = file.strip_prefix(&root).unwrap_or(file);
+                    let rel = paths.show(file);
                     if in_scope(group.name, file) {
                         in_files += 1;
                         in_pass += usize::from(new.passes(file));
+                        in_owned += usize::from(new.typed_owned(file));
+                        in_fallbacks += new.role_lowered.get(file).map_or(0, Vec::len);
                     } else {
-                        out_of_scope.push(format!("{}: {}", group.name, rel.display()));
+                        out_of_scope.push(format!("{}: {}", group.name, rel));
                     }
                 }
             }
@@ -201,6 +241,8 @@ pub fn run(args: &[String]) -> Result {
             tally.new_crates += usize::from(new.crate_passes());
             if scoped {
                 new.by_file.retain(|file, _| in_scope(group.name, file));
+                new.role_lowered
+                    .retain(|file, _| in_scope(group.name, file));
                 new.host.clear();
             }
             let chosen = if new_pipeline { &new } else { &old };
@@ -217,14 +259,20 @@ pub fn run(args: &[String]) -> Result {
             }
             if list {
                 for (file, errors) in &new.by_file {
-                    let name = file.strip_prefix(&root).unwrap_or(file);
+                    let name = paths.show(file);
                     for error in errors {
-                        listed.push(format!("{}: {error}", name.display()));
+                        listed.push(format!("{}: {error}", name));
                     }
                 }
-                let name = krate.root.strip_prefix(&root).unwrap_or(&krate.root);
+                for (file, composes) in &new.role_lowered {
+                    let name = paths.show(file);
+                    for compose in composes {
+                        listed.push(format!("{}: role-lowered compose `{compose}`", name));
+                    }
+                }
+                let name = paths.show(&krate.root);
                 for error in new.other.iter().chain(&new.host) {
-                    listed.push(format!("{} (crate): {error}", name.display()));
+                    listed.push(format!("{} (crate): {error}", name));
                 }
             }
         }
@@ -240,12 +288,8 @@ pub fn run(args: &[String]) -> Result {
         );
         for (krate, error) in shown {
             if let Some(error) = error {
-                let name = krate.root.strip_prefix(&root).unwrap_or(&krate.root);
-                println!(
-                    "  FAIL {} ({} files): {error}",
-                    name.display(),
-                    krate.files.len()
-                );
+                let name = paths.show(&krate.root);
+                println!("  FAIL {} ({} files): {error}", name, krate.files.len());
             }
         }
         for line in listed {
@@ -253,7 +297,8 @@ pub fn run(args: &[String]) -> Result {
         }
         if scoped {
             scope_lines.push(format!(
-                "{:<12} in scope {in_pass:>4} / {in_files:<4} typed",
+                "{:<12} in scope {in_files:>4}  compiles {in_pass:>4}  typed-owned {in_owned:>4}  \
+                 role-lowered composes {in_fallbacks:>4}",
                 group.name
             ));
         }
@@ -282,6 +327,10 @@ pub fn run(args: &[String]) -> Result {
         println!("\nout of scope ({}):", out_of_scope.len());
         for file in &out_of_scope {
             println!("  {file}");
+        }
+        println!("\nhost-side items, out of scope ({}):", host_items.len());
+        for (file, item) in &host_items {
+            println!("  {}: {item}", paths.show(file));
         }
     }
     if errors {
@@ -595,14 +644,28 @@ fn check_new(
         let input = input(&krate.root, text.as_deref());
         let out = new_pipeline::check(&input, apis)?;
         if out.diagnostics.has_errors() {
-            return Ok(Some(out));
+            return Ok::<_, mircc::CompileError>(Some(out));
         }
         let compiler = with_apis(mircc::Compiler::new().with_new_pipeline(), extra);
-        match &text {
+        let summary = match &text {
             Some(text) => compiler.check_root_text(&krate.root, text),
             None => compiler.check_file(&krate.root),
+        }?;
+        // Each compose the role lowering compiled, at the file of its body.
+        let program = out.program.as_ref();
+        for compose in summary.composes.iter().filter(|c| c.role_lowered) {
+            let file = program
+                .and_then(|p| p.fns.iter().find(|f| f.compose && f.name == compose.name))
+                .map(|f| canonical(Path::new(out.sources.path(f.body.value.span.file))));
+            if let Some(file) = file.filter(|f| units.contains(&f)) {
+                outcome
+                    .role_lowered
+                    .entry(file)
+                    .or_default()
+                    .push(compose.name.clone());
+            }
         }
-        .map(|_| None)
+        Ok(None)
     }));
     match result {
         Ok(Ok(None)) => {}
@@ -662,6 +725,199 @@ fn in_scope(group: &str, file: &Path) -> bool {
     }
 }
 
+/// Shows corpus paths relative to the repository, and copies as the
+/// files they were made from.
+struct Paths {
+    root: PathBuf,
+    /// `(copy, original)` directories.
+    copies: Vec<(PathBuf, PathBuf)>,
+}
+
+impl Paths {
+    fn show(&self, path: &Path) -> String {
+        let original = self
+            .copies
+            .iter()
+            .find_map(|(copy, original)| Some(original.join(path.strip_prefix(copy).ok()?)))
+            .unwrap_or_else(|| path.to_path_buf());
+        let shown = original.strip_prefix(&self.root).unwrap_or(&original);
+        shown.display().to_string()
+    }
+}
+
+fn scoped_copy_dir(root: &Path) -> Result<PathBuf> {
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let dir = target.join("dyn-corpus").join("scoped");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Copy the tree `from` to `to`, Rust files without their host-side items
+/// (see [`without_host_items`]), each recorded in `removed` as
+/// `(file, item)`; other files are linked.
+fn copy_without_host_items(from: &Path, to: &Path, removed: &mut Vec<(PathBuf, String)>) -> Result {
+    let mut files = Vec::new();
+    copy_tree(from, to, &mut files)?;
+    // Imports of a removed function anywhere in the tree go with it.
+    let mut names = BTreeSet::new();
+    for (source, _) in &files {
+        let text = std::fs::read_to_string(source).unwrap_or_default();
+        let (_, items) = without_host_items(&text, &BTreeSet::new());
+        names.extend(
+            items
+                .iter()
+                .filter_map(|i| i.strip_prefix("fn "))
+                .map(String::from),
+        );
+    }
+    for (source, dest) in files {
+        let text = std::fs::read_to_string(&source).unwrap_or_default();
+        let (text, items) = without_host_items(&text, &names);
+        removed.extend(items.into_iter().map(|item| (source.clone(), item)));
+        std::fs::write(&dest, text)?;
+    }
+    Ok(())
+}
+
+/// Create the directories of `from` under `to` and link its files but the
+/// Rust ones, which are returned as `(source, dest)`.
+fn copy_tree(from: &Path, to: &Path, rust: &mut Vec<(PathBuf, PathBuf)>) -> Result {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)?.flatten() {
+        let name = entry.file_name();
+        let (source, dest) = (entry.path(), to.join(&name));
+        if entry.file_type()?.is_dir() {
+            if name == "target" || name == ".git" || name == "node_modules" {
+                continue;
+            }
+            copy_tree(&source, &dest, rust)?;
+        } else if source.extension().is_some_and(|e| e == "rs") {
+            rust.push((source, dest));
+        } else {
+            std::os::unix::fs::symlink(&source, &dest)?;
+        }
+    }
+    Ok(())
+}
+
+/// `text` with its host-side items blanked out (lines kept, so positions
+/// stay), and their names. Host-side are the functions and methods whose
+/// signature names `App` (`setup_app(app: &mut App)`, which also holds the
+/// `with_widget` registrations) and the constants and statics whose type
+/// names `DemoSize`: the gallery host builds and sizes the demo with them.
+/// A `use` whose every name is one of `removed` (functions removed in
+/// other files) is blanked too, unlisted.
+fn without_host_items(text: &str, removed: &BTreeSet<String>) -> (String, Vec<String>) {
+    use proc_macro2::LineColumn;
+    use syn::spanned::Spanned;
+    use syn::visit::Visit;
+
+    /// Whether a path in `node` has a segment `name`.
+    struct Names<'a>(&'a str, bool);
+    impl<'ast> Visit<'ast> for Names<'_> {
+        fn visit_path_segment(&mut self, segment: &'ast syn::PathSegment) {
+            self.1 |= segment.ident == self.0;
+            syn::visit::visit_path_segment(self, segment);
+        }
+    }
+    fn sig_names(sig: &syn::Signature, name: &str) -> bool {
+        let mut names = Names(name, false);
+        names.visit_signature(sig);
+        names.1
+    }
+    fn type_names(ty: &syn::Type, name: &str) -> bool {
+        let mut names = Names(name, false);
+        names.visit_type(ty);
+        names.1
+    }
+
+    fn leaves(tree: &syn::UseTree, out: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => leaves(&path.tree, out),
+            syn::UseTree::Name(name) => out.push(name.ident.to_string()),
+            syn::UseTree::Rename(rename) => out.push(rename.ident.to_string()),
+            syn::UseTree::Glob(_) => out.push("*".into()),
+            syn::UseTree::Group(group) => group.items.iter().for_each(|t| leaves(t, out)),
+        }
+    }
+
+    struct Find<'a> {
+        found: Vec<(LineColumn, LineColumn, Option<String>)>,
+        removed: &'a BTreeSet<String>,
+    }
+    impl Find<'_> {
+        fn push(&mut self, attrs: &[syn::Attribute], node: &impl Spanned, name: Option<String>) {
+            let start = attrs
+                .first()
+                .map_or(node.span().start(), |a| a.span().start());
+            self.found.push((start, node.span().end(), name));
+        }
+    }
+    impl<'ast> Visit<'ast> for Find<'_> {
+        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+            let mut names = Vec::new();
+            leaves(&item.tree, &mut names);
+            if !names.is_empty() && names.iter().all(|n| self.removed.contains(n)) {
+                self.push(&item.attrs, item, None);
+            }
+        }
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            if sig_names(&item.sig, "App") {
+                self.push(&item.attrs, item, Some(format!("fn {}", item.sig.ident)));
+            } else {
+                syn::visit::visit_item_fn(self, item);
+            }
+        }
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            if sig_names(&item.sig, "App") {
+                self.push(&item.attrs, item, Some(format!("fn {}", item.sig.ident)));
+            } else {
+                syn::visit::visit_impl_item_fn(self, item);
+            }
+        }
+        fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+            if type_names(&item.ty, "DemoSize") {
+                self.push(&item.attrs, item, Some(format!("const {}", item.ident)));
+            }
+        }
+        fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+            if type_names(&item.ty, "DemoSize") {
+                self.push(&item.attrs, item, Some(format!("static {}", item.ident)));
+            }
+        }
+    }
+
+    let Ok(file) = syn::parse_file(text) else {
+        return (text.to_string(), Vec::new());
+    };
+    let mut find = Find {
+        found: Vec::new(),
+        removed,
+    };
+    find.visit_file(&file);
+    let mut out = String::with_capacity(text.len());
+    for (line, content) in text.split_inclusive('\n').enumerate() {
+        let line = line + 1;
+        for (col, ch) in content.chars().enumerate() {
+            let at = LineColumn { line, column: col };
+            let blank = find.found.iter().any(|(start, end, _)| {
+                (start.line, start.column) <= (at.line, at.column)
+                    && (at.line, at.column) < (end.line, end.column)
+            });
+            out.push(if blank && ch != '\n' { ' ' } else { ch });
+        }
+    }
+    (
+        out,
+        find.found
+            .into_iter()
+            .filter_map(|(_, _, name)| name)
+            .collect(),
+    )
+}
+
 fn kind(error: &str) -> String {
     let without_position = error.split(" (line ").next().unwrap_or(error);
     let mut out = String::new();
@@ -711,6 +967,43 @@ mod tests {
             "docs",
             &at("/m/docs/examples/first-app/src/model.rs")
         ));
+    }
+
+    #[test]
+    fn host_items_are_blanked_in_place() {
+        let text = "use crate::prelude::*;\n\
+                    pub const DEMO_SIZE: crate::gallery::DemoSize = DemoSize::FULL;\n\
+                    #[cfg(feature = \"std\")]\n\
+                    pub fn setup_app<B>(app: &mut App<B>, parent: Entity) {\n\
+                    \x20   app.with_widget(x());\n\
+                    }\n\
+                    #[compose]\n\
+                    pub fn view() {}\n\
+                    impl S {\n\
+                    \x20   fn install(app: &mut crate::app::App) {}\n\
+                    \x20   fn keep(&self) {}\n\
+                    }\n\
+                    pub use runtime::{install, setup_app};\n\
+                    pub use runtime::{install, kept};\n";
+        let names = BTreeSet::from(["setup_app".to_string(), "install".to_string()]);
+        let (out, removed) = without_host_items(text, &names);
+        assert_eq!(removed, ["const DEMO_SIZE", "fn setup_app", "fn install"]);
+        assert_eq!(out.lines().count(), text.lines().count());
+        assert!(
+            !out.contains("DEMO_SIZE") && !out.contains("setup_app"),
+            "{out}"
+        );
+        assert!(!out.contains("fn install") && !out.contains("cfg"), "{out}");
+        assert!(
+            out.contains("pub fn view()") && out.contains("fn keep(&self)"),
+            "{out}"
+        );
+        assert!(
+            out.lines().nth(7).unwrap().starts_with("pub fn view"),
+            "{out}"
+        );
+        assert!(out.lines().nth(12).unwrap().trim().is_empty(), "{out}");
+        assert!(out.contains("{install, kept}"), "{out}");
     }
 
     /// A crate root claims the files it loads through `mod`; a file it does
