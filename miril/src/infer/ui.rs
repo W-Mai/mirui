@@ -1062,7 +1062,7 @@ impl FnCx<'_, '_> {
                     vec![
                         StepArg::Widget,
                         StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
-                        StepArg::Value(Box::new(syn::parse_quote!(format!("{}", #text).as_str()))),
+                        StepArg::Value(Box::new(formatted(&text))),
                     ],
                     &locals,
                     span,
@@ -1151,7 +1151,7 @@ impl FnCx<'_, '_> {
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Bound(p) if p.rust_name == "TextContent"))?;
         let value = bound.value;
-        let text: syn::Expr = syn::parse_quote!(format!("{}", #value).as_str());
+        let text = formatted(value);
         let capacity = plan
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Capacity { preedit: false }));
@@ -1719,6 +1719,35 @@ impl FnCx<'_, '_> {
         }
         self.coerce(e, ty)
     }
+}
+
+/// The text a `Text` value shows, as a `&str`: `"{}", args` text reaches
+/// here as `format_args!(..)` (in a block), formatted as written.
+fn formatted(value: &syn::Expr) -> syn::Expr {
+    let mut inner = value;
+    loop {
+        match inner {
+            syn::Expr::Block(b) if b.block.stmts.len() == 1 => match &b.block.stmts[0] {
+                syn::Stmt::Expr(e, None) => inner = e,
+                syn::Stmt::Macro(m) if m.semi_token.is_none() => {
+                    let mac = &m.mac;
+                    if mac.path.is_ident("format_args") {
+                        let tokens = &mac.tokens;
+                        return syn::parse_quote!(format!(#tokens).as_str());
+                    }
+                    break;
+                }
+                _ => break,
+            },
+            syn::Expr::Paren(p) => inner = &p.expr,
+            syn::Expr::Macro(m) if m.mac.path.is_ident("format_args") => {
+                let tokens = &m.mac.tokens;
+                return syn::parse_quote!(format!(#tokens).as_str());
+            }
+            _ => break,
+        }
+    }
+    syn::parse_quote!(format!("{}", #value).as_str())
 }
 
 /// `handler` of `handler::callback(..)`.
