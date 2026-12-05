@@ -2755,6 +2755,7 @@ fn event_fragment(ident: &Ident, name: &str, args: &Args) -> Result<TokenStream>
             options: <#event::Options as #p::ApiEventOptions>::PARAMS,
             emittable: #emittable,
             source: <#event::Source as #p::ApiEventSource>::SOURCE,
+            gesture: #event::__GESTURE.is_some(),
         }),
         thunks,
     ))

@@ -482,6 +482,18 @@ impl FnCx<'_, '_> {
             };
             args.push(self.coerce(value, ty));
         }
+        // Native `on E` installs a bubbling event only for a gesture
+        // payload (`EntityInstallRoute for EntityBubble`).
+        if desc.route == mirui_schema::api::RouteKind::Bubble && !desc.gesture {
+            self.error(
+                codes::EVENT_NOT_INSTALLABLE,
+                span,
+                format!(
+                    "event `{name}` bubbles but is not a gesture, so `on {name}` installs no handler"
+                ),
+            );
+            return None;
+        }
         // `on E(a, ..)` gives every option argument, as `.configure(..)`
         // takes them; `on E` keeps the default options.
         let mut options = Vec::new();

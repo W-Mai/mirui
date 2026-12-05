@@ -227,10 +227,11 @@ const fn event(h: u64, e: &EventDesc) -> u64 {
     let h = params(h, e.options);
     let h = bool_(h, e.emittable);
     let h = byte(h, e.source.tag());
-    match e.source {
+    let h = match e.source {
         super::EventSourceDesc::Widget(name) => str_(h, name),
         _ => h,
-    }
+    };
+    bool_(h, e.gesture)
 }
 
 const fn props(h: u64, list: &[PropDesc]) -> u64 {

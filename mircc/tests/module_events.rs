@@ -301,7 +301,7 @@ fn a_reload_leaves_no_listener_of_the_old_revision() {
 }
 
 mod ext_ev {
-    use mirui::input::event::contract::{EntityNotification, EntitySource, Event};
+    use mirui::input::event::contract::{EntityBubble, EntityNotification, EntitySource, Event};
     use mirui::types::Fixed;
 
     /// An event a native extension describes and modules may emit.
@@ -319,12 +319,26 @@ mod ext_ev {
         type Options = ();
     }
 
+    /// A bubbling event that is not a gesture: native `on Poke` does not
+    /// compile.
+    #[mirui::native(namespace = "ext_ev", event(no_emit))]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Poke {
+        pub n: i32,
+    }
+
+    impl Event for Poke {
+        type Route = EntityBubble;
+        type Source = EntitySource;
+        type Options = ();
+    }
+
     mirui::native_manifest! {
         pub ExtEv;
         namespace = "ext_ev";
         version = 1;
-        types: [Beep];
-        events: [Beep];
+        types: [Beep, Poke];
+        events: [Beep, Poke];
     }
 }
 
@@ -502,4 +516,34 @@ fn described_events_emit_and_handle_in_native_order() {
         );
         assert_eq!(native_text, if round == 1 { "2867" } else { "28672867" });
     }
+}
+
+/// Native `on E` installs a bubbling event only for a gesture, so a
+/// described bubbling event that is not one is rejected at compile time.
+#[test]
+fn a_bubbling_event_that_is_not_a_gesture_is_rejected() {
+    use mirui::api::NativeApi;
+    let source = r#"
+        #[event]
+        fn poked() {}
+
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            ui! {
+                Column on Poke(poked::callback())
+            }
+        }
+    "#;
+    let compiler = Compiler::new()
+        .with_new_pipeline()
+        .with_api(ext_ev::ExtEv::description());
+    let error = compile_with(&compiler, source)
+        .expect_err("rejected")
+        .to_string();
+    assert!(
+        error.contains("M0228") && error.contains("not a gesture"),
+        "{error}"
+    );
+    // The same compose with a gesture compiles.
+    compile_with(&compiler, &source.replace("Poke(", "Tap(")).unwrap_or_else(|e| panic!("{e}"));
 }

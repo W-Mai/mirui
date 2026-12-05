@@ -299,6 +299,13 @@ impl Lowerer {
 /// Native code installs handlers for user events only on the entity
 /// notification route without options.
 fn bindable(desc: &EventDesc) -> Result<(), CompileError> {
+    if desc.route == RouteKind::Bubble && !desc.gesture {
+        return Err(invalid(format!(
+            "event `{name}` bubbles but is not a gesture: `on {name}` installs a handler of a \
+             bubbling event only for a gesture, as in native code",
+            name = desc.name
+        )));
+    }
     if desc.route != RouteKind::Notification || !desc.options.is_empty() {
         return Err(invalid(format!(
             "event `{}` cannot be handled from a dynamic module: a handler is installed only \

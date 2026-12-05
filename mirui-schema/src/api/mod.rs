@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 15;
+pub const API_FORMAT_VERSION: u16 = 16;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -319,6 +319,9 @@ pub struct EventDesc {
     /// Where the event comes from, which decides the hosts a handler may
     /// be written on.
     pub source: EventSourceDesc,
+    /// A gesture payload. A handler of a [`RouteKind::Bubble`] event is
+    /// installed by `on E` only for a gesture, as in native code.
+    pub gesture: bool,
 }
 
 /// The most argument slots an event's options take; the binding callable

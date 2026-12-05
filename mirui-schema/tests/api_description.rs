@@ -98,6 +98,7 @@ const DESC: ApiDescription = ApiDescription {
         }],
         emittable: false,
         source: EventSourceDesc::Widget("Dot"),
+        gesture: false,
     }],
     widgets: &[WidgetDesc {
         name: "Dot",

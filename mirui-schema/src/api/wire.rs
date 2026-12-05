@@ -287,6 +287,7 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
         if let EventSourceDesc::Widget(name) = e.source {
             w.str(name);
         }
+        w.bool(e.gesture);
     });
     w.list(d.widgets, |w, x| {
         w.str(x.name);
@@ -657,6 +658,7 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
                         });
                     }
                 },
+                gesture: r.bool()?,
             })
         })?,
         widgets: r.list(|r| {
