@@ -146,6 +146,41 @@ fn verifier_rejects_forged_entity_and_handle_constants_and_model_defaults() {
             Err(VerifyError::InvalidModelInit { model_index: 0 })
         ));
     }
+
+    // Owned models: present, owned once, acyclic and shallow.
+    let chain = |depth: usize, edges: &dyn Fn(usize) -> Vec<u16>| {
+        let mut b = ModuleBuilder::new();
+        b.set_capabilities(CapabilityMask::MODELS);
+        for i in 0..depth {
+            b.add_model(&format!("M{i}"), false, &[]);
+        }
+        for i in 0..depth {
+            b.set_model_children(i as u16, edges(i));
+        }
+        verify_module(&b.encode(), &limits).map(|_| ())
+    };
+    let deepest = mirui::core::model::DYN_MAX_DEPTH;
+    let linked = |n: usize| {
+        move |i: usize| {
+            if i + 1 < n {
+                vec![i as u16 + 1]
+            } else {
+                vec![]
+            }
+        }
+    };
+    assert!(chain(deepest + 1, &linked(deepest + 1)).is_ok());
+    for bad in [
+        chain(deepest + 2, &linked(deepest + 2)),
+        chain(2, &|i| vec![1 - i as u16]),
+        chain(3, &|i| if i < 2 { vec![2] } else { vec![] }),
+        chain(1, &|_| vec![7]),
+    ] {
+        assert!(
+            matches!(bad, Err(VerifyError::InvalidModelChild { .. })),
+            "{bad:?}"
+        );
+    }
 }
 
 #[test]

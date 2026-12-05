@@ -114,6 +114,10 @@ impl mirui::core::model::ErasedModelHost for DynPublish {
             }
         }
     }
+
+    fn discard(&self) {
+        self.clear();
+    }
 }
 
 #[derive(Clone)]
@@ -122,8 +126,9 @@ pub struct DynamicModelSlot {
     pub name: String,
     pub fields: Vec<DynamicField>,
     pub(crate) publish: Rc<DynPublish>,
-    /// The native root that runs this instance's updates; none on a
-    /// temporary instance standing in for one.
+    /// The native node of this instance (a root, or an owned child of
+    /// one), which runs its updates; none on a temporary instance standing
+    /// in for one.
     pub(crate) model: Option<Rc<DynModel>>,
     /// The storage key of a persistent root instance.
     #[cfg(feature = "persistence")]
@@ -159,11 +164,9 @@ impl DynamicModelSlot {
         }
     }
 
-    /// Register the instance's native root in `world`.
-    pub(crate) fn registered(mut self, world: &mut mirui::ecs::World) -> Self {
-        let host: Rc<dyn mirui::core::model::ErasedModelHost> = self.publish.clone();
-        self.model = Some(Rc::new(DynModel::register(world, host)));
-        self
+    /// The host the instance's native node publishes through.
+    pub(crate) fn host(&self) -> Rc<dyn mirui::core::model::ErasedModelHost> {
+        self.publish.clone()
     }
 
     pub fn field_index(&self, name: &str) -> Option<u16> {

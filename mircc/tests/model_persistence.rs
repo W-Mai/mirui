@@ -29,6 +29,10 @@ crate::dual_module!(prefs {
         pub fn new() -> Self {
             Self { width: 320, title: String::from("main"), hovered: false }
         }
+
+        pub fn resize(&mut self, width: u16) {
+            self.width = width;
+        }
     }
 
     #[model(persistence(key = "prefs"))]
@@ -143,6 +147,37 @@ fn records_match_the_native_build() {
     let dynamic = SharedStore::default();
     let (mut vm_app, id) = vm(&dynamic);
     edit_vm(&mut vm_app, id);
+    vm_app.persistence().save_all().unwrap();
+
+    assert_eq!(stored(&dynamic), stored(&native));
+}
+
+/// An owned instance's update is one of its owner's: it makes the owner's
+/// record a save candidate, as a native child handle's update does.
+#[test]
+fn a_child_update_saves_its_owner_like_the_native_build() {
+    let native = SharedStore::default();
+    let mut native_app = app(&native);
+    let handle = native_app.add_model(prefs::Prefs::new()).finish();
+    native_app.persistence().save_all().unwrap();
+    native.clone().remove("prefs").unwrap();
+    handle.window().resize(640);
+    native_app.persistence().save_all().unwrap();
+
+    let dynamic = SharedStore::default();
+    let (mut vm_app, id) = vm(&dynamic);
+    vm_app.persistence().save_all().unwrap();
+    dynamic.clone().remove("prefs").unwrap();
+    let window = {
+        let rt = vm_app.world.resource::<VmRuntime>().unwrap();
+        *rt.module_model_slots(id)
+            .unwrap()
+            .iter()
+            .find(|&&slot| rt.get_model_slot(slot).unwrap().name == "Window")
+            .unwrap()
+    };
+    VmRuntime::call_model_method(&mut vm_app.world, id, window, "resize", &[Val::u32(640)])
+        .unwrap();
     vm_app.persistence().save_all().unwrap();
 
     assert_eq!(stored(&dynamic), stored(&native));

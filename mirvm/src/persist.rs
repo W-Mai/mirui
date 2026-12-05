@@ -21,7 +21,7 @@ use mirui::core::persistence::{DynamicModel, PersistenceError, register_dynamic_
 use mirui::ecs::World;
 
 use crate::format::{ModelPersistSchema, ModelPersistView, ModuleView, PersistForm, persist_ty};
-use crate::model::ModelSlotId;
+use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{Val, ValTag};
 
@@ -342,19 +342,22 @@ impl VmRuntime {
         let Some(view) = bytes.view() else {
             return;
         };
-        // Every instance gives up its candidate; the roots kept below and
-        // their saved children take theirs back.
+        // Every persistent root gives up its candidate; the roots kept below
+        // take theirs back. Its owned instances' updates are its own, so
+        // they mark it too.
         let mut live: Vec<(ModelSlotId, String, Rc<Candidate>)> = Vec::new();
         for &slot in &slots {
             let Some(instance) = self.get_model_slot_mut(slot) else {
                 continue;
             };
-            let key = instance.persistence.take();
-            let candidate = instance
+            let Some(SlotPersistence { key }) = instance.persistence.take() else {
+                continue;
+            };
+            if let Some(candidate) = instance
                 .model
                 .as_ref()
-                .and_then(|model| model.set_candidate(None));
-            if let (Some(SlotPersistence { key }), Some(candidate)) = (key, candidate) {
+                .and_then(|model| model.set_candidate(None))
+            {
                 live.push((slot, key, candidate));
             }
         }
@@ -370,8 +373,8 @@ impl VmRuntime {
             if let Some(index) = live.iter().position(|(s, k, _)| *s == slot && k == key) {
                 let (_, key, candidate) = live.swap_remove(index);
                 mirui::core::model::PersistenceState::changed(&*candidate);
-                self.attach(&view, &slots, entry.model, &candidate, 0);
                 if let Some(instance) = self.get_model_slot_mut(slot) {
+                    attach(instance, &candidate);
                     instance.persistence = Some(SlotPersistence { key });
                 }
             } else if entry.field_count == 0 {
@@ -382,8 +385,8 @@ impl VmRuntime {
                 );
             } else {
                 let candidate = Rc::new(Candidate::default());
-                self.attach(&view, &slots, entry.model, &candidate, 0);
                 if let Some(instance) = self.get_model_slot_mut(slot) {
+                    attach(instance, &candidate);
                     instance.persistence = Some(SlotPersistence {
                         key: String::from(key),
                     });
@@ -403,37 +406,6 @@ impl VmRuntime {
             let _ = register_dynamic_model(world, Cow::Owned(key), registered, &mut |stored| {
                 self.restore_record(module, model, stored)
             });
-        }
-    }
-
-    /// Give `candidate` to the root of `model` and of the owned children
-    /// saved in its record: their updates mark it.
-    fn attach(
-        &mut self,
-        view: &ModuleView<'_>,
-        slots: &[ModelSlotId],
-        model: u16,
-        candidate: &Rc<Candidate>,
-        depth: usize,
-    ) {
-        if depth > persist_ty::MAX_DEPTH {
-            return;
-        }
-        if let Some(&slot) = slots.get(usize::from(model))
-            && let Some(root) = self
-                .get_model_slot(slot)
-                .and_then(|instance| instance.model.as_ref())
-        {
-            root.set_candidate(Some(Rc::clone(candidate)));
-        }
-        let Some(entry) = entry_of(view, model) else {
-            return;
-        };
-        for field in entry.fields().flatten() {
-            if field.ty[0] == persist_ty::RECORD {
-                let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
-                self.attach(view, slots, child, candidate, depth + 1);
-            }
         }
     }
 
@@ -649,5 +621,12 @@ impl VmRuntime {
             _ => return Err(invalid),
         }
         Ok(())
+    }
+}
+
+/// Give `candidate` to the root `instance` is: updates of its tree mark it.
+fn attach(instance: &DynamicModelSlot, candidate: &Rc<Candidate>) {
+    if let Some(model) = instance.model.as_ref().filter(|model| model.is_root()) {
+        model.set_candidate(Some(Rc::clone(candidate)));
     }
 }

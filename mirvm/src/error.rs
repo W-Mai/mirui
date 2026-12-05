@@ -41,6 +41,7 @@ pub enum VerifyError {
     InvalidPropId { fn_index: u16, prop_id: u16 },
     InvalidModelField { model_index: u16, field_index: u16 },
     InvalidModelInit { model_index: u16 },
+    InvalidModelChild { model_index: u16 },
     InvalidModelPersist { index: u16 },
     InvalidModelWatch { index: u16 },
     InvalidModuleEvent { index: u16 },
@@ -175,6 +176,10 @@ impl fmt::Display for VerifyError {
             Self::InvalidModelPersist { index } => {
                 write!(f, "invalid model persistence entry {index}")
             }
+            Self::InvalidModelChild { model_index } => write!(
+                f,
+                "model {model_index} owns a model that is missing, owned twice, or part of a cycle or a chain too deep"
+            ),
             Self::InvalidModelInit { model_index } => write!(
                 f,
                 "model {model_index} names an initialiser that is not a function without parameters or results"

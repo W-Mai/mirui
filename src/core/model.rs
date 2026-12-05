@@ -29,7 +29,7 @@ pub use set::ModelSet;
 pub use set::{ModelSetHandle, ModelSetOwned};
 
 #[doc(hidden)]
-pub use dynamic::{DynModel, ErasedModelHost};
+pub use dynamic::{DYN_MAX_DEPTH, DynModel, DynNode, ErasedModelHost};
 #[doc(hidden)]
 pub use identity::ModelRef;
 #[doc(hidden)]

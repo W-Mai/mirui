@@ -20,8 +20,8 @@ use crate::val::{Val, ValTag};
 /// event binding; revision 8 `BindStatefulProp`; revision 9 the event
 /// payload slots `LoadEventField` 5 to 12 read; revision 10 the `lang`
 /// intrinsics `Vec::take_at` and `Vec::drain_settle`, which renumber the
-/// intrinsics after them.
-pub const MRVM_FORMAT_MINOR: u16 = 10;
+/// intrinsics after them; revision 11 the owned children of a model schema.
+pub const MRVM_FORMAT_MINOR: u16 = 11;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -700,6 +700,11 @@ pub struct ModelSchema {
     /// [`ModelSchema::NO_INIT`] to keep the schema defaults.
     pub init_fn: u16,
     pub fields: Vec<ModelFieldSchema>,
+    /// The models this one owns (`model!(owned Child)` fields), by model
+    /// index. A model has at most one owner, and a chain of owners is
+    /// acyclic and at most [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH)
+    /// deep.
+    pub children: Vec<u16>,
 }
 
 impl ModelSchema {
@@ -2028,9 +2033,25 @@ pub struct ModelView<'a> {
     pub init_fn: u16,
     pub field_count: u16,
     fields_bytes: &'a [u8],
+    pub child_count: u16,
+    children_bytes: &'a [u8],
 }
 
 impl<'a> ModelView<'a> {
+    /// The model index of owned child `index`.
+    pub fn get_child(self, index: u16) -> Option<u16> {
+        if index >= self.child_count {
+            return None;
+        }
+        read_u16(self.children_bytes, usize::from(index) * 2)
+    }
+
+    pub fn children(self) -> impl Iterator<Item = u16> + 'a {
+        self.children_bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+    }
+
     pub fn get_field(self, index: u16) -> Option<ModelFieldSchema> {
         if index >= self.field_count {
             return None;
@@ -2075,13 +2096,26 @@ impl<'a> Iterator for ModelIter<'a> {
             Some(b) => b,
             None => return Some(None),
         };
-        self.offset = end;
+        let Some(child_count) = read_u16(self.bytes, end) else {
+            return Some(None);
+        };
+        let children_start = end + 2;
+        let Some(children_end) = children_start.checked_add(usize::from(child_count) * 2) else {
+            return Some(None);
+        };
+        let children_bytes = match self.bytes.get(children_start..children_end) {
+            Some(b) => b,
+            None => return Some(None),
+        };
+        self.offset = children_end;
         Some(Some(ModelView {
             name_str_idx,
             exported: (flags & 1) != 0,
             init_fn,
             field_count,
             fields_bytes,
+            child_count,
+            children_bytes,
         }))
     }
 }
@@ -2787,6 +2821,39 @@ fn verify_model_watch(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(),
     Ok(())
 }
 
+/// Each model has at most one owner, and following owners from any model
+/// ends within [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH) steps,
+/// so ownership is acyclic and its trees are shallow enough to register.
+fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
+    let count = usize::from(view.model_count());
+    let mut owner: Vec<Option<u16>> = alloc::vec![None; count];
+    for (model_idx, model) in view.iter_models().flatten().enumerate() {
+        let model_index = model_idx as u16;
+        for child in model.children() {
+            let slot = owner
+                .get_mut(usize::from(child))
+                .ok_or(VerifyError::InvalidModelChild { model_index })?;
+            if slot.replace(model_index).is_some() {
+                return Err(VerifyError::InvalidModelChild { model_index });
+            }
+        }
+    }
+    for start in 0..count {
+        let mut current = start;
+        let mut depth = 0;
+        while let Some(parent) = owner[current] {
+            depth += 1;
+            if depth > mirui::core::model::DYN_MAX_DEPTH {
+                return Err(VerifyError::InvalidModelChild {
+                    model_index: parent,
+                });
+            }
+            current = usize::from(parent);
+        }
+    }
+    Ok(())
+}
+
 /// Each persistent Model is listed once; its fields are sorted, unique and
 /// lie inside its schema, and nested records name listed Models.
 fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(), VerifyError> {
@@ -2823,12 +2890,17 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
             previous = Some(name);
         }
     }
-    // Nested records name listed Models.
+    // Nested records name listed Models the record's Model owns.
     for entry in view.iter_model_persist().flatten() {
         for field in entry.fields().flatten() {
             if field.ty[0] == persist_ty::RECORD {
                 let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
-                if !listed.contains(&child) || child == entry.model {
+                let owned = view
+                    .iter_models()
+                    .nth(usize::from(entry.model))
+                    .flatten()
+                    .is_some_and(|model| model.children().any(|c| c == child));
+                if !listed.contains(&child) || !owned {
                     return Err(VerifyError::InvalidModelPersist { index: entry.model });
                 }
             }
@@ -3786,6 +3858,7 @@ pub fn verify_module<'a>(
         }
         model_field_counts.push(model.field_count);
     }
+    verify_model_children(&view)?;
     verify_model_persist(&view, &model_field_counts)?;
     verify_model_watch(&view, &model_field_counts)?;
     verify_module_events(&view)?;
@@ -5378,6 +5451,7 @@ impl ModuleBuilder {
             exported,
             init_fn: ModelSchema::NO_INIT,
             fields,
+            children: Vec::new(),
         });
         idx
     }
@@ -5455,6 +5529,11 @@ impl ModuleBuilder {
     /// model `model_idx` to write its initial fields.
     pub fn set_model_init(&mut self, model_idx: u16, fn_idx: u16) {
         self.models[usize::from(model_idx)].init_fn = fn_idx;
+    }
+
+    /// Declare the models `model_idx` owns; see [`ModelSchema::children`].
+    pub fn set_model_children(&mut self, model_idx: u16, children: Vec<u16>) {
+        self.models[usize::from(model_idx)].children = children;
     }
 
     /// Add a function whose parameters and locals are one slot each and
@@ -5768,6 +5847,10 @@ impl ModuleBuilder {
                 out.extend_from_slice(&field.name_str_idx.to_le_bytes());
                 out.extend_from_slice(&field.flags.to_le_bytes());
                 out.extend_from_slice(&field.default_val.to_le_bytes());
+            }
+            out.extend_from_slice(&(model.children.len() as u16).to_le_bytes());
+            for child in &model.children {
+                out.extend_from_slice(&child.to_le_bytes());
             }
         }
         out

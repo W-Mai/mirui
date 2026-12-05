@@ -712,6 +712,21 @@ impl Lowerer {
             }
         }
 
+        // Each model's schema lists the models it owns, so the runtime builds
+        // the same tree of child nodes as native code.
+        for meta in self.models.values() {
+            let children = meta
+                .owned_children
+                .values()
+                .filter_map(|child| self.models.get(child))
+                .map(|child| u16::from(child.slot_index))
+                .collect::<Vec<_>>();
+            if !children.is_empty() {
+                self.builder
+                    .set_model_children(u16::from(meta.slot_index), children);
+            }
+        }
+
         // 4. Two-pass function & model-method registration so forward and recursive calls resolve!
         let mut pending_helpers: Vec<(u16, String, String, syn::ItemFn, ExprTy)> = Vec::new();
         let mut next_reserved_fn: u16 =

@@ -18,6 +18,7 @@ use mirui::anim::{
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale, Localized, TranslationLayerId};
+use mirui::core::model::DynModel;
 use mirui::core::reactive::{
     BindingRole, Signal, effect_with_role, effect_with_widget, without_tracking,
 };
@@ -418,6 +419,29 @@ pub(crate) struct CommitSite {
 
 /// [`LoadedModule::commit_selectors`] of `view`. A function's commits all
 /// address its own instance, so the first one tells.
+/// The owned instances of each owner among `slots` (a module's instances by
+/// model index), by slot.
+fn model_tree_shape(
+    view: ModuleView<'_>,
+    slots: &[ModelSlotId],
+) -> Vec<(ModelSlotId, Vec<ModelSlotId>)> {
+    let mut shape: Vec<_> = view
+        .iter_models()
+        .flatten()
+        .zip(slots)
+        .filter(|(model, _)| model.child_count != 0)
+        .map(|(model, &slot)| {
+            let children = model
+                .children()
+                .filter_map(|child| slots.get(usize::from(child)).copied())
+                .collect();
+            (slot, children)
+        })
+        .collect();
+    shape.sort_by_key(|(slot, _)| slot.0);
+    shape
+}
+
 fn commit_selectors(view: ModuleView<'_>) -> Vec<Option<CommitSite>> {
     (0..view.function_count())
         .map(|index| {
@@ -1525,6 +1549,84 @@ impl VmRuntime {
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
+        }
+    }
+
+    /// Register the native nodes of the trees whose roots are among `roots`,
+    /// in `slots`, a module's instances by model index: one tree per
+    /// instance no other owns, its owned instances as child nodes in schema
+    /// order. A root that had a save candidate keeps it on its new node.
+    fn register_model_trees(
+        &mut self,
+        world: &mut World,
+        view: ModuleView<'_>,
+        slots: &[ModelSlotId],
+        roots: &[ModelSlotId],
+    ) {
+        let models: Vec<_> = view.iter_models().flatten().collect();
+        let mut owned = alloc::vec![false; slots.len()];
+        for model in &models {
+            for child in model.children() {
+                if let Some(owned) = owned.get_mut(usize::from(child)) {
+                    *owned = true;
+                }
+            }
+        }
+        for (index, &slot) in slots.iter().enumerate() {
+            if owned[index] || !roots.contains(&slot) {
+                continue;
+            }
+            let Some(node) = self.model_node(&models, slots, index) else {
+                continue;
+            };
+            let root = DynModel::register(world, node);
+            #[cfg(feature = "persistence")]
+            if let Some(old) = self.model_slots[slot.0 as usize].model.as_ref()
+                && old.is_root()
+                && let Some(candidate) = old.set_candidate(None)
+            {
+                old.set_candidate(Some(Rc::clone(&candidate)));
+                root.set_candidate(Some(candidate));
+            }
+            self.assign_model_nodes(&models, slots, index, root);
+        }
+    }
+
+    /// The tree of instance `index` of `slots` and the instances it owns.
+    fn model_node(
+        &self,
+        models: &[crate::format::ModelView<'_>],
+        slots: &[ModelSlotId],
+        index: usize,
+    ) -> Option<mirui::core::model::DynNode> {
+        let host = self.get_model_slot(*slots.get(index)?)?.host();
+        let children = models.get(index).map_or_else(Vec::new, |model| {
+            model
+                .children()
+                .filter_map(|child| self.model_node(models, slots, usize::from(child)))
+                .collect()
+        });
+        Some(mirui::core::model::DynNode { host, children })
+    }
+
+    /// Give instance `index` of `slots` its node and its owned instances
+    /// theirs, as [`model_node`](Self::model_node) built them.
+    fn assign_model_nodes(
+        &mut self,
+        models: &[crate::format::ModelView<'_>],
+        slots: &[ModelSlotId],
+        index: usize,
+        node: DynModel,
+    ) {
+        if let Some(model) = models.get(index) {
+            for (i, child) in (0u16..).zip(model.children()) {
+                if slots.get(usize::from(child)).is_some() {
+                    self.assign_model_nodes(models, slots, usize::from(child), node.child(i));
+                }
+            }
+        }
+        if let Some(&slot) = slots.get(index) {
+            self.model_slots[slot.0 as usize].model = Some(Rc::new(node));
         }
     }
 
@@ -2893,10 +2995,10 @@ impl VmRuntime {
                 let fname = view.get_str(field.name_str_idx).expect("verified str");
                 fields.push((fname, field.default_val, field.flags));
             }
-            let slot_id =
-                self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields).registered(world));
+            let slot_id = self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields));
             model_slots.push(slot_id);
         }
+        self.register_model_trees(world, view, &model_slots, &model_slots);
         self.install_documents(world, id, view, &model_slots);
 
         let mut assets = ScopedAssets::new();
@@ -3207,13 +3309,20 @@ impl VmRuntime {
                 }
                 updated_slots.push(slot_id);
             } else {
-                let slot_id = self.alloc_model_slot(
-                    DynamicModelSlot::new(module_id, name, &new_fields).registered(world),
-                );
+                let slot_id =
+                    self.alloc_model_slot(DynamicModelSlot::new(module_id, name, &new_fields));
                 newly_allocated_slots.push(slot_id);
                 created.push((idx as u16, slot_id));
                 updated_slots.push(slot_id);
             }
+        }
+        // Instances keep their native nodes while the ownership trees keep
+        // their shape; otherwise the module's trees register again.
+        if model_tree_shape(old_view, &existing_slots) == model_tree_shape(new_view, &updated_slots)
+        {
+            self.register_model_trees(world, new_view, &updated_slots, &newly_allocated_slots);
+        } else {
+            self.register_model_trees(world, new_view, &updated_slots, &updated_slots);
         }
         self.install_documents(world, module_id, new_view, &updated_slots);
 
