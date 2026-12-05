@@ -1,3 +1,5 @@
+pub mod widget;
+
 use crate::ecs::{Entity, World};
 use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 

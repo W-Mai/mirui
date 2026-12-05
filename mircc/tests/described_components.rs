@@ -1115,3 +1115,106 @@ fn ui_transitions_and_presence_install_like_native() {
     assert_eq!(transitions(a), transitions(native));
     assert_eq!(presence(a), presence(native));
 }
+
+/// Typed code builds a text widget's and a labelled widget's `Text` with
+/// the construction steps the native `ui!` expansion calls, and leaves the
+/// same components.
+#[test]
+fn text_construction_steps_run_like_native() {
+    use mirui::__macro_support::widget::{
+        insert_bounded_label, insert_bounded_text, insert_label, insert_text, insert_text_paragraph,
+    };
+    use mirui::ui::widgets::{ParagraphStyle, Text};
+    const STEPS: &str = r#"
+        use ext_comp::Total;
+        use mirui::prelude::*;
+        use mirui::ui::widgets::ParagraphStyle;
+        use mirui::__macro_support::widget::{
+            insert_bounded_label, insert_bounded_text, insert_label, insert_text,
+            insert_text_paragraph,
+        };
+
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! {
+                Column (id: "list") {
+                    View (id: "a")
+                    View (id: "b")
+                    View (id: "c")
+                    View (id: "d")
+                    View (id: "e")
+                }
+            }
+        }
+
+        #[system(export)]
+        fn build(q: query!(Entity, Total)) {
+            for (e, t) in q {
+                match t.count {
+                    0 => insert_text(e, String::from("plain")),
+                    1 => insert_text_paragraph(e, format!("n {}", t.sum), ParagraphStyle::label()),
+                    2 => insert_label(e, String::from("ok")),
+                    3 => insert_bounded_text(e, 12, None).unwrap(),
+                    _ => insert_bounded_label(e, 6, Some(ParagraphStyle::default())).unwrap(),
+                }
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(STEPS)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext_comp::ExtComp>()
+            .unwrap(),
+    );
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let ids = ["a", "b", "c", "d", "e"];
+    for (count, id) in ids.iter().enumerate() {
+        let e = entity(&vm.world, id);
+        vm.world.insert(
+            e,
+            ext_comp::Total {
+                sum: 7,
+                count: count as u32,
+            },
+        );
+    }
+    vm.add_system(handle.system("build").unwrap());
+    vm.systems.run_all(&mut vm.world).unwrap();
+
+    let w = &mut vm.world;
+    let native: Vec<Entity> = (0..5)
+        .map(|_| mirui::__macro_support::WidgetBuilder::new(w).id())
+        .collect();
+    insert_text(w, native[0], "plain".into());
+    insert_text_paragraph(
+        w,
+        native[1],
+        format!("n {}", 7).into(),
+        ParagraphStyle::label(),
+    );
+    insert_label(w, native[2], "ok".into());
+    insert_bounded_text(w, native[3], 12, None).unwrap();
+    insert_bounded_label(w, native[4], 6, Some(ParagraphStyle::default())).unwrap();
+    let shape = |w: &World, e| {
+        let t = w.get::<Text>(e).unwrap();
+        (
+            t.resolve(None).into_owned(),
+            t.paragraph().clone(),
+            t.capacity(),
+            t.has_valid_content(),
+            t.last_content_error(),
+        )
+    };
+    for (id, n) in ids.iter().zip(&native) {
+        let e = entity(&vm.world, id);
+        assert_eq!(shape(&vm.world, e), shape(&vm.world, *n), "{id}");
+    }
+}

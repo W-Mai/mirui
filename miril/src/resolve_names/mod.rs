@@ -670,8 +670,13 @@ impl<'a> Resolver<'a> {
             // is reachable under any module path inside it.
             Res::Extern(ExternRes::Module(ext, module)) => {
                 if ns == Ns::Type && self.catalog.find_type(ext, name).is_none() {
-                    // Treat unknown lower-case segments as nested modules.
-                    if name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+                    // Treat unknown lower-case segments as nested modules,
+                    // hidden ones (`__macro_support`) included, as in Rust.
+                    if name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+                    {
                         let base = self.module_path(module);
                         let path = if base.is_empty() {
                             name.to_string()

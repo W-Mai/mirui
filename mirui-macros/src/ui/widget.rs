@@ -146,34 +146,40 @@ impl MiruiRune {
         if cmd.kind == WidgetKind::Component {
             let comp_name = &cmd.name;
             if desc.is_some_and(WidgetDescriptor::is_content_widget) {
-                let init = if let Some(capacity) = &cmd.capacity {
-                    let paragraph = cmd
-                        .text_paragraph_value
-                        .as_ref()
-                        .map(|value| quote! { .with_paragraph(#value) });
+                // The construction steps typed code calls.
+                let steps = quote!(::mirui::__macro_support::widget);
+                let insert = if let Some(capacity) = &cmd.capacity {
+                    let paragraph = match &cmd.text_paragraph_value {
+                        Some(value) => quote!(::core::option::Option::Some(#value)),
+                        None => quote!(::core::option::Option::None),
+                    };
                     quote! {
-                        #comp_name::new_bounded(#capacity)
-                            .expect("Text capacity could not be reserved")
-                            #paragraph
+                        #steps::insert_bounded_text(#world, #var, (#capacity) as u32, #paragraph)
+                            .expect("Text capacity could not be reserved");
                     }
                 } else {
                     match (&cmd.text_tuple_value, &cmd.text_paragraph_value) {
                         (Some(text_value), Some(paragraph_value)) => quote! {
-                            ::core::convert::Into::<#comp_name>::into(#text_value)
-                                .with_paragraph(#paragraph_value)
+                            #steps::TextValue::insert_text_paragraph(
+                                #text_value, #world, #var, #paragraph_value,
+                            );
                         },
-                        (Some(text_value), None) => {
-                            quote! { ::core::convert::Into::<#comp_name>::into(#text_value) }
-                        }
-                        (None, Some(paragraph_value)) => {
-                            quote! { #comp_name::from("").with_paragraph(#paragraph_value) }
-                        }
-                        (None, None) => quote! { #comp_name::from("") },
+                        (Some(text_value), None) => quote! {
+                            #steps::TextValue::insert_text(#text_value, #world, #var);
+                        },
+                        (None, Some(paragraph_value)) => quote! {
+                            #steps::insert_text_paragraph(
+                                #world, #var, ::core::convert::Into::into(""), #paragraph_value,
+                            );
+                        },
+                        (None, None) => quote! {
+                            #steps::insert_text(#world, #var, ::core::convert::Into::into(""));
+                        },
                     }
                 };
-                tokens.extend(quote! {
-                    (#world).insert(#var, #init);
-                });
+                // The authored name still resolves to the widget's type.
+                tokens.extend(quote! { let _ = ::core::marker::PhantomData::<#comp_name>; });
+                tokens.extend(insert);
             } else if desc.is_some_and(WidgetDescriptor::is_text_editing_widget) {
                 let setters = &cmd.component_fields;
                 let capacity = cmd.capacity.as_ref().map(|capacity| quote! {
@@ -210,35 +216,32 @@ impl MiruiRune {
                     };
                 });
                 if has_label {
-                    let paragraph = cmd.text_paragraph_value.clone().unwrap_or_else(
-                        || quote! { ::mirui::ui::widgets::ParagraphStyle::label() },
-                    );
+                    let steps = quote!(::mirui::__macro_support::widget);
                     if let Some(capacity) = &cmd.capacity {
-                        tokens.extend(quote! {
-                            (#world).insert(
-                                #var,
-                                ::mirui::ui::widgets::Text::new_bounded(#capacity)
-                                    .expect("Button capacity could not be reserved")
-                                    .with_paragraph(#paragraph),
-                            );
-                        });
-                    } else if let Some(text_value) = &cmd.text_tuple_value {
-                        let text = match &cmd.text_paragraph_value {
-                            Some(paragraph) => quote! {
-                                ::mirui::ui::widgets::Text::new(#text_value)
-                                    .with_paragraph(#paragraph)
-                            },
-                            None => quote! { ::mirui::ui::widgets::Text::label(#text_value) },
+                        let paragraph = match &cmd.text_paragraph_value {
+                            Some(value) => quote!(::core::option::Option::Some(#value)),
+                            None => quote!(::core::option::Option::None),
                         };
                         tokens.extend(quote! {
-                            (#world).insert(#var, #text);
+                            #steps::insert_bounded_label(#world, #var, (#capacity) as u32, #paragraph)
+                                .expect("Button capacity could not be reserved");
                         });
-                    } else if cmd.text_paragraph_value.is_some() {
+                    } else if let Some(text_value) = &cmd.text_tuple_value {
+                        tokens.extend(match &cmd.text_paragraph_value {
+                            Some(paragraph) => quote! {
+                                #steps::TextValue::insert_text_paragraph(
+                                    #text_value, #world, #var, #paragraph,
+                                );
+                            },
+                            None => quote! {
+                                #steps::TextValue::insert_label(#text_value, #world, #var);
+                            },
+                        });
+                    } else if let Some(paragraph) = &cmd.text_paragraph_value {
                         // A reactive label fills this Text in on its first run.
                         tokens.extend(quote! {
-                            (#world).insert(
-                                #var,
-                                ::mirui::ui::widgets::Text::new("").with_paragraph(#paragraph),
+                            #steps::insert_text_paragraph(
+                                #world, #var, ::core::convert::Into::into(""), #paragraph,
                             );
                         });
                     }

@@ -245,6 +245,10 @@ pub mod __macro_support {
     pub use crate::ui::construction::{ReservedWidget, finish_widget_static};
     /// Widget construction steps over the widget entity.
     pub mod widget {
+        pub use crate::ui::construction::widget::{
+            TextValue, insert_bounded_label, insert_bounded_text, insert_label, insert_text,
+            insert_text_paragraph,
+        };
         pub use crate::ui::widget_steps::{
             bg_color, border, border_color, border_radius, border_width, build_reserved,
             clip_children, find_by_id, font, font_size, layout, reserve, spawn, text_color,
