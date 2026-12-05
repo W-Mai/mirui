@@ -3682,11 +3682,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Ty::Option(Box::new(elem))
                 }
                 Lang::Indirection(n) => {
-                    self.error(
-                        codes::BOX_RC_CELL,
-                        span,
-                        format!("`{n}` is not supported in dynamic modules"),
-                    );
+                    self.push_diag(super::indirection_error(n, span));
                     return None;
                 }
                 Lang::Collection(n) => {
@@ -3831,6 +3827,27 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     /// The value a path denotes when used (not called).
+    /// A framework function named as a value: rejected, with the closure
+    /// that calls it instead.
+    fn framework_fn_value(&mut self, path: &syn::Path, span: Span) {
+        let shown = path
+            .segments
+            .iter()
+            .map(|s| s.ident.unraw().to_string())
+            .collect::<Vec<_>>()
+            .join("::");
+        self.push_diag(
+            Diagnostic::error(
+                codes::UNSUPPORTED_EXPR,
+                span,
+                "framework functions can only be called, not used as values",
+            )
+            .help(format!(
+                "wrap the call in a closure, one parameter per argument: `|v| {shown}(v)`"
+            )),
+        );
+    }
+
     fn value_of(
         &mut self,
         target: ValueTarget,
@@ -3962,11 +3979,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     }
                     _ => {
                         let _ = owner;
-                        self.error(
-                            codes::UNSUPPORTED_EXPR,
-                            span,
-                            "framework functions can only be called, not used as values",
-                        );
+                        self.framework_fn_value(path, span);
                         err_expr(span)
                     }
                 }
@@ -3994,11 +4007,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         self.native_call(ns, id, item, None, &[], span)
                     }
                     _ => {
-                        self.error(
-                            codes::UNSUPPORTED_EXPR,
-                            span,
-                            "framework functions can only be called, not used as values",
-                        );
+                        self.framework_fn_value(path, span);
                         err_expr(span)
                     }
                 }

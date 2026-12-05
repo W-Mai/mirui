@@ -483,6 +483,14 @@ impl FnCx<'_, '_> {
             Box<dyn Fn(&TokenStream, &syn::Lifetime) -> Result<TokenStream, String>>,
         ) = match self.terminal_parts(&sink, &res, &done, expected, sp, &mut bindings, &mut pre) {
             Ok(x) => x,
+            Err(msg) if msg == COLLECT_ANNOTATION => {
+                self.push_diag(
+                    Diagnostic::error(codes::TYPE_ANNOTATIONS_NEEDED, span, msg).help(
+                        "give the collection's type: `let v: Vec<_> = ...collect();` or `.collect::<Vec<_>>()`",
+                    ),
+                );
+                return err_expr(span);
+            }
             Err(msg) => {
                 self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
                 return err_expr(span);
@@ -907,9 +915,23 @@ impl FnCx<'_, '_> {
                         need(0)?;
                         let r = r.clone();
                         match target {
-                            Some(CollectTarget::Vec) => (quote!(Vec::new()), quote!(#r), Box::new(move |e, _| Ok(quote_spanned!(sp=> #r.push(#e);)))),
-                            Some(CollectTarget::String) => (quote!(String::new()), quote!(#r), Box::new(move |e, _| Ok(quote_spanned!(sp=> #r.push(#e);)))),
-                            None => return Err("`collect` needs a target type: annotate it as `Vec<_>` or `String`".into()),
+                            Some(CollectTarget::Vec) => (
+                                quote!(Vec::new()),
+                                quote!(#r),
+                                Box::new(move |e, _| Ok(quote_spanned!(sp=> #r.push(#e);))),
+                            ),
+                            Some(CollectTarget::String) => (
+                                quote!(String::new()),
+                                quote!(#r),
+                                Box::new(move |e, _| Ok(quote_spanned!(sp=> #r.push(#e);))),
+                            ),
+                            Some(CollectTarget::Open) => return Err(COLLECT_ANNOTATION.into()),
+                            None => {
+                                return Err(
+                                    "`collect` builds a `Vec` or a `String` in dynamic modules"
+                                        .into(),
+                                );
+                            }
                         }
                     }
                     other => return Err(format!("`{other}` is not supported on iterators")),
@@ -941,13 +963,17 @@ impl FnCx<'_, '_> {
             Some(self.lower_ty(ty))
         } else {
             expected.map(|e| self.shallow(e))
-        }?;
+        };
+        let Some(ty) = ty else {
+            return Some(CollectTarget::Open);
+        };
         if let Some(e) = expected {
             self.vars.unify(&ty, e);
         }
         match self.shallow(&ty) {
             Ty::Vec(_) => Some(CollectTarget::Vec),
             Ty::String => Some(CollectTarget::String),
+            Ty::Infer(_) => Some(CollectTarget::Open),
             _ => None,
         }
     }
@@ -1404,7 +1430,12 @@ type StageState = (proc_macro2::Ident, Option<(TokenStream, TokenStream)>);
 enum CollectTarget {
     Vec,
     String,
+    /// Not known where `collect` is written.
+    Open,
 }
+
+/// rustc's error for a `collect` whose collection type nothing gives.
+const COLLECT_ANNOTATION: &str = "type annotations needed";
 
 enum Sink<'e> {
     For {

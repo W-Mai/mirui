@@ -5,8 +5,8 @@
 //! - `// expect: N`: compiles and `probe()` returns the `i32` `N` in the VM
 //!   (the native result);
 //! - `// expect-errors: N`: rejected with exactly `N` errors;
-//! - `// help-contains: text` / `// help-not: text`: the diagnostics do / do
-//!   not contain `text`.
+//! - `// help-contains: text` (one line each) / `// help-not: text`: the
+//!   diagnostics do / do not contain `text`.
 //!
 //! Ignored until the gaps are closed; run with
 //! `cargo test -p mircc --test new_pipeline_gaps -- --ignored --nocapture`.
@@ -96,10 +96,14 @@ fn check(path: &Path) -> Result<(), String> {
                 return Err(format!("{got} errors, expected {want}"));
             }
         }
-        if let Some(want) = header(&source, "help-contains")
-            && !text.contains(want)
+        for want in source
+            .lines()
+            .filter_map(|l| l.strip_prefix("// help-contains:"))
+            .map(str::trim)
         {
-            return Err(format!("diagnostics lack `{want}`"));
+            if !text.contains(want) {
+                return Err(format!("diagnostics lack `{want}`"));
+            }
         }
         if let Some(bad) = header(&source, "help-not")
             && text.contains(bad)

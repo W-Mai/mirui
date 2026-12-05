@@ -46,7 +46,7 @@ use mirui_schema::api::{ApiCatalog, TyRef, TypeDesc};
 
 pub use consteval::ConstEvalError;
 
-use crate::diag::{Diagnostics, FileId, Span, codes};
+use crate::diag::{Diagnostic, Diagnostics, FileId, Span, codes};
 use crate::hir::{Crate, DefId, DefKind, ItemNode};
 use crate::resolve_names::{ExternRes, Lang, Ns, Res, Resolver, path_segments};
 use crate::thir::ty::{ExternTy, ModelTy};
@@ -826,11 +826,7 @@ impl<'a> Cx<'a> {
                 }
                 Lang::Float(f) => Ty::Float(f),
                 Lang::Indirection(name) => {
-                    self.error(
-                        codes::BOX_RC_CELL,
-                        span,
-                        format!("`{name}` is not supported in dynamic modules"),
-                    );
+                    self.diags.push(indirection_error(name, span));
                     Ty::Error
                 }
                 Lang::Collection(name) => {
@@ -1170,10 +1166,16 @@ impl<'a> Cx<'a> {
             _ => false,
         };
         if bad {
-            self.error(
-                codes::REF_IN_STRUCT,
-                span,
-                "references stored in structs are not supported in dynamic modules",
+            self.diags.push(
+                Diagnostic::error(
+                    codes::REF_IN_STRUCT,
+                    span,
+                    "references stored in structs are not supported in dynamic modules",
+                )
+                .help(
+                    "store the value itself, or an index or key to find it again; \
+                     text that lives as long as the program is `&'static str`, owned text `String`",
+                ),
             );
         }
     }
@@ -1675,3 +1677,25 @@ impl Ty {
 
 #[cfg(test)]
 mod tests;
+
+/// `Box`, `Rc`, `Arc`, `RefCell` or `Cell`, and what dynamic modules use
+/// instead.
+pub(crate) fn indirection_error(name: &str, span: Span) -> Diagnostic {
+    let help = match name {
+        "Box" => {
+            "store the value directly; a recursive structure keeps its nodes in a `Vec` and links them by index"
+        }
+        "Rc" | "Arc" => {
+            "share state through a `#[model]` (a `model!(Name)` parameter) or a resource (`res!(Name)`); plain values are copied"
+        }
+        _ => {
+            "keep state that changes behind shared access in a `#[model]` field (`model!(Name)`) or a resource (`res!(mut Name)`); a local value changes through `let mut`"
+        }
+    };
+    Diagnostic::error(
+        codes::BOX_RC_CELL,
+        span,
+        format!("`{name}` is not supported in dynamic modules"),
+    )
+    .help(help)
+}

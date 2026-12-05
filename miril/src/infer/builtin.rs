@@ -1401,10 +1401,17 @@ impl FnCx<'_, '_> {
                         }
                     }
                 }
-                self.error(
-                    codes::UNSUPPORTED_EXPR,
-                    span,
-                    format!("macro `{name}!` is not supported in dynamic modules"),
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        span,
+                        format!("macro `{name}!` is not supported in dynamic modules"),
+                    )
+                    .help(
+                        "dynamic modules expand the `macro_rules!` macros they define and the standard \
+                         ones (`format!`, `vec!`, `assert!`, `matches!`, ..); define this one with \
+                         `macro_rules!` in the module or write out what it expands to",
+                    ),
                 );
                 err_expr(span)
             }
