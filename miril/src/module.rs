@@ -115,6 +115,16 @@ fn check_component_type(ty: &syn::Type, allow_option: bool) -> syn::Result<()> {
             "module-local component fields require a scalar (bool, i32, u32, Fixed, Color, ColorToken, Dimension, enum, Entity, Transition, Str) or Option of a scalar",
         )
     };
+    // A handle to a module model (`model!(Name)`), held as one slot.
+    if let Type::Macro(m) = ty
+        && m.mac.path.is_ident("model")
+        && !matches!(
+            m.mac.tokens.clone().into_iter().next(),
+            Some(proc_macro2::TokenTree::Ident(i)) if i == "owned"
+        )
+    {
+        return Ok(());
+    }
     let Type::Path(path) = ty else {
         return Err(invalid());
     };

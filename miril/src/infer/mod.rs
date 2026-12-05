@@ -464,6 +464,12 @@ impl<'a> Cx<'a> {
 
     /// Copy types: primitives, refs, fn pointers, extern types marked `Copy`,
     /// and ADTs deriving `Copy`.
+    /// Whether `ty` is a module `#[model]` struct: `&Name` is a handle to
+    /// its registered instance.
+    pub(crate) fn is_model_ty(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Adt(a) if self.krate.def(*a).attrs.model)
+    }
+
     pub(crate) fn is_copy(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Unit
@@ -615,11 +621,14 @@ impl<'a> Cx<'a> {
                 self.lower_path_ty(module, self_ty, &p.path, file, vars)
             }
             syn::Type::Macro(m) if m.mac.path.is_ident("model") => {
-                // `model!(Child)` / `model!(owned Child)`: the model type itself.
+                // `model!(owned Child)`: the model type itself, which its
+                // owner holds; `model!(Name)`: a handle to a registered
+                // instance, `&Name` (the model is changed through its
+                // methods, whatever the handle's place).
                 let mut tokens: Vec<proc_macro2::TokenTree> =
                     m.mac.tokens.clone().into_iter().collect();
-                if matches!(tokens.first(), Some(proc_macro2::TokenTree::Ident(i)) if i == "owned")
-                {
+                let owned = matches!(tokens.first(), Some(proc_macro2::TokenTree::Ident(i)) if i == "owned");
+                if owned {
                     tokens.remove(0);
                 }
                 let stream: proc_macro2::TokenStream = tokens.into_iter().collect();
@@ -642,7 +651,11 @@ impl<'a> Cx<'a> {
                             );
                             return Ty::Error;
                         }
-                        ty
+                        if owned || ty == Ty::Error {
+                            ty
+                        } else {
+                            Ty::Ref(false, Box::new(ty))
+                        }
                     }
                     Err(_) => {
                         self.error(codes::UNKNOWN_TYPE, span, "expected `model!(Name)`");
@@ -1161,7 +1174,9 @@ impl<'a> Cx<'a> {
         // `&'static str` / `&'static [T]` fields are allowed: they point into
         // constant data. Any other reference stored in a struct is rejected.
         let bad = match ty {
-            Ty::Ref(false, inner) => !matches!(**inner, Ty::Str | Ty::Slice(_)),
+            Ty::Ref(false, inner) => {
+                !matches!(**inner, Ty::Str | Ty::Slice(_)) && !self.is_model_ty(inner)
+            }
             Ty::Ref(true, _) => true,
             _ => false,
         };
@@ -1269,9 +1284,16 @@ impl<'a> Cx<'a> {
                             let entity = self.catalog.find_type("mirui", "Entity");
                             params.push(entity.map_or(Ty::Error, |d| self.extern_ty("mirui", d)));
                         }
+                        // A compose takes the handle, a system a
+                        // reference to the handle it captured.
                         Ok(ComposeParamKind::ModelRead(ty)) => {
                             let t = self.lower_ty(def.module, None, &ty, def.file, None);
-                            params.push(Ty::Ref(true, Box::new(t)));
+                            let handle = Ty::Ref(false, Box::new(t));
+                            params.push(if def.attrs.system {
+                                Ty::Ref(false, Box::new(handle))
+                            } else {
+                                handle
+                            });
                         }
                         // A `prop!` value typed code holds as given.
                         Ok(ComposeParamKind::Prop(ty)) => {

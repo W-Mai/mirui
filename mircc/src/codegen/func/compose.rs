@@ -752,7 +752,6 @@ impl<'m, 'p> FnCx<'m, 'p> {
             locals_ty: Vec::new(),
             model_self: None,
             queries: 0,
-            model_params: Vec::new(),
         }
     }
 
@@ -787,7 +786,6 @@ impl<'m, 'p> FnCx<'m, 'p> {
     /// A function with `params` parameter slots and the locals of compose
     /// `id` after them, none of them loaded yet.
     fn compose_frame(m: &'m mut ModCx<'p>, id: FnId, params: u16) -> R<Self> {
-        let model_params = model_params(m, id);
         let body = &m.program().func(id).body;
         let mut local_off = vec![u16::MAX; body.locals.len()];
         let mut next = u32::from(params);
@@ -809,7 +807,6 @@ impl<'m, 'p> FnCx<'m, 'p> {
             locals_ty,
             model_self: None,
             queries: 0,
-            model_params,
         })
     }
 

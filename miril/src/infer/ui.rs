@@ -1440,6 +1440,11 @@ impl FnCx<'_, '_> {
         for (arg, ty) in call.args.iter().zip(installs) {
             let value = match crate::hir::compose::model_arg(arg) {
                 Some(model) if matches!(ty, Ty::Ref(..)) => {
+                    // A handler takes a reference to the handle it captured.
+                    let model = match ty {
+                        Ty::Ref(_, inner) if matches!(**inner, Ty::Ref(..)) => format!("&{model}"),
+                        _ => model,
+                    };
                     let path: syn::Expr = syn::parse_str(&model).expect("an identifier");
                     self.expr(&path, Some(ty))
                 }

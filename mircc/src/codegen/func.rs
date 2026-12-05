@@ -110,7 +110,6 @@ impl Place {
 #[derive(Clone, Copy)]
 struct ModelSelf {
     local: LocalId,
-    adt: miril::hir::DefId,
     selector: u8,
     mutable: bool,
     /// The method returns `Result`: an `Err` discards its transaction.
@@ -144,8 +143,6 @@ pub(super) struct FnCx<'m, 'p> {
     /// Query cursors open at this point (cursor `i` is the `i`-th
     /// enclosing query loop).
     queries: u8,
-    /// The `model!` parameters of a `#[system]`, by local.
-    model_params: Vec<(LocalId, miril::hir::DefId)>,
 }
 
 pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
@@ -155,29 +152,12 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     let mut next: u32 = 0;
     let model_self = m
         .model_receiver(def)
-        .map(|(adt, selector, mutable)| ModelSelf {
+        .map(|(_, selector, mutable)| ModelSelf {
             local: body.params[0],
-            adt,
             selector,
             mutable,
             result: matches!(def.ret, Ty::Result(..)),
         });
-    // A model parameter (a system's installed handle, or a `&NameHandle`
-    // a helper takes) carries no value: typed code reads the model through
-    // its selector.
-    let model_params: Vec<(LocalId, miril::hir::DefId)> = body
-        .params
-        .iter()
-        .zip(&def.params)
-        .filter(|(l, _)| model_self.is_none_or(|ms| ms.local != **l))
-        .filter_map(|(l, t)| match t {
-            Ty::Ref(_, inner) => match **inner {
-                Ty::Adt(adt) if m.model_slots(adt).is_some() => Some((*l, adt)),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
     let mut order: Vec<LocalId> = body.params.clone();
     for i in 0..body.locals.len() as u32 {
         if !body.params.contains(&LocalId(i)) {
@@ -216,7 +196,6 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         locals_ty: body.locals.iter().map(|l| l.ty.clone()).collect(),
         model_self,
         queries: 0,
-        model_params,
     };
     cx.expr_n(&body.value, ret_slots)?;
     if cx.reachable {
@@ -265,7 +244,6 @@ pub(super) fn compile_role_entry(
         locals_ty: Vec::new(),
         model_self: None,
         queries: 0,
-        model_params: Vec::new(),
     };
     for (i, r) in params.iter().enumerate() {
         cx.load_local(i as u16, 1)?;
@@ -325,7 +303,6 @@ pub(super) fn compile_model_init(
         locals_ty: Vec::new(),
         model_self: None,
         queries: 0,
-        model_params: Vec::new(),
     };
     cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
     let t = cx.alloc_temp(n)?;
@@ -600,18 +577,15 @@ impl FnCx<'_, '_> {
 
     /// The `#[model]` struct an expression denotes: the receiver of a model
     /// method, or an owned child model reached through its fields.
+    ///
+    /// A reference to a laid-out model is a handle to its one registered
+    /// instance, wherever it is held (a parameter, a struct or component
+    /// field, a result): its fields are read through the model's selector.
     fn model_of(&self, e: &Expr) -> Option<miril::hir::DefId> {
+        if let Some(adt) = self.handle_model(&e.ty) {
+            return Some(adt);
+        }
         match &e.kind {
-            ExprKind::Local(id) => self
-                .model_self
-                .filter(|ms| ms.local == *id)
-                .map(|ms| ms.adt)
-                .or_else(|| {
-                    self.model_params
-                        .iter()
-                        .find(|(l, _)| l == id)
-                        .map(|(_, adt)| *adt)
-                }),
             ExprKind::Deref(x) | ExprKind::Ref(_, x) => self.model_of(x),
             ExprKind::Field(base, i) => {
                 let parent = self.model_of(base)?;
@@ -621,6 +595,38 @@ impl FnCx<'_, '_> {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// The laid-out model a reference type points at, through any number
+    /// of references.
+    fn handle_model(&self, ty: &Ty) -> Option<miril::hir::DefId> {
+        let Ty::Ref(_, mut inner) = ty.clone() else {
+            return None;
+        };
+        while let Ty::Ref(_, i) = *inner {
+            inner = i;
+        }
+        match *inner {
+            Ty::Adt(adt) if self.m.model_slots(adt).is_some() => Some(adt),
+            _ => None,
+        }
+    }
+
+    /// Evaluate, for its effects only, an expression that denotes a model
+    /// through its handle: the model is reached through its selector, but a
+    /// call computing the handle still runs.
+    pub(super) fn model_effects(&mut self, e: &Expr) -> R {
+        match &e.kind {
+            ExprKind::Local(_) | ExprKind::ComponentRow { .. } | ExprKind::Static(_) => Ok(()),
+            ExprKind::Deref(x) | ExprKind::Ref(_, x) | ExprKind::Field(x, _) => {
+                self.model_effects(x)
+            }
+            _ => {
+                let n = self.slots(&e.ty)?;
+                self.expr_body(e)?;
+                self.pop_slots(u32::from(n))
+            }
         }
     }
 
@@ -877,6 +883,7 @@ impl FnCx<'_, '_> {
         if let ExprKind::Field(base, i) = &e.kind
             && let Some(adt) = self.model_of(base)
         {
+            self.model_effects(base)?;
             let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
             let selector = slots.selector;
             return match slots.fields.get(*i as usize).copied().flatten() {
@@ -1163,15 +1170,26 @@ impl FnCx<'_, '_> {
     }
 
     fn expr_kind(&mut self, e: &Expr) -> R {
-        // A model handle passed on carries no value (see `model_params`).
-        if let Ty::Ref(_, inner) = &e.ty
-            && let Ty::Adt(adt) = **inner
-            && self.m.model_slots(adt).is_some()
-            && self.model_of(e).is_some()
-        {
-            let n = self.slots(&e.ty)?;
-            return self.push_slots(vec![ConstSlot::Unit; usize::from(n)]);
+        // A model handle: the binding of the model's registered instance.
+        if let Some(adt) = self.handle_model(&e.ty) {
+            self.model_effects(e)?;
+            let selector = self
+                .m
+                .model_slots(adt)
+                .ok_or("not a module model")?
+                .selector;
+            return self.emit(
+                Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+                0,
+                1,
+            );
         }
+        self.expr_body(e)
+    }
+
+    /// [`Self::expr_kind`] of an expression, a model handle computed as
+    /// written.
+    fn expr_body(&mut self, e: &Expr) -> R {
         match &e.kind {
             ExprKind::Lit(l) => self.lit(l, &e.ty),
             ExprKind::Local(_)
@@ -1224,6 +1242,12 @@ impl FnCx<'_, '_> {
                 end,
                 inclusive,
             } => self.sub_slice(base, start.as_deref(), end.as_deref(), *inclusive, &e.ty),
+            ExprKind::Ref(false, x) if matches!(x.kind, ExprKind::Deref(_)) => {
+                match self.component_of(x) {
+                    Some((entity, adt)) => self.row_copy_ref(entity, adt),
+                    None => self.reference(x),
+                }
+            }
             ExprKind::Ref(_, x) => self.reference(x),
             ExprKind::Unsize(x) => match &x.ty {
                 Ty::Ref(_, inner) => match &**inner {
@@ -1327,6 +1351,10 @@ impl FnCx<'_, '_> {
                 label,
                 body,
             } => self.query_loop(filter, *entity, *label, body),
+            ExprKind::ComponentRow {
+                entity,
+                comp: CompRef::Local(adt),
+            } if matches!(e.ty, Ty::Ref(false, _)) => self.row_copy_ref(*entity, *adt),
             ExprKind::ComponentRow { .. } => Err("a query row is used through its fields".into()),
             ExprKind::ResourceRow { .. } => {
                 Err("a `res!(mut ..)` resource is used through its fields or `*`".into())
@@ -1661,6 +1689,11 @@ impl FnCx<'_, '_> {
             }
             _ => 0,
         };
+        if skip == 1
+            && let Some(recv) = args.first()
+        {
+            self.model_effects(recv)?;
+        }
         if let Callee::Native {
             namespace,
             id,
@@ -2255,6 +2288,40 @@ impl FnCx<'_, '_> {
             };
         }
         u8::try_from(offset).map_err(|_| "component field index".into())
+    }
+
+    /// A shared borrow of a whole module component row: a reference to a
+    /// copy of its fields, as a shared borrow of a boxed model field reads
+    /// an unpacked copy.
+    fn row_copy_ref(&mut self, entity: LocalId, adt: miril::hir::DefId) -> R {
+        for i in 0..self.m.adt_field_count(adt) {
+            let ty = self.m.adt_field_ty(adt, i as u32).ok_or("struct field")?;
+            match self.m.repr(&ty) {
+                Ok(super::boundary::Repr::Direct) if self.slots(&ty)? == 1 => {}
+                Err(_) => {}
+                _ => {
+                    return Err(format!(
+                        "field #{i} of component `{}` is held in a form typed code does not read yet",
+                        self.m.adt_name(adt)
+                    ));
+                }
+            }
+        }
+        let n = self.slots(&Ty::Adt(adt))?;
+        let comp = self.m.component_id(adt)?;
+        let entity = self.local(entity)?.0;
+        self.load(
+            Place::Component {
+                entity,
+                comp,
+                field: 0,
+            },
+            n,
+            0,
+        )?;
+        let t = self.alloc_temp(n)?;
+        self.store_local(t, n)?;
+        self.place_ref(Place::Local(t))
     }
 
     /// Close the query cursors from `from` on (before leaving their loops).

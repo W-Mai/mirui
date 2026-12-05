@@ -391,8 +391,8 @@ fn has_attr(attrs: &[Attribute], name: &str) -> bool {
 }
 
 /// The names the native `#[model]` expansion defines next to `Name` that
-/// module code uses: `NameHandle`, the type of a `model!(Name)` parameter,
-/// which is the model itself here, and, when a field is observed,
+/// module code uses: `NameHandle`, the type of a `model!(Name)` value,
+/// a reference to the model here, and, when a field is observed,
 /// `NameObservedSnapshot`, the type the framework compares observations
 /// with, which module code only re-exports.
 fn model_names(s: &syn::ItemStruct) -> Vec<Item> {
@@ -401,7 +401,7 @@ fn model_names(s: &syn::ItemStruct) -> Vec<Item> {
     }
     let (vis, name) = (&s.vis, &s.ident);
     let handle = quote::format_ident!("{}Handle", name);
-    let mut out = vec![syn::parse_quote!(#vis type #handle = #name;)];
+    let mut out = vec![syn::parse_quote!(#vis type #handle = &'static #name;)];
     if s.fields.iter().any(|f| has_attr(&f.attrs, "observe")) {
         let observed = quote::format_ident!("{}ObservedSnapshot", name);
         out.push(syn::parse_quote!(#[doc(hidden)] #vis struct #observed;));

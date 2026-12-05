@@ -2582,6 +2582,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             ExprKind::Field(base, _) | ExprKind::Index(base, _) => self.immutable_reason(base),
             ExprKind::Deref(inner) => match self.vars.shallow(&inner.ty) {
                 Ty::Ref(true, _) => None,
+                // A model changes through its handle's methods.
+                Ty::Ref(false, m) if self.cx.is_model_ty(&self.vars.shallow(&m)) => None,
                 Ty::Ref(false, _) => Some("cannot assign through a `&` reference".into()),
                 _ => None,
             },

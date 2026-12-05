@@ -263,14 +263,35 @@ impl FnCx<'_, '_> {
                 {
                     return self.finish_method(cur, item, t.clone(), args, turbofish, span);
                 }
-                // A model handle or owned child reads a field through its getter.
+                // A model handle or owned child reads a field through its
+                // getter; an owned child's getter gives the child's handle.
                 if let Ty::Adt(id) = &t
                     && args.is_empty()
                     && let Some(adt) = self.cx.adt(*id).filter(|a| a.is_model).cloned()
                     && let Some(i) = adt.variants[0].fields.iter().position(|f| f.name == name)
                 {
                     let ty = adt.variants[0].fields[i].ty.clone();
-                    return mk(ExprKind::Field(Box::new(cur), i as u32), ty, span);
+                    let field = mk(ExprKind::Field(Box::new(cur), i as u32), ty.clone(), span);
+                    if self.cx.is_model_ty(&ty) {
+                        return mk(
+                            ExprKind::Ref(false, Box::new(field)),
+                            Ty::Ref(false, Box::new(ty)),
+                            span,
+                        );
+                    }
+                    return field;
+                }
+                // `handle.clone()`: another handle to the same model.
+                if name == "clone"
+                    && args.is_empty()
+                    && self.cx.is_model_ty(&t)
+                    && matches!(cur.kind, ExprKind::Deref(_))
+                {
+                    return mk(
+                        ExprKind::Ref(false, Box::new(cur)),
+                        Ty::Ref(false, Box::new(t.clone())),
+                        span,
+                    );
                 }
                 // `{watch}_revision()`: a `u64` held after the declared fields.
                 if let Ty::Adt(id) = &t

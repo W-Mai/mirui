@@ -144,6 +144,35 @@ impl Lowerer {
             .filter(|&n| n > 0)
     }
 
+    /// One plain schema field per slot of a value the typed pipeline holds.
+    fn plain_component_slots(
+        &mut self,
+        field_name: &str,
+        slots: u16,
+        wire: &mut Vec<ComponentFieldSchema>,
+        fields: &mut Vec<LocalField>,
+    ) {
+        for k in 0..slots {
+            let slot_name = if k == 0 {
+                field_name.to_string()
+            } else {
+                format!("{field_name}#{k}")
+            };
+            wire.push(ComponentFieldSchema {
+                name_str_idx: self.builder.add_str(&slot_name),
+                ty_tag: mirvm::format::PLAIN_COMPONENT_FIELD,
+                enum_hash: 0,
+                default_val: Val::UNIT,
+            });
+            fields.push(LocalField {
+                name: slot_name,
+                ty: ExprTy::Unknown,
+                optional: false,
+                default: Val::UNIT,
+            });
+        }
+    }
+
     pub(super) fn register_local_components(
         &mut self,
         components: &[(String, ComponentStructIr)],
@@ -171,6 +200,11 @@ impl Lowerer {
                     .as_ref()
                     .map_or_else(|| index.to_string(), ToString::to_string);
                 let Type::Path(field_path) = &field.ty else {
+                    // A model handle the typed pipeline holds as one slot.
+                    if let Some(slots) = self.typed_plain_field_slots(&name, index) {
+                        self.plain_component_slots(&field_name, slots, &mut wire, &mut fields);
+                        continue;
+                    }
                     return Err(invalid("requires scalar fields"));
                 };
                 let optional = field_path
@@ -211,25 +245,7 @@ impl Lowerer {
                 {
                     // A multi-slot plain value the typed pipeline holds: one
                     // plain schema field per slot.
-                    for k in 0..slots {
-                        let slot_name = if k == 0 {
-                            field_name.clone()
-                        } else {
-                            format!("{field_name}#{k}")
-                        };
-                        wire.push(ComponentFieldSchema {
-                            name_str_idx: self.builder.add_str(&slot_name),
-                            ty_tag: mirvm::format::PLAIN_COMPONENT_FIELD,
-                            enum_hash: 0,
-                            default_val: Val::UNIT,
-                        });
-                        fields.push(LocalField {
-                            name: slot_name,
-                            ty: ExprTy::Unknown,
-                            optional: false,
-                            default: Val::UNIT,
-                        });
-                    }
+                    self.plain_component_slots(&field_name, slots, &mut wire, &mut fields);
                     continue;
                 }
                 let wire_tag = match ty {
