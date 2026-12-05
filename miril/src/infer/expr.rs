@@ -43,6 +43,11 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Immutable locals declared without an initialiser (`let a;`) and the
     /// loop depth of their declaration: assigned there, not in a loop.
     pub deferred: Vec<(LocalId, usize)>,
+    /// Steps a jump out of a scope runs first (the removal of a drained
+    /// range), with the number of loop labels outside that scope.
+    pub exit_cleanups: Vec<(syn::Expr, usize)>,
+    /// Steps the iterator chain being expanded runs once its loops end.
+    pub iter_post: proc_macro2::TokenStream,
     /// Calls of generic functions, instantiated once their type arguments
     /// are inferred: callee `FnId(PENDING + i)` stands for entry `i`.
     pub generic_calls: Vec<(DefId, Option<Ty>, Vec<Ty>)>,
@@ -297,6 +302,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             in_const: false,
             or_binds: Vec::new(),
             deferred: Vec::new(),
+            exit_cleanups: Vec::new(),
+            iter_post: proc_macro2::TokenStream::new(),
             generic_calls: Vec::new(),
             erased_fills: Vec::new(),
             int_lits: Vec::new(),
@@ -1150,7 +1157,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 match self.find_label(label.as_deref(), span, true) {
                     Some(i) => {
                         let target = self.labels[i].continue_label.expect("loop label");
-                        mk(ExprKind::Continue(target), Ty::Never, span)
+                        let jump = mk(ExprKind::Continue(target), Ty::Never, span);
+                        self.with_exit_cleanups(Some(i), jump)
                     }
                     None => err_expr(span),
                 }
@@ -1166,7 +1174,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         None
                     }
                 };
-                mk(ExprKind::Return(value), Ty::Never, span)
+                let jump = mk(ExprKind::Return(value), Ty::Never, span);
+                self.with_exit_cleanups(None, jump)
             }
             syn::Expr::Try(t) => self.try_expr(t),
             syn::Expr::Macro(m) => self.macro_expr(&m.mac, expected, span),
@@ -2869,11 +2878,69 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             (None, None) => None,
         };
-        mk(
+        let jump = mk(
             ExprKind::Break {
                 label: target,
                 value,
             },
+            Ty::Never,
+            span,
+        );
+        self.with_exit_cleanups(Some(i), jump)
+    }
+
+    /// `jump` (a `return`, or a `break` / `continue` to label `to`) with
+    /// the exit cleanups of the scopes it leaves run first, innermost
+    /// first, after its value is computed.
+    fn with_exit_cleanups(&mut self, to: Option<usize>, jump: Expr) -> Expr {
+        let leaving: Vec<syn::Expr> = self
+            .exit_cleanups
+            .iter()
+            .rev()
+            .filter(|(_, outside)| to.is_none_or(|i| i < *outside))
+            .map(|(c, _)| c.clone())
+            .collect();
+        if leaving.is_empty() {
+            return jump;
+        }
+        let span = jump.span;
+        let mut stmts = Vec::new();
+        let mut jump = jump;
+        let value = match &mut jump.kind {
+            ExprKind::Return(v) | ExprKind::Break { value: v, .. } => v.take(),
+            _ => None,
+        };
+        if let Some(v) = value {
+            let ty = v.ty.clone();
+            let tmp = self.new_local("<jump value>", ty.clone(), false, span);
+            stmts.push(Stmt::Let {
+                pat: Pat {
+                    kind: PatKind::Binding {
+                        local: tmp,
+                        by_ref: None,
+                        sub: None,
+                    },
+                    ty: ty.clone(),
+                    span,
+                },
+                init: Some(*v),
+                otherwise: None,
+                span,
+            });
+            if let ExprKind::Return(v) | ExprKind::Break { value: v, .. } = &mut jump.kind {
+                *v = Some(Box::new(mk(ExprKind::Local(tmp), ty, span)));
+            }
+        }
+        let saved = std::mem::take(&mut self.exit_cleanups);
+        for c in &leaving {
+            stmts.push(Stmt::Expr(self.expr(c, Some(&Ty::Unit))));
+        }
+        self.exit_cleanups = saved;
+        mk(
+            ExprKind::Block(Block {
+                stmts,
+                tail: Some(Box::new(jump)),
+            }),
             Ty::Never,
             span,
         )

@@ -1243,6 +1243,57 @@ fn vec_remove(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     Ok(())
 }
 
+/// `(vec, index) -> T`: moves element `index` out of a drained range,
+/// leaving unit slots that `Vec::drain_settle` removes.
+fn vec_take_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let handle = cx.vec(at(a, 0)?)?;
+    let index = u32_at(a, 1)?;
+    let (len, elem_slots, owns) = cx.rt.heap.shape(cx.module, handle)?;
+    if index >= len {
+        return Err(TrapCode::OutOfBounds { index, len });
+    }
+    if o.len() != usize::from(elem_slots) {
+        return Err(BAD);
+    }
+    let (key, _) = handle.as_vec_handle().ok_or(BAD)?;
+    let base = index * o.len() as u32;
+    for (i, slot) in o.iter_mut().enumerate() {
+        *slot = cx
+            .rt
+            .heap
+            .write(cx.module, key, base + i as u32, Val::UNIT)
+            .ok_or(TrapCode::BadReference)?;
+    }
+    if owns {
+        cx.adopt(o);
+    }
+    Ok(())
+}
+
+/// `(vec, start, end)`: removes a drained range once its chain ends,
+/// releasing the elements the chain did not move out.
+fn vec_drain_settle(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let handle = cx.vec(at(a, 0)?)?;
+    let lo = u32_at(a, 1)?;
+    let hi = u32_at(a, 2)?;
+    let (len, elem_slots, owns) = cx.rt.heap.shape(cx.module, handle)?;
+    if lo > hi || hi > len {
+        return Err(TrapCode::OutOfBounds { index: hi, len });
+    }
+    if owns {
+        let (key, _) = handle.as_vec_handle().ok_or(BAD)?;
+        let e = u32::from(elem_slots);
+        for at in lo * e..hi * e {
+            if let Some(v) = cx.rt.heap.read(cx.module, key, at) {
+                cx.rt.drop_value(cx.module, v);
+            }
+        }
+    }
+    cx.rt.heap.remove_range(cx.module, handle, lo, hi)?;
+    o.fill(Val::UNIT);
+    Ok(())
+}
+
 /// `(vec, index) -> T`: the last element takes the removed one's place.
 fn vec_swap_remove(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let handle = cx.vec(at(a, 0)?)?;
@@ -1426,6 +1477,7 @@ const TABLE: &[(&str, Thunk)] = &[
     ("Vec::capacity", vec_capacity),
     ("Vec::clear", vec_clear),
     ("Vec::clone", vec_clone),
+    ("Vec::drain_settle", vec_drain_settle),
     ("Vec::extend_from_slice", vec_extend_from_slice),
     ("Vec::from_array", vec_from_array),
     ("Vec::index_ref", vec_index_ref),
@@ -1436,6 +1488,7 @@ const TABLE: &[(&str, Thunk)] = &[
     ("Vec::push", vec_push),
     ("Vec::remove", vec_remove),
     ("Vec::swap_remove", vec_swap_remove),
+    ("Vec::take_at", vec_take_at),
     ("Vec::truncate", vec_truncate),
     ("bool::to_string", bool_to_string),
     ("char::from_digit", c_from_digit),

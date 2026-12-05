@@ -47,6 +47,8 @@ pub(crate) enum ShapeSource {
     SeqVal,
     /// Another iterator value, with these adapters after it.
     Nested(Box<IterShape>),
+    /// `drain(range)`: `(&mut Vec<T>, start, end)`, its elements by value.
+    Drain,
 }
 
 #[derive(Clone, Debug)]
@@ -241,6 +243,12 @@ impl FnCx<'_, '_> {
                 let (k, b, r, s) = self.shape_parts(inner, &field(0), sp);
                 (k, b, r || shape.rev, s)
             }
+            ShapeSource::Drain => (
+                SourceKind::DrainParts,
+                leak(field(0)),
+                shape.rev,
+                Vec::new(),
+            ),
         };
         for st in &shape.stages {
             let args = match st.component {
@@ -326,14 +334,45 @@ impl FnCx<'_, '_> {
             comps.push(v);
             (ShapeSource::Range, item)
         } else if let Some(drain) = calls.next_if(|c| c.name == "drain") {
-            // The drained elements, taken out when the chain is built as
-            // the `drain` call does where it is consumed in place.
-            let args = &drain.args;
-            let call: syn::Expr = syn::parse_quote!((#base).drain(#(#args),*));
-            let v = self.expr(&call, None);
-            let elem = self.seq_elem(&v.ty);
+            // The vector and the checked range, as `drain` evaluates them
+            // when the chain is built; the elements move out where the
+            // chain is consumed.
+            let [syn::Expr::Range(range)] = &drain.args[..] else {
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "`drain` takes a range written in place, such as `a..b` or `..`",
+                );
+                return None;
+            };
+            let start = match &range.start {
+                Some(e) => quote::quote!(#e),
+                None => quote::quote!(0),
+            };
+            let end = match (&range.end, &range.limits) {
+                (Some(e), syn::RangeLimits::Closed(_)) => quote::quote!((#e) + 1),
+                (Some(e), _) => quote::quote!(#e),
+                (None, _) => quote::quote!(__mir_v.len()),
+            };
+            let parts: syn::Expr = syn::parse_quote!({
+                let __mir_v = &mut #base;
+                let __mir_lo: usize = #start;
+                let __mir_hi: usize = #end;
+                if __mir_lo > __mir_hi || __mir_hi > __mir_v.len() {
+                    panic!("range end index {} out of range for slice of length {}", __mir_hi, __mir_v.len());
+                }
+                (__mir_v, __mir_lo, __mir_hi)
+            });
+            let v = self.expr(&parts, None);
+            let elem = match self.shallow(&v.ty) {
+                Ty::Tuple(ts) => match self.shallow(&ts[0]) {
+                    Ty::Ref(_, inner) => self.seq_elem(&inner),
+                    _ => Ty::Error,
+                },
+                _ => Ty::Error,
+            };
             comps.push(v);
-            (ShapeSource::SeqVal, elem)
+            (ShapeSource::Drain, elem)
         } else {
             let src =
                 calls.next_if(|c| matches!(c.name.as_str(), "iter" | "iter_mut" | "into_iter"));
@@ -504,6 +543,13 @@ impl FnCx<'_, '_> {
             }
             ShapeSource::SeqVal => self.seq_elem(&ts[0]),
             ShapeSource::Nested(inner) => self.shape_item(&ts[0], inner),
+            ShapeSource::Drain => match self.shallow(&ts[0]) {
+                Ty::Tuple(parts) => match self.shallow(&parts[0]) {
+                    Ty::Ref(_, inner) => self.seq_elem(&inner),
+                    _ => Ty::Error,
+                },
+                _ => Ty::Error,
+            },
         };
         for st in &shape.stages {
             let ret = st

@@ -683,6 +683,30 @@ impl FnCx<'_, '_> {
                     &[Ty::usize()],
                 ))
             }
+            // A drained element moved out where it lies, and the removal of
+            // the drained range once its chain ends (see `iter`).
+            "__take_at" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "take_at",
+                    vec![r],
+                    elem,
+                    args,
+                    &[Ty::usize()],
+                ))
+            }
+            "__drain_settle" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "drain_settle",
+                    vec![r],
+                    Ty::Unit,
+                    args,
+                    &[Ty::usize(), Ty::usize()],
+                ))
+            }
             "swap_remove" if is_vec => {
                 let r = self.autoref(recv, true);
                 Some(intrinsic(

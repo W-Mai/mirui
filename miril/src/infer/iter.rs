@@ -91,8 +91,13 @@ pub(super) enum SourceKind {
     SeqVal,
     /// `str::split(pat)` with a `char` or `&str` pattern.
     Split(syn::Expr),
-    /// `Vec::drain(range)`, the whole call: the drained elements by value.
-    Drain(syn::Expr),
+    /// `Vec::drain(range)` on the base, with these arguments: the drained
+    /// elements by value, moved out where they lie; the range is removed
+    /// when the chain ends, however it ends.
+    Drain(Vec<syn::Expr>),
+    /// A kept `drain`: the base is `(&mut Vec<T>, start, end)`, the range
+    /// already checked.
+    DrainParts,
     Chars,
     CharIndices,
     Bytes,
@@ -236,10 +241,7 @@ impl FnCx<'_, '_> {
                     };
                     SourceKind::Split((*pat).clone())
                 }
-                "drain" => {
-                    let args = &c.args;
-                    SourceKind::Drain(syn::parse_quote!((#base).drain(#(#args),*)))
-                }
+                "drain" => SourceKind::Drain(c.args.iter().map(|a| (*a).clone()).collect()),
                 _ => SourceKind::Bytes,
             };
             Source {
@@ -450,6 +452,24 @@ impl FnCx<'_, '_> {
         self.tmp += 1;
         let id = self.tmp;
         let done = syn::Lifetime::new(&format!("'__mir_done{id}"), sp);
+        let outer_post = std::mem::take(&mut self.iter_post);
+        let value = self.expand_tokens(plan, sink, expected, span, sp, id, &done);
+        self.iter_post = outer_post;
+        value
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expand_tokens(
+        &mut self,
+        plan: Plan<'_>,
+        sink: Sink<'_>,
+        expected: Option<&Ty>,
+        span: Span,
+        sp: PSpan,
+        id: u32,
+        done: &syn::Lifetime,
+    ) -> Expr {
+        let done = done.clone();
         // Iterator values first: Rust evaluates the receiver chain before
         // the terminal's arguments.
         let mut bindings: Vec<(proc_macro2::Ident, Expr, bool)> = Vec::new();
@@ -577,12 +597,14 @@ impl FnCx<'_, '_> {
                 }
             ));
         }
+        let post = std::mem::take(&mut self.iter_post);
         let tokens = quote_spanned!(sp=> {
             #pre
             #done: loop {
                 #loops
                 break #done;
             }
+            #post
             #result
         });
         let parsed: syn::Expr = match syn::parse2(tokens) {
@@ -596,7 +618,16 @@ impl FnCx<'_, '_> {
                 return err_expr(span);
             }
         };
-        self.with_bindings(bindings, &parsed, expected, span)
+        if post.is_empty() {
+            return self.with_bindings(bindings, &parsed, expected, span);
+        }
+        // A `return`, `?` or jump out of the chain's own loops runs the
+        // same steps first.
+        let cleanup: syn::Expr = syn::parse_quote_spanned!(sp=> { #post });
+        self.exit_cleanups.push((cleanup, self.labels.len()));
+        let value = self.with_bindings(bindings, &parsed, expected, span);
+        self.exit_cleanups.pop();
+        value
     }
 
     #[allow(clippy::type_complexity)]
@@ -1147,13 +1178,63 @@ impl FnCx<'_, '_> {
                 };
                 Ok((head, quote!(#e0)))
             }
-            SourceKind::Drain(call) => {
-                let drained = Source {
-                    kind: SourceKind::SeqVal,
-                    base: Some(call),
-                    rev: src.rev,
+            SourceKind::Drain(_) | SourceKind::DrainParts => {
+                let base = src.base.expect("drain base");
+                let seq = format_ident!("__mir_dv{}_{}", id, si, span = sp);
+                let lo = format_ident!("__mir_lo{}_{}", id, si, span = sp);
+                let hi = format_ident!("__mir_hi{}_{}", id, si, span = sp);
+                if let SourceKind::Drain(args) = &src.kind {
+                    let [syn::Expr::Range(range)] = &args[..] else {
+                        return Err(
+                            "`drain` takes a range written in place, such as `a..b` or `..`".into(),
+                        );
+                    };
+                    let v = self.expr(base, None);
+                    let r = match self.shallow(&v.ty) {
+                        Ty::Ref(true, _) => v,
+                        Ty::Ref(false, _) => return Err("`drain` needs a mutable `Vec`".into()),
+                        Ty::Error => return Err(String::new()),
+                        _ => self.autoref(v, true),
+                    };
+                    bindings.push((seq.clone(), r, false));
+                    let start = match &range.start {
+                        Some(e) => quote!(#e),
+                        None => quote!(0),
+                    };
+                    let end = match (&range.end, &range.limits) {
+                        (Some(e), syn::RangeLimits::Closed(_)) => quote!((#e) + 1),
+                        (Some(e), _) => quote!(#e),
+                        (None, _) => quote_spanned!(sp=> (*#seq).len()),
+                    };
+                    pre.extend(quote_spanned!(sp=>
+                        let #lo: usize = #start;
+                        let #hi: usize = #end;
+                        if #lo > #hi || #hi > (*#seq).len() {
+                            panic!("range end index {} out of range for slice of length {}", #hi, (*#seq).len());
+                        }
+                    ));
+                } else {
+                    let parts = format_ident!("__mir_dp{}_{}", id, si, span = sp);
+                    let v = self.expr(base, None);
+                    bindings.push((parts.clone(), v, false));
+                    pre.extend(quote_spanned!(sp=>
+                        let #seq = #parts.0;
+                        let #lo: usize = #parts.1;
+                        let #hi: usize = #parts.2;
+                    ));
+                }
+                // Each element moves out where it lies; the range goes when
+                // the chain ends.
+                self.iter_post
+                    .extend(quote_spanned!(sp=> (*#seq).__drain_settle(#lo, #hi);));
+                let head = if src.rev {
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = #hi;));
+                    quote_spanned!(sp=> if #i <= #lo { break #seg; } #i -= 1; let #e0 = (*#seq).__take_at(#i);)
+                } else {
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = #lo;));
+                    quote_spanned!(sp=> if #i >= #hi { break #seg; } let #e0 = (*#seq).__take_at(#i); #i += 1;)
                 };
-                self.source_tokens(&drained, id, si, sp, seg, pre, bindings)
+                Ok((head, quote!(#e0)))
             }
             SourceKind::SeqRef { .. } | SourceKind::SeqVal => {
                 let base = src.base.expect("seq base");

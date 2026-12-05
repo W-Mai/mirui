@@ -280,6 +280,29 @@ impl Heap {
         Ok(())
     }
 
+    /// Remove elements `lo..hi` without releasing them; the caller has
+    /// released or moved them out.
+    pub fn remove_range(
+        &mut self,
+        owner: ModuleId,
+        handle: Val,
+        lo: u32,
+        hi: u32,
+    ) -> Result<(), TrapCode> {
+        let idx = self.index_of(owner, handle)?;
+        let object = &mut self.objects[idx];
+        if lo > hi || hi > object.len {
+            return Err(TrapCode::OutOfBounds {
+                index: hi,
+                len: object.len,
+            });
+        }
+        let elem = usize::from(object.elem_slots);
+        object.data.drain(lo as usize * elem..hi as usize * elem);
+        object.len -= hi - lo;
+        Ok(())
+    }
+
     /// Reference to element `index`, bounds-checked.
     pub fn element_ref(&self, owner: ModuleId, handle: Val, index: u32) -> Result<Val, TrapCode> {
         let idx = self.index_of(owner, handle)?;

@@ -18,8 +18,10 @@ use crate::val::{Val, ValTag};
 /// revision 5 added the option arguments of a described event binding;
 /// revision 6 added `RebuildBranch`; revision 7 the capture record of an
 /// event binding; revision 8 `BindStatefulProp`; revision 9 the event
-/// payload slots `LoadEventField` 5 to 12 read.
-pub const MRVM_FORMAT_MINOR: u16 = 9;
+/// payload slots `LoadEventField` 5 to 12 read; revision 10 the `lang`
+/// intrinsics `Vec::take_at` and `Vec::drain_settle`, which renumber the
+/// intrinsics after them.
+pub const MRVM_FORMAT_MINOR: u16 = 10;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
