@@ -188,6 +188,10 @@ impl FnCx<'_, '_> {
         }
         let mut unresolved = false;
         let t = self.vars.resolve(&t, &mut unresolved);
+        if t == Ty::Extern(*x) {
+            // `impl<T> From<T> for T`.
+            return value;
+        }
         let found = impls.into_iter().find(|(_, src)| {
             *src == t || matches!((src, &t), (Ty::Ref(false, a), Ty::Ref(_, b)) if a == b)
         });

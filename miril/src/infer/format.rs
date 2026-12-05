@@ -511,6 +511,9 @@ impl FnCx<'_, '_> {
                 );
             }
         }
+        if t.contains_error() {
+            return err_expr(span);
+        }
         if !spec.debug {
             let shown = self.show(&t);
             self.error(
