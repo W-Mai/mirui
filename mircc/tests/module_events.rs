@@ -208,6 +208,17 @@ mod implemented {
         dual.tap("go");
         assert_eq!(dual.same_text("out"), "44");
     }
+
+    /// The typed pipeline holds both handlers of the native-form event.
+    #[test]
+    fn typed_handlers_take_the_native_form_event() {
+        let compiler = Compiler::new().with_new_pipeline();
+        let module =
+            super::compile_with(&compiler, module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
+        let view = module.view().unwrap();
+        assert!(view.find_function("fire").is_some());
+        assert!(view.find_function("got").is_some());
+    }
 }
 
 /// Only the notification form native code can install is a module event.

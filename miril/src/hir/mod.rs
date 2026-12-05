@@ -539,7 +539,11 @@ impl Builder<'_> {
                     DefAttrs {
                         model,
                         component: has_attr(&s.attrs, "component"),
-                        event: has_attr(&s.attrs, "event"),
+                        event: has_attr(&s.attrs, "event")
+                            || self
+                                .components
+                                .last()
+                                .is_some_and(|l| l.is_event(&s.ident.to_string())),
                         lang: lang_attr(&s.attrs),
                         ..Default::default()
                     },

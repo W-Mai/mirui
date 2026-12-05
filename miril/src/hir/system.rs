@@ -18,10 +18,23 @@ pub struct Locals {
     events: BTreeSet<String>,
 }
 
+impl Locals {
+    /// Whether `name` is an event these items declare.
+    pub fn is_event(&self, name: &str) -> bool {
+        self.events.contains(name)
+    }
+}
+
 /// The structs of `items` a typed `#[system]` may name.
 pub fn locals(items: &[Item]) -> Locals {
     let mut locals = Locals::default();
     for item in items {
+        // The native form of a module event: `impl Event for Name { .. }`.
+        if let Item::Impl(i) = item
+            && let Ok(Some(name)) = crate::module::event_impl_target(i)
+        {
+            locals.events.insert(name);
+        }
         if let Item::Struct(s) = item {
             let name = s.ident.to_string();
             if super::has_attr(&s.attrs, "component") {
