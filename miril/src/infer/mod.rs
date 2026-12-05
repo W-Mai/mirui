@@ -1284,6 +1284,7 @@ impl<'a> Cx<'a> {
             let has_default = match &tdef.node {
                 ItemNode::Fn { body, .. } => body.is_some(),
                 ItemNode::Const { expr, .. } => expr.is_some(),
+                ItemNode::AssocTy { ty, .. } => ty.is_some(),
                 _ => true,
             };
             let provided = items.iter().any(|&i| self.krate.def(i).name == tdef.name);
@@ -1325,6 +1326,7 @@ impl<'a> Cx<'a> {
                 );
             }
         }
+        self.check_impl_against_trait(impl_def);
     }
 
     // ---------------------------------------------------------------- consts

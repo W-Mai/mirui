@@ -111,6 +111,29 @@ struct Mark {
     const_defs: usize,
 }
 
+/// A trait impl being checked against its trait, its parameters
+/// placeholders.
+struct ImplCx {
+    impl_def: DefId,
+    iargs: Vec<Ty>,
+    self_ty: Ty,
+    tr: TraitRef,
+    /// The impl's bounds over the placeholders.
+    impl_env: Vec<Pred>,
+    /// `false` when a bound of the impl names a trait this front end does
+    /// not know.
+    known: bool,
+}
+
+fn kind_name(k: DefKind) -> &'static str {
+    match k {
+        DefKind::Fn => "a method",
+        DefKind::Const => "an associated const",
+        DefKind::AssocTy => "an associated type",
+        _ => "an item",
+    }
+}
+
 /// `pattern` (over [`Ty::Param`]s bound in `binds`) matches `ty`;
 /// inference variables and errors in `ty` match anything.
 fn match_ty(pattern: &Ty, ty: &Ty, binds: &mut [Option<Ty>]) -> bool {
@@ -1221,6 +1244,352 @@ impl Cx<'_> {
         }
         self.rollback(mark);
         self.mono.traits.env = saved_env;
+    }
+
+    // ------------------------------------------------------------ impls
+
+    /// Check a trait impl against its trait: item kinds, method generics,
+    /// signatures and bounds, const types, the bounds of associated types,
+    /// and the supertraits of `Self`. The impl's parameters are placeholders.
+    pub(crate) fn check_impl_against_trait(&mut self, impl_def: DefId) {
+        if self.is_prelude(impl_def) {
+            return;
+        }
+        let Some(tref) = self.impl_trait_ref(impl_def) else {
+            return;
+        };
+        let Some(self_tmpl) = self.impl_self_ty(impl_def) else {
+            return;
+        };
+        let impl_preds = self.predicates_of(impl_def);
+        let iargs: Vec<Ty> = self
+            .params_of_impl(impl_def)
+            .into_iter()
+            .map(|p| self.placeholder(&p))
+            .collect();
+        let self_ty = subst(&self_tmpl, &iargs);
+        if self_ty.contains_error() {
+            return;
+        }
+        let tr = TraitRef {
+            def: tref.def,
+            args: tref.args.iter().map(|t| subst(t, &iargs)).collect(),
+        };
+        let impl_env: Vec<Pred> = impl_preds
+            .iter()
+            .flatten()
+            .map(|p| p.subst(&iargs))
+            .collect();
+        let saved_env = std::mem::take(&mut self.mono.traits.env);
+        self.mono.traits.env = self.elaborate(impl_env.clone());
+        let mark = self.mark();
+        let cx = ImplCx {
+            impl_def,
+            iargs,
+            self_ty,
+            tr,
+            impl_env,
+            known: impl_preds.is_some(),
+        };
+        self.check_supertraits(&cx);
+        let krate = self.krate;
+        let titems = self.impl_items(cx.tr.def);
+        for &item in self.impl_items(impl_def) {
+            let def = krate.def(item);
+            let Some(&ti) = titems.iter().find(|&&t| krate.def(t).name == def.name) else {
+                continue;
+            };
+            let tdef = krate.def(ti);
+            if tdef.kind != def.kind {
+                let d = Diagnostic::error(
+                    codes::IMPL_MISMATCH,
+                    def.span,
+                    format!(
+                        "item `{}` is {}, which doesn't match its trait `{}`",
+                        def.name,
+                        kind_name(def.kind),
+                        self.trait_ref_name(&cx.tr)
+                    ),
+                )
+                .note(format!(
+                    "the trait declares `{}` as {}",
+                    def.name,
+                    kind_name(tdef.kind)
+                ));
+                self.diags.push(d);
+                continue;
+            }
+            match def.kind {
+                DefKind::Fn => self.compare_method(&cx, item, ti),
+                DefKind::Const => self.compare_const(&cx, item, ti),
+                DefKind::AssocTy => self.check_assoc_ty(&cx, item, ti),
+                _ => {}
+            }
+        }
+        self.rollback(mark);
+        self.mono.traits.env = saved_env;
+    }
+
+    fn placeholder(&mut self, p: &super::mono::GenericParam) -> Ty {
+        match p.konst {
+            Some(_) => Ty::ConstArg(SAMPLE_LEN),
+            None => self.new_opaque(p.name.clone()),
+        }
+    }
+
+    /// Every supertrait of the implemented trait holds for `Self`.
+    fn check_supertraits(&mut self, cx: &ImplCx) {
+        let me = Pred {
+            ty: cx.self_ty.clone(),
+            tr: cx.tr.clone(),
+            assoc: Vec::new(),
+        };
+        for sp in self.supertraits(&me) {
+            if self.solve(&sp.ty, &sp.tr).is_some() {
+                continue;
+            }
+            let d = Diagnostic::error(
+                codes::TRAIT_BOUND,
+                self.krate.def(cx.impl_def).span,
+                format!(
+                    "the trait bound `{}: {}` is not satisfied",
+                    self.ty_name(&sp.ty),
+                    self.trait_ref_name(&sp.tr)
+                ),
+            )
+            .note(format!(
+                "`{}` is a supertrait of `{}`, so it must be implemented too",
+                self.trait_ref_name(&sp.tr),
+                self.trait_ref_name(&cx.tr)
+            ));
+            self.diags.push(d);
+        }
+    }
+
+    fn mismatch(&mut self, span: Span, msg: String, note: Option<String>) {
+        let mut d = Diagnostic::error(codes::IMPL_MISMATCH, span, msg);
+        if let Some(n) = note {
+            d = d.note(n);
+        }
+        self.diags.push(d);
+    }
+
+    /// A method of the impl against its declaration in the trait.
+    fn compare_method(&mut self, cx: &ImplCx, item: DefId, ti: DefId) {
+        let krate = self.krate;
+        let (def, tdef) = (krate.def(item), krate.def(ti));
+        let ItemNode::Fn { sig, .. } = &def.node else {
+            return;
+        };
+        let name = &def.name;
+        let ip = self.params_of(item);
+        let tp = self.params_of(ti);
+        let own_i = ip.get(cx.iargs.len()..).unwrap_or_default();
+        let own_t = tp.get(cx.tr.args.len()..).unwrap_or_default();
+        let sig_span = Span::of_node(def.file, sig);
+        if own_i.len() != own_t.len() {
+            let msg = format!(
+                "method `{name}` has {} generic parameter{} but its trait declaration has {}",
+                own_i.len(),
+                if own_i.len() == 1 { "" } else { "s" },
+                own_t.len()
+            );
+            self.mismatch(sig_span, msg, None);
+            return;
+        }
+        if own_i
+            .iter()
+            .zip(own_t)
+            .any(|(a, b)| a.konst.is_some() != b.konst.is_some())
+        {
+            let msg = format!("method `{name}` has an incompatible generic parameter for trait");
+            self.mismatch(sig_span, msg, None);
+            return;
+        }
+        let own: Vec<Ty> = own_i.iter().map(|p| self.placeholder(p)).collect();
+        let mut iall = cx.iargs.clone();
+        iall.extend(own.iter().cloned());
+        let mut tall = cx.tr.args.clone();
+        tall.extend(own.iter().cloned());
+        // Errors in either signature are reported where it is lowered.
+        let saved = std::mem::take(&mut self.diags);
+        let isig = self.with_generics(item, &iall, |c| c.fn_sig_inner(item, None));
+        let self_ty = cx.self_ty.clone();
+        let tsig = self.with_generics(ti, &tall, |c| c.fn_sig_inner(ti, Some(&self_ty)));
+        self.diags = saved;
+        let tname = format!("{}::{}", krate.def(cx.tr.def).name, tdef.name);
+        match (tsig.receiver.is_some(), isig.receiver.is_some()) {
+            (true, false) => {
+                let msg = format!(
+                    "method `{name}` has a `self` declaration in the trait, but not in the impl"
+                );
+                return self.mismatch(sig_span, msg, None);
+            }
+            (false, true) => {
+                let msg = format!(
+                    "method `{name}` has a `self` declaration in the impl, but not in the trait"
+                );
+                return self.mismatch(sig_span, msg, None);
+            }
+            _ => {}
+        }
+        if isig.params.len() != tsig.params.len() {
+            let msg = format!(
+                "method `{name}` has {} parameter{} but the declaration in trait `{tname}` has {}",
+                isig.params.len(),
+                if isig.params.len() == 1 { "" } else { "s" },
+                tsig.params.len()
+            );
+            return self.mismatch(sig_span, msg, None);
+        }
+        let inputs: Vec<Span> = sig
+            .inputs
+            .iter()
+            .map(|i| Span::of_node(def.file, i))
+            .collect();
+        let ret_span = match &sig.output {
+            syn::ReturnType::Type(_, t) => Span::of_node(def.file, t),
+            syn::ReturnType::Default => sig_span,
+        };
+        let pairs = isig
+            .params
+            .iter()
+            .zip(&tsig.params)
+            .zip(inputs)
+            .chain(std::iter::once(((&isig.ret, &tsig.ret), ret_span)));
+        for ((i, t), span) in pairs {
+            if !same(i, t) {
+                let msg = format!(
+                    "method `{name}` has an incompatible type for trait: expected `{}`, found `{}`",
+                    self.ty_name(t),
+                    self.ty_name(i)
+                );
+                let note = format!("type in trait `{tname}`: `{}`", self.ty_name(t));
+                return self.mismatch(span, msg, Some(note));
+            }
+        }
+        // Bounds: the impl method may assume only what the trait method does.
+        let (Some(ipreds), Some(tpreds)) = (self.predicates_of(item), self.predicates_of(ti))
+        else {
+            return;
+        };
+        if !cx.known {
+            return;
+        }
+        let mut tall_self = tall;
+        tall_self.resize(tp.len(), Ty::Error);
+        tall_self.push(cx.self_ty.clone());
+        let mut assumed = cx.impl_env.clone();
+        assumed.extend(tpreds.iter().map(|p| p.subst(&tall_self)));
+        let env = self.elaborate(assumed);
+        let outer = std::mem::replace(&mut self.mono.traits.env, env);
+        for p in ipreds {
+            let p = p.subst(&iall);
+            if p.ty.contains_error() || self.solve(&p.ty, &p.tr).is_some() {
+                continue;
+            }
+            let msg = format!(
+                "impl has stricter requirements than trait: `{}: {}`",
+                self.ty_name(&p.ty),
+                self.trait_ref_name(&p.tr)
+            );
+            let note = format!("the declaration in trait `{tname}` has no such bound");
+            self.mismatch(sig_span, msg, Some(note));
+            break;
+        }
+        self.mono.traits.env = outer;
+    }
+
+    /// A const of the impl has the type the trait declares.
+    fn compare_const(&mut self, cx: &ImplCx, item: DefId, ti: DefId) {
+        let krate = self.krate;
+        let (def, tdef) = (krate.def(item), krate.def(ti));
+        let (ItemNode::Const { ty: it, .. }, ItemNode::Const { ty: tt, .. }) =
+            (&def.node, &tdef.node)
+        else {
+            return;
+        };
+        let st = cx.self_ty.clone();
+        let saved = std::mem::take(&mut self.diags);
+        let got = self.with_generics(item, &cx.iargs, |c| {
+            c.lower_ty(def.module, Some(&st), it, def.file, None)
+        });
+        let want = self.with_generics(ti, &cx.tr.args, |c| {
+            c.lower_ty(tdef.module, Some(&st), tt, tdef.file, None)
+        });
+        self.diags = saved;
+        if !same(&got, &want) {
+            let msg = format!(
+                "implemented const `{}` has an incompatible type for trait: expected `{}`, found `{}`",
+                def.name,
+                self.ty_name(&want),
+                self.ty_name(&got)
+            );
+            self.mismatch(Span::of_node(def.file, it.as_ref()), msg, None);
+        }
+    }
+
+    /// The type an impl gives an associated type satisfies the trait's
+    /// bounds on it.
+    fn check_assoc_ty(&mut self, cx: &ImplCx, item: DefId, ti: DefId) {
+        let krate = self.krate;
+        let (def, tdef) = (krate.def(item), krate.def(ti));
+        let (ItemNode::AssocTy { ty: Some(t), .. }, ItemNode::AssocTy { bounds, .. }) =
+            (&def.node, &tdef.node)
+        else {
+            return;
+        };
+        if bounds.is_empty() {
+            return;
+        }
+        let st = cx.self_ty.clone();
+        let saved = std::mem::take(&mut self.diags);
+        let at = self.with_generics(item, &cx.iargs, |c| {
+            c.lower_ty(def.module, Some(&st), t, def.file, None)
+        });
+        let mut preds = Vec::new();
+        let trd = self.krate.def(cx.tr.def);
+        self.with_generics(cx.tr.def, &cx.tr.args, |c| {
+            for b in bounds {
+                let syn::TypeParamBound::Trait(tb) = b else {
+                    continue;
+                };
+                if !matches!(tb.modifier, syn::TraitBoundModifier::None) {
+                    continue;
+                }
+                if let Bound::Trait(tr, assoc) = c.lower_bound(trd.module, trd.file, &st, &tb.path)
+                {
+                    preds.push(Pred {
+                        ty: at.clone(),
+                        tr,
+                        assoc,
+                    });
+                }
+            }
+        });
+        self.diags = saved;
+        if at.contains_error() {
+            return;
+        }
+        for p in preds {
+            if self.solve(&p.ty, &p.tr).is_some() {
+                continue;
+            }
+            let d = Diagnostic::error(
+                codes::TRAIT_BOUND,
+                Span::of_node(def.file, t.as_ref()),
+                format!(
+                    "the trait bound `{}: {}` is not satisfied",
+                    self.ty_name(&p.ty),
+                    self.trait_ref_name(&p.tr)
+                ),
+            )
+            .note(format!(
+                "required by a bound in `{}::{}`",
+                trd.name, tdef.name
+            ));
+            self.diags.push(d);
+        }
     }
 
     fn mark(&self) -> Mark {
