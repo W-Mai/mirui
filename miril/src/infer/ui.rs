@@ -209,15 +209,15 @@ impl FnCx<'_, '_> {
         let mut props = Vec::new();
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
-            let reactive = match authored.class {
-                Class::Property(_) => false,
+            let (reactive, prop) = match &authored.class {
+                Class::Property(_) => (false, authored.name.as_str()),
                 // The text binding.
                 Class::Bound(p) if p.rust_name == "TextContent" => continue,
-                Class::Bound(_) => true,
+                Class::Bound(_) => (true, authored.name.as_str()),
+                Class::Transform(t) => (authored.binding == Binding::Reactive, t.prop_name()),
                 // Part of the build.
                 _ => continue,
             };
-            let prop = &authored.name;
             let catalog = self.cx.catalog;
             let Some((entry, item)) = catalog
                 .descriptions()
@@ -1226,6 +1226,18 @@ impl FnCx<'_, '_> {
             let v = self.fresh_ident("some");
             let body: syn::Expr = syn::parse_quote!(Some(#v));
             return self.with_bindings(vec![(v, inner, false)], &body, Some(ty), span);
+        }
+        // `(x, y)` into a `TransformPair` is its generic `From`, which
+        // builds the pair through `TransformPair::new(x, y)`.
+        if let Ty::Extern(x) = &target
+            && x.desc.name == "TransformPair"
+            && matches!(&found, Ty::Tuple(ts) if ts.len() == 2)
+        {
+            let span = e.span;
+            let v = self.fresh_ident("pair");
+            let body: syn::Expr =
+                syn::parse_quote!(::mirui::ui::property::prop::TransformPair::new(#v.0, #v.1));
+            return self.with_bindings(vec![(v, e, false)], &body, Some(ty), span);
         }
         if let Ty::Extern(x) = &target
             && found != target

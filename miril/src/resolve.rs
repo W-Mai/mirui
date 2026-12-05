@@ -38,6 +38,19 @@ pub enum TransformAttr {
     Channel(&'static PropDescriptor),
 }
 
+impl TransformAttr {
+    /// The name of the property the attribute applies through.
+    pub fn prop_name(&self) -> &'static str {
+        match self {
+            Self::Translate => "translate",
+            Self::Scale => "scale",
+            Self::Rotate => "rotate_deg",
+            Self::Origin => "origin",
+            Self::Channel(prop) => prop.attr_name,
+        }
+    }
+}
+
 /// What an authored attribute sets.
 #[derive(Clone)]
 pub enum Class<'a> {

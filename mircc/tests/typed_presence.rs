@@ -1,12 +1,13 @@
-//! `enter:` / `exit:` presence and `animate:` transitions in a typed
-//! `#[compose]`: both are installed on the widget before its style
-//! applies, as the native expansion installs them, and animate the same
-//! changes the same way.
+//! `enter:` / `exit:` presence, `animate:` transitions and transform
+//! attributes in a typed `#[compose]`: presence and transitions are
+//! installed on the widget before its style applies, transforms apply
+//! through their properties, as the native expansion does, and the same
+//! changes animate the same way.
 
 mod support;
 
 use mircc::Compiler;
-use mirui::anim::{EntityPresence, EntityTransitions};
+use mirui::anim::{EntityPresence, EntityTransitions, TransformState};
 use mirui::app::App;
 use mirui::ecs::{Entity, World};
 use mirui::ui::Children;
@@ -54,6 +55,17 @@ crate::dual_module!(module {
                 if $ m.n() < 4 {
                     View (width: 8, height: 8, enter: ENTER, exit: EXIT)
                 }
+                View (
+                    width: 12,
+                    height: 12,
+                    translate: $ if m.n() > 2 { (10, 3) } else { (0, 0) },
+                    scale: $ if m.n() > 2 { 1.2 } else { 1.0 },
+                    rotate: $ if m.n() > 2 { 15 } else { 0 },
+                    opacity: $ if m.n() > 2 { 90 } else { 250 },
+                    origin: TransformOrigin::default(),
+                    animate: (opacity = INTERACTIVE, translate = SNAPPY, rotate = SNAPPY),
+                )
+                View (width: 4, height: 4, translate_x: $ m.n() + k, translate_y: 2, scale_x: 0.5, scale_y: $ if m.n() > 4 { 2 } else { 1 }, rotate: 30, opacity: 120)
                 Text ("moving", enter: ENTER, animate: (text_color = SNAPPY))
                 Button ("go", exit: EXIT, animate: (normal_color = SNAPPY), normal_color: $ if m.n() > 2 { Color::rgb(1, 2, 3) } else { Color::rgb(3, 2, 1) })
             }
@@ -68,8 +80,9 @@ fn animated(world: &World, root: Entity) -> Vec<String> {
     let mut stack = vec![root];
     while let Some(entity) = stack.pop() {
         out.push(format!(
-            "{:?} {:?} {:?}",
+            "{:?} {:?} {:?} {:?}",
             world.get::<Style>(entity),
+            world.get::<TransformState>(entity),
             world.get::<EntityTransitions>(entity),
             world.get::<EntityPresence>(entity),
         ));
@@ -132,7 +145,7 @@ fn presence_and_transitions_animate_like_native() {
             }
         }
         let installed = |what: &str| seen[0].iter().filter(|w| w.contains(what)).count();
-        assert_eq!(installed("Some(EntityTransitions"), 4, "{:#?}", seen[0]);
+        assert_eq!(installed("Some(EntityTransitions"), 5, "{:#?}", seen[0]);
         assert_eq!(installed("Some(EntityPresence"), 5, "{:#?}", seen[0]);
         // The bound fields animate over the steps after a change.
         assert!(seen[6..12].windows(2).any(|w| w[0] != w[1]));
