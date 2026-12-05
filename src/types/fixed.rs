@@ -350,6 +350,7 @@ impl Add for Fixed {
     }
 }
 
+#[mirui::native]
 impl AddAssign for Fixed {
     #[inline]
     fn add_assign(&mut self, rhs: Self) {
@@ -366,6 +367,7 @@ impl Sub for Fixed {
     }
 }
 
+#[mirui::native]
 impl SubAssign for Fixed {
     #[inline]
     fn sub_assign(&mut self, rhs: Self) {
@@ -655,6 +657,7 @@ impl Add for Fixed64 {
     }
 }
 
+#[mirui::native]
 impl AddAssign for Fixed64 {
     #[inline]
     fn add_assign(&mut self, rhs: Self) {
@@ -671,6 +674,7 @@ impl Sub for Fixed64 {
     }
 }
 
+#[mirui::native]
 impl SubAssign for Fixed64 {
     #[inline]
     fn sub_assign(&mut self, rhs: Self) {

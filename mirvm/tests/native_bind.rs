@@ -1085,12 +1085,42 @@ fn fixed64_api_through_thunks() {
     let zero = r.find_const("mirui", "Fixed64", "ZERO").unwrap();
     let zero = call(&r, link(&r, "mirui", zero.id.unwrap()), &[], slots);
     let add = method(&r, "mirui", "Fixed64", "add");
-    let sum = call(&r, add, &[from_fixed.clone(), from_int].concat(), slots);
+    let sum = call(
+        &r,
+        add,
+        &[from_fixed.clone(), from_int.clone()].concat(),
+        slots,
+    );
     let sum = call(&r, add, &[sum, zero].concat(), slots);
     let fixed = call(&r, method(&r, "mirui", "Fixed64", "to_fixed"), &sum, 1);
     let native = Fixed64::from_fixed(Fixed::from_int(2)) + Fixed64::from_int(3) + Fixed64::ZERO;
     assert_eq!(fixed[0].as_fixed().unwrap(), native.to_fixed());
     assert_eq!(fixed[0].as_fixed().unwrap().to_int(), 5);
+
+    // `a += b; a -= c`: the receiver comes back first.
+    let add_assign = method(&r, "mirui", "Fixed64", "add_assign");
+    let sub_assign = method(&r, "mirui", "Fixed64", "sub_assign");
+    let a = call(
+        &r,
+        add_assign,
+        &[sum.clone(), from_int.clone()].concat(),
+        slots,
+    );
+    let a = call(&r, sub_assign, &[a, from_fixed.clone()].concat(), slots);
+    let mut native_a = native;
+    native_a += Fixed64::from_int(3);
+    native_a -= Fixed64::from_fixed(Fixed::from_int(2));
+    let a = call(&r, method(&r, "mirui", "Fixed64", "to_fixed"), &a, 1);
+    assert_eq!(a[0].as_fixed().unwrap(), native_a.to_fixed());
+    let mut f = Fixed::from_int(1);
+    f += Fixed::HALF;
+    let fa = call(
+        &r,
+        method(&r, "mirui", "Fixed", "add_assign"),
+        &[Val::fixed(Fixed::ONE), Val::fixed(Fixed::HALF)],
+        1,
+    );
+    assert_eq!(fa[0].as_fixed().unwrap(), f);
 
     let max = call(
         &r,
