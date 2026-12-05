@@ -2292,6 +2292,21 @@ fn event_fragment(ident: &Ident, name: &str, args: &Args) -> Result<TokenStream>
             ),
         );
     }
+    thunks.push((
+        format_ident!("__bind"),
+        quote! {
+            #p::__check_slots::<__A>(1, __args.len())?;
+            #p::__check_slots::<__A>(0, __out.len())?;
+            let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+            let __h = __A::event_handler(__cx)?;
+            let __w = __A::world_mut(__cx)?;
+            if <#event::Source as #p::__private::EventSource<#event::Route>>::__install_handler::<#ident>(__w, __e, __h) {
+                Ok(())
+            } else {
+                Err(__A::trap(#p::NativeTrap::Unsupported))
+            }
+        },
+    ));
     Ok(fragment(
         &marker,
         &syn::Generics::default(),

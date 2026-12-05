@@ -123,7 +123,61 @@ impl AppRoute for AppNotification {}
 /// A source that can produce events on `R`.
 ///
 /// Only library-defined source/route pairs implement this capability.
-pub trait EventSource<R: EventRoute>: sealed::Source + 'static {}
+pub trait EventSource<R: EventRoute>: sealed::Source + 'static {
+    /// Install a VM-supplied handler for `E` on `entity`, as a native
+    /// `on E { .. }` would; `false` where native code cannot install one.
+    #[doc(hidden)]
+    fn __install_handler<E: Event<Route = R, Source = Self>>(
+        _world: &mut World,
+        _entity: Entity,
+        _handler: crate::api::EventHandler,
+    ) -> bool {
+        false
+    }
+}
+
+/// Native `on E` installs a user-declared event only on a notification
+/// route without options (see `EntityInstallRoute`).
+fn install_notification_handler<E>(
+    world: &mut World,
+    entity: Entity,
+    handler: crate::api::EventHandler,
+) -> bool
+where
+    E: Event<Route = EntityNotification>,
+    E::Source: EntityEventSource,
+{
+    if core::any::TypeId::of::<E::Options>() != core::any::TypeId::of::<()>() {
+        return false;
+    }
+    let run = handler.run;
+    let callback = E::EVENT.__bind_world_commands::<super::callback::NodeContext, _>(
+        handler.name,
+        handler.capacity,
+        move |world, event, target, commands| run(world, target, event, commands),
+    );
+    super::runtime::install_listener(
+        world,
+        entity,
+        super::listeners::ListenerSelector::new(E::EVENT, |_, _| true),
+        callback,
+    )
+    .is_ok()
+}
+
+macro_rules! notification_sources {
+    ($($source:ty $(, $param:ident: $bound:path)?;)+) => {$(
+        impl$(<$param: $bound>)? EventSource<EntityNotification> for $source {
+            fn __install_handler<E: Event<Route = EntityNotification, Source = Self>>(
+                world: &mut World,
+                entity: Entity,
+                handler: crate::api::EventHandler,
+            ) -> bool {
+                install_notification_handler::<E>(world, entity, handler)
+            }
+        }
+    )+};
+}
 
 /// Gestures attached to entity nodes.
 pub struct EntitySource;
@@ -146,8 +200,11 @@ impl sealed::Source for AppSource {}
 impl<W: Component> sealed::Source for WidgetSource<W> {}
 
 impl EventSource<EntityBubble> for EntitySource {}
-impl EventSource<EntityNotification> for EntitySource {}
-impl EventSource<EntityNotification> for ScrollSource {}
+notification_sources! {
+    EntitySource;
+    ScrollSource;
+    WidgetSource<W>, W: Component;
+}
 impl EventSource<Initialization> for EntitySource {}
 impl<D: 'static> EventSource<EntityRequest<D>> for EntitySource {}
 impl EventSource<LayoutNotification> for LayoutSource {}
@@ -155,7 +212,6 @@ impl EventSource<InputFallback> for InputSource {}
 impl EventSource<InputNotification> for InputSource {}
 impl EventSource<InputFallback> for AppSource {}
 impl EventSource<AppNotification> for AppSource {}
-impl<W: Component> EventSource<EntityNotification> for WidgetSource<W> {}
 impl<W: Component> EventSource<WidgetConstruction> for WidgetSource<W> {}
 impl<W: Component, D: 'static> EventSource<EntityRequest<D>> for WidgetSource<W> {}
 

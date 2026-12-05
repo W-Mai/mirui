@@ -631,6 +631,40 @@ impl DeferredOperation for CommitEventCommands {
     }
 }
 
+/// Bind `bind` to the module event with runtime `key` on `entity`: a
+/// listener for the shared carrier that runs only for that key.
+pub(crate) fn bind_module_event(
+    world: &mut World,
+    entity: Entity,
+    key: u32,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    let cb = crate::ModuleNotification::EVENT.__bind_world_commands::<NodeContext, _>(
+        "mirvm::ModuleEvent",
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
+            if event.key() == key {
+                invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event);
+            }
+        },
+    );
+    install_entity_event(world, entity, crate::ModuleNotification::EVENT, cb);
+    Ok(())
+}
+
+/// The handler a described event's binding callable installs: it runs
+/// `bind` like any other event callback; the payload is read through the
+/// event's payload callable.
+pub(crate) fn event_handler(bind: EventBindTarget) -> mirui::api::EventHandler {
+    mirui::api::EventHandler {
+        name: "mirvm::DescribedEvent",
+        capacity: event_command_capacity(bind),
+        run: alloc::rc::Rc::new(move |world, target, event, commands| {
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event);
+        }),
+    }
+}
+
 fn bind_tap(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
     let cb = Tap::EVENT.__bind_world_commands::<NodeContext, _>(

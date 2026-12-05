@@ -35,6 +35,8 @@ pub(super) struct FnCompiler<'a> {
     pub(super) composing: bool,
     pub(super) event_param: Option<String>,
     pub(super) named_event: Option<mirui_schema::event::EventId>,
+    /// The payload of the module or described event this handler is bound to.
+    pub(super) event_payload: Option<super::module_events::EventPayloadSource>,
     pub(super) layout_dep_keys: Vec<(String, u8)>,
     pub(super) locals: BTreeMap<String, (u8, ExprTy)>,
     pub(super) next_local: u8,
@@ -65,6 +67,7 @@ impl<'a> FnCompiler<'a> {
             composing: false,
             event_param: None,
             named_event: None,
+            event_payload: None,
             layout_dep_keys: Vec::new(),
             locals: BTreeMap::new(),
             next_local: 0,
@@ -809,6 +812,9 @@ impl<'a> FnCompiler<'a> {
             // Payload fields of the bound event. Extension event payloads are not
             // described by the extension schema, so their fields cannot be read.
             if self.event_param.as_deref() == Some(base.as_str()) {
+                if let Some(ty) = self.compile_event_payload_field(&fname)? {
+                    return Ok(ty);
+                }
                 let Some(event) = self.named_event else {
                     return Err(CompileError::Unsupported {
                         detail: format!(

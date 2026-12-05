@@ -184,11 +184,31 @@ impl InvocationPlan {
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     reject_event_arguments(&attr)?;
+    if let Ok(declared) = syn::parse2::<syn::ItemStruct>(item.clone()) {
+        return Ok(declare_event(&declared));
+    }
     let function = syn::parse2::<ItemFn>(item)?;
     validate_event_signature(&function)?;
 
     let plan = InvocationPlan::new(parse_event_parameters(&function.sig.inputs)?)?;
     lower_callback(function, plan)
+}
+
+/// `#[event] struct Ping { .. }` declares a user event as a dynamic module
+/// does: an entity notification with no options, which handlers install
+/// with `on Ping` and callbacks emit with `commands.emit`.
+fn declare_event(item: &syn::ItemStruct) -> TokenStream {
+    let name = &item.ident;
+    let (impl_generics, ty_generics, where_clause) = item.generics.split_for_impl();
+    quote! {
+        #item
+
+        impl #impl_generics ::mirui::input::event::contract::Event for #name #ty_generics #where_clause {
+            type Route = ::mirui::input::event::contract::EntityNotification;
+            type Source = ::mirui::input::event::contract::EntitySource;
+            type Options = ();
+        }
+    }
 }
 
 fn lower_callback(function: ItemFn, mut plan: InvocationPlan) -> syn::Result<TokenStream> {

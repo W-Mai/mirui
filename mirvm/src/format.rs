@@ -120,6 +120,8 @@ pub enum SectionKind {
     ModelPersist = 17,
     /// Named change revisions of Models, see [`ModelWatchSchema`].
     ModelWatch = 18,
+    /// Event types the module declares, see [`ModuleEventSchema`].
+    ModuleEvents = 19,
 }
 
 impl SectionKind {
@@ -144,6 +146,7 @@ impl SectionKind {
             16 => Self::NativeDeps,
             17 => Self::ModelPersist,
             18 => Self::ModelWatch,
+            19 => Self::ModuleEvents,
             _ => return None,
         })
     }
@@ -311,6 +314,8 @@ pub enum Op {
     VecClear = 160,   // pops Vec; drops every element
     Drop = 161,       // aux: count; pops count slots and releases owned strings / Vecs
     RefOffset = 162,  // imm: slot offset; pops ref -> ref `imm` slots further on
+    CmdEmit = 163,    // imm: module event index, aux: payload slots; pops payload, entity
+    LoadEventSlot = 164, // imm: payload slot of the module event being handled -> Val
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86, // aux: kind, pops duration and spring bounce
     BitNot = 83,      // pops i32 or u32 -> !a
@@ -480,6 +485,8 @@ impl Op {
             160 => Some(Self::VecClear),
             161 => Some(Self::Drop),
             162 => Some(Self::RefOffset),
+            163 => Some(Self::CmdEmit),
+            164 => Some(Self::LoadEventSlot),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -820,6 +827,25 @@ pub struct ModelWatchSchema {
     pub predicate: u16,
     pub revisions: Vec<u16>,
     pub methods: Vec<WatchedMethod>,
+}
+
+/// An event type a module declares (`#[event] struct Name { .. }`), given a
+/// runtime key when the module loads. Its payload travels as
+/// `payload_slots` slots, which a handler reads with `LoadEventSlot`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModuleEventSchema {
+    pub name_str_idx: u16,
+    pub route: mirui_schema::api::RouteKind,
+    pub payload_slots: u8,
+}
+
+impl ModuleEventSchema {
+    /// `BindEvent` ids at or above this name the module's own events, in
+    /// section order.
+    pub const BIND_BASE: u16 = 0x7000;
+    /// `BindEvent` ids from this up to [`Self::BIND_BASE`] name a native
+    /// import of a described event's binding callable, by import index.
+    pub const NATIVE_BIND_BASE: u16 = 0x6000;
 }
 
 /// A verified [`ModelWatchSchema`].
@@ -1364,6 +1390,7 @@ pub struct ModuleView<'a> {
     native_deps: &'a [u8],
     model_persist: &'a [u8],
     model_watch: &'a [u8],
+    module_events: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1624,6 +1651,25 @@ impl<'a> ModuleView<'a> {
             rest = &rest[8 + revisions + methods..];
             Some(view)
         })
+    }
+
+    /// The module's own event types; an entry that does not parse is `None`.
+    pub fn iter_module_events(&self) -> impl Iterator<Item = Option<ModuleEventSchema>> + 'a {
+        let bytes = self.module_events;
+        let count = read_u16(bytes, 0).unwrap_or(0);
+        (0..usize::from(count)).map(move |i| {
+            let at = 2 + i * 4;
+            Some(ModuleEventSchema {
+                name_str_idx: read_u16(bytes, at)?,
+                route: mirui_schema::api::RouteKind::from_u8(*bytes.get(at + 2)?)?,
+                payload_slots: *bytes.get(at + 3)?,
+            })
+        })
+    }
+
+    /// The `index`th event type the module declares.
+    pub fn module_event(&self, index: u16) -> Option<ModuleEventSchema> {
+        self.iter_module_events().nth(usize::from(index)).flatten()
     }
 
     /// Whether any Model has watches.
@@ -2400,6 +2446,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut native_deps: &[u8] = &[];
     let mut model_persist: &[u8] = &[];
     let mut model_watch: &[u8] = &[];
+    let mut module_events: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2426,6 +2473,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             16 => native_deps = slice,
             17 => model_persist = slice,
             18 => model_watch = slice,
+            19 => module_events = slice,
             _ => {}
         }
     }
@@ -2454,6 +2502,45 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         native_deps,
         model_persist,
         model_watch,
+        module_events,
+    }
+}
+
+/// Each declared event has a unique name and a `BindEvent` id.
+fn verify_module_events(view: &ModuleView<'_>) -> Result<(), VerifyError> {
+    let mut names: Vec<&str> = Vec::new();
+    let count = read_u16(view.module_events, 0).unwrap_or(0);
+    if !view.module_events.is_empty() && view.module_events.len() != 2 + usize::from(count) * 4 {
+        return Err(VerifyError::InvalidModuleEvent { index: 0 });
+    }
+    for (index, entry) in view.iter_module_events().enumerate() {
+        let invalid = VerifyError::InvalidModuleEvent {
+            index: index as u16,
+        };
+        let entry = entry.ok_or(invalid)?;
+        let name = view.get_str(entry.name_str_idx).ok_or(invalid)?;
+        if names.contains(&name) || usize::from(ModuleEventSchema::BIND_BASE) + index >= 0x8000 {
+            return Err(invalid);
+        }
+        names.push(name);
+    }
+    Ok(())
+}
+
+/// A `BindEvent` id in the module-event or native-binding range names an
+/// event the module declares or a native import it has.
+fn bind_event_id_ok(view: &ModuleView<'_>, event_id: u16) -> bool {
+    if (ModuleEventSchema::BIND_BASE..mirui_schema::extension::EXTENSION_ID_BASE)
+        .contains(&event_id)
+    {
+        view.module_event(event_id - ModuleEventSchema::BIND_BASE)
+            .is_some()
+    } else if (ModuleEventSchema::NATIVE_BIND_BASE..ModuleEventSchema::BIND_BASE)
+        .contains(&event_id)
+    {
+        event_id - ModuleEventSchema::NATIVE_BIND_BASE < view.native_import_count()
+    } else {
+        true
     }
 }
 
@@ -2973,6 +3060,7 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
         Op::CmdInsertLocalComp => (1 + u16::from(inst.aux), 0),
         Op::CmdRemoveComp => (1, 0),
         Op::CmdDespawn => (1, 0),
+        Op::CmdEmit => (1 + u16::from(inst.aux), 0),
         Op::QueryTest => (1, 1),
         Op::ReadSelfEntity => (0, 1),
         Op::Swap | Op::MotionAdvance => (2, 2),
@@ -3003,6 +3091,7 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
         | Op::HostModelGetField
         | Op::LoadLayoutValue
         | Op::LoadEventField
+        | Op::LoadEventSlot
         | Op::LoadComposeArg
         | Op::ReadAnimatedSignal
         | Op::PushNone => (0, 1),
@@ -3181,6 +3270,7 @@ pub fn verify_module<'a>(
     let mut native_deps: &'a [u8] = &[];
     let mut model_persist: &'a [u8] = &[];
     let mut model_watch: &'a [u8] = &[];
+    let mut module_events: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -3229,6 +3319,7 @@ pub fn verify_module<'a>(
             16 => native_deps = slice,
             17 => model_persist = slice,
             18 => model_watch = slice,
+            19 => module_events = slice,
             _ => unreachable!(),
         }
     }
@@ -3299,6 +3390,7 @@ pub fn verify_module<'a>(
         native_deps,
         model_persist,
         model_watch,
+        module_events,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -3480,6 +3572,7 @@ pub fn verify_module<'a>(
     }
     verify_model_persist(&view, &model_field_counts)?;
     verify_model_watch(&view, &model_field_counts)?;
+    verify_module_events(&view)?;
 
     // 4. Validate Imports.
     let import_count = view.import_count();
@@ -3830,6 +3923,9 @@ pub fn verify_module<'a>(
                 Op::CmdInsertLocalComp => component_schemas
                     .get(usize::from(inst.imm))
                     .is_some_and(|schema| schema.field_count == inst.aux),
+                Op::CmdEmit => view
+                    .module_event(inst.imm)
+                    .is_some_and(|event| event.payload_slots == inst.aux),
                 Op::MotionAdvance => inst.aux == 0 && inst.imm == 0,
                 Op::MotionRetire => {
                     inst.aux == 0
@@ -3869,6 +3965,7 @@ pub fn verify_module<'a>(
                     | Op::CmdInsertLocalComp
                     | Op::CmdRemoveComp
                     | Op::CmdDespawn
+                    | Op::CmdEmit
                     | Op::MotionAdvance
                     | Op::MotionRetire
             ) {
@@ -4149,6 +4246,12 @@ pub fn verify_module<'a>(
                 }
                 Op::ApplyTextScratch => {
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
+                }
+                Op::LoadEventSlot if inst.aux != 0 => {
+                    return Err(VerifyError::LocalOutOfBounds {
+                        fn_index: fn_idx,
+                        local: inst.imm,
+                    });
                 }
                 Op::LoadLayoutValue | Op::LoadEventField => {
                     if inst.aux >= if inst.op == Op::LoadEventField { 5 } else { 4 } {
@@ -4582,8 +4685,11 @@ pub fn verify_module<'a>(
                 BlueprintOp::BindEvent {
                     fn_idx,
                     captures: Some(captures),
-                    ..
+                    event_id,
                 } => {
+                    if !bind_event_id_ok(&view, event_id) {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
                     let arity_is_zero = |idx| {
                         view.get_function(idx)
                             .is_some_and(|function| function.param_slots == 0)
@@ -4598,6 +4704,14 @@ pub fn verify_module<'a>(
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
+                }
+                BlueprintOp::BindEvent {
+                    fn_idx,
+                    captures: None,
+                    event_id,
+                } if !bind_event_id_ok(&view, event_id) => {
+                    let _ = fn_idx;
+                    return Err(VerifyError::InvalidBlueprint);
                 }
                 BlueprintOp::BindEvent {
                     fn_idx,
@@ -4816,6 +4930,7 @@ pub struct ModuleBuilder {
     native_deps: Vec<NativeDep>,
     model_persist: Vec<ModelPersistSchema>,
     model_watch: Vec<ModelWatchSchema>,
+    module_events: Vec<ModuleEventSchema>,
 }
 
 impl Default for ModuleBuilder {
@@ -4840,6 +4955,7 @@ impl Default for ModuleBuilder {
             native_deps: Vec::new(),
             model_persist: Vec::new(),
             model_watch: Vec::new(),
+            module_events: Vec::new(),
         }
     }
 }
@@ -4963,6 +5079,27 @@ impl ModuleBuilder {
     /// Publish the named revisions of `schema.model`; see [`ModelWatchSchema`].
     pub fn add_model_watch(&mut self, schema: ModelWatchSchema) {
         self.model_watch.push(schema);
+    }
+
+    /// Declare an event type; returns its index (`BindEvent` id
+    /// [`ModuleEventSchema::BIND_BASE`] + index).
+    pub fn add_module_event(&mut self, schema: ModuleEventSchema) -> u16 {
+        self.module_events.push(schema);
+        self.module_events.len() as u16 - 1
+    }
+
+    fn encode_module_events(&self) -> Vec<u8> {
+        if self.module_events.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.module_events.len() as u16).to_le_bytes());
+        for event in &self.module_events {
+            out.extend_from_slice(&event.name_str_idx.to_le_bytes());
+            out.push(event.route as u8);
+            out.push(event.payload_slots);
+        }
+        out
     }
 
     fn encode_model_watch(&self) -> Vec<u8> {
@@ -5235,6 +5372,7 @@ impl ModuleBuilder {
             (SectionKind::NativeDeps, &deps_sec),
             (SectionKind::ModelPersist, &self.encode_model_persist()),
             (SectionKind::ModelWatch, &self.encode_model_watch()),
+            (SectionKind::ModuleEvents, &self.encode_module_events()),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -5806,6 +5944,7 @@ fn reencode_module_sections(
         (SectionKind::NativeDeps, view.native_deps),
         (SectionKind::ModelPersist, view.model_persist),
         (SectionKind::ModelWatch, view.model_watch),
+        (SectionKind::ModuleEvents, view.module_events),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -6541,5 +6680,60 @@ mod local_component_format_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod module_event_format_tests {
+    use super::*;
+    use alloc::vec;
+    use mirui_schema::api::RouteKind;
+
+    fn with_event(builder: &mut ModuleBuilder, name: &str, slots: u8) -> u16 {
+        let name_str_idx = builder.add_str(name);
+        builder.add_module_event(ModuleEventSchema {
+            name_str_idx,
+            route: RouteKind::Notification,
+            payload_slots: slots,
+        })
+    }
+
+    #[test]
+    fn declared_events_round_trip_and_bound_their_ops() {
+        let limits = VerifyLimits::default();
+        let emit = |slots: u8, index: u16| {
+            let mut code = vec![Inst::op(Op::ReadSelfEntity)];
+            code.extend((0..slots).map(|_| Inst::op(Op::PushTrue)));
+            code.push(Inst::new(Op::CmdEmit, slots, index));
+            code.push(Inst::new(Op::LoadEventSlot, 0, 9));
+            code.push(Inst::op(Op::Pop));
+            code.push(Inst::op(Op::Return));
+            code
+        };
+        let encode = |code| {
+            let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::ECS_SYSTEMS);
+            assert_eq!(with_event(&mut builder, "Ping", 0), 0);
+            assert_eq!(with_event(&mut builder, "Wide", 6), 1);
+            builder.add_function("fire", FunctionFlags::NONE, 0, 0, 8, code);
+            builder.encode()
+        };
+        let bytes = encode(emit(6, 1));
+        let view = verify_module(&bytes, &limits).unwrap();
+        let events: Vec<_> = view.iter_module_events().map(Option::unwrap).collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(view.get_str(events[1].name_str_idx), Some("Wide"));
+        assert_eq!(events[1].payload_slots, 6);
+        // The payload width must match the declaration, the index must exist.
+        for bad in [emit(5, 1), emit(0, 2)] {
+            assert!(verify_module(&encode(bad), &limits).is_err());
+        }
+
+        let mut twice = ModuleBuilder::new();
+        with_event(&mut twice, "Ping", 1);
+        with_event(&mut twice, "Ping", 1);
+        assert_eq!(
+            verify_module(&twice.encode(), &limits).err(),
+            Some(VerifyError::InvalidModuleEvent { index: 1 })
+        );
     }
 }

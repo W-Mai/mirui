@@ -71,6 +71,9 @@ pub enum Trap {
     /// A VM callable this call ran trapped. The callback that made the native
     /// call stops with that trap, even if the native call returns normally.
     Callback,
+    /// The call cannot be carried out here, such as a handler binding without
+    /// a handler or on an event no handler can be installed for.
+    Unsupported,
 }
 
 /// String storage owned by the interpreter.
@@ -201,6 +204,7 @@ pub struct NativeCx<'w> {
     handles: Option<&'w mut dyn NativeHandles>,
     commands: Option<DeferredCommands<'w>>,
     vm: Option<&'w mut dyn NativeVm>,
+    handler: Option<mirui::api::EventHandler>,
 }
 
 impl<'w> NativeCx<'w> {
@@ -215,6 +219,7 @@ impl<'w> NativeCx<'w> {
             handles: None,
             commands: None,
             vm: None,
+            handler: None,
         }
     }
 
@@ -259,6 +264,18 @@ impl<'w> NativeCx<'w> {
     pub fn with_vm(mut self, vm: &'w mut dyn NativeVm) -> Self {
         self.vm = Some(vm);
         self
+    }
+
+    /// The handler an event binding call (`CallableRef::EventBind`) installs.
+    pub fn with_handler(mut self, handler: mirui::api::EventHandler) -> Self {
+        self.handler = Some(handler);
+        self
+    }
+
+    /// Take the handler for an event binding; needs [`Caps::WRITE_WORLD`].
+    pub fn event_handler(&mut self) -> Result<mirui::api::EventHandler, Trap> {
+        self.check(Caps::WRITE_WORLD)?;
+        self.handler.take().ok_or(Trap::Unsupported)
     }
 
     pub fn granted(&self) -> Caps {
@@ -367,6 +384,7 @@ impl From<NativeTrap> for Trap {
             NativeTrap::Overflow => Self::Overflow,
             NativeTrap::Unwrap => Self::Unwrap,
             NativeTrap::Native(code) => Self::Native(code),
+            NativeTrap::Unsupported => Self::Unsupported,
         }
     }
 }
@@ -490,6 +508,9 @@ impl NativeAbi for VmAbi {
     ) -> Result<(), Trap> {
         let callable = VmCallable::read(callable, 0)?;
         NativeCx::call(cx, callable, args, out)
+    }
+    fn event_handler(cx: &mut NativeCx<'_>) -> Result<mirui::api::EventHandler, Trap> {
+        NativeCx::event_handler(cx)
     }
 }
 

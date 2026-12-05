@@ -314,8 +314,12 @@ fn check_declaration_target(item: &Item) -> syn::Result<()> {
             continue;
         };
         let target = match name.as_str() {
-            "compose" | "system" | "timer" | "event" | "install" | "animate" => {
+            "compose" | "system" | "timer" | "install" | "animate" => {
                 (!matches!(item, Item::Fn(_))).then_some("a function")
+            }
+            // `#[event] struct` declares the module's own event type.
+            "event" => {
+                (!matches!(item, Item::Fn(_) | Item::Struct(_))).then_some("a function or a struct")
             }
             "model" => (!matches!(item, Item::Struct(_) | Item::Impl(_)))
                 .then_some("a struct or an impl block"),

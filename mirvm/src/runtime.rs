@@ -392,6 +392,8 @@ pub(crate) struct LoadedModule {
     /// Per function, the selector of the Model instance its `ModelCommit`
     /// addresses: set for the mutating methods of a Model.
     pub(crate) commit_selectors: Vec<Option<u8>>,
+    /// Runtime key of each event the module declares, fresh per revision.
+    pub(crate) event_keys: Vec<u32>,
     app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
 }
@@ -738,6 +740,9 @@ pub struct VmRuntime {
     /// The event an event-handler callback is dispatching, for native calls;
     /// set only while that handler runs.
     pub(crate) current_event: Option<*const dyn core::any::Any>,
+    /// Payload slots of pending module events (see [`crate::module_event`]).
+    pub(crate) event_payloads: alloc::rc::Rc<crate::module_event::EventPayloads>,
+    next_event_key: u32,
     /// Callers suspended by bytecode calls of every running dispatch loop,
     /// innermost last; capacity `max_call_depth`.
     pub(crate) call_stack: Vec<crate::exec::CallRecord>,
@@ -1433,6 +1438,8 @@ impl VmRuntime {
             native_links: Vec::new(),
             native_handles: crate::handles::VmHandles::default(),
             current_event: None,
+            event_payloads: alloc::rc::Rc::default(),
+            next_event_key: 1,
             call_stack: Vec::new(),
             anim_guards: Vec::new(),
             reentry_depth: 0,
@@ -2038,6 +2045,25 @@ impl VmRuntime {
                 },
                 _ => VmError::NativeDependencyMismatch { index: 0 },
             })
+    }
+
+    /// Fresh runtime keys for the events a module revision declares.
+    fn alloc_event_keys(&mut self, view: ModuleView<'_>) -> Vec<u32> {
+        view.iter_module_events()
+            .map(|_| {
+                let key = self.next_event_key;
+                self.next_event_key = self.next_event_key.wrapping_add(1).max(1);
+                key
+            })
+            .collect()
+    }
+
+    /// The runtime key of event `index` of a loaded module.
+    pub(crate) fn module_event_key(&self, module: ModuleId, index: u16) -> Option<u32> {
+        self.get_module(module)?
+            .event_keys
+            .get(usize::from(index))
+            .copied()
     }
 
     /// Install the native links of a module; returns the links it replaces.
@@ -2732,6 +2758,7 @@ impl VmRuntime {
             }
         }
 
+        let event_keys = self.alloc_event_keys(view);
         self.modules.push(LoadedModule {
             revision: 1,
             id,
@@ -2741,6 +2768,7 @@ impl VmRuntime {
             installed_classes: Vec::new(),
             timer_bindings: Vec::new(),
             commit_selectors: commit_selectors(module.view().expect("verified module")),
+            event_keys,
             module,
             model_slots: model_slots.clone(),
             app_listeners: Vec::new(),
@@ -3118,6 +3146,9 @@ impl VmRuntime {
         self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].live.replace(Some(new_module.clone()));
         self.modules[mod_pos].commit_selectors = commit_selectors(new_view);
+        let new_event_keys = self.alloc_event_keys(new_view);
+        let old_event_keys =
+            core::mem::replace(&mut self.modules[mod_pos].event_keys, new_event_keys);
         self.modules[mod_pos].module = new_module;
         let old_native_links = self.replace_native_links(module_id, new_native_links);
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
@@ -3273,6 +3304,7 @@ impl VmRuntime {
             self.modules[mod_pos].live.replace(Some(old_module.clone()));
             self.modules[mod_pos].commit_selectors =
                 commit_selectors(old_module.view().expect("verified module"));
+            self.modules[mod_pos].event_keys = old_event_keys;
             self.modules[mod_pos].module = old_module;
             self.replace_native_links(module_id, old_native_links);
             self.modules[mod_pos].revision = old_revision;
@@ -4238,21 +4270,65 @@ impl VmRuntime {
         compose_args: [Val; 8],
         deferred: bool,
     ) -> Result<(), VmError> {
+        use crate::format::ModuleEventSchema;
+        let target = EventBindTarget {
+            module_id: st.module_id,
+            fn_id: FnId(fn_idx),
+            default_model_slot: st.default_model_slot,
+            compose_args,
+            deferred,
+        };
+        if (ModuleEventSchema::BIND_BASE..mirui_schema::extension::EXTENSION_ID_BASE)
+            .contains(&event_id)
+        {
+            let key = self
+                .module_event_key(st.module_id, event_id - ModuleEventSchema::BIND_BASE)
+                .ok_or(VmError::TypeMismatch)?;
+            return bind_module_event(world, current, key, target);
+        }
+        if (ModuleEventSchema::NATIVE_BIND_BASE..ModuleEventSchema::BIND_BASE).contains(&event_id) {
+            return self.bind_described_event(
+                world,
+                current,
+                event_id - ModuleEventSchema::NATIVE_BIND_BASE,
+                target,
+            );
+        }
         let binder = self
             .registry
             .find_event_binder(event_id)
             .ok_or(VmError::TypeMismatch)?;
-        binder(
-            world,
-            current,
-            EventBindTarget {
-                module_id: st.module_id,
-                fn_id: FnId(fn_idx),
-                default_model_slot: st.default_model_slot,
-                compose_args,
-                deferred,
-            },
-        )
+        binder(world, current, target)
+    }
+
+    /// Run the binding callable of a described event (`CallableRef::EventBind`),
+    /// imported at `index`, with the handler that runs `target`.
+    fn bind_described_event(
+        &mut self,
+        world: &mut World,
+        entity: Entity,
+        index: u16,
+        target: EventBindTarget,
+    ) -> Result<(), VmError> {
+        let thunk = self
+            .native_thunk(target.module_id, index)
+            .ok_or(VmError::ImportNotLinked { index })?;
+        let caps = self
+            .get_module(target.module_id)
+            .and_then(|loaded| loaded.module.view())
+            .map(|view| crate::exec::native_caps(view.capabilities))
+            .ok_or(VmError::ModuleNotFound)?;
+        let handler = described_event_handler(target).ok_or(VmError::TypeMismatch)?;
+        let mut cx = crate::native::NativeCx::new(world, caps).with_handler(handler);
+        thunk(&mut cx, &[Val::from_entity(entity)], &mut []).map_err(|trap| {
+            VmError::Trap(alloc::boxed::Box::new(crate::error::TrapInfo {
+                code: crate::error::TrapCode::Native(trap),
+                module: target.module_id.0,
+                function: target.fn_id.0,
+                pc: 0,
+                message: None,
+            }))
+        })
     }
 
     /// The ops that run no bytecode: they never mount a nested blueprint, so
@@ -5761,6 +5837,36 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
     fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError> {
         VmRuntime::read_model_field_named(&self.world, slot_id, field_name)
     }
+}
+
+#[cfg(feature = "builtins")]
+fn bind_module_event(
+    world: &mut World,
+    entity: Entity,
+    key: u32,
+    target: EventBindTarget,
+) -> Result<(), VmError> {
+    crate::builtins::bind_module_event(world, entity, key, target)
+}
+
+#[cfg(not(feature = "builtins"))]
+fn bind_module_event(
+    _world: &mut World,
+    _entity: Entity,
+    _key: u32,
+    _target: EventBindTarget,
+) -> Result<(), VmError> {
+    Err(VmError::TypeMismatch)
+}
+
+#[cfg(feature = "builtins")]
+fn described_event_handler(target: EventBindTarget) -> Option<mirui::api::EventHandler> {
+    Some(crate::builtins::event_handler(target))
+}
+
+#[cfg(not(feature = "builtins"))]
+fn described_event_handler(_target: EventBindTarget) -> Option<mirui::api::EventHandler> {
+    None
 }
 
 #[cfg(test)]

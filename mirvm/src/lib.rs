@@ -24,6 +24,7 @@ pub mod heap;
 pub mod lang;
 pub mod linker;
 pub mod model;
+mod module_event;
 pub mod native;
 pub mod num;
 pub mod package;
@@ -39,6 +40,7 @@ pub use error::{TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
 pub use linker::{HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry};
 pub use model::ModelSlotId;
+pub use module_event::ModuleNotification;
 pub use package::{
     BundleFont, BundleFrames, BundleImage, BundleVector, InspectReport, ModulePackage,
     PackageError, inspect_mirx, inspect_mrvm,

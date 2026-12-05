@@ -2309,9 +2309,13 @@ fn event_routes_options_and_component_builders() {
     let options: ext_a::PokeOptions =
         mirui::input::event::contract::EventOptions::from_arguments((3,)).unwrap();
     assert_eq!(options.min, 3);
-    // A host-emitted event has only its payload reader.
+    // A host-emitted event has its payload reader and its binding callable.
     assert!(matches!(
         r.callable("ext_a", poked.id.unwrap() + 1),
+        Some(CallableRef::EventBind(_))
+    ));
+    assert!(matches!(
+        r.callable("ext_a", poked.id.unwrap() + 2),
         Some(CallableRef::WidgetSpawn(_))
     ));
 
@@ -2657,4 +2661,92 @@ fn closure_arguments_call_back_like_native_closures() {
         )
         .unwrap_err();
     assert_eq!(error, Trap::NoVm);
+}
+
+/// The binding callable of a described event installs the handler the VM
+/// supplies where native `on Event` would, and runs it for each emitted
+/// event in order; events native code cannot install a handler for trap.
+#[test]
+fn event_binding_installs_the_supplied_handler() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use mirui::app::App;
+    use mirui::input::event::EventCapacity;
+
+    let r = registry();
+    let pinged = r.find_event("ext_a", "Pinged").unwrap();
+    let bind = link(&r, "ext_a", pinged.id.unwrap() + 2);
+    assert!(matches!(
+        r.callable("ext_a", pinged.id.unwrap() + 2),
+        Some(CallableRef::EventBind(_))
+    ));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let handler = |tag: i32| {
+        let seen = seen.clone();
+        mirui::api::EventHandler {
+            name: "test",
+            capacity: None,
+            run: Rc::new(move |_world, _target, event, _commands| {
+                let event = event.downcast_ref::<ext_a::Pinged>().unwrap();
+                seen.borrow_mut().push((tag, event.count));
+            }),
+        }
+    };
+
+    let mut app = App::headless(16, 16);
+    app.with_event_capacity(EventCapacity::new().notifications::<ext_a::Pinged>(2));
+    let target = app.world.spawn_empty();
+    let all = Caps::READ_WORLD.union(Caps::WRITE_WORLD);
+    for tag in [1, 2] {
+        let mut cx = NativeCx::new(&mut app.world, all).with_handler(handler(tag));
+        r.call(bind, &mut cx, &[Val::from_entity(target)], &mut [])
+            .unwrap();
+    }
+    // Without a handler, or without World write access, nothing is installed.
+    assert_eq!(
+        r.call(
+            bind,
+            &mut NativeCx::new(&mut app.world, all),
+            &[Val::from_entity(target)],
+            &mut []
+        ),
+        Err(Trap::Unsupported)
+    );
+    assert!(matches!(
+        r.call(
+            bind,
+            &mut NativeCx::new(&mut app.world, Caps::READ_WORLD).with_handler(handler(9)),
+            &[Val::from_entity(target)],
+            &mut []
+        ),
+        Err(Trap::CapabilityDenied { .. })
+    ));
+    mirui::api::__private::run_with_commands(&mut app.world, |_world, mut commands| {
+        for count in [7, 8] {
+            commands.emit(
+                target,
+                ext_a::Pinged {
+                    count,
+                    at: ext_a::Vec2::new(0, 0),
+                },
+            );
+        }
+    })
+    .unwrap();
+    app.step();
+    assert_eq!(*seen.borrow(), [(1, 7), (2, 7), (1, 8), (2, 8)]);
+
+    // Native code installs no handler for a consumable event with options.
+    let poked = r.find_event("ext_a", "Poked").unwrap();
+    let mut cx = NativeCx::new(&mut app.world, all).with_handler(handler(3));
+    assert_eq!(
+        r.call(
+            link(&r, "ext_a", poked.id.unwrap() + 1),
+            &mut cx,
+            &[Val::from_entity(target)],
+            &mut []
+        ),
+        Err(Trap::Unsupported)
+    );
 }

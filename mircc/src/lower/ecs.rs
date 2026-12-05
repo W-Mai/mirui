@@ -1079,6 +1079,9 @@ impl FnCompiler<'_> {
             ("set_theme", 1) if call.turbofish.is_none() => {
                 self.compile_set_theme(&call.args[0])?;
             }
+            ("emit", 2) if call.turbofish.is_none() => {
+                self.compile_emit(&call.args[0], &call.args[1])?;
+            }
             _ => return Err(invalid("unsupported commands method or argument count")),
         }
         Ok(ExprTy::Unit)
@@ -1471,14 +1474,19 @@ impl super::Lowerer {
                 && let Some(event_id) = event_id
             {
                 let event_name = type_short_name(ty);
-                let compatible =
+                let custom = fc.lowerer.custom_event_payload(event_id)?;
+                let compatible = if let Some((name, payload)) = custom {
+                    fc.event_payload = Some(payload);
+                    name == event_name
+                } else {
                     mirui_schema::event::event_by_name(&event_name).is_some_and(|event| {
                         use mirui_schema::event::EventId;
                         event.id as u16 == event_id
                             || (event.id == EventId::Tap
                                 && (event_id == EventId::SingleTap as u16
                                     || event_id == EventId::DoubleTap as u16))
-                    });
+                    })
+                };
                 if !compatible || fc.event_param.replace(pname).is_some() {
                     return Err(invalid(
                         "event!() must match the bound event and appear at most once",

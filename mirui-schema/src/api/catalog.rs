@@ -41,6 +41,9 @@ pub enum CallableRef {
     EventPayload(&'static EventDesc),
     /// Emits the event; arguments are the target entity and the payload.
     EventEmit(&'static EventDesc),
+    /// Installs the handler the VM supplies for this event on an entity, as
+    /// a native `on Event { .. }` does; the argument is the entity.
+    EventBind(&'static EventDesc),
     /// Spawns the widget under a parent; argument is the parent entity,
     /// result is the new entity.
     WidgetSpawn(&'static WidgetDesc),
@@ -135,6 +138,7 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
     let events = d.events.iter().flat_map(|e| {
         core::iter::once(CallableRef::EventPayload(e))
             .chain(e.emittable.then_some(CallableRef::EventEmit(e)))
+            .chain(core::iter::once(CallableRef::EventBind(e)))
     });
     let widgets = d.widgets.iter().flat_map(|widget| {
         core::iter::once(CallableRef::WidgetSpawn(widget)).chain(

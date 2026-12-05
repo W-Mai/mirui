@@ -145,6 +145,9 @@ impl NativeAbi for ConstAbi {
     ) -> Result<(), ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
+    fn event_handler(_cx: &mut ConstCx) -> Result<mirui::api::EventHandler, ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
 }
 
 fn str_slot(index: usize) -> Val {

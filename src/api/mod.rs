@@ -41,7 +41,7 @@ mod route;
 pub use abi::CLOSURE_SLOTS as __CLOSURE_SLOTS;
 #[doc(hidden)]
 pub use abi::check_slots as __check_slots;
-pub use abi::{ApiType, ApiValue, NativeAbi, NativeFragment, NativeTrap, Thunk};
+pub use abi::{ApiType, ApiValue, EventHandler, NativeAbi, NativeFragment, NativeTrap, Thunk};
 pub use manifest::Mirui;
 #[cfg(feature = "audio")]
 pub use manifest::MiruiAudio;
@@ -76,7 +76,7 @@ pub mod __private {
     pub use super::fmt::{FmtValue, format_spec};
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};
-    pub use crate::input::event::contract::Event;
+    pub use crate::input::event::contract::{Event, EventSource};
     pub use ::core::any::Any;
     pub use ::core::result::Result::{self, Err, Ok};
     pub use mirui_schema::widget::DefaultDirection;

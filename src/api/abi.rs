@@ -25,6 +25,21 @@ pub enum NativeTrap {
     Overflow,
     Unwrap,
     Native(u16),
+    /// The VM cannot carry out this call, such as a handler on an event whose
+    /// route or options a handler cannot be installed for.
+    Unsupported,
+}
+
+/// A handler the VM supplies for an event binding: it runs the bound
+/// callback for the event being dispatched to `target`, staging commands in
+/// `commands` when the callback has a capacity.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct EventHandler {
+    pub name: &'static str,
+    pub capacity: Option<crate::ecs::CommandCapacity>,
+    #[allow(clippy::type_complexity)]
+    pub run: alloc::rc::Rc<dyn Fn(&mut World, Entity, &dyn Any, Option<DeferredCommands<'_>>)>,
 }
 
 /// Concrete slot, context and trap types supplied by a VM.
@@ -85,6 +100,9 @@ pub trait NativeAbi: Sized + 'static {
         args: &[Self::Slot],
         out: &mut [Self::Slot],
     ) -> Result<(), Self::Trap>;
+
+    /// The handler a binding call installs (`CallableRef::EventBind`).
+    fn event_handler(cx: &mut Self::Cx<'_>) -> Result<EventHandler, Self::Trap>;
 }
 
 /// Most argument or result slots one call of a closure argument passes.

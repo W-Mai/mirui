@@ -8,6 +8,7 @@ mod ecs;
 mod enchant;
 mod expr;
 mod model_scope;
+mod module_events;
 mod niche;
 mod typeck;
 mod types;
@@ -136,6 +137,10 @@ struct Lowerer {
     niches: BTreeMap<String, niche::NicheMeta>,
     registered_niches: BTreeSet<String>,
     events: BTreeMap<String, (String, miril::module::EventFnIr)>,
+    /// `#[event]` structs, by name.
+    module_events: BTreeMap<String, module_events::ModuleEventMeta>,
+    /// Described events by the import of their binding callable.
+    described_binds: BTreeMap<u16, (&'static str, &'static str)>,
     scheduled_functions: BTreeMap<String, (u16, bool, Vec<miril::compose::ComposeParamIr>)>,
     compose_function_names: BTreeMap<String, String>,
     compiled_models: Vec<CompiledModelInfo>,
@@ -170,6 +175,8 @@ impl Lowerer {
             niches: BTreeMap::new(),
             registered_niches: BTreeSet::new(),
             events: BTreeMap::new(),
+            module_events: BTreeMap::new(),
+            described_binds: BTreeMap::new(),
             scheduled_functions: BTreeMap::new(),
             compose_function_names: BTreeMap::new(),
             compiled_models: Vec::new(),
@@ -333,6 +340,7 @@ impl Lowerer {
         }
 
         self.register_local_components(&program.components)?;
+        self.register_module_events(&program.plain_structs)?;
         self.register_motion_components(&program.animates)?;
 
         // 2. Evaluate consts (including `style! { ... }` presets & const arrays)
@@ -1726,6 +1734,7 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         }
         C::ResourceSet(_)
         | C::EventEmit(_)
+        | C::EventBind(_)
         | C::WidgetSpawn(_)
         | C::PropApply { .. }
         | C::CommonPropApply(_)

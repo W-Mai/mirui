@@ -2035,12 +2035,20 @@ impl Lowerer {
         env: &ComposeEnv,
         event_param: Option<String>,
         event_id: Option<EventId>,
+        raw_event_id: u16,
     ) -> Result<u16, CompileError> {
         let name = self.next_synth_name(prefix);
+        let event_payload = match event_id {
+            Some(_) => None,
+            None => self
+                .custom_event_payload(raw_event_id)?
+                .map(|(_, payload)| payload),
+        };
         let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
         fc.compose_env = Some(env.clone());
         fc.event_param = event_param;
         fc.named_event = event_id;
+        fc.event_payload = event_payload;
         let _ = fc.compile_expr(expr)?;
         fc.emit(Inst::op(Op::Return));
         let locals = fc.local_count();
@@ -2138,7 +2146,9 @@ impl Lowerer {
             let q = qual.to_string();
             let allowed = q == "TextEditing"
                 || (mirui_schema::widget::widget_by_name(&q).is_some()
-                    && !RESERVED_LAYOUT_NAMES.contains(&q.as_str()));
+                    && !RESERVED_LAYOUT_NAMES.contains(&q.as_str()))
+                // `on Ping::EVENT`: a user event's key, as native code writes it.
+                || ev.name == "EVENT";
             if !allowed {
                 return Err(CompileError::Unsupported {
                     detail: format!(
@@ -2247,6 +2257,16 @@ impl Lowerer {
                 });
             }
             ext_ev_id
+        } else if ev.name == "EVENT"
+            && let Some(event) = &qualifier
+            && let Some(id) = self.custom_event_bind_id(None, event)?
+        {
+            if !ev.options.is_empty() {
+                return Err(CompileError::Unsupported {
+                    detail: format!("event `{}` takes no options", ev.name),
+                });
+            }
+            id
         } else {
             return Err(CompileError::Unsupported {
                 detail: format!("unknown event `{}`", ev.name),
@@ -2308,6 +2328,7 @@ impl Lowerer {
             env,
             event_param,
             EventId::from_u16(event_id_raw),
+            event_id_raw,
         )?;
         ops.push(BlueprintOp::BindEvent {
             event_id: event_id_raw,

@@ -116,8 +116,9 @@ fn callable_ids_follow_section_order() {
         .callables()
         .map(|(id, c)| (id, core::mem::discriminant(&c)))
         .collect();
-    // The event is host-emitted, so it has a payload reader and no emit.
-    assert_eq!(ids.len(), 10);
+    // The event is host-emitted, so it has a payload reader and a binding
+    // callable, and no emit.
+    assert_eq!(ids.len(), 11);
     let catalog = SliceCatalog(&[&DESC]);
     assert_eq!(
         catalog.find_const("demo", "Point", "ORIGIN").unwrap().id,
@@ -152,14 +153,21 @@ fn callable_ids_follow_section_order() {
     assert!(catalog.find_fn("demo", "prelude::UNIT").is_none());
     assert_eq!(catalog.find_resource("demo", "Point").unwrap().id, Some(4));
     assert_eq!(catalog.find_event("demo", "Moved").unwrap().id, Some(6));
-    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(7));
     assert!(matches!(
-        catalog.callable("demo", 8),
+        catalog.callable("demo", 7),
+        Some(CallableRef::EventBind(_))
+    ));
+    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(8));
+    assert!(matches!(
+        catalog.callable("demo", 9),
         Some(CallableRef::PropApply { .. })
     ));
     // Widget props first, then the namespace's common props.
-    assert_eq!(catalog.find_prop("demo", "Dot", "at").unwrap().id, Some(8));
-    assert_eq!(catalog.find_prop("demo", "Dot", "tint").unwrap().id, Some(9));
+    assert_eq!(catalog.find_prop("demo", "Dot", "at").unwrap().id, Some(9));
+    assert_eq!(
+        catalog.find_prop("demo", "Dot", "tint").unwrap().id,
+        Some(10)
+    );
     assert!(catalog.find_prop("demo", "Nope", "tint").is_none());
 }
 

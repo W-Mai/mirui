@@ -733,6 +733,7 @@ fn interpret(
                 | Op::PushFn
                 | Op::LoadLayoutValue
                 | Op::LoadEventField
+                | Op::LoadEventSlot
                 | Op::LoadComposeArg
                 | Op::PushNone => exec_stack(rt, &at, &mut frame, inst, pc),
                 Op::Add
@@ -815,6 +816,7 @@ fn interpret(
                 | Op::CmdInsertLocalComp
                 | Op::CmdRemoveComp
                 | Op::CmdDespawn => op_stage_command(rt, world, &at, &mut frame, inst),
+                Op::CmdEmit => op_emit_module_event(rt, &at, &mut frame, inst),
                 Op::LocalCompStoreField | Op::LocalCompLoadField => {
                     op_local_comp_field(rt, world, &at, &mut frame, inst)
                 }
@@ -1082,6 +1084,16 @@ fn exec_stack(
                 .event_fields
                 .get(field)
                 .copied()
+                .ok_or(VmError::TypeMismatch)?;
+            push!(val)?;
+        }
+        Op::LoadEventSlot => {
+            // SAFETY: `current_event` is set only while the event handler
+            // that owns the event runs, and this instruction runs inside it.
+            let event = rt.current_event.map(|event| unsafe { &*event });
+            let val = event
+                .and_then(|event| event.downcast_ref::<crate::ModuleNotification>())
+                .and_then(|event| event.slot(usize::from(inst.imm)))
                 .ok_or(VmError::TypeMismatch)?;
             push!(val)?;
         }
@@ -2117,6 +2129,31 @@ fn op_stage_command(
     let staged = rt.stage_command(world, module_id, entity, kind, &slots[value_start..end]);
     rt.vstack = slots;
     staged?;
+    Ok(())
+}
+
+/// Stage a module event: its carrier takes the payload slots and goes
+/// through the callback's command queue like a native `commands.emit`.
+#[inline(never)]
+fn op_emit_module_event(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    if !rt.ecs_call_active {
+        return Err(VmError::PermissionDenied);
+    }
+    let end = frame.sp;
+    let value_start = frame.take(usize::from(inst.aux))?;
+    let entity_slot = frame.take(1)?;
+    let entity = decode_entity_with_ctx(rt.vstack[entity_slot], *at.ctx)?;
+    let key = rt
+        .module_event_key(at.module_id, inst.imm)
+        .ok_or(VmError::TypeMismatch)?;
+    let carrier =
+        crate::ModuleNotification::new(&rt.event_payloads, key, &rt.vstack[value_start..end]);
+    rt.native_commands.commands().emit(entity, carrier);
     Ok(())
 }
 
@@ -4257,7 +4294,7 @@ impl crate::native::NativeVm for VmBridge<'_> {
 }
 
 /// Capability bits a native callee receives for a module.
-fn native_caps(mask: crate::format::CapabilityMask) -> Caps {
+pub(crate) fn native_caps(mask: crate::format::CapabilityMask) -> Caps {
     use crate::format::CapabilityMask;
     let mut caps = Caps::PURE;
     if mask.allows(CapabilityMask::HOST_READ) {
