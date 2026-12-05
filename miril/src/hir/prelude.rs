@@ -174,6 +174,7 @@ impl From<u8> for char { fn from(b: u8) -> char { b as char } }
 impl Default for bool { fn default() -> bool { false } }
 impl Default for char { fn default() -> char { '\0' } }
 impl Default for String { fn default() -> String { String::new() } }
+impl Default for &'static str { fn default() -> &'static str { "" } }
 impl Debug for bool { fn fmt_debug(&self, out: &mut String) { let _ = write!(out, "{:?}", self); } }
 impl Debug for char { fn fmt_debug(&self, out: &mut String) { let _ = write!(out, "{:?}", self); } }
 impl Debug for str { fn fmt_debug(&self, out: &mut String) { let _ = write!(out, "{:?}", self); } }

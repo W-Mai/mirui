@@ -691,6 +691,8 @@ impl Cx<'_> {
                 Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) => true,
                 Ty::Tuple(ts) => all(self, ts),
                 Ty::Array(t, _) => all(self, &[(**t).clone()]),
+                // `&str`, by the prelude's impl.
+                Ty::Ref(false, t) if **t == Ty::Str => return None,
                 Ty::Adt(_) | Ty::Generic(..) | Ty::Extern(_) => return None,
                 _ => false,
             }),
