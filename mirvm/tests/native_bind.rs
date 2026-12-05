@@ -2878,6 +2878,60 @@ fn exact_owner_queries_tell_instantiations_and_overloads_apart() {
 }
 
 #[test]
+fn paragraph_style_builds_through_its_described_builders() {
+    use mirui::ui::widgets::text::{ParagraphStyle, TextAlign, TextOverflow, TextWrap};
+    use mirvm::native::NativeHandles;
+    let r = registry();
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    let mut style = [Val::UNIT];
+    r.call(
+        method(&r, "mirui", "ParagraphStyle", "new"),
+        &mut cx,
+        &[],
+        &mut style,
+    )
+    .unwrap();
+    let enum_val = |v: u32| Val::u32(v);
+    for (name, arg) in [
+        ("with_wrap", vec![enum_val(TextWrap::NoWrap as u32)]),
+        ("with_align", vec![enum_val(TextAlign::Center as u32)]),
+        (
+            "with_overflow",
+            vec![enum_val(TextOverflow::Ellipsis as u32)],
+        ),
+        ("with_max_lines", vec![Val::u32(2)]),
+        ("with_line_height", vec![Val::fixed(Fixed::from_int(18))]),
+    ] {
+        let mut out = [Val::UNIT];
+        let args = [&[style[0]][..], &arg[..]].concat();
+        r.call(
+            method(&r, "mirui", "ParagraphStyle", name),
+            &mut cx,
+            &args,
+            &mut out,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        style = out;
+    }
+    let built = handles
+        .get(style[0])
+        .unwrap()
+        .downcast_ref::<ParagraphStyle>()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        built,
+        ParagraphStyle::new()
+            .with_wrap(TextWrap::NoWrap)
+            .with_align(TextAlign::Center)
+            .with_overflow(TextOverflow::Ellipsis)
+            .with_max_lines(2)
+            .with_line_height(18)
+    );
+}
+
+#[test]
 fn enums_with_payload_compare_through_derived_eq() {
     use mirui::api::{ApiType, ApiValue, TyRef};
     use mirui::ui::theme::{ColorToken, ColorTokenKey};

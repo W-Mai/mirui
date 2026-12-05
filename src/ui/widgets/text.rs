@@ -15,6 +15,7 @@ pub use textflow::shaping::FontFeature;
 
 pub const MAX_FONT_FEATURES: usize = 8;
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextWrap {
     NoWrap,
@@ -23,6 +24,7 @@ pub enum TextWrap {
     Grapheme,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextAlign {
     #[default]
@@ -32,6 +34,7 @@ pub enum TextAlign {
     Justify,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextVerticalAlign {
     #[default]
@@ -40,6 +43,7 @@ pub enum TextVerticalAlign {
     End,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextOverflow {
     #[default]
@@ -47,6 +51,7 @@ pub enum TextOverflow {
     Ellipsis,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextDirection {
     #[default]
@@ -55,6 +60,7 @@ pub enum TextDirection {
     RightToLeft,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum ShapingPolicy {
     #[default]
@@ -175,6 +181,7 @@ impl Default for ParagraphStyle {
     }
 }
 
+#[mirui::native]
 impl ParagraphStyle {
     /// Default multi-line paragraph style (`Word` wrap, start-aligned, `const`-evaluable).
     pub const fn new() -> Self {
