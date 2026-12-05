@@ -1218,6 +1218,11 @@ impl<'a> Cx<'a> {
                             let t = self.lower_ty(def.module, None, &ty, def.file, None);
                             params.push(Ty::Ref(true, Box::new(t)));
                         }
+                        // A `prop!` value typed code holds as given.
+                        Ok(ComposeParamKind::Prop(ty)) => {
+                            let t = self.lower_ty(def.module, None, &ty, def.file, None);
+                            params.push(t);
+                        }
                         _ => {
                             let t = self.lower_ty(def.module, None, &pt.ty, def.file, None);
                             params.push(t);

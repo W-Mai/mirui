@@ -1,8 +1,9 @@
 //! Which `#[compose]` functions the typed pipeline owns: those whose
-//! parameters are models declared in the same file and scalars, and whose
-//! body is one `ui!` tree of layout widgets the API catalog describes,
-//! `if`s and `match`es, where every entry the shared resolver gives a widget lowers to a
-//! described native call. The role lowering keeps the others.
+//! parameters are models declared in the same file, scalars and `prop!`
+//! scalars, and whose body is one `ui!` tree of layout widgets the API
+//! catalog describes, `if`s and `match`es, where every entry the shared
+//! resolver gives a widget lowers to a described native call. The role
+//! lowering keeps the others.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,7 +51,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
             matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 && match parse_role_type(&pt.ty) {
                     Ok(ComposeParamKind::ModelRead(ty)) => local_model(&ty),
-                    Ok(ComposeParamKind::Plain(ty)) => scalar(&ty),
+                    Ok(ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty)) => scalar(&ty),
                     _ => false,
                 }
         })
@@ -69,6 +70,8 @@ struct Cx<'a> {
     bindable: &'a BTreeSet<String>,
     /// The compose's parameters.
     params: BTreeSet<String>,
+    /// Its `prop!` parameters.
+    props: BTreeSet<String>,
     /// Its `model!` parameters and the model each names.
     models: BTreeMap<String, String>,
 }
@@ -89,6 +92,7 @@ pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
 impl<'a> Cx<'a> {
     fn new(f: &ItemFn, locals: &'a Locals, described: &'a Described) -> Self {
         let mut params = BTreeSet::new();
+        let mut props = BTreeSet::new();
         let mut models = BTreeMap::new();
         for input in &f.sig.inputs {
             let syn::FnArg::Typed(pt) = input else {
@@ -103,6 +107,9 @@ impl<'a> Cx<'a> {
             {
                 models.insert(name.clone(), model.ident.to_string());
             }
+            if let Ok(ComposeParamKind::Prop(_)) = parse_role_type(&pt.ty) {
+                props.insert(name.clone());
+            }
             params.insert(name);
         }
         Cx {
@@ -111,6 +118,7 @@ impl<'a> Cx<'a> {
             handlers: &locals.handlers,
             bindable: &described.bindable_events,
             params,
+            props,
             models,
         }
     }
@@ -127,15 +135,16 @@ impl<'a> Cx<'a> {
                     && w.transitions.is_empty()
                     && w.enter.is_none()
                     && w.exit.is_none()
-                    && lowered(w, &w.resolve(), shape, &self.params)
+                    && lowered(w, &w.resolve(), shape, self)
                     && self.nodes(&w.children)
             }
             // The native expansion rejects `$` control flow directly inside
-            // a `$ if` arm, and reads a bare-path `$` condition as a signal.
+            // a `$ if` arm, and reads a bare-path `$` condition as a signal
+            // unless it names a `prop!` parameter.
             UiNodeIr::If(i) => i.branches.iter().all(|b| {
                 b.condition
                     .as_ref()
-                    .is_none_or(|c| !i.reactive || !matches!(c, syn::Expr::Path(_)))
+                    .is_none_or(|c| !i.reactive || self.reactive_read(c))
                     && (!i.reactive || !reactive_control(&b.body))
                     && self.nodes(&b.body)
             }),
@@ -143,7 +152,7 @@ impl<'a> Cx<'a> {
             // introduces, which an inline handler running later would not
             // see as they were.
             UiNodeIr::Match(m) => {
-                (!m.reactive || !matches!(m.scrutinee, syn::Expr::Path(_)))
+                (!m.reactive || self.reactive_read(&m.scrutinee))
                     && m.arms.iter().all(|a| {
                         (!pattern_binds(&a.pat) || !inline_handlers(&a.body))
                             && (!m.reactive || !reactive_control(&a.body))
@@ -331,12 +340,7 @@ fn reactive_control(nodes: &[UiNodeIr]) -> bool {
 /// steps, a static property value goes through the prop's apply callable,
 /// and a `$` value of a reactive property through the same callable in an
 /// effect.
-fn lowered(
-    w: &WidgetNodeIr,
-    plan: &WidgetPlan<'_>,
-    shape: &WidgetShape,
-    params: &BTreeSet<String>,
-) -> bool {
+fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx<'_>) -> bool {
     plan.errors.is_empty()
         && crate::ui::parse_container(&w.attrs).is_ok()
         && plan.entries.iter().all(|entry| match &entry.kind {
@@ -353,7 +357,7 @@ fn lowered(
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
                 (Binding::Static, Class::Property(_)) => shape.props.contains(&a.name),
                 (Binding::Reactive, Class::Bound(prop)) => {
-                    shape.props.contains(&a.name) && bound(prop.rust_name, a.value, params)
+                    shape.props.contains(&a.name) && bound(prop.rust_name, a.value, cx)
                 }
                 _ => false,
             },
@@ -361,12 +365,20 @@ fn lowered(
 }
 
 /// A `$` value the native expansion applies with `Into::into` in a plain
-/// widget effect. A bare path reads a signal, a compose input may install
-/// once, and text and page bindings have their own lowerings.
-fn bound(property: &str, value: &syn::Expr, params: &BTreeSet<String>) -> bool {
-    !["TextContent", "Page", "PageTransition"].contains(&property)
-        && !matches!(value, syn::Expr::Path(_))
-        && !direct_param(value, params)
+/// widget effect. Text and page bindings have their own lowerings.
+fn bound(property: &str, value: &syn::Expr, cx: &Cx<'_>) -> bool {
+    !["TextContent", "Page", "PageTransition"].contains(&property) && cx.reactive_read(value)
+}
+
+impl Cx<'_> {
+    /// Whether typed code reads `$ value` as the native expansion does. A
+    /// `prop!` parameter on its own reads its value; a plain parameter on
+    /// its own is no reactive source, and another bare path reads a
+    /// signal.
+    fn reactive_read(&self, value: &syn::Expr) -> bool {
+        direct_param(value, &self.props)
+            || (!matches!(value, syn::Expr::Path(_)) && !direct_param(value, &self.params))
+    }
 }
 
 /// Whether `value` is one of the compose's parameters, possibly in

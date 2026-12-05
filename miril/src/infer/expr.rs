@@ -185,7 +185,11 @@ pub(crate) fn lower_fn_body(
     let value = match block {
         Some(b) if def.attrs.compose => {
             let ret = f.ret_ty.clone();
-            f.compose_body(b, &ret)
+            let props = match &def.node {
+                ItemNode::Fn { sig, .. } => super::ui::prop_params(sig),
+                _ => Default::default(),
+            };
+            f.compose_body(b, &ret, &props)
         }
         Some(b) if !def.attrs.intrinsic => {
             let ret = f.ret_ty.clone();

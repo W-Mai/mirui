@@ -2,8 +2,11 @@
 //! grammar, each widget and prop resolved through the API catalog and each
 //! attribute value checked against its prop's type.
 
+use std::collections::BTreeSet;
+
 use mirui_schema::api::{CallableRef, RouteKind};
 use mirui_schema::style::{StyleFieldId, StyleTarget};
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
 use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
@@ -20,7 +23,8 @@ use crate::ui::{EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WidgetNodeIr};
 
 impl FnCx<'_, '_> {
     /// The value of a `#[compose]` body (a single `ui!`), of type `ret`.
-    pub fn compose_body(&mut self, block: &syn::Block, ret: &Ty) -> Expr {
+    /// Its `props` hold their values as they were given.
+    pub fn compose_body(&mut self, block: &syn::Block, ret: &Ty, props: &BTreeSet<String>) -> Expr {
         let span = self.span(block);
         let Some(tokens) = crate::hir::compose::ui_body(block) else {
             self.error(
@@ -30,7 +34,7 @@ impl FnCx<'_, '_> {
             );
             return err_expr(span);
         };
-        let tree = match crate::ui::parse_ui(tokens) {
+        let tree = match crate::ui::parse_ui(prop_reads(tokens, props)) {
             Ok(tree) => tree,
             Err(e) => {
                 let at = Span::of(self.file, e.span());
@@ -797,4 +801,57 @@ enum StepArg<'a> {
     Into(&'a syn::Expr),
     /// A value as the native expansion spells it, of the parameter's type.
     Value(Box<syn::Expr>),
+}
+
+/// The `prop!` parameters of a `#[compose]`.
+pub(super) fn prop_params(sig: &syn::Signature) -> BTreeSet<String> {
+    sig.inputs
+        .iter()
+        .filter_map(|input| match input {
+            syn::FnArg::Typed(pt) => match (pt.pat.as_ref(), parse_role_type(&pt.ty)) {
+                (syn::Pat::Ident(name), Ok(ComposeParamKind::Prop(_))) => {
+                    Some(name.ident.to_string())
+                }
+                _ => None,
+            },
+            syn::FnArg::Receiver(_) => None,
+        })
+        .collect()
+}
+
+/// `tokens` with each `p.get()` of a `prop!` parameter `p` read as `p`:
+/// typed code holds a parameter's value, which `get` reads natively.
+fn prop_reads(tokens: TokenStream, props: &BTreeSet<String>) -> TokenStream {
+    if props.is_empty() {
+        return tokens;
+    }
+    let tts: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::with_capacity(tts.len());
+    let punct =
+        |t: Option<&TokenTree>, c: char| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c);
+    let mut i = 0;
+    while i < tts.len() {
+        match &tts[i] {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), prop_reads(g.stream(), props));
+                group.set_span(g.span());
+                out.push(TokenTree::Group(group));
+            }
+            TokenTree::Ident(name)
+                if props.contains(&name.to_string())
+                    && !punct(out.last(), '.')
+                    && !punct(out.last(), ':')
+                    && punct(tts.get(i + 1), '.')
+                    && matches!(tts.get(i + 2), Some(TokenTree::Ident(m)) if m == "get")
+                    && matches!(tts.get(i + 3), Some(TokenTree::Group(g))
+                        if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty()) =>
+            {
+                out.push(tts[i].clone());
+                i += 3;
+            }
+            other => out.push(other.clone()),
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
 }
