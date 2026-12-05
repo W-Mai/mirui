@@ -165,7 +165,7 @@ fn rejected_constructs_have_codes_and_help() {
         ("pub struct S { x: &'static mut i32 }", codes::REF_IN_STRUCT),
         ("pub fn f() -> &i32 { &1 }", codes::RETURN_LOCAL_REF),
         (
-            "pub fn f() { let c = |x: i32| x + 1; }",
+            "pub fn f(o: Option<i32>) -> Option<i32> { o.map(|x| Some(x)?) }",
             codes::ESCAPING_CLOSURE,
         ),
         ("pub fn f() { unsafe {} }", codes::UNSAFE),

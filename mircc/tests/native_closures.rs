@@ -170,7 +170,7 @@ fn closures_elsewhere_stay_rejected() {
     // A closure parameter takes a closure literal only.
     let error = diagnostics("let s = Signal::new(1);\nlet n = s.with(1);\nself.v = n;");
     assert!(error.contains("M0308"), "{error}");
-    // A closure that would outlive the call has nowhere to go.
-    let error = diagnostics("let f = |x: i32| x + 1;\nself.v = f(1);");
-    assert!(error.contains("M0308"), "{error}");
+    // A closure bound to a local is a value of its own, called later.
+    let ok = diagnostics("let f = |x: i32| x + 1;\nself.v = f(1);");
+    assert_eq!(ok, "");
 }

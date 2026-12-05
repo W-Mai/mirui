@@ -32,6 +32,35 @@ pub(crate) struct PendingClosure {
     body: Body,
 }
 
+/// A lifted closure in its caller: statements storing its environment, its
+/// function pointer, and `&env` (an `i32` zero when nothing is captured).
+struct Lifted {
+    stmts: Vec<Stmt>,
+    fn_ptr: Expr,
+    env: Expr,
+    /// For a `move` closure with captures, the environment itself.
+    env_value: Option<Expr>,
+    captures: Vec<PlaceUse>,
+}
+
+impl Lifted {
+    /// The closure as one value built from `[fn pointer, env]`.
+    fn wrap(self, build: impl FnOnce(Vec<Expr>) -> ExprKind, ty: Ty, span: Span) -> Expr {
+        let value = mk(build(vec![self.fn_ptr, self.env]), ty.clone(), span);
+        if self.stmts.is_empty() {
+            return value;
+        }
+        mk(
+            ExprKind::Block(Block {
+                stmts: self.stmts,
+                tail: Some(Box::new(value)),
+            }),
+            ty,
+            span,
+        )
+    }
+}
+
 /// One projection of a place path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Proj {
@@ -141,6 +170,25 @@ impl FnCx<'_, '_> {
                 self.mismatch(self.span(t), &ret, &declared);
             }
         }
+        let lifted = self.lift_closure(c, &arg_tys, ret, true, true);
+        closures.captures.extend(lifted.captures.iter().cloned());
+        let pair_ty = Ty::Tuple(vec![lifted.fn_ptr.ty.clone(), lifted.env.ty.clone()]);
+        Some(lifted.wrap(ExprKind::Tuple, pair_ty, span))
+    }
+
+    /// Check the body of closure literal `c` in the enclosing function, with
+    /// parameters of `arg_tys` and result `ret`, and lift it into a function
+    /// taking its environment first. `native`: the arguments come from a
+    /// native function, which passes a `&T` argument as a copy of the value.
+    fn lift_closure(
+        &mut self,
+        c: &syn::ExprClosure,
+        arg_tys: &[Ty],
+        ret: Ty,
+        native: bool,
+        env: bool,
+    ) -> Lifted {
+        let span = self.span(c);
         let move_captures = c.capture.is_some();
 
         // Check the body in the enclosing function, with its own return
@@ -154,10 +202,12 @@ impl FnCx<'_, '_> {
         // The native side passes a `&T` argument as a copy of the value; the
         // closure's parameter borrows that copy.
         let mut wire_tys = Vec::new();
-        for (input, ty) in c.inputs.iter().zip(&arg_tys) {
+        for (input, ty) in c.inputs.iter().zip(arg_tys) {
             let pspan = self.span(input);
             let by_ref = match self.shallow(ty) {
-                Ty::Ref(false, inner) if !matches!(*inner, Ty::Str | Ty::Slice(_)) => Some(*inner),
+                Ty::Ref(false, inner) if native && !matches!(*inner, Ty::Str | Ty::Slice(_)) => {
+                    Some(*inner)
+                }
                 _ => None,
             };
             if let Some(inner) = by_ref {
@@ -231,13 +281,17 @@ impl FnCx<'_, '_> {
                 None => captured.push((u.local, mutates)),
             }
         }
-        closures.captures.extend(uses.iter().cloned().map(|mut u| {
-            // A `move` closure copies the values in before the call.
-            if move_captures {
-                u.mutable = false;
-            }
-            u
-        }));
+        let captures: Vec<PlaceUse> = uses
+            .iter()
+            .cloned()
+            .map(|mut u| {
+                // A `move` closure copies the values in before the call.
+                if move_captures {
+                    u.mutable = false;
+                }
+                u
+            })
+            .collect();
 
         // The environment.
         let env_mut = captured.iter().any(|(_, m)| *m);
@@ -276,11 +330,20 @@ impl FnCx<'_, '_> {
             move_captures,
         };
         remap.expr(&mut body);
-        let lifted_params: Vec<LocalId> = std::iter::once(LocalId(0))
+        // Without captures and without `env`, a plain function (a closure
+        // coerced to a `fn` pointer); its unused environment local stays.
+        let with_env = env || !captured.is_empty();
+        let lifted_params: Vec<LocalId> = with_env
+            .then_some(LocalId(0))
+            .into_iter()
             .chain(params.iter().map(|p| LocalId(1 + p.0 - start)))
             .collect();
         let id = self.cx.reserve_closure_fn();
-        let mut fn_params = vec![env_param_ty.clone()];
+        let mut fn_params = if with_env {
+            vec![env_param_ty.clone()]
+        } else {
+            Vec::new()
+        };
         fn_params.extend(wire_tys);
         self.closures.push(PendingClosure {
             id,
@@ -293,13 +356,18 @@ impl FnCx<'_, '_> {
             },
         });
 
-        // `(fn pointer, &env)` in the caller.
+        // The function pointer and `&env` in the caller.
         let fn_ty = Ty::FnPtr(fn_params, Box::new(ret));
-        let pair_ty = Ty::Tuple(vec![fn_ty.clone(), env_param_ty.clone()]);
         let fn_ptr = mk(ExprKind::FnPtr(id), fn_ty, span);
         if captured.is_empty() {
             let zero = mk(ExprKind::Lit(Lit::Int(0)), env_ty, span);
-            return Some(mk(ExprKind::Tuple(vec![fn_ptr, zero]), pair_ty, span));
+            return Lifted {
+                stmts: Vec::new(),
+                fn_ptr,
+                env: zero,
+                env_value: None,
+                captures,
+            };
         }
         let values = captured
             .iter()
@@ -328,28 +396,24 @@ impl FnCx<'_, '_> {
             span,
         };
         let init = mk(ExprKind::Tuple(values), env_ty.clone(), span);
+        let env_value = move_captures.then(|| init.clone());
         let env_ref = mk(
             ExprKind::Ref(env_mut, Box::new(mk(ExprKind::Local(env), env_ty, span))),
             env_param_ty,
             span,
         );
-        Some(mk(
-            ExprKind::Block(Block {
-                stmts: vec![Stmt::Let {
-                    pat,
-                    init: Some(init),
-                    otherwise: None,
-                    span,
-                }],
-                tail: Some(Box::new(mk(
-                    ExprKind::Tuple(vec![fn_ptr, env_ref]),
-                    pair_ty.clone(),
-                    span,
-                ))),
-            }),
-            pair_ty,
-            span,
-        ))
+        Lifted {
+            stmts: vec![Stmt::Let {
+                pat,
+                init: Some(init),
+                otherwise: None,
+                span,
+            }],
+            fn_ptr,
+            env: env_ref,
+            env_value,
+            captures,
+        }
     }
 
     /// Reject a call whose receiver or arguments use a place its closure
@@ -873,5 +937,274 @@ fn each_child_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         | ExprKind::ComponentRow { .. }
         | ExprKind::ModuleEvent(_)
         | ExprKind::Error => {}
+    }
+}
+
+// ---------------------------------------------------------------- values
+
+impl super::Cx<'_> {
+    /// The prelude struct holding a closure value ([`FnCx::closure_value`]).
+    pub(crate) fn closure_struct(&self) -> Option<crate::hir::DefId> {
+        self.prelude_items().into_iter().find(|&d| {
+            let def = self.krate.def(d);
+            def.kind == crate::hir::DefKind::Struct && def.attrs.lang.as_deref() == Some("Closure")
+        })
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// The function pointer type and environment type of a closure value
+    /// type, `__Closure<fn(&env, args..) -> R, &env>`.
+    pub(crate) fn closure_parts(&mut self, ty: &Ty) -> Option<(Vec<Ty>, Ty)> {
+        let cs = self.cx.closure_struct()?;
+        let Ty::Generic(id, args) = self.shallow(ty) else {
+            return None;
+        };
+        if id != cs {
+            return None;
+        }
+        match args.first().map(|t| self.shallow(t)) {
+            Some(Ty::FnPtr(ps, r)) => Some((ps, *r)),
+            _ => None,
+        }
+    }
+
+    /// The value type of a closure with parameters `args` and result `ret`,
+    /// its environment left to inference.
+    pub(crate) fn closure_ty(&mut self, args: Vec<Ty>, ret: Ty) -> Option<Ty> {
+        let cs = self.cx.closure_struct()?;
+        let mut ps = vec![self.vars.general()];
+        ps.extend(args);
+        let env = self.vars.general();
+        Some(Ty::Generic(cs, vec![Ty::FnPtr(ps, Box::new(ret)), env]))
+    }
+
+    /// A closure literal used as a value: bound to a local, or passed to a
+    /// generic function. Its parameter and result types come from
+    /// `expected` when that is a closure type, else from inference.
+    pub(crate) fn closure_value(&mut self, c: &syn::ExprClosure, expected: Option<&Ty>) -> Expr {
+        let span = self.span(c);
+        if c.asyncness.is_some() || c.constness.is_some() || c.movability.is_some() {
+            self.error(
+                codes::UNSUPPORTED_EXPR,
+                span,
+                "only plain closures are supported in dynamic modules",
+            );
+            return err_expr(span);
+        }
+        if let Some(t) = expected
+            && let Ty::FnPtr(ps, r) = self.shallow(t)
+        {
+            return self.closure_fn_ptr(c, ps, *r, span);
+        }
+        let parts = expected.and_then(|t| self.closure_parts(t));
+        let (arg_tys, ret) = match parts {
+            Some((ps, r)) if ps.len() == c.inputs.len() + 1 => (ps[1..].to_vec(), r),
+            Some((ps, _)) => {
+                self.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "closure is expected to take {} argument(s), but it takes {}",
+                        ps.len() - 1,
+                        c.inputs.len()
+                    ),
+                );
+                return err_expr(span);
+            }
+            None => (
+                c.inputs.iter().map(|_| self.vars.general()).collect(),
+                self.vars.general(),
+            ),
+        };
+        let ret = match &c.output {
+            syn::ReturnType::Type(_, t) => {
+                let declared = self.lower_ty(t);
+                if !self.vars.unify(&declared, &ret) {
+                    self.mismatch(self.span(t), &ret, &declared);
+                }
+                declared
+            }
+            syn::ReturnType::Default => ret,
+        };
+        let Some(cs) = self.cx.closure_struct() else {
+            return err_expr(span);
+        };
+        // Built once, so its instances can be laid out.
+        let _ = self.cx.adt(cs);
+        let mut lifted = self.lift_closure(c, &arg_tys, ret, false, true);
+        // A `move` closure value owns its environment, so it can outlive
+        // the scope it was made in (a closure pushed in a loop).
+        if let Some(v) = lifted.env_value.take() {
+            lifted.stmts.clear();
+            lifted.env = v;
+        }
+        let ty = Ty::Generic(cs, vec![lifted.fn_ptr.ty.clone(), lifted.env.ty.clone()]);
+        if let Some(t) = expected {
+            self.vars.unify(t, &ty);
+        }
+        lifted.wrap(
+            |fields| ExprKind::Adt {
+                ty: ty.clone(),
+                variant: 0,
+                fields,
+            },
+            ty.clone(),
+            span,
+        )
+    }
+
+    /// A closure literal where a `fn` pointer is expected: as in Rust, only
+    /// a closure that captures nothing.
+    fn closure_fn_ptr(&mut self, c: &syn::ExprClosure, ps: Vec<Ty>, ret: Ty, span: Span) -> Expr {
+        if ps.len() != c.inputs.len() {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                span,
+                format!(
+                    "this closure takes {} argument(s) but the `fn` pointer type takes {}",
+                    c.inputs.len(),
+                    ps.len()
+                ),
+            );
+            return err_expr(span);
+        }
+        let lifted = self.lift_closure(c, &ps, ret, false, false);
+        if !lifted.captures.is_empty() {
+            self.error(
+                codes::TYPE_MISMATCH,
+                span,
+                "closures can only be coerced to `fn` types if they do not capture any variables",
+            );
+            return err_expr(span);
+        }
+        lifted.fn_ptr
+    }
+
+    /// `f(args)` on a closure value `f` (or a reference to one): its
+    /// function called with its environment first. `None` when `f` is not
+    /// a closure value.
+    pub(crate) fn call_closure_value(
+        &mut self,
+        f: Expr,
+        args: &[&syn::Expr],
+        span: Span,
+    ) -> Result<Expr, Box<Expr>> {
+        let mut f = f;
+        while let Ty::Ref(_, inner) = self.shallow(&f.ty) {
+            f = mk(ExprKind::Deref(Box::new(f)), *inner, span);
+        }
+        let Some((ps, ret)) = self.closure_parts(&f.ty) else {
+            return Err(Box::new(f));
+        };
+        if ps.len() != args.len() + 1 {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                span,
+                format!(
+                    "this closure takes {} argument(s) but {} were supplied",
+                    ps.len() - 1,
+                    args.len()
+                ),
+            );
+            return Ok(err_expr(span));
+        }
+        let Ty::Generic(_, targs) = self.shallow(&f.ty) else {
+            return Err(Box::new(f));
+        };
+        let fn_ty = targs[0].clone();
+        let env_ty = targs[1].clone();
+        let env = mk(
+            ExprKind::Field(Box::new(f.clone()), 1),
+            env_ty.clone(),
+            span,
+        );
+        // An owned environment (`move`) is passed by reference.
+        let env = match self.shallow(&ps[0]) {
+            Ty::Ref(m, _) if !matches!(self.shallow(&env_ty), Ty::Ref(..)) => {
+                mk(ExprKind::Ref(m, Box::new(env)), ps[0].clone(), span)
+            }
+            _ => env,
+        };
+        let mut lowered = vec![env];
+        for (a, t) in args.iter().zip(&ps[1..]) {
+            lowered.push(self.expr_coerce(a, t));
+        }
+        let callee = mk(ExprKind::Field(Box::new(f), 0), fn_ty, span);
+        Ok(mk(
+            ExprKind::Call {
+                callee: Callee::Indirect(Box::new(callee)),
+                args: lowered,
+            },
+            ret,
+            span,
+        ))
+    }
+
+    /// Give each type parameter of `item` bounded by `Fn(A..) -> R` (or
+    /// `FnMut` / `FnOnce`) the closure type of that signature, so a closure
+    /// literal argument gets its parameter types from the bound.
+    pub(crate) fn seed_fn_bounds(&mut self, item: crate::hir::DefId, gargs: &[Ty]) {
+        let def = self.cx.def(item);
+        let crate::hir::ItemNode::Fn { sig, .. } = &def.node else {
+            return;
+        };
+        let params = self.cx.params_of(item);
+        let mut found: Vec<(usize, &syn::ParenthesizedGenericArguments)> = Vec::new();
+        fn scan<'s>(
+            params: &[super::mono::GenericParam],
+            name: &str,
+            bounds: &'s syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>,
+            found: &mut Vec<(usize, &'s syn::ParenthesizedGenericArguments)>,
+        ) {
+            let Some(i) = params.iter().position(|p| p.name == name) else {
+                return;
+            };
+            for b in bounds {
+                if let syn::TypeParamBound::Trait(tb) = b
+                    && let Some(seg) = tb.path.segments.last()
+                    && matches!(seg.ident.to_string().as_str(), "Fn" | "FnMut" | "FnOnce")
+                    && let syn::PathArguments::Parenthesized(p) = &seg.arguments
+                {
+                    found.push((i, p));
+                }
+            }
+        }
+        for p in sig.generics.type_params() {
+            scan(&params, &p.ident.to_string(), &p.bounds, &mut found);
+        }
+        for w in sig.generics.where_clause.iter().flat_map(|w| &w.predicates) {
+            if let syn::WherePredicate::Type(pt) = w
+                && let syn::Type::Path(tp) = &pt.bounded_ty
+                && let Some(id) = tp.path.get_ident()
+            {
+                scan(&params, &id.to_string(), &pt.bounds, &mut found);
+            }
+        }
+        if found.is_empty() {
+            return;
+        }
+        let (module, file) = (def.module, def.file);
+        for (i, p) in found {
+            let Some(var) = gargs.get(i) else {
+                continue;
+            };
+            let (args, ret) = self.cx.with_generics(item, gargs, |cx| {
+                let args: Vec<Ty> = p
+                    .inputs
+                    .iter()
+                    .map(|t| cx.lower_ty(module, None, t, file, None))
+                    .collect();
+                let ret = match &p.output {
+                    syn::ReturnType::Default => Ty::Unit,
+                    syn::ReturnType::Type(_, t) => cx.lower_ty(module, None, t, file, None),
+                };
+                (args, ret)
+            });
+            if let Some(t) = self.closure_ty(args, ret) {
+                let var = var.clone();
+                self.vars.unify(&var, &t);
+            }
+        }
     }
 }

@@ -165,6 +165,12 @@ impl From<char> for String { fn from(c: char) -> String { c.to_string() } }
 impl From<u8> for char { fn from(b: u8) -> char { b as char } }
 // ---- end of conversions
 
+// ---- Closure values (`let f = |x| ..;`, an argument of a generic
+// function): the lifted function and a reference to the environment the
+// closure captured.
+#[lang = "Closure"] pub struct __Closure<F, E>(F, E);
+// ---- end of closure values
+
 impl Default for bool { fn default() -> bool { false } }
 impl Default for char { fn default() -> char { '\0' } }
 impl Default for String { fn default() -> String { String::new() } }

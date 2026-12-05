@@ -425,6 +425,12 @@ impl Cx<'_> {
 
     /// Readable name of a generic instance, e.g. `Pair<i32, 4>`.
     pub(crate) fn generic_name(&self, id: DefId, args: &[Ty]) -> String {
+        if self.closure_struct() == Some(id)
+            && let Some(Ty::FnPtr(ps, r)) = args.first()
+        {
+            let shown: Vec<String> = ps.iter().skip(1).map(|t| self.ty_name(t)).collect();
+            return format!("closure({}) -> {}", shown.join(", "), self.ty_name(r));
+        }
         let shown: Vec<String> = args.iter().map(|t| self.ty_name(t)).collect();
         format!("{}<{}>", self.krate.path_of(id), shown.join(", "))
     }

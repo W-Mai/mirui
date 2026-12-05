@@ -806,25 +806,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             other => (other, self.vars.general()),
         };
-        // A rejected closure binding has the error type, so its uses add
-        // nothing.
-        let ty = match &local.init {
-            Some(init) if matches!(init.expr.as_ref(), syn::Expr::Closure(_)) => Ty::Error,
-            _ => ty,
-        };
         let (init, otherwise) = match &local.init {
             Some(init) => {
-                if matches!(init.expr.as_ref(), syn::Expr::Closure(_)) {
-                    self.error(
-                        codes::ESCAPING_CLOSURE,
-                        self.span(&init.expr),
-                        "closures stored in variables are not supported in dynamic modules",
-                    );
-                    (Some(err_expr(span)), None)
-                } else {
-                    let v = self.expr(&init.expr, Some(&ty));
-                    let v = self.coerce(v, &ty);
-                    let otherwise = init.diverge.as_ref().map(|(_, e)| {
+                let v = self.expr(&init.expr, Some(&ty));
+                let v = self.coerce(v, &ty);
+                let otherwise = init.diverge.as_ref().map(|(_, e)| {
                         let d = self.expr(e, None);
                         if !matches!(self.shallow(&d.ty), Ty::Never | Ty::Error) {
                             self.error(
@@ -835,8 +821,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         }
                         Box::new(d)
                     });
-                    (Some(v), otherwise)
-                }
+                (Some(v), otherwise)
             }
             None => (None, None),
         };
@@ -1032,14 +1017,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             syn::Expr::Try(t) => self.try_expr(t),
             syn::Expr::Macro(m) => self.macro_expr(&m.mac, expected, span),
             syn::Expr::Range(r) => self.range_expr(r, expected),
-            syn::Expr::Closure(_) => {
-                self.error(
-                    codes::ESCAPING_CLOSURE,
-                    span,
-                    "closures are only supported as arguments of iterator and `Option` / `Result` methods",
-                );
-                err_expr(span)
-            }
+            syn::Expr::Closure(c) => self.closure_value(c, expected),
             syn::Expr::Let(_) => {
                 self.error(
                     codes::LET_CHAIN,
@@ -3687,6 +3665,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
         args: &syn::punctuated::Punctuated<syn::Expr, syn::Token![,]>,
         span: Span,
     ) -> Expr {
+        let f = match self.call_closure_value(f, &args.iter().collect::<Vec<_>>(), span) {
+            Ok(call) => return call,
+            Err(f) => *f,
+        };
         match self.shallow(&f.ty) {
             Ty::FnPtr(ps, r) => {
                 if ps.len() != args.len() {
@@ -3983,6 +3965,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             return err_expr(span);
         };
         self.bind_impl_args(item, self_ty.as_ref(), &gargs);
+        self.seed_fn_bounds(item, &gargs);
         let sig = self.cx.fn_sig_with(item, self_ty.as_ref(), &gargs);
         let given = args.len() + receiver.is_some() as usize;
         if sig.params.len() != given {
