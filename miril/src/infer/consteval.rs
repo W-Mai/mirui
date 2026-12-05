@@ -385,6 +385,7 @@ impl Interp<'_, '_> {
             | ExprKind::ModuleEvent(_) => {
                 return fail(sp, "queries and commands cannot run in constants");
             }
+            ExprKind::Ui(_) => return fail(sp, "`ui!` cannot run in constants"),
             ExprKind::Lit(l) => match l {
                 Lit::Bool(b) => Val::Bool(*b),
                 Lit::Int(n) => match &e.ty {

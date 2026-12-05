@@ -688,6 +688,11 @@ fn walk_expr(e: &mut Expr, f: &mut impl FnMut(Node<'_>)) {
             f(Node::Local(entity));
             walk_expr(body, f);
         }
+        ExprKind::Ui(tree) => {
+            for e in tree.exprs_mut() {
+                walk_expr(e, f);
+            }
+        }
         ExprKind::Lit(_)
         | ExprKind::Const(_)
         | ExprKind::Static(_)

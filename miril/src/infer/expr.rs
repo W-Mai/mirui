@@ -142,6 +142,10 @@ pub(crate) fn lower_fn_body(
         }
     }
     let value = match block {
+        Some(b) if def.attrs.compose => {
+            let ret = f.ret_ty.clone();
+            f.compose_body(b, &ret)
+        }
         Some(b) if !def.attrs.intrinsic => {
             let ret = f.ret_ty.clone();
             let body = f.block(b, Some(&ret));
@@ -674,6 +678,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 }
             }
             ExprKind::FnPtr(id) => *id = self.instantiate(*id, span, reported),
+            ExprKind::Ui(tree) => {
+                for e in tree.exprs_mut() {
+                    self.zonk_expr(e, reported);
+                }
+            }
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Const(_)

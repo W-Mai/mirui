@@ -501,6 +501,7 @@ impl FnCx<'_, '_> {
                     model: None,
                     public: false,
                     system: false,
+                    compose: false,
                 },
             );
         }
@@ -669,6 +670,7 @@ fn each_child(e: &Expr, f: &mut impl FnMut(&Expr)) {
         | ExprKind::Len(a)
         | ExprKind::Loop { body: a, .. }
         | ExprKind::Query { body: a, .. } => f(a),
+        ExprKind::Ui(tree) => tree.exprs().into_iter().for_each(f),
         ExprKind::Binary(_, a, b)
         | ExprKind::Logic(_, a, b)
         | ExprKind::Assign(a, b)
@@ -878,6 +880,7 @@ fn each_child_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Len(a)
         | ExprKind::Loop { body: a, .. }
         | ExprKind::Query { body: a, .. } => f(a),
+        ExprKind::Ui(tree) => tree.exprs_mut().into_iter().for_each(f),
         ExprKind::Binary(_, a, b)
         | ExprKind::Logic(_, a, b)
         | ExprKind::Assign(a, b)

@@ -638,12 +638,14 @@ fn reachable_fns(
     let mut seen = vec![false; program.fns.len()];
     // Associated functions of a laid-out model (its `new`) build the model
     // as a value; the role lowering reads them for defaults, unless an init
-    // function calls `new`. The watch predicate is the VM's.
+    // function calls `new`. The watch predicate is the VM's. The role
+    // lowering still compiles every `#[compose]`.
     let mut work: Vec<FnId> = program
         .fn_ids()
         .filter(|id| {
             let f = program.func(*id);
             !f.prelude
+                && !f.compose
                 && (!(f.model.is_some_and(|m| models.contains_key(&m))
                     && model_receiver(models, f).is_none())
                     || inits.iter().any(|(_, new)| new == id)
@@ -710,6 +712,7 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Error => {}
         ExprKind::Trap(_, Some(m)) => go(m),
         ExprKind::Query { body, .. } => go(body),
+        ExprKind::Ui(tree) => tree.exprs().into_iter().for_each(go),
         ExprKind::Unary(_, a)
         | ExprKind::Cast(a)
         | ExprKind::Field(a, _)

@@ -1266,6 +1266,7 @@ impl FnCx<'_, '_> {
             } => self.query_loop(filter, *entity, *label, body),
             ExprKind::ComponentRow { .. } => Err("a query row is used through its fields".into()),
             ExprKind::Command { op, args } => self.command(*op, args),
+            ExprKind::Ui(_) => Err("`ui!` trees are compiled by the role lowering".into()),
             ExprKind::ModuleEvent(adt) => {
                 self.one_slot_fields(*adt, "event")?;
                 for i in 0..self.m.adt_field_count(*adt) {

@@ -5,6 +5,7 @@
 //! Bodies stay as `syn` syntax; [`crate::infer`] turns them into typed THIR.
 
 pub mod blocks;
+pub mod compose;
 pub mod derive;
 mod impl_trait;
 pub mod include;
@@ -122,6 +123,8 @@ pub struct DefAttrs {
     pub component: bool,
     /// `#[event]` on a struct: an event the module declares.
     pub event: bool,
+    /// A `#[compose]` the typed pipeline compiles (see [`compose::typed`]).
+    pub compose: bool,
 }
 
 #[derive(Clone)]
@@ -652,7 +655,11 @@ impl Builder<'_> {
                     .components
                     .last()
                     .is_some_and(|c| system::typed(&f, c, &self.described));
-                if !system && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
+                let compose = self
+                    .components
+                    .last()
+                    .is_some_and(|c| compose::typed(&f, c, &self.described));
+                if !system && !compose && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
                     self.add(
                         module,
                         module,
@@ -669,6 +676,7 @@ impl Builder<'_> {
                 self.check_fn_sig(file, &f.sig);
                 let attrs = DefAttrs {
                     system,
+                    compose,
                     ..fn_attrs(&f.attrs, &f.sig)
                 };
                 self.add(

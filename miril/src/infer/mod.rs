@@ -33,6 +33,7 @@ mod opaque;
 mod pat;
 mod system;
 mod traits;
+mod ui;
 mod unify;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -125,6 +126,7 @@ pub fn check_source(
             .flat_map(|d| d.components)
             .map(|c| c.name.to_string())
             .collect(),
+        widgets: described_widgets(catalog),
     };
     let krate = Crate::build(root_path, root_text, loader, described, &mut diagnostics);
     let program = check_crate(&krate, catalog, &mut diagnostics);
@@ -133,6 +135,48 @@ pub fn check_source(
         diagnostics,
         sources: krate.sources,
     }
+}
+
+/// The widgets of `catalog` by name (the first namespace that describes a
+/// name wins, as in [`ui`]), with the props whose values typed `ui!` code
+/// passes unchanged: booleans, integers and strings.
+fn described_widgets(
+    catalog: &dyn ApiCatalog,
+) -> BTreeMap<String, crate::hir::compose::WidgetShape> {
+    use mirui_schema::api::TyRef;
+    let plain = |p: &&mirui_schema::api::PropDesc| {
+        matches!(
+            p.ty,
+            TyRef::Bool
+                | TyRef::I8
+                | TyRef::I16
+                | TyRef::I32
+                | TyRef::I64
+                | TyRef::U8
+                | TyRef::U16
+                | TyRef::U32
+                | TyRef::U64
+                | TyRef::Str
+                | TyRef::String
+        )
+    };
+    let mut out = BTreeMap::new();
+    for d in catalog.descriptions() {
+        for w in d.widgets {
+            out.entry(w.name.to_string())
+                .or_insert_with(|| crate::hir::compose::WidgetShape {
+                    primary: w.primary_prop.map(str::to_string),
+                    props: w
+                        .props
+                        .iter()
+                        .chain(d.common_props)
+                        .filter(plain)
+                        .map(|p| p.name.to_string())
+                        .collect(),
+                });
+        }
+    }
+    out
 }
 
 /// Front-end entry: check a crate and produce THIR.
@@ -1138,7 +1182,7 @@ impl<'a> Cx<'a> {
                 // A `#[system]` takes its queries, resources and commands
                 // from the scheduler, and a model as the handle the
                 // scheduler installs.
-                syn::FnArg::Typed(pt) if def.attrs.system => {
+                syn::FnArg::Typed(pt) if def.attrs.system || def.attrs.compose => {
                     use crate::compose::{ComposeParamKind, parse_role_type};
                     match parse_role_type(&pt.ty) {
                         Ok(
@@ -1169,6 +1213,11 @@ impl<'a> Cx<'a> {
         }
         let ret = match &sig.output {
             syn::ReturnType::Default => Ty::Unit,
+            // The entity a `#[compose]` builds.
+            syn::ReturnType::Type(..) if def.attrs.compose => {
+                let entity = self.catalog.find_type("mirui", "Entity");
+                entity.map_or(Ty::Error, |d| self.extern_ty("mirui", d))
+            }
             syn::ReturnType::Type(_, t) if opaque::return_impl_trait(t).is_some() => {
                 let it = opaque::return_impl_trait(t).expect("checked");
                 self.opaque_return(item, instance, receiver, &params, it)
@@ -1302,6 +1351,7 @@ impl<'a> Cx<'a> {
             model,
             public: def.public,
             system: def.attrs.system,
+            compose: def.attrs.compose,
         });
     }
 

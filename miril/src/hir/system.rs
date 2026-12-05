@@ -23,6 +23,11 @@ impl Locals {
     pub fn is_event(&self, name: &str) -> bool {
         self.events.contains(name)
     }
+
+    /// Whether `name` is a model these items declare.
+    pub fn is_model(&self, name: &str) -> bool {
+        self.models.contains(name)
+    }
 }
 
 /// The structs of `items` a typed `#[system]` may name.
@@ -51,12 +56,13 @@ pub fn locals(items: &[Item]) -> Locals {
     locals
 }
 
-/// The resources and events the API catalog describes, by type name.
+/// The resources, events and widgets the API catalog describes, by name.
 #[derive(Default)]
 pub struct Described {
     pub resources: BTreeSet<String>,
     pub events: BTreeSet<String>,
     pub components: BTreeSet<String>,
+    pub widgets: std::collections::BTreeMap<String, super::compose::WidgetShape>,
 }
 
 /// Whether `f` is a `#[system]` or `#[event]` typed code compiles: no

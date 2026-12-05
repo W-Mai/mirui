@@ -531,6 +531,7 @@ fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::ModuleEvent(_)
         | ExprKind::Error => {}
         ExprKind::Query { body, .. } => go(body),
+        ExprKind::Ui(tree) => tree.exprs().into_iter().for_each(go),
         ExprKind::Trap(_, Some(a))
         | ExprKind::Unary(_, a)
         | ExprKind::Cast(a)

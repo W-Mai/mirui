@@ -271,8 +271,87 @@ pub enum ExprKind {
         op: CommandOp,
         args: Vec<Expr>,
     },
+    /// The `ui!` tree a `#[compose]` builds under the parent it is mounted
+    /// on.
+    Ui(Box<UiTree>),
     /// Expression whose type checking failed (never reaches the code generator).
     Error,
+}
+
+/// A native callable an API description lists.
+#[derive(Clone, Debug)]
+pub struct NativeRef {
+    pub namespace: &'static str,
+    pub id: u16,
+    pub item: CallableRef,
+}
+
+/// The nodes of a `ui!` tree, in source order.
+#[derive(Clone, Debug)]
+pub struct UiTree {
+    pub nodes: Vec<UiNode>,
+}
+
+#[derive(Clone, Debug)]
+pub enum UiNode {
+    Widget(WidgetNode),
+}
+
+/// A widget the catalog describes: spawned under the enclosing node, then
+/// given its id and props in source order, then its children.
+#[derive(Clone, Debug)]
+pub struct WidgetNode {
+    /// The widget's `WidgetSpawn` callable.
+    pub spawn: NativeRef,
+    /// A static `id`.
+    pub id: Option<String>,
+    pub props: Vec<UiProp>,
+    pub children: Vec<UiNode>,
+    pub span: Span,
+}
+
+/// One prop value: `apply` is its `PropApply` or `CommonPropApply`
+/// callable and `value` has the prop's type.
+#[derive(Clone, Debug)]
+pub struct UiProp {
+    pub apply: NativeRef,
+    pub value: Expr,
+}
+
+impl UiTree {
+    /// The expressions of the tree, in source order.
+    pub fn exprs(&self) -> Vec<&Expr> {
+        fn go<'a>(nodes: &'a [UiNode], out: &mut Vec<&'a Expr>) {
+            for node in nodes {
+                match node {
+                    UiNode::Widget(w) => {
+                        out.extend(w.props.iter().map(|p| &p.value));
+                        go(&w.children, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        go(&self.nodes, &mut out);
+        out
+    }
+
+    /// [`Self::exprs`], mutably.
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        fn go<'a>(nodes: &'a mut [UiNode], out: &mut Vec<&'a mut Expr>) {
+            for node in nodes {
+                match node {
+                    UiNode::Widget(w) => {
+                        out.extend(w.props.iter_mut().map(|p| &mut p.value));
+                        go(&mut w.children, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        go(&mut self.nodes, &mut out);
+        out
+    }
 }
 
 /// What a `commands!` call stages.
@@ -467,6 +546,9 @@ pub struct FnDef {
     /// A `#[system]`: its `&mut M` parameters of a `#[model]` struct are the
     /// model handles the scheduler installs.
     pub system: bool,
+    /// A `#[compose]`: its value is the [`ExprKind::Ui`] tree it mounts and
+    /// its `&mut M` parameters are model handles, as for a system.
+    pub compose: bool,
 }
 
 #[derive(Clone, Debug)]
