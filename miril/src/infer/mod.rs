@@ -801,6 +801,13 @@ impl<'a> Cx<'a> {
                         Ty::Error
                     }
                 }
+                Lang::Range(inclusive) => {
+                    if want(1, self, &args) {
+                        Ty::Range(Box::new(args[0].clone()), inclusive)
+                    } else {
+                        Ty::Error
+                    }
+                }
                 Lang::String => Ty::String,
                 Lang::Str => Ty::Str,
                 Lang::Bool => Ty::Bool,

@@ -118,16 +118,55 @@ impl FnCx<'_, '_> {
                 }
                 _ => {}
             }
-            // `clone` / `to_owned` on Copy values copy them.
+            // `clone` / `to_owned` on Copy values (and ranges of them) copy
+            // them.
+            let copied = |cx: &Self, t: &Ty| match t {
+                Ty::Range(e, _) => cx.cx.is_copy(&cx.shallow(e)),
+                t => cx.cx.is_copy(t),
+            };
             if matches!(name, "clone" | "to_owned") && args.is_empty() {
+                // A range is rebuilt from its bounds; moving it would leave
+                // the place empty.
+                let range = match &t {
+                    Ty::Ref(_, inner) => self.shallow(inner),
+                    t => t.clone(),
+                };
+                if let Ty::Range(_, inclusive) = &range
+                    && copied(self, &range)
+                {
+                    let r = if matches!(t, Ty::Ref(..)) {
+                        cur
+                    } else {
+                        self.autoref(cur, false)
+                    };
+                    let a = self.fresh_ident("range");
+                    self.scopes.push(Vec::new());
+                    let (bind, _) = self.temp_stmt(&a, r, false);
+                    let rebuilt: syn::Expr = if *inclusive {
+                        syn::parse_quote!((*#a).__lo..=(*#a).__hi)
+                    } else {
+                        syn::parse_quote!((*#a).__lo..(*#a).__hi)
+                    };
+                    let value = self.expr(&rebuilt, Some(&range));
+                    self.scopes.pop();
+                    let ty = value.ty.clone();
+                    return mk(
+                        ExprKind::Block(Block {
+                            stmts: vec![bind],
+                            tail: Some(Box::new(value)),
+                        }),
+                        ty,
+                        span,
+                    );
+                }
                 match &t {
-                    Ty::Ref(false, inner) if self.cx.is_copy(&self.shallow(inner)) => {
+                    Ty::Ref(false, inner) if copied(self, &self.shallow(inner)) => {
                         let inner = self.shallow(inner);
                         return mk(ExprKind::Deref(Box::new(cur)), inner, span);
                     }
                     other
                         if !matches!(other, Ty::Ref(..))
-                            && self.cx.is_copy(other)
+                            && copied(self, other)
                             && !matches!(other, Ty::Adt(_) | Ty::Generic(..)) =>
                     {
                         return cur;

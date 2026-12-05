@@ -425,6 +425,8 @@ pub mod std {
         pub use super::super::{Add, Sub, Mul, Div, Rem, Neg, Not, BitAnd, BitOr, BitXor, Shl, Shr};
         pub use super::super::{AddAssign, SubAssign, MulAssign, DivAssign, RemAssign};
         pub use super::super::{BitAndAssign, BitOrAssign, BitXorAssign, ShlAssign, ShrAssign};
+        pub use Range;
+        pub use RangeInclusive;
     }
     pub mod default { pub use super::super::Default; }
     pub mod convert { pub use super::super::From; }

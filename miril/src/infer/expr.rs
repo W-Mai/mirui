@@ -2504,6 +2504,37 @@ impl<'c, 'a> FnCx<'c, 'a> {
         {
             return self.sub_slice(&ix.expr, range, mutable, span);
         }
+        // `&a[i]`, or `&a[range]` with a range value.
+        if let syn::Expr::Index(ix) = r.expr.as_ref() {
+            let base = self.expr(&ix.expr, None);
+            let base = self.place_auto_deref(base);
+            let idx = self.index_value(&ix.index);
+            if let Ty::Range(_, inclusive) = self.shallow(&idx.ty) {
+                let a = self.fresh_ident("range");
+                self.scopes.push(Vec::new());
+                let (bind, _) = self.temp_stmt(&a, idx, false);
+                let lo = self.expr_coerce(&syn::parse_quote!(#a.__lo), &Ty::usize());
+                let hi = self.expr_coerce(&syn::parse_quote!(#a.__hi), &Ty::usize());
+                self.scopes.pop();
+                let slice = self.slice_of(base, Some(lo), Some(hi), inclusive, mutable, span);
+                let ty = slice.ty.clone();
+                return mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![bind],
+                        tail: Some(Box::new(slice)),
+                    }),
+                    ty,
+                    span,
+                );
+            }
+            let idx = self.coerce(idx, &Ty::usize());
+            let e = self.index_of(base, idx, self.span(ix));
+            if mutable {
+                self.check_mutable_place(&e);
+            }
+            let ty = Ty::Ref(mutable, Box::new(e.ty.clone()));
+            return mk(ExprKind::Ref(mutable, Box::new(e)), ty, span);
+        }
         let inner_exp = expected.map(|t| self.shallow(t)).and_then(|t| match t {
             Ty::Ref(_, i) => Some(*i),
             _ => None,
@@ -2525,6 +2556,29 @@ impl<'c, 'a> FnCx<'c, 'a> {
     ) -> Expr {
         let b = self.expr(base, None);
         let b = self.place_auto_deref(b);
+        let start = range
+            .start
+            .as_ref()
+            .map(|s| self.expr_coerce(s, &Ty::usize()));
+        let end = range
+            .end
+            .as_ref()
+            .map(|s| self.expr_coerce(s, &Ty::usize()));
+        let inclusive = matches!(range.limits, syn::RangeLimits::Closed(_));
+        self.slice_of(b, start, end, inclusive, mutable, span)
+    }
+
+    /// The borrowed sub-slice of `b` (no reference) between `start` and
+    /// `end`.
+    fn slice_of(
+        &mut self,
+        b: Expr,
+        start: Option<Expr>,
+        end: Option<Expr>,
+        inclusive: bool,
+        mutable: bool,
+        span: Span,
+    ) -> Expr {
         let bt = self.shallow(&b.ty);
         let elem_ty = match &bt {
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Vec(t) => Ty::Slice(t.clone()),
@@ -2539,20 +2593,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if mutable {
             self.check_mutable_place(&b);
         }
-        let start = range
-            .start
-            .as_ref()
-            .map(|s| Box::new(self.expr_coerce(s, &Ty::usize())));
-        let end = range
-            .end
-            .as_ref()
-            .map(|s| Box::new(self.expr_coerce(s, &Ty::usize())));
         mk(
             ExprKind::SubSlice {
                 base: Box::new(b),
-                start,
-                end,
-                inclusive: matches!(range.limits, syn::RangeLimits::Closed(_)),
+                start: start.map(Box::new),
+                end: end.map(Box::new),
+                inclusive,
             },
             Ty::Ref(mutable, Box::new(elem_ty)),
             span,
@@ -2720,6 +2766,31 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         let base = self.expr(&i.expr, None);
         let base = self.place_auto_deref(base);
+        let idx = self.index_value(&i.index);
+        if let Ty::Range(..) = self.shallow(&idx.ty) {
+            self.error(
+                codes::UNSUPPORTED_EXPR,
+                span,
+                "a range index must be borrowed: write `&a[range]`",
+            );
+            return err_expr(span);
+        }
+        let idx = self.coerce(idx, &Ty::usize());
+        self.index_of(base, idx, span)
+    }
+
+    /// An index: a `usize`, or a value that may be a range.
+    fn index_value(&mut self, index: &syn::Expr) -> Expr {
+        let maybe_range = matches!(
+            peel_paren(index),
+            syn::Expr::Path(_) | syn::Expr::Field(_) | syn::Expr::MethodCall(_)
+        );
+        let expected = (!maybe_range).then(Ty::usize);
+        self.expr(index, expected.as_ref())
+    }
+
+    /// The element of `base` (no reference) at `idx`.
+    fn index_of(&mut self, base: Expr, idx: Expr, span: Span) -> Expr {
         let bt = self.shallow(&base.ty);
         let elem = match &bt {
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Vec(t) => (**t).clone(),
@@ -2734,7 +2805,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 return err_expr(span);
             }
         };
-        let idx = self.expr_coerce(&i.index, &Ty::usize());
         mk(ExprKind::Index(Box::new(base), Box::new(idx)), elem, span)
     }
 

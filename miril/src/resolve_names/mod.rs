@@ -40,6 +40,8 @@ pub enum Lang {
     Indirection(&'static str),
     /// `HashMap`, `BTreeMap`, ...: rejected.
     Collection(&'static str),
+    /// `core::ops::Range` (`false`) and `RangeInclusive` (`true`).
+    Range(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -234,6 +236,8 @@ fn lang_by_name(name: &str) -> Option<Lang> {
         "BTreeMap" => Lang::Collection("BTreeMap"),
         "BTreeSet" => Lang::Collection("BTreeSet"),
         "VecDeque" => Lang::Collection("VecDeque"),
+        "Range" => Lang::Range(false),
+        "RangeInclusive" => Lang::Range(true),
         other => return IntTy::from_name(other).map(Lang::Int),
     })
 }
