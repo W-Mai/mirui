@@ -310,6 +310,7 @@ crate::native_manifest! {
         crate::ui::widgets::image::From_String_for_ImageSource,
         crate::ui::widgets::image::From_Path_for_ImageSource,
         crate::ui::widgets::text::ParagraphStyle,
+        crate::ui::widgets::text::ParagraphStyle_fields,
         crate::ui::widgets::text::Default_for_ParagraphStyle,
         crate::ui::widgets::text::Text,
         crate::ui::widgets::lazy_list::items::Default_for_ListItems,

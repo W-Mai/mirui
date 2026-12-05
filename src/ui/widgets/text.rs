@@ -157,7 +157,7 @@ pub struct FontFeatureCapacityError {
     pub count: usize,
 }
 
-#[mirui::native(opaque)]
+#[mirui::native(opaque(fields))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParagraphStyle {
     pub wrap: TextWrap,
@@ -169,8 +169,10 @@ pub struct ParagraphStyle {
     pub letter_spacing: Fixed,
     pub word_spacing: Fixed,
     pub direction: TextDirection,
+    #[native(skip)]
     pub language: Option<LanguageTag>,
     pub shaping: ShapingPolicy,
+    #[native(skip)]
     pub features: FontFeatures,
 }
 
