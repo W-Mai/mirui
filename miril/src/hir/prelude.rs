@@ -157,6 +157,14 @@ impl Formatter {
 #[lang = "ShrAssign"] pub trait ShrAssign<Rhs = Self> { fn shr_assign(&mut self, rhs: Rhs); }
 // ---- end of operator traits
 
+// ---- Conversions (`std::convert`). `x.into()` goes through `From` of
+// the target type.
+#[lang = "From"] pub trait From<T> { fn from(value: T) -> Self; }
+impl From<&str> for String { fn from(s: &str) -> String { String::from(s) } }
+impl From<char> for String { fn from(c: char) -> String { c.to_string() } }
+impl From<u8> for char { fn from(b: u8) -> char { b as char } }
+// ---- end of conversions
+
 impl Default for bool { fn default() -> bool { false } }
 impl Default for char { fn default() -> char { '\0' } }
 impl Default for String { fn default() -> String { String::new() } }
@@ -412,6 +420,7 @@ pub mod std {
         pub use super::super::{BitAndAssign, BitOrAssign, BitXorAssign, ShlAssign, ShrAssign};
     }
     pub mod default { pub use super::super::Default; }
+    pub mod convert { pub use super::super::From; }
     pub mod fmt {
         pub use super::super::Debug;
         pub use super::super::Display;

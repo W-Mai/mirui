@@ -1887,3 +1887,117 @@ impl FnCx<'_, '_> {
         }
     }
 }
+
+impl FnCx<'_, '_> {
+    /// `x.into()` as `<E as From<T>>::from(x)`, `E` the expected type and
+    /// `T` the type of `x`, when `E: From<T>` holds.
+    pub(crate) fn convert_via_from(
+        &mut self,
+        recv: &Expr,
+        t: &Ty,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Option<Expr> {
+        let to = self.shallow(expected?);
+        if to.contains_infer() || to.contains_error() || t.contains_infer() || *t == to {
+            return None;
+        }
+        let tr = self.cx.lang_trait("From")?;
+        let trr = TraitRef {
+            def: tr,
+            args: vec![t.clone()],
+        };
+        let Some(source) = self.cx.solve(&to, &trr) else {
+            // Nothing else converts into a module type, `String` or `char`.
+            let own = matches!(to, Ty::Adt(_) | Ty::Generic(..) | Ty::String | Ty::Char)
+                && !matches!(t, Ty::Extern(_) | Ty::Model(_))
+                && self.cx.inherent_item(t, "into").is_none()
+                && self.cx.trait_item(t, "into").is_none();
+            if !own {
+                return None;
+            }
+            let d = Diagnostic::error(
+                codes::TRAIT_BOUND,
+                span,
+                format!(
+                    "the trait bound `{}: From<{}>` is not satisfied",
+                    self.show(&to),
+                    self.show(t)
+                ),
+            )
+            .note("required for `into()`, which converts through `From` of the target type");
+            self.push_diag(d);
+            return Some(err_expr(span));
+        };
+        let item = match source {
+            Source::Impl(def, _) => self
+                .cx
+                .impl_items(def)
+                .iter()
+                .copied()
+                .find(|&i| self.cx.def(i).name == "from")?,
+            Source::Env(_) => self
+                .cx
+                .impl_items(tr)
+                .iter()
+                .copied()
+                .find(|&i| self.cx.def(i).name == "from")?,
+            Source::Builtin => return None,
+        };
+        let id = self.method_instance(item, to.clone());
+        Some(mk(
+            ExprKind::Call {
+                callee: Callee::Fn(id),
+                args: vec![recv.clone()],
+            },
+            to,
+            span,
+        ))
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// The type of a numeric literal `n` in `n.into()`: the source type of
+    /// the one `From` impl of the expected type taking that kind of number,
+    /// else `i32` / `f64` as rustc falls back.
+    pub(crate) fn literal_type_for_into(&mut self, t: &Ty, expected: Option<&Ty>) -> Option<Ty> {
+        let int = self.vars.is_int_var(t);
+        if !int && !self.vars.is_float_var(t) {
+            return None;
+        }
+        let fallback = if int {
+            Ty::Int(crate::resolve_names::IntTy::I32)
+        } else {
+            Ty::Float(crate::resolve_names::FloatTy::F64)
+        };
+        let Some(to) = expected.map(|e| self.shallow(e)) else {
+            return Some(fallback);
+        };
+        let Some(tr) = self.cx.lang_trait("From") else {
+            return Some(fallback);
+        };
+        let impls: Vec<DefId> = self
+            .cx
+            .impls
+            .iter()
+            .filter(|i| i.trait_def == Some(tr) && super::mono::impl_matches(&i.self_ty, &to))
+            .map(|i| i.def)
+            .collect();
+        let mut sources: Vec<Ty> = Vec::new();
+        for imp in impls {
+            if let Some(src) = self
+                .cx
+                .impl_trait_ref(imp)
+                .and_then(|r| r.args.first().cloned())
+                && (int && matches!(src, Ty::Int(_)) || !int && matches!(src, Ty::Float(_)))
+                && !sources.contains(&src)
+            {
+                sources.push(src);
+            }
+        }
+        match sources.as_slice() {
+            [one] => Some(one.clone()),
+            _ => Some(fallback),
+        }
+    }
+}

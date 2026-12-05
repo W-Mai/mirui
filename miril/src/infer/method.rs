@@ -86,6 +86,11 @@ impl FnCx<'_, '_> {
                     } else {
                         None
                     };
+                    let fallback = fallback.or_else(|| {
+                        (name == "into" && args.is_empty())
+                            .then(|| self.literal_type_for_into(&t, expected))
+                            .flatten()
+                    });
                     if let Some(f) = fallback
                         && self.vars.unify(&t, &f)
                     {
@@ -156,6 +161,13 @@ impl FnCx<'_, '_> {
                 && to != t
             {
                 return self.numeric_into(cur, &to, span);
+            }
+            // `x.into()` through `From` of the expected type.
+            if name == "into"
+                && args.is_empty()
+                && let Some(e) = self.convert_via_from(&cur, &t, expected, span)
+            {
+                return e;
             }
             // `ToString` through a module type's `Display` impl.
             if name == "to_string"
