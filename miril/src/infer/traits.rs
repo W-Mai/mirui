@@ -21,7 +21,7 @@ use crate::hir::{DefId, DefKind, ItemNode};
 use crate::resolve_names::{Ns, Res, path_segments};
 use crate::thir::{BinOp, Callee, Expr, ExprKind, Ty};
 
-use super::expr::{FnCx, err_expr, mk};
+use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use super::mono::{own_generics, subst};
 use super::{Cx, FnSig};
 
@@ -1768,6 +1768,122 @@ impl FnCx<'_, '_> {
         match self.shallow(ty) {
             Ty::Opaque(_) => format!("add the bound `{}: {tr}`", self.show(ty)),
             _ => format!("add `#[derive({tr})]` to the type"),
+        }
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// The target of a qualified path in an expression: `<T as Tr>::item`
+    /// (the item of `Tr` for `T`, which must implement it) or `<T>::item`
+    /// (as `T::item`).
+    pub(crate) fn qualified_target(
+        &mut self,
+        p: &syn::ExprPath,
+        span: Span,
+    ) -> Option<ValueTarget> {
+        let q = p.qself.as_ref()?;
+        let base = self.lower_ty(&q.ty);
+        let base = self.shallow(&base);
+        let segs = path_segments(&p.path);
+        let name = segs.last()?.clone();
+        if q.position == 0 {
+            if segs.len() != 1 {
+                self.error(
+                    codes::UNRESOLVED_NAME,
+                    span,
+                    format!(
+                        "cannot find `{}` in `<{}>`",
+                        segs.join("::"),
+                        self.show(&base)
+                    ),
+                );
+                return None;
+            }
+            return self.assoc_target(base, &name, &p.path, span);
+        }
+        let trait_segs = &segs[..q.position];
+        let tr = match self
+            .cx
+            .res
+            .resolve_segments(self.module, trait_segs, Ns::Type)
+        {
+            Some(pr) if pr.consumed == trait_segs.len() => match pr.res {
+                Res::Def(t) if self.cx.def(t).kind == DefKind::Trait => t,
+                _ => {
+                    self.error(
+                        codes::UNRESOLVED_NAME,
+                        span,
+                        format!("expected a trait, found `{}`", trait_segs.join("::")),
+                    );
+                    return None;
+                }
+            },
+            _ => {
+                let path = trait_segs.join("::");
+                let cx = &mut *self.cx;
+                cx.res
+                    .report_unresolved(&mut cx.diags, span, &path, Ns::Type);
+                return None;
+            }
+        };
+        if q.position + 1 != segs.len() {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!(
+                    "cannot find `{}` in trait `{}`",
+                    segs[q.position..].join("::"),
+                    self.cx.def(tr).name
+                ),
+            );
+            return None;
+        }
+        if !self
+            .cx
+            .impl_items(tr)
+            .iter()
+            .any(|&i| self.cx.def(i).name == name)
+        {
+            self.error(
+                codes::NO_METHOD,
+                span,
+                format!(
+                    "cannot find method or associated constant `{name}` in trait `{}`",
+                    self.cx.def(tr).name
+                ),
+            );
+            return None;
+        }
+        if matches!(base, Ty::Infer(_)) {
+            return Some(ValueTarget::TraitItem(tr, name));
+        }
+        if base.contains_error() {
+            return None;
+        }
+        // `base: Tr<args>` must hold.
+        let mut trait_path = p.path.clone();
+        while trait_path.segments.len() > q.position {
+            trait_path.segments.pop();
+        }
+        let (module, file) = (self.module, self.file);
+        if let Bound::Trait(tref, _) = self.cx.lower_bound(module, file, &base, &trait_path)
+            && !tref.args.iter().any(|t| t.contains_infer())
+            && self.cx.solve(&base, &tref).is_none()
+        {
+            let shown = self.cx.trait_ref_name(&tref);
+            self.error(
+                codes::TRAIT_BOUND,
+                span,
+                format!(
+                    "the trait bound `{}: {shown}` is not satisfied",
+                    self.show(&base)
+                ),
+            );
+            return None;
+        }
+        match self.cx.trait_item_in(&base, Some(tr), &name) {
+            Some((item, _)) => Some(ValueTarget::Assoc(base, item)),
+            None => Some(ValueTarget::TraitItem(tr, name)),
         }
     }
 }

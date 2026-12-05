@@ -2786,8 +2786,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
     fn path_expr(&mut self, p: &syn::ExprPath, expected: Option<&Ty>) -> Expr {
         let span = self.span(p);
         if p.qself.is_some() {
-            self.error(codes::ASSOC_TYPE, span, "qualified paths are not supported");
-            return err_expr(span);
+            return match self.qualified_target(p, span) {
+                Some(target) => self.value_of(target, &p.path, expected, span),
+                None => err_expr(span),
+            };
         }
         let segs: Vec<String> = p
             .path
@@ -2974,7 +2976,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
-    fn assoc_target(
+    pub(crate) fn assoc_target(
         &mut self,
         owner: Ty,
         name: &str,
@@ -3452,6 +3454,16 @@ impl<'c, 'a> FnCx<'c, 'a> {
             let f = self.expr(&c.func, None);
             return self.indirect_call(f, &c.args, span);
         };
+        if p.qself.is_some() {
+            let Some(target) = self.qualified_target(p, span) else {
+                for a in &c.args {
+                    let _ = self.expr(a, None);
+                }
+                return err_expr(span);
+            };
+            let args: Vec<&syn::Expr> = c.args.iter().collect();
+            return self.call_target(target, &p.path, &args, expected, span);
+        }
         let segs: Vec<String> = p
             .path
             .segments
