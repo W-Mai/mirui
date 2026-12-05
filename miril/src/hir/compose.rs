@@ -147,6 +147,12 @@ impl<'a> Cx<'a> {
     /// parameter.
     fn event(&self, e: &EventHandlerIr) -> bool {
         let name = e.name.to_string();
+        if e.qualifier.is_some() || !self.bindable.contains(&name) {
+            return false;
+        }
+        if let Some(c) = inline_closure(&e.callback) {
+            return self.inline(c);
+        }
         let syn::Expr::Call(call) = &e.callback else {
             return false;
         };
@@ -159,9 +165,7 @@ impl<'a> Cx<'a> {
         let Some(handler) = self.handlers.get(&handler.ident.to_string()) else {
             return false;
         };
-        e.qualifier.is_none()
-            && self.bindable.contains(&name)
-            && callback.ident == "callback"
+        callback.ident == "callback"
             && handler.event.as_ref().is_none_or(|event| *event == name)
             && call.args.len() == handler.installs.len()
             && call
@@ -172,6 +176,65 @@ impl<'a> Cx<'a> {
                     Some(model) => model_arg(arg).and_then(|m| self.models.get(&m)) == Some(model),
                     None => true,
                 })
+    }
+}
+
+impl Cx<'_> {
+    /// An inline event closure, `on E { .. }` or `on E(|event| ..)`: one
+    /// plain parameter borrowing the payload, a body of typed code that
+    /// stages no commands, mounts nothing and leaves the native callback's
+    /// context alone, and at most four parameters of the compose to keep
+    /// for it.
+    fn inline(&self, c: &syn::ExprClosure) -> bool {
+        let [input] = c.inputs.iter().collect::<Vec<_>>()[..] else {
+            return false;
+        };
+        let plain = match input {
+            syn::Pat::Ident(pi) => pi.by_ref.is_none() && pi.subpat.is_none(),
+            syn::Pat::Wild(_) => true,
+            _ => false,
+        };
+        let mut body = InlineBody::default();
+        syn::visit::Visit::visit_expr(&mut body, &c.body);
+        plain
+            && c.asyncness.is_none()
+            && c.constness.is_none()
+            && c.movability.is_none()
+            && c.lifetimes.is_none()
+            && matches!(c.output, syn::ReturnType::Default)
+            && !body.foreign
+            && self.params.len() - self.models.len() <= MAX_CAPTURES
+    }
+}
+
+/// Most installation arguments an event binding keeps.
+const MAX_CAPTURES: usize = 4;
+
+/// What an inline event body uses that typed code does not lower: macros
+/// (`commands!()`, `ui!`) and the native callback's `cx`.
+#[derive(Default)]
+struct InlineBody {
+    foreign: bool,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for InlineBody {
+    fn visit_macro(&mut self, _: &'ast syn::Macro) {
+        self.foreign = true;
+    }
+
+    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+        self.foreign |= ident == "cx";
+    }
+}
+
+/// The closure an `on` binding runs, as [`crate::ui::event_handler`] gives
+/// it.
+pub fn inline_closure(callback: &syn::Expr) -> Option<&syn::ExprClosure> {
+    match callback {
+        syn::Expr::Closure(c) => Some(c),
+        syn::Expr::Paren(p) if p.attrs.is_empty() => inline_closure(&p.expr),
+        syn::Expr::Group(g) if g.attrs.is_empty() => inline_closure(&g.expr),
+        _ => None,
     }
 }
 

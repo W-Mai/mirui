@@ -42,6 +42,11 @@ fn styled() {
 fn text() {
     ui! { Text ("hi") }
 }
+
+#[compose]
+fn staging() {
+    ui! { Column on Pressed { commands!().despawn(entity!()); } }
+}
 "#;
 
 fn program() -> Program {
@@ -162,10 +167,12 @@ fn static_styles_are_built_by_described_calls() {
     );
 }
 
-/// Attributes whose native lowering the catalog does not describe yet
-/// (a widget's text) keep the compose with the role lowering.
+/// What typed code does not lower yet (a widget's text, an inline handler
+/// staging commands) keeps the compose with the role lowering.
 #[test]
 fn undescribed_lowerings_stay_with_the_role_lowering() {
     let program = program();
-    assert!(program.fns.iter().all(|f| f.name != "text"));
+    for name in ["text", "staging"] {
+        assert!(program.fns.iter().all(|f| f.name != name), "{name}");
+    }
 }

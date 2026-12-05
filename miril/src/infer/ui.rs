@@ -2,7 +2,7 @@
 //! grammar, each widget and prop resolved through the API catalog and each
 //! attribute value checked against its prop's type.
 
-use mirui_schema::api::CallableRef;
+use mirui_schema::api::{CallableRef, RouteKind};
 use mirui_schema::style::{StyleFieldId, StyleTarget};
 
 use super::expr::{FnCx, ValueTarget, err_expr, mk};
@@ -13,8 +13,8 @@ use crate::hir::ItemNode;
 use crate::resolve::{Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Ty, UiBranches, UiEvent, UiNode, UiProp,
-    UiTree, WidgetNode,
+    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, Ty, UiBranches,
+    UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
 };
 use crate::ui::{EventHandlerIr, IfNodeIr, UiNodeIr, WidgetNodeIr};
 
@@ -421,7 +421,8 @@ impl FnCx<'_, '_> {
         ))
     }
 
-    /// `on E(handler::callback(args))` (see [`crate::hir::compose`]).
+    /// `on E(handler::callback(args))`, `on E { .. }` or `on E(|event| ..)`
+    /// (see [`crate::hir::compose`]).
     fn ui_event(&mut self, e: &EventHandlerIr) -> Option<UiEvent> {
         let name = e.name.to_string();
         let span = self.span(&e.name);
@@ -450,6 +451,49 @@ impl FnCx<'_, '_> {
             );
             return None;
         };
+        // Native `on E` installs a bubbling event only for a gesture
+        // payload (`EntityInstallRoute for EntityBubble`).
+        if desc.route == RouteKind::Bubble && !desc.gesture {
+            self.error(
+                codes::EVENT_NOT_INSTALLABLE,
+                span,
+                format!(
+                    "event `{name}` bubbles but is not a gesture, so `on {name}` installs no handler"
+                ),
+            );
+            return None;
+        }
+        // `on E(a, ..)` gives every option argument, as `.configure(..)`
+        // takes them; `on E` keeps the default options.
+        let mut options = Vec::new();
+        if !e.options.is_empty() {
+            if e.options.len() != desc.options.len() {
+                self.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "event `{name}` takes {} option argument(s), got {}",
+                        desc.options.len(),
+                        e.options.len()
+                    ),
+                );
+                return None;
+            }
+            for (arg, param) in e.options.iter().zip(desc.options) {
+                let ty = self.cx.ty_from_ref(&param.ty, span);
+                let value = self.expr(arg, Some(&ty));
+                options.push(self.coerce(value, &ty));
+            }
+        }
+        if let Some(c) = crate::hir::compose::inline_closure(&e.callback) {
+            let body = self.ui_inline(c, &bind, span)?;
+            return Some(UiEvent {
+                bind,
+                handler: UiHandler::Inline(body),
+                options,
+                deferred: false,
+            });
+        }
         let (syn::Expr::Call(call), Some(handler_path)) = (&e.callback, handler_path(&e.callback))
         else {
             unreachable!("the typed `#[compose]` predicate admits only `handler::callback(..)`");
@@ -482,47 +526,96 @@ impl FnCx<'_, '_> {
             };
             args.push(self.coerce(value, ty));
         }
-        // Native `on E` installs a bubbling event only for a gesture
-        // payload (`EntityInstallRoute for EntityBubble`).
-        if desc.route == mirui_schema::api::RouteKind::Bubble && !desc.gesture {
-            self.error(
-                codes::EVENT_NOT_INSTALLABLE,
-                span,
-                format!(
-                    "event `{name}` bubbles but is not a gesture, so `on {name}` installs no handler"
-                ),
-            );
-            return None;
-        }
-        // `on E(a, ..)` gives every option argument, as `.configure(..)`
-        // takes them; `on E` keeps the default options.
-        let mut options = Vec::new();
-        if !e.options.is_empty() {
-            if e.options.len() != desc.options.len() {
-                self.error(
-                    codes::WRONG_ARG_COUNT,
-                    span,
-                    format!(
-                        "event `{name}` takes {} option argument(s), got {}",
-                        desc.options.len(),
-                        e.options.len()
-                    ),
-                );
-                return None;
-            }
-            for (arg, param) in e.options.iter().zip(desc.options) {
-                let ty = self.cx.ty_from_ref(&param.ty, span);
-                let value = self.expr(arg, Some(&ty));
-                options.push(self.coerce(value, &ty));
-            }
-        }
         Some(UiEvent {
             bind,
-            handler,
-            args,
+            handler: UiHandler::Fn { handler, args },
             options,
             deferred,
         })
+    }
+
+    /// The body of an inline event closure, checked in the compose with
+    /// its own result and labels; its parameter borrows the payload of the
+    /// event `bind` installs, read when the handler runs.
+    fn ui_inline(&mut self, c: &syn::ExprClosure, bind: &NativeRef, span: Span) -> Option<Expr> {
+        let CallableRef::EventBind(desc) = bind.item else {
+            unreachable!("an event binding callable");
+        };
+        let catalog = self.cx.catalog;
+        let payload = catalog.find_callable(
+            bind.namespace,
+            &mut |c| matches!(c, CallableRef::EventPayload(d) if d.name == desc.name),
+        );
+        let Some((namespace, id, item)) = payload.and_then(|e| Some((e.namespace, e.id?, e.item)))
+        else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!(
+                    "the payload of `{}` is missing from the API catalog",
+                    desc.name
+                ),
+            );
+            return None;
+        };
+        // A bubbling event's handler decides it: `()` or `true` consumes
+        // it, `false` lets it go on, as a native callback's result does.
+        let consumable = desc.route == RouteKind::Bubble;
+        let ret = if consumable {
+            self.vars.general()
+        } else {
+            Ty::Unit
+        };
+        let saved_ret = std::mem::replace(&mut self.ret_ty, ret.clone());
+        let saved_labels = std::mem::take(&mut self.labels);
+        self.scopes.push(Vec::new());
+        let mut stmts = Vec::new();
+        if let Some(syn::Pat::Ident(pi)) = c.inputs.first() {
+            let pspan = self.span(pi);
+            let ty = self.cx.ty_from_ref(&desc.payload, pspan);
+            let read = mk(
+                ExprKind::Call {
+                    callee: Callee::Native {
+                        namespace,
+                        id,
+                        item,
+                    },
+                    args: Vec::new(),
+                },
+                ty.clone(),
+                pspan,
+            );
+            let value = self.new_local("<payload>", ty.clone(), false, pspan);
+            stmts.push(let_local(value, read, pspan));
+            let rty = Ty::Ref(false, Box::new(ty.clone()));
+            let borrow = mk(
+                ExprKind::Ref(false, Box::new(mk(ExprKind::Local(value), ty, pspan))),
+                rty.clone(),
+                pspan,
+            );
+            let name = pi.ident.to_string();
+            let param = self.new_local(&name, rty, pi.mutability.is_some(), pspan);
+            stmts.push(let_local(param, borrow, pspan));
+            self.bind_name(&name, param);
+        }
+        let body = self.expr(&c.body, Some(&ret));
+        let body = self.coerce(body, &ret);
+        let ret = match self.shallow(&ret) {
+            Ty::Bool => Ty::Bool,
+            _ => Ty::Unit,
+        };
+        let body = self.coerce(body, &ret);
+        self.scopes.pop();
+        self.labels = saved_labels;
+        self.ret_ty = saved_ret;
+        Some(mk(
+            ExprKind::Block(Block {
+                stmts,
+                tail: Some(Box::new(body)),
+            }),
+            ret,
+            span,
+        ))
     }
 
     /// An attribute value as the prop type `ty`, converted as `ui!` does
@@ -557,6 +650,24 @@ fn handler_path(callback: &syn::Expr) -> Option<syn::Path> {
         return None;
     };
     Some(syn::Path::from(func.path.segments.first()?.ident.clone()))
+}
+
+/// `let <local> = init;`
+fn let_local(local: LocalId, init: Expr, span: Span) -> Stmt {
+    Stmt::Let {
+        pat: Pat {
+            kind: PatKind::Binding {
+                local,
+                by_ref: None,
+                sub: None,
+            },
+            ty: init.ty.clone(),
+            span,
+        },
+        init: Some(init),
+        otherwise: None,
+        span,
+    }
 }
 
 /// The namespace of the framework's construction steps.

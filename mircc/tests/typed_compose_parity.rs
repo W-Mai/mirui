@@ -134,6 +134,20 @@ crate::dual_module!(module {
     }
 
     #[compose(export)]
+    pub fn tapping_inline(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column {
+                Spacer
+                    on Tap(|_| { m.add(by); by > 2 })
+                    on Tap(2, |_| m.add(1000))
+                    on LongPress { m.add(10000); }
+                    on DragStart(|_| m.add(100000))
+                    on DragEnd(|_| m.add(10 * 100000))
+            } on Tap { m.add(100); }
+        }
+    }
+
+    #[compose(export)]
     pub fn tapping(m: model!(Meter), by: i32) -> Entity {
         ui! {
             Column {
@@ -162,6 +176,22 @@ crate::dual_module!(module {
                     Spacer
                 }
             }
+        }
+    }
+
+    #[compose(export)]
+    pub fn pressing_inline(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                on Pressed(|e| if e.x >= Fixed::ZERO { m.add(by * 3) })
+        }
+    }
+
+    #[compose(export)]
+    pub fn pressing_block(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
+                on Pressed { m.bump(); m.add(by) }
         }
     }
 
@@ -445,16 +475,24 @@ fn press(app: &mut Headless, root: Entity, now_ms: u32) {
     app.step();
 }
 
-#[test]
-fn bound_handlers_run_like_native() {
+/// Press the first widget of `name`, mounted with a meter and `by`, three
+/// times under both backends: the meter gains `step` per press and the
+/// trees stay equal.
+fn presses_match_native<F, R>(
+    name: &str,
+    compose: impl FnOnce(<module::Meter as mirui::core::model::Model>::Handle, i32) -> F,
+    step: i32,
+) where
+    F: FnOnce(&mut mirui::ui::UiScope<'_>) -> R,
+{
     let module = compile_with(&typed(), module::SOURCE).unwrap();
-    assert!(has_function(&module, "pressing#on"));
+    assert!(has_function(&module, &format!("{name}#on")));
     let by = 2;
     let mut native: Headless = App::headless(80, 40);
     native.with_default_widgets().with_default_systems();
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
-    native.compose(native_root, module::pressing(meter.clone(), by));
+    native.compose(native_root, compose(meter.clone(), by));
     hit_target(&mut native, native_root);
     native.step();
 
@@ -462,7 +500,7 @@ fn bound_handlers_run_like_native() {
     vm.with_default_widgets().with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
-    VmRuntime::mount(&mut vm.world, vm_root, id, "pressing", &[Val::i32(by)]).unwrap();
+    VmRuntime::mount(&mut vm.world, vm_root, id, name, &[Val::i32(by)]).unwrap();
     hit_target(&mut vm, vm_root);
     vm.step();
 
@@ -470,16 +508,16 @@ fn bound_handlers_run_like_native() {
         press(&mut native, native_root, round * 500);
         press(&mut vm, vm_root, round * 500);
         let n = mirui::__macro_support::with_world_scope(&mut native.world, || meter.n());
-        assert_eq!(n, 1 + 3 * round as i32, "round {round}");
+        assert_eq!(n, 1 + step * round as i32, "{name} round {round}");
         assert_eq!(
             dump_tree(&native.world, native_root),
             dump_tree(&vm.world, vm_root),
-            "round {round}"
+            "{name} round {round}"
         );
         assert_eq!(
             transforms(&native.world, native_root),
             transforms(&vm.world, vm_root),
-            "round {round}"
+            "{name} round {round}"
         );
     }
 }
@@ -529,15 +567,31 @@ enum PointerStep {
 /// the second tap only, and long press and drags reach their handlers.
 #[test]
 fn gesture_handlers_bubble_and_match_options_like_native() {
+    gestures_match_native("tapping", module::tapping);
+}
+
+/// Inline closures decide a bubbling event and take options as named
+/// handlers do.
+#[test]
+fn inline_gesture_handlers_bubble_and_match_options_like_native() {
+    gestures_match_native("tapping_inline", module::tapping_inline);
+}
+
+fn gestures_match_native<F, R>(
+    name: &str,
+    compose: impl Fn(<module::Meter as mirui::core::model::Model>::Handle, i32) -> F,
+) where
+    F: FnOnce(&mut mirui::ui::UiScope<'_>) -> R,
+{
     let module = compile_with(&typed(), module::SOURCE).unwrap();
-    assert!(has_function(&module, "tapping#on"));
+    assert!(has_function(&module, &format!("{name}#on")));
     for by in [2, 5] {
         let mut native: Headless = App::headless(80, 40);
         native.with_default_widgets().with_default_systems();
         native.add_resource(mirui::ecs::MonoClock::manual(0));
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
-        native.compose(native_root, module::tapping(meter.clone(), by));
+        native.compose(native_root, compose(meter.clone(), by));
         native.step();
 
         let mut vm: Headless = App::headless(80, 40);
@@ -545,7 +599,7 @@ fn gesture_handlers_bubble_and_match_options_like_native() {
         vm.add_resource(mirui::ecs::MonoClock::manual(0));
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
-        VmRuntime::mount(&mut vm.world, vm_root, id, "tapping", &[Val::i32(by)]).unwrap();
+        VmRuntime::mount(&mut vm.world, vm_root, id, name, &[Val::i32(by)]).unwrap();
         let slot = vm.module_model_slot(id, "Meter").unwrap();
         vm.step();
 
@@ -583,19 +637,30 @@ fn gesture_handlers_bubble_and_match_options_like_native() {
             assert_eq!(
                 vm.read_model_field(slot, "n"),
                 Ok(Val::i32(n)),
-                "by {by} round {round}"
+                "{name} by {by} round {round}"
             );
             seen.push(n);
         }
         // Each round changed the meter, and bubbling depends on `by`.
         assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
         let bubbled = if by > 2 { 0 } else { 100 };
-        assert_eq!(seen[0], 1 + by + bubbled, "by {by}");
+        assert_eq!(seen[0], 1 + by + bubbled, "{name} by {by}");
         // The second tap reaches `Tap(2)` only when `inner` lets it on;
         // `Tap(2)` then consumes it before the column.
         let second = if by > 2 { by } else { by + 1000 };
-        assert_eq!(seen[1] - seen[0], second, "by {by}: {seen:?}");
+        assert_eq!(seen[1] - seen[0], second, "{name} by {by}: {seen:?}");
         assert_eq!(seen[2] - seen[1], 10000, "by {by}");
         assert_eq!(seen[3] - seen[2], 1100000, "by {by}");
     }
+}
+
+#[test]
+fn bound_handlers_run_like_native() {
+    presses_match_native("pressing", module::pressing, 3);
+}
+
+#[test]
+fn inline_handlers_run_like_native() {
+    presses_match_native("pressing_inline", module::pressing_inline, 6);
+    presses_match_native("pressing_block", module::pressing_block, 4);
 }

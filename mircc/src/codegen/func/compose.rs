@@ -6,7 +6,9 @@
 //! `MountBlueprint` forwards as compose arguments; each generated function
 //! loads them back into the compose's own locals before evaluating a value.
 
-use miril::thir::{Expr, FnId, LocalId, Ty, UiBranches, UiEvent, UiNode, UiProp, WidgetNode};
+use miril::thir::{
+    Expr, FnId, LocalId, Ty, UiBranches, UiEvent, UiHandler, UiNode, UiProp, WidgetNode,
+};
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
 
@@ -226,25 +228,43 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<u16> {
 }
 
 /// `BindEvent` of a described event: its binding callable installs a
-/// handler function that calls the typed `#[event]` function with the
-/// installation arguments, which capture functions evaluate once.
+/// handler function, with installation arguments that capture functions
+/// evaluate once. A typed `#[event]` function is called with its
+/// arguments; an inline body runs in the compose's frame with the
+/// compose's forwarded parameters as its captures.
 fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
-    if event.args.len() > 4 {
-        return Err("an event handler takes at most four installation arguments".into());
-    }
     let mut functions = [0u16; 4];
-    for (arg, slot) in event.args.iter().zip(&mut functions) {
-        *slot = capture_fn(m, id, arg)?;
-    }
+    let (fn_idx, count) = match &event.handler {
+        UiHandler::Fn { handler, args } => {
+            if args.len() > functions.len() {
+                return Err("an event handler takes at most four installation arguments".into());
+            }
+            for (arg, slot) in args.iter().zip(&mut functions) {
+                *slot = capture_fn(m, id, arg)?;
+            }
+            (handler_fn(m, id, *handler)?, args.len())
+        }
+        UiHandler::Inline(body) => {
+            let forwarded = forwarded(m, id)?;
+            if forwarded.len() > functions.len() || forwarded.iter().any(|(_, _, n)| *n != 1) {
+                return Err(
+                    "an inline event handler keeps at most four one-slot compose parameters".into(),
+                );
+            }
+            for ((_, arg, _), slot) in forwarded.iter().zip(&mut functions) {
+                *slot = forward_fn(m, id, *arg)?;
+            }
+            (inline_fn(m, id, body)?, forwarded.len())
+        }
+    };
     if event.options.len() > mirui_schema::api::MAX_EVENT_OPTION_SLOTS {
         return Err("an event takes at most eight option arguments".into());
     }
-    let mut captures = EventCaptures::new(event.deferred, event.args.len() as u8, functions);
+    let mut captures = EventCaptures::new(event.deferred, count as u8, functions);
     captures.option_count = event.options.len() as u8;
     for (arg, slot) in event.options.iter().zip(&mut captures.options) {
         *slot = capture_fn(m, id, arg)?;
     }
-    let fn_idx = handler_fn(m, id, event.handler)?;
     let params = 1 + u16::from(captures.option_count);
     let import = m.import(event.bind.namespace, event.bind.id, params, 0)?;
     let event_id = ModuleEventSchema::NATIVE_BIND_BASE
@@ -256,6 +276,31 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
         fn_idx,
         captures: Some(captures),
     })
+}
+
+/// `fn() -> value`: compose argument `arg`, kept for an inline handler.
+fn forward_fn(m: &mut ModCx<'_>, id: FnId, arg: u16) -> R<u16> {
+    let name = format!("{}#capture", m.program().func(id).name);
+    let arg = u8::try_from(arg).map_err(|_| "compose argument out of range")?;
+    let mut cx = FnCx::bare(m, 0, 1);
+    cx.emit(Inst::new(Op::LoadComposeArg, arg, 0), 0, 1)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    push(m, f)
+}
+
+/// The function an inline handler runs: its captures, the compose's
+/// forwarded parameters in order, loaded back into the compose's locals,
+/// then the body, whose value it returns.
+fn inline_fn(m: &mut ModCx<'_>, id: FnId, body: &Expr) -> R<u16> {
+    let name = format!("{}#on", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    // A bubbling event's `bool` decides it.
+    cx.ret_slots = cx.slots(&body.ty)?;
+    cx.expr_n(body, cx.ret_slots)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, FunctionFlags::EVENT.0 | SCOPED_STRINGS, 0)?;
+    push(m, f)
 }
 
 /// `fn() -> value`: one installation argument; a model is passed as the

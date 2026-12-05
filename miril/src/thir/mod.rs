@@ -342,20 +342,50 @@ pub struct WidgetNode {
     pub span: Span,
 }
 
-/// `on E(handler::callback(args))`: `bind` is the event's `EventBind`
-/// callable, `handler` the typed `#[event]` function and `args` its
-/// installation arguments, evaluated when the binding is installed (a
-/// model argument is the compose's model parameter).
+/// `on E ..`: `bind` is the event's `EventBind` callable, installing
+/// `handler` on the widget.
 #[derive(Clone, Debug)]
 pub struct UiEvent {
     pub bind: NativeRef,
-    pub handler: FnId,
-    pub args: Vec<Expr>,
+    pub handler: UiHandler,
     /// The event's option arguments (`count` in `on Tap(2)`), typed as the
     /// described options; empty for the default options.
     pub options: Vec<Expr>,
     /// The handler stages commands, committed after it runs.
     pub deferred: bool,
+}
+
+/// What an event binding runs.
+#[derive(Clone, Debug)]
+pub enum UiHandler {
+    /// `handler::callback(args)`: the typed `#[event]` function, and its
+    /// installation arguments, evaluated when the binding is installed (a
+    /// model argument is the compose's model parameter).
+    Fn { handler: FnId, args: Vec<Expr> },
+    /// `on E { .. }` or `on E(|event| ..)`: the closure's body, run with
+    /// the compose's parameters as they were when the binding was
+    /// installed; its parameter borrows the event's payload.
+    Inline(Expr),
+}
+
+impl UiHandler {
+    /// The expressions of the handler, in source order.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        match self {
+            UiHandler::Fn { args, .. } => args.iter().collect::<Vec<_>>(),
+            UiHandler::Inline(body) => vec![body],
+        }
+        .into_iter()
+    }
+
+    /// [`Self::exprs`], mutably.
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        match self {
+            UiHandler::Fn { args, .. } => args.iter_mut().collect::<Vec<_>>(),
+            UiHandler::Inline(body) => vec![body],
+        }
+        .into_iter()
+    }
 }
 
 /// One prop value: `apply` is its `PropApply` or `CommonPropApply`
@@ -378,7 +408,11 @@ impl UiTree {
                     UiNode::Widget(w) => {
                         out.extend(&w.build);
                         out.extend(w.props.iter().map(|p| &p.value));
-                        out.extend(w.events.iter().flat_map(|e| &e.args));
+                        out.extend(
+                            w.events
+                                .iter()
+                                .flat_map(|e| e.handler.exprs().chain(&e.options)),
+                        );
                         go(&w.children, out);
                     }
                     UiNode::Branches(b) => {
@@ -401,7 +435,11 @@ impl UiTree {
                     UiNode::Widget(w) => {
                         out.extend(&mut w.build);
                         out.extend(w.props.iter_mut().map(|p| &mut p.value));
-                        out.extend(w.events.iter_mut().flat_map(|e| &mut e.args));
+                        out.extend(
+                            w.events
+                                .iter_mut()
+                                .flat_map(|e| e.handler.exprs_mut().chain(&mut e.options)),
+                        );
                         go(&mut w.children, out);
                     }
                     UiNode::Branches(b) => {
