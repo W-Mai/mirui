@@ -16,7 +16,7 @@ pub mod prelude;
 pub mod system;
 pub mod watch;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use syn::ext::IdentExt;
 
 use syn::spanned::Spanned;
@@ -281,6 +281,7 @@ impl Crate {
             niches: compose::Niches::default(),
             niche_defs: Vec::new(),
             deferred: Vec::new(),
+            scan: animate::Scan::default(),
         };
         let root = builder.new_def(Def {
             kind: DefKind::Mod,
@@ -308,6 +309,8 @@ impl Crate {
                     builder.loader,
                     &mut builder.includes,
                 );
+                builder.scan =
+                    animate::scan(&parsed.items, root_path, builder.loader, &builder.described);
                 builder.collect_items(root, file, root_path, parsed.items)
             }
             Err(err) => builder.diags.error(
@@ -376,6 +379,8 @@ struct Builder<'a> {
     /// every declaration was seen, with the declarations of their file:
     /// decided again once the crate is collected.
     deferred: Vec<(DefId, syn::ItemFn, system::Locals)>,
+    /// The crate's components and the animations typed code compiles.
+    scan: animate::Scan,
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
@@ -566,8 +571,16 @@ impl Builder<'_> {
             }
         }
         let items = self.desugar_animations(items);
-        let mut locals = system::locals(&items);
-        locals.handlers = system::handlers(&items, &locals, &self.described);
+        // The module's own structs and the crate's components it imports:
+        // `#[component]` structs and the animations typed code compiles.
+        let components: BTreeSet<String> = self
+            .scan
+            .components
+            .iter()
+            .filter(|c| !self.scan.animated.contains(*c) || self.scan.typed.contains(*c))
+            .cloned()
+            .collect();
+        let locals = animate::module_locals(&items, &components, &self.described);
         self.components.push(locals);
         let mut derived = Vec::new();
         for item in items {
@@ -582,50 +595,20 @@ impl Builder<'_> {
     /// `items` with each `#[animate]` function whose desugared system
     /// typed code compiles replaced by that system and its motion
     /// component (see [`animate`]).
+    /// `items` with each `#[animate]` function typed code compiles (see
+    /// [`animate::scan`]) replaced by its system and motion component.
     fn desugar_animations(&self, mut items: Vec<Item>) -> Vec<Item> {
-        let desugared: Vec<(usize, animate::Desugared)> = items
-            .iter()
-            .enumerate()
-            .filter_map(|(i, item)| match item {
-                Item::Fn(f) if has_attr(&f.attrs, "animate") => Some((i, animate::desugar(f)?)),
-                _ => None,
-            })
-            .collect();
-        if desugared.is_empty() {
-            return items;
+        let mut extra = Vec::new();
+        for item in &mut items {
+            if let Item::Fn(f) = item
+                && let Some(d) = animate::desugar(f)
+                && self.scan.typed.contains(&d.component.ident.to_string())
+            {
+                *item = Item::Fn(d.system);
+                extra.push(Item::Struct(d.component));
+            }
         }
-        let mut locals = system::locals(&items);
-        for (_, d) in &desugared {
-            locals.insert_component(d.component.ident.to_string());
-        }
-        // Role code cannot hold the `Motion` the component keeps as a
-        // plain value: every role function naming it but its installation
-        // must be typed code too.
-        let role_users_typed = |name: &str| {
-            items.iter().all(|item| match item {
-                Item::Fn(f)
-                    if ROLE_ATTRS
-                        .iter()
-                        .any(|r| *r != "install" && *r != "animate" && has_attr(&f.attrs, r))
-                        && animate::mentions(f, name) =>
-                {
-                    system::typed(f, &locals, &self.described)
-                        || compose::typed(f, &locals, &self.described, &self.niches)
-                }
-                _ => true,
-            })
-        };
-        let typed: Vec<(usize, animate::Desugared)> = desugared
-            .into_iter()
-            .filter(|(_, d)| {
-                system::typed(&d.system, &locals, &self.described)
-                    && role_users_typed(&d.component.ident.to_string())
-            })
-            .collect();
-        for (i, d) in typed {
-            items[i] = Item::Fn(d.system);
-            items.push(Item::Struct(d.component));
-        }
+        items.extend(extra);
         items
     }
 

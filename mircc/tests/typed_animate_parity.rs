@@ -234,3 +234,69 @@ fn early_returns_keep_the_animation_role_lowered() {
         );
     }
 }
+
+#[path = "fixtures/typed_animate_modules.rs"]
+mod modules;
+
+/// An animation declared in one module and attached by a compose of
+/// another: both typed, stepping like native.
+#[test]
+fn an_animation_used_from_another_module_is_typed() {
+    let compiled = Compiler::new()
+        .with_new_pipeline()
+        .compile_str(include_str!("fixtures/typed_animate_modules.rs"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+    let view = module.view().unwrap();
+    assert!(
+        view.find_function("motion::__mirui_animate_system_slide")
+            .is_some()
+    );
+
+    let mut aot = App::headless(48, 16);
+    aot.with_default_systems();
+    aot.add_resource(MonoClock::manual(0));
+    let root = aot.spawn_root().id();
+    aot.compose(root, modules::view::panel());
+    aot.install(modules::setup);
+
+    let mut vm = App::headless(48, 16);
+    vm.with_default_systems();
+    vm.add_resource(MonoClock::manual(0));
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "view::panel", &[]).unwrap();
+    vm.install_module(id).unwrap();
+
+    let slide = |world: &mirui::ecs::World| {
+        world
+            .resource::<mirui::ui::IdMap>()
+            .unwrap()
+            .get("slide")
+            .unwrap()
+    };
+    for ms in (10..=140).step_by(10) {
+        for world in [&mut aot.world, &mut vm.world] {
+            world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .set_ns(ms * 1_000_000);
+        }
+        aot.step();
+        vm.step();
+        let (a, v) = (slide(&aot.world), slide(&vm.world));
+        assert_eq!(
+            aot.world.get::<Style>(a).unwrap().layout.width,
+            vm.world.get::<Style>(v).unwrap().layout.width,
+            "at {ms}"
+        );
+        assert_eq!(
+            aot.world.has::<modules::motion::SlideX>(a),
+            vm.world
+                .get::<VmLocalComponents>(v)
+                .is_some_and(|l| l.get(id, 0).is_some()),
+            "at {ms}"
+        );
+    }
+    assert!(!aot.world.has::<modules::motion::SlideX>(slide(&aot.world)));
+}

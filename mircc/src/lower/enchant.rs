@@ -131,10 +131,10 @@ impl Lowerer {
     /// value of more than one slot, or of one slot with no scalar form.
     fn typed_plain_field_slots(&self, name: &str, index: usize) -> Option<u16> {
         let (tp, apis) = self.typed.as_ref()?;
-        let adt = tp
-            .adts
-            .iter()
-            .find(|a| a.kind == miril::thir::AdtKind::Struct && a.name == name)?;
+        let adt = tp.adts.iter().find(|a| {
+            a.kind == miril::thir::AdtKind::Struct
+                && name.rsplit("::").next() == Some(a.name.as_str())
+        })?;
         let ty = &adt.variants.first()?.fields.get(index)?.ty;
         let catalog = mirui_schema::api::SliceCatalog(apis);
         crate::layout::Layout::new(tp)

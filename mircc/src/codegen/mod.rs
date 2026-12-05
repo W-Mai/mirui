@@ -191,10 +191,25 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
     let role_abi = role.is_some();
     let models = role.cloned().unwrap_or_default();
     let enum_ids = models.enum_ids.clone();
+    // Typed ADT names are short; the role lowering keys a component of a
+    // submodule by its path. A short name declared in two modules matches
+    // neither.
     let components: HashMap<DefId, u16> = program
         .adts
         .iter()
-        .filter_map(|a| Some((a.def, *models.components.get(&a.name)?)))
+        .filter_map(|a| {
+            let id = models.components.get(&a.name).copied().or_else(|| {
+                let mut found = models
+                    .components
+                    .iter()
+                    .filter(|(k, _)| k.rsplit("::").next() == Some(a.name.as_str()));
+                match (found.next(), found.next()) {
+                    (Some((_, &id)), None) => Some(id),
+                    _ => None,
+                }
+            })?;
+            Some((a.def, id))
+        })
         .collect();
     let events: HashMap<DefId, u16> = program
         .adts
