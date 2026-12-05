@@ -318,6 +318,33 @@ fn denylist_rejects_forbidden_rust_constructs() {
     }
 }
 
+/// Items under `#[cfg(test)]` are not compiled, by either pipeline: a
+/// test module may use what dynamic modules may not.
+#[test]
+fn test_only_items_are_not_compiled() {
+    let src = r#"
+        pub fn seven() -> i32 {
+            7
+        }
+
+        #[cfg(test)]
+        mod tests {
+            fn world(w: &mut mirui::ecs::World) {
+                unsafe {}
+            }
+        }
+    "#;
+    for compiler in [Compiler::new(), Compiler::new().with_new_pipeline()] {
+        compiler
+            .check_str(src)
+            .expect("test module is not compiled");
+    }
+    let err = Compiler::new()
+        .check_str(&src.replace("#[cfg(test)]", ""))
+        .expect_err("without the cfg the module is checked");
+    assert!(matches!(err, CompileError::Denylist { .. }), "{err}");
+}
+
 #[test]
 fn multi_model_slot_routing_keeps_each_model_isolated() {
     let src = r#"

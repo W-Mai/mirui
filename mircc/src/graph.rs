@@ -109,14 +109,22 @@ impl ProgramIr {
 }
 
 /// Load a single in-memory source string (with optional inline `mod sub { ... }` blocks).
+/// Parse a module file without the items a build without `--test` does
+/// not compile (`#[cfg(test)]`).
+fn parse_source(source: &str, file_name: &str) -> Result<File, CompileError> {
+    let mut parsed: File =
+        syn::parse_str(source).map_err(|err| parse_error(file_name.to_string(), &err))?;
+    miril::hir::cfg::strip(&mut parsed);
+    Ok(parsed)
+}
+
 pub fn load_program_str(root_name: &str, source: &str) -> Result<ProgramIr, CompileError> {
     let mut program = ProgramIr {
         root_name: root_name.to_string(),
         ..Default::default()
     };
     let file_name = format!("{root_name}.rs");
-    let parsed: File =
-        syn::parse_str(source).map_err(|err| parse_error(file_name.clone(), &err))?;
+    let parsed = parse_source(source, &file_name)?;
     let number = check_file_subset(&file_name, &parsed)?;
     program.wide_number = program.wide_number.take().or(number);
     program.files.push(file_name);
@@ -165,8 +173,7 @@ fn load_virtual_recursive(
     if !visited.insert(file_name.to_string()) {
         return Ok(());
     }
-    let parsed: File =
-        syn::parse_str(source).map_err(|err| parse_error(file_name.to_string(), &err))?;
+    let parsed = parse_source(source, file_name)?;
     let number = check_file_subset(file_name, &parsed)?;
     program.wide_number = program.wide_number.take().or(number);
     program.files.push(file_name.to_string());
@@ -265,8 +272,7 @@ fn load_file_recursive(
             message: err.to_string(),
         })?,
     };
-    let parsed: File =
-        syn::parse_str(&source).map_err(|err| parse_error(file_display.clone(), &err))?;
+    let parsed = parse_source(&source, &file_display)?;
     let number = check_file_subset(&file_display, &parsed)?;
     program.wide_number = program.wide_number.take().or(number);
     program.files.push(file_display.clone());

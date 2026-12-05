@@ -9,7 +9,7 @@ use syn::{Attribute, ImplItem, Item, Meta, Stmt, TraitItem};
 
 /// Remove the items, impl items, trait items and statement items of `file`
 /// that a build without `--test` does not compile.
-pub(super) fn strip(file: &mut syn::File) {
+pub fn strip(file: &mut syn::File) {
     Strip.visit_file_mut(file);
 }
 

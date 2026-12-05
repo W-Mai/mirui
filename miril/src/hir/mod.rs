@@ -5,7 +5,7 @@
 //! Bodies stay as `syn` syntax; [`crate::infer`] turns them into typed THIR.
 
 pub mod blocks;
-mod cfg;
+pub mod cfg;
 pub mod compose;
 pub mod derive;
 mod impl_trait;
