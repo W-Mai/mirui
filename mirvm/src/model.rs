@@ -125,7 +125,7 @@ pub struct DynamicModelSlot {
     /// The native root that runs this instance's updates; none on a
     /// temporary instance standing in for one.
     pub(crate) model: Option<Rc<DynModel>>,
-    /// The save candidate of the persistent root this instance belongs to.
+    /// The storage key of a persistent root instance.
     #[cfg(feature = "persistence")]
     pub(crate) persistence: Option<crate::persist::SlotPersistence>,
 }
@@ -224,16 +224,6 @@ impl DynamicModelSlot {
     /// that wrote them was rejected.
     pub fn clear_dirty(&mut self) {
         self.publish.clear();
-    }
-
-    /// Make the persistent root this instance belongs to a save candidate:
-    /// an update ended, accepted or not, as `ModelRoot::update_path` marks
-    /// it before learning whether the update was rejected.
-    pub(crate) fn mark_candidate(&self) {
-        #[cfg(feature = "persistence")]
-        if let Some(persistence) = &self.persistence {
-            mirui::core::model::PersistenceState::changed(&*persistence.candidate);
-        }
     }
 
     /// Take the fields' signals again after a rollback restored them.

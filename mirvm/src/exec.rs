@@ -480,11 +480,8 @@ fn call_in_update(
             Ok(((base, count), accepted))
         });
         let accepted = matches!(result, Ok((_, true)));
-        if let Some(instance) = rt.get_model_slot_mut(slot) {
-            instance.mark_candidate();
-            if !accepted {
-                instance.clear_dirty();
-            }
+        if !accepted && let Some(instance) = rt.get_model_slot_mut(slot) {
+            instance.clear_dirty();
         }
         outcome = Some(result.map(|(results, _)| results));
         accepted

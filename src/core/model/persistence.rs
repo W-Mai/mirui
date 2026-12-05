@@ -141,6 +141,39 @@ mod candidate {
 
     const _: () = assert!(core::mem::size_of::<Candidate>() <= 16);
 
+    /// The save candidate of a dynamic instance's root: the candidate of the
+    /// persistent root its host registered it under, shared by the records
+    /// saved with it, or none.
+    #[doc(hidden)]
+    #[derive(Default)]
+    pub struct DynCandidate(core::cell::RefCell<Option<alloc::rc::Rc<Candidate>>>);
+
+    impl super::sealed::Sealed for DynCandidate {}
+
+    impl PersistenceState for DynCandidate {
+        fn changed(&self) {
+            if let Some(candidate) = &*self.0.borrow() {
+                candidate.changed();
+            }
+        }
+        fn registration_error(&self) -> Option<crate::core::persistence::PersistenceError> {
+            self.0
+                .borrow()
+                .as_ref()
+                .and_then(|candidate| candidate.registration_error())
+        }
+    }
+
+    impl DynCandidate {
+        /// Replace the candidate, returning the previous one.
+        pub fn replace(
+            &self,
+            candidate: Option<alloc::rc::Rc<Candidate>>,
+        ) -> Option<alloc::rc::Rc<Candidate>> {
+            self.0.replace(candidate)
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -168,7 +201,7 @@ mod candidate {
 }
 
 #[cfg(feature = "persistence")]
-pub use candidate::Candidate;
+pub use candidate::{Candidate, DynCandidate};
 
 #[cfg(all(test, feature = "std", feature = "persistence"))]
 mod tests;

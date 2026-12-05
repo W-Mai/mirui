@@ -30,12 +30,11 @@ type Result<T> = core::result::Result<T, PersistenceError>;
 /// Archive tags of the compound types, as `mirui` writes them.
 const RECORD: u8 = 32;
 
-/// What a Model instance knows about the persistent root it belongs to.
+/// The storage key of a persistent root instance. Its save candidate is
+/// held by the instance's native root, whose updates mark it.
 #[derive(Clone)]
 pub(crate) struct SlotPersistence {
-    pub(crate) candidate: Rc<Candidate>,
-    /// The storage key, on the root only.
-    key: Option<String>,
+    key: String,
 }
 
 /// One registered root, as the persistence registry sees it.
@@ -343,13 +342,20 @@ impl VmRuntime {
         let Some(view) = bytes.view() else {
             return;
         };
-        let mut live: Vec<(ModelSlotId, SlotPersistence)> = Vec::new();
+        // Every instance gives up its candidate; the roots kept below and
+        // their saved children take theirs back.
+        let mut live: Vec<(ModelSlotId, String, Rc<Candidate>)> = Vec::new();
         for &slot in &slots {
-            if let Some(model) = self.get_model_slot_mut(slot)
-                && let Some(persistence) = model.persistence.take()
-                && persistence.key.is_some()
-            {
-                live.push((slot, persistence));
+            let Some(instance) = self.get_model_slot_mut(slot) else {
+                continue;
+            };
+            let key = instance.persistence.take();
+            let candidate = instance
+                .model
+                .as_ref()
+                .and_then(|model| model.set_candidate(None));
+            if let (Some(SlotPersistence { key }), Some(candidate)) = (key, candidate) {
+                live.push((slot, key, candidate));
             }
         }
         let mut new = Vec::new();
@@ -361,13 +367,13 @@ impl VmRuntime {
                 continue;
             };
             let key = view.get_str(entry.key_str_idx).unwrap_or("");
-            if let Some(index) = live
-                .iter()
-                .position(|(s, p)| *s == slot && p.key.as_deref() == Some(key))
-            {
-                let (_, persistence) = live.swap_remove(index);
-                mirui::core::model::PersistenceState::changed(&*persistence.candidate);
-                self.attach(&view, &slots, entry.model, &persistence, 0);
+            if let Some(index) = live.iter().position(|(s, k, _)| *s == slot && k == key) {
+                let (_, key, candidate) = live.swap_remove(index);
+                mirui::core::model::PersistenceState::changed(&*candidate);
+                self.attach(&view, &slots, entry.model, &candidate, 0);
+                if let Some(instance) = self.get_model_slot_mut(slot) {
+                    instance.persistence = Some(SlotPersistence { key });
+                }
             } else if entry.field_count == 0 {
                 mirui::warn!(
                     target: "mirui::persistence",
@@ -375,22 +381,23 @@ impl VmRuntime {
                     PersistenceError::MissingCodec
                 );
             } else {
-                let persistence = SlotPersistence {
-                    candidate: Rc::new(Candidate::default()),
-                    key: Some(String::from(key)),
-                };
-                self.attach(&view, &slots, entry.model, &persistence, 0);
-                new.push((entry.model, slot, persistence));
+                let candidate = Rc::new(Candidate::default());
+                self.attach(&view, &slots, entry.model, &candidate, 0);
+                if let Some(instance) = self.get_model_slot_mut(slot) {
+                    instance.persistence = Some(SlotPersistence {
+                        key: String::from(key),
+                    });
+                }
+                new.push((entry.model, slot, String::from(key), candidate));
             }
         }
         // Registrations not kept end with their candidates.
         drop(live);
-        for (model, slot, persistence) in new {
-            let key = persistence.key.clone().unwrap_or_default();
+        for (model, slot, key, candidate) in new {
             let registered = Box::new(VmModel {
                 module,
                 slot,
-                candidate: Rc::downgrade(&persistence.candidate),
+                candidate: Rc::downgrade(&candidate),
             });
             // Failures are logged by the registry; the Model keeps its values.
             let _ = register_dynamic_model(world, Cow::Owned(key), registered, &mut |stored| {
@@ -399,27 +406,25 @@ impl VmRuntime {
         }
     }
 
-    /// Share `persistence` with `model` and the owned children saved in its
-    /// record.
+    /// Give `candidate` to the root of `model` and of the owned children
+    /// saved in its record: their updates mark it.
     fn attach(
         &mut self,
         view: &ModuleView<'_>,
         slots: &[ModelSlotId],
         model: u16,
-        persistence: &SlotPersistence,
+        candidate: &Rc<Candidate>,
         depth: usize,
     ) {
         if depth > persist_ty::MAX_DEPTH {
             return;
         }
         if let Some(&slot) = slots.get(usize::from(model))
-            && let Some(instance) = self.get_model_slot_mut(slot)
+            && let Some(root) = self
+                .get_model_slot(slot)
+                .and_then(|instance| instance.model.as_ref())
         {
-            let mut shared = persistence.clone();
-            if depth > 0 {
-                shared.key = None;
-            }
-            instance.persistence = Some(shared);
+            root.set_candidate(Some(Rc::clone(candidate)));
         }
         let Some(entry) = entry_of(view, model) else {
             return;
@@ -427,7 +432,7 @@ impl VmRuntime {
         for field in entry.fields().flatten() {
             if field.ty[0] == persist_ty::RECORD {
                 let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
-                self.attach(view, slots, child, persistence, depth + 1);
+                self.attach(view, slots, child, candidate, depth + 1);
             }
         }
     }
@@ -474,9 +479,9 @@ impl VmRuntime {
         }
         for slot in changed {
             if let Some(instance) = self.get_model_slot(slot) {
-                instance.mark_candidate();
                 // The restored values reach their observers through the
-                // instance's root, as an accepted update's do.
+                // instance's root, as an accepted update's do, which marks
+                // the candidate.
                 if let Some(model) = instance.model.clone()
                     && model.ready(true)
                 {

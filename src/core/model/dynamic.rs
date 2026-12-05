@@ -117,8 +117,14 @@ impl ModelMethods for DynRoot {
     fn deliver_events(_: &Self::Routes, _: Self::Events, _: Option<(ModelItemId, &())>) {}
 }
 
+/// The persistence state of a dynamic instance's root.
+#[cfg(feature = "persistence")]
+type DynPersistence = super::persistence::DynCandidate;
+#[cfg(not(feature = "persistence"))]
+type DynPersistence = ();
+
 impl Model for DynRoot {
-    type Persistence = ();
+    type Persistence = DynPersistence;
     type Handle = DynHandle;
     type Owned = DynOwned;
     type Snapshot = ();
@@ -191,6 +197,16 @@ impl DynModel {
     /// is running.
     pub fn ready(&self, write: bool) -> bool {
         super::ModelAccess::ready(&*self.registration.root, write)
+    }
+
+    /// Make updates of this instance mark `candidate` (none: no candidate),
+    /// as an update marks its root's own; returns the previous one.
+    #[cfg(feature = "persistence")]
+    pub fn set_candidate(
+        &self,
+        candidate: Option<Rc<super::Candidate>>,
+    ) -> Option<Rc<super::Candidate>> {
+        self.registration.root.persistence.replace(candidate)
     }
 
     /// Run one update: `run` writes the host's fields and says whether the
