@@ -936,10 +936,8 @@ impl<'a> Cx<'a> {
                 Ty::Tuple(ts.iter().map(|t| self.ty_from_ref(t, span)).collect()).normalize_unit()
             }
             TyRef::Array(t, n) => Ty::Array(Box::new(self.ty_from_ref(t, span)), *n),
-            TyRef::Slice(t) => Ty::Ref(
-                false,
-                Box::new(Ty::Slice(Box::new(self.ty_from_ref(t, span)))),
-            ),
+            // Unsized: a parameter is `Ref(&Slice(T))` or `RefMut(&Slice(T))`.
+            TyRef::Slice(t) => Ty::Slice(Box::new(self.ty_from_ref(t, span))),
             TyRef::Ref(t) => Ty::Ref(false, Box::new(self.ty_from_ref(t, span))),
             TyRef::RefMut(t) => Ty::Ref(true, Box::new(self.ty_from_ref(t, span))),
             TyRef::Vec(t) | TyRef::BoundedVec(t, _) => Ty::Vec(Box::new(self.ty_from_ref(t, span))),
