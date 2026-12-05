@@ -75,12 +75,14 @@ mod native_api {
             crate::viewport::resolution::Resolution,
             crate::widget::LayerSpacing,
             crate::widget::SpriteStack,
+            crate::raster::Projection,
         ];
         impls: [
             crate::geometry::Pose,
             crate::widget::SpriteStack,
             crate::viewport::Camera,
             crate::viewport::Default_for_Camera,
+            crate::raster::Projection,
         ];
         widgets: [crate::widget::SpriteStack];
     }

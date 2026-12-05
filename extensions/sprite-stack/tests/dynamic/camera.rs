@@ -1,7 +1,8 @@
 //! Camera and resolution values a game builds from a dynamic module.
 
 use core::num::NonZeroU16;
-use mirui::types::Fixed;
+use mirui::types::{Fixed, Fixed64};
+use mirui_sprite_stack::raster::Projection;
 use mirui_sprite_stack::{Camera, Pose, Resolution};
 
 pub fn resolution() -> Resolution {
@@ -23,7 +24,37 @@ pub fn camera(center: [Fixed; 3]) -> Camera {
     }
 }
 
+/// A world point in frame pixels, as a game places overlays over the scene.
+pub fn project(camera: Camera, pixels: [u16; 2], world: [Fixed; 3]) -> Option<[Fixed; 2]> {
+    let projection = Projection {
+        perspective: Fixed64::ZERO,
+        slope: Fixed::ZERO,
+        scale: camera.scale,
+        center: [Fixed::from(pixels[0]) / 2, Fixed::from(pixels[1]) / 2],
+    };
+    let x = world[0] - camera.center[0];
+    let y = world[1] - camera.center[1];
+    let z = world[2] - camera.center[2];
+    let (s, c) = (Fixed::sin_deg(camera.yaw), Fixed::cos_deg(camera.yaw));
+    let (sp, cp) = (Fixed::sin_deg(camera.pitch), Fixed::cos_deg(camera.pitch));
+    let forward = x * s + z * c;
+    let right = x * c - z * s;
+    let depth = forward * cp - y * sp;
+    let up = y * cp + forward * sp;
+    let [fx, fy, _, _] = projection.project_camera(right, up, depth)?;
+    Some([fx, fy])
+}
+
 pub fn probe() -> i32 {
+    let at = project(
+        camera([Fixed::ZERO; 3]),
+        [640, 360],
+        [Fixed::from_int(40), Fixed::ZERO, Fixed::from_int(20)],
+    );
+    let placed = match at {
+        Some([x, y]) => x.to_int() * 1000 + y.to_int(),
+        None => -1,
+    };
     let c = camera([Fixed::from_int(3), Fixed::ZERO, Fixed::ONE]);
     let o = Camera::overhead();
     let d = Camera::default();
@@ -53,4 +84,5 @@ pub fn probe() -> i32 {
         + focal * 10
         + i32::from(d.focal_distance.is_none())
         + pose.position[2].to_int()
+        + placed * 0x100
 }

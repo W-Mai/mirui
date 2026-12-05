@@ -23,6 +23,7 @@ use mirui::render::{
 use mirui::types::{Fixed, Fixed64};
 
 /// Camera-space projection. A zero reciprocal camera distance gives an orthographic view.
+#[mirui::native]
 #[derive(Clone, Copy, Debug)]
 pub struct Projection {
     pub perspective: Fixed64,
@@ -30,6 +31,7 @@ pub struct Projection {
     pub scale: Fixed,
     pub center: [Fixed; 2],
 }
+#[mirui::native]
 impl Projection {
     pub(crate) const NEAR_DENOMINATOR: Fixed = Fixed::from_ratio(12, 100);
     pub(super) fn screen_point(&self, right: Fixed, up: Fixed, scale: Fixed) -> [Fixed; 2] {
@@ -38,10 +40,12 @@ impl Projection {
     pub fn apply_perspective(&self, value: Fixed) -> Fixed {
         (self.perspective * Fixed64::from_fixed(value)).to_fixed()
     }
+    #[native(skip)]
     pub fn divide_perspective(&self, value: Fixed) -> Fixed {
         (Fixed64::from_fixed(value) / self.perspective).to_fixed()
     }
     /// Projects right, up and forward camera coordinates into x, y, pixel scale and depth.
+    #[native(no_panic = "the denominator is at least `NEAR_DENOMINATOR` when it divides")]
     pub fn project_camera(&self, right: Fixed, up: Fixed, depth: Fixed) -> Option<[Fixed; 4]> {
         let denominator = Fixed::ONE + self.apply_perspective(depth);
         if denominator < Self::NEAR_DENOMINATOR {
