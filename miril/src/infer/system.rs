@@ -1,0 +1,222 @@
+//! `#[system]` functions: `query!` parameters and the loops over them.
+//!
+//! A query parameter is no value: `for row in query` visits each matching
+//! entity, and a component of the row names that component on the entity
+//! (a reference to it, which code generation addresses field by field).
+
+use syn::ext::IdentExt;
+
+use super::expr::{FnCx, err_expr, mk};
+use crate::compose::{ComposeParamKind, QueryItemIr, parse_role_type};
+use crate::diag::{Span, codes};
+use crate::hir::DefId;
+use crate::thir::*;
+
+/// One `query!` parameter.
+#[derive(Clone, Debug)]
+pub(crate) struct QueryBinding {
+    /// Per item, the component and whether it is borrowed mutably; `None`
+    /// for `Entity`.
+    items: Vec<Option<(DefId, bool)>>,
+    filter: QueryFilter,
+}
+
+/// A name bound to a component of the current query row.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowAlias {
+    entity: LocalId,
+    comp: DefId,
+    mutable: bool,
+}
+
+impl FnCx<'_, '_> {
+    /// Bind the `query!` parameters of a `#[system]`.
+    pub(crate) fn bind_system_params(
+        &mut self,
+        inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
+    ) {
+        for input in inputs {
+            let syn::FnArg::Typed(pt) = input else {
+                continue;
+            };
+            let span = self.span(&pt.ty);
+            let (Ok(ComposeParamKind::Query(q)), syn::Pat::Ident(name)) =
+                (parse_role_type(&pt.ty), pt.pat.as_ref())
+            else {
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    "a `#[system]` parameter is a `query!`",
+                );
+                continue;
+            };
+            let mut items = Vec::new();
+            let mut required = Vec::new();
+            for item in &q.items {
+                match item {
+                    QueryItemIr::Entity(_) => items.push(None),
+                    QueryItemIr::Component { ty, mutable, .. } => {
+                        let Some(comp) = self.component(ty) else {
+                            continue;
+                        };
+                        if !required.contains(&comp) {
+                            required.push(comp);
+                        }
+                        items.push(Some((comp, *mutable)));
+                    }
+                }
+            }
+            for ty in q.with_types() {
+                if let Some(comp) = self.component(ty)
+                    && !required.contains(&comp)
+                {
+                    required.push(comp);
+                }
+            }
+            let excluded = q
+                .without_types()
+                .filter_map(|t| self.component(t))
+                .collect();
+            if required.is_empty() {
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    "a query names at least one component it requires",
+                );
+                continue;
+            }
+            self.queries.push((
+                name.ident.unraw().to_string(),
+                QueryBinding {
+                    items,
+                    filter: QueryFilter { required, excluded },
+                },
+            ));
+        }
+    }
+
+    /// The `#[component]` struct `ty` names.
+    fn component(&mut self, ty: &syn::Type) -> Option<DefId> {
+        let span = self.span(ty);
+        let t = self.lower_ty(ty);
+        match t {
+            Ty::Adt(id) if self.cx.def(id).attrs.component => Some(id),
+            Ty::Error => None,
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    format!("`{shown}` is not a `#[component]` struct of this module"),
+                );
+                None
+            }
+        }
+    }
+
+    /// `for pat in query` over a `query!` parameter, if `f` is one.
+    pub(crate) fn query_loop(&mut self, f: &syn::ExprForLoop) -> Option<Expr> {
+        let syn::Expr::Path(p) = f.expr.as_ref() else {
+            return None;
+        };
+        let name = p.path.get_ident()?.unraw().to_string();
+        if self.lookup_local(&name).is_some() {
+            return None;
+        }
+        let binding = self
+            .queries
+            .iter()
+            .rev()
+            .find(|(n, _)| *n == name)?
+            .1
+            .clone();
+        let span = self.span(f);
+        let Some(entity_ty) = self.entity_ty(span) else {
+            return Some(err_expr(span));
+        };
+        let entity = self.new_local("<entity>", entity_ty, false, span);
+        let label = f.label.as_ref().map(|l| l.name.ident.unraw().to_string());
+        let label = self.push_loop(label, None);
+        self.scopes.push(Vec::new());
+        self.bind_row(&f.pat, &binding.items, entity);
+        let body = self.block(&f.body, Some(&Ty::Unit));
+        let body = self.coerce(body, &Ty::Unit);
+        self.scopes.pop();
+        self.labels.pop();
+        Some(mk(
+            ExprKind::Query {
+                filter: binding.filter,
+                entity,
+                label,
+                body: Box::new(body),
+            },
+            Ty::Unit,
+            span,
+        ))
+    }
+
+    fn entity_ty(&mut self, span: Span) -> Option<Ty> {
+        match self.cx.catalog.find_type("mirui", "Entity") {
+            Some(desc) => Some(self.cx.extern_ty("mirui", desc)),
+            None => {
+                self.error(
+                    codes::UNKNOWN_EXTERN,
+                    span,
+                    "`Entity` is missing from the API catalog",
+                );
+                None
+            }
+        }
+    }
+
+    /// Bind the names of a query row pattern: `Entity` items to the
+    /// entity, component items to the component on it.
+    fn bind_row(&mut self, pat: &syn::Pat, items: &[Option<(DefId, bool)>], entity: LocalId) {
+        let span = self.span(pat);
+        match (pat, items) {
+            (syn::Pat::Wild(_), _) => {}
+            (syn::Pat::Tuple(t), _) if t.elems.len() == items.len() && items.len() > 1 => {
+                for (p, item) in t.elems.iter().zip(items) {
+                    self.bind_row(p, std::slice::from_ref(item), entity);
+                }
+            }
+            (syn::Pat::Ident(pi), [item]) if pi.subpat.is_none() && pi.by_ref.is_none() => {
+                let name = pi.ident.unraw().to_string();
+                match item {
+                    None => self.bind_name(&name, entity),
+                    Some((comp, mutable)) => {
+                        let ty = Ty::Ref(*mutable, Box::new(Ty::Adt(*comp)));
+                        let id = self.new_local(&name, ty, false, span);
+                        self.rows.insert(
+                            id,
+                            RowAlias {
+                                entity,
+                                comp: *comp,
+                                mutable: *mutable,
+                            },
+                        );
+                        self.bind_name(&name, id);
+                    }
+                }
+            }
+            _ => self.error(
+                codes::UNSUPPORTED_PATTERN,
+                span,
+                "a query row binds a name, `_` or a tuple with one entry per query item",
+            ),
+        }
+    }
+
+    /// The component a row name stands for, read at each use.
+    pub(crate) fn row_expr(&self, id: LocalId, span: Span) -> Option<Expr> {
+        let row = self.rows.get(&id)?;
+        Some(mk(
+            ExprKind::ComponentRow {
+                entity: row.entity,
+                comp: row.comp,
+            },
+            Ty::Ref(row.mutable, Box::new(Ty::Adt(row.comp))),
+            span,
+        ))
+    }
+}

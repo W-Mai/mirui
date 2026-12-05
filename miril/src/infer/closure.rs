@@ -602,7 +602,8 @@ fn each_child(e: &Expr, f: &mut impl FnMut(&Expr)) {
         | ExprKind::Repeat(a, _)
         | ExprKind::VariantIndex(a)
         | ExprKind::Len(a)
-        | ExprKind::Loop { body: a, .. } => f(a),
+        | ExprKind::Loop { body: a, .. }
+        | ExprKind::Query { body: a, .. } => f(a),
         ExprKind::Binary(_, a, b)
         | ExprKind::Logic(_, a, b)
         | ExprKind::Assign(a, b)
@@ -684,6 +685,7 @@ fn each_child(e: &Expr, f: &mut impl FnMut(&Expr)) {
         | ExprKind::Static(_)
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
+        | ExprKind::ComponentRow { .. }
         | ExprKind::Error => {}
     }
 }
@@ -807,7 +809,8 @@ fn each_child_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Repeat(a, _)
         | ExprKind::VariantIndex(a)
         | ExprKind::Len(a)
-        | ExprKind::Loop { body: a, .. } => f(a),
+        | ExprKind::Loop { body: a, .. }
+        | ExprKind::Query { body: a, .. } => f(a),
         ExprKind::Binary(_, a, b)
         | ExprKind::Logic(_, a, b)
         | ExprKind::Assign(a, b)
@@ -863,6 +866,7 @@ fn each_child_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Static(_)
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
+        | ExprKind::ComponentRow { .. }
         | ExprKind::Error => {}
     }
 }

@@ -26,6 +26,7 @@ mod iter;
 mod method;
 mod mono;
 mod pat;
+mod system;
 mod traits;
 mod unify;
 
@@ -1097,6 +1098,8 @@ impl<'a> Cx<'a> {
                     receiver = Some(kind);
                     params.push(ty);
                 }
+                // A `#[system]` takes its queries from the scheduler.
+                syn::FnArg::Typed(_) if def.attrs.system => {}
                 syn::FnArg::Typed(pt) => {
                     let t = self.lower_ty(def.module, self_ty.as_ref(), &pt.ty, def.file, None);
                     params.push(t);

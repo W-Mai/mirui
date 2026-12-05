@@ -117,6 +117,8 @@ struct Lowerer {
     )>,
     /// Code generated from `typed`, once the model layouts are known.
     typed_module: Option<crate::codegen::CodegenModule>,
+    /// Index of the first function of `typed_module`.
+    typed_base: u16,
     capabilities: CapabilityMask,
     extensions: Vec<&'static ExtensionSchema>,
     consts: BTreeMap<String, ConstValue>,
@@ -151,6 +153,7 @@ impl Lowerer {
             builder: ModuleBuilder::new(),
             typed: None,
             typed_module: None,
+            typed_base: 0,
             capabilities: CapabilityMask::NONE,
             extensions: extensions.to_vec(),
             consts: BTreeMap::new(),
@@ -1506,6 +1509,11 @@ impl Lowerer {
                 .iter()
                 .map(|(name, meta)| (name.clone(), meta.type_id))
                 .collect(),
+            components: self
+                .components
+                .iter()
+                .map(|(name, meta)| (name.clone(), meta.type_id))
+                .collect(),
             ..Default::default()
         };
         for adt in tp.adts.iter().filter(|a| a.is_model) {
@@ -1649,6 +1657,7 @@ impl Lowerer {
             );
         }
         self.typed_module = Some(module);
+        self.typed_base = base;
         Ok(())
     }
 
@@ -1673,6 +1682,20 @@ impl Lowerer {
     /// The index role code calls for the typed function `name` (a model
     /// method when `method`): `None` when the typed pipeline is not in use,
     /// `Some(None)` when role code cannot call it.
+    /// The typed function of the `#[system]` `name`, when the typed
+    /// pipeline owns its body.
+    pub(super) fn typed_system(&self, name: &str) -> Option<u16> {
+        let (tp, _) = self.typed.as_ref()?;
+        let module = self.typed_module.as_ref()?;
+        let index = tp
+            .fns
+            .iter()
+            .position(|f| !f.prelude && f.model.is_none() && f.name == name)?;
+        module
+            .role_entry(miril::thir::FnId(index as u32))
+            .map(|i| self.typed_base + i)
+    }
+
     fn typed_fn(&self, name: &str, method: bool, base: u16) -> Option<Option<u16>> {
         let (Some((tp, _)), Some(module)) = (&self.typed, &self.typed_module) else {
             return None;

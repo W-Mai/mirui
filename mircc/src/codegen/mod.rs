@@ -144,6 +144,10 @@ pub struct Models {
     pub models: std::collections::BTreeMap<String, ModelSlots>,
     /// Enum type ids by enum name, for values held in role-lowering form.
     pub enum_ids: std::collections::BTreeMap<String, u16>,
+    /// Module-local component type ids by struct name: a query row reads
+    /// and writes the component's fields in place, one schema field per
+    /// declared field.
+    pub components: std::collections::BTreeMap<String, u16>,
     /// Give each listed model with a `new()` an init function
     /// ([`CodegenModule::model_inits`]): it runs once on the new instance
     /// (addressed by the model's selector) with no parameters or results,
@@ -177,6 +181,11 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
     let role_abi = role.is_some();
     let models = role.cloned().unwrap_or_default();
     let enum_ids = models.enum_ids.clone();
+    let components: HashMap<DefId, u16> = program
+        .adts
+        .iter()
+        .filter_map(|a| Some((a.def, *models.components.get(&a.name)?)))
+        .collect();
     let models: HashMap<DefId, ModelSlots> = program
         .adts
         .iter()
@@ -207,6 +216,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
             ..CodegenModule::default()
         },
         models,
+        components,
         enum_ids,
         reprs: Vec::new(),
         const_cache: HashMap::new(),
@@ -293,6 +303,8 @@ pub(crate) struct ModCx<'p> {
     pub layout: Layout<'p>,
     pub module: CodegenModule,
     models: HashMap<DefId, ModelSlots>,
+    /// Type ids of module-local components ([`Models::components`]).
+    components: HashMap<DefId, u16>,
     enum_ids: std::collections::BTreeMap<String, u16>,
     /// Role-lowering representations of boxed model fields, by
     /// [`func::Place::Boxed`] index.
@@ -324,6 +336,14 @@ impl<'p> ModCx<'p> {
 
     pub fn model_slots(&self, adt: DefId) -> Option<&ModelSlots> {
         self.models.get(&adt)
+    }
+
+    /// The type id of a module-local component.
+    pub fn component_id(&self, adt: DefId) -> Result<u16, String> {
+        self.components
+            .get(&adt)
+            .copied()
+            .ok_or_else(|| format!("`{}` is not a component of this module", self.adt_name(adt)))
     }
 
     /// `(model, selector, &mut self)` of a method of a laid-out model.
@@ -663,8 +683,10 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
         | ExprKind::Trap(_, None)
+        | ExprKind::ComponentRow { .. }
         | ExprKind::Error => {}
         ExprKind::Trap(_, Some(m)) => go(m),
+        ExprKind::Query { body, .. } => go(body),
         ExprKind::Unary(_, a)
         | ExprKind::Cast(a)
         | ExprKind::Field(a, _)

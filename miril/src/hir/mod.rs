@@ -7,6 +7,7 @@
 pub mod derive;
 pub mod macros;
 pub mod prelude;
+pub mod system;
 pub mod watch;
 
 use std::collections::BTreeMap;
@@ -112,6 +113,10 @@ pub struct DefAttrs {
     /// `#[lang = ".."]`: a prelude item the type checker refers to by name.
     pub lang: Option<String>,
     pub is_const_fn: bool,
+    /// A `#[system]` the typed pipeline compiles (see [`system::typed`]).
+    pub system: bool,
+    /// `#[component]` on a struct.
+    pub component: bool,
 }
 
 #[derive(Clone)]
@@ -226,6 +231,7 @@ impl Crate {
             macros: macros::MacroTable::default(),
             depth: 0,
             rejected_generics: std::collections::BTreeSet::new(),
+            components: Vec::new(),
         };
         let root = builder.new_def(Def {
             kind: DefKind::Mod,
@@ -291,6 +297,9 @@ struct Builder<'a> {
     macros: macros::MacroTable,
     depth: u32,
     rejected_generics: std::collections::BTreeSet<String>,
+    /// `#[component]` struct names of the files being collected, innermost
+    /// last.
+    components: Vec<std::collections::BTreeSet<String>>,
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
@@ -426,6 +435,7 @@ impl Builder<'_> {
                 }
             }
         }
+        self.components.push(system::components(&items));
         let mut derived = Vec::new();
         for item in items {
             self.collect_item(module, file, file_path, item, &mut derived);
@@ -433,6 +443,7 @@ impl Builder<'_> {
         for item in derived {
             self.collect_item(module, file, file_path, item, &mut Vec::new());
         }
+        self.components.pop();
     }
 
     fn collect_item(
@@ -521,6 +532,7 @@ impl Builder<'_> {
                     is_public(&s.vis),
                     DefAttrs {
                         model,
+                        component: has_attr(&s.attrs, "component"),
                         lang: lang_attr(&s.attrs),
                         ..Default::default()
                     },
@@ -575,7 +587,8 @@ impl Builder<'_> {
                 }
             }
             Item::Fn(f) => {
-                if ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
+                let system = self.components.last().is_some_and(|c| system::typed(&f, c));
+                if !system && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
                     self.add(
                         module,
                         module,
@@ -590,7 +603,10 @@ impl Builder<'_> {
                     return;
                 }
                 self.check_fn_sig(file, &f.sig);
-                let attrs = fn_attrs(&f.attrs, &f.sig);
+                let attrs = DefAttrs {
+                    system,
+                    ..fn_attrs(&f.attrs, &f.sig)
+                };
                 self.add(
                     module,
                     module,
@@ -1007,6 +1023,7 @@ fn fn_attrs(attrs: &[Attribute], sig: &syn::Signature) -> DefAttrs {
         intrinsic: has_attr(attrs, "intrinsic"),
         lang: lang_attr(attrs),
         is_const_fn: sig.constness.is_some(),
+        ..Default::default()
     }
 }
 

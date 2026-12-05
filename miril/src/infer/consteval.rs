@@ -379,6 +379,9 @@ impl Interp<'_, '_> {
         self.tick(e.span)?;
         let sp = e.span;
         Ok(match &e.kind {
+            ExprKind::Query { .. } | ExprKind::ComponentRow { .. } => {
+                return fail(sp, "queries cannot run in constants");
+            }
             ExprKind::Lit(l) => match l {
                 Lit::Bool(b) => Val::Bool(*b),
                 Lit::Int(n) => match &e.ty {

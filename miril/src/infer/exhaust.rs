@@ -527,7 +527,9 @@ fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
         | ExprKind::Trap(_, None)
+        | ExprKind::ComponentRow { .. }
         | ExprKind::Error => {}
+        ExprKind::Query { body, .. } => go(body),
         ExprKind::Trap(_, Some(a))
         | ExprKind::Unary(_, a)
         | ExprKind::Cast(a)

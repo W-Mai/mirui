@@ -1442,6 +1442,10 @@ impl super::Lowerer {
         } else {
             format!("{prefix}::{short_name}")
         };
+        let typed = match context {
+            EcsFnContext::Scheduled if !desc.timer => self.typed_system(&name),
+            _ => None,
+        };
         let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
         fc.module_path = prefix.into();
         let mut env = ComposeEnv {
@@ -1579,6 +1583,16 @@ impl super::Lowerer {
             desc.init_param_count += 1;
         }
         fc.compose_env = Some(env);
+        if let Some(fn_idx) = typed {
+            // The typed program holds the body; the roles above still
+            // describe the system.
+            fc.record_idle_requirements(body, &mut desc);
+            drop(fc);
+            desc.fn_idx = fn_idx;
+            self.capabilities = self.capabilities.union(CapabilityMask::ECS_SYSTEMS);
+            let signature = super::types::fnv1a64(enum_signature.as_bytes());
+            return Ok((name, desc, signature));
+        }
         if let Some(type_id) = animation {
             fc.compile_animation_body(type_id, params, body)?;
         } else {

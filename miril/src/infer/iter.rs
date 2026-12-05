@@ -325,6 +325,9 @@ impl FnCx<'_, '_> {
     }
 
     pub fn for_loop(&mut self, f: &syn::ExprForLoop) -> Expr {
+        if let Some(e) = self.query_loop(f) {
+            return e;
+        }
         let span = self.span(f);
         let plan = match self.plan(&f.expr, true, span) {
             Some(Ok(p)) => p,

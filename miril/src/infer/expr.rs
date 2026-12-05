@@ -50,6 +50,10 @@ pub(crate) struct FnCx<'c, 'a> {
     pub int_lits: Vec<(Span, i128, Ty)>,
     /// Closure arguments of native calls, lifted into functions.
     pub closures: Vec<super::closure::PendingClosure>,
+    /// `query!` parameters of a `#[system]`, by name.
+    pub queries: Vec<(String, super::system::QueryBinding)>,
+    /// Locals that name a component of the current query row.
+    pub rows: std::collections::HashMap<LocalId, super::system::RowAlias>,
 }
 
 /// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
@@ -84,6 +88,9 @@ pub(crate) fn lower_fn_body(
     f.scopes.push(Vec::new());
     let mut params = Vec::new();
     let mut prologue = Vec::new();
+    if def.attrs.system {
+        f.bind_system_params(&sig_syn.inputs);
+    }
     for (input, ty) in sig_syn.inputs.iter().zip(sig.params.iter()) {
         match input {
             syn::FnArg::Receiver(r) => {
@@ -196,6 +203,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             generic_calls: Vec::new(),
             int_lits: Vec::new(),
             closures: Vec::new(),
+            queries: Vec::new(),
+            rows: std::collections::HashMap::new(),
         }
     }
 
@@ -565,6 +574,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             | ExprKind::Repeat(a, _)
             | ExprKind::VariantIndex(a)
             | ExprKind::Len(a)
+            | ExprKind::Query { body: a, .. }
             | ExprKind::Loop { body: a, .. } => self.zonk_expr(a, reported),
             ExprKind::Binary(_, a, b)
             | ExprKind::Logic(_, a, b)
@@ -644,6 +654,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             | ExprKind::Static(_)
             | ExprKind::Continue(_)
             | ExprKind::Trap(_, None)
+            | ExprKind::ComponentRow { .. }
             | ExprKind::Error => {}
             ExprKind::Trap(_, Some(m)) => self.zonk_expr(m, reported),
         }
@@ -2868,6 +2879,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .collect();
         if segs.len() == 1 {
             if let Some(id) = self.lookup_local(&segs[0]) {
+                if let Some(row) = self.row_expr(id, span) {
+                    return row;
+                }
                 let ty = self.locals[id.0 as usize].ty.clone();
                 return mk(ExprKind::Local(id), ty, span);
             }

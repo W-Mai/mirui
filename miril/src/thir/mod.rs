@@ -247,8 +247,31 @@ pub enum ExprKind {
     Return(Option<Box<Expr>>),
     /// Abort the current callback, with an optional message (`&str` or `String`).
     Trap(TrapKind, Option<Box<Expr>>),
+    /// `for row in query` in a `#[system]`: `body` runs once per entity that
+    /// matches `filter`, held in the `Entity` local `entity`; `break` and
+    /// `continue` to `label` leave and advance it.
+    Query {
+        filter: QueryFilter,
+        entity: LocalId,
+        label: LabelId,
+        body: Box<Expr>,
+    },
+    /// The `#[component]` struct `comp` on the entity in local `entity`, as
+    /// the reference the expression's type names.
+    ComponentRow {
+        entity: LocalId,
+        comp: DefId,
+    },
     /// Expression whose type checking failed (never reaches the code generator).
     Error,
+}
+
+/// The entities a query visits: those with every `required` component (the
+/// first drives the iteration) and none of the `excluded` ones.
+#[derive(Clone, Debug)]
+pub struct QueryFilter {
+    pub required: Vec<DefId>,
+    pub excluded: Vec<DefId>,
 }
 
 #[derive(Clone, Debug)]

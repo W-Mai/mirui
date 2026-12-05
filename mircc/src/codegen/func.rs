@@ -32,6 +32,9 @@ pub(super) enum Place {
         repr: u16,
         off: u16,
     },
+    /// Field `field` of the module-local component `comp` on the entity in
+    /// the local at slot offset `entity` (one schema field per field).
+    Component { entity: u16, comp: u16, field: u8 },
 }
 
 impl Place {
@@ -41,6 +44,10 @@ impl Place {
                 .ok_or_else(|| "slot offset overflow".to_string())
         };
         Ok(match self {
+            Place::Component { .. } if k == 0 => self,
+            Place::Component { .. } => {
+                return Err("a component field is read and written as a whole".into());
+            }
             Place::Local(o) => Place::Local(add(o)?),
             Place::Const(o) => Place::Const(add(o)?),
             Place::Ref(o) => Place::Ref(add(o)?),
@@ -81,6 +88,9 @@ struct LoopCx {
     depth: u32,
     result: Option<(u16, u16)>,
     breaks: Vec<usize>,
+    /// Query cursors open in the loop's body: those from this count on
+    /// are closed when `break` or `continue` leaves it.
+    queries: u8,
 }
 
 pub(super) struct FnCx<'m, 'p> {
@@ -96,6 +106,9 @@ pub(super) struct FnCx<'m, 'p> {
     ret_slots: u16,
     locals_ty: Vec<Ty>,
     model_self: Option<ModelSelf>,
+    /// Query cursors open at this point (cursor `i` is the `i`-th
+    /// enclosing query loop).
+    queries: u8,
 }
 
 pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
@@ -149,6 +162,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         ret_slots,
         locals_ty: body.locals.iter().map(|l| l.ty.clone()).collect(),
         model_self,
+        queries: 0,
     };
     cx.expr_n(&body.value, ret_slots)?;
     if cx.reachable {
@@ -196,6 +210,7 @@ pub(super) fn compile_role_entry(
         ret_slots: outer_ret,
         locals_ty: Vec::new(),
         model_self: None,
+        queries: 0,
     };
     for (i, r) in params.iter().enumerate() {
         cx.load_local(i as u16, 1)?;
@@ -254,6 +269,7 @@ pub(super) fn compile_model_init(
         ret_slots: 0,
         locals_ty: Vec::new(),
         model_self: None,
+        queries: 0,
     };
     cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
     let t = cx.alloc_temp(n)?;
@@ -478,6 +494,9 @@ impl FnCx<'_, '_> {
                 let o = self.unbox_field(p)?;
                 self.emit(Inst::new(Op::LocalRef, 0, o), 0, 1)
             }
+            Place::Component { .. } => {
+                Err("a component field is not borrowed; copy it into a local first".into())
+            }
         }
     }
 
@@ -563,6 +582,17 @@ impl FnCx<'_, '_> {
                 let o = self.unbox_field(p)?;
                 self.load_local(o, n)
             }
+            Place::Component {
+                entity,
+                comp,
+                field,
+            } => {
+                if n != 1 {
+                    return Err(format!("a component field of {n} slots"));
+                }
+                self.load_local(entity, 1)?;
+                self.emit(Inst::new(Op::LocalCompLoadField, field, comp), 1, 1)
+            }
             Place::Ref(x) => {
                 let t = self.alloc_temp(1)?;
                 self.store_local(t, 1)?;
@@ -609,6 +639,30 @@ impl FnCx<'_, '_> {
                 let c = u8_count(n)?;
                 self.emit(Inst::new(Op::RefStore, c, x), 1 + u32::from(n), 0)
             }
+            Place::Component {
+                entity,
+                comp,
+                field,
+            } => {
+                if n != 1 {
+                    return Err(format!("a component field of {n} slots"));
+                }
+                let t = self.alloc_temp(1)?;
+                self.store_local(t, 1)?;
+                self.load_local(entity, 1)?;
+                self.load_local(t, 1)?;
+                self.emit(Inst::new(Op::LocalCompStoreField, field, comp), 2, 0)
+            }
+        }
+    }
+
+    /// The component a query row expression names: the entity local and
+    /// the component struct.
+    fn component_of(&self, e: &Expr) -> Option<(LocalId, miril::hir::DefId)> {
+        match &e.kind {
+            ExprKind::ComponentRow { entity, comp } => Some((*entity, *comp)),
+            ExprKind::Deref(x) => self.component_of(x),
+            _ => None,
         }
     }
 
@@ -645,6 +699,27 @@ impl FnCx<'_, '_> {
         }
         if self.model_of(e).is_some() {
             return Err("a model is not a value; use its fields and methods".into());
+        }
+        if let ExprKind::Field(base, i) = &e.kind
+            && let Some((entity, adt)) = self.component_of(base)
+        {
+            if !matches!(self.m.repr(&e.ty), Ok(super::boundary::Repr::Direct)) {
+                return Err(format!(
+                    "field #{i} of component `{}` is held in a form typed code does not read yet",
+                    self.m.adt_name(adt)
+                ));
+            }
+            let comp = self.m.component_id(adt)?;
+            let field = u8::try_from(*i).map_err(|_| "component field index")?;
+            let entity = self.local(entity)?.0;
+            return Ok(Place::Component {
+                entity,
+                comp,
+                field,
+            });
+        }
+        if self.component_of(e).is_some() {
+            return Err("a query row is used through its fields".into());
         }
         match &e.kind {
             ExprKind::Local(id) => Ok(Place::Local(self.local(*id)?.0)),
@@ -1021,6 +1096,13 @@ impl FnCx<'_, '_> {
             } => self.if_expr(cond, then, otherwise.as_deref(), &e.ty),
             ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, &e.ty),
             ExprKind::Loop { label, body } => self.loop_expr(*label, body, &e.ty),
+            ExprKind::Query {
+                filter,
+                entity,
+                label,
+                body,
+            } => self.query_loop(filter, *entity, *label, body),
+            ExprKind::ComponentRow { .. } => Err("a query row is used through its fields".into()),
             ExprKind::Break { label, value } => {
                 let i = self.loop_index(*label)?;
                 if let Some(v) = value {
@@ -1034,6 +1116,7 @@ impl FnCx<'_, '_> {
                 }
                 let extra = self.depth.saturating_sub(self.loops[i].depth);
                 self.pop_slots(extra)?;
+                self.close_queries(self.loops[i].queries)?;
                 let j = self.jump(Op::Jump)?;
                 self.loops[i].breaks.push(j);
                 Ok(())
@@ -1042,6 +1125,7 @@ impl FnCx<'_, '_> {
                 let i = self.loop_index(*label)?;
                 let extra = self.depth.saturating_sub(self.loops[i].depth);
                 self.pop_slots(extra)?;
+                self.close_queries(self.loops[i].queries)?;
                 let start = self.loops[i].start;
                 self.emit(Inst::new(Op::Jump, 0, start), 0, 0)
             }
@@ -1051,6 +1135,7 @@ impl FnCx<'_, '_> {
                 } else if self.ret_slots != 0 {
                     return Err("`return` without value in a function returning a value".into());
                 }
+                self.close_queries(0)?;
                 self.ret()
             }
             ExprKind::Trap(kind, msg) => {
@@ -1647,6 +1732,73 @@ impl FnCx<'_, '_> {
             .ok_or_else(|| format!("`break` / `continue` to unknown loop {}", label.0))
     }
 
+    /// Close the query cursors from `from` on (before leaving their loops).
+    fn close_queries(&mut self, from: u8) -> R {
+        for slot in (from..self.queries).rev() {
+            self.emit(Inst::new(Op::QueryClose, slot, 0), 0, 0)?;
+        }
+        Ok(())
+    }
+
+    /// `for row in query`: open a cursor, then run `body` with each
+    /// matching entity in `entity` until the cursor yields none.
+    fn query_loop(
+        &mut self,
+        filter: &miril::thir::QueryFilter,
+        entity: LocalId,
+        label: LabelId,
+        body: &Expr,
+    ) -> R {
+        let slot = self.queries;
+        if slot >= mirui_schema::ecs::MAX_QUERY_CURSORS {
+            return Err("too many nested query loops".into());
+        }
+        let (driver, with) = filter
+            .required
+            .split_first()
+            .ok_or("a query without a required component")?;
+        let driver = self.m.component_id(*driver)?;
+        self.emit(Inst::new(Op::QueryOpen, slot, driver), 0, 0)?;
+        for comp in with {
+            let id = self.m.component_id(*comp)?;
+            self.emit(Inst::new(Op::QueryWith, slot, id), 0, 0)?;
+        }
+        for comp in &filter.excluded {
+            let id = self.m.component_id(*comp)?;
+            self.emit(Inst::new(Op::QueryWithout, slot, id), 0, 0)?;
+        }
+        self.queries += 1;
+        let (entity, _) = self.local(entity)?;
+        let d0 = self.depth;
+        let start = self.pc()?;
+        self.loops.push(LoopCx {
+            label,
+            start,
+            depth: d0,
+            result: None,
+            breaks: Vec::new(),
+            queries: self.queries,
+        });
+        self.emit(Inst::new(Op::QueryNext, slot, 0), 0, 1)?;
+        self.store_local(entity, 1)?;
+        self.load_local(entity, 1)?;
+        self.emit(Inst::op(Op::IsNone), 1, 1)?;
+        let done = self.jump(Op::JumpIfTrue)?;
+        let bn = self.slots(&body.ty)?;
+        self.expr_n(body, bn)?;
+        self.pop_slots(u32::from(bn))?;
+        if self.reachable {
+            self.emit(Inst::new(Op::Jump, 0, start), 0, 0)?;
+        }
+        let lp = self.loops.pop().expect("pushed above");
+        self.queries -= 1;
+        self.reachable = true;
+        self.depth = d0;
+        self.patch_here(&lp.breaks)?;
+        self.patch_here(&[done])?;
+        self.emit(Inst::new(Op::QueryClose, slot, 0), 0, 0)
+    }
+
     fn loop_expr(&mut self, label: LabelId, body: &Expr, ty: &Ty) -> R {
         let n = self.slots(ty)?;
         let result = if n > 0 {
@@ -1662,6 +1814,7 @@ impl FnCx<'_, '_> {
             depth: d0,
             result,
             breaks: Vec::new(),
+            queries: self.queries,
         });
         let bn = self.slots(&body.ty)?;
         self.expr_n(body, bn)?;
