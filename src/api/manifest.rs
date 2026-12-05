@@ -130,6 +130,7 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::TextSelection,
         crate::ui::widgets::text_editing::TextEditing,
         crate::ui::layout::node::FlexWrap,
+        crate::ui::layout::node::LayoutStyle,
         crate::ui::layout::node::JustifyContent,
         crate::ui::layout::node::AlignItems,
         crate::ui::layout::node::Position,
@@ -226,6 +227,7 @@ crate::native_manifest! {
         crate::ui::style::StyleFields_fields,
         crate::ui::style::ButtonStyleFields,
         crate::ui::style::ButtonStyleFields_fields,
+        crate::ui::layout::node::LayoutStyle_fields,
         crate::anim::From_TweenConfig_for_Transition,
         crate::anim::From_SpringConfig_for_Transition,
         crate::ui::theme::From_Color_for_ThemedColor,
@@ -281,6 +283,22 @@ crate::native_manifest! {
         crate::render::font::Default_for_FontStack,
     ];
     fns: [
+        crate::ui::widget_steps::spawn,
+        crate::ui::widget_steps::reserve,
+        crate::ui::widget_steps::build_reserved,
+        crate::ui::widget_steps::layout,
+        crate::ui::widget_steps::bg_color,
+        crate::ui::widget_steps::border,
+        crate::ui::widget_steps::border_color,
+        crate::ui::widget_steps::border_width,
+        crate::ui::widget_steps::border_radius,
+        crate::ui::widget_steps::clip_children,
+        crate::ui::widget_steps::text_color,
+        crate::ui::widget_steps::font,
+        crate::ui::widget_steps::font_size,
+        crate::ui::widget_steps::text_path,
+        crate::ui::widget_steps::find_by_id,
+        crate::ui::construction::finish_widget_static,
         crate::core::i18n::locale,
         crate::anim::property::without_animation,
         crate::anim::property::with_transition,
@@ -399,6 +417,9 @@ crate::native_manifest! {
     ];
     components: [
         crate::ui::widgets::text_editing::TextEditing,
+        crate::ui::id::NamedId,
+        crate::ui::layout_binding::LayoutContainer,
+        crate::ui::visibility::IgnoreHitTest,
     ];
     models: [
         crate::ui::widgets::text_document::TextDocument,

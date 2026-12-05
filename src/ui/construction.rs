@@ -221,13 +221,29 @@ impl ReservedWidget {
         Self(entity)
     }
 
+    pub(crate) fn from_entity(entity: Entity) -> Self {
+        Self(entity)
+    }
+
+    pub(crate) fn entity(&self) -> Entity {
+        self.0
+    }
+
     pub fn build(self, world: &mut World) -> super::builder::WidgetBuilder<'_> {
         initialize_widget(world, self.0);
         super::builder::WidgetBuilder::from_entity(world, self.0)
     }
 }
 
+/// Attaches `entity` under `parent` and registers its `NamedId`. A dynamic
+/// call traps `MissingResource` when that id is bound to another entity.
 #[doc(hidden)]
+#[mirui::native(
+    path = "__macro_support",
+    check = "id_is_free(world, entity)",
+    trap = MissingResource,
+    no_panic = "World::insert skips a dead entity, and the check rejects an id bound to another entity before IdMap::insert asserts it"
+)]
 pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
     world.insert(entity, Parent(parent));
     if let Some(children) = world.get_mut::<Children>(parent) {
@@ -242,4 +258,16 @@ pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
         ids.insert(name, entity);
     }
     crate::ui::lifecycle::attach_handlers_for(world, entity);
+}
+
+/// Whether the widget's `NamedId`, if any, is free in the [`IdMap`] or
+/// already bound to the widget itself.
+pub(crate) fn id_is_free(world: &World, entity: Entity) -> bool {
+    let Some(name) = world.get::<NamedId>(entity) else {
+        return true;
+    };
+    world
+        .resource::<IdMap>()
+        .and_then(|ids| ids.get(name.as_str()))
+        .is_none_or(|bound| bound == entity)
 }

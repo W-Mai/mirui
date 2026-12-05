@@ -3080,3 +3080,124 @@ fn props_carry_the_effect_role_native_bindings_order_by() {
     let level = r.find_prop("ext_a", "Gauge", "level").unwrap().item;
     assert_eq!(level.effect_role, PropertyEffectRole::Ordinary);
 }
+
+#[test]
+fn widget_steps_build_like_the_native_builder() {
+    use mirui::prelude::*;
+    use mirui::ui::id::NamedId;
+    use mirui::ui::layout::{FlexDirection, LayoutStyle};
+    use mirui::ui::theme::ThemedColor;
+    use mirui::ui::{Children, Parent, Style};
+
+    let r = registry();
+    let step = |name: &str| {
+        let f = r
+            .find_fn("mirui", &format!("__macro_support::widget::{name}"))
+            .unwrap_or_else(|| panic!("{name}"));
+        link(&r, "mirui", f.id.unwrap())
+    };
+    let finish = link(
+        &r,
+        "mirui",
+        r.find_fn("mirui", "__macro_support::finish_widget_static")
+            .unwrap()
+            .id
+            .unwrap(),
+    );
+    let layout_style = LayoutStyle {
+        direction: FlexDirection::Column,
+        width: Dimension::px(40),
+        ..Default::default()
+    };
+    let red = ThemedColor::from(Color::rgb(200, 10, 10));
+
+    let mut app = App::headless(16, 16);
+    let root = app.world.spawn_empty();
+    // Native: what `ui!` emits.
+    let native = mirui::__macro_support::WidgetBuilder::new(&mut app.world)
+        .bg_color(red)
+        .border(red, 2)
+        .border_radius(3)
+        .clip_children(true)
+        .font_size(14)
+        .layout(layout_style)
+        .id();
+    app.world.insert(native, NamedId::new("native"));
+    mirui::__macro_support::finish_widget_static(&mut app.world, root, native);
+
+    // Dynamic: the described steps.
+    let mut handles = HandleTable::new();
+    let mut strings = Strings::default();
+    let name = strings.alloc("dynamic").unwrap();
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL)
+        .with_handles(&mut handles)
+        .with_strings(&mut strings);
+    let mut e = [Val::UNIT];
+    r.call(step("spawn"), &mut cx, &[], &mut e).unwrap();
+    let e = e[0];
+    let enc = |v: ThemedColor, cx: &mut NativeCx| {
+        let mut out = vec![Val::UNIT; <ThemedColor as mirui::api::ApiType>::SLOTS];
+        mirui::api::ApiValue::write::<mirvm::native::VmAbi>(v, cx, &mut out).unwrap();
+        out
+    };
+    let color = enc(red, &mut cx);
+    let run = |f: u32, args: Vec<Val>, cx: &mut NativeCx| {
+        r.call(f, cx, &args, &mut []).unwrap();
+    };
+    run(step("bg_color"), [&[e][..], &color].concat(), &mut cx);
+    run(
+        step("border"),
+        [&[e][..], &color, &[Val::fixed(Fixed::from_int(2))]].concat(),
+        &mut cx,
+    );
+    run(
+        step("border_radius"),
+        vec![e, Val::fixed(Fixed::from_int(3))],
+        &mut cx,
+    );
+    run(step("clip_children"), vec![e, Val::bool(true)], &mut cx);
+    let mut size = vec![Val::UNIT; <mirui::ui::FontSize as mirui::api::ApiType>::SLOTS];
+    mirui::api::ApiValue::write::<mirvm::native::VmAbi>(
+        mirui::ui::FontSize::from(14u16),
+        &mut cx,
+        &mut size,
+    )
+    .unwrap();
+    run(step("font_size"), [&[e][..], &size].concat(), &mut cx);
+    let style_handle = cx.handles().unwrap().put(Box::new(layout_style)).unwrap();
+    run(step("layout"), vec![e, style_handle], &mut cx);
+    let named = r.find_component("mirui", "NamedId").unwrap().id.unwrap();
+    let mut id = [Val::UNIT; 1];
+    r.call(link(&r, "mirui", named), &mut cx, &[name], &mut id)
+        .unwrap();
+    let attach = r
+        .find_callable(
+            "mirui",
+            &mut |c| matches!(c, CallableRef::ComponentAttach(c) if c.name == "NamedId"),
+        )
+        .unwrap()
+        .id
+        .unwrap();
+    r.call(link(&r, "mirui", attach), &mut cx, &[e, id[0]], &mut [])
+        .unwrap();
+    run(finish, vec![Val::from_entity(root), e], &mut cx);
+    let slots = <Option<Entity> as mirui::api::ApiType>::SLOTS;
+    let mut found = vec![Val::UNIT; slots];
+    r.call(step("find_by_id"), &mut cx, &[name], &mut found)
+        .unwrap();
+    let found: Option<Entity> =
+        mirui::api::ApiValue::read::<mirvm::native::VmAbi>(&mut cx, &found, 0).unwrap();
+    let dynamic = e.as_entity().unwrap();
+
+    let world = &app.world;
+    let style = |e| format!("{:?}", world.get::<Style>(e).unwrap());
+    assert_eq!(style(native), style(dynamic));
+    assert_eq!(world.get::<Parent>(dynamic).unwrap().0, root);
+    assert_eq!(
+        world.get::<Children>(root).unwrap().0,
+        vec![native, dynamic]
+    );
+    assert_eq!(world.get::<NamedId>(dynamic).unwrap().as_str(), "dynamic");
+    assert_eq!(found, Some(dynamic));
+    assert_eq!(world.find_by_id("native"), Some(native));
+}

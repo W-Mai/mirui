@@ -4,14 +4,18 @@ use alloc::string::String;
 
 use crate::ecs::{Entity, World};
 
+#[mirui::native(component(builders))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedId(pub Cow<'static, str>);
 
+#[mirui::native(builders)]
 impl NamedId {
     pub fn new(id: impl Into<Cow<'static, str>>) -> Self {
         Self(id.into())
     }
+}
 
+impl NamedId {
     pub fn as_str(&self) -> &str {
         &self.0
     }

@@ -1138,6 +1138,8 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
 /// Rewrites a check expression over the decoded thunk variables.
 struct CheckVars<'a> {
     names: &'a [String],
+    /// The params that are the World context rather than decoded arguments.
+    world: Vec<bool>,
     recv: Option<TokenStream>,
     error: Option<Error>,
 }
@@ -1161,8 +1163,14 @@ impl VisitMut for CheckVars<'_> {
                 return;
             }
             if let Some(i) = self.names.iter().position(|n| ident == n) {
-                let var = format_ident!("__p{}", i);
-                *expr = syn::parse_quote!(#var);
+                // A check reads the World context through a shared borrow
+                // that ends before the call.
+                *expr = if self.world[i] {
+                    syn::parse_quote!((__A::world(__cx)?))
+                } else {
+                    let var = format_ident!("__p{}", i);
+                    syn::parse_quote!(#var)
+                };
                 return;
             }
         }
@@ -1182,6 +1190,11 @@ fn precheck_tokens(c: &Callable, target: &Target) -> Result<TokenStream> {
         let mut cond = cond.clone();
         let mut vars = CheckVars {
             names: &c.call_names,
+            world: c
+                .call_params
+                .iter()
+                .map(|p| matches!(p, Param::Ctx(_)))
+                .collect(),
             recv: recv.clone(),
             error: None,
         };

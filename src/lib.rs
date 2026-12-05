@@ -243,6 +243,14 @@ pub mod __macro_support {
     pub use crate::ui::bindings::widget_binding::{PreparedWidgetEffect, prepare_widget_effect};
     pub use crate::ui::builder::WidgetBuilder;
     pub use crate::ui::construction::{ReservedWidget, finish_widget_static};
+    /// Widget construction steps over the widget entity.
+    pub mod widget {
+        pub use crate::ui::widget_steps::{
+            bg_color, border, border_color, border_radius, border_width, build_reserved,
+            clip_children, find_by_id, font, font_size, layout, reserve, spawn, text_color,
+            text_path,
+        };
+    }
     pub use crate::ui::delivery::{
         dispatch_gesture as dispatch_entity_gesture, flush as flush_entity_events,
     };

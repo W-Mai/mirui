@@ -23,6 +23,8 @@ pub struct InteractionFeedback;
 /// Marker that excludes the entity from hit-test only — layout and
 /// rendering still apply. Use for visual overlays (cursor, debug grids,
 /// drag ghosts) that must be drawn but should never intercept input.
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct IgnoreHitTest;
 
 impl crate::ecs::Component for IgnoreHitTest {}

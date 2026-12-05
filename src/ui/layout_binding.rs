@@ -171,6 +171,7 @@ impl LayoutBinding {
     }
 }
 
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LayoutContainer;
 
