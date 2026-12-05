@@ -457,6 +457,19 @@ mod ui_expansion_snapshot;
 
 /// Describe a native type, impl block, function, resource, event, widget or
 /// component for dynamic modules and generate its VM thunks.
+///
+/// Arguments:
+/// - at most one role, with its own options in parentheses:
+///   `widget(spawn = .., direction = "..", children = "..", primary = "..",
+///   greedy, props(..), apply_first(..), responsive(..), static_props(..),
+///   events(..))`, `event(no_emit)`, `component(builders)`,
+///   `enchant(builders, id_ref, before_props)`, `resource(writable)`,
+///   `commands("accessor")`, `common_props(props(..), responsive(..),
+///   static_props(..))`; a role without options is written bare;
+/// - at most one representation: a value when none is written, `opaque`
+///   (`opaque(fields)`, `opaque(ty_only)`), `packed` or `scalar`;
+/// - general options: `skip`, `name`, `path`, `namespace`, `io`,
+///   `check` with `trap`, `no_panic`, and `builders` on an impl block.
 #[doc(hidden)]
 #[proc_macro_attribute]
 pub fn native(attr: TokenStream, item: TokenStream) -> TokenStream {

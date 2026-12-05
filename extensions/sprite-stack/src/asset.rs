@@ -8,7 +8,7 @@ use mirui::render::texture::{ColorFormat, MirxLoadError, MirxTextureOptions, Tex
 /// RAW image samples and the placement records borrow the supplied MIRX file.
 /// Encoded samples use the regular MIRX texture decoder. Opening the asset
 /// validates binary alpha before any frame uses the image.
-#[mirui::native(opaque, ty_only)]
+#[mirui::native(opaque(ty_only))]
 pub struct SpriteStackAsset {
     descriptor: StackDescriptor<'static>,
     atlas: Texture<'static>,

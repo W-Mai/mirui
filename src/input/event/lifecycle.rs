@@ -11,7 +11,7 @@ macro_rules! notifications {
     ($($kind:ident),+ $(,)?) => {
         $(
             /// A non-consumable App notification.
-            #[mirui::native(event, no_emit)]
+            #[mirui::native(event(no_emit))]
             #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
             pub struct $kind;
 
@@ -36,7 +36,7 @@ notifications!(
 );
 
 /// A change to the surface's authoritative logical-to-physical mapping, before layout settles.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewportChanged {
     pub old: crate::types::Viewport,
@@ -52,7 +52,7 @@ impl Event for ViewportChanged {
 impl AppNotice for ViewportChanged {}
 
 /// A change to the surface's safe-area insets, expressed in logical pixels.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SafeAreaChanged {
     pub old: crate::surface::SafeAreaInsets,
@@ -68,7 +68,7 @@ impl Event for SafeAreaChanged {
 impl AppNotice for SafeAreaChanged {}
 
 /// Host input focus, independent of the focused widget and App suspension.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostFocusChanged {
     pub focused: bool,
@@ -83,7 +83,7 @@ impl Event for HostFocusChanged {
 impl AppNotice for HostFocusChanged {}
 
 /// Host visibility as reported by the platform, independent of App suspension.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostVisibilityChanged {
     pub visible: bool,

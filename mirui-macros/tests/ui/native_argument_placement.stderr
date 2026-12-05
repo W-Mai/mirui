@@ -1,0 +1,29 @@
+error: `resource` is a second role; an item takes one and already has `event`
+ --> tests/ui/native_argument_placement.rs:4:42
+  |
+4 | #[native(namespace = "placement", event, resource)]
+  |                                          ^^^^^^^^
+
+error: `packed` is a second representation; a type takes one and already has `opaque`
+ --> tests/ui/native_argument_placement.rs:9:43
+  |
+9 | #[native(namespace = "placement", opaque, packed)]
+  |                                           ^^^^^^
+
+error: `direction` belongs inside `widget(..)`
+  --> tests/ui/native_argument_placement.rs:14:43
+   |
+14 | #[native(namespace = "placement", widget, direction = "row")]
+   |                                           ^^^^^^^^^
+
+error: `writable` is not an option of `event(..)`; it belongs inside `resource(..)`
+  --> tests/ui/native_argument_placement.rs:19:41
+   |
+19 | #[native(namespace = "placement", event(writable))]
+   |                                         ^^^^^^^^
+
+error: `builders` on a type belongs inside `component(..)` or `enchant(..)`
+  --> tests/ui/native_argument_placement.rs:24:46
+   |
+24 | #[native(namespace = "placement", component, builders)]
+   |                                              ^^^^^^^^

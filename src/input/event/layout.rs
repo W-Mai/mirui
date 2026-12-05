@@ -20,7 +20,7 @@ pub struct LayoutSize {
 /// A node's first available size or a change from its last published size.
 ///
 /// Delivery participates in layout settling. More than one distinct size can be published in a frame; this is not a final-layout notification. Position, scrolling, and visual transforms do not trigger it.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SizeChanged {
     pub old: Option<LayoutSize>,

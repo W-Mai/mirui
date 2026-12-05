@@ -16,7 +16,7 @@ use super::input::{InputEvent, PointerKind};
 use super::listeners::{EventListeners, InputBranch, ListenerError};
 
 /// A hover-capable pointer entered or left this node's input path.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HoverChanged {
     pub hovered: bool,

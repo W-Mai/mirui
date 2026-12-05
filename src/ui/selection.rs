@@ -10,7 +10,7 @@ pub use crate::input::event::contract::RequestError;
 /// Select all content owned by the receiving component.
 ///
 /// Register a custom handler through `on SelectAll` or a View's `input` callbacks. The handler returns `Result<(), RequestError>`; the request does not bubble or enter the notification queue.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug)]
 pub struct SelectAll;
 
@@ -45,7 +45,7 @@ impl CommandCapacity {
     }
 }
 
-#[mirui::native(commands = "selection")]
+#[mirui::native(commands("selection"))]
 impl SelectionCommands<'_, '_> {
     /// Select the target's complete content without changing keyboard focus.
     pub fn select_all(&mut self, target: Entity) {

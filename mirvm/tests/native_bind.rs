@@ -111,7 +111,7 @@ mod ext_a {
         format!("hello {name}")
     }
 
-    #[native(namespace = "ext_a", resource, writable)]
+    #[native(namespace = "ext_a", resource(writable))]
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Score(pub i32);
 
@@ -151,7 +151,7 @@ mod ext_a {
     }
 
     /// Consumable, host-emitted event with installation options.
-    #[native(namespace = "ext_a", event, no_emit)]
+    #[native(namespace = "ext_a", event(no_emit))]
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Poked {
         pub strength: i32,
@@ -185,14 +185,7 @@ mod ext_a {
     }
 
     /// Component built through a constructor and builder methods.
-    #[native(
-        namespace = "ext_a",
-        component,
-        enchant,
-        builders,
-        id_ref,
-        before_props
-    )]
+    #[native(namespace = "ext_a", enchant(builders, id_ref, before_props))]
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Trail {
         target: Entity,
@@ -219,7 +212,7 @@ mod ext_a {
         }
     }
 
-    #[native(namespace = "ext_a", widget, direction = "column", events(Pinged))]
+    #[native(namespace = "ext_a", widget(direction = "column", events(Pinged)))]
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Gauge {
         pub level: i32,
@@ -229,10 +222,11 @@ mod ext_a {
     /// A widget whose props go through `Property` markers.
     #[native(
         namespace = "ext_a",
-        widget,
-        spawn = spawn_dial,
-        props(level = DialLevel, opacity = mirui::ui::property::prop::Opacity),
-        apply_first(level)
+        widget(
+            spawn = spawn_dial,
+            props(level = DialLevel, opacity = mirui::ui::property::prop::Opacity),
+            apply_first(level)
+        )
     )]
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Dial {
@@ -273,9 +267,10 @@ mod ext_a {
     /// Props every `ext_a` widget accepts.
     #[native(
         namespace = "ext_a",
-        common_props,
-        props(rotate_deg = mirui::ui::property::prop::RotateDeg),
-        responsive(rotate_deg)
+        common_props(
+            props(rotate_deg = mirui::ui::property::prop::RotateDeg),
+            responsive(rotate_deg)
+        )
     )]
     #[derive(Clone, Copy, Debug)]
     pub struct ExtCommon;

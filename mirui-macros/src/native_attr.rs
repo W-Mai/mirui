@@ -52,8 +52,9 @@ pub(crate) struct Args {
     /// Event: host-emitted only, no emit callable.
     no_emit: bool,
     /// Component: constructor and builders come from a `#[native(builders)]` impl.
-    /// Impl: the builder methods of a component.
     builders: bool,
+    /// Impl: the builder methods of a component.
+    impl_builders: Option<Span>,
     id_ref: bool,
     before_props: bool,
     /// Prechecks `(condition, NativeTrap variant)` run before the call.
@@ -76,6 +77,110 @@ pub(crate) struct Args {
     static_props: Vec<String>,
 }
 
+/// Roles: what the item is to the dynamic side, at most one per item.
+const ROLES: &[&str] = &[
+    "widget",
+    "event",
+    "component",
+    "enchant",
+    "resource",
+    "commands",
+    "common_props",
+];
+
+/// Representations of a described type, at most one (`value` when none).
+const REPRS: &[&str] = &["opaque", "packed", "scalar"];
+
+/// The roles or representation whose parentheses accept `key`.
+fn owners_of(key: &str) -> &'static [&'static str] {
+    match key {
+        "spawn" | "direction" | "children" | "primary" | "greedy" | "events" => &["widget"],
+        "props" | "apply_first" | "responsive" | "static_props" => &["widget", "common_props"],
+        "no_emit" => &["event"],
+        "writable" => &["resource"],
+        "id_ref" | "before_props" => &["enchant"],
+        "fields" | "ty_only" => &["opaque"],
+        _ => &[],
+    }
+}
+
+fn places(owners: &[&str]) -> String {
+    owners
+        .iter()
+        .map(|o| format!("`{o}(..)`"))
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+fn ident_list(meta: &syn::meta::ParseNestedMeta, what: &str) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    meta.parse_nested_meta(|inner| {
+        let ident = inner
+            .path
+            .get_ident()
+            .ok_or_else(|| inner.error(format!("expected {what}")))?;
+        names.push(ident.to_string());
+        Ok(())
+    })?;
+    Ok(names)
+}
+
+/// One option inside `owner(..)`.
+fn owned_option(args: &mut Args, owner: &str, meta: syn::meta::ParseNestedMeta) -> Result<()> {
+    let key = meta
+        .path
+        .get_ident()
+        .map(|i| i.to_string())
+        .unwrap_or_default();
+    let builders = key == "builders" && matches!(owner, "component" | "enchant");
+    if !builders && !owners_of(&key).contains(&owner) {
+        let owners = owners_of(&key);
+        return Err(if owners.is_empty() {
+            meta.error(format!("`{key}` is not an option of `{owner}(..)`"))
+        } else {
+            meta.error(format!(
+                "`{key}` is not an option of `{owner}(..)`; it belongs inside {}",
+                places(owners)
+            ))
+        });
+    }
+    let string = |meta: &syn::meta::ParseNestedMeta| -> Result<String> {
+        Ok(meta.value()?.parse::<LitStr>()?.value())
+    };
+    match key.as_str() {
+        "builders" => args.builders = true,
+        "fields" => args.fields = true,
+        "ty_only" => args.ty_only = true,
+        "writable" => args.writable = true,
+        "no_emit" => args.no_emit = true,
+        "id_ref" => args.id_ref = true,
+        "before_props" => args.before_props = true,
+        "greedy" => args.greedy = true,
+        "direction" => args.direction = Some(string(&meta)?),
+        "children" => args.children = Some(string(&meta)?),
+        "primary" => args.primary = Some(string(&meta)?),
+        "spawn" => args.spawn = Some(meta.value()?.parse::<Path>()?),
+        "props" => {
+            meta.parse_nested_meta(|inner| {
+                let ident = inner
+                    .path
+                    .get_ident()
+                    .ok_or_else(|| inner.error("expected a prop name"))?
+                    .to_string();
+                let marker = inner.value()?.parse::<Type>()?;
+                args.props.push((ident, marker));
+                Ok(())
+            })?;
+        }
+        "apply_first" => args.apply_first.extend(ident_list(&meta, "a prop name")?),
+        "responsive" => args.responsive.extend(ident_list(&meta, "a prop name")?),
+        "static_props" => args.static_props.extend(ident_list(&meta, "a prop name")?),
+        "events" => args.events.extend(ident_list(&meta, "an event name")?),
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
 fn parse_args(tokens: TokenStream) -> Result<Args> {
     let mut args = Args::default();
     if tokens.is_empty() {
@@ -83,6 +188,8 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
     }
     let mut check: Option<Expr> = None;
     let mut trap: Option<Expr> = None;
+    let mut role: Option<&'static str> = None;
+    let mut repr: Option<&'static str> = None;
     let parser = syn::meta::parser(|meta| {
         let key = meta
             .path
@@ -92,18 +199,54 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
         let string = |meta: &syn::meta::ParseNestedMeta| -> Result<String> {
             Ok(meta.value()?.parse::<LitStr>()?.value())
         };
+        if let Some(&r) = ROLES.iter().find(|r| **r == key) {
+            if let Some(prev) = role {
+                return Err(meta.error(format!(
+                    "`{key}` is a second role; an item takes one and already has `{prev}`"
+                )));
+            }
+            role = Some(r);
+            match r {
+                "widget" => args.widget = true,
+                "event" => args.event = true,
+                "component" => args.component = true,
+                "enchant" => args.enchant = true,
+                "resource" => args.resource = true,
+                "common_props" => args.common_props = true,
+                _ => {
+                    let content;
+                    syn::parenthesized!(content in meta.input);
+                    args.commands = Some(content.parse::<LitStr>()?.value());
+                    return Ok(());
+                }
+            }
+            if meta.input.peek(syn::token::Paren) {
+                meta.parse_nested_meta(|inner| owned_option(&mut args, r, inner))?;
+            }
+            return Ok(());
+        }
+        if let Some(&r) = REPRS.iter().find(|r| **r == key) {
+            if let Some(prev) = repr {
+                return Err(meta.error(format!(
+                    "`{key}` is a second representation; a type takes one and already has `{prev}`"
+                )));
+            }
+            repr = Some(r);
+            match r {
+                "opaque" => args.opaque = true,
+                "packed" => args.packed = true,
+                _ => args.scalar = true,
+            }
+            if meta.input.peek(syn::token::Paren) {
+                meta.parse_nested_meta(|inner| owned_option(&mut args, r, inner))?;
+            }
+            return Ok(());
+        }
+        let owners = owners_of(&key);
+        if !owners.is_empty() {
+            return Err(meta.error(format!("`{key}` belongs inside {}", places(owners))));
+        }
         match key.as_str() {
-            "opaque" => args.opaque = true,
-            "fields" => args.fields = true,
-            "packed" => args.packed = true,
-            "scalar" => args.scalar = true,
-            "ty_only" => args.ty_only = true,
-            "resource" => args.resource = true,
-            "writable" => args.writable = true,
-            "event" => args.event = true,
-            "widget" => args.widget = true,
-            "component" => args.component = true,
-            "enchant" => args.enchant = true,
             "model" | "compose" => {
                 return Err(meta.error(
                     "exported models and composes use `#[model(export)]` and `#[compose(export)]`",
@@ -111,69 +254,27 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             }
             "io" => args.io = true,
             "skip" => args.skip = true,
-            "greedy" => args.greedy = true,
-            "no_emit" => args.no_emit = true,
-            "builders" => args.builders = true,
-            "id_ref" => args.id_ref = true,
-            "before_props" => args.before_props = true,
+            "builders" => args.impl_builders = Some(meta.path.span()),
             "name" => args.name = Some(string(&meta)?),
-            "commands" => args.commands = Some(string(&meta)?),
             "path" => args.path = Some(string(&meta)?),
             "namespace" => args.namespace = Some(string(&meta)?),
-            "direction" => args.direction = Some(string(&meta)?),
-            "children" => args.children = Some(string(&meta)?),
-            "primary" => args.primary = Some(string(&meta)?),
             "no_panic" => args.no_panic = Some(string(&meta)?),
             "check" => {
                 let lit = meta.value()?.parse::<LitStr>()?;
                 check = Some(lit.parse::<Expr>()?);
             }
             "trap" => trap = Some(meta.value()?.parse::<Expr>()?),
-            "common_props" => args.common_props = true,
-            "spawn" => args.spawn = Some(meta.value()?.parse::<Path>()?),
-            "props" => {
-                meta.parse_nested_meta(|inner| {
-                    let ident = inner
-                        .path
-                        .get_ident()
-                        .ok_or_else(|| inner.error("expected a prop name"))?
-                        .to_string();
-                    let marker = inner.value()?.parse::<Type>()?;
-                    args.props.push((ident, marker));
-                    Ok(())
-                })?;
-            }
-            "apply_first" | "responsive" | "static_props" => {
-                let mut names = Vec::new();
-                meta.parse_nested_meta(|inner| {
-                    let ident = inner
-                        .path
-                        .get_ident()
-                        .ok_or_else(|| inner.error("expected a prop name"))?;
-                    names.push(ident.to_string());
-                    Ok(())
-                })?;
-                match key.as_str() {
-                    "apply_first" => args.apply_first.extend(names),
-                    "responsive" => args.responsive.extend(names),
-                    _ => args.static_props.extend(names),
-                }
-            }
-            "events" => {
-                meta.parse_nested_meta(|inner| {
-                    let ident = inner
-                        .path
-                        .get_ident()
-                        .ok_or_else(|| inner.error("expected an event name"))?;
-                    args.events.push(ident.to_string());
-                    Ok(())
-                })?;
-            }
             _ => return Err(meta.error("unknown `native` option")),
         }
         Ok(())
     });
     syn::parse::Parser::parse2(parser, tokens.clone())?;
+    if args.fields && args.ty_only {
+        return Err(Error::new(
+            tokens.span(),
+            "`opaque(ty_only)` has no value to read fields from; drop `fields` or `ty_only`",
+        ));
+    }
     match (check, trap) {
         (Some(c), Some(t)) => args.checks.push((c, t)),
         (None, None) => {}
@@ -1302,7 +1403,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     });
     let section = if is_commands {
         "commands"
-    } else if args.builders {
+    } else if args.impl_builders.is_some() {
         "builders"
     } else {
         "impl"
@@ -1411,7 +1512,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             if is_commands {
                 c.recv = Recv::None;
             }
-            if args.builders {
+            if args.impl_builders.is_some() {
                 let ret = &c.ret;
                 let returns_self = quote!(#ret).to_string() == quote!(#self_ty).to_string();
                 if c.recv == Recv::None && returns_self && c.name == "new" {
@@ -1480,7 +1581,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         }
         None => quote!(None),
     };
-    let frag = if args.builders {
+    let frag = if args.impl_builders.is_some() {
         let Some((ctor_params, ctor_thunk)) = ctor else {
             return Err(Error::new(
                 self_ty.span(),
@@ -1676,6 +1777,12 @@ fn field_list(fields: &Fields) -> Result<(TokenStream, TokenStream, Vec<FieldInf
 }
 
 fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
+    if let Some(span) = args.impl_builders {
+        return Err(Error::new(
+            span,
+            "`builders` on a type belongs inside `component(..)` or `enchant(..)`",
+        ));
+    }
     let p = p();
     let ns = namespace(&args);
     let ident = &input.ident;
@@ -2251,14 +2358,14 @@ fn handle_accessors(input: &DeriveInput) -> Result<TokenStream> {
         _ => {
             return Err(Error::new(
                 input.ident.span(),
-                "`#[native(opaque, fields)]` needs a struct with named fields",
+                "`#[native(opaque(fields))]` needs a struct with named fields",
             ));
         }
     };
     if input.generics.type_params().next().is_some() {
         return Err(Error::new(
             input.generics.span(),
-            "`#[native(opaque, fields)]` does not support generic types",
+            "`#[native(opaque(fields))]` does not support generic types",
         ));
     }
     let mut list = Vec::new();

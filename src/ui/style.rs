@@ -33,7 +33,7 @@ use transitions::{
 macro_rules! transform_style_fields {
     ($($key:ident: $ty:ty => $prop:ident = $default:expr),+ $(,)?) => {
         /// Optional transform, origin, and offscreen opacity declarations.
-        #[mirui::native(opaque, fields)]
+        #[mirui::native(opaque(fields))]
         #[doc(hidden)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct TransformStyleFields {
@@ -139,7 +139,7 @@ macro_rules! declare_styles {
             }
         }
 
-        #[mirui::native(opaque, fields)]
+        #[mirui::native(opaque(fields))]
         #[doc(hidden)]
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub struct StyleFields {
@@ -204,7 +204,7 @@ macro_rules! declare_styles {
             }
         }
 
-        #[mirui::native(opaque, fields)]
+        #[mirui::native(opaque(fields))]
         #[doc(hidden)]
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub struct ButtonStyleFields {

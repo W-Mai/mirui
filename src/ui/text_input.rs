@@ -89,7 +89,7 @@ pub struct TextInputState {
 }
 
 /// Input-method context. A missing state clears the provider's active editor.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextInputChanged {
     pub state: Option<TextInputState>,
@@ -162,7 +162,7 @@ impl CommandCapacity {
         self.resource_value::<Request>(count)
     }
 }
-#[mirui::native(commands = "text_input")]
+#[mirui::native(commands("text_input"))]
 impl TextInputCommands<'_, '_> {
     #[native(skip)]
     pub fn preedit(

@@ -71,7 +71,7 @@ impl ButtonSize {
     }
 }
 
-#[mirui::native(opaque, ty_only)]
+#[mirui::native(opaque(ty_only))]
 #[crate::component]
 pub struct Button {
     pub size: ButtonSize,

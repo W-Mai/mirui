@@ -120,7 +120,7 @@ pub struct ClipboardOperationId {
 }
 
 /// A completed clipboard operation. Empty selections complete without a platform write.
-#[mirui::native(event, no_emit)]
+#[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipboardFinished {
     pub operation: ClipboardOperationId,
@@ -343,7 +343,7 @@ impl CommandCapacity {
         self.entity_value::<()>(count)
     }
 }
-#[mirui::native(commands = "clipboard")]
+#[mirui::native(commands("clipboard"))]
 impl ClipboardCommands<'_, '_> {
     pub fn copy(&mut self, target: Entity) {
         self.0.apply(target, (), |world, target, ()| {

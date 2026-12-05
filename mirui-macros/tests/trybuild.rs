@@ -25,6 +25,12 @@ fn native_panic_contracts() {
 }
 
 #[test]
+fn native_argument_placement() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/ui/native_argument_placement.rs");
+}
+
+#[test]
 fn model_contracts() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui/model_async_method.rs");

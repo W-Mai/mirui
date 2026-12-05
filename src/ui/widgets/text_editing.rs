@@ -58,7 +58,7 @@ impl TextSelection {
 /// The default owns an inline document. `new(document)` binds a registered `TextDocument`; selection remains local to this component. Use the registered document's methods to change shared content.
 /// Keyboard movement and deletion cross CRLF pairs together; explicit selections retain UTF-8 byte offsets.
 #[crate::component]
-#[mirui::native(opaque, component, builders)]
+#[mirui::native(opaque, component(builders))]
 #[derive(Clone)]
 pub struct TextEditing {
     local: Option<TextDocument>,

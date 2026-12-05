@@ -101,7 +101,7 @@ macro_rules! gestures {
 
         $(
             /// A concrete gesture payload preserving the recognizer's target.
-            #[mirui::native(event, no_emit)]
+            #[mirui::native(event(no_emit))]
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
             pub struct $kind {
                 $(pub $field: $ty),+
