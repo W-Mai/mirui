@@ -847,9 +847,16 @@ fn self_num(cx: &LangCx<'_>, a: &[Val], kind: NumKind) -> R<Num> {
 }
 
 fn display(cx: &mut LangCx<'_>, o: &mut [Val], value: &dyn core::fmt::Display) -> R {
-    let text = alloc::format!("{value}");
-    let v = cx.new_string(&text)?;
-    put(o, 0, v)
+    use core::fmt::Write;
+    let mut text = core::mem::take(&mut cx.rt.string_tmp);
+    text.clear();
+    let written = write!(text, "{value}");
+    let v = match written {
+        Ok(()) => cx.new_string(&text),
+        Err(_) => Err(BAD),
+    };
+    cx.rt.string_tmp = text;
+    put(o, 0, v?)
 }
 
 macro_rules! num_to_string {
@@ -1092,14 +1099,25 @@ fn format_with(
         u32_at(a, spec_at + 3)?,
     )
     .ok_or(BAD)?;
-    let mut text = String::new();
-    if !render(&mut text, &spec) {
-        return Err(BAD);
-    }
+    // Rendered into the runtime's reusable buffer: formatting every frame
+    // allocates nothing once warm.
+    let mut text = core::mem::take(&mut cx.rt.string_tmp);
+    text.clear();
+    let result = if render(&mut text, &spec) {
+        append_rendered(cx, a, &text)
+    } else {
+        Err(BAD)
+    };
+    cx.rt.string_tmp = text;
+    result?;
+    o.fill(Val::UNIT);
+    Ok(())
+}
+
+fn append_rendered(cx: &mut LangCx<'_>, a: &[Val], text: &str) -> R {
     let slot = cx.string_slot(at(a, 0)?)?;
     cx.grow(text.len())?;
-    cx.buf(slot)?.push_str(&text);
-    o.fill(Val::UNIT);
+    cx.buf(slot)?.push_str(text);
     Ok(())
 }
 

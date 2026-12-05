@@ -68,6 +68,23 @@ pub(super) fn reactive_read(value: &syn::Expr) -> proc_macro2::TokenStream {
     }
 }
 
+/// [`reactive_read`] converted to the bound text; a block converts its
+/// tail, so that `format_args!` temporaries live through the conversion.
+pub(super) fn into_text_read(value: &syn::Expr) -> proc_macro2::TokenStream {
+    match value {
+        syn::Expr::Block(b) => match b.block.stmts.split_last() {
+            Some((syn::Stmt::Expr(last, None), prefix)) => {
+                quote! {{ #(#prefix)* mirui::ui::property::IntoText::into_text(#last) }}
+            }
+            _ => quote! { mirui::ui::property::IntoText::into_text(#b) },
+        },
+        other => {
+            let read = reactive_read(other);
+            quote! { mirui::ui::property::IntoText::into_text(#read) }
+        }
+    }
+}
+
 fn direct_format_args_call(
     value: &syn::Expr,
     entity: &proc_macro2::TokenStream,

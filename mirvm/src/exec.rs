@@ -4273,6 +4273,14 @@ impl crate::native::NativeVm for VmBridge<'_> {
         .ok_or(crate::native::Trap::OutOfBounds)
     }
 
+    fn take_string_buf(&mut self) -> alloc::string::String {
+        self.rt.take_string_buf()
+    }
+
+    fn recycle_string_buf(&mut self, buf: alloc::string::String) {
+        self.rt.recycle_string_buf(buf);
+    }
+
     fn ref_write(
         &mut self,
         reference: Val,

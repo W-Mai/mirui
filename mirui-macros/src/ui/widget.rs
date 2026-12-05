@@ -431,12 +431,22 @@ impl MiruiRune {
                             );
                         }
                     })
+            } else if property == "TextContent" {
+                // The same text update typed code calls.
+                // Formatted before the World is borrowed: a `Display` impl
+                // may read it. A `match` keeps `format_args!` temporaries.
+                let text = super::into_text_read(&binding.format_expr);
+                quote! {
+                    match #text {
+                        __v => {
+                            mirui::__macro_support::with_world(|__world| {
+                                mirui::ui::property::apply_text_str(__world, #var, &__v);
+                            });
+                        }
+                    }
+                }
             } else {
-                let value = if property == "TextContent" {
-                    quote! { mirui::ui::property::IntoText::into_text(__v) }
-                } else {
-                    quote! { ::core::convert::Into::into(__v) }
-                };
+                let value = quote! { ::core::convert::Into::into(__v) };
                 quote! {
                     let __v = #expr;
                     mirui::ui::property::apply_binding::<mirui::ui::property::prop::#property>(
@@ -446,7 +456,7 @@ impl MiruiRune {
             };
             let mount_state = if property == "Page"
                 || property == "PageTransition"
-                || (property == "TextContent" && holds_text && cmd.capacity.is_some())
+                || property == "TextContent"
             {
                 quote!()
             } else {

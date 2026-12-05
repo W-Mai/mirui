@@ -1,4 +1,5 @@
 use alloc::rc::Rc;
+use alloc::string::String;
 use core::any::Any;
 
 use mirui_schema::api::TyRef;
@@ -80,6 +81,15 @@ pub trait NativeAbi: Sized + 'static {
 
     fn get_str<'c>(cx: &'c mut Self::Cx<'_>, slot: Self::Slot) -> Result<&'c str, Self::Trap>;
     fn put_str(cx: &mut Self::Cx<'_>, value: &str) -> Result<Self::Slot, Self::Trap>;
+    /// A copy of the text a string slot refers to, for a `&str` argument:
+    /// the call may need the context while it holds the text. A VM copies
+    /// it into a buffer it reuses, given back with [`Self::recycle_str`],
+    /// so that a call made every frame allocates nothing.
+    fn lend_str(cx: &mut Self::Cx<'_>, slot: Self::Slot) -> Result<String, Self::Trap> {
+        Self::get_str(cx, slot).map(String::from)
+    }
+    /// Give back a buffer from [`Self::lend_str`] after the call.
+    fn recycle_str(_cx: &mut Self::Cx<'_>, _buf: String) {}
     /// Clone the native object an opaque handle slot refers to.
     fn get_handle<T: Clone + 'static>(
         cx: &mut Self::Cx<'_>,

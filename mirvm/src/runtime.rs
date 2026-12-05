@@ -710,6 +710,20 @@ impl<'a> MountState<'a> {
     }
 }
 
+/// Most freed string buffers a runtime keeps for reuse.
+const MAX_STRING_BUFS: usize = 64;
+
+/// Free a string slot, keeping its buffer for the next one.
+fn recycle_string(bufs: &mut Vec<String>, slot: &mut Option<DynamicStringSlot>) {
+    if let Some(entry) = slot.take()
+        && bufs.len() < MAX_STRING_BUFS
+    {
+        let mut buf = entry.buf;
+        buf.clear();
+        bufs.push(buf);
+    }
+}
+
 /// Per-`App` VM runtime stored as a [`World`] resource. Zero global static state.
 pub struct VmRuntime {
     pub(crate) motions: VmMotionPool,
@@ -725,6 +739,9 @@ pub struct VmRuntime {
     free_signal_slots: Vec<u32>,
     pub(crate) string_slots: Vec<Option<DynamicStringSlot>>,
     free_string_slots: Vec<u32>,
+    /// Buffers of freed string slots, reused by the next ones so that a
+    /// string built every frame allocates nothing once warm.
+    string_bufs: Vec<String>,
     pub(crate) documents: DocumentSlots,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
@@ -1441,6 +1458,7 @@ impl VmRuntime {
             free_signal_slots: Vec::new(),
             string_slots: Vec::new(),
             free_string_slots: Vec::new(),
+            string_bufs: Vec::new(),
             documents: DocumentSlots::default(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
@@ -1577,6 +1595,19 @@ impl VmRuntime {
         }
     }
 
+    /// A cleared buffer of a freed string slot, or a new one.
+    pub(crate) fn take_string_buf(&mut self) -> String {
+        self.string_bufs.pop().unwrap_or_default()
+    }
+
+    /// Give a buffer from [`Self::take_string_buf`] back.
+    pub(crate) fn recycle_string_buf(&mut self, mut buf: String) {
+        if self.string_bufs.len() < MAX_STRING_BUFS {
+            buf.clear();
+            self.string_bufs.push(buf);
+        }
+    }
+
     pub(crate) fn alloc_string_slot(
         &mut self,
         owner_module: ModuleId,
@@ -1594,7 +1625,8 @@ impl VmRuntime {
             return Err(VmError::ResourceLimitExceeded);
         }
         self.check_string_budget(owner_module, 0, initial.len())?;
-        let mut buf = String::with_capacity(initial.len().max(DEFAULT_STRING_SLOT_CAP));
+        let mut buf = self.string_bufs.pop().unwrap_or_default();
+        buf.reserve(initial.len().max(DEFAULT_STRING_SLOT_CAP));
         buf.push_str(initial);
         let entry = DynamicStringSlot { buf, owner_module };
         if let Some(id) = self.free_string_slots.pop() {
@@ -1701,7 +1733,7 @@ impl VmRuntime {
                 && !keep_ids.contains(&(idx as u32))
                 && !held.contains(&(idx as u32))
             {
-                *slot = None;
+                recycle_string(&mut self.string_bufs, slot);
                 self.free_string_slots.push(idx as u32);
             }
         }
@@ -2204,7 +2236,7 @@ impl VmRuntime {
         if let Some(entry) = self.string_slots.get_mut(slot as usize)
             && entry.as_ref().is_some_and(|s| s.owner_module == owner)
         {
-            *entry = None;
+            recycle_string(&mut self.string_bufs, entry);
             self.free_string_slots.push(slot);
         }
     }
@@ -2323,7 +2355,7 @@ impl VmRuntime {
             } else if let Some(slot) = self.string_slots.get_mut(id as usize)
                 && slot.is_some()
             {
-                *slot = None;
+                recycle_string(&mut self.string_bufs, slot);
                 self.free_string_slots.push(id);
             }
         }
@@ -3466,7 +3498,7 @@ impl VmRuntime {
             if let Some(slot) = self.string_slots.get_mut(id as usize)
                 && slot.as_ref().is_some_and(|s| s.owner_module == module_id)
             {
-                *slot = None;
+                recycle_string(&mut self.string_bufs, slot);
                 self.free_string_slots.push(id);
             }
         }

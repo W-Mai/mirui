@@ -8,6 +8,7 @@
 //! callable's capability bits allow.
 
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::any::Any;
 
@@ -167,6 +168,14 @@ pub trait NativeVm {
     /// Write slot `extra` past `reference`, an element slot of a `&mut [T]`
     /// argument.
     fn ref_write(&mut self, reference: Val, extra: u32, value: Val) -> Result<(), Trap>;
+    /// A cleared buffer the interpreter reuses for a string argument.
+    fn take_string_buf(&mut self) -> String {
+        String::new()
+    }
+    /// Give a buffer from [`Self::take_string_buf`] back.
+    fn recycle_string_buf(&mut self, buf: String) {
+        drop(buf);
+    }
 }
 
 /// Simple [`NativeHandles`] table: handle `n` is slot `n` of a vector.
@@ -554,6 +563,19 @@ impl NativeAbi for VmAbi {
     }
     fn put_str(cx: &mut NativeCx<'_>, value: &str) -> Result<Val, Trap> {
         cx.strings()?.alloc(value)
+    }
+    fn lend_str(cx: &mut NativeCx<'_>, slot: Val) -> Result<String, Trap> {
+        let mut buf = match cx.vm.as_deref_mut() {
+            Some(vm) => vm.take_string_buf(),
+            None => String::new(),
+        };
+        buf.push_str(cx.strings()?.read(slot)?);
+        Ok(buf)
+    }
+    fn recycle_str(cx: &mut NativeCx<'_>, buf: String) {
+        if let Some(vm) = cx.vm.as_deref_mut() {
+            vm.recycle_string_buf(buf);
+        }
     }
     fn get_handle<T: Clone + 'static>(cx: &mut NativeCx<'_>, slot: Val) -> Result<T, Trap> {
         cx.handles()?

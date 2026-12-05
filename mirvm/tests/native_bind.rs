@@ -3601,6 +3601,201 @@ fn construction_callables_run_like_native() {
     }
 }
 
+/// The callables a reactive binding of typed code runs on each change run
+/// the native binding steps: a `style:` preset per widget type, a `class:`
+/// list and bounded text.
+#[test]
+fn binding_callables_run_like_native() {
+    use mirui::api::ApiValue;
+    use mirui::prelude::*;
+    use mirui::ui::layout::FlexDirection;
+    use mirui::ui::style::{
+        ButtonStyleFields, StyleDefaults, StyleFields, StylePreset, apply_style_binding,
+        install_classes,
+    };
+    use mirui::ui::widgets::{Button, ParagraphStyle, Text};
+    use mirui::ui::{ClassList, Style};
+    use mirvm::native::VmAbi;
+
+    let r = registry();
+    let ns = "mirui";
+    let f = |path: &str| {
+        let entry = r.find_fn(ns, path).unwrap_or_else(|| panic!("{path}"));
+        link(&r, ns, entry.id.unwrap())
+    };
+    let defaults = StyleDefaults {
+        direction: FlexDirection::Column,
+        clip_children: true,
+    };
+    let commons = [StylePreset::FILL, StylePreset::default()];
+    let text = StylePreset::<Text>::from_text(StyleFields::EMPTY, ParagraphStyle::label());
+    let button = StylePreset::<Button>::from_button(
+        StyleFields::EMPTY,
+        ButtonStyleFields {
+            pressed_color: Some(Color::rgb(1, 2, 3).into()),
+            ..ButtonStyleFields::EMPTY
+        },
+    );
+    let explicit = mirui::ui::style::StyleField::width.bit();
+    let texts = ["hello", "far too long", "bye"];
+
+    let mut app = App::headless(16, 16);
+    app.world
+        .insert_resource(mirui::ui::style::StyleSheet::new().class("hero", StylePreset::FILL));
+    let widgets = |world: &mut World| {
+        let [a, b, c] = [(); 3].map(|_| mirui::__macro_support::WidgetBuilder::new(world).id());
+        world.insert(a, Text::new_bounded(8).unwrap());
+        world.insert(b, Text::new("x"));
+        world.insert(c, Button::default());
+        install_classes(world, a, "card", explicit, defaults);
+        [a, b, c]
+    };
+    let native = widgets(&mut app.world);
+    let dynamic = widgets(&mut app.world);
+
+    // Native: the steps the `ui!` bindings run.
+    let mut native_applied = Vec::new();
+    {
+        let w = &mut app.world;
+        let mut applied = 0;
+        for (i, preset) in commons.iter().enumerate() {
+            applied = apply_style_binding::<(), _>(
+                w,
+                native[0],
+                preset.clone(),
+                explicit,
+                defaults,
+                applied,
+                i == 0,
+            );
+            native_applied.push(applied);
+        }
+        native_applied.push(apply_style_binding::<Text, _>(
+            w,
+            native[1],
+            text.clone(),
+            explicit,
+            defaults,
+            0,
+            true,
+        ));
+        native_applied.push(apply_style_binding::<Button, _>(
+            w,
+            native[2],
+            button.clone(),
+            explicit,
+            defaults,
+            0,
+            true,
+        ));
+        mirui::ui::style::replace_classes(w, native[0], ClassList::from(String::from("hero")));
+        for value in texts {
+            mirui::__macro_support::with_world_scope(w, || {
+                mirui::ui::property::apply_bounded_text::<8>(native[0], format_args!("{}", value));
+            });
+        }
+    }
+
+    let mut handles = HandleTable::new();
+    let mut strings = Strings::default();
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL)
+        .with_handles(&mut handles)
+        .with_strings(&mut strings);
+    let e = dynamic.map(Val::from_entity);
+    let bits = |v: u64| [Val::word(v as u32), Val::word((v >> 32) as u32)];
+    let run = |cx: &mut NativeCx, path: &str, args: Vec<Val>, out: usize| {
+        let mut o = vec![Val::UNIT; out];
+        r.call(f(path), cx, &args, &mut o)
+            .unwrap_or_else(|e| panic!("{path}: {e:?}"));
+        o
+    };
+    let mut base = vec![Val::UNIT; <StyleDefaults as mirui::api::ApiType>::SLOTS];
+    defaults.write::<VmAbi>(&mut cx, &mut base).unwrap();
+    let mut dynamic_applied = Vec::new();
+    let mut style = |cx: &mut NativeCx,
+                     path: &str,
+                     entity: Val,
+                     preset: std::rc::Rc<dyn core::any::Any>,
+                     applied: u64,
+                     initial: bool| {
+        let handle = cx.handles().unwrap().put(preset).unwrap();
+        let args = [
+            &[entity, handle][..],
+            &bits(explicit),
+            &base,
+            &bits(applied),
+            &[Val::bool(initial)],
+        ]
+        .concat();
+        let out = run(cx, path, args, 2);
+        let applied = u64::from(out[0].data) | (u64::from(out[1].data) << 32);
+        dynamic_applied.push(applied);
+        applied
+    };
+    let mut applied = 0;
+    for (i, preset) in commons.into_iter().enumerate() {
+        applied = style(
+            &mut cx,
+            "ui::style::apply_style_binding_common",
+            e[0],
+            std::rc::Rc::new(preset),
+            applied,
+            i == 0,
+        );
+    }
+    style(
+        &mut cx,
+        "ui::style::apply_style_binding_text",
+        e[1],
+        std::rc::Rc::new(text),
+        0,
+        true,
+    );
+    style(
+        &mut cx,
+        "ui::style::apply_style_binding_button",
+        e[2],
+        std::rc::Rc::new(button),
+        0,
+        true,
+    );
+    assert_eq!(dynamic_applied, native_applied);
+    let hero = cx
+        .handles()
+        .unwrap()
+        .put(std::rc::Rc::new(ClassList::from(String::from("hero"))))
+        .unwrap();
+    run(&mut cx, "ui::style::replace_classes", vec![e[0], hero], 0);
+    for value in texts {
+        let value = <VmAbi as mirui::api::NativeAbi>::put_str(&mut cx, value).unwrap();
+        run(
+            &mut cx,
+            "ui::property::set_bounded_text",
+            vec![e[0], Val::u32(8), value],
+            0,
+        );
+    }
+    drop(cx);
+
+    app.step();
+    let world = &app.world;
+    let show = |e: Entity| {
+        format!(
+            "{:?} {:?} {:?}",
+            world.get::<Style>(e),
+            world
+                .get::<Text>(e)
+                .map(|t| (t.paragraph().clone(), t.resolve(None).into_owned())),
+            world
+                .get::<Button>(e)
+                .map(|b| (b.normal_color, b.pressed_color)),
+        )
+    };
+    for i in 0..3 {
+        assert_eq!(show(dynamic[i]), show(native[i]), "widget {i}");
+    }
+}
+
 /// A described component's `impl Component` carries the native
 /// `DEFAULT_GREEDY_VIEWPORT`, which `apply_component_layout_defaults`
 /// branches on.

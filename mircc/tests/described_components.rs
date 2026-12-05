@@ -951,6 +951,79 @@ fn text_rows_change_in_place_like_native() {
     assert_eq!(vm_handles(&vm.world), before);
 }
 
+/// A bounded text binding of typed code formats into a scoped string and
+/// commits it with `set_bounded_text`; neither side allocates per frame.
+#[test]
+fn bounded_text_updates_allocate_nothing_like_native() {
+    use mirui::ui::widgets::Text;
+    const TICKER: &str = r#"
+        use ext_comp::Total;
+        use mirui::ui::property::set_bounded_text;
+
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! {
+                Column (id: "list") {
+                    View (id: "a")
+                }
+            }
+        }
+
+        #[system(export)]
+        fn tick(q: query!(Entity, mut Total)) {
+            for (e, t) in q {
+                t.sum += 1;
+                set_bounded_text(e, 8, &format!("n {}", t.sum % 1000));
+            }
+        }
+    "#;
+    let out = compiler()
+        .compile_str(TICKER)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext_comp::ExtComp>()
+            .unwrap(),
+    );
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.step();
+    let a = entity(&vm.world, "a");
+    vm.world.insert(a, ext_comp::Total { sum: 0, count: 0 });
+    vm.world.insert(a, Text::new_bounded(8).unwrap());
+    let native = mirui::__macro_support::WidgetBuilder::new(&mut vm.world).id();
+    vm.world.insert(native, Text::new_bounded(8).unwrap());
+    vm.add_system(handle.system("tick").unwrap());
+    // Warm up: the first runs size the VM's scoped string storage.
+    for _ in 0..4 {
+        vm.systems.run_all(&mut vm.world).unwrap();
+    }
+    let vm_allocs = count_allocs(|| {
+        for _ in 0..300 {
+            vm.systems.run_all(&mut vm.world).unwrap();
+        }
+    });
+    let mut n = 4;
+    let native_allocs = count_allocs(|| {
+        for _ in 0..300 {
+            n += 1;
+            mirui::__macro_support::with_world_scope(&mut vm.world, || {
+                mirui::ui::property::apply_bounded_text::<8>(
+                    native,
+                    format_args!("n {}", n % 1000),
+                );
+            });
+        }
+    });
+    let text = |e| vm.world.get::<Text>(e).unwrap().resolve(None).into_owned();
+    assert_eq!(text(a), text(native));
+    assert_eq!((vm_allocs, native_allocs), (0, 0));
+}
+
 fn vm_handles(world: &World) -> (usize, usize) {
     world
         .resource::<VmRuntime>()

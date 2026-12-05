@@ -24,6 +24,7 @@ pub trait Property: Sized + 'static {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PropertyChange {
     Unchanged,
@@ -136,27 +137,54 @@ pub fn apply_binding<P: Property>(
 pub fn apply_bounded_text<const N: usize>(entity: Entity, value: core::fmt::Arguments<'_>) {
     // Format first: a `Display` impl may itself reach the World (`tr!`, `t!`).
     let formatted = crate::ui::widgets::text::BoundedTextBuffer::<N>::format(value);
-    crate::core::reactive::with_world(|world| {
-        if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
-            return;
-        }
-        let Some(text) = world.get_mut::<crate::ui::widgets::Text>(entity) else {
-            return;
-        };
-        match text.try_set_formatted::<N>(formatted) {
-            Ok(true) => invalidate_for_change(world, entity, PropertyChange::Layout),
-            Ok(false) => {}
-            Err(_) => crate::warn!(
-                "text of {:?} exceeds its capacity of {} bytes; the previous text stays",
-                entity,
-                N
-            ),
-        }
-    });
+    let formatted = formatted
+        .as_ref()
+        .map(|buffer| (buffer.as_str(), buffer.required))
+        .map_err(|error| *error);
+    crate::core::reactive::with_world(|world| commit_bounded_text(world, entity, N, formatted));
+}
+
+/// The bounded text update of `ui!`: [`apply_bounded_text`] for text the
+/// module formatted itself. `value` is committed into the preallocated
+/// storage of the `Text` of `entity`, declared with `capacity` bytes; text
+/// over the capacity keeps the previous text, with a warning.
+#[doc(hidden)]
+#[mirui::native(path = "ui::property")]
+pub fn set_bounded_text(world: &mut World, entity: Entity, capacity: u32, value: &str) {
+    commit_bounded_text(world, entity, capacity as usize, Ok((value, value.len())));
+}
+
+fn commit_bounded_text(
+    world: &mut World,
+    entity: Entity,
+    capacity: usize,
+    formatted: Result<(&str, usize), core::fmt::Error>,
+) {
+    if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
+        return;
+    }
+    let Some(text) = world.get_mut::<crate::ui::widgets::Text>(entity) else {
+        return;
+    };
+    match text.try_set_bounded_str(capacity, formatted) {
+        Ok(true) => invalidate_for_change(world, entity, PropertyChange::Layout),
+        Ok(false) => {}
+        Err(_) => crate::warn!(
+            "text of {:?} exceeds its capacity of {} bytes; the previous text stays",
+            entity,
+            capacity
+        ),
+    }
 }
 
 /// Apply a borrowed text slice directly to an entity's `Text` component without
-/// allocating when writing into bounded storage.
+/// allocating when writing into bounded storage: the text update of a `ui!`
+/// text binding. A text editor's text is set instead; an entity with
+/// neither gets a `Text` (a button's label).
+#[mirui::native(
+    path = "ui::property",
+    no_panic = "World::insert skips a dead entity, and the entity was checked alive"
+)]
 pub fn apply_text_str(world: &mut World, entity: Entity, value: &str) -> PropertyChange {
     if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
         return PropertyChange::Unchanged;
@@ -188,7 +216,15 @@ pub fn apply_text_str(world: &mut World, entity: Entity, value: &str) -> Propert
         invalidate_for_change(world, entity, change);
         return change;
     }
-    PropertyChange::Unchanged
+    let content = alloc::string::String::from(value);
+    let text = if world.has::<crate::ui::widgets::Button>(entity) {
+        crate::ui::widgets::Text::label(content)
+    } else {
+        crate::ui::widgets::Text::from(content)
+    };
+    world.insert(entity, text);
+    invalidate_for_change(world, entity, PropertyChange::Layout);
+    PropertyChange::Layout
 }
 
 /// Format into a caller-provided scratch buffer before borrowing the World, then

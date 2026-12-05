@@ -380,7 +380,7 @@ impl fmt::Display for TextContentError {
 pub(crate) struct BoundedTextBuffer<const N: usize> {
     bytes: [u8; N],
     len: usize,
-    required: usize,
+    pub(crate) required: usize,
 }
 
 impl<const N: usize> BoundedTextBuffer<N> {
@@ -400,7 +400,7 @@ impl<const N: usize> BoundedTextBuffer<N> {
         Ok(buffer)
     }
 
-    fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         core::str::from_utf8(&self.bytes[..self.len]).expect("formatter wrote UTF-8")
     }
 }
@@ -700,29 +700,42 @@ impl Text {
         self.try_set_formatted(BoundedTextBuffer::<N>::format(args))
     }
 
+    /// Commit formatted text into bounded storage declared with `capacity`
+    /// bytes: `formatted` is the text and the bytes formatting it required
+    /// (more than the text holds when it overflowed a buffer of
+    /// `capacity` bytes).
+    pub(crate) fn try_set_bounded_str(
+        &mut self,
+        capacity: usize,
+        formatted: Result<(&str, usize), fmt::Error>,
+    ) -> Result<bool, TextContentError> {
+        let Some(declared) = self.capacity else {
+            return self.content_failure(TextContentError::Unbounded);
+        };
+        if declared != capacity {
+            return self.content_failure(TextContentError::CapacityMismatch {
+                declared,
+                provided: capacity,
+            });
+        }
+        let Ok((value, required)) = formatted else {
+            return self.content_failure(TextContentError::Format);
+        };
+        if required > capacity {
+            return self.content_failure(TextContentError::Capacity { required, capacity });
+        }
+        Ok(self.commit_owned_content(value))
+    }
+
     pub(crate) fn try_set_formatted<const N: usize>(
         &mut self,
         formatted: Result<BoundedTextBuffer<N>, fmt::Error>,
     ) -> Result<bool, TextContentError> {
-        let Some(capacity) = self.capacity else {
-            return self.content_failure(TextContentError::Unbounded);
-        };
-        if N != capacity {
-            return self.content_failure(TextContentError::CapacityMismatch {
-                declared: capacity,
-                provided: N,
-            });
-        }
-        let Ok(buffer) = formatted else {
-            return self.content_failure(TextContentError::Format);
-        };
-        if buffer.required > capacity {
-            return self.content_failure(TextContentError::Capacity {
-                required: buffer.required,
-                capacity,
-            });
-        }
-        Ok(self.commit_owned_content(buffer.as_str()))
+        let formatted = formatted
+            .as_ref()
+            .map(|buffer| (buffer.as_str(), buffer.required))
+            .map_err(|error| *error);
+        self.try_set_bounded_str(N, formatted)
     }
 
     fn commit_owned_content(&mut self, value: &str) -> bool {

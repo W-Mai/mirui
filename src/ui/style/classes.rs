@@ -475,7 +475,12 @@ pub fn install_classes(
     queue_member(world, entity);
 }
 
-pub(crate) fn replace_classes(world: &mut World, entity: Entity, names: ClassList) {
+/// Replace the class list of a widget installed with [`install_classes`]:
+/// one run of a reactive `class:` binding. A widget without a class list,
+/// or with the same one, is left alone.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn replace_classes(world: &mut World, entity: Entity, names: ClassList) {
     if world
         .get::<Membership>(entity)
         .is_none_or(|member| member.names == names)

@@ -1061,11 +1061,11 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 arg_slots.push(quote!(1usize));
                 decode.push(quote! {
                     let #var: ::mirui::__alloc::string::String =
-                        <::mirui::__alloc::string::String as #p::ApiValue>::read::<__A>(
-                            __cx, &__args[__at..__at + 1], __at)?;
+                        __A::lend_str(__cx, __args[__at])?;
                     __at += 1;
                 });
                 call_args.push(quote!(&#var));
+                after_call.push(quote!(__A::recycle_str(__cx, #var);));
             }
             Param::Slice(t, write) => {
                 if d {

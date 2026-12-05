@@ -61,26 +61,13 @@ pub fn prepare_style_binding<W: 'static, S: StyleInput<W>>(
         let style = read();
         crate::core::reactive::with_world(|world| {
             if world.is_alive(entity) && world.has::<crate::ui::Widget>(entity) {
-                let (previous, explicit) = super::classes::release_inline_fields::<W, _>(
-                    world,
-                    entity,
-                    &style,
-                    explicit,
-                    applied.get(),
-                );
-                let mut transitions = super::TransitionList::default();
-                style.collect_transitions(&mut transitions);
-                super::install_inline_transitions(world, entity, transitions);
-                let mut presence = super::PresenceList::default();
-                style.collect_presence(&mut presence);
-                super::install_inline_presence(world, entity, presence);
-                applied.set(reconcile_style::<W, S>(
+                applied.set(apply_style_binding::<W, S>(
                     world,
                     entity,
                     style,
                     explicit,
                     defaults,
-                    previous,
+                    applied.get(),
                     !mounted.replace(true),
                 ));
             }
@@ -93,6 +80,34 @@ pub fn prepare_style_binding<W: 'static, S: StyleInput<W>>(
             effect.install(world);
         }
     }
+}
+
+/// One run of a reactive `style:` binding: apply `style` to the widget at
+/// `entity` over the fields the binding applied before (`applied`), and
+/// return the fields it applies now. `initial` marks the first run. A dead
+/// entity or one that is not a widget keeps `applied`.
+#[doc(hidden)]
+pub fn apply_style_binding<W: 'static, S: StyleInput<W>>(
+    world: &mut World,
+    entity: Entity,
+    style: S,
+    explicit: u64,
+    defaults: StyleDefaults,
+    applied: u64,
+    initial: bool,
+) -> u64 {
+    if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
+        return applied;
+    }
+    let (previous, explicit) =
+        super::classes::release_inline_fields::<W, _>(world, entity, &style, explicit, applied);
+    let mut transitions = super::TransitionList::default();
+    style.collect_transitions(&mut transitions);
+    super::install_inline_transitions(world, entity, transitions);
+    let mut presence = super::PresenceList::default();
+    style.collect_presence(&mut presence);
+    super::install_inline_presence(world, entity, presence);
+    reconcile_style::<W, S>(world, entity, style, explicit, defaults, previous, initial)
 }
 
 pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(

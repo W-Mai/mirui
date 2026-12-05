@@ -93,14 +93,13 @@ transform_style_fields! {
 
 pub(crate) mod binding;
 pub(crate) use binding::StyleBinding;
-pub use binding::{StyleDefaults, prepare_style_binding};
+pub use binding::{StyleDefaults, apply_style_binding, prepare_style_binding};
 
 pub(crate) mod classes;
-pub(crate) use classes::{
-    ClassBinding, StaticClasses, reconcile_classes, replace_classes, set_or_replace_classes,
-};
+pub(crate) use classes::{ClassBinding, StaticClasses, reconcile_classes, set_or_replace_classes};
 pub use classes::{
     ClassList, ClassRule, StyleSheet, StyleSheetPlugin, install_classes, prepare_class_binding,
+    replace_classes,
 };
 pub(crate) use classes::{
     has_class_membership, remove_class_membership, resume_class_reconciliation,
@@ -1243,6 +1242,52 @@ pub fn apply_preset_button(
     explicit: u64,
 ) -> u64 {
     apply_preset::<Button, _>(world, entity, preset, explicit)
+}
+
+/// [`apply_style_binding`] with a common preset, for a reactive `style:`
+/// binding of typed code.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_style_binding_common(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset,
+    explicit: u64,
+    defaults: StyleDefaults,
+    applied: u64,
+    initial: bool,
+) -> u64 {
+    apply_style_binding::<(), _>(world, entity, preset, explicit, defaults, applied, initial)
+}
+
+/// [`apply_style_binding`] with a text preset on a `Text` widget.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_style_binding_text(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset<Text>,
+    explicit: u64,
+    defaults: StyleDefaults,
+    applied: u64,
+    initial: bool,
+) -> u64 {
+    apply_style_binding::<Text, _>(world, entity, preset, explicit, defaults, applied, initial)
+}
+
+/// [`apply_style_binding`] with a button preset on a `Button` widget.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_style_binding_button(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset<Button>,
+    explicit: u64,
+    defaults: StyleDefaults,
+    applied: u64,
+    initial: bool,
+) -> u64 {
+    apply_style_binding::<Button, _>(world, entity, preset, explicit, defaults, applied, initial)
 }
 
 #[doc(hidden)]
