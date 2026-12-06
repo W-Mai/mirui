@@ -305,7 +305,7 @@ fn query_dependencies_share_registration_with_late_entity_tracking() {
     assert!(world.watched_component_types[0].query_tracking);
     assert_eq!(
         world.component_changes,
-        [ComponentChange {
+        [NativeChange {
             entity,
             type_id: kind,
             kind: ComponentChangeKind::Component,
@@ -353,7 +353,7 @@ fn get_mut_records_only_successful_watched_component_access() {
             *world.get_mut::<u16>(first).unwrap() = value + 1;
             assert_eq!(
                 world.component_changes,
-                [ComponentChange {
+                [NativeChange {
                     entity: first,
                     type_id: kind,
                     kind: ComponentChangeKind::Component,
@@ -635,7 +635,7 @@ fn watched_component_changes_dedupe_replacements_and_removal() {
         changes,
         [ComponentChange {
             entity,
-            type_id: TypeId::of::<u16>(),
+            key: TypeId::of::<u16>().into(),
             kind: ComponentChangeKind::Component,
         }]
     );
@@ -656,7 +656,7 @@ fn despawn_records_only_watched_component_types() {
     let mut count = 0;
     world.drain_component_changes(|world, change| {
         assert_eq!(change.entity, entity);
-        assert_eq!(change.type_id, TypeId::of::<u16>());
+        assert_eq!(change.key, TypeId::of::<u16>().into());
         assert!(!world.is_alive(entity));
         count += 1;
     });
@@ -799,4 +799,148 @@ fn component_despawn_hook_observes_components_in_direct_and_subtree_retirement()
     assert!(!world.has::<u16>(direct));
     assert!(!world.is_alive(root));
     assert!(!world.is_alive(child));
+}
+
+#[derive(Debug, PartialEq)]
+struct Row(u32);
+
+fn drained(world: &mut World) -> Vec<(Entity, ComponentKey)> {
+    let mut out = Vec::new();
+    world.drain_component_changes(|_, change| out.push((change.entity, change.key)));
+    out
+}
+
+#[test]
+fn dynamic_types_have_their_own_rows() {
+    let mut world = World::new();
+    let a = world.register_dynamic_component::<Row>(None);
+    let b = world.register_dynamic_component::<Row>(None);
+    assert_ne!(a, b);
+    let e = world.spawn_empty();
+    assert!(world.insert_dynamic(e, a, Row(1)));
+    assert_eq!(world.get_dynamic::<Row>(e, a), Some(&Row(1)));
+    assert_eq!(world.get_dynamic::<Row>(e, b), None);
+    assert!(world.has_type(e, a));
+    assert!(!world.has_type(e, b));
+    assert!(world.has_any_by_id(a));
+    assert!(!world.has_any_by_id(b));
+    assert_eq!(world.component_entities(a), [e]);
+    assert_eq!(world.component_count(b), 0);
+    world.get_dynamic_mut::<Row>(e, a).unwrap().0 = 2;
+    assert_eq!(
+        tracked_allocations(|| {
+            assert_eq!(world.get_dynamic::<Row>(e, a), Some(&Row(2)));
+        }),
+        0
+    );
+    assert_eq!(world.remove_dynamic::<Row>(e, a), Some(Row(2)));
+    assert!(!world.has_type(e, a));
+    // A dead entity takes no row.
+    assert!(world.despawn(e));
+    assert!(!world.insert_dynamic(e, a, Row(3)));
+}
+
+#[test]
+fn a_watched_dynamic_type_records_its_own_changes() {
+    let mut world = World::new();
+    let a = world.register_dynamic_component::<Row>(None);
+    let b = world.register_dynamic_component::<Row>(None);
+    let first = world.spawn_empty();
+    let second = world.spawn_empty();
+    world.insert_dynamic(first, a, Row(1));
+    world.insert(first, 7u16);
+    world.watch_component_type(a);
+    world.watch_component_type(TypeId::of::<u16>());
+    // Watching queues the existing rows.
+    assert_eq!(
+        drained(&mut world),
+        [(first, TypeId::of::<u16>().into()), (first, a.into())]
+    );
+    let membership = world.dynamic_membership_revision(a);
+    world.insert_dynamic(second, a, Row(2));
+    assert_eq!(world.dynamic_membership_revision(a), membership + 1);
+    // An unwatched type and a native one record nothing under `a`.
+    world.insert_dynamic(second, b, Row(3));
+    world.get_dynamic_mut::<Row>(second, b).unwrap().0 = 4;
+    assert_eq!(drained(&mut world), [(second, a.into())]);
+    // Repeated writes are coalesced.
+    world.get_dynamic_mut::<Row>(first, a).unwrap().0 = 5;
+    world.get_dynamic_mut::<Row>(first, a).unwrap().0 = 6;
+    *world.get_mut::<u16>(first).unwrap() = 8;
+    assert_eq!(
+        drained(&mut world),
+        [(first, TypeId::of::<u16>().into()), (first, a.into())]
+    );
+    assert!(drained(&mut world).is_empty());
+}
+
+thread_local! {
+    static DESPAWNED: core::cell::RefCell<Vec<(Entity, DynComponentId, u32)>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+fn note_despawn(world: &mut World, entity: Entity, id: DynComponentId) {
+    // The row can still be read.
+    let value = world.get_dynamic::<Row>(entity, id).map_or(0, |r| r.0);
+    DESPAWNED.with(|d| d.borrow_mut().push((entity, id, value)));
+}
+
+#[test]
+fn despawn_records_and_hooks_each_dynamic_row() {
+    DESPAWNED.with(|d| d.borrow_mut().clear());
+    let mut world = World::new();
+    let a = world.register_dynamic_component::<Row>(Some(note_despawn));
+    let b = world.register_dynamic_component::<Row>(Some(note_despawn));
+    let e = world.spawn_empty();
+    world.insert_dynamic(e, a, Row(1));
+    world.insert_dynamic(e, b, Row(2));
+    world.watch_component_type(a);
+    drained(&mut world);
+    assert!(world.despawn(e));
+    assert_eq!(
+        DESPAWNED.with(|d| d.borrow().clone()),
+        [(e, a, 1), (e, b, 2)]
+    );
+    assert_eq!(drained(&mut world), [(e, a.into())]);
+    assert!(!world.has_any_by_id(a));
+    assert!(!world.has_any_by_id(b));
+}
+
+#[test]
+fn releasing_a_dynamic_type_removes_its_rows_as_despawn_does() {
+    DESPAWNED.with(|d| d.borrow_mut().clear());
+    let mut world = World::new();
+    let a = world.register_dynamic_component::<Row>(Some(note_despawn));
+    let b = world.register_dynamic_component::<Row>(Some(note_despawn));
+    let first = world.spawn_empty();
+    let second = world.spawn_empty();
+    world.insert_dynamic(first, a, Row(1));
+    world.insert_dynamic(second, a, Row(2));
+    world.insert_dynamic(second, b, Row(3));
+    world.watch_component_type(a);
+    drained(&mut world);
+    world.release_dynamic_component(a);
+    let mut hooked = DESPAWNED.with(|d| d.borrow().clone());
+    hooked.sort_by_key(|(e, ..)| e.id);
+    assert_eq!(hooked, [(first, a, 1), (second, a, 2)]);
+    // The watch sees each removal; the entities no longer have the type.
+    let mut changes = Vec::new();
+    world.drain_component_changes(|world, change| {
+        assert!(!world.has_type(change.entity, change.key));
+        changes.push((change.entity, change.key));
+    });
+    changes.sort_by_key(|(e, _)| e.id);
+    assert_eq!(changes, [(first, a.into()), (second, a.into())]);
+    // The released id names nothing; the other type is untouched, and a
+    // new type gets a new id.
+    assert!(world.is_alive(first));
+    assert!(!world.insert_dynamic(first, a, Row(4)));
+    assert_eq!(world.get_dynamic::<Row>(second, a), None);
+    assert_eq!(world.get_dynamic_mut::<Row>(second, a), None);
+    assert_eq!(world.component_count(a), 0);
+    assert_eq!(world.get_dynamic::<Row>(second, b), Some(&Row(3)));
+    let c = world.register_dynamic_component::<Row>(None);
+    assert!(c != a && c != b);
+    world.release_dynamic_component(a);
+    assert!(world.despawn(second));
 }

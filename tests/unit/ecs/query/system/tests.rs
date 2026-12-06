@@ -97,7 +97,7 @@ fn query_preflight_budgets_writes_once_and_skips_readonly_storage() {
     let mut changed = 0;
     world.drain_component_changes(|_, change| {
         assert_eq!(change.entity, entity);
-        assert_eq!(change.type_id, TypeId::of::<Position>());
+        assert_eq!(change.key, TypeId::of::<Position>().into());
         changed += 1;
     });
     assert_eq!(changed, 1);
@@ -207,12 +207,12 @@ fn query_dependencies_preserve_yielded_entity_records_and_prepared_budget() {
         [
             crate::ecs::world::ComponentChange {
                 entity: first,
-                type_id: TypeId::of::<Velocity>(),
+                key: TypeId::of::<Velocity>().into(),
                 kind: crate::ecs::world::ComponentChangeKind::Component,
             },
             crate::ecs::world::ComponentChange {
                 entity: second,
-                type_id: TypeId::of::<Velocity>(),
+                key: TypeId::of::<Velocity>().into(),
                 kind: crate::ecs::world::ComponentChangeKind::Component,
             },
         ]
@@ -528,7 +528,7 @@ fn mutable_rows_record_only_entities_that_are_yielded() {
         changes,
         [crate::ecs::world::ComponentChange {
             entity: active,
-            type_id: TypeId::of::<Velocity>(),
+            key: TypeId::of::<Velocity>().into(),
             kind: crate::ecs::world::ComponentChangeKind::Component,
         }]
     );
@@ -563,7 +563,7 @@ fn mutable_query_records_only_rows_requested_from_the_iterator() {
         changes,
         [crate::ecs::world::ComponentChange {
             entity: first,
-            type_id: TypeId::of::<Velocity>(),
+            key: TypeId::of::<Velocity>().into(),
             kind: crate::ecs::world::ComponentChangeKind::Component,
         }]
     );

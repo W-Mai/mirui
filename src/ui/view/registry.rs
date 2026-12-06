@@ -201,7 +201,8 @@ impl ViewRegistry {
         change: crate::ecs::world::ComponentChange,
         mut relations: Option<&mut OutputRelations>,
     ) {
-        if change.type_id == TypeId::of::<Style>() {
+        use crate::ecs::ComponentKey;
+        if change.key == ComponentKey::of::<Style>() {
             use crate::ecs::world::ComponentChangeKind;
             match change.kind {
                 ComponentChangeKind::Component | ComponentChangeKind::InheritedStyle(_) => {
@@ -209,19 +210,19 @@ impl ViewRegistry {
                 }
                 _ => {}
             }
-        } else if change.type_id == TypeId::of::<ui::Parent>() {
+        } else if change.key == ComponentKey::of::<ui::Parent>() {
             self.typography.update(world, change.entity, true);
-        } else if change.type_id == TypeId::of::<ui::Children>() {
+        } else if change.key == ComponentKey::of::<ui::Children>() {
             self.typography.update(world, change.entity, false);
         }
         for view in &self.views {
-            if view.component_filter() != Some(change.type_id) {
+            if view.component_filter().map(ComponentKey::Type) != Some(change.key) {
                 if view.definition.query_scope.get() == QueryScope::Local
                     && view
                         .definition
                         .query_dependencies
                         .iter()
-                        .any(|kind| kind() == change.type_id)
+                        .any(|kind| ComponentKey::Type(kind()) == change.key)
                     && world.is_alive(change.entity)
                     && view
                         .component_filter()
@@ -236,7 +237,7 @@ impl ViewRegistry {
             }
             let invalidation = Self::invalidation_for_change(view, change);
             if let Some(relations) = relations.as_deref_mut() {
-                if world.is_alive(change.entity) && world.has_type(change.entity, change.type_id) {
+                if world.is_alive(change.entity) && world.has_type(change.entity, change.key) {
                     for (slot, dependency) in view.definition.output_dependencies.iter().enumerate()
                     {
                         relations.bind(
@@ -280,7 +281,7 @@ impl ViewRegistry {
                 binding.entity = change.entity;
                 binding.registration_id = registration_id;
                 binding.active =
-                    world.is_alive(change.entity) && world.has_type(change.entity, change.type_id);
+                    world.is_alive(change.entity) && world.has_type(change.entity, change.key);
                 if binding.active {
                     observe(world, change.entity, &mut binding.subscriptions);
                     binding.subscriptions.assert_complete();

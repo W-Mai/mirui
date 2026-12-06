@@ -13,6 +13,8 @@ use super::sparse_set::{SparseSet, SparseSetParts};
 
 mod component_lifetimes;
 use component_lifetimes::ComponentLifetimes;
+mod dynamic;
+pub use dynamic::{ComponentKey, DynComponentId, DynDespawnHook};
 
 type ResourceSlot = Option<Box<dyn Any>>;
 type ResourceMap = HashMap<TypeId, ResourceSlot, FxBuildHasher>;
@@ -71,7 +73,7 @@ pub struct SystemWorldCell<'world> {
     storages: NonNull<HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>>,
     resources: NonNull<ResourceMap>,
     watched_component_types: NonNull<alloc::vec::Vec<WatchedComponentType>>,
-    component_changes: NonNull<alloc::vec::Vec<ComponentChange>>,
+    component_changes: NonNull<alloc::vec::Vec<NativeChange>>,
     _marker: PhantomData<&'world mut World>,
 }
 
@@ -249,8 +251,16 @@ impl<T: 'static> ComponentStorage for SparseSet<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ComponentChange {
     pub entity: Entity,
-    pub type_id: TypeId,
+    pub key: ComponentKey,
     pub kind: ComponentChangeKind,
+}
+
+/// The queued record of a [`ComponentChange`] of a native type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NativeChange {
+    entity: Entity,
+    type_id: TypeId,
+    kind: ComponentChangeKind,
 }
 
 /// Classification of a mutable component write for View invalidation.
@@ -335,7 +345,7 @@ impl WatchedComponentType {
 /// Disjoint access to component-change records and dependency flags while generated queries hold references into component storage.
 pub(crate) struct ComponentChangeSink<'world> {
     watched_component_types: NonNull<alloc::vec::Vec<WatchedComponentType>>,
-    component_changes: NonNull<alloc::vec::Vec<ComponentChange>>,
+    component_changes: NonNull<alloc::vec::Vec<NativeChange>>,
     _marker: PhantomData<&'world mut World>,
 }
 
@@ -362,7 +372,7 @@ impl ComponentChangeSink<'_> {
 
 fn record_component_change(
     watched_component_types: &mut [WatchedComponentType],
-    component_changes: &mut alloc::vec::Vec<ComponentChange>,
+    component_changes: &mut alloc::vec::Vec<NativeChange>,
     entity: Entity,
     type_id: TypeId,
     kind: ComponentChangeKind,
@@ -383,7 +393,7 @@ fn record_component_change(
     if !watched.entity_tracking {
         return;
     }
-    let change = ComponentChange {
+    let change = NativeChange {
         entity,
         type_id,
         kind,
@@ -429,7 +439,8 @@ pub struct World {
     storages: HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>,
     resources: ResourceMap,
     watched_component_types: alloc::vec::Vec<WatchedComponentType>,
-    component_changes: alloc::vec::Vec<ComponentChange>,
+    component_changes: alloc::vec::Vec<NativeChange>,
+    dynamic: dynamic::DynComponents,
     drop_hooks: RefCell<alloc::vec::Vec<WorldDropHook>>,
     component_despawn_hooks: alloc::vec::Vec<ComponentDespawnHook>,
     lifetime: Option<Rc<()>>,
@@ -447,6 +458,7 @@ impl Default for World {
             resources: HashMap::default(),
             watched_component_types: alloc::vec::Vec::new(),
             component_changes: alloc::vec::Vec::new(),
+            dynamic: dynamic::DynComponents::default(),
             drop_hooks: RefCell::new(alloc::vec::Vec::new()),
             component_despawn_hooks: alloc::vec::Vec::new(),
             lifetime: Some(Rc::new(())),
@@ -531,6 +543,7 @@ impl World {
                 hook(self, entity);
             }
         }
+        self.despawn_dynamic(entity);
         for storage in self.storages.values_mut() {
             storage.remove_entity(entity);
         }
@@ -557,18 +570,25 @@ impl World {
         self.allocator.live_count()
     }
 
-    pub(crate) fn component_count(&self, kind: TypeId) -> usize {
-        self.storages
-            .get(&kind)
-            .map_or(0, |storage| storage.entities().len())
+    #[inline]
+    pub(crate) fn component_count(&self, kind: impl Into<ComponentKey>) -> usize {
+        self.component_entities(kind).len()
     }
 
     /// Borrow a component's dense entity list for a type-erased query driver.
     #[doc(hidden)]
-    pub fn component_entities(&self, kind: TypeId) -> &[Entity] {
-        self.storages
-            .get(&kind)
+    #[inline]
+    pub fn component_entities(&self, kind: impl Into<ComponentKey>) -> &[Entity] {
+        self.storage_by_key(kind.into())
             .map_or(&[], |storage| storage.entities())
+    }
+
+    #[inline]
+    fn storage_by_key(&self, key: ComponentKey) -> Option<&dyn ComponentStorage> {
+        match key {
+            ComponentKey::Type(type_id) => component_storage(&self.storages, type_id),
+            ComponentKey::Dynamic(id) => self.dynamic.storage(id),
+        }
     }
 
     pub fn insert<T: 'static>(&mut self, entity: Entity, component: T) {
@@ -601,7 +621,14 @@ impl World {
 
     /// Begin recording structural changes for a component type. Existing
     /// components are queued so a newly registered View can attach them.
-    pub(crate) fn watch_component_type(&mut self, type_id: TypeId) {
+    pub(crate) fn watch_component_type(&mut self, key: impl Into<ComponentKey>) {
+        match key.into() {
+            ComponentKey::Type(type_id) => self.watch_native_type(type_id),
+            ComponentKey::Dynamic(id) => self.watch_dynamic(id),
+        }
+    }
+
+    fn watch_native_type(&mut self, type_id: TypeId) {
         self.watch_component_type_entry(type_id).entity_tracking = true;
         let count = self
             .storages
@@ -793,12 +820,34 @@ impl World {
         &mut self,
         mut visit: impl FnMut(&mut Self, ComponentChange),
     ) {
-        let mut index = 0;
-        while let Some(change) = self.component_changes.get(index).copied() {
-            index += 1;
-            visit(self, change);
+        let (mut native, mut dynamic) = (0, 0);
+        loop {
+            if let Some(change) = self.component_changes.get(native).copied() {
+                native += 1;
+                visit(
+                    self,
+                    ComponentChange {
+                        entity: change.entity,
+                        key: ComponentKey::Type(change.type_id),
+                        kind: change.kind,
+                    },
+                );
+            } else if let Some(change) = self.dynamic.changes.get(dynamic).copied() {
+                dynamic += 1;
+                visit(
+                    self,
+                    ComponentChange {
+                        entity: change.entity,
+                        key: ComponentKey::Dynamic(change.id),
+                        kind: change.kind,
+                    },
+                );
+            } else {
+                break;
+            }
         }
         self.component_changes.clear();
+        self.dynamic.changes.clear();
     }
 
     /// Freeze all pending type changes before visiting this batch once. Writes made by callbacks remain pending for the next drain. An interrupted snapshot is retained until its callbacks complete successfully.
@@ -861,14 +910,18 @@ impl World {
         self.has_type(entity, TypeId::of::<T>())
     }
 
-    pub fn has_type(&self, entity: Entity, type_id: TypeId) -> bool {
-        component_storage(&self.storages, type_id).is_some_and(|s| s.contains_entity(entity))
+    #[inline]
+    pub fn has_type(&self, entity: Entity, key: impl Into<ComponentKey>) -> bool {
+        self.storage_by_key(key.into())
+            .is_some_and(|s| s.contains_entity(entity))
     }
 
-    /// True iff *any* live entity owns a component of `type_id`.
+    /// True iff *any* live entity owns a component of `key`.
     /// Pairs with [`Self::has_type`] for per-entity checks.
-    pub fn has_any_by_id(&self, type_id: TypeId) -> bool {
-        component_storage(&self.storages, type_id).is_some_and(|s| !s.is_empty())
+    #[inline]
+    pub fn has_any_by_id(&self, key: impl Into<ComponentKey>) -> bool {
+        self.storage_by_key(key.into())
+            .is_some_and(|s| !s.is_empty())
     }
 
     pub fn query<T: 'static>(&self) -> super::query::QueryBuilder<'_, T> {
@@ -886,28 +939,25 @@ impl World {
     /// Visit a prepared component type without holding its storage borrow across the callback. The callback must preserve that type's structure.
     pub(crate) fn for_each_stable_type(
         &mut self,
-        type_id: TypeId,
+        key: impl Into<ComponentKey>,
         mut visit: impl FnMut(&mut Self, Entity),
     ) {
-        let count = self.component_count(type_id);
+        let key = key.into();
+        let count = self.component_count(key);
         for index in 0..count {
             let entity = self
-                .storages
-                .get(&type_id)
-                .and_then(|storage| storage.entities().get(index))
+                .component_entities(key)
+                .get(index)
                 .copied()
                 .expect("stable component storage changed during iteration");
             visit(self, entity);
             debug_assert_eq!(
-                self.component_count(type_id),
+                self.component_count(key),
                 count,
                 "for_each_stable callback inserted or removed the iterated component"
             );
             debug_assert_eq!(
-                self.storages
-                    .get(&type_id)
-                    .and_then(|storage| storage.entities().get(index))
-                    .copied(),
+                self.component_entities(key).get(index).copied(),
                 Some(entity),
                 "for_each_stable callback reordered the iterated component storage"
             );

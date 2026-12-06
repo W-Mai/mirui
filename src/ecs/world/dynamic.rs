@@ -1,0 +1,319 @@
+//! Component types a program defines at run time (a dynamic module's
+//! `#[component]`s), which have no Rust type and so no `TypeId`.
+//!
+//! Each registered type has its own storage, watch and despawn hook, as a
+//! native type does, so a change to one is recorded under that type alone.
+//! They live in a table beside the native storages, indexed by
+//! [`DynComponentId`]: the native paths keep their own map and code. An id
+//! is never reused, so nothing that kept a released id can reach another
+//! type.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::any::TypeId;
+
+use super::{ComponentChangeKind, ComponentStorage, World};
+use crate::ecs::Entity;
+use crate::ecs::sparse_set::SparseSet;
+
+/// A component type registered at run time with
+/// [`World::register_dynamic_component`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DynComponentId(u32);
+
+impl DynComponentId {
+    /// The id's index in registration order.
+    pub fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// A component type: a Rust type, or one registered at run time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ComponentKey {
+    Type(TypeId),
+    Dynamic(DynComponentId),
+}
+
+impl ComponentKey {
+    /// The key of the Rust type `T`.
+    pub fn of<T: 'static>() -> Self {
+        Self::Type(TypeId::of::<T>())
+    }
+}
+
+impl From<TypeId> for ComponentKey {
+    #[inline]
+    fn from(type_id: TypeId) -> Self {
+        Self::Type(type_id)
+    }
+}
+
+impl From<DynComponentId> for ComponentKey {
+    #[inline]
+    fn from(id: DynComponentId) -> Self {
+        Self::Dynamic(id)
+    }
+}
+
+/// Called for each entity that loses a row of a dynamic type by despawn or
+/// by the type's release, while the row can still be read.
+pub type DynDespawnHook = fn(&mut World, Entity, DynComponentId);
+
+/// What a watched dynamic type records, as a watched native type does.
+#[derive(Default)]
+struct DynWatch {
+    revision: u64,
+    membership_revision: u64,
+    entity_tracking: bool,
+}
+
+struct DynComponent {
+    storage: Box<dyn ComponentStorage>,
+    watch: Option<DynWatch>,
+    on_despawn: Option<DynDespawnHook>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DynChange {
+    pub(super) entity: Entity,
+    pub(super) id: DynComponentId,
+    pub(super) kind: ComponentChangeKind,
+}
+
+/// The dynamic types of a World and their pending change records.
+#[derive(Default)]
+pub(super) struct DynComponents {
+    /// By id; `None` once released.
+    slots: Vec<Option<Box<DynComponent>>>,
+    pub(super) changes: Vec<DynChange>,
+}
+
+impl DynComponents {
+    pub(super) fn storage(&self, id: DynComponentId) -> Option<&dyn ComponentStorage> {
+        Some(self.slots.get(id.0 as usize)?.as_deref()?.storage.as_ref())
+    }
+
+    fn slot_mut(&mut self, id: DynComponentId) -> Option<&mut DynComponent> {
+        self.slots.get_mut(id.0 as usize)?.as_deref_mut()
+    }
+
+    pub(super) fn ids(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Record a change of `id` on `entity`, if the type is watched.
+    pub(super) fn record_change(
+        &mut self,
+        entity: Entity,
+        id: DynComponentId,
+        kind: ComponentChangeKind,
+    ) {
+        let Some(watch) = self
+            .slots
+            .get_mut(id.0 as usize)
+            .and_then(|slot| slot.as_deref_mut()?.watch.as_mut())
+        else {
+            return;
+        };
+        watch.revision = watch.revision.wrapping_add(1);
+        if !watch.entity_tracking {
+            return;
+        }
+        if let Some(existing) = self
+            .changes
+            .iter_mut()
+            .find(|existing| existing.entity == entity && existing.id == id)
+        {
+            existing.kind = existing.kind.merge(kind);
+        } else {
+            if self.changes.len() == self.changes.capacity() {
+                self.changes
+                    .try_reserve(1)
+                    .expect("component change queue capacity exhausted");
+            }
+            self.changes.push(DynChange { entity, id, kind });
+        }
+    }
+
+    fn record_membership(&mut self, id: DynComponentId) {
+        if let Some(watch) = self.slot_mut(id).and_then(|slot| slot.watch.as_mut()) {
+            watch.membership_revision = watch.membership_revision.wrapping_add(1);
+        }
+    }
+}
+
+impl World {
+    /// Register a component type with no Rust type, whose rows are `S`
+    /// values. `on_despawn` runs for each entity that loses a row by
+    /// despawn or by [`Self::release_dynamic_component`].
+    pub fn register_dynamic_component<S: 'static>(
+        &mut self,
+        on_despawn: Option<DynDespawnHook>,
+    ) -> DynComponentId {
+        let id = u32::try_from(self.dynamic.slots.len()).expect("dynamic component ids exhausted");
+        self.dynamic.slots.push(Some(Box::new(DynComponent {
+            storage: Box::new(SparseSet::<S>::new()),
+            watch: None,
+            on_despawn,
+        })));
+        DynComponentId(id)
+    }
+
+    /// Retire a dynamic type. Each entity that has a row loses it as by
+    /// despawn: a watch records the removal and the despawn hook runs while
+    /// the row can still be read. The id then names nothing; its pending
+    /// change records stay to be drained, and the entities read as not
+    /// having the type.
+    pub fn release_dynamic_component(&mut self, id: DynComponentId) {
+        let Some(slot) = self.dynamic.slot_mut(id) else {
+            return;
+        };
+        let on_despawn = slot.on_despawn;
+        while let Some(&entity) = self
+            .dynamic
+            .storage(id)
+            .and_then(|storage| storage.entities().last())
+        {
+            self.dynamic.record_membership(id);
+            self.dynamic
+                .record_change(entity, id, ComponentChangeKind::Component);
+            if let Some(hook) = on_despawn {
+                hook(self, entity, id);
+            }
+            if let Some(slot) = self.dynamic.slot_mut(id) {
+                slot.storage.remove_entity(entity);
+            }
+        }
+        if let Some(slot) = self.dynamic.slots.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Give `entity` the row `value` of the dynamic type `id`, replacing
+    /// any row it had. False when the entity is not alive or the type was
+    /// released.
+    pub fn insert_dynamic<S: 'static>(
+        &mut self,
+        entity: Entity,
+        id: DynComponentId,
+        value: S,
+    ) -> bool {
+        if !self.is_alive(entity) {
+            return false;
+        }
+        let Some(storage) = self.dynamic_storage_mut::<S>(id) else {
+            return false;
+        };
+        let added = !storage.contains(entity);
+        storage.insert(entity, value);
+        if added {
+            self.dynamic.record_membership(id);
+        }
+        self.dynamic
+            .record_change(entity, id, ComponentChangeKind::Component);
+        true
+    }
+
+    /// Take `entity`'s row of the dynamic type `id`.
+    pub fn remove_dynamic<S: 'static>(&mut self, entity: Entity, id: DynComponentId) -> Option<S> {
+        let removed = self.dynamic_storage_mut::<S>(id)?.remove(entity)?;
+        self.dynamic.record_membership(id);
+        self.dynamic
+            .record_change(entity, id, ComponentChangeKind::Component);
+        Some(removed)
+    }
+
+    /// `entity`'s row of the dynamic type `id`.
+    pub fn get_dynamic<S: 'static>(&self, entity: Entity, id: DynComponentId) -> Option<&S> {
+        self.dynamic
+            .storage(id)?
+            .as_any()
+            .downcast_ref::<SparseSet<S>>()
+            .expect("dynamic component storage type")
+            .get(entity)
+    }
+
+    /// `entity`'s row of the dynamic type `id`, to change: records a
+    /// possible change, as [`Self::get_mut`] does for a native type.
+    pub fn get_dynamic_mut<S: 'static>(
+        &mut self,
+        entity: Entity,
+        id: DynComponentId,
+    ) -> Option<&mut S> {
+        self.dynamic
+            .slot_mut(id)?
+            .storage
+            .contains_entity(entity)
+            .then_some(())?;
+        self.dynamic
+            .record_change(entity, id, ComponentChangeKind::Component);
+        self.dynamic_storage_mut::<S>(id)?.get_mut(entity)
+    }
+
+    fn dynamic_storage_mut<S: 'static>(&mut self, id: DynComponentId) -> Option<&mut SparseSet<S>> {
+        Some(
+            self.dynamic
+                .slot_mut(id)?
+                .storage
+                .as_any_mut()
+                .downcast_mut::<SparseSet<S>>()
+                .expect("dynamic component storage type"),
+        )
+    }
+
+    /// Begin recording changes of the dynamic type `id` per entity; its
+    /// existing rows are queued, as for a native type.
+    pub(super) fn watch_dynamic(&mut self, id: DynComponentId) {
+        let Some(slot) = self.dynamic.slot_mut(id) else {
+            return;
+        };
+        slot.watch
+            .get_or_insert_with(DynWatch::default)
+            .entity_tracking = true;
+        let count = slot.storage.entities().len();
+        for index in 0..count {
+            let entity = self
+                .dynamic
+                .storage(id)
+                .expect("watched storage")
+                .entities()[index];
+            self.dynamic
+                .record_change(entity, id, ComponentChangeKind::Component);
+        }
+    }
+
+    /// The membership revision of a watched dynamic type: it moves each
+    /// time an entity gains or loses a row.
+    pub fn dynamic_membership_revision(&self, id: DynComponentId) -> u64 {
+        self.dynamic
+            .slots
+            .get(id.0 as usize)
+            .and_then(|slot| slot.as_deref()?.watch.as_ref())
+            .map_or(0, |watch| watch.membership_revision)
+    }
+
+    /// Record the loss of every dynamic row of `entity`, which is being
+    /// despawned, and run the despawn hooks while the rows can be read.
+    pub(super) fn despawn_dynamic(&mut self, entity: Entity) {
+        for index in 0..self.dynamic.ids() {
+            let id = DynComponentId(index as u32);
+            let Some(slot) = self.dynamic.slot_mut(id) else {
+                continue;
+            };
+            if !slot.storage.contains_entity(entity) {
+                continue;
+            }
+            let on_despawn = slot.on_despawn;
+            self.dynamic.record_membership(id);
+            self.dynamic
+                .record_change(entity, id, ComponentChangeKind::Component);
+            if let Some(hook) = on_despawn {
+                hook(self, entity, id);
+            }
+        }
+        for slot in self.dynamic.slots.iter_mut().flatten() {
+            slot.storage.remove_entity(entity);
+        }
+    }
+}

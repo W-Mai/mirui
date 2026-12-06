@@ -368,7 +368,7 @@ fn custom_field_records_changes_only_when_its_value_moves() {
     PropertyAnimationPool::advance(&mut world);
     let mut kind = None;
     world.drain_component_changes(|_, change| {
-        assert_eq!(change.type_id, TypeId::of::<ModelField>());
+        assert_eq!(change.key, TypeId::of::<ModelField>().into());
         kind = Some(change.kind);
     });
     assert_eq!(kind, Some(ComponentChangeKind::Visual));

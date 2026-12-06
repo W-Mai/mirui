@@ -2506,7 +2506,7 @@ mod tests {
         );
         let mut changes = 0;
         world.drain_component_changes(|_, change| {
-            assert_eq!(change.type_id, kind);
+            assert_eq!(change.key, kind.into());
             changes += 1;
         });
         assert_eq!(changes, 1);

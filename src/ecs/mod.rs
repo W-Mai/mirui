@@ -23,4 +23,4 @@ pub use frame_timing::{
     TimingOutcome, TimingSample,
 };
 pub use time::{DeltaTimeMs, MonoClock};
-pub use world::World;
+pub use world::{ComponentKey, DynComponentId, DynDespawnHook, World};

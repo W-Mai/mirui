@@ -252,7 +252,7 @@ fn typed_emission_releases_parameters_and_preserves_component_change_tracking_wi
                 let mut changed = 0;
                 fixture.world.drain_component_changes(|_, change| {
                     assert_eq!(change.entity, fixture.node);
-                    assert_eq!(change.type_id, TypeId::of::<Pad>());
+                    assert_eq!(change.key, TypeId::of::<Pad>().into());
                     changed += 1;
                 });
                 assert_eq!(changed, 1);
