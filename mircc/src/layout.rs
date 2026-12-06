@@ -269,6 +269,7 @@ impl<'a> Layout<'a> {
                 Ty::Extern(ExternTy {
                     namespace: p.namespace,
                     desc,
+                    arg: ExternTy::arg_of(p.args),
                 })
             }
             TyRef::Option(t) => Ty::Option(boxed(t)?),
@@ -695,6 +696,7 @@ mod tests {
             Ty::Extern(ExternTy {
                 namespace: "test",
                 desc,
+                arg: None,
             })
         };
         assert_eq!(slots(&p, &ext(&VEC2)), Ok(3));

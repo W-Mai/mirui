@@ -898,6 +898,10 @@ impl<'a> Cx<'a> {
             Res::Extern(ExternRes::Type(ns, desc)) => Ty::Extern(ExternTy {
                 namespace: ns,
                 desc,
+                arg: match args.first() {
+                    Some(Ty::Extern(a)) => Some(a.desc.name),
+                    _ => None,
+                },
             }),
             Res::Extern(ExternRes::Model(namespace, desc)) => Ty::Model(ModelTy {
                 namespace,
@@ -963,6 +967,7 @@ impl<'a> Cx<'a> {
                     Ty::Extern(ExternTy {
                         namespace: p.namespace,
                         desc,
+                        arg: ExternTy::arg_of(p.args),
                     })
                 } else if let Some(desc) = self.catalog.find_model(p.namespace, p.name) {
                     // A framework model constructor returns the prepared local.
@@ -1030,6 +1035,7 @@ impl<'a> Cx<'a> {
         Ty::Extern(ExternTy {
             namespace: ns,
             desc,
+            arg: None,
         })
     }
 

@@ -1416,6 +1416,7 @@ mod exec {
         let fx = Ty::Extern(ExternTy {
             namespace: "mirui",
             desc: &FIXED,
+            arg: None,
         });
         let half = ex(ExprKind::Lit(Lit::Float(0.5)), fx.clone());
         let body = bin(BinOp::Mul, local(0, fx.clone()), half);

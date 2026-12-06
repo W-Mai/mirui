@@ -1,5 +1,6 @@
 //! `style:` presets and `class:` lists of layout widgets in a typed
-//! `#[compose]`: the preset applies before the widget is attached, the
+//! `#[compose]` (a common preset on a `Button` or `Text` too, as its
+//! generic native impl allows): the preset applies before the widget is attached, the
 //! class list after over the fields written so far, and a `class: $ ..`
 //! binding replaces the list on each change, as the native expansion does.
 
@@ -52,6 +53,8 @@ crate::dual_module!(module {
                 Row (class: "hero card", width: k)
                 View (height: 4, class: $ if m.n() > 2 { "hero" } else { "card" })
                 Stack (style: CARD, class: $ if m.n() > 4 { "card" } else { "hero card" })
+                Button (style: TALL, "go")
+                Text (style: CARD, "label")
             }
         }
     }
@@ -81,6 +84,8 @@ crate::dual_module!(module {
                 )
                 Row (style: $ if m.n() % 4 == 1 { CARD } else { TALL }, class: "hero")
                 Row (style: TALL, class: $ if m.n() > 2 { "hero" } else { "card" })
+                Button (style: $ if m.n() > 2 { WIDE } else { TALL }, "go")
+                Text (style: $ if m.n() > 4 { TALL } else { CARD }, "label")
             }
         }
     }

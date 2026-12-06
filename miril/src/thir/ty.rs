@@ -11,16 +11,31 @@ pub use crate::resolve_names::{FloatTy, IntTy};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyVar(pub u32);
 
-/// A native type from an API description.
+/// A native type from an API description. `arg` names a described type
+/// given as its first generic argument (`StylePreset<Button>`), which
+/// makes it a different type, as in Rust; other arguments are erased.
 #[derive(Clone, Copy, Debug)]
 pub struct ExternTy {
     pub namespace: &'static str,
     pub desc: &'static TypeDesc,
+    pub arg: Option<&'static str>,
+}
+
+impl ExternTy {
+    /// The [`ExternTy::arg`] of a described type path's arguments.
+    pub fn arg_of(args: &'static [mirui_schema::api::TyRef]) -> Option<&'static str> {
+        match args.first() {
+            Some(mirui_schema::api::TyRef::Named(p)) => Some(p.name),
+            _ => None,
+        }
+    }
 }
 
 impl PartialEq for ExternTy {
     fn eq(&self, other: &Self) -> bool {
-        self.namespace == other.namespace && self.desc.name == other.desc.name
+        self.namespace == other.namespace
+            && self.desc.name == other.desc.name
+            && self.arg == other.arg
     }
 }
 impl Eq for ExternTy {}
@@ -28,6 +43,7 @@ impl std::hash::Hash for ExternTy {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.namespace.hash(state);
         self.desc.name.hash(state);
+        self.arg.hash(state);
     }
 }
 
@@ -243,7 +259,10 @@ impl fmt::Display for Ty {
                 }
                 write!(f, ") -> {r}")
             }
-            Ty::Extern(e) => write!(f, "{}", e.desc.name),
+            Ty::Extern(e) => match e.arg {
+                Some(arg) => write!(f, "{}<{arg}>", e.desc.name),
+                None => write!(f, "{}", e.desc.name),
+            },
             Ty::Model(m) if m.prepared => write!(f, "{}", m.desc.name),
             Ty::Model(m) => write!(f, "model!({})", m.desc.name),
             Ty::Range(t, incl) => write!(f, "Range{}<{t}>", if *incl { "Inclusive" } else { "" }),

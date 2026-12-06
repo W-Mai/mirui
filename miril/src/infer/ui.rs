@@ -864,12 +864,13 @@ impl FnCx<'_, '_> {
         let classes = authored(|c| matches!(c, Class::Classes));
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
         let mut fields = StepArg::Value(Box::new(syn::parse_quote!(#explicit)));
-        if let Some(preset) = preset
+        let preset = preset.map(|p| self.preset_kind(p.value, w));
+        if let Some((value, kind)) = preset
             && let Some(applied) = self.native_step(
-                &format!("ui::style::apply_preset_{}", style_kind(w)),
+                &format!("ui::style::apply_preset_{kind}"),
                 vec![
                     StepArg::Widget,
-                    StepArg::Into(preset.value),
+                    StepArg::Lowered(value),
                     StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
                 ],
                 &[parent, entity],
@@ -937,6 +938,19 @@ impl FnCx<'_, '_> {
         out
     }
 
+    /// The `style:` preset `value` of widget `w`, and the kind of style
+    /// call it is applied with. A common `StylePreset` applies to any
+    /// widget, as its generic `StyleInput<W>` impl does natively; a
+    /// `StylePreset<Text>` or `StylePreset<Button>` only to its own.
+    fn preset_kind(&mut self, value: &syn::Expr, w: &WidgetNodeIr) -> (Expr, &'static str) {
+        let value = self.expr(value, None);
+        let common = matches!(
+            self.shallow(&value.ty),
+            Ty::Extern(x) if x.desc.name == "StylePreset" && x.arg.is_none()
+        );
+        (value, if common { "common" } else { style_kind(w) })
+    }
+
     /// The run of a `style: $ ..` binding: applying the preset read over
     /// the fields the previous run applied.
     fn style_bind(
@@ -954,11 +968,12 @@ impl FnCx<'_, '_> {
         let applied = self.new_local("__mirui_style_applied", mask.clone(), false, span);
         let initial = self.new_local("__mirui_style_initial", Ty::Bool, false, span);
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
+        let (value, kind) = self.preset_kind(preset.value, w);
         let apply = self.native_step(
-            &format!("ui::style::apply_style_binding_{}", style_kind(w)),
+            &format!("ui::style::apply_style_binding_{kind}"),
             vec![
                 StepArg::Widget,
-                StepArg::Into(preset.value),
+                StepArg::Lowered(value),
                 StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
                 StepArg::Value(Box::new(style_defaults(w))),
                 StepArg::Typed(mk(ExprKind::Local(applied), mask, span)),
