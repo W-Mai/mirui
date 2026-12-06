@@ -4,13 +4,11 @@
 //! 1. Byte-for-byte identical software-rendered RGBA framebuffers (`app.snapshot()`, 0 pixel diff)
 //!    across interactive states, `style!` presets, `format_args!("{:04}")`, `enum`/`match`,
 //!    `@(id)` responsive layout bindings, and `walk` unrolling.
-//! 2. Strictly 0 heap allocations on the steady-state VM hot path (`CountingAlloc`).
+//! 2. Strictly 0 heap allocations on the steady-state VM hot path (counted on the measuring thread).
 //! 3. Atomic hot-reload preserving state and matching AOT v2 pixel-for-pixel.
 //! 4. Security & multi-`App` isolation gates (Fuel, tampered `.mirx`, denylist, parallel `App`s).
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use mirui::core::reactive::flush_signal_dirty;
@@ -21,41 +19,10 @@ use mirvm::error::VmError;
 use mirvm::runtime::{FnId, VmRuntime};
 use mirvm::val::Val;
 
-struct CountingAlloc;
-
-static TRACK_ALLOCS: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if TRACK_ALLOCS.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if TRACK_ALLOCS.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL_ALLOC: CountingAlloc = CountingAlloc;
-
-fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    TRACK_ALLOCS.store(true, Ordering::SeqCst);
-    let result = f();
-    TRACK_ALLOCS.store(false, Ordering::SeqCst);
-    (result, ALLOC_COUNT.load(Ordering::SeqCst))
-}
+// Allocations are counted on the measuring thread only: the suite's other
+// tests run on their own threads at the same time.
+#[path = "../../tests/support/tracking_allocator.rs"]
+mod tracking_allocator;
 
 fn snap_rgba<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> Vec<u8> {
     app.step();
@@ -321,7 +288,7 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
     // Verify STRICT 0 HEAP ALLOCATIONS on the VM hot path (call + flush_signal_dirty)!
     state_aot.set_mode(telemetry_hud_aot::HudMode::Track);
     state_aot.rev(400);
-    let (_, hot_allocs) = count_allocs(|| {
+    let hot_allocs = tracking_allocator::tracked_allocations(|| {
         VmRuntime::call(
             &mut app_vm.world,
             module_id,
