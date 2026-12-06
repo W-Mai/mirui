@@ -1839,7 +1839,7 @@ impl FnCx<'_, '_> {
                 TokenTree::Ident(name)
                     if names.contains(&name.to_string())
                         && !punct(out.last(), '.')
-                        && !punct(out.last(), ':') =>
+                        && !(punct(out.last(), ':') && punct(out.iter().rev().nth(1), ':')) =>
                 {
                     let read = punct(tts.get(i + 1), '.')
                         && matches!(tts.get(i + 2), Some(TokenTree::Ident(m)) if m == "get")

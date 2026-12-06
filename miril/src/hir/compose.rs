@@ -862,7 +862,8 @@ pub(crate) fn prop_reads(
             TokenTree::Ident(name)
                 if props.contains(&name.to_string())
                     && !punct(out.last(), '.')
-                    && !punct(out.last(), ':')
+                    // Not a path segment (`a::name`); `field: name` is a read.
+                    && !(punct(out.last(), ':') && punct(out.iter().rev().nth(1), ':'))
                     && punct(tts.get(i + 1), '.')
                     && matches!(tts.get(i + 2), Some(TokenTree::Ident(m)) if m == "get")
                     && matches!(tts.get(i + 3), Some(TokenTree::Group(g))

@@ -6,65 +6,19 @@ use mirvm::format::BlueprintOp;
 use mirvm::runtime::{VmComponentIndex, VmFieldStorage, VmLocalComponents};
 use mirvm::{Module, VmRuntime, val::Val};
 
+// The modules' sources compile as native modules too.
+#[path = "fixtures/local_components.rs"]
+#[allow(dead_code)]
+mod native;
+
+const SOURCE: &str = include_str!("fixtures/local_components.rs");
+
 #[test]
 fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {
-    let source = r#"
-        #[component]
-        struct Tag;
-
-        #[mirui::component]
-        struct Speed(Fixed);
-
-        #[component]
-        struct Spin {
-            speed: Fixed,
-            active: bool,
-        }
-
-        #[component]
-        struct Big {
-            a: i32,
-            b: i32,
-            c: i32,
-            d: i32,
-            e: i32,
-            f: Fixed,
-        }
-
-        #[model]
-        struct Settings {
-            count: i32,
-        }
-
-        #[compose(export)]
-        fn panel(settings: model!(Settings), amount: prop!(i32)) {
-            ui! {
-                Column (id: "parent") [
-                    Tag,
-                ] {
-                    View (id: "child") [
-                        Speed(Fixed::from_int(3)),
-                        Spin {
-                            speed: Fixed::from_int(amount.get() + settings.count),
-                            active: true,
-                        },
-                        Big {
-                            a: 1,
-                            b: 2,
-                            c: 3,
-                            d: 4,
-                            e: amount.get() + 1,
-                            f: Fixed::from_int(amount.get()),
-                        },
-                    ]
-                    View (id: "defaults") [
-                        Spin {},
-                    ]
-                }
-            }
-        }
-    "#;
-    let out = Compiler::new().compile_str(source).unwrap();
+    let out = Compiler::new()
+        .with_new_pipeline()
+        .compile_str(SOURCE)
+        .unwrap();
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let view = module.view().unwrap();
     assert_eq!(view.component_count(), 4);
@@ -79,8 +33,12 @@ fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(attachments.first(), Some(&(0, u16::MAX)));
-    assert!(attachments.contains(&(2, u16::MAX)));
+    // Each `[..]` entry attaches its component in order, the second
+    // `Spin` included.
+    assert_eq!(
+        attachments.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+        [0, 1, 2, 3, 2]
+    );
     let mut app = App::headless(100, 100);
     let root = app.spawn_root().id();
     let world = &mut app.world;
@@ -167,16 +125,23 @@ fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {
 }
 
 #[test]
-fn rejects_non_scalar_fields_and_mismatched_initializers() {
+fn rejects_unknown_field_types_and_mismatched_initializers() {
+    // Both are errors native code reports with the same meaning.
+    let typed = Compiler::new().with_new_pipeline();
     let bad_type = "#[component] struct Invalid { field: UnknownRustType }";
-    let error = Compiler::new().compile_str(bad_type).err().unwrap();
-    assert!(error.to_string().contains("unsupported field type"));
+    let error = typed.compile_str(bad_type).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot find type `UnknownRustType` in this scope"),
+        "{error}"
+    );
     let bad_initializer = r#"
         #[component]
         struct Count(i32);
 
         #[compose(export)]
-        fn panel() {
+        fn panel() -> Entity {
             ui! {
                 View () [
                     Count(true),
@@ -184,8 +149,13 @@ fn rejects_non_scalar_fields_and_mismatched_initializers() {
             }
         }
     "#;
-    let error = Compiler::new().compile_str(bad_initializer).err().unwrap();
-    assert!(error.to_string().contains("unexpected type"), "{error}");
+    let error = typed.compile_str(bad_initializer).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("mismatched types: expected `i32`, found `bool`"),
+        "{error}"
+    );
 }
 
 #[test]
