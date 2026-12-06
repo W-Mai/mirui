@@ -300,6 +300,48 @@ impl<T: ApiValue> ApiValue for alloc::vec::Vec<T> {
     }
 }
 
+/// Borrowed or owned elements: `Borrowed` (tag 0) is a slice constant of
+/// the calling code, which crosses as its kept static copy (see
+/// [`NativeAbi::static_slice`]); `Owned` (tag 1) is a vector of the calling
+/// code. A `Borrowed` result crosses back as the constant it came from, or
+/// as a new vector when it came from no constant of the calling code.
+impl<T: ApiType + Clone> ApiType for alloc::borrow::Cow<'static, [T]> {
+    const TY: TyRef = TyRef::Cow(&T::TY);
+    const SLOTS: usize = 3;
+}
+
+impl<T: ApiValue + Clone + PartialEq + 'static> ApiValue for alloc::borrow::Cow<'static, [T]> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        match A::get_u32(slots[0]) {
+            Some(0) => A::static_slice::<T>(cx, &slots[1..3], base + 1).map(Self::Borrowed),
+            Some(1) => A::get_vec::<T>(cx, slots[1], base + 1).map(Self::Owned),
+            _ => Err(bad::<A>(base)),
+        }
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        let items = match self {
+            Self::Borrowed(slice) => match A::put_static_slice(cx, slice) {
+                Some([reference, len]) => {
+                    out[0] = A::put_u32(0);
+                    out[1] = reference;
+                    out[2] = len;
+                    return Ok(());
+                }
+                None => slice.to_vec(),
+            },
+            Self::Owned(items) => items,
+        };
+        out[0] = A::put_u32(1);
+        out[1] = A::put_vec::<T>(cx, items)?;
+        out[2] = A::Slot::default();
+        Ok(())
+    }
+}
+
 /// A slice literal of the calling code, kept for the life of the program
 /// (see [`NativeAbi::static_slice`]).
 impl<T: ApiType> ApiType for &'static [T] {

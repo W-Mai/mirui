@@ -125,6 +125,16 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<&'static [T], Self::Trap> {
         Err(Self::trap(NativeTrap::BadSlot(base)))
     }
+    /// The reference and length slots of the slice constant of the calling
+    /// code that `slice` was kept for when it crossed as a `&'static [T]`
+    /// argument, so a `Cow::Borrowed` result crosses back as that constant;
+    /// `None` for a slice that did not come from one.
+    fn put_static_slice<T: 'static>(
+        _cx: &mut Self::Cx<'_>,
+        _slice: &'static [T],
+    ) -> Option<[Self::Slot; 2]> {
+        None
+    }
     /// The elements of a `Vec<T>` argument, the calling code's vector the
     /// slot names, copied out. Fails with `BadSlot` where the runtime has
     /// no vectors.

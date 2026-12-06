@@ -4483,6 +4483,13 @@ impl crate::native::NativeVm for VmBridge<'_> {
         Some(&mut self.rt.static_slices)
     }
 
+    fn const_slice_offset(
+        &self,
+        kept: &dyn Fn(&'static dyn core::any::Any) -> bool,
+    ) -> Option<u32> {
+        self.rt.const_slice_offset(self.module, kept)
+    }
+
     fn vec_shape(&self, handle: Val) -> Result<(u32, u16), crate::native::Trap> {
         let (len, elem_slots, _) = self
             .rt

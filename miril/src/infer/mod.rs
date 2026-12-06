@@ -1027,6 +1027,14 @@ impl<'a> Cx<'a> {
                 );
                 Ty::Error
             }
+            TyRef::Cow(_) => {
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "`Cow<'static, [T]>` is not yet available to dynamic modules",
+                );
+                Ty::Error
+            }
         }
     }
 

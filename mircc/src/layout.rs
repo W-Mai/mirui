@@ -295,6 +295,9 @@ impl<'a> Layout<'a> {
             TyRef::Closure(..) | TyRef::Generic(_) | TyRef::Param(_) => {
                 return Err("a closure or a type parameter is not a field type".into());
             }
+            TyRef::Cow(_) => {
+                return Err("`Cow<'static, [T]>` is not yet available to dynamic modules".into());
+            }
         })
     }
 
@@ -420,6 +423,8 @@ impl<'a> Layout<'a> {
                 _ => 1,
             },
             TyRef::IntoIter(_) => 2,
+            // A tag, then a constant's reference and length or a vector.
+            TyRef::Cow(_) => 3,
             TyRef::BoundedVec(t, n) => 1 + self.tyref_slots_at(t, d)? * n,
             TyRef::Closure(..) => 2,
             TyRef::Generic(_) => {

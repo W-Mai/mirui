@@ -107,6 +107,7 @@ const fn ty(h: u64, t: &TyRef) -> u64 {
         TyRef::Into(t) => ty(byte(h, 30), t),
         TyRef::Param(n) => byte(byte(h, 31), *n),
         TyRef::IntoIter(t) => ty(byte(h, 32), t),
+        TyRef::Cow(t) => ty(byte(h, 33), t),
     }
 }
 

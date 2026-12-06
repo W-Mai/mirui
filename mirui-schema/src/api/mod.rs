@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 19;
+pub const API_FORMAT_VERSION: u16 = 20;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -92,6 +92,10 @@ pub enum TyRef {
     /// value. It crosses as a slice (a reference and a length slot), and
     /// the callee receives the elements as a `Vec<T>`.
     IntoIter(&'static TyRef),
+    /// `Cow<'static, [T]>`: an enum of the calling code, `Borrowed` (tag 0)
+    /// with a `&'static [T]` constant's reference and length slots, or
+    /// `Owned` (tag 1) with a `Vec<T>` slot and an unused one. Three slots.
+    Cow(&'static TyRef),
 }
 
 /// `(namespace, name)` of a native type, plus generic arguments.

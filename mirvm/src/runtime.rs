@@ -2090,6 +2090,23 @@ impl VmRuntime {
         *statics.slices.get(usize::try_from(offset).ok()?)?
     }
 
+    /// The offset of module `module`'s slice constant whose kept copy
+    /// `matches` accepts, for a borrowed slice crossing back. A scan of the
+    /// module's crossed constants, made only when a native returns a
+    /// borrowed slice.
+    pub(crate) fn const_slice_offset(
+        &self,
+        module: ModuleId,
+        matches: &dyn Fn(&'static dyn core::any::Any) -> bool,
+    ) -> Option<u32> {
+        let statics = self.const_statics.get(module.0 as usize)?;
+        let at = statics
+            .slices
+            .iter()
+            .position(|kept| kept.is_some_and(matches))?;
+        u32::try_from(at).ok()
+    }
+
     /// Remember that the slice constant at `offset` of module `module`
     /// crosses as `kept`.
     pub(crate) fn keep_const_slice(

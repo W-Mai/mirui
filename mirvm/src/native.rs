@@ -207,6 +207,12 @@ pub trait NativeVm {
     fn recycle_string_buf(&mut self, buf: String) {
         drop(buf);
     }
+    /// The offset of the calling module's slice constant whose kept copy
+    /// `kept` accepts, if one crossed.
+    fn const_slice_offset(&self, kept: &dyn Fn(&'static dyn Any) -> bool) -> Option<u32> {
+        let _ = kept;
+        None
+    }
     /// `(len, element slots)` of the calling module's vector `handle`.
     fn vec_shape(&self, handle: Val) -> Result<(u32, u16), Trap> {
         let _ = handle;
@@ -691,6 +697,20 @@ impl NativeAbi for VmAbi {
         };
         vm.keep_const_slice(slots[0], kept);
         Ok(slice)
+    }
+    fn put_static_slice<T: 'static>(
+        cx: &mut NativeCx<'_>,
+        slice: &'static [T],
+    ) -> Option<[Val; 2]> {
+        let offset = cx.vm.as_deref()?.const_slice_offset(&|kept| {
+            kept.downcast_ref::<&'static [T]>().is_some_and(|kept| {
+                core::ptr::eq(kept.as_ptr(), slice.as_ptr()) && kept.len() == slice.len()
+            })
+        })?;
+        Some([
+            Val::reference(crate::val::RefRegion::Const, 0, offset),
+            Val::u32(u32::try_from(slice.len()).ok()?),
+        ])
     }
     fn get_vec<T: mirui::api::ApiValue>(
         cx: &mut NativeCx<'_>,

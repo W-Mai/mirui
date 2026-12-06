@@ -11,8 +11,8 @@ error[E0277]: the trait bound `std::string::String: From<mirui::ui::Prop<_>>` is
              From<&std::string::String>
              From<&str>
              From<Box<str>>
-             From<Cow<'_, str>>
              From<char>
+             From<std::borrow::Cow<'_, str>>
 note: required by a bound in `mirui::__macro_support::ForwardProp::__mirui_prepare_field`
   --> $WORKSPACE/src/ui/construction.rs
    |
