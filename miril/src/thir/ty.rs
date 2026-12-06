@@ -11,23 +11,25 @@ pub use crate::resolve_names::{FloatTy, IntTy};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyVar(pub u32);
 
-/// A native type from an API description. `arg` names a described type
-/// given as its first generic argument (`StylePreset<Button>`), which
-/// makes it a different type, as in Rust; other arguments are erased.
+/// A native type from an API description. `arg` is its first generic
+/// argument when the catalog describes the type at it (`Signal<u32>`,
+/// `StylePreset<Button>`), which makes it a different type, as in Rust; a
+/// default `()` argument and other arguments are erased.
 #[derive(Clone, Copy, Debug)]
 pub struct ExternTy {
     pub namespace: &'static str,
     pub desc: &'static TypeDesc,
-    pub arg: Option<&'static str>,
+    pub arg: Option<&'static mirui_schema::api::TyRef>,
 }
 
 impl ExternTy {
     /// The [`ExternTy::arg`] of a described type path's arguments.
-    pub fn arg_of(args: &'static [mirui_schema::api::TyRef]) -> Option<&'static str> {
-        match args.first() {
-            Some(mirui_schema::api::TyRef::Named(p)) => Some(p.name),
-            _ => None,
-        }
+    pub fn arg_of(
+        args: &'static [mirui_schema::api::TyRef],
+    ) -> Option<&'static mirui_schema::api::TyRef> {
+        use mirui_schema::api::TyRef;
+        args.first()
+            .filter(|a| !matches!(a, TyRef::Unit | TyRef::Param(_) | TyRef::Generic(_)))
     }
 }
 
@@ -260,7 +262,7 @@ impl fmt::Display for Ty {
                 write!(f, ") -> {r}")
             }
             Ty::Extern(e) => match e.arg {
-                Some(arg) => write!(f, "{}<{arg}>", e.desc.name),
+                Some(arg) => write!(f, "{}<{}>", e.desc.name, ty_ref_name(arg)),
                 None => write!(f, "{}", e.desc.name),
             },
             Ty::Model(m) if m.prepared => write!(f, "{}", m.desc.name),
@@ -269,5 +271,30 @@ impl fmt::Display for Ty {
             Ty::Infer(_) => write!(f, "_"),
             Ty::Error => write!(f, "{{error}}"),
         }
+    }
+}
+
+/// How a described type argument reads in Rust.
+fn ty_ref_name(t: &mirui_schema::api::TyRef) -> String {
+    use mirui_schema::api::TyRef;
+    match t {
+        TyRef::Bool => "bool".into(),
+        TyRef::Char => "char".into(),
+        TyRef::I8 => "i8".into(),
+        TyRef::I16 => "i16".into(),
+        TyRef::I32 => "i32".into(),
+        TyRef::I64 => "i64".into(),
+        TyRef::Isize => "isize".into(),
+        TyRef::U8 => "u8".into(),
+        TyRef::U16 => "u16".into(),
+        TyRef::U32 => "u32".into(),
+        TyRef::U64 => "u64".into(),
+        TyRef::Usize => "usize".into(),
+        TyRef::F32 => "f32".into(),
+        TyRef::F64 => "f64".into(),
+        TyRef::Str => "&str".into(),
+        TyRef::String => "String".into(),
+        TyRef::Named(p) => p.name.into(),
+        other => format!("{other:?}"),
     }
 }

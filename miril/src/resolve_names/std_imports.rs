@@ -20,6 +20,7 @@ const BUILTIN_MACROS: &[&str] = &[
     "eprint",
     "eprintln",
     "format",
+    "format_args",
     "include_bytes",
     "include_str",
     "matches",

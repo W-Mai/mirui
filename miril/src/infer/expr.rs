@@ -40,6 +40,11 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Lowering the builder calls a `style!` expansion makes: in a
     /// constant they stand for the `'static` lists native `style!` builds.
     pub style_builders: bool,
+    /// The first argument of the native call being lowered, typed before
+    /// its instantiation was chosen ([`FnCx::instantiated_call`]).
+    pub pending_arg: Option<Expr>,
+    /// The variable a `.update(..)` call being lowered is called on.
+    pub update_receiver: Option<String>,
     /// The `ui!(compose ..)` instances whose templates are being expanded,
     /// innermost last.
     pub niche_frames: Vec<super::ui::NicheFrame>,
@@ -311,6 +316,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             tmp: 0,
             in_const: false,
             style_builders: false,
+            pending_arg: None,
+            update_receiver: None,
             niche_frames: Vec::new(),
             or_binds: Vec::new(),
             deferred: Vec::new(),
@@ -2455,10 +2462,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             _ => return None,
         }
-        let setter =
-            self.cx
-                .catalog
-                .find_method(x.namespace, x.desc.name, &format!("set_{}", item.name))?;
+        let setter = self.cx.extern_method(&x, &format!("set_{}", item.name))?;
         Some((base, setter))
     }
 
@@ -2469,19 +2473,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
         x: &ExternTy,
         name: &str,
     ) -> Option<mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>> {
-        let getter = self
-            .cx
-            .catalog
-            .find_method(x.namespace, x.desc.name, name)?;
+        let getter = self.cx.extern_method(x, name)?;
         let mirui_schema::api::CallableRef::Method { item, .. } = getter.item else {
             return None;
         };
         if item.receiver != mirui_schema::api::Receiver::Ref || !item.params.is_empty() {
             return None;
         }
-        self.cx
-            .catalog
-            .find_method(x.namespace, x.desc.name, &format!("set_{name}"))?;
+        self.cx.extern_method(x, &format!("set_{name}"))?;
         Some(getter)
     }
 
@@ -2874,7 +2873,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     mirui_schema::api::TypeKind::Packed { fields, .. }
                         if fields.iter().any(|fd| fd.name == name) =>
                     {
-                        self.cx.catalog.find_method(x.namespace, x.desc.name, &name)
+                        self.cx.extern_method(x, &name)
                     }
                     mirui_schema::api::TypeKind::Opaque { .. } => self.handle_field(x, &name),
                     _ => None,
@@ -3840,6 +3839,88 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
+    /// `Type::f(..)` on a native generic type the catalog describes at
+    /// several type arguments (`Signal::new(v)`): the instantiation the
+    /// expected type names, else the one whose first parameter takes the
+    /// first argument, an unsuffixed literal taking its default type
+    /// (`i32`, `f64`), as Rust infers it.
+    fn instantiated_call(
+        &mut self,
+        x: &crate::thir::ty::ExternTy,
+        candidates: Vec<(
+            mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>,
+            &'static mirui_schema::api::TyRef,
+        )>,
+        args: &[&syn::Expr],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let call =
+            |this: &mut Self,
+             entry: &mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>| {
+                this.native_call(
+                    entry.namespace,
+                    entry.id.unwrap_or(0),
+                    entry.item,
+                    None,
+                    args,
+                    span,
+                )
+            };
+        if let Some(Ty::Extern(e)) = expected.map(|t| self.shallow(t))
+            && e.namespace == x.namespace
+            && e.desc.name == x.desc.name
+            && let Some((entry, _)) = candidates.iter().find(|(_, a)| Some(*a) == e.arg)
+        {
+            return call(self, entry);
+        }
+        let first_param = |entry: &mirui_schema::api::CatalogEntry<
+            mirui_schema::api::CallableRef,
+        >| match entry.item {
+            mirui_schema::api::CallableRef::Method { item, .. } => {
+                item.params.first().map(|p| p.ty)
+            }
+            _ => None,
+        };
+        let Some(first) = args.first() else {
+            return call(self, &candidates[0].0);
+        };
+        let value = self.expr(first, None);
+        let t = self.shallow(&value.ty);
+        let default = if self.vars.is_int_var(&t) {
+            Some(Ty::Int(IntTy::I32))
+        } else if self.vars.is_float_var(&t) {
+            Some(Ty::Float(FloatTy::F64))
+        } else {
+            None
+        };
+        let mut chosen = None;
+        for (entry, _) in &candidates {
+            let Some(p) = first_param(entry) else {
+                continue;
+            };
+            let pt = self.cx.ty_from_ref(&p, span);
+            let fits = match &default {
+                Some(d) => pt == *d,
+                None => {
+                    let snapshot = self.vars.clone();
+                    let ok = self.vars.unify(&t, &pt);
+                    self.vars = snapshot;
+                    ok
+                }
+            };
+            if fits {
+                chosen = Some(*entry);
+                break;
+            }
+        }
+        let entry = chosen.unwrap_or(candidates[0].0);
+        self.pending_arg = Some(value);
+        let e = call(self, &entry);
+        self.pending_arg = None;
+        e
+    }
+
     pub(crate) fn assoc_target(
         &mut self,
         owner: Ty,
@@ -3868,7 +3949,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         entry.item,
                     ));
                 }
-                if let Some(entry) = self.cx.catalog.find_method(x.namespace, x.desc.name, name) {
+                if let Some(entry) = self.cx.extern_method(x, name) {
                     return Some(ValueTarget::ExternCall(
                         owner.clone(),
                         entry.namespace,
@@ -4662,6 +4743,16 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 if let Some(e) = self.described_from_call(&owner, &item, args, span) {
                     return e;
                 }
+                if let Ty::Extern(x) = &owner
+                    && x.arg.is_none()
+                    && let mirui_schema::api::CallableRef::Method { item: f, .. } = item
+                    && f.receiver == mirui_schema::api::Receiver::None
+                {
+                    let candidates = self.cx.extern_instantiations(x, f.name);
+                    if !candidates.is_empty() {
+                        return self.instantiated_call(x, candidates, args, expected, span);
+                    }
+                }
                 self.native_call(ns, id, item, None, args, span)
             }
             ValueTarget::ExternVariant(owner, v) => {
@@ -4905,7 +4996,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         // `Trait::f(..)` on a native type: its described impl of the trait.
         if let Ty::Extern(x) = &self_ty
-            && let Some(entry) = self.cx.catalog.find_method(x.namespace, x.desc.name, name)
+            && let Some(entry) = self.cx.extern_method(x, name)
         {
             let rest = if receiver.is_some() { &args[1..] } else { args };
             return self.native_call(

@@ -42,7 +42,16 @@ impl FnCx<'_, '_> {
                 })
                 .collect::<Vec<_>>()
         });
-        self.method_on(recv, &name, &args, turbofish, expected, span)
+        let outer = std::mem::replace(
+            &mut self.update_receiver,
+            match m.receiver.as_ref() {
+                syn::Expr::Path(p) if name == "update" => p.path.get_ident().map(|i| i.to_string()),
+                _ => None,
+            },
+        );
+        let e = self.method_on(recv, &name, &args, turbofish, expected, span);
+        self.update_receiver = outer;
+        e
     }
 
     pub fn method_on(
@@ -309,7 +318,7 @@ impl FnCx<'_, '_> {
                     );
                 }
                 if let Ty::Extern(x) = &t
-                    && let Some(entry) = self.cx.catalog.find_method(x.namespace, x.desc.name, name)
+                    && let Some(entry) = self.cx.extern_method(x, name)
                 {
                     return self.native_call(
                         entry.namespace,
@@ -319,6 +328,14 @@ impl FnCx<'_, '_> {
                         args,
                         span,
                     );
+                }
+                if let Ty::Extern(x) = &t
+                    && name == "update"
+                    && x.desc.name == "Signal"
+                    && let [f] = args
+                    && self.cx.extern_method(x, "get_untracked").is_some()
+                {
+                    return self.signal_update(cur, f, span);
                 }
             }
             // Auto-deref.
@@ -623,7 +640,17 @@ impl FnCx<'_, '_> {
                 self.erased_fills.push((span, var.clone(), desc.name));
             }
         }
+        let mut pending = self.pending_arg.take();
         for (a, p) in args.iter().zip(desc.params.iter()) {
+            if let Some(value) = pending.take() {
+                let t = self.native_ty(&closures, &p.ty, span);
+                let value = self.coerce(value, &t);
+                lowered.push(match p.ty {
+                    TyRef::String => super::expr::literal_string(value),
+                    _ => value,
+                });
+                continue;
+            }
             if let Some(c) = self.native_closure_arg(&mut closures, a, &p.ty, span) {
                 lowered.push(c);
                 continue;
@@ -658,6 +685,66 @@ impl FnCx<'_, '_> {
             ret,
             span,
         )
+    }
+
+    /// `signal.update(f)`: `f` runs on a copy of the value, which is then
+    /// set, notifying as native `update` does. Native holds the signal's
+    /// borrow while `f` runs, so a closure reading the signal itself would
+    /// panic there; it is rejected.
+    fn signal_update(&mut self, signal: Expr, f: &syn::Expr, span: Span) -> Expr {
+        let reads_itself = match (&self.update_receiver, f) {
+            (Some(name), syn::Expr::Closure(c)) => mentions(&c.body, name),
+            _ => false,
+        };
+        if reads_itself {
+            self.push_diag(
+                crate::diag::Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "this closure uses the signal it updates",
+                )
+                .help(
+                    "native `update` holds the signal's borrow while the closure runs, so \
+                     using the signal inside it panics; read the value with `get` before \
+                     `update`",
+                ),
+            );
+            return err_expr(span);
+        }
+        if let syn::Expr::Closure(c) = f {
+            let problem = if c.inputs.len() != 1 {
+                Some("the closure passed to `update` takes one parameter, `&mut T`")
+            } else if let syn::Pat::Type(t) = &c.inputs[0]
+                && !matches!(t.ty.as_ref(), syn::Type::Reference(r) if r.mutability.is_some())
+            {
+                Some("the closure passed to `update` receives `&mut T`")
+            } else if !matches!(c.output, syn::ReturnType::Default) {
+                Some("the closure passed to `update` must return `()`")
+            } else {
+                None
+            };
+            if let Some(message) = problem {
+                self.error(codes::TYPE_MISMATCH, span, message);
+                return err_expr(span);
+            }
+        }
+        let sp = proc_macro2::Span::call_site();
+        let value = quote::quote_spanned!(sp=> &mut __mirui_value);
+        let inlined = match super::builtin::inline_call(f, &[value], sp) {
+            Ok(e) => e,
+            Err(message) => {
+                self.error(codes::TYPE_MISMATCH, span, message);
+                return err_expr(span);
+            }
+        };
+        let s = proc_macro2::Ident::new("__mirui_signal", sp);
+        let signal = self.autoref(signal, false);
+        let body: syn::Expr = syn::parse_quote_spanned!(sp=> {
+            let mut __mirui_value = #s.get_untracked();
+            let __mirui_returned: () = #inlined;
+            #s.set(__mirui_value)
+        });
+        self.with_bindings(vec![(s, signal, false)], &body, Some(&Ty::Unit), span)
     }
 
     /// `Clone::clone(&x)` and friends on built-in Copy types.
@@ -747,10 +834,7 @@ impl FnCx<'_, '_> {
         }
         // A native type's described `Default` impl (derived or written).
         if let Ty::Extern(x) = &t
-            && let Some(entry) = self
-                .cx
-                .catalog
-                .find_method(x.namespace, x.desc.name, "default")
+            && let Some(entry) = self.cx.extern_method(x, "default")
         {
             return Some(self.native_call(
                 entry.namespace,
@@ -1050,3 +1134,15 @@ pub(crate) const MUT_SLICE_METHODS: &[&str] = &[
     "copy_within",
     "iter_mut",
 ];
+
+/// Whether `e` names `ident` anywhere in its tokens.
+fn mentions(e: &syn::Expr, ident: &str) -> bool {
+    fn go(tokens: proc_macro2::TokenStream, ident: &str) -> bool {
+        tokens.into_iter().any(|t| match t {
+            proc_macro2::TokenTree::Ident(i) => i == ident,
+            proc_macro2::TokenTree::Group(g) => go(g.stream(), ident),
+            _ => false,
+        })
+    }
+    go(quote::quote!(#e), ident)
+}

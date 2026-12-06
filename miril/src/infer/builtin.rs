@@ -1323,7 +1323,9 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
-            "format" => self.format_macro(&mac.tokens, None, span),
+            // `format_args!` where a value is displayed (a text binding):
+            // the formatted string it displays as.
+            "format" | "format_args" => self.format_macro(&mac.tokens, None, span),
             "write" | "writeln" => {
                 let parsed = (|input: syn::parse::ParseStream| {
                     let dst: syn::Expr = input.parse()?;

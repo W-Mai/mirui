@@ -898,10 +898,9 @@ impl<'a> Cx<'a> {
             Res::Extern(ExternRes::Type(ns, desc)) => Ty::Extern(ExternTy {
                 namespace: ns,
                 desc,
-                arg: match args.first() {
-                    Some(Ty::Extern(a)) => Some(a.desc.name),
-                    _ => None,
-                },
+                arg: args
+                    .first()
+                    .and_then(|a| self.described_arg(ns, desc, a, span)),
             }),
             Res::Extern(ExternRes::Model(namespace, desc)) => Ty::Model(ModelTy {
                 namespace,
@@ -1029,6 +1028,116 @@ impl<'a> Cx<'a> {
                 Ty::Error
             }
         }
+    }
+
+    /// The described type argument of `ns::desc` that is `arg`: the first
+    /// argument of an impl's self type the catalog describes the type at.
+    fn described_arg(
+        &mut self,
+        ns: &'static str,
+        desc: &'static TypeDesc,
+        arg: &Ty,
+        span: Span,
+    ) -> Option<&'static TyRef> {
+        if matches!(arg, Ty::Unit | Ty::Error) {
+            return None;
+        }
+        let mut seen: Vec<&'static TyRef> = Vec::new();
+        for d in self.catalog.descriptions() {
+            for (_, c) in d.callables() {
+                if let mirui_schema::api::CallableRef::Method { owner, .. } = c
+                    && let TyRef::Named(p) = &owner.self_ty
+                    && p.namespace == ns
+                    && p.name == desc.name
+                    && let Some(a) = ExternTy::arg_of(p.args)
+                    && !seen.contains(&a)
+                {
+                    seen.push(a);
+                }
+            }
+        }
+        seen.into_iter().find(|a| {
+            let mut diags = std::mem::take(&mut self.diags);
+            let t = self.ty_from_ref(a, span);
+            std::mem::swap(&mut self.diags, &mut diags);
+            t == *arg
+        })
+    }
+
+    /// The described method or associated function `name` of `x`, at the
+    /// instantiation of its type argument when the catalog describes
+    /// several.
+    pub(crate) fn extern_method(
+        &self,
+        x: &ExternTy,
+        name: &str,
+    ) -> Option<mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>> {
+        let mut first = None;
+        for d in self.catalog.descriptions() {
+            for (id, c) in d.callables() {
+                let mirui_schema::api::CallableRef::Method { owner, item } = c else {
+                    continue;
+                };
+                let TyRef::Named(p) = &owner.self_ty else {
+                    continue;
+                };
+                if item.name != name || p.namespace != x.namespace || p.name != x.desc.name {
+                    continue;
+                }
+                let entry = mirui_schema::api::CatalogEntry {
+                    namespace: d.namespace,
+                    id: Some(id),
+                    item: c,
+                };
+                let at = ExternTy::arg_of(p.args);
+                if x.arg.is_none() || at == x.arg {
+                    if x.arg.is_some() || at.is_none() {
+                        return Some(entry);
+                    }
+                    first.get_or_insert(entry);
+                } else if at.is_none() {
+                    first.get_or_insert(entry);
+                }
+            }
+        }
+        first
+    }
+
+    /// The described instantiations of `x`'s associated function `name`,
+    /// as `(entry, type argument)`, when the catalog describes it at more
+    /// than one.
+    pub(crate) fn extern_instantiations(
+        &self,
+        x: &ExternTy,
+        name: &str,
+    ) -> Vec<(
+        mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>,
+        &'static TyRef,
+    )> {
+        let mut out = Vec::new();
+        for d in self.catalog.descriptions() {
+            for (id, c) in d.callables() {
+                let mirui_schema::api::CallableRef::Method { owner, item } = c else {
+                    continue;
+                };
+                let TyRef::Named(p) = &owner.self_ty else {
+                    continue;
+                };
+                if item.name == name
+                    && p.namespace == x.namespace
+                    && p.name == x.desc.name
+                    && let Some(a) = ExternTy::arg_of(p.args)
+                {
+                    let entry = mirui_schema::api::CatalogEntry {
+                        namespace: d.namespace,
+                        id: Some(id),
+                        item: c,
+                    };
+                    out.push((entry, a));
+                }
+            }
+        }
+        if out.len() < 2 { Vec::new() } else { out }
     }
 
     pub(crate) fn extern_ty(&self, ns: &'static str, desc: &'static TypeDesc) -> Ty {
