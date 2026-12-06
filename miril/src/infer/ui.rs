@@ -936,6 +936,9 @@ impl FnCx<'_, '_> {
                         Class::Image => {
                             "give the widget an `Image (..)` child, which shows the same image"
                         }
+                        Class::TextPath => {
+                            "a dynamic module cannot make the `PathId` a `TextPath` follows yet"
+                        }
                         _ => "set it in native code, or leave it out of the dynamic module",
                     }),
                 );
@@ -1278,10 +1281,6 @@ impl FnCx<'_, '_> {
                         "border".to_string(),
                         vec![StepArg::Into(color), StepArg::Into(width)],
                     )),
-                    // `.text_path(..)` of the native builder.
-                    Class::TextPath => {
-                        steps.push(("text_path".to_string(), vec![StepArg::Into(a.value)]));
-                    }
                     // Applied after the build.
                     _ => {}
                 },
@@ -2560,7 +2559,6 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
             | Class::Capacity { preedit: false }
             | Class::Paragraph
             | Class::ParagraphPart(_)
-            | Class::TextPath
             | Class::Property(_),
         ) => true,
         (

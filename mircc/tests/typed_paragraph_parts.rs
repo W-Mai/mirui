@@ -82,3 +82,17 @@ fn paragraph_parts_write_over_the_paragraph_like_native() {
         dump_tree(&vm.world, vm_root)
     );
 }
+
+/// `path:` needs a `TextPath` over a `PathId`, which a dynamic module has
+/// no described way to make yet: an error at the attribute.
+#[test]
+fn text_paths_are_rejected_until_a_module_can_make_one() {
+    let source = "#[compose(export)] fn panel() -> Entity {
+            ui! { Text (\"along\", path: 1) }
+        }";
+    let Err(error) = Compiler::new().with_new_pipeline().compile_str(source) else {
+        panic!("accepted `path:`");
+    };
+    let error = error.to_string();
+    assert!(error.contains("`path`"), "{error}");
+}
