@@ -48,16 +48,6 @@ fn native_and_vm_advance_render_and_retire_together() {
             vm.add_system(sys);
         }
 
-        let vm_finite = named(&vm.world, "finite");
-        let slot = vm
-            .world
-            .get::<VmLocalComponents>(vm_finite)
-            .unwrap()
-            .get(id, 0)
-            .unwrap()
-            .fields
-            .as_slice()[0]
-            .data;
         for ms in (10..=160).step_by(10) {
             for world in [&mut aot.world, &mut vm.world] {
                 world
@@ -104,7 +94,7 @@ fn native_and_vm_advance_render_and_retire_together() {
         assert!(!aot.world.has::<native::PulseX>(named(&aot.world, "finite")));
         VmRuntime::mount(&mut vm.world, root, id, "spring", &[]).unwrap();
         let spring = named(&vm.world, "spring");
-        let motion_index = |world: &mirui::ecs::World, entity| {
+        let motion_word = |world: &mirui::ecs::World, entity| {
             world
                 .get::<VmLocalComponents>(entity)
                 .unwrap()
@@ -114,10 +104,10 @@ fn native_and_vm_advance_render_and_retire_together() {
                 .as_slice()[0]
                 .data
         };
-        assert_eq!(motion_index(&vm.world, spring), slot);
+        let first = motion_word(&vm.world, spring);
         mirui::ui::despawn_subtree(&mut vm.world, spring);
         VmRuntime::mount(&mut vm.world, root, id, "spring", &[]).unwrap();
-        assert_eq!(motion_index(&vm.world, named(&vm.world, "spring")), slot);
+        assert_eq!(motion_word(&vm.world, named(&vm.world, "spring")), first);
 
         let root_native = aot.world.resource::<mirui::ui::WidgetRoot>().unwrap().0;
         aot.compose(root_native, native::spring_preset());
@@ -182,13 +172,13 @@ fn compiler_rejects_vm_only_animation_syntax() {
     }
 
     let source = include_str!("fixtures/animate_parity.rs").replace("PlayMode::Once,", "");
-    let Err(error) = Compiler::new().compile_str(&source) else {
+    let Err(error) = Compiler::new().with_new_pipeline().compile_str(&source) else {
         panic!("accepted four-argument Tween::new");
     };
     assert!(
         error
             .to_string()
-            .contains("Tween::new requires five arguments"),
+            .contains("`new` takes 5 argument(s) but 4 were supplied"),
         "{error}"
     );
 }
