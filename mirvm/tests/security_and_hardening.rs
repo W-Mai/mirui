@@ -1407,3 +1407,35 @@ fn verifier_checks_mount_walk() {
         );
     }
 }
+
+#[test]
+fn walks_verify_at_the_root_of_a_blueprint() {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    // A row or an arm mounted in place may start with a walk, as it may
+    // start with a branch: no widget of its own around it.
+    for walk in [
+        BlueprintOp::MountWalk {
+            count_fn_idx: 0,
+            item_bp_idx: 1,
+            var_arg_idx: 0,
+        },
+        BlueprintOp::BindReactiveWalk {
+            count_fn_idx: 0,
+            item_bp_idx: 1,
+            var_arg_idx: 0,
+        },
+    ] {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        let count = vec![Inst::new(Op::PushSmallI32, 2, 0), Inst::op(Op::ReturnVal)];
+        builder.add_function("count", FunctionFlags::NONE, 0, 0, 1, count);
+        builder.add_blueprint(vec![walk, BlueprintOp::End]);
+        builder.add_blueprint(vec![BlueprintOp::End]);
+        assert_eq!(
+            verify_module(&builder.encode(), &limits).map(|_| ()),
+            Ok(())
+        );
+    }
+}

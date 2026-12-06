@@ -5531,6 +5531,8 @@ pub fn verify_module<'a>(
                         }
                     }
                 }
+                // A walk may stand at the root of a blueprint mounted in
+                // place, as a branch may; a `$` one is checked at mount.
                 BlueprintOp::BindReactiveWalk {
                     count_fn_idx,
                     item_bp_idx,
@@ -5541,8 +5543,7 @@ pub fn verify_module<'a>(
                     item_bp_idx,
                     var_arg_idx,
                 } => {
-                    if depth == 0
-                        || count_fn_idx >= fn_count
+                    if count_fn_idx >= fn_count
                         || item_bp_idx >= bp_count
                         || is_style_class(item_bp_idx)
                         || var_arg_idx >= 8

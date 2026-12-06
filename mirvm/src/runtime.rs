@@ -6025,7 +6025,16 @@ impl VmRuntime {
                 item_bp_idx,
                 var_arg_idx,
             } => {
-                st.require_widget()?;
+                // The rows' effect lives on a widget of the module: one
+                // this blueprint spawned, or the one a row or an arm of
+                // the module is mounted in.
+                if st.bp_depth <= 1
+                    && world
+                        .get::<VmEntityOwner>(current)
+                        .is_none_or(|owner| owner.0 != st.module_id)
+                {
+                    return Err(VmError::InvalidEntity);
+                }
                 let region = mirui::__macro_support::declare_sibling_region(world, current);
                 self.pending_effects.push(st.effect(
                     current,
