@@ -4,7 +4,7 @@ use mirui::core::timer::Timer;
 use mirui::ecs::{DeltaTimeMs, Entity, MonoClock, SystemSlot};
 use mirui::types::Fixed;
 use mirui::ui::{Hidden, IdMap};
-use mirvm::runtime::VmLocalComponents;
+use mirvm::runtime::local_component_entities;
 use mirvm::{MirvmAppExt, Module, Val, VmError, VmRuntime};
 
 #[path = "fixtures/scheduled_parity.rs"]
@@ -71,14 +71,9 @@ fn identical_source_runs_in_native_and_dynamic_schedulers() {
             .get::<native::Spin>(entity(&aot.world, "moving"))
             .unwrap()
             .speed;
-        let vm_speed = vm
-            .world
-            .get::<VmLocalComponents>(entity(&vm.world, "moving"))
-            .unwrap()
-            .get(id, 0)
-            .unwrap()
-            .fields
-            .as_slice()[0];
+        let vm_speed =
+            VmRuntime::local_component_fields(&vm.world, entity(&vm.world, "moving"), id, 0)
+                .unwrap()[0];
         assert_eq!(aot_speed, Fixed::from_int(3 + 2 * frame as i32));
         assert_eq!(vm_speed, Val::fixed(aot_speed));
         assert_eq!(clock.pulses(), frame as i32);
@@ -387,14 +382,9 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
         }),
         0
     );
-    let index = app
-        .world
-        .resource::<mirvm::runtime::VmComponentIndex>()
-        .unwrap();
-    let active = index.entities(id, 0)[0];
-    let spin = app.world.get::<VmLocalComponents>(active).unwrap();
+    let active = local_component_entities(&app.world, id, 0)[0];
     assert_eq!(
-        spin.get(id, 0).unwrap().fields.as_slice(),
+        VmRuntime::local_component_fields(&app.world, active, id, 0).unwrap(),
         &[Val::fixed(Fixed::from_int(49))]
     );
     assert_eq!(

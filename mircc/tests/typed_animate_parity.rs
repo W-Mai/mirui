@@ -9,7 +9,7 @@ use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::{Entity, MonoClock};
 use mirui::ui::{Children, Style, WidgetRoot};
-use mirvm::runtime::VmLocalComponents;
+use mirvm::runtime::local_component;
 use mirvm::{MirvmAppExt, Module, VmRuntime};
 
 #[path = "fixtures/typed_animate.rs"]
@@ -125,9 +125,7 @@ fn typed_animations_advance_render_and_retire_like_native() {
                 );
                 assert_eq!(
                     aot.world.has::<native::PulseX>(native),
-                    vm.world
-                        .get::<VmLocalComponents>(dynamic)
-                        .is_some_and(|l| l.get(id, PULSE).is_some()),
+                    local_component(&vm.world, dynamic, id, PULSE).is_some(),
                     "{name} at {ms}"
                 );
             }
@@ -138,16 +136,14 @@ fn typed_animations_advance_render_and_retire_like_native() {
                 vm.world.get::<Style>(vm_grow).unwrap().layout.height,
                 "grow at {ms}"
             );
-            let vm_local = vm.world.get::<VmLocalComponents>(vm_grow);
             assert_eq!(
                 aot.world.has::<native::GrowY>(native_grow),
-                vm_local.is_some_and(|l| l.get(id, GROW).is_some()),
+                local_component(&vm.world, vm_grow, id, GROW).is_some(),
                 "grow at {ms}"
             );
             assert_eq!(
                 aot.world.get::<native::Reached>(native_grow).map(|r| r.0),
-                vm_local
-                    .and_then(|l| l.get(id, REACHED))
+                local_component(&vm.world, vm_grow, id, REACHED)
                     .map(|r| r.fields.as_slice()[0].data as i32),
                 "reached at {ms}"
             );
@@ -196,9 +192,7 @@ fn typed_animations_advance_render_and_retire_like_native() {
                 assert_eq!(width(&aot.world), width(&vm.world), "{name}");
                 assert_eq!(
                     aot.world.has::<native::PulseX>(named(&aot.world, name)),
-                    vm.world
-                        .get::<VmLocalComponents>(named(&vm.world, name))
-                        .is_some_and(|l| l.get(id, PULSE).is_some()),
+                    local_component(&vm.world, named(&vm.world, name), id, PULSE).is_some(),
                     "{name}"
                 );
             }
@@ -292,9 +286,7 @@ fn an_animation_used_from_another_module_is_typed() {
         );
         assert_eq!(
             aot.world.has::<modules::motion::SlideX>(a),
-            vm.world
-                .get::<VmLocalComponents>(v)
-                .is_some_and(|l| l.get(id, 0).is_some()),
+            local_component(&vm.world, v, id, 0).is_some(),
             "at {ms}"
         );
     }

@@ -2,7 +2,7 @@ use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::{Entity, MonoClock};
 use mirui::ui::{IdMap, Style};
-use mirvm::runtime::VmLocalComponents;
+use mirvm::runtime::local_component;
 use mirvm::{MirvmAppExt, Module, VmRuntime};
 
 #[path = "fixtures/animate_parity.rs"]
@@ -68,11 +68,7 @@ fn native_and_vm_advance_render_and_retire_together() {
                 );
                 assert_eq!(
                     aot.world.has::<native::PulseX>(native),
-                    vm.world
-                        .get::<VmLocalComponents>(dynamic)
-                        .unwrap()
-                        .get(id, 0)
-                        .is_some()
+                    local_component(&vm.world, dynamic, id, 0).is_some()
                 );
             }
 
@@ -95,14 +91,7 @@ fn native_and_vm_advance_render_and_retire_together() {
         VmRuntime::mount(&mut vm.world, root, id, "spring", &[]).unwrap();
         let spring = named(&vm.world, "spring");
         let motion_word = |world: &mirui::ecs::World, entity| {
-            world
-                .get::<VmLocalComponents>(entity)
-                .unwrap()
-                .get(id, 0)
-                .unwrap()
-                .fields
-                .as_slice()[0]
-                .data
+            VmRuntime::local_component_fields(world, entity, id, 0).unwrap()[0].data
         };
         let first = motion_word(&vm.world, spring);
         mirui::ui::despawn_subtree(&mut vm.world, spring);
@@ -139,13 +128,8 @@ fn native_and_vm_advance_render_and_retire_together() {
         let next = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, root, next, "spring", &[]).unwrap();
         assert!(
-            vm.world
-                .get::<VmLocalComponents>(named(&vm.world, "spring"))
-                .unwrap()
-                .get(next, 0)
-                .unwrap()
-                .fields
-                .as_slice()[0]
+            VmRuntime::local_component_fields(&vm.world, named(&vm.world, "spring"), next, 0)
+                .unwrap()[0]
                 .data
                 <= 3
         );

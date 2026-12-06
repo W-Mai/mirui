@@ -14,7 +14,7 @@ use mirui::ecs::{DeltaTimeMs, Entity, MonoClock, World};
 use mirui::input::event::gesture::GestureEvent;
 use mirui::prelude::{CommandCapacity, EventCapacity, Fixed, Setup, StyleSheet};
 use mirui::ui::IdMap;
-use mirvm::runtime::VmLocalComponents;
+use mirvm::runtime::local_component;
 use mirvm::{MirvmAppExt, Module, ModuleResourcesPlugin, Val, VmError, VmRuntime};
 
 #[path = "fixtures/install_and_event.rs"]
@@ -102,10 +102,7 @@ fn named_tap_matches_native_and_discards_commands_on_trap_with(typed: bool) {
             vm.read_model_field(slot, "value").unwrap(),
             Val::i32(expected)
         );
-        let mark = vm
-            .world
-            .get::<VmLocalComponents>(entity(&vm.world))
-            .and_then(|components| components.get(id, 0));
+        let mark = local_component(&vm.world, entity(&vm.world), id, 0);
         assert_eq!(mark.is_some(), divisor == 0);
     }
 }
@@ -454,10 +451,7 @@ fn named_value_and_hover_callbacks_receive_notification_payloads_with(typed: boo
     emit(&mut vm);
     let slot = vm.module_model_slot(id, "Counter").unwrap();
     assert_eq!(vm.read_model_field(slot, "value").unwrap(), Val::i32(5));
-    let mark = vm
-        .world
-        .get::<VmLocalComponents>(entity(&vm.world))
-        .and_then(|components| components.get(id, 0));
+    let mark = local_component(&vm.world, entity(&vm.world), id, 0);
     assert!(mark.is_none());
 }
 

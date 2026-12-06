@@ -688,7 +688,7 @@ fn hot_reload_rollback_restores_surviving_local_components() {
     app.step();
 
     // Reparent the inner View directly under host `root` so it survives Step 6 mount despawn
-    // while keeping its `VmLocalComponents` and `VmComponentIndex` registration.
+    // while keeping its module component's row and its place among the type's entities.
     let mount_col = app.world.get::<mirui::ui::Children>(root).unwrap().0[0];
     let survivor = app.world.get::<mirui::ui::Children>(mount_col).unwrap().0[0];
     app.world
@@ -703,33 +703,30 @@ fn hot_reload_rollback_restores_surviving_local_components() {
         .push(survivor);
     app.world.get_mut::<mirui::ui::Parent>(survivor).unwrap().0 = root;
 
-    let original_type_id = app
-        .world
-        .get::<mirvm::runtime::VmLocalComponents>(survivor)
+    let original_type_id = mirvm::runtime::local_components_of(&app.world, survivor, handle.id())
+        .next()
         .expect("survivor local comp")
-        .0[0]
         .type_id;
 
     // Reloading v2 fails during remount and must roll back `survivor`'s local component & index!
     assert!(app.reload_module(&handle, &mod2).is_err());
-    let restored = app
-        .world
-        .get::<mirvm::runtime::VmLocalComponents>(survivor)
-        .expect("surviving local component must be restored on rollback");
-    assert_eq!(restored.0.len(), 1);
-    assert_eq!(restored.0[0].type_id, original_type_id);
+    let restored =
+        mirvm::runtime::local_components_of(&app.world, survivor, handle.id()).collect::<Vec<_>>();
     assert_eq!(
-        restored.0[0].fields.as_slice()[0].as_i32(),
+        restored.len(),
+        1,
+        "surviving local component must be restored on rollback"
+    );
+    assert_eq!(restored[0].type_id, original_type_id);
+    assert_eq!(
+        restored[0].fields.as_slice()[0].as_i32(),
         Ok(7),
         "restored field value must match pre-reload snapshot"
     );
-    let indexed = app
-        .world
-        .resource::<mirvm::runtime::VmComponentIndex>()
-        .expect("index")
-        .entities(handle.id(), original_type_id);
+    let indexed =
+        mirvm::runtime::local_component_entities(&app.world, handle.id(), original_type_id);
     assert!(
         indexed.contains(&survivor),
-        "VmComponentIndex must re-index surviving entity after rollback"
+        "the type's entities must include the surviving entity after rollback"
     );
 }

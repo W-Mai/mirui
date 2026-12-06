@@ -9,7 +9,7 @@ use mirui::app::App;
 use mirui::ecs::{DeltaTimeMs, Entity};
 use mirui::ui::{IdMap, Style};
 use mirvm::format::{Inst, Op};
-use mirvm::runtime::VmLocalComponents;
+use mirvm::runtime::local_component;
 use mirvm::{MirvmAppExt, Module, VmRuntime};
 
 #[path = "fixtures/typed_motion_component.rs"]
@@ -102,10 +102,7 @@ fn motions_in_components_step_and_retire_like_native() {
                 "frame {frame}, {name}"
             );
             let native_has = aot.world.has::<native::Pulse>(aot_rows[i]);
-            let vm_has = vm
-                .world
-                .get::<VmLocalComponents>(vm_rows[i])
-                .is_some_and(|l| l.get(id, pulse_id).is_some());
+            let vm_has = local_component(&vm.world, vm_rows[i], id, pulse_id).is_some();
             assert_eq!(native_has, vm_has, "frame {frame}, {name}");
             retired[i] |= frame > 0 && !native_has;
         }

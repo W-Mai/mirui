@@ -107,9 +107,7 @@ impl QueryCursor {
             Some(comp) => world.component_entities(crate::ecs_bridge::component_type_id(comp)),
             None => match crate::ecs_bridge::native_component(driver, natives) {
                 Some(ty) => world.component_entities(ty),
-                None => world
-                    .resource::<crate::runtime::VmComponentIndex>()
-                    .map_or(&[][..], |index| index.entities(module, driver)),
+                None => crate::runtime::local_component_entities(world, module, driver),
             },
         };
         for &entity in &entities[self.next.min(entities.len())..] {
@@ -2516,7 +2514,7 @@ fn op_local_comp_field(
             frame.pop(&rt.vstack)
         };
     }
-    use crate::runtime::VmLocalComponents;
+    use crate::runtime::{local_component, local_component_mut};
 
     let value = if inst.op == Op::LocalCompStoreField {
         Some(pop!()?)
@@ -2536,10 +2534,7 @@ fn op_local_comp_field(
         if !schema.accepts(value) {
             return Err(VmError::TypeMismatch);
         }
-        let field = world
-            .write()?
-            .get_mut::<VmLocalComponents>(entity)
-            .and_then(|components| components.get_mut(module_id, inst.imm))
+        let field = local_component_mut(world.write()?, entity, module_id, inst.imm)
             .and_then(|instance| instance.fields.as_mut_slice().get_mut(field_idx))
             .ok_or(VmError::TypeMismatch)?;
         let string_value = if value.tag == ValTag::EnumPayload as u8 {
@@ -2568,10 +2563,7 @@ fn op_local_comp_field(
         }
         *field = value;
     } else {
-        let value = world
-            .get()?
-            .get::<VmLocalComponents>(entity)
-            .and_then(|components| components.get(module_id, inst.imm))
+        let value = local_component(world.get()?, entity, module_id, inst.imm)
             .and_then(|instance| instance.fields.as_slice().get(field_idx))
             .copied()
             .ok_or(VmError::TypeMismatch)?;

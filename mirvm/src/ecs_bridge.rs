@@ -17,7 +17,7 @@ use mirui::ui::{
 
 use crate::error::VmError;
 use crate::format::ModuleView;
-use crate::runtime::{ModuleId, VmLocalComponents, VmRuntime};
+use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{ScratchBuf, TempArena, Val, ValTag, decode_wire};
 use mirui_schema::color::ColorTokenId;
 use mirui_schema::enchant::EnchantId;
@@ -108,9 +108,7 @@ pub(crate) fn in_query_scope(world: &World, module: ModuleId, entity: Entity) ->
     world.is_alive(entity)
         && match world.get::<crate::runtime::VmEntityOwner>(entity) {
             Some(owner) => owner.0 == module,
-            None => world
-                .get::<VmLocalComponents>(entity)
-                .is_some_and(|cs| cs.0.iter().any(|c| c.module_id == module)),
+            None => crate::runtime::has_module_component(world, entity, module),
         }
 }
 
@@ -126,9 +124,7 @@ pub(crate) fn has_component(
             Some(comp) => world.has_type(entity, component_type_id(comp)),
             None => match native_component(id, natives) {
                 Some(ty) => world.has_type(entity, ty),
-                None => world
-                    .get::<VmLocalComponents>(entity)
-                    .is_some_and(|cs| cs.get(module, id).is_some()),
+                None => crate::runtime::local_component(world, entity, module, id).is_some(),
             },
         }
 }

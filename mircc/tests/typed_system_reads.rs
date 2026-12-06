@@ -13,7 +13,6 @@ use mirui::app::App;
 use mirui::ecs::{DeltaTimeMs, Entity, World};
 use mirui::input::event::focus::FocusState;
 use mirui::ui::IdMap;
-use mirvm::runtime::VmLocalComponents;
 use mirvm::{MirvmAppExt, Val, VmRuntime};
 use support::Headless;
 use support::conformance::{compile_with, dump_tree};
@@ -159,14 +158,8 @@ fn resource_references_and_row_patterns_run_like_native() {
             .unwrap();
         let (count, flag) = (out.count, out.flag);
         let group = entity(&vm.world, "group");
-        let fields = vm
-            .world
-            .get::<VmLocalComponents>(group)
+        let fields = VmRuntime::local_component_fields(&vm.world, group, id, 2)
             .unwrap()
-            .get(id, 2)
-            .unwrap()
-            .fields
-            .as_slice()
             .to_vec();
         assert_eq!(fields[0], Val::u32(count), "{motion:?}");
         assert_eq!(fields[1], Val::bool(flag), "{motion:?}");

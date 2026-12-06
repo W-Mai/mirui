@@ -3,7 +3,7 @@ use mirui::app::App;
 use mirui::types::Fixed;
 use mirui::ui::{IdMap, despawn_subtree};
 use mirvm::format::BlueprintOp;
-use mirvm::runtime::{VmComponentIndex, VmFieldStorage, VmLocalComponents};
+use mirvm::runtime::{VmFieldStorage, local_component, local_component_entities};
 use mirvm::{Module, VmRuntime, val::Val};
 
 // The modules' sources compile as native modules too.
@@ -59,25 +59,21 @@ fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {
         world.resource::<VmRuntime>().unwrap().module_revision(id),
         Some(2)
     );
-    assert_eq!(
-        world.resource::<VmComponentIndex>().unwrap().count(id, 3),
-        1
-    );
+    assert_eq!(local_component_entities(world, id, 3).len(), 1);
 
     let ids = world.resource::<IdMap>().unwrap();
     let parent = ids.get("parent").unwrap();
     let child = ids.get("child").unwrap();
     let defaults = ids.get("defaults").unwrap();
-    let locals = world.get::<VmLocalComponents>(child).unwrap();
     assert_eq!(
-        locals.get(id, 1).unwrap().fields.as_slice(),
+        VmRuntime::local_component_fields(world, child, id, 1).unwrap(),
         &[Val::fixed(Fixed::from_int(3))]
     );
     assert_eq!(
-        locals.get(id, 2).unwrap().fields.as_slice(),
+        VmRuntime::local_component_fields(world, child, id, 2).unwrap(),
         &[Val::fixed(Fixed::from_int(13)), Val::bool(true)]
     );
-    let big = &locals.get(id, 3).unwrap().fields;
+    let big = &local_component(world, child, id, 3).unwrap().fields;
     assert!(matches!(big, VmFieldStorage::Spilled(_)));
     assert_eq!(
         big.as_slice(),
@@ -91,36 +87,18 @@ fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {
         ]
     );
     assert!(matches!(
-        world
-            .get::<VmLocalComponents>(defaults)
-            .unwrap()
-            .get(id, 2)
-            .unwrap()
-            .fields,
+        local_component(world, defaults, id, 2).unwrap().fields,
         VmFieldStorage::Inline { len: 2, .. }
     ));
 
-    let index = world.resource::<VmComponentIndex>().unwrap();
-    assert_eq!(index.entities(id, 0), &[parent]);
-    assert_eq!(index.count(id, 2), 2);
-    assert_eq!(index.entities(id, 3), &[child]);
+    assert_eq!(local_component_entities(world, id, 0), &[parent]);
+    assert_eq!(local_component_entities(world, id, 2).len(), 2);
+    assert_eq!(local_component_entities(world, id, 3), &[child]);
     assert!(world.despawn(defaults));
-    assert_eq!(
-        world
-            .resource::<VmComponentIndex>()
-            .unwrap()
-            .entities(id, 2),
-        &[child]
-    );
+    assert_eq!(local_component_entities(world, id, 2), &[child]);
     despawn_subtree(world, parent);
     for type_id in 0..4 {
-        assert_eq!(
-            world
-                .resource::<VmComponentIndex>()
-                .unwrap()
-                .count(id, type_id),
-            0
-        );
+        assert_eq!(local_component_entities(world, id, type_id).len(), 0);
     }
 }
 
@@ -205,13 +183,7 @@ fn initializes_option_enum_entity_transition_and_transient_text() {
     )
     .unwrap();
     let entity = world.resource::<IdMap>().unwrap().get("fields").unwrap();
-    let fields = world
-        .get::<VmLocalComponents>(entity)
-        .unwrap()
-        .get(id, 0)
-        .unwrap()
-        .fields
-        .as_slice();
+    let fields = VmRuntime::local_component_fields(world, entity, id, 0).unwrap();
     assert_eq!(fields[0].enum_discriminant(), Ok(1));
     assert_eq!(fields[1].as_entity(), Some(root));
     let text = fields[2].as_string_slot().unwrap();

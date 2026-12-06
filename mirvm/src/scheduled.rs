@@ -28,7 +28,7 @@ use crate::format::{
     TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
 };
 use crate::resources::sync_token_now;
-use crate::runtime::{LoadedModule, VmComponentIndex, install_pending_effects};
+use crate::runtime::{LoadedModule, install_pending_effects, local_component_entities};
 use crate::val::{HandleKind, ValTag};
 use crate::{ComposeTarget, FnId, Module, ModuleId, MountSpec, Val, VmError, VmRuntime};
 use mirui_schema::ecs::BuiltinCompId;
@@ -643,11 +643,7 @@ impl DynamicBinding {
             })
             || desc.required_locals[..usize::from(desc.required_local_count)]
                 .iter()
-                .any(|&id| {
-                    world
-                        .resource::<VmComponentIndex>()
-                        .is_none_or(|index| index.count(self.module, id) == 0)
-                })
+                .any(|&id| local_component_entities(world, self.module, id).is_empty())
     }
 
     fn trap(&self, error: VmError) {

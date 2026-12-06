@@ -8,7 +8,7 @@ use mirui::app::App;
 use mirui::ecs::{DeltaTimeMs, Entity};
 use mirui::ui::IdMap;
 use mirvm::format::{Inst, Op};
-use mirvm::runtime::VmLocalComponents;
+use mirvm::runtime::local_component;
 use mirvm::{MirvmAppExt, Module, Val, VmRuntime};
 
 #[path = "fixtures/typed_system_parity.rs"]
@@ -94,9 +94,8 @@ fn systems_run_alike_natively_and_in_the_vm() {
                 continue;
             }
             let local = |type_id: u16| {
-                vm.world
-                    .get::<VmLocalComponents>(vm_row)
-                    .and_then(|l| l.get(id, type_id).map(|c| c.fields.as_slice().to_vec()))
+                local_component(&vm.world, vm_row, id, type_id)
+                    .map(|c| c.fields.as_slice().to_vec())
             };
             assert_eq!(
                 (

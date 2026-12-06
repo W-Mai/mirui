@@ -704,7 +704,7 @@ mod tests {
     #[test]
     fn exported_motion_runs_after_explicit_registration() {
         use mirui::ui::{IdMap, Style};
-        use mirvm::runtime::VmLocalComponents;
+        use mirvm::runtime::local_component;
 
         let source = r#"
             #[component]
@@ -748,13 +748,7 @@ mod tests {
         app.compose(root, handle.mount("panel"));
         let entity = app.world.resource::<IdMap>().unwrap().get("pulse").unwrap();
         app.step();
-        assert!(
-            app.world
-                .get::<VmLocalComponents>(entity)
-                .unwrap()
-                .get(id, 0)
-                .is_some()
-        );
+        assert!(local_component(&app.world, entity, id, 0).is_some());
 
         app.install_module(id).unwrap();
         let pulse = app.module_system((id, "Pulse")).unwrap();
@@ -770,9 +764,8 @@ mod tests {
             app.world.get::<Style>(entity).unwrap().layout.width,
             Dimension::Px(Fixed::from_int(24))
         );
-        let components = app.world.get::<VmLocalComponents>(entity).unwrap();
-        assert!(components.get(id, 0).is_none());
-        assert!(components.get(id, 1).is_none());
+        assert!(local_component(&app.world, entity, id, 0).is_none());
+        assert!(local_component(&app.world, entity, id, 1).is_none());
     }
 
     #[test]
@@ -780,7 +773,7 @@ mod tests {
         use mirui::input::event::gesture::GestureEvent;
         use mirui::ui::Style;
         use mirui::ui::widgets::drop_shadow::DropShadow;
-        use mirvm::runtime::VmLocalComponents;
+        use mirvm::runtime::local_components_of;
 
         let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
@@ -797,9 +790,12 @@ mod tests {
                 .advance_ms(ms);
             host.app.step();
         };
+        let module = host.app.module("playground").unwrap().id();
         let field = |host: &PlaygroundHost<_, _>, name, index| {
             let entity = host.app.world.find_by_id(name).unwrap();
-            host.app.world.get::<VmLocalComponents>(entity).unwrap().0[0]
+            local_components_of(&host.app.world, entity, module)
+                .next()
+                .unwrap()
                 .fields
                 .as_slice()[index]
         };
@@ -807,7 +803,6 @@ mod tests {
             let card = host.app.world.find_by_id("beacon-card").unwrap();
             host.app.world.get::<Style>(card).unwrap().border_radius
         };
-        let module = host.app.module("playground").unwrap().id();
         let report = reload(&mut host, presets::ECS_LAB, BundleTheme::EcsLab);
         assert!(report.capabilities.contains(&"ECS_SYSTEMS"));
         assert_eq!(
@@ -1284,7 +1279,7 @@ mod tests {
 
     #[test]
     fn ecs_lab_reschedules_timer_period_on_hot_reload() {
-        use mirvm::runtime::VmLocalComponents;
+        use mirvm::runtime::local_components_of;
 
         let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
@@ -1299,9 +1294,13 @@ mod tests {
                 .advance_ms(ms);
             host.app.step();
         };
+        // A reload keeps the module's id.
+        let module = host.app.module("playground").unwrap().id();
         let beats = |host: &PlaygroundHost<_, _>| {
             let entity = host.app.world.find_by_id("beat").unwrap();
-            host.app.world.get::<VmLocalComponents>(entity).unwrap().0[0]
+            local_components_of(&host.app.world, entity, module)
+                .next()
+                .unwrap()
                 .fields
                 .as_slice()[0]
                 .as_i32()

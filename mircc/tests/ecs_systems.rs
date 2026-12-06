@@ -9,7 +9,7 @@ use mirui::ui::state::{InteractionState, UserState};
 use mirui::ui::widgets::{Text, TextContent, WidgetTransform};
 use mirui::ui::{Children, ComputedRect, Hidden, HitTarget, IdMap, OffscreenRender, Parent, Style};
 use mirvm::error::TrapCode;
-use mirvm::runtime::VmLocalComponents;
+use mirvm::runtime::local_component;
 use mirvm::{Module, Val, VmError, VmRuntime};
 
 #[path = "../../tests/support/tracking_allocator.rs"]
@@ -29,8 +29,7 @@ fn entity(world: &mirui::ecs::World, id: &str) -> Entity {
 /// Run a system once and read what it left in the `Out` component of `sink`.
 fn run(world: &mut mirui::ecs::World, id: mirvm::ModuleId, sink: Entity, name: &str) -> [Val; 4] {
     VmRuntime::call_named(world, id, name, &[]).unwrap();
-    let local = world.get::<VmLocalComponents>(sink).unwrap();
-    let fields = local.get(id, 4).unwrap().fields.as_slice();
+    let fields = VmRuntime::local_component_fields(world, sink, id, 4).unwrap();
     [fields[0], fields[1], fields[2], fields[3]]
 }
 
@@ -151,13 +150,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     let native_count = aot.world.get::<native::Out>(aot_group).unwrap().count;
     tap(&mut app.world, group);
     assert_eq!(
-        app.world
-            .get::<VmLocalComponents>(group)
-            .unwrap()
-            .get(id, 4)
-            .unwrap()
-            .fields
-            .as_slice()[0],
+        VmRuntime::local_component_fields(&app.world, group, id, 4).unwrap()[0],
         Val::u32(native_count)
     );
 
@@ -241,19 +234,20 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     });
     assert_eq!(copy_allocations, 0);
 
-    let local = app.world.get::<VmLocalComponents>(moving).unwrap();
     assert_eq!(
-        local.get(id, 2).unwrap().fields.as_slice()[1],
+        VmRuntime::local_component_fields(&app.world, moving, id, 2).unwrap()[1],
         Val::bool(true)
     );
-    assert_eq!(local.get(id, 3).unwrap().fields.as_slice()[4], Val::i32(6));
+    assert_eq!(
+        VmRuntime::local_component_fields(&app.world, moving, id, 3).unwrap()[4],
+        Val::i32(6)
+    );
     assert_eq!(
         run(&mut app.world, id, group, "update_local")[3],
         Val::i32(7)
     );
-    let local = app.world.get::<VmLocalComponents>(moving).unwrap();
     assert_eq!(
-        local.get(id, 2).unwrap().fields.as_slice()[1],
+        VmRuntime::local_component_fields(&app.world, moving, id, 2).unwrap()[1],
         Val::bool(false)
     );
 
@@ -293,23 +287,11 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     );
     assert!(app.world.is_alive(hidden));
     assert!(!app.world.has::<Hidden>(moving));
-    assert!(
-        app.world
-            .get::<VmLocalComponents>(moving)
-            .unwrap()
-            .get(id, 2)
-            .is_some()
-    );
+    assert!(local_component(&app.world, moving, id, 2).is_some());
 
     VmRuntime::call_named(&mut app.world, id, "remove", &[]).unwrap();
     assert!(!app.world.has::<HitTarget>(moving));
-    assert!(
-        app.world
-            .get::<VmLocalComponents>(moving)
-            .unwrap()
-            .get(id, 2)
-            .is_none()
-    );
+    assert!(local_component(&app.world, moving, id, 2).is_none());
     focus(&mut app.world, group);
     app.world.insert(host, Parent(group));
     app.world.get_mut::<Children>(group).unwrap().0.push(host);

@@ -8,7 +8,6 @@ use mirui::ecs::{Entity, World};
 use mirui::types::Fixed;
 use mirui::ui::IdMap;
 use mirvm::format::{Inst, Op};
-use mirvm::runtime::VmLocalComponents;
 use mirvm::{Module, Val, VmRuntime};
 
 const SOURCE: &str = r#"
@@ -90,8 +89,9 @@ fn entity(world: &World, id: &str) -> Entity {
 
 /// The fields of each local component of `entity`, by type id.
 fn fields(world: &World, id: mirvm::ModuleId, entity: Entity, type_id: u16) -> Vec<Val> {
-    let local = world.get::<VmLocalComponents>(entity).unwrap();
-    local.get(id, type_id).unwrap().fields.as_slice().to_vec()
+    VmRuntime::local_component_fields(world, entity, id, type_id)
+        .unwrap()
+        .to_vec()
 }
 
 /// Run `systems` in order, then read `Spin` of a, b, c and `Out` of the group.
