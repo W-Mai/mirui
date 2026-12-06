@@ -1730,6 +1730,30 @@ fn signal_get_set_through_handles() {
     let mut cx = NativeCx::pure().with_handles(&mut handles);
     r.call(set, &mut cx, &[slot, Val::i32(9)], &mut []).unwrap();
     assert_eq!(signal.get_untracked(), 9);
+
+    // `Signal<String>` takes and gives its text through string slots.
+    use mirui::api::ApiType;
+    use mirui::core::reactive::Signal;
+    let text = Signal::new(String::from("old"));
+    let mut strings = Strings::default();
+    let slot =
+        mirvm::native::NativeHandles::put(&mut handles, std::rc::Rc::new(text.clone())).unwrap();
+    let ty = <Signal<String> as ApiType>::TY;
+    let set = r.find_method_of(&ty, "set", &mut |_| true).unwrap();
+    let get = r.find_method_of(&ty, "get", &mut |_| true).unwrap();
+    let (set, get) = (
+        link(&r, "mirui", set.id.unwrap()),
+        link(&r, "mirui", get.id.unwrap()),
+    );
+    let new = strings.alloc("new").unwrap();
+    let mut cx = NativeCx::pure()
+        .with_handles(&mut handles)
+        .with_strings(&mut strings);
+    r.call(set, &mut cx, &[slot, new], &mut []).unwrap();
+    let mut out = [Val::UNIT];
+    r.call(get, &mut cx, &[slot], &mut out).unwrap();
+    assert_eq!(text.get_untracked(), "new");
+    assert_eq!(strings.read(out[0]).unwrap(), "new");
 }
 
 #[test]
@@ -3141,7 +3165,15 @@ fn exact_owner_queries_tell_instantiations_and_overloads_apart() {
     use mirui::api::{ApiType, TyRef};
     use mirui::core::reactive::Signal;
     let r = registry();
-    for ty in [<Signal<i32> as ApiType>::TY, <Signal<u32> as ApiType>::TY] {
+    for ty in [
+        <Signal<i32> as ApiType>::TY,
+        <Signal<u32> as ApiType>::TY,
+        <Signal<String> as ApiType>::TY,
+        <Signal<u8> as ApiType>::TY,
+        <Signal<u64> as ApiType>::TY,
+        <Signal<()> as ApiType>::TY,
+        <Signal<mirui::core::i18n::Locale> as ApiType>::TY,
+    ] {
         let entry = r.find_method_of(&ty, "get", &mut |_| true).unwrap();
         let CallableRef::Method { owner, .. } = entry.item else {
             panic!("{ty:?}");
