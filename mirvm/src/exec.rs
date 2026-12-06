@@ -3017,9 +3017,26 @@ fn op_native_call(
             rets,
         };
         let live_end = frame.stack_base;
+        // A string or vector changed in place through a model field updates
+        // that model: refused where models are read-only, published by the
+        // next commit like a store.
+        let model_field = match params {
+            0 => None,
+            _ => crate::lang::model_receiver(rt, view, module_id, live_end, id, rt.vstack[start]),
+        };
+        if model_field.is_some() {
+            world.permits(crate::Access::Model)?;
+        }
         if let Err(code) = crate::lang::run(rt, view, module_id, scoped, frame.base, live_end, call)
         {
             trap!(code);
+        }
+        if let Some((slot, field)) = model_field
+            && let Some(slot) = rt
+                .get_model_slot_mut(slot)
+                .filter(|slot| slot.owner_module == Some(module_id))
+        {
+            slot.mark_dirty(field)?;
         }
         frame.reserve(rets)?;
         return Ok(());

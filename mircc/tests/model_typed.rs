@@ -109,3 +109,72 @@ fn a_fallible_method_commits_as_a_result() {
     assert_eq!(commits("Bag::reject"), [Inst::COMMIT_RESULT]);
     assert_eq!(commits("Bag::add"), [0]);
 }
+
+/// Each method only changes a field in place, never stores it.
+const IN_PLACE: &str = r#"
+        #[model(export)]
+        pub struct Log {
+            #[observe]
+            pub text: String,
+            #[observe]
+            pub items: Vec<i32>,
+        }
+
+        #[model]
+        impl Log {
+            pub fn new() -> Self {
+                Self { text: String::from("a"), items: Vec::new() }
+            }
+
+            pub fn append(&mut self) {
+                self.text.push_str("b");
+            }
+
+            pub fn wipe(&mut self) {
+                self.text.clear();
+            }
+
+            pub fn add(&mut self) {
+                self.items.push(7);
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(Log)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "text", capacity: 16, "T={}", m.text())
+                    Text (id: "count", capacity: 16, "N={}", m.items().len())
+                    Button (id: "append", "append") on Tap { m.append(); }
+                    Button (id: "wipe", "wipe") on Tap { m.wipe(); }
+                    Button (id: "add", "add") on Tap { m.add(); }
+                }
+            }
+        }
+    "#;
+
+#[test]
+fn in_place_changes_through_a_model_field_notify() {
+    let compiler = Compiler::new().with_new_pipeline();
+    let module = compile_with(&compiler, IN_PLACE).unwrap_or_else(|error| panic!("{error}"));
+    let mut app: Headless = App::headless(160, 120);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).expect("load").id();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");
+    app.step();
+    assert_eq!(text(&app.world, "text").as_deref(), Some("T=a"));
+    assert_eq!(text(&app.world, "count").as_deref(), Some("N=0"));
+    let mut now = 0;
+    let mut press = |app: &mut Headless, id: &str| {
+        now += 10_000;
+        tap(app, id, now);
+        app.step();
+    };
+    press(&mut app, "append");
+    assert_eq!(text(&app.world, "text").as_deref(), Some("T=ab"));
+    press(&mut app, "wipe");
+    assert_eq!(text(&app.world, "text").as_deref(), Some("T="));
+    press(&mut app, "add");
+    assert_eq!(text(&app.world, "count").as_deref(), Some("N=1"));
+}

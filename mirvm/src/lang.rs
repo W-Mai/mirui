@@ -161,6 +161,61 @@ const MODEL_WRITES: &[&str] = &[
     "ModelList::try_push",
 ];
 
+/// The intrinsics that change the string or vector their first argument
+/// names in place. Reached through a model field, they update that model.
+const RECEIVER_WRITES: &[&str] = &[
+    "String::clear",
+    "String::insert",
+    "String::insert_str",
+    "String::pop",
+    "String::push",
+    "String::push_str",
+    "String::remove",
+    "String::truncate",
+    "Vec::clear",
+    "Vec::drain_settle",
+    "Vec::extend_from_slice",
+    "Vec::insert",
+    "Vec::pop",
+    "Vec::push",
+    "Vec::remove",
+    "Vec::swap_remove",
+    "Vec::take_at",
+    "Vec::truncate",
+];
+
+/// The model field intrinsic `id` changes in place: the first model
+/// reference on the way from its first argument `receiver` to the string or
+/// vector it names. `None` for intrinsics that change no receiver and for a
+/// receiver not reached through a model.
+pub(crate) fn model_receiver(
+    rt: &VmRuntime,
+    view: ModuleView<'_>,
+    module: ModuleId,
+    live_end: usize,
+    id: u32,
+    receiver: Val,
+) -> Option<(crate::model::ModelSlotId, u16)> {
+    if !INTRINSICS
+        .get(id as usize)
+        .is_some_and(|name| RECEIVER_WRITES.contains(name))
+    {
+        return None;
+    }
+    let mut v = receiver;
+    for _ in 0..8 {
+        let (region, key, offset) = v.as_reference()?;
+        if region == crate::val::RefRegion::Model {
+            return Some((
+                crate::model::ModelSlotId(u32::from(key)),
+                u16::try_from(offset).ok()?,
+            ));
+        }
+        v = ref_read(rt, view, module, live_end, v, 0)?;
+    }
+    None
+}
+
 /// The model intrinsics a read-only run may call.
 #[cfg(test)]
 const MODEL_READS: &[&str] = &[
