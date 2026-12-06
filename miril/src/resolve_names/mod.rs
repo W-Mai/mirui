@@ -617,6 +617,9 @@ impl<'a> Resolver<'a> {
     /// flat (any module path names them); functions and module constants
     /// are looked up at their path.
     fn lookup_extern(&self, ns_name: &'static str, module: u32, name: &str, ns: Ns) -> Option<Res> {
+        if let Some(res) = self.lookup_reexport(ns_name, module, name, ns) {
+            return Some(res);
+        }
         match ns {
             Ns::Type => self
                 .catalog
@@ -640,6 +643,37 @@ impl<'a> Resolver<'a> {
                     .and_then(|e| Some(Res::Extern(ExternRes::Callable(e.namespace, e.id?))))
             }
         }
+    }
+
+    /// `name` inside the extern module `module` of `ns_name` when the
+    /// description re-exports an item of another namespace there
+    /// (`render::scene::MirxColor` is `mirx::types::Color`): the item at
+    /// the target path in that namespace, under its own name.
+    fn lookup_reexport(
+        &self,
+        ns_name: &'static str,
+        module: u32,
+        name: &str,
+        ns: Ns,
+    ) -> Option<Res> {
+        let d = self.catalog.description(ns_name)?;
+        let base = self.module_path(module);
+        let full = if base.is_empty() {
+            name.to_string()
+        } else {
+            format!("{base}::{name}")
+        };
+        let alias = d
+            .aliases
+            .iter()
+            .find(|a| a.namespace.is_some() && a.path == full)?;
+        let target_ns = alias.namespace?;
+        let (target_module, leaf) = match alias.target.rsplit_once("::") {
+            Some((m, leaf)) => (m, leaf),
+            None => ("", alias.target),
+        };
+        let module = self.intern_module(target_module);
+        self.lookup_extern(target_ns, module, leaf, ns)
     }
 
     pub fn enum_variant(&self, enum_id: DefId, name: &str) -> Option<DefId> {
