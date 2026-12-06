@@ -128,16 +128,25 @@ pub struct Described {
     pub widgets: std::collections::BTreeMap<String, super::compose::WidgetShape>,
 }
 
-/// Whether `f` is a `#[system]` or `#[event]` typed code compiles: no
+/// Whether `f` is a `#[system]`, `#[timer]` or `#[event]` typed code
+/// compiles: no
 /// generics, no result (an event handler may return `bool`, which decides
 /// a bubbling event as a native `bool` callback does), and every parameter a `query!` over local or
 /// described components, a `model!` of a local model, a `res!`,
 /// `res!(mut ..)` or `res!(optional ..)` the API catalog describes or a `commands!` used only for local or described components; an event
 /// handler may also take its described `event!`, its `entity!()` and
-/// scalar installation parameters.
+/// scalar installation parameters; a timer takes only `model!`,
+/// `entity!()` and `commands!`.
 pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
     let event = super::has_attr(&f.attrs, "event");
-    let role = if event { "event" } else { "system" };
+    let timer = super::has_attr(&f.attrs, "timer");
+    let role = if event {
+        "event"
+    } else if timer {
+        "timer"
+    } else {
+        "system"
+    };
     let last = |ty: &syn::Type, set: &BTreeSet<String>| {
         matches!(ty, syn::Type::Path(p)
             if p.path.segments.last().is_some_and(|s| set.contains(&s.ident.to_string())))
@@ -168,6 +177,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 return false;
             };
             match parse_role_type(&pt.ty) {
+                Ok(ComposeParamKind::Query(_)) if timer => false,
                 Ok(ComposeParamKind::Query(q)) => {
                     q.items.iter().all(|item| match item {
                         QueryItemIr::Entity(_) => true,
@@ -179,11 +189,11 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                     ComposeParamKind::ResourceRead(ty)
                     | ComposeParamKind::ResourceMut(ty)
                     | ComposeParamKind::ResourceOptional(ty),
-                ) => last(&ty, &described.resources),
+                ) => !timer && last(&ty, &described.resources),
                 Ok(ComposeParamKind::Event(ty)) => {
                     event && (named(&ty, &locals.events) || last(&ty, &described.events))
                 }
-                Ok(ComposeParamKind::Entity) => event,
+                Ok(ComposeParamKind::Entity) => event || timer,
                 Ok(ComposeParamKind::Plain(ty)) => {
                     event && scalar(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 }

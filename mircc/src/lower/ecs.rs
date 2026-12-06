@@ -1488,7 +1488,7 @@ impl super::Lowerer {
             format!("{prefix}::{short_name}")
         };
         let typed = match context {
-            EcsFnContext::Scheduled if !desc.timer => self.typed_system(&name),
+            EcsFnContext::Scheduled => self.typed_system(&name),
             EcsFnContext::Typed(fn_idx) => Some(fn_idx),
             _ => None,
         };
@@ -1504,6 +1504,7 @@ impl super::Lowerer {
             ..Default::default()
         };
         let mut enum_signature = String::new();
+        let mut model_locals = Vec::new();
         let event_id = match context {
             EcsFnContext::Event(id, _) => Some(id),
             _ => None,
@@ -1584,7 +1585,7 @@ impl super::Lowerer {
                         ModelBinding::Host(model_name, import)
                     };
                     env.model_params.insert(pname, binding);
-                    fc.reserve_local()?;
+                    model_locals.push(fc.reserve_local()?);
                 }
                 ComposeParamKind::Plain(ty) => {
                     let type_name = type_short_name(ty);
@@ -1639,7 +1640,34 @@ impl super::Lowerer {
             desc.init_param_count += 1;
         }
         fc.compose_env = Some(env);
-        if let Some(fn_idx) = typed {
+        if let Some(fn_idx) = typed
+            && desc.timer
+            && params
+                .iter()
+                .any(|p| matches!(p.kind, ComposeParamKind::Entity))
+        {
+            // A typed timer takes its `model!` parameters and its entity in
+            // declaration order.
+            let mut models = model_locals.iter();
+            let mut argc = 0u8;
+            for param in params {
+                match param.kind {
+                    ComposeParamKind::ModelRead(_) => {
+                        let local = *models
+                            .next()
+                            .ok_or_else(|| invalid("timer model parameter"))?;
+                        fc.emit(Inst::new(Op::LoadLocal, local, 0));
+                    }
+                    ComposeParamKind::Entity => {
+                        fc.emit(Inst::op(Op::ReadSelfEntity));
+                    }
+                    _ => continue,
+                }
+                argc += 1;
+            }
+            fc.emit(Inst::new(Op::Call, argc, fn_idx));
+            fc.emit(Inst::op(Op::Pop));
+        } else if let Some(fn_idx) = typed {
             // The typed program holds the body; the roles above still
             // describe the system.
             fc.record_idle_requirements(body, &mut desc);
@@ -1649,7 +1677,9 @@ impl super::Lowerer {
             let signature = super::types::fnv1a64(enum_signature.as_bytes());
             return Ok((name, desc, signature));
         }
-        if let Some(fn_idx) = typed_handler {
+        if typed.is_some() {
+            // The timer entry above.
+        } else if let Some(fn_idx) = typed_handler {
             // The typed function takes the installation parameters and the
             // entity in declaration order; the rest it reads itself.
             let mut arg = 0u8;
