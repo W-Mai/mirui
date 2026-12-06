@@ -764,14 +764,14 @@ fn text_widget(name: &str) -> bool {
 
 /// Whether widget `w` keeps a component of its own beside its label
 /// (`Button`), whose fields its attributes write.
-fn has_label(w: &WidgetNodeIr) -> bool {
+pub(crate) fn has_label(w: &WidgetNodeIr) -> bool {
     mirui_schema::widget::widget_by_name(&w.name.to_string())
         .is_some_and(mirui_schema::widget::WidgetDescriptor::has_label)
 }
 
 /// Whether widget `w` inserts a described component of its own, built
 /// from its default with its fields written over it (`ProgressBar`).
-fn component_widget(w: &WidgetNodeIr) -> bool {
+pub(crate) fn component_widget(w: &WidgetNodeIr) -> bool {
     [
         "ProgressBar",
         "Slider",

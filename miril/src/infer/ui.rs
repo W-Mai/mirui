@@ -15,8 +15,8 @@ use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::compose::{
-    PageRoute, create_page, page_closure, page_route, page_widget, prop_reads, reactive_control,
-    route_call,
+    PageRoute, component_widget, create_page, has_label, page_closure, page_route, page_widget,
+    prop_reads, reactive_control, route_call,
 };
 use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
@@ -911,6 +911,28 @@ impl FnCx<'_, '_> {
         }
         let entity_ty = self.entity_ty(span)?;
         let plan = w.resolve();
+        // What the lowering does not apply is reported, not dropped.
+        for (authored, at) in plan.authored() {
+            if !lowers(w, authored) {
+                let at = Span::of(self.file, at);
+                let form = match authored.binding {
+                    Binding::Static => "",
+                    Binding::Reactive => "a `$` ",
+                    Binding::Responsive => "a `@` ",
+                };
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        at,
+                        format!(
+                            "{form}`{}` on `{name}` is not supported in a dynamic module yet",
+                            authored.name
+                        ),
+                    )
+                    .help("set it in native code, or leave it out of the dynamic module"),
+                );
+            }
+        }
         let parent = self.new_local("__mirui_parent", entity_ty.clone(), false, span);
         let entity = self.new_local("__mirui_widget", entity_ty, true, span);
         let route = page_widget(&name)
@@ -2457,6 +2479,46 @@ impl FnCx<'_, '_> {
             return self.described_into(e, x, span);
         }
         self.coerce(e, ty)
+    }
+}
+
+/// Whether the typed lowering applies attribute `a` of widget `w` as the
+/// native expansion does.
+fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
+    use mirui_schema::style::StyleTarget;
+    match (&a.binding, &a.class) {
+        (Binding::Static, Class::Style(spec)) => match spec.target {
+            StyleTarget::Layout | StyleTarget::Common => true,
+            StyleTarget::Button => has_label(w),
+            StyleTarget::Text => false,
+        },
+        (Binding::Static, Class::ComponentSetter | Class::Capacity { preedit: true }) => {
+            component_widget(w)
+        }
+        (Binding::Static, Class::Field) => {
+            has_label(w)
+                || component_widget(w)
+                || (page_widget(&w.name.to_string())
+                    && (a.name == "page" || a.name == "transition"))
+        }
+        (
+            Binding::Static,
+            Class::Id
+            | Class::PrimaryText
+            | Class::Frame { .. }
+            | Class::Gap
+            | Class::Border { .. }
+            | Class::Capacity { preedit: false }
+            | Class::Paragraph
+            | Class::Property(_),
+        ) => true,
+        (
+            Binding::Static | Binding::Reactive,
+            Class::Preset | Class::Classes | Class::Transform(_),
+        ) => true,
+        (Binding::Reactive, Class::Bound(_)) => true,
+        (Binding::Responsive, Class::Responsive(..)) => true,
+        _ => false,
     }
 }
 
