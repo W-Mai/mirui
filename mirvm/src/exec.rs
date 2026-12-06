@@ -4516,35 +4516,43 @@ impl crate::native::NativeVm for VmBridge<'_> {
                 got: slots.len().min(usize::from(u16::MAX)) as u16,
             });
         }
-        // The vector does not own its elements, so an element holding a
-        // string, vector or handle would outlive what it names.
+        // Text the call borrows for its own use cannot be stored.
         if slots.iter().any(|&value| {
-            VmRuntime::scope_entry(value).is_some()
-                || matches!(
-                    ValTag::from_u8(value.tag),
-                    Some(ValTag::ScratchStr | ValTag::TempArena | ValTag::Handle)
-                )
+            matches!(
+                ValTag::from_u8(value.tag),
+                Some(ValTag::ScratchStr | ValTag::TempArena)
+            )
         }) {
             return Err(Trap::Unsupported);
         }
+        // The vector owns its elements' strings, vectors and handles, and
+        // releases them when it is dropped, as one the module built would.
         let budget = self.rt.vm_limits.heap_bytes;
         let heap_trap = |_| Trap::HeapBudget;
         let handle = self
             .rt
             .heap
-            .alloc(self.module, elem_slots, false, budget)
+            .alloc(self.module, elem_slots, true, budget)
             .map_err(heap_trap)?;
+        for i in 0..len as usize {
+            let element = &slots[i * width..(i + 1) * width];
+            if let Err(code) = self.rt.heap.push(self.module, handle, element, budget) {
+                // The elements are still the call's; free the vector alone.
+                if let Some(idx) = self.rt.heap.free(self.module, handle) {
+                    let (_, data) = self.rt.heap.take_freed(idx);
+                    self.rt.heap.restore(idx, data);
+                }
+                return Err(heap_trap(code));
+            }
+        }
+        for &value in slots {
+            note_string_moved(self.rt, value);
+            self.rt.native_handles.keep_created(value);
+        }
         if self.scoped
             && let Some(entry) = VmRuntime::scope_entry(handle)
         {
             self.rt.string_scope.push(entry);
-        }
-        for i in 0..len as usize {
-            let element = &slots[i * width..(i + 1) * width];
-            if let Err(code) = self.rt.heap.push(self.module, handle, element, budget) {
-                self.rt.drop_value(self.module, handle);
-                return Err(heap_trap(code));
-            }
         }
         Ok(handle)
     }

@@ -2847,6 +2847,15 @@ impl VmRuntime {
         )
     }
 
+    /// Live dynamic strings `module` owns.
+    pub fn string_slots_used(&self, module: ModuleId) -> usize {
+        self.string_slots
+            .iter()
+            .flatten()
+            .filter(|slot| slot.owner_module == module)
+            .count()
+    }
+
     /// Heap bytes charged to `module` against `VmLimits::heap_bytes`.
     pub fn heap_bytes_used(&self, module: ModuleId) -> usize {
         self.heap.used_bytes(module)

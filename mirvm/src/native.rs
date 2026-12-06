@@ -218,8 +218,8 @@ pub trait NativeVm {
         Err(Trap::Unsupported)
     }
     /// A new vector of the calling module holding `len` elements of
-    /// `elem_slots` slots each, laid out in `slots`. Elements that own a
-    /// string, vector or handle are refused.
+    /// `elem_slots` slots each, laid out in `slots`; it owns the strings,
+    /// vectors and handles in them from then on.
     fn vec_new(&mut self, elem_slots: u16, len: u32, slots: &[Val]) -> Result<Val, Trap> {
         let _ = (elem_slots, len, slots);
         Err(Trap::Unsupported)

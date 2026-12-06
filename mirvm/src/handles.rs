@@ -99,6 +99,17 @@ impl VmHandles {
         }
     }
 
+    /// Keep the handle `value`, created by a native call in progress, past
+    /// the end of that call: it was stored where the module owns it.
+    pub fn keep_created(&mut self, value: Val) {
+        if let Some((id, generation)) = decode(value)
+            && self.is_live(id, generation)
+            && let Some(at) = self.created.iter().rposition(|&c| c == id)
+        {
+            self.created.swap_remove(at);
+        }
+    }
+
     /// Whether `value` is a handle `call` created and returned.
     pub fn created_in_call(&self, call: HandleCall, value: Val) -> bool {
         decode(value).is_some_and(|(id, generation)| {
