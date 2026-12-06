@@ -256,7 +256,7 @@ mod paint_contract_tests {
         assert_eq!(view.priority(), Some(61));
         assert_eq!(
             view.component_filter(),
-            Some(core::any::TypeId::of::<CurveStage>())
+            Some(crate::ecs::ComponentKey::of::<CurveStage>())
         );
         assert_eq!(
             view.invalidation(),

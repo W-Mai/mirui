@@ -368,7 +368,10 @@ mod tests {
             height: i32,
         ) {
             assert_eq!(view.name(), name);
-            assert_eq!(view.component_filter(), Some(core::any::TypeId::of::<T>()));
+            assert_eq!(
+                view.component_filter(),
+                Some(crate::ecs::ComponentKey::of::<T>())
+            );
             assert_eq!(view.priority(), Some(60));
             assert_eq!(view.invalidation(), ViewInvalidation::Visual);
             assert!(view.auto_attach().is_none());

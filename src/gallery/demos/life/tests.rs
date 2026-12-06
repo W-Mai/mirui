@@ -1,5 +1,3 @@
-use core::any::TypeId;
-
 use super::composition::build_widgets;
 use super::render::life_render;
 use super::runtime::{LifeStepDue, dims_from_px, life_step_system};
@@ -54,7 +52,10 @@ fn life_view_keeps_its_dispatch_contract() {
     let view = life_render::view();
     assert_eq!(view.name(), "LifeBoard");
     assert_eq!(view.priority(), Some(60));
-    assert_eq!(view.component_filter(), Some(TypeId::of::<LifeBoard>()));
+    assert_eq!(
+        view.component_filter(),
+        Some(crate::ecs::ComponentKey::of::<LifeBoard>())
+    );
 }
 
 #[test]

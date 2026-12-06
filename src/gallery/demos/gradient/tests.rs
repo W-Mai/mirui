@@ -1,5 +1,3 @@
-use core::any::TypeId;
-
 use super::render::{Gradient, gradient_render};
 use super::scene::{
     LINEAR_PANEL, LINEAR_STOPS, LOGICAL_HEIGHT, LOGICAL_WIDTH, RADIAL_DISC, RADIAL_STOPS,
@@ -12,7 +10,10 @@ fn gradient_view_keeps_its_dispatch_contract() {
     let view = gradient_render::view();
     assert_eq!(view.name(), "Gradient");
     assert_eq!(view.priority(), Some(60));
-    assert_eq!(view.component_filter(), Some(TypeId::of::<Gradient>()));
+    assert_eq!(
+        view.component_filter(),
+        Some(crate::ecs::ComponentKey::of::<Gradient>())
+    );
 }
 
 #[test]

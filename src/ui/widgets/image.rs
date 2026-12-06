@@ -942,7 +942,7 @@ mod tests {
         assert_eq!(descriptor.priority(), Some(70));
         assert_eq!(
             descriptor.component_filter(),
-            Some(core::any::TypeId::of::<Image>())
+            Some(crate::ecs::ComponentKey::of::<Image>())
         );
         assert!(descriptor.auto_attach().is_some());
         let render = descriptor.render().unwrap();

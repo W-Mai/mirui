@@ -128,6 +128,7 @@ pub struct VmComponentInstance {
 struct DespawnedMotions(Vec<(ModuleId, Val)>);
 
 mod local_components;
+mod views;
 pub use local_components::{
     VmComponentKeys, local_component, local_component_entities, local_components_of,
 };
@@ -289,6 +290,8 @@ pub(crate) struct LoadedModule {
     pub(crate) commit_selectors: Vec<Option<CommitSite>>,
     /// Runtime key of each event the module declares, fresh per revision.
     pub(crate) event_keys: Vec<u32>,
+    /// Registration ids of the module's views in the `ViewRegistry`.
+    views: Vec<u64>,
     app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
 }
@@ -3466,6 +3469,7 @@ impl VmRuntime {
             timer_bindings: Vec::new(),
             commit_selectors: commit_selectors(module.view().expect("verified module")),
             event_keys,
+            views: Vec::new(),
             module,
             model_slots: model_slots.clone(),
             app_listeners: Vec::new(),
@@ -3475,6 +3479,10 @@ impl VmRuntime {
         if let Err(error) = self.run_model_inits(world, id, &created) {
             self.unload_inner(world, id);
             return Err(error);
+        }
+        if let Some(loaded) = self.modules.iter_mut().find(|m| m.id == id) {
+            let view = loaded.module.view().expect("verified module");
+            loaded.views = views::register_module_views(world, id, view);
         }
         #[cfg(feature = "persistence")]
         self.sync_persistence(world, id);
@@ -4134,6 +4142,10 @@ impl VmRuntime {
 
         // 9. Commit: release removed model slots, snapshot-only dropped field handles, and replaced assets.
         commit_local_migration(world, old_local_components_snapshot);
+        let loaded = &mut self.modules[mod_pos];
+        views::remove_module_views(world, &mut loaded.views);
+        let view = loaded.module.view().expect("verified module");
+        loaded.views = views::register_module_views(world, module_id, view);
         for (i, &sid) in existing_slots.iter().enumerate() {
             if !claimed[i] {
                 self.release_model_slot(sid);
@@ -4485,6 +4497,7 @@ impl VmRuntime {
         for slot_id in self.item_slots_of(module_id) {
             self.release_model_slot(slot_id);
         }
+        views::remove_module_views(world, &mut loaded.views);
         remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);
         self.heap.release_module(module_id);

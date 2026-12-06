@@ -163,7 +163,7 @@ mod paint_contract_tests {
         assert_eq!(view.name(), "RasterContour");
         assert_eq!(
             view.component_filter(),
-            Some(core::any::TypeId::of::<RasterContour>())
+            Some(crate::ecs::ComponentKey::of::<RasterContour>())
         );
         assert_eq!(view.priority(), Some(61));
         assert_eq!(

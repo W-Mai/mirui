@@ -62,7 +62,7 @@ impl VmComponentKeys {
     }
 }
 
-fn key_of(world: &World, module_id: ModuleId, type_id: u16) -> Option<DynComponentId> {
+pub(super) fn key_of(world: &World, module_id: ModuleId, type_id: u16) -> Option<DynComponentId> {
     world.resource::<VmComponentKeys>()?.key(module_id, type_id)
 }
 

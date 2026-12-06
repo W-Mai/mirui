@@ -1,3 +1,4 @@
+use crate::ecs::ComponentKey;
 use alloc::{rc::Rc, vec::Vec};
 use core::any::TypeId;
 
@@ -11,6 +12,10 @@ pub struct ViewRegistry {
     input_attach_plan: Option<Rc<Vec<crate::ui::lifecycle::InputAttach>>>,
     prepared_layout_plan: Option<Rc<Vec<ui::prepared_layout::RegisteredLayout>>>,
     paint_order: Vec<usize>,
+    /// Moves each time a paint hook is added or removed, so a cache keyed
+    /// by paint position can tell the order changed though its length did
+    /// not.
+    paint_revision: u64,
     next_registration: u64,
     pub(super) bindings: Vec<ViewBinding>,
     typography: ui::style::TypographyDeclarations,
@@ -119,7 +124,7 @@ impl ViewRegistry {
             }
             for dependency in view.definition.query_dependencies {
                 world.watch_query_dependency_type(dependency());
-                if view.component_filter() != Some(dependency()) {
+                if view.component_filter() != Some(ComponentKey::Type(dependency())) {
                     world.watch_component_type(dependency());
                 }
             }
@@ -133,7 +138,7 @@ impl ViewRegistry {
 
     /// Invalidate readers of a published component without re-running attachment or output preparation.
     pub(crate) fn component_published<T: crate::ecs::Component>(world: &mut World, entity: Entity) {
-        let changed = TypeId::of::<T>();
+        let changed = ComponentKey::of::<T>();
         world.with_resource_box::<Self, _>(|registry, world| {
             for view in &registry.views {
                 let owns_component = view.component_filter() == Some(changed);
@@ -142,7 +147,7 @@ impl ViewRegistry {
                         .definition
                         .query_dependencies
                         .iter()
-                        .any(|kind| kind() == changed)
+                        .any(|kind| ComponentKey::Type(kind()) == changed)
                 {
                     continue;
                 }
@@ -201,7 +206,6 @@ impl ViewRegistry {
         change: crate::ecs::world::ComponentChange,
         mut relations: Option<&mut OutputRelations>,
     ) {
-        use crate::ecs::ComponentKey;
         if change.key == ComponentKey::of::<Style>() {
             use crate::ecs::world::ComponentChangeKind;
             match change.kind {
@@ -216,7 +220,7 @@ impl ViewRegistry {
             self.typography.update(world, change.entity, false);
         }
         for view in &self.views {
-            if view.component_filter().map(ComponentKey::Type) != Some(change.key) {
+            if view.component_filter() != Some(change.key) {
                 if view.definition.query_scope.get() == QueryScope::Local
                     && view
                         .definition
@@ -300,7 +304,7 @@ impl ViewRegistry {
         view: &View,
         change: crate::ecs::world::ComponentChange,
     ) -> ViewInvalidation {
-        if view.component_filter() != Some(TypeId::of::<Style>()) {
+        if view.component_filter() != Some(ComponentKey::of::<Style>()) {
             return view.invalidation();
         }
         match change.kind {
@@ -354,8 +358,9 @@ impl ViewRegistry {
     }
 
     /// Add a View descriptor in registration order and index its optional
-    /// paint hook independently by paint priority.
-    pub fn insert(&mut self, mut view: View) {
+    /// paint hook independently by paint priority. Returns its registration
+    /// id, which [`Self::remove`] takes.
+    pub fn insert(&mut self, mut view: View) -> u64 {
         assert!(
             view.definition.query_dependencies.is_empty() || view.component_filter().is_some(),
             "queried View requires a component filter"
@@ -399,7 +404,56 @@ impl ViewRegistry {
                 .position(|&index| self.views[index].priority().is_some_and(|p| p > priority))
                 .unwrap_or(self.paint_order.len());
             self.paint_order.insert(pos, index);
+            self.paint_revision = self.paint_revision.wrapping_add(1);
         }
+        self.views[index].registration_id()
+    }
+
+    /// Take out the View registered as `registration`. Only a View that
+    /// paints and observes nothing else can be removed, as [`View::dynamic`]
+    /// makes: it has no attachment, input, reconcile, retire, prepared
+    /// layout, output dependency or model observation to tear down. Each
+    /// entity it painted is invalidated as its invalidation says, and the
+    /// paint measurements are dropped. `None` when no View is registered
+    /// as `registration`.
+    pub fn remove(world: &mut World, registration: u64) -> Option<View> {
+        world
+            .with_resource_box::<Self, _>(|registry, world| {
+                let index = registry
+                    .views
+                    .iter()
+                    .position(|view| view.definition.registration_id == Some(registration))?;
+                let definition = &registry.views[index].definition;
+                assert!(
+                    definition.auto_attach.is_none()
+                        && definition.input.is_none()
+                        && definition.reconcile.is_none()
+                        && definition.retire.is_none()
+                        && definition.prepared_layout.is_none()
+                        && definition.output_dependencies.is_empty()
+                        && definition.observe.is_none(),
+                    "only a View that paints alone can be removed"
+                );
+                let view = registry.views.remove(index);
+                let painted = registry.paint_order.len();
+                registry.paint_order.retain(|&at| at != index);
+                for at in &mut registry.paint_order {
+                    if *at > index {
+                        *at -= 1;
+                    }
+                }
+                if registry.paint_order.len() != painted {
+                    registry.paint_revision = registry.paint_revision.wrapping_add(1);
+                }
+                Self::invalidate_instances(world, &view);
+                ui::render_system::output_plan::invalidate_measurements(world);
+                Some(view)
+            })
+            .flatten()
+    }
+
+    pub(crate) fn paint_revision(&self) -> u64 {
+        self.paint_revision
     }
 
     /// Iterate all descriptors in registration order, including those without paint.

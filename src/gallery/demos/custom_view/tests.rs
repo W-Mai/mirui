@@ -3,14 +3,16 @@ use super::*;
 use crate::input::event::gesture::GestureEvent;
 use crate::prelude::*;
 use crate::ui::Children;
-use core::any::TypeId;
 
 #[test]
 fn diamond_view_keeps_its_dispatch_contract() {
     let view = diamond_render::view();
     assert_eq!(view.name(), "Diamond");
     assert_eq!(view.priority(), Some(60));
-    assert_eq!(view.component_filter(), Some(TypeId::of::<Diamond>()));
+    assert_eq!(
+        view.component_filter(),
+        Some(crate::ecs::ComponentKey::of::<Diamond>())
+    );
 }
 
 #[test]

@@ -306,7 +306,7 @@ fn offscreen_preparation_reuses_absence_and_refreshes_configuration() {
     let mut world = World::new();
     let entity = world.spawn_empty();
     let mut prepared = PreparedPaint::with_capacity(1);
-    prepared.resize(1, 0);
+    prepared.resize(1, 0, 0);
     assert_eq!(
         core::mem::size_of::<PreparedNode>(),
         16 + core::mem::size_of::<usize>()
@@ -413,7 +413,7 @@ fn visibility_refreshes_with_the_batch_and_preserves_follow_clipping() {
     let target = app.world.find_by_id("target").unwrap();
     let follower = app.world.find_by_id("follower").unwrap();
     let mut prepared = PreparedPaint::with_capacity(2);
-    prepared.resize(2, 0);
+    prepared.resize(2, 0, 0);
     assert_eq!(prepared.cached_visibility(0), None);
     assert_eq!(prepared.cached_visibility(2), None);
     assert_eq!(core::mem::size_of::<Cell<PaintVisibility>>(), 1);
@@ -535,7 +535,7 @@ fn state_preparation_preserves_priority_and_resets_without_allocating() {
     let entity = world.spawn_empty();
     world.insert(entity, crate::ui::Parent(parent));
     let mut prepared = PreparedPaint::with_capacity(1);
-    prepared.resize(1, 0);
+    prepared.resize(1, 0, 0);
     assert_eq!(
         core::mem::size_of::<PreparedNode>(),
         16 + core::mem::size_of::<usize>()
@@ -596,7 +596,7 @@ fn state_preparation_preserves_priority_and_resets_without_allocating() {
             0
         );
     }
-    prepared.resize(1, 0);
+    prepared.resize(1, 0, 0);
     assert!(prepared.nodes[0].state.get().is_none());
 }
 
@@ -667,7 +667,7 @@ fn affine_preparation_resets_between_batches_and_preserves_projective_compositio
     let mut world = World::new();
     let entity = world.spawn_empty();
     let mut prepared = PreparedPaint::with_capacity(1);
-    prepared.resize(1, 0);
+    prepared.resize(1, 0, 0);
     let rect = Rect::new(7, 11, 29, 31);
     let parent = Transform::rotate_deg(Fixed::from_int(19));
     for local in [
@@ -803,7 +803,7 @@ fn output_plans_reuse_view_membership_without_reusing_target_coverage() {
             .with_measurement(measure),
     );
     let mut prepared = PreparedPaint::with_capacity(1);
-    prepared.resize(1, registry.paint_iter().len());
+    prepared.resize(1, registry.paint_iter().len(), registry.paint_revision());
     world.insert_resource(registry);
     let screen_coverage = PaintCoverage::solid(Rect::new(40, 50, 12, 14));
     prepared.set(0, screen_coverage);
@@ -887,7 +887,7 @@ fn view_membership_spans_words_and_refreshes_between_batches() {
         });
     }
     let mut prepared = PreparedPaint::with_capacity(2);
-    prepared.resize(2, registry.paint_iter().len());
+    prepared.resize(2, registry.paint_iter().len(), registry.paint_revision());
     let check = |prepared: &PreparedPaint, world: &World, registry: &ViewRegistry| {
         for (position, entity) in [entity, other].into_iter().enumerate() {
             let matching = prepared
@@ -930,7 +930,7 @@ fn view_membership_spans_words_and_refreshes_between_batches() {
             .matching_views(&world, &registry, entity, 0)
             .is_none()
     );
-    prepared.resize(2, registry.paint_iter().len());
+    prepared.resize(2, registry.paint_iter().len(), registry.paint_revision());
     check(&prepared, &world, &registry);
 }
 
@@ -949,7 +949,7 @@ fn sparse_view_membership_crosses_empty_words_and_refreshes_absent_types() {
     }
     registry.insert(View::new("unfiltered", 1, |_, _, _| {}));
     let mut prepared = PreparedPaint::with_capacity(1);
-    prepared.resize(1, registry.paint_iter().len());
+    prepared.resize(1, registry.paint_iter().len(), registry.paint_revision());
     for present in [false, true, false] {
         if present {
             world.insert(entity, Late);
@@ -982,18 +982,18 @@ fn sparse_view_membership_crosses_empty_words_and_refreshes_absent_types() {
 #[test]
 fn batch_reset_and_retained_node_capacity_do_not_allocate() {
     let mut prepared = PreparedPaint::with_capacity(8);
-    prepared.resize(4, 17);
+    prepared.resize(4, 17, 0);
     let coverage = PaintCoverage::solid(Rect::new(1, 2, 3, 4));
     assert_eq!(
         crate::test_support::tracked_allocations(|| {
             for _ in 0..16 {
-                prepared.resize(8, 17);
+                prepared.resize(8, 17, 0);
                 prepared.set(7, coverage);
                 assert_eq!(prepared.get(7), Some(coverage));
                 prepared.clear();
                 assert_eq!(prepared.get(7), None);
-                prepared.resize(4, 17);
-                prepared.resize(8, 17);
+                prepared.resize(4, 17, 0);
+                prepared.resize(8, 17, 0);
                 assert_eq!(prepared.get(7), None);
             }
         }),

@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use core::any::TypeId;
 use core::cell::Cell;
 
-use crate::ecs::{Entity, World};
+use crate::ecs::{ComponentKey, Entity, World};
 use crate::render::scratch::PlaneLayout;
 use crate::types::Rect;
 use crate::ui::outputs::OutputDependency;
@@ -75,7 +75,11 @@ pub(crate) mod generated {
     }
 
     pub fn assemble_view<C: crate::ecs::Component>(descriptor: ViewDescriptor) -> View {
-        View::from_descriptor(descriptor, Some(TypeId::of::<C>()), C::OUTPUT_DEPENDENCIES)
+        View::from_descriptor(
+            descriptor,
+            Some(ComponentKey::of::<C>()),
+            C::OUTPUT_DEPENDENCIES,
+        )
     }
 
     /// Collects subscriptions for one entity and one View registration.
@@ -170,6 +174,8 @@ struct ViewPaint {
     priority: u8,
     render: ViewRender,
     measurement: Option<PaintMeasure>,
+    /// Given to `render` as [`PaintCtx::view_data`].
+    data: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,7 +210,7 @@ struct ViewDefinition {
     /// When set, the walker only invokes `render` on entities that
     /// own a component of this type. `None` runs on every entity
     /// (e.g. the generic Style stage).
-    component_filter: Option<TypeId>,
+    component_filter: Option<ComponentKey>,
     query_dependencies: &'static [fn() -> TypeId],
     query_scope: Cell<QueryScope>,
     output_dependencies: &'static [OutputDependency],
@@ -226,13 +232,14 @@ enum QueryScope {
 impl View {
     fn from_descriptor(
         descriptor: generated::ViewDescriptor,
-        component_filter: Option<TypeId>,
+        component_filter: Option<ComponentKey>,
         output_dependencies: &'static [OutputDependency],
     ) -> Self {
         let paint = descriptor.paint.map(|(priority, render)| ViewPaint {
             priority,
             render,
             measurement: None,
+            data: 0,
         });
         let (observe, observation_count) = match descriptor.observation {
             Some((observe, count)) => (Some(observe), count),
@@ -265,6 +272,45 @@ impl View {
         }
     }
 
+    /// A view a program defines at run time over the dynamic component type
+    /// `component`: it paints each entity that has a row of that type at
+    /// `priority`, through `render`, which reads `data` back from
+    /// [`PaintCtx::view_data`] to tell the views it serves apart. A change of
+    /// `component` invalidates the entity as `invalidation` says, as for a
+    /// native view over its component. It has no systems, attachment, input
+    /// or model observation.
+    #[doc(hidden)]
+    pub fn dynamic(
+        name: &'static str,
+        component: crate::ecs::DynComponentId,
+        priority: u8,
+        render: fn(&World, Entity, &mut PaintCtx<'_>),
+        data: u64,
+        invalidation: ViewInvalidation,
+    ) -> Self {
+        let mut view = Self::from_descriptor(
+            generated::ViewDescriptor {
+                name,
+                paint: None,
+                attach: None,
+                systems: &[],
+                query_dependencies: &[],
+                input: None,
+                observation: None,
+                invalidation,
+            },
+            Some(ComponentKey::Dynamic(component)),
+            &[],
+        );
+        view.definition.paint = Some(ViewPaint {
+            priority,
+            render,
+            measurement: None,
+            data,
+        });
+        view
+    }
+
     #[cfg(test)]
     pub(crate) fn new(name: &'static str, priority: u8, render: ViewRender) -> Self {
         let mut view = Self::systems_only(name, &[]);
@@ -272,6 +318,7 @@ impl View {
             priority,
             render,
             measurement: None,
+            data: 0,
         });
         view
     }
@@ -366,7 +413,7 @@ impl<Systems> View<Systems> {
 
     #[cfg(test)]
     pub(crate) fn with_filter<T: crate::ecs::Component>(mut self) -> Self {
-        self.definition.component_filter = Some(TypeId::of::<T>());
+        self.definition.component_filter = Some(ComponentKey::of::<T>());
         self.definition.output_dependencies = T::OUTPUT_DEPENDENCIES;
         self
     }
@@ -427,6 +474,7 @@ impl<Systems> View<Systems> {
     pub(crate) fn priority(&self) -> Option<u8> {
         self.definition.paint.map(|paint| paint.priority)
     }
+    #[cfg(test)]
     pub(crate) fn render(&self) -> Option<ViewRender> {
         self.definition.paint.map(|paint| paint.render)
     }
@@ -434,9 +482,12 @@ impl<Systems> View<Systems> {
     pub(crate) fn paint(&self, world: &World, entity: Entity, ctx: &mut PaintCtx<'_>) {
         let previous = self.definition.query_scope.replace(QueryScope::Global);
         ctx.query_reads_global = true;
-        let render = self
-            .render()
+        let paint = self
+            .definition
+            .paint
             .expect("paint order contains a non-paint View");
+        let render = paint.render;
+        ctx.view_data = paint.data;
         // Generated and raw callbacks share this model write boundary.
         crate::core::model::with_model_read_only(|| render(world, entity, ctx));
         if previous != QueryScope::Global && !ctx.query_reads_global && ctx.error().is_none() {
@@ -446,7 +497,7 @@ impl<Systems> View<Systems> {
     pub(crate) fn auto_attach(&self) -> Option<&crate::input::event::view_attach::Attachment> {
         self.definition.auto_attach.as_ref()
     }
-    pub(crate) fn component_filter(&self) -> Option<TypeId> {
+    pub(crate) fn component_filter(&self) -> Option<ComponentKey> {
         self.definition.component_filter
     }
     pub(crate) fn inputs(&self) -> Option<&crate::input::event::view_input::SharedInputs> {

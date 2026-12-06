@@ -70,6 +70,13 @@ impl InputAttach {
     }
 
     pub(crate) fn for_view(view: &crate::ui::view::View) -> Option<Self> {
+        // A view over a dynamic type has no attach, input, reconcile or
+        // retire hook (`View::dynamic` takes none).
+        let component_filter = match view.component_filter() {
+            None => None,
+            Some(crate::ecs::ComponentKey::Type(type_id)) => Some(type_id),
+            Some(crate::ecs::ComponentKey::Dynamic(_)) => return None,
+        };
         let attach = view.auto_attach().cloned();
         (attach.is_some()
             || view.inputs().is_some()
@@ -77,7 +84,7 @@ impl InputAttach {
             || view.retire().is_some())
         .then(|| Self {
             registration: view.registration_id(),
-            component_filter: view.component_filter(),
+            component_filter,
             attach,
             inputs: view.inputs().cloned(),
             reconcile: view.reconcile(),

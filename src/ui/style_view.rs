@@ -77,7 +77,6 @@ mod tests {
     use crate::ui::theme::WidgetState;
     use crate::ui::view::{PaintCtx, ViewInvalidation};
     use crate::ui::{ColorToken, Theme};
-    use core::any::TypeId;
 
     #[test]
     fn border_radius_visual_write_updates_border_coverage() {
@@ -148,7 +147,10 @@ mod tests {
             assert_eq!(tracked_allocations(|| descriptor = Some(view())), 0);
             let descriptor = descriptor.unwrap();
             assert_eq!(descriptor.name(), "Style");
-            assert_eq!(descriptor.component_filter(), Some(TypeId::of::<Style>()));
+            assert_eq!(
+                descriptor.component_filter(),
+                Some(crate::ecs::ComponentKey::of::<Style>())
+            );
             assert_eq!(descriptor.priority(), Some(50));
             assert_eq!(descriptor.invalidation(), ViewInvalidation::Layout);
             assert!(descriptor.render().is_some());

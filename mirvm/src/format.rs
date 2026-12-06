@@ -120,6 +120,8 @@ pub enum SectionKind {
     ModelWatch = 18,
     /// Event types the module declares, see [`ModuleEventSchema`].
     ModuleEvents = 19,
+    /// Views over the module's component types, see [`ViewSchema`].
+    Views = 20,
 }
 
 impl SectionKind {
@@ -145,6 +147,7 @@ impl SectionKind {
             17 => Self::ModelPersist,
             18 => Self::ModelWatch,
             19 => Self::ModuleEvents,
+            20 => Self::Views,
             _ => return None,
         })
     }
@@ -861,6 +864,31 @@ impl ModuleEventSchema {
     /// `BindEvent` ids from this up to [`Self::BIND_BASE`] name a native
     /// import of a described event's binding callable, by import index.
     pub const NATIVE_BIND_BASE: u16 = 0x6000;
+}
+
+/// A view the module declares over one of its component types: each entity
+/// with a row of `component` is painted at `priority` by the function
+/// `fn_idx`, called as `fn(ctx: &mut PaintCtx, entity: Entity)`. A change of
+/// the entity's row invalidates it as `invalidation` says
+/// ([`Self::VISUAL`] or [`Self::LAYOUT`]), as for a native view over its
+/// component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewSchema {
+    pub name_str_idx: u16,
+    /// A component type of the module, by index.
+    pub component: u16,
+    pub fn_idx: u16,
+    pub priority: u8,
+    pub invalidation: u8,
+}
+
+impl ViewSchema {
+    /// A change repaints the entity.
+    pub const VISUAL: u8 = 0;
+    /// A change lays the entity out again.
+    pub const LAYOUT: u8 = 1;
+    /// Bytes of an entry.
+    const LEN: usize = 8;
 }
 
 /// A verified [`ModelWatchSchema`].
@@ -1613,6 +1641,7 @@ pub struct ModuleView<'a> {
     model_persist: &'a [u8],
     model_watch: &'a [u8],
     module_events: &'a [u8],
+    views: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1901,6 +1930,23 @@ impl<'a> ModuleView<'a> {
                 name_str_idx: read_u16(bytes, at)?,
                 route: mirui_schema::api::RouteKind::from_u8(*bytes.get(at + 2)?)?,
                 payload_slots: *bytes.get(at + 3)?,
+            })
+        })
+    }
+
+    /// The views the module declares; an entry that does not parse is
+    /// `None`.
+    pub fn iter_views(&self) -> impl Iterator<Item = Option<ViewSchema>> + 'a {
+        let bytes = self.views;
+        let count = read_u16(bytes, 0).unwrap_or(0);
+        (0..usize::from(count)).map(move |i| {
+            let at = 2 + i * ViewSchema::LEN;
+            Some(ViewSchema {
+                name_str_idx: read_u16(bytes, at)?,
+                component: read_u16(bytes, at + 2)?,
+                fn_idx: read_u16(bytes, at + 4)?,
+                priority: *bytes.get(at + 6)?,
+                invalidation: *bytes.get(at + 7)?,
             })
         })
     }
@@ -2847,6 +2893,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut model_persist: &[u8] = &[];
     let mut model_watch: &[u8] = &[];
     let mut module_events: &[u8] = &[];
+    let mut views: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2874,6 +2921,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             17 => model_persist = slice,
             18 => model_watch = slice,
             19 => module_events = slice,
+            20 => views = slice,
             _ => {}
         }
     }
@@ -2903,6 +2951,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         model_persist,
         model_watch,
         module_events,
+        views,
     }
 }
 
@@ -2920,6 +2969,35 @@ fn verify_module_events(view: &ModuleView<'_>) -> Result<(), VerifyError> {
         let entry = entry.ok_or(invalid)?;
         let name = view.get_str(entry.name_str_idx).ok_or(invalid)?;
         if names.contains(&name) || usize::from(ModuleEventSchema::BIND_BASE) + index >= 0x8000 {
+            return Err(invalid);
+        }
+        names.push(name);
+    }
+    Ok(())
+}
+
+/// Each declared view has a unique name, names a component type of the
+/// module and a function taking the paint context and the entity, and says
+/// how a change invalidates.
+fn verify_views(view: &ModuleView<'_>) -> Result<(), VerifyError> {
+    let mut names: Vec<&str> = Vec::new();
+    let count = read_u16(view.views, 0).unwrap_or(0);
+    if !view.views.is_empty() && view.views.len() != 2 + usize::from(count) * ViewSchema::LEN {
+        return Err(VerifyError::InvalidView { index: 0 });
+    }
+    for (index, entry) in view.iter_views().enumerate() {
+        let invalid = VerifyError::InvalidView {
+            index: index as u16,
+        };
+        let entry = entry.ok_or(invalid)?;
+        let name = view.get_str(entry.name_str_idx).ok_or(invalid)?;
+        let function = view.get_function(entry.fn_idx).ok_or(invalid)?;
+        if names.contains(&name)
+            || entry.component >= view.component_count()
+            || function.param_slots != 2
+            || function.ret_slots > 1
+            || entry.invalidation > ViewSchema::LAYOUT
+        {
             return Err(invalid);
         }
         names.push(name);
@@ -3940,6 +4018,7 @@ pub fn verify_module<'a>(
     let mut model_persist: &'a [u8] = &[];
     let mut model_watch: &'a [u8] = &[];
     let mut module_events: &'a [u8] = &[];
+    let mut views: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -3989,6 +4068,7 @@ pub fn verify_module<'a>(
             17 => model_persist = slice,
             18 => model_watch = slice,
             19 => module_events = slice,
+            20 => views = slice,
             _ => unreachable!(),
         }
     }
@@ -4060,6 +4140,7 @@ pub fn verify_module<'a>(
         model_persist,
         model_watch,
         module_events,
+        views,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -4246,6 +4327,10 @@ pub fn verify_module<'a>(
     verify_model_persist(&view, &model_field_counts)?;
     verify_model_watch(&view, &model_field_counts)?;
     verify_module_events(&view)?;
+    verify_views(&view)?;
+    if !view.views.is_empty() {
+        required_caps = required_caps.union(CapabilityMask::UI_TREE);
+    }
 
     // 4. Validate Imports.
     let import_count = view.import_count();
@@ -5752,6 +5837,7 @@ pub struct ModuleBuilder {
     model_persist: Vec<ModelPersistSchema>,
     model_watch: Vec<ModelWatchSchema>,
     module_events: Vec<ModuleEventSchema>,
+    views: Vec<ViewSchema>,
 }
 
 impl Default for ModuleBuilder {
@@ -5777,6 +5863,7 @@ impl Default for ModuleBuilder {
             model_persist: Vec::new(),
             model_watch: Vec::new(),
             module_events: Vec::new(),
+            views: Vec::new(),
         }
     }
 }
@@ -5908,6 +5995,27 @@ impl ModuleBuilder {
     pub fn add_module_event(&mut self, schema: ModuleEventSchema) -> u16 {
         self.module_events.push(schema);
         self.module_events.len() as u16 - 1
+    }
+
+    /// Declare a view; see [`ViewSchema`].
+    pub fn add_view(&mut self, schema: ViewSchema) {
+        self.views.push(schema);
+    }
+
+    fn encode_views(&self) -> Vec<u8> {
+        if self.views.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.views.len() as u16).to_le_bytes());
+        for view in &self.views {
+            out.extend_from_slice(&view.name_str_idx.to_le_bytes());
+            out.extend_from_slice(&view.component.to_le_bytes());
+            out.extend_from_slice(&view.fn_idx.to_le_bytes());
+            out.push(view.priority);
+            out.push(view.invalidation);
+        }
+        out
     }
 
     fn encode_module_events(&self) -> Vec<u8> {
@@ -6205,6 +6313,7 @@ impl ModuleBuilder {
             (SectionKind::ModelPersist, &self.encode_model_persist()),
             (SectionKind::ModelWatch, &self.encode_model_watch()),
             (SectionKind::ModuleEvents, &self.encode_module_events()),
+            (SectionKind::Views, &self.encode_views()),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -6819,7 +6928,7 @@ pub fn append_bundle_assets(
     }
 
     let capabilities = view.capabilities.union(CapabilityMask::BUNDLE_ASSETS);
-    let out = reencode_module_sections(view, &strings, &bundle_assets, capabilities)?;
+    let out = reencode_module_sections(view, &strings, &bundle_assets, view.views, capabilities)?;
     verify_module(&out, &limits)?;
     Ok(out)
 }
@@ -6833,13 +6942,53 @@ pub(crate) fn append_module_strings(
         .map(|idx| view.get_str(idx).expect("verified string"))
         .collect();
     strings.extend_from_slice(additions);
-    reencode_module_sections(view, &strings, view.bundle_assets, view.capabilities)
+    reencode_module_sections(
+        view,
+        &strings,
+        view.bundle_assets,
+        view.views,
+        view.capabilities,
+    )
+}
+
+/// Replace the views of a verified `MRVM` binary with `views`, keeping every
+/// other section byte for byte. For tests, until a front end declares views
+/// through [`ModuleBuilder::add_view`].
+#[doc(hidden)]
+pub fn replace_views(mrvm_bytes: &[u8], views: &[ViewSchema]) -> Result<Vec<u8>, VerifyError> {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let view = verify_module(mrvm_bytes, &limits)?;
+    let builder = ModuleBuilder {
+        views: views.to_vec(),
+        ..ModuleBuilder::default()
+    };
+    let strings: Vec<_> = (0..view.string_count())
+        .map(|idx| view.get_str(idx).expect("verified string"))
+        .collect();
+    let capabilities = if views.is_empty() {
+        view.capabilities
+    } else {
+        view.capabilities.union(CapabilityMask::UI_TREE)
+    };
+    let out = reencode_module_sections(
+        view,
+        &strings,
+        view.bundle_assets,
+        &builder.encode_views(),
+        capabilities,
+    )?;
+    verify_module(&out, &limits)?;
+    Ok(out)
 }
 
 fn reencode_module_sections(
     view: ModuleView<'_>,
     strings: &[&str],
     bundle_assets: &[u8],
+    views: &[u8],
     capabilities: CapabilityMask,
 ) -> Result<Vec<u8>, VerifyError> {
     // Encode updated Strings section preserving indices 0..old_count.
@@ -6876,6 +7025,7 @@ fn reencode_module_sections(
         (SectionKind::ModelPersist, view.model_persist),
         (SectionKind::ModelWatch, view.model_watch),
         (SectionKind::ModuleEvents, view.module_events),
+        (SectionKind::Views, views),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -7807,6 +7957,70 @@ mod module_event_format_tests {
             verify_module(&twice.encode(), &limits).err(),
             Some(VerifyError::InvalidModuleEvent { index: 1 })
         );
+    }
+
+    #[test]
+    fn declared_views_round_trip_and_are_checked() {
+        let limits = VerifyLimits {
+            allowed_capabilities: CapabilityMask::ALL,
+            ..VerifyLimits::default()
+        };
+        let encode = |edit: &dyn Fn(&mut ViewSchema), params: u16| {
+            let mut builder = ModuleBuilder::new()
+                .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::ECS_SYSTEMS));
+            let component = builder.add_component("Mark", Vec::new());
+            let slots = FunctionSlots {
+                param_slots: params,
+                ret_slots: 0,
+                local_slots: params,
+                max_stack: 1,
+            };
+            let paint = builder.add_function_slots(
+                "mark",
+                FunctionFlags::NONE,
+                slots,
+                vec![Inst::op(Op::Return)],
+            );
+            let name_str_idx = builder.add_str("Mark");
+            let mut view = ViewSchema {
+                name_str_idx,
+                component,
+                fn_idx: paint,
+                priority: 70,
+                invalidation: ViewSchema::LAYOUT,
+            };
+            edit(&mut view);
+            builder.add_view(view);
+            builder.encode()
+        };
+        let bytes = encode(&|_| {}, 2);
+        let view = verify_module(&bytes, &limits).unwrap();
+        let views: Vec<_> = view.iter_views().map(Option::unwrap).collect();
+        assert_eq!(views.len(), 1);
+        assert_eq!(view.get_str(views[0].name_str_idx), Some("Mark"));
+        assert_eq!(
+            (views[0].priority, views[0].invalidation),
+            (70, ViewSchema::LAYOUT)
+        );
+        // Replacing them keeps the rest.
+        let none = replace_views(&bytes, &[]).unwrap();
+        assert_eq!(
+            verify_module(&none, &limits).unwrap().iter_views().count(),
+            0
+        );
+        assert_eq!(replace_views(&none, &views).unwrap(), bytes);
+
+        let invalid = Some(VerifyError::InvalidView { index: 0 });
+        // The function takes the context and the entity.
+        assert_eq!(verify_module(&encode(&|_| {}, 1), &limits).err(), invalid);
+        for bad in [
+            &(|view: &mut ViewSchema| view.component = 1) as &dyn Fn(&mut ViewSchema),
+            &|view| view.fn_idx = 1,
+            &|view| view.invalidation = 2,
+            &|view| view.name_str_idx = 900,
+        ] {
+            assert_eq!(verify_module(&encode(bad, 2), &limits).err(), invalid);
+        }
     }
 }
 

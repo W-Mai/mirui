@@ -44,6 +44,8 @@ pub struct PaintCtx<'frame> {
     pub(super) query_reads_global: bool,
     waker: &'frame Waker,
     resource_pending: bool,
+    /// The painting view's own word (see [`Self::view_data`]).
+    pub(super) view_data: u64,
 }
 
 impl<'frame> PaintCtx<'frame> {
@@ -73,6 +75,7 @@ impl<'frame> PaintCtx<'frame> {
             query_reads_global: true,
             waker: Waker::noop(),
             resource_pending: false,
+            view_data: 0,
         }
     }
 
@@ -166,6 +169,16 @@ impl<'frame> PaintCtx<'frame> {
 
     pub fn rect(&self) -> Rect {
         *self.rect
+    }
+
+    /// The word the painting view was made with by [`View::dynamic`]
+    /// (0 for any other view): it tells one shared render function which
+    /// view it is painting.
+    ///
+    /// [`View::dynamic`]: super::View::dynamic
+    #[doc(hidden)]
+    pub fn view_data(&self) -> u64 {
+        self.view_data
     }
 
     /// The inherited clip in the current render target's logical coordinates.
@@ -345,6 +358,7 @@ impl<'frame> PaintCtx<'frame> {
                 query_reads_global: self.query_reads_global,
                 waker: self.waker,
                 resource_pending: self.resource_pending,
+                view_data: self.view_data,
             };
             paint.draw_clip_scope(push, body);
             self.background_handled = paint.background_handled;

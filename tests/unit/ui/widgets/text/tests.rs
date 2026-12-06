@@ -109,7 +109,6 @@ fn static_run_typed_roles_refetch_resources_and_borrow_glyphs_without_allocating
     use crate::render::RenderError;
     use crate::render::font::{Font, FontToken};
     use crate::test_support::tracked_allocations;
-    use core::any::TypeId;
 
     static GLYPHS: [PositionedGlyph; 1] = [PositionedGlyph::new(
         GlyphId::new(65),
@@ -188,7 +187,7 @@ fn static_run_typed_roles_refetch_resources_and_borrow_glyphs_without_allocating
         assert_eq!(descriptor.name(), "StaticGlyphRun");
         assert_eq!(
             descriptor.component_filter(),
-            Some(TypeId::of::<StaticGlyphRun>())
+            Some(crate::ecs::ComponentKey::of::<StaticGlyphRun>())
         );
         assert_eq!(descriptor.priority(), Some(80));
         assert_eq!(
@@ -357,7 +356,7 @@ fn typed_paint_preserves_missing_dependencies_and_theme_validation() {
     assert_eq!(descriptor.priority(), Some(80));
     assert_eq!(
         descriptor.component_filter(),
-        Some(core::any::TypeId::of::<Text>())
+        Some(crate::ecs::ComponentKey::of::<Text>())
     );
     assert_eq!(
         descriptor.invalidation(),

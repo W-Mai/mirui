@@ -203,7 +203,7 @@ mod tests {
             assert_eq!(tracked_allocations(|| descriptor = Some(factory())), 0);
             let descriptor = descriptor.unwrap();
             assert_eq!(descriptor.name(), name);
-            assert_eq!(descriptor.component_filter(), Some(component));
+            assert_eq!(descriptor.component_filter(), Some(component.into()));
             assert_eq!(descriptor.priority(), Some(priority));
             assert_eq!(descriptor.invalidation(), ViewInvalidation::Visual);
             assert!(descriptor.observation().is_none());

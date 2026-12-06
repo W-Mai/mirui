@@ -16,7 +16,7 @@ fn input_plan_retains_registration_order_and_shared_state() {
         });
         for (filter, inputs) in registry.input_bindings() {
             let (expected_filter, expected_inputs) = expected.next().unwrap();
-            assert_eq!(*filter, expected_filter);
+            assert_eq!(filter.map(crate::ecs::ComponentKey::Type), expected_filter);
             assert!(Rc::ptr_eq(inputs, expected_inputs));
         }
         assert!(expected.next().is_none());
@@ -119,7 +119,7 @@ fn empty_view_installs_its_system_only_when_registered_without_paint() {
     assert_eq!(view.name(), "BehaviorOnly");
     assert_eq!(
         view.component_filter().unwrap(),
-        TypeId::of::<BehaviorOnlyTile>()
+        crate::ecs::ComponentKey::of::<BehaviorOnlyTile>()
     );
     assert!(view.render().is_none());
     assert_eq!(view.priority(), None);
@@ -171,7 +171,7 @@ fn builtin_behavior_views_preserve_system_slots_and_expect_without_paint() {
         ),
     ] {
         assert_eq!(view.name(), name);
-        assert_eq!(view.component_filter().unwrap(), component);
+        assert_eq!(view.component_filter().unwrap(), component.into());
         assert!(view.render().is_none());
         assert_eq!(view.priority(), None);
         let mut app = crate::app::App::headless(32, 32);
@@ -363,7 +363,7 @@ fn gallery_optional_resource_views_preserve_allocation_free_descriptors() {
             assert_eq!(tracked_allocations(|| view = Some(factory())), 0);
             let view = view.unwrap();
             assert_eq!(view.name(), name);
-            assert_eq!(view.component_filter(), Some(component));
+            assert_eq!(view.component_filter(), Some(component.into()));
             assert_eq!(view.priority(), Some(60));
             assert_eq!(view.invalidation(), ViewInvalidation::Visual);
             assert!(view.render().is_some());
@@ -1140,7 +1140,10 @@ fn builtin_typed_views_preserve_descriptors_and_borrowed_paint_execution() {
     ) {
         assert_eq!(view.name(), name);
         assert_eq!(view.priority(), Some(priority));
-        assert_eq!(view.component_filter(), Some(TypeId::of::<T>()));
+        assert_eq!(
+            view.component_filter(),
+            Some(crate::ecs::ComponentKey::of::<T>())
+        );
         assert_eq!(view.inputs().is_some(), gesture);
         assert!(view.auto_attach().is_none());
         assert_eq!(view.invalidation(), ViewInvalidation::Visual);
@@ -1225,7 +1228,7 @@ fn children_changes_invalidate_only_the_modified_parent_without_paint() {
         .unwrap();
     assert_eq!(
         descriptor.component_filter(),
-        Some(TypeId::of::<Children>())
+        Some(crate::ecs::ComponentKey::of::<Children>())
     );
     assert_eq!(descriptor.invalidation(), ViewInvalidation::Layout);
     assert!(descriptor.render().is_none());
@@ -1472,7 +1475,7 @@ fn system_sources_move_owned_values_and_copy_templates_without_allocating() {
             assert_eq!(view.invalidation(), ViewInvalidation::Layout);
             assert_eq!(
                 view.component_filter(),
-                Some(TypeId::of::<BehaviorOnlyTile>())
+                Some(crate::ecs::ComponentKey::of::<BehaviorOnlyTile>())
             );
         }),
         0
@@ -1624,7 +1627,7 @@ fn niche_descriptors_keep_attach_without_paint_hooks() {
         assert_eq!(tracked_allocations(|| descriptor = Some(factory())), 0);
         let descriptor = descriptor.unwrap();
         assert_eq!(descriptor.name(), name);
-        assert_eq!(descriptor.component_filter(), Some(component));
+        assert_eq!(descriptor.component_filter(), Some(component.into()));
         assert!(descriptor.auto_attach().is_some());
         assert!(descriptor.render().is_none());
         assert_eq!(descriptor.priority(), None);
@@ -2289,12 +2292,12 @@ fn generic_component_view_creates_a_monomorphized_adapter() {
     let view = paint_generic_tile::view::<u8>();
     assert_eq!(
         view.component_filter(),
-        Some(TypeId::of::<GenericTile<u8>>())
+        Some(crate::ecs::ComponentKey::of::<GenericTile<u8>>())
     );
     let other = paint_generic_tile::view::<u16>();
     assert_eq!(
         other.component_filter(),
-        Some(TypeId::of::<GenericTile<u16>>())
+        Some(crate::ecs::ComponentKey::of::<GenericTile<u16>>())
     );
     assert_ne!(view.component_filter(), other.component_filter());
     let systems: [crate::ecs::System; 0] = [];
@@ -2303,7 +2306,7 @@ fn generic_component_view_creates_a_monomorphized_adapter() {
         tracked_allocations(|| {
             assert_eq!(
                 view.component_filter(),
-                Some(TypeId::of::<GenericTile<u8>>())
+                Some(crate::ecs::ComponentKey::of::<GenericTile<u8>>())
             );
         }),
         0
@@ -2949,4 +2952,94 @@ fn transformed_scene_replay_composes_one_root_transform() {
             Fixed::from_int(3),
         )))
     );
+}
+
+/// A view over a dynamic component type paints the entities with a row of
+/// it, repaints one when its row of that type changes and not when a row of
+/// another type does, stops painting when removed, and a view inserted in
+/// its place is painted though the paint order kept its length.
+#[test]
+fn dynamic_views_follow_their_type_and_can_be_removed() {
+    use crate::types::Dimension;
+    use crate::ui::Style;
+    use std::vec::Vec;
+
+    std::thread_local! {
+        static PAINTED: core::cell::RefCell<Vec<(Entity, u64)>> =
+            const { core::cell::RefCell::new(Vec::new()) };
+    }
+    fn render(_: &World, entity: Entity, ctx: &mut PaintCtx<'_>) {
+        PAINTED.with(|painted| painted.borrow_mut().push((entity, ctx.view_data())));
+    }
+    fn painted() -> Vec<(Entity, u64)> {
+        PAINTED.with(|painted| core::mem::take(&mut *painted.borrow_mut()))
+    }
+
+    let mut app = crate::app::App::headless(32, 32);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let shape = app.world.register_dynamic_component::<u32>(None);
+    let other = app.world.register_dynamic_component::<u32>(None);
+    let mut style = Style::default();
+    style.layout.width = Dimension::px(16);
+    style.layout.height = Dimension::px(16);
+    let entity = app.compose(root, |tree| tree.spawn(style));
+    assert!(app.world.insert_dynamic(entity, shape, 1_u32));
+    assert!(app.world.insert_dynamic(entity, other, 1_u32));
+    let view = |data| View::dynamic("Shape", shape, 70, render, data, ViewInvalidation::Visual);
+    let first = app
+        .world
+        .resource_mut::<ViewRegistry>()
+        .unwrap()
+        .insert(view(7));
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), [(entity, 7)]);
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), []);
+
+    *app.world.get_dynamic_mut::<u32>(entity, other).unwrap() = 2;
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), [], "a row of another type does not repaint");
+    *app.world.get_dynamic_mut::<u32>(entity, shape).unwrap() = 2;
+    app.render_dirty().unwrap();
+    assert_eq!(
+        painted(),
+        [(entity, 7)],
+        "a row of the view's type repaints"
+    );
+
+    let removed = ViewRegistry::remove(&mut app.world, first).expect("registered");
+    assert_eq!(removed.name(), "Shape");
+    assert!(ViewRegistry::remove(&mut app.world, first).is_none());
+    assert!(app.world.has::<VisualDirty>(entity), "its entity repaints");
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), []);
+    *app.world.get_dynamic_mut::<u32>(entity, shape).unwrap() = 3;
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), []);
+
+    let second = app
+        .world
+        .resource_mut::<ViewRegistry>()
+        .unwrap()
+        .insert(view(9));
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), [(entity, 9)]);
+
+    // Swapped between frames for one at another paint position: the paint
+    // order keeps its length, and the prepared rows are not reused.
+    ViewRegistry::remove(&mut app.world, second).expect("registered");
+    app.world
+        .resource_mut::<ViewRegistry>()
+        .unwrap()
+        .insert(View::dynamic(
+            "Under",
+            shape,
+            10,
+            render,
+            11,
+            ViewInvalidation::Visual,
+        ));
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), [(entity, 11)]);
 }

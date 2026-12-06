@@ -551,6 +551,9 @@ fn prepare_local_layout(
         world
             .resource::<ViewRegistry>()
             .map_or(0, |registry| registry.paint_iter().len()),
+        world
+            .resource::<ViewRegistry>()
+            .map_or(0, ViewRegistry::paint_revision),
     );
     #[cfg(test)]
     local_layout_tests::record_preparation();
@@ -788,6 +791,9 @@ pub(super) fn compute_layout_snapshot(
         world
             .resource::<ViewRegistry>()
             .map_or(0, |registry| registry.paint_iter().len()),
+        world
+            .resource::<ViewRegistry>()
+            .map_or(0, ViewRegistry::paint_revision),
     );
     snapshot
         .prepared_paint

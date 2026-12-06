@@ -45,6 +45,7 @@ pub enum VerifyError {
     InvalidModelPersist { index: u16 },
     InvalidModelWatch { index: u16 },
     InvalidModuleEvent { index: u16 },
+    InvalidView { index: u16 },
     InvalidComponentSchema,
     InvalidLocalComponentField { type_id: u16, field_idx: u8 },
     InvalidBlueprint,
@@ -172,6 +173,9 @@ impl fmt::Display for VerifyError {
             }
             Self::InvalidModuleEvent { index } => {
                 write!(f, "invalid module event entry {index}")
+            }
+            Self::InvalidView { index } => {
+                write!(f, "invalid view entry {index}")
             }
             Self::InvalidModelPersist { index } => {
                 write!(f, "invalid model persistence entry {index}")

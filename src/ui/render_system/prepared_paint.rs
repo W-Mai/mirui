@@ -1,4 +1,4 @@
-use crate::ecs::{Entity, World};
+use crate::ecs::{ComponentKey, Entity, World};
 use crate::types::{Rect, Transform, Transform3D};
 use crate::ui::OffscreenRender;
 use crate::ui::theme::WidgetState;
@@ -14,6 +14,8 @@ pub(super) struct PreparedPaint {
     // Both are invalidated together at the existing paint-batch boundary.
     views: Vec<Cell<usize>>,
     view_count: usize,
+    /// The registry's paint revision the rows were laid out for.
+    paint_revision: u64,
     view_revisions: Vec<Cell<ViewMembership>>,
     affine: Vec<Cell<Option<Transform>>>,
     nodes: Vec<PreparedNode>,
@@ -97,13 +99,17 @@ impl PreparedPaint {
             coverage: Vec::with_capacity(capacity),
             views: Vec::new(),
             view_count: 0,
+            paint_revision: 0,
             view_revisions: Vec::new(),
             affine: Vec::with_capacity(capacity),
             nodes: Vec::with_capacity(capacity),
         }
     }
 
-    pub(super) fn resize(&mut self, len: usize, view_count: usize) {
+    /// Lay the rows out for `len` nodes and a paint order of `view_count`
+    /// views at the registry's `paint_revision`.
+    pub(super) fn resize(&mut self, len: usize, view_count: usize, paint_revision: u64) {
+        self.paint_revision = paint_revision;
         self.coverage.resize_with(len, || Cell::new(None));
         self.affine.resize_with(len, || Cell::new(None));
         self.nodes.resize_with(len, PreparedNode::default);
@@ -144,7 +150,7 @@ impl PreparedPaint {
 
     pub(super) fn clear_for_frame(&self, world: &World, registry: &ViewRegistry) {
         self.clear_frame();
-        if registry.paint_iter().len() != self.view_count {
+        if !self.laid_out_for(registry) {
             for entry in &self.views {
                 entry.set(0);
             }
@@ -154,9 +160,15 @@ impl PreparedPaint {
         for (index, view) in registry.paint_iter().enumerate() {
             let previous = self.view_revisions[index].get();
             let (watch_index, revision) =
-                view.component_filter().map_or((usize::MAX, 0), |type_id| {
-                    world.component_membership_revision_by_id(type_id, previous.watch_index)
-                });
+                view.component_filter()
+                    .map_or((usize::MAX, 0), |key| match key {
+                        ComponentKey::Type(type_id) => {
+                            world.component_membership_revision_by_id(type_id, previous.watch_index)
+                        }
+                        ComponentKey::Dynamic(id) => {
+                            (usize::MAX, world.dynamic_membership_revision(id))
+                        }
+                    });
             self.view_revisions[index].set(ViewMembership {
                 revision,
                 watch_index,
@@ -176,6 +188,12 @@ impl PreparedPaint {
         }
     }
 
+    /// Whether the rows are laid out for `registry`'s paint order.
+    fn laid_out_for(&self, registry: &ViewRegistry) -> bool {
+        self.view_count == registry.paint_iter().len()
+            && self.paint_revision == registry.paint_revision()
+    }
+
     fn view_stride(&self) -> usize {
         1 + self.view_count.div_ceil(usize::BITS as usize)
     }
@@ -187,7 +205,7 @@ impl PreparedPaint {
         entity: Entity,
         position: usize,
     ) -> Option<PreparedViews<'_>> {
-        if self.view_count != registry.paint_iter().len() {
+        if !self.laid_out_for(registry) {
             return None;
         }
         let stride = self.view_stride();

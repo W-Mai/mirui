@@ -215,7 +215,7 @@ mod tests {
         let descriptor = view();
         assert_eq!(
             descriptor.component_filter(),
-            Some(core::any::TypeId::of::<BackgroundBlur>())
+            Some(crate::ecs::ComponentKey::of::<BackgroundBlur>())
         );
         assert_eq!(descriptor.priority(), Some(60));
         assert_eq!(descriptor.invalidation(), ViewInvalidation::Visual);
