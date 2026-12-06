@@ -330,7 +330,8 @@ impl<'a> Cx<'a> {
                 (w.kind == UiWidgetKind::Layout
                     || text_widget(&name)
                     || page
-                    || component_widget(w))
+                    || component_widget(w)
+                    || described_widget(w))
                     && w.events.iter().all(|e| match create_page(e) {
                         Some(c) => page && !self.in_page.get() && self.pages(c),
                         // A page has no event handlers yet: an inline one
@@ -698,6 +699,11 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                     StyleTarget::Text => false,
                 },
                 (Binding::Static, Class::ComponentSetter) => component_widget(w),
+                // A described widget's own field, or a name it does not
+                // declare, which the typed front end reports.
+                (Binding::Static, Class::Field | Class::Transform(_)) if described_widget(w) => {
+                    true
+                }
                 (Binding::Static, Class::Field) => {
                     has_label(w)
                         || component_widget(w)
@@ -752,6 +758,9 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 {
                     page_widget(&w.name.to_string()) && cx.reactive_read(a.value)
                 }
+                (Binding::Reactive, Class::BoundField) => {
+                    shape.props.contains(&a.name) && cx.reactive_read(a.value)
+                }
                 (Binding::Reactive, Class::Bound(prop)) => {
                     shape.props.contains(&a.name) && bound(prop.rust_name, a.value, cx)
                 }
@@ -774,6 +783,14 @@ fn text_widget(name: &str) -> bool {
 pub(crate) fn has_label(w: &WidgetNodeIr) -> bool {
     mirui_schema::widget::widget_by_name(&w.name.to_string())
         .is_some_and(mirui_schema::widget::WidgetDescriptor::has_label)
+}
+
+/// A widget an API description gives and the framework's own widget table
+/// does not: its component is inserted at its default value and its fields
+/// are written through the description's props.
+pub(crate) fn described_widget(w: &WidgetNodeIr) -> bool {
+    w.kind == UiWidgetKind::Component
+        && mirui_schema::widget::widget_by_name(&w.name.to_string()).is_none()
 }
 
 /// Whether widget `w` inserts a described component of its own, built

@@ -15,8 +15,8 @@ use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::compose::{
-    PageRoute, component_widget, create_page, has_label, page_closure, page_route, page_widget,
-    prop_reads, reactive_control, route_call,
+    PageRoute, component_widget, create_page, described_widget, has_label, page_closure,
+    page_route, page_widget, prop_reads, reactive_control, route_call,
 };
 use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
@@ -1123,6 +1123,11 @@ impl FnCx<'_, '_> {
                 // The text binding.
                 Class::Bound(p) if p.rust_name == "TextContent" => continue,
                 Class::Bound(_) => (true, authored.name.as_str()),
+                // A `$` field of a described widget, through the prop its
+                // description gives the field.
+                Class::BoundField => (true, authored.name.as_str()),
+                // A static field of a described widget, written once.
+                Class::Field if described_widget(w) => (false, authored.name.as_str()),
                 Class::Transform(t) => (authored.binding == Binding::Reactive, t.prop_name()),
                 Class::Responsive(..) => (false, authored.name.as_str()),
                 // Part of the build.
@@ -1157,6 +1162,15 @@ impl FnCx<'_, '_> {
                         continue;
                     };
                     (value, deps)
+                }
+                // Written as the native expansion writes the field,
+                // `field = value.into()`: an unsuffixed literal takes the
+                // type rustc gives it there.
+                Class::Field => {
+                    let value = authored.value;
+                    let into: syn::Expr = syn::parse_quote!((#value).into());
+                    let e = self.expr(&into, Some(&ty));
+                    (self.coerce(e, &ty), Vec::new())
                 }
                 _ => (self.ui_value(authored.value, &ty), Vec::new()),
             };
@@ -1741,7 +1755,10 @@ impl FnCx<'_, '_> {
         use mirui_schema::widget::WidgetDescriptor;
         let name = w.name.to_string();
         let Some(desc) = mirui_schema::widget::widget_by_name(&name) else {
-            return Vec::new();
+            return self
+                .described_insert(&name, entity, span)
+                .into_iter()
+                .collect();
         };
         if !matches!(w.kind, crate::ui::UiWidgetKind::Component)
             || desc.is_content_widget()
@@ -2250,6 +2267,32 @@ impl FnCx<'_, '_> {
                 args: vec![value],
             },
             self.cx.extern_ty(entry.namespace, ty),
+            span,
+        ))
+    }
+
+    /// The component of described widget `name` at its default value,
+    /// inserted as native `ui!` inserts it after the builder steps.
+    fn described_insert(&mut self, name: &str, entity: LocalId, span: Span) -> Option<Expr> {
+        let catalog = self.cx.catalog;
+        let (namespace, id, item) = catalog.descriptions().iter().find_map(|d| {
+            let e = catalog.find_callable(
+                d.namespace,
+                &mut |c| matches!(c, CallableRef::WidgetInsert(w) if w.name == name),
+            )?;
+            Some((e.namespace, e.id?, e.item))
+        })?;
+        let entity_ty = self.locals[entity.0 as usize].ty.clone();
+        Some(mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace,
+                    id,
+                    item,
+                },
+                args: vec![mk(ExprKind::Local(entity), entity_ty, span)],
+            },
+            Ty::Unit,
             span,
         ))
     }
@@ -2766,6 +2809,7 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
         (Binding::Static, Class::ComponentSetter | Class::Capacity { preedit: true }) => {
             component_widget(w)
         }
+        (Binding::Static, Class::Field) if described_widget(w) => true,
         (Binding::Static, Class::Field) => {
             has_label(w)
                 || component_widget(w)
@@ -2789,7 +2833,7 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
             Binding::Static | Binding::Reactive,
             Class::Preset | Class::Classes | Class::Transform(_),
         ) => true,
-        (Binding::Reactive, Class::Bound(_)) => true,
+        (Binding::Reactive, Class::Bound(_) | Class::BoundField) => true,
         (Binding::Responsive, Class::Responsive(..)) => true,
         _ => false,
     }
