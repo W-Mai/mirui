@@ -18,6 +18,8 @@ pub struct Locals {
     events: BTreeSet<String>,
     /// The `#[event]` functions typed code compiles, by name.
     pub handlers: std::collections::BTreeMap<String, Handler>,
+    /// The `#[compose]` functions, by name.
+    pub composes: std::collections::BTreeMap<String, syn::ItemFn>,
 }
 
 /// An event handler as a `ui!` binding sees it.
@@ -98,6 +100,11 @@ pub fn locals(items: &[Item]) -> Locals {
             && let Ok(Some(name)) = crate::module::event_impl_target(i)
         {
             locals.events.insert(name);
+        }
+        if let Item::Fn(f) = item
+            && super::has_attr(&f.attrs, "compose")
+        {
+            locals.composes.insert(f.sig.ident.to_string(), f.clone());
         }
         if let Item::Struct(s) = item {
             let name = s.ident.to_string();

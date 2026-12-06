@@ -96,7 +96,10 @@ fn dynamic_modules_reject_walk_shapes_native_builds_reject() {
         let error = Compiler::new().compile_str(&module).unwrap_err();
         let message = error.to_string();
         assert!(message.contains(expected), "{body}: {message}");
-        assert!(message.contains("(line "), "{body}: {message}");
+        assert!(
+            message.contains("(line ") || message.contains("lib.rs:"),
+            "{body}: {message}"
+        );
     }
 }
 

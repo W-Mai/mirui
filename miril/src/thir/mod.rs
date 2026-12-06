@@ -308,6 +308,33 @@ pub struct UiTree {
 pub enum UiNode {
     Widget(WidgetNode),
     Branches(UiBranches),
+    Walk(UiWalk),
+    Compose(UiCompose),
+}
+
+/// A call of a `#[compose]` of the module in a `ui!` tree, mounted under
+/// the enclosing node with `args`, its arguments other than its models,
+/// each evaluated once. (A call given a live `prop!` value is expanded in
+/// place instead.)
+#[derive(Clone, Debug)]
+pub struct UiCompose {
+    pub callee: FnId,
+    pub args: Vec<Expr>,
+}
+
+/// A `walk` of a `ui!` tree over an integer range: `body` is built once
+/// per row, `index` holding the row's index from `0`. `bind`, when the loop
+/// variable is not `index` itself, gives it its value from the index; it
+/// runs before each value of the body is evaluated. Without `$`, `count`
+/// (an `i32`) is read once and the rows are built in place; with `$` the
+/// rows follow it, reused by index as the native expansion reuses them.
+#[derive(Clone, Debug)]
+pub struct UiWalk {
+    pub reactive: bool,
+    pub count: Expr,
+    pub index: LocalId,
+    pub bind: Option<Expr>,
+    pub body: Vec<UiNode>,
 }
 
 /// An `if` of a `ui!` tree: `select` (an `i32`) is the index of the arm
@@ -484,6 +511,12 @@ impl UiTree {
                         out.extend(b.binds.iter().flatten());
                         b.arms.iter().for_each(|arm| go(arm, out));
                     }
+                    UiNode::Walk(w) => {
+                        out.push(&w.count);
+                        out.extend(&w.bind);
+                        go(&w.body, out);
+                    }
+                    UiNode::Compose(c) => out.extend(&c.args),
                 }
             }
         }
@@ -519,6 +552,12 @@ impl UiTree {
                         out.extend(b.binds.iter_mut().flatten());
                         b.arms.iter_mut().for_each(|arm| go(arm, out));
                     }
+                    UiNode::Walk(w) => {
+                        out.push(&mut w.count);
+                        out.extend(&mut w.bind);
+                        go(&mut w.body, out);
+                    }
+                    UiNode::Compose(c) => out.extend(&mut c.args),
                 }
             }
         }

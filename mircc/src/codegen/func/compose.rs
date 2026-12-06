@@ -8,7 +8,7 @@
 
 use miril::thir::{
     Block, Expr, ExprKind, FnId, LocalId, PageBuild, PropApply, Stmt, StyleBind, Ty, UiBind,
-    UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
+    UiBranches, UiCompose, UiEvent, UiHandler, UiNode, UiProp, UiTree, UiWalk, WidgetNode,
 };
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
@@ -292,7 +292,102 @@ fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintO
     match node {
         UiNode::Widget(w) => widget_ops(m, id, w, ops),
         UiNode::Branches(b) => branch_ops(m, id, b, ops),
+        UiNode::Walk(w) => walk_ops(m, id, w, ops),
+        UiNode::Compose(c) => compose_call_ops(m, id, c, ops),
     }
+}
+
+/// A call of a compose of the module: a function per argument, evaluated
+/// once when the call is mounted, and the callee's entry, run under the
+/// enclosing node with their values.
+fn compose_call_ops(m: &mut ModCx<'_>, id: FnId, c: &UiCompose, ops: &mut Vec<BlueprintOp>) -> R {
+    let callee = m.program().func(c.callee).name.clone();
+    let mut arg_fns = [0u16; 4];
+    if c.args.len() > arg_fns.len() {
+        return Err(format!(
+            "a compose call passes at most {} values, `{callee}` takes {}",
+            arg_fns.len(),
+            c.args.len()
+        ));
+    }
+    for (slot, arg) in arg_fns.iter_mut().zip(&c.args) {
+        if m.slots(&arg.ty)? != 1 {
+            return Err(format!(
+                "a compose call passes values of one slot, `{callee}` takes a `{}`",
+                arg.ty
+            ));
+        }
+        let name = format!("{}#compose_arg", m.program().func(id).name);
+        let mut cx = FnCx::compose_value(m, id, 0)?;
+        cx.ret_slots = 1;
+        cx.expr_n(arg, 1)?;
+        cx.ret()?;
+        let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+        *slot = push(m, f)?;
+    }
+    let name_idx = m.intern_str(&callee)?;
+    ops.push(BlueprintOp::MountLocalCompose {
+        name_idx,
+        arg_count: c.args.len() as u8,
+        arg_fns,
+    });
+    Ok(())
+}
+
+/// A `walk`: the function giving its count, and the blueprint of a row,
+/// whose index is the compose argument after those the compose forwards
+/// and those of the walks around it.
+fn walk_ops(m: &mut ModCx<'_>, id: FnId, w: &UiWalk, ops: &mut Vec<BlueprintOp>) -> R {
+    if w.reactive && m.compose_widgets == 0 {
+        return Err(format!(
+            "a `walk $` of `{}` needs a widget around it in the compose's `ui!` tree, which keeps its rows",
+            m.program().func(id).name
+        ));
+    }
+    let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
+    let outer: u16 = m.compose_routes.iter().map(|(_, _, n)| n).sum();
+    let arg = forwarded + outer;
+    if arg >= MAX_FORWARDED {
+        return Err(format!(
+            "a `walk` row takes its index as a compose argument: `{}` forwards {arg} of the {MAX_FORWARDED} already",
+            m.program().func(id).name
+        ));
+    }
+    let name = format!("{}#walk_count", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = 1;
+    cx.expr_n(&w.count, 1)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    let count_fn_idx = push(m, f)?;
+    m.compose_routes.push((w.index, arg, 1));
+    let depth = m.compose_binds.len();
+    m.compose_binds.extend(w.bind.clone());
+    let mut row = Vec::new();
+    let built = w
+        .body
+        .iter()
+        .try_for_each(|node| node_ops(m, id, node, &mut row));
+    m.compose_binds.truncate(depth);
+    m.compose_routes.pop();
+    built?;
+    row.push(BlueprintOp::End);
+    let item_bp_idx = push_blueprints(m, vec![row])?;
+    let var_arg_idx = u8::try_from(arg).map_err(|_| "compose argument out of range")?;
+    ops.push(if w.reactive {
+        BlueprintOp::BindReactiveWalk {
+            count_fn_idx,
+            item_bp_idx,
+            var_arg_idx,
+        }
+    } else {
+        BlueprintOp::MountWalk {
+            count_fn_idx,
+            item_bp_idx,
+            var_arg_idx,
+        }
+    });
+    Ok(())
 }
 
 /// An `if` or `match`: its selector, and each arm a blueprint of its own;
@@ -416,17 +511,22 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
     for event in &w.events {
         ops.push(event_op(m, id, event)?);
     }
-    if let Some(pages) = &w.pages {
-        let fn_idx = page_fn(m, id, pages)?;
-        ops.push(BlueprintOp::BindEvent {
-            event_id: mirui_schema::event::EventId::CreatePage as u16,
-            fn_idx,
-            captures: None,
-        });
-    }
-    for child in &w.children {
-        node_ops(m, id, child, ops)?;
-    }
+    m.compose_widgets += 1;
+    let built = (|| {
+        if let Some(pages) = &w.pages {
+            let fn_idx = page_fn(m, id, pages)?;
+            ops.push(BlueprintOp::BindEvent {
+                event_id: mirui_schema::event::EventId::CreatePage as u16,
+                fn_idx,
+                captures: None,
+            });
+        }
+        w.children
+            .iter()
+            .try_for_each(|child| node_ops(m, id, child, ops))
+    })();
+    m.compose_widgets -= 1;
+    built?;
     ops.push(BlueprintOp::PopWidget);
     Ok(())
 }

@@ -264,6 +264,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         import_cache: HashMap::new(),
         compose_binds: Vec::new(),
         compose_routes: Vec::new(),
+        compose_widgets: 0,
         compose_animated: Vec::new(),
     };
     let mut errors = Vec::new();
@@ -382,10 +383,13 @@ pub(crate) struct ModCx<'p> {
     /// The bindings of the `match` arms a typed compose's blueprint is in,
     /// outermost first: each value evaluated there runs them first.
     pub(crate) compose_binds: Vec<miril::thir::Expr>,
-    /// The route locals of the pages a typed compose's blueprint is in,
+    /// The route locals of the pages and the row indexes of the walks a
+    /// typed compose's blueprint is in,
     /// with the compose argument of the first slot each is forwarded as
     /// and its slot count.
     pub(crate) compose_routes: Vec<(miril::thir::LocalId, u16, u16)>,
+    /// The widgets around the `ui!` node being built.
+    pub(crate) compose_widgets: u32,
     /// The `animated!` locals of the typed compose whose blueprint is
     /// being built: the compose argument each is bound to and its
     /// `AnimatedKind`.
@@ -850,13 +854,14 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
 }
 
 /// `ops` with their function operands moved past `fn_base`, their
-/// blueprint operands past `bp_base` and their native imports to the
-/// builder's (`imports`).
+/// blueprint operands past `bp_base`, and their native imports and strings
+/// to the builder's (`imports`, `strings`).
 fn relocate_blueprint(
     ops: &[mirvm::format::BlueprintOp],
     fn_base: u16,
     bp_base: u16,
     imports: &[u16],
+    strings: &[u16],
 ) -> Result<Vec<mirvm::format::BlueprintOp>, String> {
     use mirvm::format::{BlueprintOp, ModuleEventSchema};
     let fn_of = |i: u16| {
@@ -971,6 +976,41 @@ fn relocate_blueprint(
                     transition_fn: fn_of(transition_fn)?,
                     value_fn: fn_of(value_fn)?,
                     kind,
+                },
+                BlueprintOp::MountLocalCompose {
+                    name_idx,
+                    arg_count,
+                    arg_fns,
+                } => {
+                    let mut moved = [0u16; 4];
+                    for (to, &from) in moved.iter_mut().zip(&arg_fns).take(arg_count.into()) {
+                        *to = fn_of(from)?;
+                    }
+                    BlueprintOp::MountLocalCompose {
+                        name_idx: *strings
+                            .get(usize::from(name_idx))
+                            .ok_or("a compose call names a string of the module")?,
+                        arg_count,
+                        arg_fns: moved,
+                    }
+                }
+                BlueprintOp::BindReactiveWalk {
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                } => BlueprintOp::BindReactiveWalk {
+                    count_fn_idx: fn_of(count_fn_idx)?,
+                    item_bp_idx: bp_of(item_bp_idx)?,
+                    var_arg_idx,
+                },
+                BlueprintOp::MountWalk {
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                } => BlueprintOp::MountWalk {
+                    count_fn_idx: fn_of(count_fn_idx)?,
+                    item_bp_idx: bp_of(item_bp_idx)?,
+                    var_arg_idx,
                 },
                 BlueprintOp::PopWidget => BlueprintOp::PopWidget,
                 BlueprintOp::End => BlueprintOp::End,
@@ -1114,7 +1154,7 @@ impl CodegenModule {
             .blueprints
             .iter()
             .map(|ops| {
-                let ops = relocate_blueprint(ops, fn_base, bp_base, &imports)?;
+                let ops = relocate_blueprint(ops, fn_base, bp_base, &imports, &strings)?;
                 Ok(builder.add_blueprint(ops))
             })
             .collect::<Result<Vec<u16>, String>>()?;

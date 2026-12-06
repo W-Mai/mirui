@@ -23,10 +23,12 @@ use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, Wi
 use crate::resolve_names::Res;
 use crate::thir::{
     Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, PageBuild, Pat, PatKind, PropApply,
-    Stmt, StyleBind, Ty, UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree,
-    WidgetNode,
+    Stmt, StyleBind, Ty, UiBind, UiBranches, UiCompose, UiEvent, UiHandler, UiNode, UiProp, UiTree,
+    UiWalk, WidgetNode,
 };
-use crate::ui::{EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WidgetNodeIr};
+use crate::ui::{
+    ComposeCallIr, EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WalkNodeIr, WidgetNodeIr,
+};
 
 /// A `ui!(compose ..)` instance whose template is being expanded: its
 /// `@slot` fills and the scope they are written in.
@@ -137,22 +139,8 @@ impl FnCx<'_, '_> {
                 }
                 UiNodeIr::If(i) => out.push(UiNode::Branches(self.ui_if(i))),
                 UiNodeIr::Match(m) => out.push(UiNode::Branches(self.ui_match(m))),
-                UiNodeIr::Compose(c) => {
-                    let at = self.span(&c.function);
-                    self.error(
-                        codes::UNSUPPORTED_ITEM,
-                        at,
-                        "a compose call inside `ui!` is not compiled by the typed pipeline yet",
-                    );
-                }
-                UiNodeIr::Walk(w) => {
-                    let at = self.span(&w.iterable);
-                    self.error(
-                        codes::UNSUPPORTED_ITEM,
-                        at,
-                        "a `for` walk inside `ui!` is not compiled by the typed pipeline yet",
-                    );
-                }
+                UiNodeIr::Compose(c) => out.extend(self.ui_compose(c)),
+                UiNodeIr::Walk(w) => out.extend(self.ui_walk(w).map(UiNode::Walk)),
                 UiNodeIr::CodeBlock(tokens) => {
                     let at = self.span(tokens);
                     self.error(
@@ -244,6 +232,400 @@ impl FnCx<'_, '_> {
             arms,
             binds,
         }
+    }
+
+    /// A `walk` over an integer range: the rows' count and, when the loop
+    /// variable is not the row's index itself, the `let` giving it its
+    /// value from the index, as the native expansion iterates the range.
+    fn ui_walk(&mut self, w: &WalkNodeIr) -> Option<UiWalk> {
+        let at = self.span(&w.iterable);
+        let variable = &w.variable;
+        if let Some(key) = &w.key
+            && !matches!(key, syn::Expr::Path(p) if p.path.is_ident(variable))
+        {
+            let at = self.span(key);
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    "dynamic modules reuse `walk` rows by index: `by` accepts only the loop variable",
+                )
+                .help(format!("write `by {variable}`, or leave `by` out")),
+            );
+            return None;
+        }
+        // A `$` row of several roots is rebuilt as a whole; inside it, rows of
+        // their own or arms built from their bindings have no widget to
+        // keep their place, as in the native expansion.
+        if w.reactive
+            && !matches!(&w.body[..], [UiNodeIr::Widget(_)])
+            && let Some(span) = replacing_roots(&w.body).map(|e| self.span(e))
+        {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::MACRO_EXPANSION,
+                    span,
+                    "reactive iteration directly inside a walk body needs a widget parent",
+                )
+                .help("put the inner `walk $` or binding `match $` inside a widget of the row, e.g. `Column { walk $ .. }`"),
+            );
+            return None;
+        }
+        let mut iterable = &w.iterable;
+        loop {
+            iterable = match iterable {
+                syn::Expr::Paren(p) => &p.expr,
+                syn::Expr::Group(g) => &g.expr,
+                syn::Expr::Block(b) => match &b.block.stmts[..] {
+                    [syn::Stmt::Expr(e, None)] => e,
+                    _ => break,
+                },
+                _ => break,
+            };
+        }
+        let help = "walk a range of integers from a literal start, e.g. `0..rows.count()`; the rows are built by index";
+        let range = match iterable {
+            syn::Expr::Range(r) if r.end.is_some() => r,
+            _ => {
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        at,
+                        "a `walk` in a dynamic module iterates an integer range `start..end` or `start..=last`",
+                    )
+                    .help(help),
+                );
+                return None;
+            }
+        };
+        let start: syn::Expr = match &range.start {
+            None => syn::parse_quote!(0),
+            Some(start) if literal_int(start) => (**start).clone(),
+            Some(start) => {
+                let at = self.span(start);
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        at,
+                        "a `walk` in a dynamic module starts its range at an integer literal",
+                    )
+                    .help(help),
+                );
+                return None;
+            }
+        };
+        let end = range.end.as_deref().expect("a range with an end");
+        let one = matches!(range.limits, syn::RangeLimits::Closed(_)).then(|| quote::quote!(+ 1));
+        let count: syn::Expr =
+            syn::parse_quote_spanned!(end.span()=> (#end) as i32 - (#start) as i32 #one);
+        let i32_ty = Ty::Int(IntTy::I32);
+        let count = self.expr(&count, Some(&i32_ty));
+        let count = self.coerce(count, &i32_ty);
+        // The element type: the range end's, before the cast.
+        let mut end_ty = &count;
+        let elem = loop {
+            match &end_ty.kind {
+                ExprKind::Binary(_, lhs, _) => end_ty = lhs,
+                ExprKind::Cast(inner) => break self.shallow(&inner.ty),
+                _ => break self.shallow(&end_ty.ty),
+            }
+        };
+        let elem = match elem {
+            Ty::Int(k) => k,
+            Ty::Error => return None,
+            // An unsuffixed literal end: `i32`, as in native code.
+            t if self.vars.is_int_var(&t) => IntTy::I32,
+            t => {
+                let shown = self.show(&t);
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        at,
+                        format!("a `walk` iterates a range of integers, not of `{shown}`"),
+                    )
+                    .help(help),
+                );
+                return None;
+            }
+        };
+        let span = self.span(variable);
+        self.scopes.push(Vec::new());
+        let starts_at_zero = matches!(&start, syn::Expr::Lit(l) if matches!(&l.lit, syn::Lit::Int(i) if i.base10_digits() == "0"));
+        let (index, bind) = if elem == IntTy::I32 && starts_at_zero {
+            let index = self.new_local(&variable.to_string(), i32_ty, false, span);
+            self.bind_name(&variable.to_string(), index);
+            (index, None)
+        } else {
+            let index = self.new_local("__mirui_walk_index", i32_ty, false, span);
+            self.bind_name("__mirui_walk_index", index);
+            let ty = syn::Ident::new(elem.name(), variable.span());
+            let local: syn::Stmt = syn::parse_quote_spanned!(variable.span()=>
+                let #variable: #ty = (__mirui_walk_index + (#start) as i32) as #ty;
+            );
+            let syn::Stmt::Local(local) = local else {
+                unreachable!("a `let` parses as a local");
+            };
+            let bind = self.let_stmt(&local);
+            let bind = Block {
+                stmts: vec![bind],
+                tail: None,
+            };
+            (index, Some(mk(ExprKind::Block(bind), Ty::Unit, span)))
+        };
+        let body = self.ui_nodes(&w.body);
+        self.scopes.pop();
+        Some(UiWalk {
+            reactive: w.reactive,
+            count,
+            index,
+            bind,
+            body,
+        })
+    }
+
+    /// A call of a `#[compose]` of the module. Given its arguments' values,
+    /// it is mounted under the enclosing node as the native call mounts it.
+    /// Given a live `prop!` value (`$ value`, or a `prop!` parameter that
+    /// is live itself), its tree is expanded in place, as a niche template
+    /// is: its parameters are locals given the arguments, read again by
+    /// each of its values, so a live one follows the caller's value.
+    fn ui_compose(&mut self, c: &ComposeCallIr) -> Vec<UiNode> {
+        let at = self.span(&c.function);
+        let name = c.function.to_string();
+        let path: syn::Path = c.function.clone().into();
+        let def = match self.resolve_value_path(&path, at) {
+            Some(ValueTarget::Res(Res::Def(def)))
+                if self.cx.def(def).kind == crate::hir::DefKind::Fn
+                    && self.cx.def(def).attrs.compose =>
+            {
+                def
+            }
+            // Reported where the path failed to resolve.
+            None => return Vec::new(),
+            Some(_) => {
+                self.error(
+                    codes::UNRESOLVED_NAME,
+                    at,
+                    format!("`{name}` is not a `#[compose]` of this module"),
+                );
+                return Vec::new();
+            }
+        };
+        if !c.children.is_empty() {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    format!("the compose call `{name}` takes no children"),
+                )
+                .help(format!(
+                    "pass what it shows as arguments, or write the children inside `{name}`"
+                )),
+            );
+            return Vec::new();
+        }
+        let (sig, block) = match &self.cx.def(def).node {
+            ItemNode::Fn {
+                sig,
+                body: Some(body),
+            } => (sig.clone(), body.clone()),
+            _ => return Vec::new(),
+        };
+        let mut params = Vec::new();
+        for input in &sig.inputs {
+            let syn::FnArg::Typed(pt) = input else {
+                continue;
+            };
+            let syn::Pat::Ident(pi) = pt.pat.as_ref() else {
+                continue;
+            };
+            match parse_role_type(&pt.ty) {
+                Ok(
+                    kind @ (ComposeParamKind::ModelRead(_)
+                    | ComposeParamKind::Prop(_)
+                    | ComposeParamKind::Plain(_)),
+                ) => params.push((pi.ident.clone(), kind)),
+                _ => {
+                    self.error(
+                        codes::UNSUPPORTED_EXPR,
+                        at,
+                        format!(
+                            "`{name}` takes `{}`, which a compose call does not pass",
+                            pi.ident
+                        ),
+                    );
+                    return Vec::new();
+                }
+            }
+        }
+        if params.len() != c.args.len() {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                at,
+                format!(
+                    "this function takes {} argument{} but {} argument{} supplied",
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    c.args.len(),
+                    if c.args.len() == 1 { " was" } else { "s were" },
+                ),
+            );
+            return Vec::new();
+        }
+        let tys = self.cx.fn_sig(def, None).params;
+        let live: BTreeSet<String> = self
+            .inlined_composes
+            .last()
+            .map(|(_, live)| live.clone())
+            .unwrap_or_default();
+        let forwards_live = |arg: &crate::ui::ComposeArgIr| matches!(&arg.expr, syn::Expr::Path(p) if p.path.get_ident().is_some_and(|i| live.contains(&i.to_string())));
+        let lives: Vec<bool> = c
+            .args
+            .iter()
+            .map(|a| a.reactive || forwards_live(a))
+            .collect();
+        for ((param, kind), (arg, live)) in params.iter().zip(c.args.iter().zip(&lives)) {
+            if *live && !matches!(kind, ComposeParamKind::Prop(_)) {
+                let at = self.span(&arg.expr);
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        at,
+                        format!(
+                            "`$` passes a live value, and `{param}` is not a `prop!` parameter"
+                        ),
+                    )
+                    .help(format!(
+                        "declare `{param}: prop!(T)`, or pass the value without `$`"
+                    )),
+                );
+                return Vec::new();
+            }
+        }
+        if !lives.iter().any(|l| *l) {
+            let mut args = Vec::new();
+            for (((param, kind), ty), arg) in params.iter().zip(&tys).zip(&c.args) {
+                let value = self.expr(&arg.expr, Some(ty));
+                let value = self.coerce(value, ty);
+                if let ComposeParamKind::ModelRead(_) = kind {
+                    // The module's one instance of the model, which
+                    // `name` reads itself.
+                    if !matches!(&value.kind, ExprKind::Local(_) | ExprKind::Error) {
+                        let at = self.span(&arg.expr);
+                        self.push_diag(
+                            Diagnostic::error(
+                                codes::UNSUPPORTED_EXPR,
+                                at,
+                                format!(
+                                    "dynamic modules pass `{param}` a model parameter of the caller"
+                                ),
+                            )
+                            .help("pass the `model!` parameter as it is"),
+                        );
+                    }
+                    continue;
+                }
+                args.push(value);
+            }
+            let callee = self.cx.instance(def, None);
+            return vec![UiNode::Compose(UiCompose { callee, args })];
+        }
+        if self.inlined_composes.iter().any(|(d, _)| *d == def) {
+            self.error(
+                codes::UNSUPPORTED_EXPR,
+                at,
+                format!("`{name}` given a live value expands in place, and it calls itself"),
+            );
+            return Vec::new();
+        }
+        let Some(tokens) = crate::hir::compose::ui_body(&block) else {
+            return Vec::new();
+        };
+        if block.stmts.len() > 1 {
+            let at = self.span(&c.args[lives.iter().position(|l| *l).unwrap_or(0)].expr);
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    format!("dynamic modules do not pass a live `$` value to `{name}`, which declares `let` bindings"),
+                )
+                .help(format!("compute the bindings in the caller and pass them to `{name}`, or pass the value without `$`")),
+            );
+            return Vec::new();
+        }
+        let span = at;
+        let mut stmts = Vec::new();
+        let mut bound = Vec::new();
+        let mut live_props = BTreeSet::new();
+        for ((((param, kind), ty), arg), live) in params.iter().zip(&tys).zip(&c.args).zip(&lives) {
+            // A value given once is read again by each of the callee's
+            // values: it may only be one no read can change.
+            if !live && !matches!(kind, ComposeParamKind::ModelRead(_)) && !stable(&arg.expr) {
+                let at = self.span(&arg.expr);
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        at,
+                        format!("`{name}` is expanded in place for its live argument, and `{param}` is read again by each of its values"),
+                    )
+                    .help("pass a literal, a parameter or a `let` of the caller here, or this value with `$` to a `prop!` parameter"),
+                );
+                return Vec::new();
+            }
+            if *live {
+                live_props.insert(param.to_string());
+            }
+            let value = self.expr(&arg.expr, Some(ty));
+            let value = self.coerce(value, ty);
+            let local = self.new_local(&param.to_string(), ty.clone(), false, span);
+            bound.push((param.to_string(), local));
+            stmts.push(Stmt::Let {
+                pat: Pat {
+                    kind: PatKind::Binding {
+                        local,
+                        by_ref: None,
+                        sub: None,
+                    },
+                    ty: ty.clone(),
+                    span,
+                },
+                init: Some(value),
+                otherwise: None,
+                span,
+            });
+        }
+        let props = prop_params(&sig);
+        let tree = match crate::ui::parse_ui(prop_reads(tokens, &props)) {
+            Ok(tree) => tree,
+            Err(e) => {
+                let at = Span::of(self.cx.def(def).file, e.span());
+                self.error(codes::MACRO_EXPANSION, at, e.to_string());
+                return Vec::new();
+            }
+        };
+        let (module, file) = (self.cx.def(def).module, self.cx.def(def).file);
+        let module = std::mem::replace(&mut self.module, module);
+        let file = std::mem::replace(&mut self.file, file);
+        let scopes = std::mem::replace(&mut self.scopes, vec![bound]);
+        self.inlined_composes.push((def, live_props));
+        let nodes = self.ui_nodes(&tree.nodes);
+        self.inlined_composes.pop();
+        self.module = module;
+        self.file = file;
+        self.scopes = scopes;
+        let select: syn::Expr = syn::parse_quote!(0);
+        let select = self.expr(&select, Some(&Ty::Int(IntTy::I32)));
+        let select = self.coerce(select, &Ty::Int(IntTy::I32));
+        vec![UiNode::Branches(UiBranches {
+            reactive: false,
+            select,
+            arms: vec![nodes],
+            binds: vec![Some(mk(
+                ExprKind::Block(Block { stmts, tail: None }),
+                Ty::Unit,
+                span,
+            ))],
+        })]
     }
 
     /// The native expansion's error for `$` control flow directly inside
@@ -2216,6 +2598,50 @@ fn style_defaults(w: &WidgetNodeIr) -> syn::Expr {
     syn::parse_quote!(::mirui::ui::style::StyleDefaults {
         direction: ::mirui::ui::layout::FlexDirection::#direction,
         clip_children: #clips,
+    })
+}
+
+/// A value no read can change: a literal or a name.
+fn stable(e: &syn::Expr) -> bool {
+    match e {
+        syn::Expr::Lit(_) | syn::Expr::Path(_) => true,
+        syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => stable(&u.expr),
+        syn::Expr::Paren(p) => stable(&p.expr),
+        syn::Expr::Group(g) => stable(&g.expr),
+        _ => false,
+    }
+}
+
+/// An integer literal, negated or not.
+fn literal_int(e: &syn::Expr) -> bool {
+    match e {
+        syn::Expr::Lit(l) => matches!(l.lit, syn::Lit::Int(_)),
+        syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => literal_int(&u.expr),
+        syn::Expr::Paren(p) => literal_int(&p.expr),
+        syn::Expr::Group(g) => literal_int(&g.expr),
+        _ => false,
+    }
+}
+
+/// Where `nodes`, the body of a walk, holds rows of their own or a `$
+/// match` arm built from its bindings, which replace their roots when they
+/// change: the iterable or scrutinee.
+fn replacing_roots(nodes: &[UiNodeIr]) -> Option<&syn::Expr> {
+    nodes.iter().find_map(|node| match node {
+        UiNodeIr::Walk(w) if w.reactive => Some(&w.iterable),
+        UiNodeIr::Walk(w) => replacing_roots(&w.body),
+        UiNodeIr::Match(m)
+            if m.reactive
+                && m.arms
+                    .iter()
+                    .any(|a| crate::hir::compose::pattern_binds(&a.pat)) =>
+        {
+            Some(&m.scrutinee)
+        }
+        UiNodeIr::Match(m) => m.arms.iter().find_map(|a| replacing_roots(&a.body)),
+        UiNodeIr::If(i) => i.branches.iter().find_map(|b| replacing_roots(&b.body)),
+        UiNodeIr::Niche(n) => replacing_roots(&n.body),
+        UiNodeIr::Widget(_) | UiNodeIr::Compose(_) | UiNodeIr::CodeBlock(_) => None,
     })
 }
 

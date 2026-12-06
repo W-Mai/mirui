@@ -48,6 +48,9 @@ pub(crate) struct FnCx<'c, 'a> {
     /// The `ui!(compose ..)` instances whose templates are being expanded,
     /// innermost last.
     pub niche_frames: Vec<super::ui::NicheFrame>,
+    /// The `#[compose]` calls expanded in place, innermost last, with the
+    /// `prop!` parameters each was given a live value for.
+    pub inlined_composes: Vec<(DefId, std::collections::BTreeSet<String>)>,
     /// Bindings of the first alternative of each enclosing or-pattern; the
     /// other alternatives bind the same locals.
     pub or_binds: Vec<Vec<(String, LocalId)>>,
@@ -325,6 +328,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             pending_arg: None,
             update_receiver: None,
             niche_frames: Vec::new(),
+            inlined_composes: Vec::new(),
             or_binds: Vec::new(),
             deferred: Vec::new(),
             exit_cleanups: Vec::new(),

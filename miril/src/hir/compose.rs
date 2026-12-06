@@ -87,6 +87,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches
 /// What the tree of one compose may refer to.
 struct Cx<'a> {
     locals: &'a Locals,
+    described: &'a Described,
     widgets: &'a BTreeMap<String, WidgetShape>,
     handlers: &'a BTreeMap<String, Handler>,
     bindable: &'a BTreeSet<String>,
@@ -153,6 +154,7 @@ impl<'a> Cx<'a> {
         }
         Cx {
             locals,
+            described,
             widgets: &described.widgets,
             handlers: &locals.handlers,
             bindable: &described.bindable_events,
@@ -261,6 +263,7 @@ impl<'a> Cx<'a> {
         expanding.push(name);
         let template = Cx {
             locals,
+            described: self.described,
             widgets: self.widgets,
             handlers: &locals.handlers,
             bindable: self.bindable,
@@ -292,6 +295,22 @@ impl<'a> Cx<'a> {
                 .as_ref()
                 .is_some_and(|s| s.borrow_mut().insert(slot.name.to_string()))
             && self.nodes(&slot.body)
+    }
+
+    fn callee(&self, name: &str) -> bool {
+        thread_local! {
+            static CHECKING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let Some(f) = self.locals.composes.get(name) else {
+            return false;
+        };
+        if CHECKING.with(|c| c.borrow().iter().any(|n| n == name)) {
+            return false;
+        }
+        CHECKING.with(|c| c.borrow_mut().push(name.to_string()));
+        let ok = typed(f, self.locals, self.described, self.niches);
+        CHECKING.with(|c| c.borrow_mut().pop());
+        ok
     }
 
     fn arm(&self, body: &[UiNodeIr]) -> bool {
@@ -343,6 +362,10 @@ impl<'a> Cx<'a> {
                     && m.arms.iter().all(|a| self.arm(&a.body))
             }
             UiNodeIr::Niche(slot) => self.slot(slot),
+            // A row is built once per item, as an arm is built once.
+            UiNodeIr::Walk(w) => self.arm(&w.body),
+            // A compose of the module typed code compiles.
+            UiNodeIr::Compose(c) => c.children.is_empty() && self.callee(&c.function.to_string()),
             _ => false,
         })
     }
