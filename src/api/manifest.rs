@@ -624,6 +624,9 @@ crate::native_manifest! {
         crate::api::mirx::MirxLineJoin,
         crate::api::mirx::MirxSpreadMode,
         crate::api::mirx::MirxGradientUnits,
+        crate::api::mirx::MirxLinearGradient,
+        crate::api::mirx::MirxRadialGradient,
+        crate::api::mirx::MirxPaint,
     ];
     impls: [
         crate::api::mirx::MirxFixed,

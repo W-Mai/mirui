@@ -287,3 +287,65 @@ mirror_enum! {
         ObjectBoundingBox,
     }
 }
+
+mirror_struct! {
+    #[derive(Clone, Debug, PartialEq)]
+    MirxLinearGradient = mirx::scene::LinearGradient as "LinearGradient" at "scene" {
+        start: mirx::types::Point,
+        end: mirx::types::Point,
+        stops: alloc::borrow::Cow<'static, [mirx::scene::GradientStop]>,
+        spread: mirx::scene::SpreadMode,
+        units: mirx::scene::GradientUnits,
+        transform: mirx::types::Transform,
+    }
+}
+
+mirror_struct! {
+    #[derive(Clone, Debug, PartialEq)]
+    MirxRadialGradient = mirx::scene::RadialGradient as "RadialGradient" at "scene" {
+        center: mirx::types::Point,
+        radius: mirx::types::Fixed,
+        focal: mirx::types::Point,
+        focal_radius: mirx::types::Fixed,
+        stops: alloc::borrow::Cow<'static, [mirx::scene::GradientStop]>,
+        spread: mirx::scene::SpreadMode,
+        units: mirx::scene::GradientUnits,
+        transform: mirx::types::Transform,
+    }
+}
+
+/// `mirx::scene::Paint`, an enum with data: described through a mirror of
+/// the same variants in the same order.
+#[doc(hidden)]
+#[mirui::native(namespace = "mirx", name = "Paint", path = "scene")]
+#[derive(Clone, Debug, PartialEq)]
+pub enum MirxPaint {
+    Color(mirx::types::Color),
+    LinearGradient(mirx::scene::LinearGradient),
+    RadialGradient(mirx::scene::RadialGradient),
+}
+
+impl From<mirx::scene::Paint> for MirxPaint {
+    #[inline]
+    fn from(value: mirx::scene::Paint) -> Self {
+        use mirx::scene::Paint as Foreign;
+        match value {
+            Foreign::Color(color) => Self::Color(color),
+            Foreign::LinearGradient(gradient) => Self::LinearGradient(gradient),
+            Foreign::RadialGradient(gradient) => Self::RadialGradient(gradient),
+        }
+    }
+}
+
+impl From<MirxPaint> for mirx::scene::Paint {
+    #[inline]
+    fn from(value: MirxPaint) -> Self {
+        match value {
+            MirxPaint::Color(color) => Self::Color(color),
+            MirxPaint::LinearGradient(gradient) => Self::LinearGradient(gradient),
+            MirxPaint::RadialGradient(gradient) => Self::RadialGradient(gradient),
+        }
+    }
+}
+
+mirror_codec!(MirxPaint = mirx::scene::Paint);
