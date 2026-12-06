@@ -3366,14 +3366,18 @@ fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
             quote! {
                 const __S: usize = <#value as #p::ApiType>::SLOTS;
                 #p::__check_slots::<__A>(2 + __S, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
+                // Asked for a result, it says whether a plain write changed
+                // the widget, as a layout binding reports.
+                if !__out.is_empty() {
+                    #p::__check_slots::<__A>(1, __out.len())?;
+                }
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
                 let __v: #value = <#value as #p::ApiValue>::read::<__A>(__cx, &__args[1..1 + __S], 1)?;
                 let __mode = <#p::PropMode as #p::ApiValue>::read::<__A>(__cx, &__args[1 + __S..], 1 + __S)?;
                 let __world = __A::world_mut(__cx)?;
-                match __mode {
+                let __changed = match __mode {
                     #p::PropMode::Set => {
-                        ::mirui::ui::property::apply_to_world::<#marker>(__world, __e, __v);
+                        ::mirui::ui::property::apply_to_world::<#marker>(__world, __e, __v).changed()
                     }
                     #p::PropMode::BindInitial | #p::PropMode::BindUpdate => {
                         <#marker as ::mirui::ui::property::Property>::apply_binding(
@@ -3382,7 +3386,11 @@ fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
                             __v,
                             __mode == #p::PropMode::BindInitial,
                         );
+                        true
                     }
+                };
+                if !__out.is_empty() {
+                    <bool as #p::ApiValue>::write::<__A>(__changed, __cx, __out)?;
                 }
                 Ok(())
             },
