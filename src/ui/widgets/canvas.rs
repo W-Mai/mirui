@@ -69,6 +69,7 @@ pub struct Canvas {
     pub ops: Vec<CanvasOp>,
 }
 
+#[mirui::native]
 impl Canvas {
     pub fn new() -> Self {
         Self::default()
@@ -210,6 +211,7 @@ impl Canvas {
         });
     }
 
+    #[native(skip)]
     pub fn build() -> CanvasBuilder {
         CanvasBuilder {
             canvas: Canvas::new(),

@@ -261,6 +261,7 @@ crate::native_manifest! {
         crate::ui::style::typography::FontSize,
         crate::ui::offscreen::OffscreenRender,
         crate::ui::offscreen::Default_for_OffscreenRender,
+        crate::ui::widgets::canvas::Canvas,
         crate::ui::style::StylePreset,
         crate::ui::style::StylePreset_presence<()>,
         crate::ui::style::StylePreset_presence<crate::ui::widgets::text::Text>,
