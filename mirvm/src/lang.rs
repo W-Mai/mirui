@@ -172,13 +172,13 @@ const MODEL_READS: &[&str] = &[
     "ModelList::len",
 ];
 
-/// What intrinsic `id` would change in a read-only run; `None` when it may
-/// run there.
-pub(crate) fn read_refusal(id: u32) -> Option<crate::error::ReadOnlyWrite> {
-    let name = INTRINSICS.get(id as usize)?;
-    MODEL_WRITES
-        .contains(name)
-        .then_some(crate::error::ReadOnlyWrite::Model)
+/// What intrinsic `id` needs from the World: a model update for the
+/// [`MODEL_WRITES`], reads for the rest.
+pub(crate) fn access(id: u32) -> crate::Access {
+    match INTRINSICS.get(id as usize) {
+        Some(name) if !MODEL_WRITES.contains(name) => crate::Access::Read,
+        _ => crate::Access::Model,
+    }
 }
 
 // ---------------------------------------------------------------- operands

@@ -65,7 +65,7 @@ impl VmRuntime {
     ///
     /// The run may only read: an instruction or native call is refused with
     /// [`VmError::ReadOnly`] before it runs unless it is classified as a
-    /// read (`op_read_refusal`, `NativeRegistry::read_refusal`), and model
+    /// read (`op_access`, `NativeRegistry::access`), and model
     /// methods refuse updates as they do in any read-only callback.
     ///
     /// Outside the paint phase, or with no runtime installed, this fails with

@@ -2878,20 +2878,26 @@ impl VmRuntime {
         (link & crate::lang::LINK_BIT != 0).then_some(link & !crate::lang::LINK_BIT)
     }
 
-    /// What the native import `index` of `module_id` would change in a
-    /// read-only run; `None` when it may run there.
-    pub(crate) fn native_read_refusal(
-        &self,
-        module_id: ModuleId,
-        index: u16,
-    ) -> Option<crate::error::ReadOnlyWrite> {
-        let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
-        let link = *links.get(usize::from(index))?;
-        if link & crate::lang::LINK_BIT != 0 {
-            crate::lang::read_refusal(link & !crate::lang::LINK_BIT)
-        } else {
-            self.registry.natives().read_refusal(link)
+    /// What the native import `index` of `module_id` needs from the World.
+    pub(crate) fn native_access(&self, module_id: ModuleId, index: u16) -> crate::Access {
+        let link = self
+            .native_links
+            .iter()
+            .find(|(id, _)| *id == module_id)
+            .and_then(|(_, links)| links.get(usize::from(index)).copied());
+        match link {
+            Some(link) if link & crate::lang::LINK_BIT != 0 => {
+                crate::lang::access(link & !crate::lang::LINK_BIT)
+            }
+            Some(link) => self.registry.natives().access(link),
+            None => crate::Access::World,
         }
+    }
+
+    /// The runtime index the native import `index` of `module_id` links to.
+    pub(crate) fn native_link(&self, module_id: ModuleId, index: u16) -> Option<u32> {
+        let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
+        links.get(usize::from(index)).copied()
     }
 
     pub(crate) fn native_thunk(

@@ -3395,18 +3395,24 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
     if ok { Ok(()) } else { Err(invalid) }
 }
 
-/// What `inst` would change in a read-only run (a paint function), which
-/// refuses it; `None` for an instruction such a run may execute.
+/// What `inst` needs from the World ([`crate::Access`]), which a run's
+/// [`crate::WorldAccess`] permits or refuses before it executes.
 ///
 /// Every opcode is listed, so a new one does not compile until it is
-/// classified. A store through a reference is allowed here and refused at
-/// run time when the reference is into a model; a native call is refused
-/// by its callable (`NativeRegistry::read_refusal`); a model method refuses
-/// an update itself, as for native code.
-pub(crate) const fn op_read_refusal(inst: Inst) -> Option<crate::error::ReadOnlyWrite> {
-    use crate::error::ReadOnlyWrite::{Model, World};
+/// classified. A store through a reference reads here and is refused at
+/// run time when the reference is into a model and the run may not update
+/// models; a native call is classified by its callable
+/// (`NativeRegistry::access`); a model method refuses an update itself, as
+/// for native code.
+pub(crate) const fn op_access(inst: Inst) -> crate::Access {
+    use crate::Access::{Model, Read, Stage, World};
     match inst.op {
-        Op::ModelStoreField | Op::ModelCommit => Some(Model),
+        Op::ModelStoreField | Op::ModelCommit => Model,
+        Op::CmdInsertEnchant
+        | Op::CmdInsertLocalComp
+        | Op::CmdRemoveComp
+        | Op::CmdDespawn
+        | Op::CmdEmit => Stage,
         Op::ApplyProp
         | Op::ApplyTextScratch
         | Op::MountBlueprint
@@ -3414,11 +3420,6 @@ pub(crate) const fn op_read_refusal(inst: Inst) -> Option<crate::error::ReadOnly
         | Op::SignalSet
         | Op::LocalCompStoreField
         | Op::BuiltinCompStoreField
-        | Op::CmdInsertEnchant
-        | Op::CmdInsertLocalComp
-        | Op::CmdRemoveComp
-        | Op::CmdDespawn
-        | Op::CmdEmit
         | Op::SetupAddSystem
         | Op::SetupAddTimer
         | Op::SetupNewStyleSheet
@@ -3428,22 +3429,22 @@ pub(crate) const fn op_read_refusal(inst: Inst) -> Option<crate::error::ReadOnly
         | Op::MotionAdvance
         | Op::MotionRetire
         | Op::MotionSetMode
-        | Op::CanvasDraw => Some(World),
+        | Op::CanvasDraw => World,
         // Reads of the document are allowed; its edits are not.
         Op::DocumentOp => {
             if inst.aux >= DocumentOpKind::SetText as u8 {
-                Some(World)
+                World
             } else {
-                None
+                Read
             }
         }
-        // Resolving a color and reading the theme id are allowed; staging a
-        // theme is not.
+        // Resolving a color and reading the theme id read; staging a theme
+        // registers it.
         Op::ThemeOp => {
             if inst.aux >= 2 {
-                Some(World)
+                World
             } else {
-                None
+                Read
             }
         }
         Op::Nop
@@ -3583,7 +3584,7 @@ pub(crate) const fn op_read_refusal(inst: Inst) -> Option<crate::error::ReadOnly
         | Op::LoadEventSlot
         | Op::ReadAnimatedSignal
         | Op::MakeTransition
-        | Op::BitNot => None,
+        | Op::BitNot => Read,
     }
 }
 
@@ -7758,24 +7759,37 @@ mod component_handle_tests {
 }
 
 #[cfg(test)]
-mod read_refusal_tests {
+mod access_tests {
     use super::*;
+    use crate::Access;
     use alloc::vec::Vec;
 
-    /// The opcodes a read-only run refuses whatever their operands. A new
-    /// opcode is classified in `op_read_refusal` before it compiles; this
-    /// list pins which side each one is on.
-    #[test]
-    fn every_opcode_is_classified_for_read_only_runs() {
-        let refused: Vec<Op> = (0..=u8::MAX)
+    fn ops(access: Access) -> Vec<Op> {
+        (0..=u8::MAX)
             .filter_map(Op::from_u8)
-            .filter(|&op| op_read_refusal(Inst::new(op, 0, 0)).is_some())
-            .collect();
+            .filter(|&op| op_access(Inst::new(op, 0, 0)) == access)
+            .collect()
+    }
+
+    /// The opcodes that need more than reads, whatever their operands. A
+    /// new opcode is classified in `op_access` before it compiles; these
+    /// lists pin which class each one is in.
+    #[test]
+    fn every_opcode_is_classified() {
+        assert_eq!(ops(Access::Model), [Op::ModelStoreField, Op::ModelCommit]);
         assert_eq!(
-            refused,
+            ops(Access::Stage),
             [
-                Op::ModelStoreField,
-                Op::ModelCommit,
+                Op::CmdInsertEnchant,
+                Op::CmdInsertLocalComp,
+                Op::CmdRemoveComp,
+                Op::CmdDespawn,
+                Op::CmdEmit,
+            ]
+        );
+        assert_eq!(
+            ops(Access::World),
+            [
                 Op::ApplyProp,
                 Op::ApplyTextScratch,
                 Op::MountBlueprint,
@@ -7783,10 +7797,6 @@ mod read_refusal_tests {
                 Op::SignalSet,
                 Op::LocalCompStoreField,
                 Op::BuiltinCompStoreField,
-                Op::CmdInsertEnchant,
-                Op::CmdInsertLocalComp,
-                Op::CmdRemoveComp,
-                Op::CmdDespawn,
                 Op::SetupAddSystem,
                 Op::SetupAddTimer,
                 Op::MotionFromTransition,
@@ -7797,20 +7807,14 @@ mod read_refusal_tests {
                 Op::SetupAddStyleClass,
                 Op::SetupInstallStyleSheet,
                 Op::CanvasDraw,
-                Op::CmdEmit,
             ]
         );
-        let model = crate::error::ReadOnlyWrite::Model;
-        assert_eq!(op_read_refusal(Inst::op(Op::ModelStoreField)), Some(model));
-        assert_eq!(op_read_refusal(Inst::op(Op::ModelCommit)), Some(model));
         // Operand-dependent: document edits and theme staging.
-        let doc = |kind: DocumentOpKind| op_read_refusal(Inst::new(Op::DocumentOp, kind as u8, 0));
-        assert_eq!(
-            doc(DocumentOpKind::SetText),
-            Some(crate::error::ReadOnlyWrite::World)
-        );
-        let theme = |aux| op_read_refusal(Inst::new(Op::ThemeOp, aux, 0));
-        assert_eq!((theme(0), theme(1)), (None, None));
-        assert!((2..=4).all(|aux| theme(aux).is_some()));
+        let doc = |kind: DocumentOpKind| op_access(Inst::new(Op::DocumentOp, kind as u8, 0));
+        assert_eq!(doc(DocumentOpKind::Text), Access::Read);
+        assert_eq!(doc(DocumentOpKind::SetText), Access::World);
+        let theme = |aux| op_access(Inst::new(Op::ThemeOp, aux, 0));
+        assert_eq!((theme(0), theme(1)), (Access::Read, Access::Read));
+        assert!((2..=4).all(|aux| theme(aux) == Access::World));
     }
 }

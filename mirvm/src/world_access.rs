@@ -6,19 +6,40 @@ use core::ops::Deref;
 use mirui::ecs::World;
 use mirui::ui::view::PaintCtx;
 
-use crate::error::VmError;
+use crate::error::{ReadOnlyWrite, VmError};
 
-/// The World a run of module code may use. A paint function runs with
-/// [`WorldAccess::Read`] or [`WorldAccess::Paint`], as a native view's paint
-/// has only `&World`: whatever would change the World, or stage commands
-/// for it, fails with [`VmError::ReadOnly`]. Reads go through
-/// `Deref`.
+/// The World a run of module code may use, named by what it allows.
+/// Reads go through `Deref`; what a mode does not allow fails with
+/// [`VmError::ReadOnly`] before it runs ([`Self::permits`]).
 pub enum WorldAccess<'a> {
+    /// Reads only: a paint function, which like a native view's paint has
+    /// only `&World`.
     Read(&'a World),
+    /// Reads, model updates and staged commands, which apply after the run,
+    /// but no direct change to the World: a closure called while a query
+    /// row's component is borrowed from the World, as a native closure
+    /// reaches only what it captured.
+    ReadStage(&'a World),
+    /// Everything: systems, events, mounts and installers.
     Write(&'a mut World),
-    /// Read-only, with the paint context of the running paint call lent to
-    /// the native calls it makes.
+    /// [`Self::Read`], with the paint context of the running paint call lent
+    /// to the native calls it makes.
     Paint(&'a World, PaintLoan<'a>),
+}
+
+/// What an instruction or a native call needs from the World, for
+/// [`WorldAccess::permits`]. Every opcode (`op_access`) and every kind of
+/// native callable (`NativeRegistry::access`) is classified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Reads the World or works on the module's own values.
+    Read,
+    /// Stages a command that applies after the run.
+    Stage,
+    /// Updates a model.
+    Model,
+    /// Changes the World directly or registers something with it.
+    World,
 }
 
 /// A paint context lent to one paint call, under the handle `id` the call
@@ -67,20 +88,50 @@ impl<'a> PaintLoan<'a> {
 }
 
 impl<'a> WorldAccess<'a> {
-    /// Exclusive access, refused in a read-only run.
+    /// Exclusive access, refused in every mode but [`Self::Write`].
     #[inline]
     pub fn write(&mut self) -> Result<&mut World, VmError> {
         match self {
             Self::Write(world) => Ok(world),
-            Self::Read(_) | Self::Paint(..) => {
-                Err(VmError::ReadOnly(crate::error::ReadOnlyWrite::World))
+            Self::Read(_) | Self::ReadStage(_) | Self::Paint(..) => {
+                Err(VmError::ReadOnly(ReadOnlyWrite::World))
             }
         }
     }
 
+    /// Whether this mode allows everything.
+    #[inline]
+    pub fn is_write(&self) -> bool {
+        matches!(self, Self::Write(_))
+    }
+
+    /// Whether this mode allows reads only.
     #[inline]
     pub fn is_read_only(&self) -> bool {
-        !matches!(self, Self::Write(_))
+        matches!(self, Self::Read(_) | Self::Paint(..))
+    }
+
+    /// Whether `access` is allowed in this mode; what it would change when
+    /// it is not.
+    #[inline]
+    pub fn permits(&self, access: Access) -> Result<(), ReadOnlyWrite> {
+        match (self, access) {
+            (Self::Write(_), _) | (_, Access::Read) => Ok(()),
+            (Self::ReadStage(_), Access::Stage | Access::Model) => Ok(()),
+            (_, Access::Model) => Err(ReadOnlyWrite::Model),
+            (_, Access::Stage | Access::World) => Err(ReadOnlyWrite::World),
+        }
+    }
+
+    /// Shared access in the most a borrow of the World allows: staging and
+    /// model updates where this mode allows them, reads only otherwise.
+    #[inline]
+    pub fn shared(&self) -> WorldAccess<'_> {
+        match self {
+            Self::Write(world) => WorldAccess::ReadStage(world),
+            Self::ReadStage(world) => WorldAccess::ReadStage(world),
+            Self::Read(world) | Self::Paint(world, _) => WorldAccess::Read(world),
+        }
     }
 
     /// The paint context lent to the running call, when its handle is `id`.
@@ -96,6 +147,7 @@ impl<'a> WorldAccess<'a> {
     pub fn reborrow(&mut self) -> WorldAccess<'_> {
         match self {
             Self::Read(world) => WorldAccess::Read(world),
+            Self::ReadStage(world) => WorldAccess::ReadStage(world),
             Self::Write(world) => WorldAccess::Write(world),
             Self::Paint(world, loan) => WorldAccess::Paint(world, loan.reborrow()),
         }
@@ -108,7 +160,7 @@ impl Deref for WorldAccess<'_> {
     #[inline]
     fn deref(&self) -> &World {
         match self {
-            Self::Read(world) | Self::Paint(world, _) => world,
+            Self::Read(world) | Self::ReadStage(world) | Self::Paint(world, _) => world,
             Self::Write(world) => world,
         }
     }

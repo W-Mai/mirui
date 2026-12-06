@@ -55,4 +55,4 @@ pub use resources::{
 pub use runtime::{FnId, MirvmAppExt, ModuleId, MountId, VmLimits, VmRuntime};
 pub use scheduled::{InstallSpec, ModuleHandle, PendingModule};
 pub use val::{IntoVal, Val};
-pub use world_access::{PaintLoan, WorldAccess};
+pub use world_access::{Access, PaintLoan, WorldAccess};

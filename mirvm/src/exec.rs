@@ -726,7 +726,7 @@ fn interpret(
         ..entry
     };
     let preparing_installer = rt.pending_install.is_some();
-    let read_only = world.is_read_only();
+    let restricted = !world.is_write();
     loop {
         let Activation {
             fn_idx,
@@ -824,8 +824,10 @@ fn interpret(
             {
                 return Err(VmError::PermissionDenied);
             }
-            if read_only && let Some(write) = crate::format::op_read_refusal(inst) {
-                return Err(VmError::ReadOnly(write));
+            if restricted {
+                world
+                    .permits(crate::format::op_access(inst))
+                    .map_err(VmError::ReadOnly)?;
             }
 
             if !rt.string_scope.is_empty() && moves_operands(inst.op) {
@@ -2988,10 +2990,10 @@ fn op_native_call(
         .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
     let params = usize::from(import.param_slots);
     let rets = usize::from(import.ret_slots);
-    if world.is_read_only()
-        && let Some(write) = rt.native_read_refusal(module_id, inst.imm)
-    {
-        return Err(VmError::ReadOnly(write));
+    if !world.is_write() {
+        world
+            .permits(rt.native_access(module_id, inst.imm))
+            .map_err(VmError::ReadOnly)?;
     }
     if let Some(id) = rt.lang_intrinsic(module_id, inst.imm) {
         let start = frame.take(params)?;
@@ -3077,6 +3079,21 @@ fn op_native_call(
         Err(crate::native::Trap::HeapBudget) => trap!(TrapCode::HeapBudget),
         Err(crate::native::Trap::ReadOnly) => {
             return Err(VmError::ReadOnly(crate::error::ReadOnlyWrite::World));
+        }
+        Err(crate::native::Trap::RowBorrowed) => {
+            let name = rt
+                .native_link(module_id, inst.imm)
+                .and_then(|link| rt.registry.natives().callable_name(link))
+                .unwrap_or_else(|| alloc::string::String::from("the method"));
+            return Err(trap_at!(
+                pc - 1,
+                TrapCode::Native(crate::native::Trap::Unsupported),
+                Some(crate::error::TrapMessage::new(alloc::format!(
+                    "{name} takes `&mut self` and a closure, so it cannot be called on a query \
+                     row's component: the component stays borrowed from the World while the \
+                     closure runs"
+                )))
+            ));
         }
         Err(native) => trap!(TrapCode::Native(native)),
     }

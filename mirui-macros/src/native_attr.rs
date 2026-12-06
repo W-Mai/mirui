@@ -1155,14 +1155,18 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     // A `&self` / `&mut self` receiver the call borrows where it lives
     // (`ApiValue::__with_ref` / `__with_mut`), when nothing else in the call
     // needs the context and no check reads the receiver first.
+    // With a closure argument, the borrow lends the call a context too
+    // (`__with_ref_cx` / `__with_mut_cx`).
+    let has_closure = c
+        .call_params
+        .iter()
+        .any(|p| matches!(p, Param::Closure(..)));
     let borrowed = decoded_recv
         && !d
         && c.checks.is_empty()
         && matches!(target, Target::Path(_))
         && matches!(c.recv, Recv::Ref | Recv::RefMut)
-        && c.call_params
-            .iter()
-            .all(|p| !matches!(p, Param::Ctx(_) | Param::Closure(..)));
+        && c.call_params.iter().all(|p| !matches!(p, Param::Ctx(_)));
     if borrowed {
         let st = recv_ty.as_ref().expect("receiver type");
         let sl = slots_of(st, d);
@@ -1212,10 +1216,6 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     } else {
         quote!(0usize)
     };
-    let has_closure = c
-        .call_params
-        .iter()
-        .any(|p| matches!(p, Param::Closure(..)));
     if has_closure && matches!(target, Target::Commands(_) | Target::PreparedNew(_)) {
         return Err(Error::new(
             format_ident!("{}", c.name).span(),
@@ -1357,7 +1357,14 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                     let #callable = [__args[__at], __args[__at + 1]];
                     __at += 2;
                 });
-                call_args.push(closure_arg(c, i, args, ret, &out_recv));
+                // Under `__with_mut_cx`, `__out` is the slots past the
+                // receiver's.
+                let out_at = if borrowed && c.recv == Recv::RefMut {
+                    quote!(0usize)
+                } else {
+                    out_recv.clone()
+                };
+                call_args.push(closure_arg(c, i, args, ret, &out_at));
             }
         }
     }
@@ -1371,7 +1378,24 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             let (cd, sl) = (codec(st, d), slots_of(st, d));
             let all = core::iter::once(quote!(__recv)).chain(call_args);
             let args = quote!(&__args[__recv_at..__recv_at + #sl]);
-            if c.recv == Recv::RefMut {
+            if has_closure && c.recv == Recv::RefMut {
+                // A generic result's closure writes past the receiver slots,
+                // which `__with_mut_cx` holds.
+                quote! {
+                    {
+                        let (__recv_out, __out) = __out.split_at_mut(#sl);
+                        #cd::__with_mut_cx::<__A, _>(__cx, #args, __recv_at, __recv_out, |__recv, __cx| {
+                            #path::#name(#(#all),*)
+                        })?
+                    }
+                }
+            } else if has_closure {
+                quote! {
+                    #cd::__with_ref_cx::<__A, _>(__cx, #args, __recv_at, |__recv, __cx| {
+                        #path::#name(#(#all),*)
+                    })?
+                }
+            } else if c.recv == Recv::RefMut {
                 quote! {
                     #cd::__with_mut::<__A, _>(__cx, #args, __recv_at, &mut __out[..#sl], |__recv| {
                         #path::#name(#(#all),*)
@@ -2444,6 +2468,29 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             __A::with_receiver::<Self, __R>(__cx, __slots[0], __f)
                         }
+                        fn __with_ref_cx<__A: #p::NativeAbi, __R>(
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                            _base: usize,
+                            __f: impl FnOnce(&Self, &mut __A::Cx<'_>) -> __R,
+                        ) -> ::core::result::Result<__R, __A::Trap> {
+                            __A::with_receiver_cx::<Self, __R>(__cx, __slots[0], __f)
+                        }
+                        fn __with_mut_cx<__A: #p::NativeAbi, __R>(
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                            __base: usize,
+                            __out: &mut [__A::Slot],
+                            __f: impl FnOnce(&mut Self, &mut __A::Cx<'_>) -> __R,
+                        ) -> ::core::result::Result<__R, __A::Trap> {
+                            if __A::is_row(&__slots[0]) {
+                                return Err(__A::trap(#p::NativeTrap::RowBorrowed));
+                            }
+                            let mut __value = <Self as #p::ApiValue>::read::<__A>(__cx, __slots, __base)?;
+                            let __r = __f(&mut __value, __cx);
+                            <Self as #p::ApiValue>::write::<__A>(__value, __cx, __out)?;
+                            Ok(__r)
+                        }
                         fn __lend<__A: #p::NativeAbi>(
                             __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
@@ -2489,6 +2536,29 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                             __f: impl FnOnce(&Self) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             __A::with_receiver::<Self, __R>(__cx, __slots[0], __f)
+                        }
+                        fn __with_ref_cx<__A: #p::NativeAbi, __R>(
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                            _base: usize,
+                            __f: impl FnOnce(&Self, &mut __A::Cx<'_>) -> __R,
+                        ) -> ::core::result::Result<__R, __A::Trap> {
+                            __A::with_receiver_cx::<Self, __R>(__cx, __slots[0], __f)
+                        }
+                        fn __with_mut_cx<__A: #p::NativeAbi, __R>(
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                            __base: usize,
+                            __out: &mut [__A::Slot],
+                            __f: impl FnOnce(&mut Self, &mut __A::Cx<'_>) -> __R,
+                        ) -> ::core::result::Result<__R, __A::Trap> {
+                            if __A::is_row(&__slots[0]) {
+                                return Err(__A::trap(#p::NativeTrap::RowBorrowed));
+                            }
+                            let mut __value = <Self as #p::ApiValue>::read::<__A>(__cx, __slots, __base)?;
+                            let __r = __f(&mut __value, __cx);
+                            <Self as #p::ApiValue>::write::<__A>(__value, __cx, __out)?;
+                            Ok(__r)
                         }
                         fn __lend<__A: #p::NativeAbi>(
                             __cx: &mut __A::Cx<'_>,

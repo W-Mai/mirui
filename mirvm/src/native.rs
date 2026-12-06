@@ -77,6 +77,10 @@ pub enum Trap {
     /// The call cannot be carried out here, such as a handler binding without
     /// a handler or on an event no handler can be installed for.
     Unsupported,
+    /// A `&mut self` method with a closure argument called on a query row's
+    /// component ([`NativeTrap::RowBorrowed`]); the call fails as
+    /// [`Self::Unsupported`], with a message naming it.
+    RowBorrowed,
     /// The call changes the World or stages commands in a read-only run,
     /// such as a paint function: paint only reads, as a native view's does.
     ReadOnly,
@@ -441,20 +445,22 @@ impl<'w> NativeCx<'w> {
         self.check(Caps::WRITE_WORLD)?;
         match self.world.as_mut().ok_or(Trap::NoWorld)? {
             crate::WorldAccess::Write(world) => Ok(world),
-            crate::WorldAccess::Read(_) | crate::WorldAccess::Paint(..) => Err(Trap::ReadOnly),
+            crate::WorldAccess::Read(_)
+            | crate::WorldAccess::ReadStage(_)
+            | crate::WorldAccess::Paint(..) => Err(Trap::ReadOnly),
         }
     }
 
-    fn read_only(&self) -> bool {
+    fn may_stage(&self) -> bool {
         self.world
             .as_ref()
-            .is_some_and(crate::WorldAccess::is_read_only)
+            .is_none_or(|world| world.permits(crate::Access::Stage).is_ok())
     }
 
     /// The command queue of the running callback; needs [`Caps::COMMANDS`].
     pub fn commands(&mut self) -> Result<DeferredCommands<'_>, Trap> {
         self.check(Caps::COMMANDS)?;
-        if self.read_only() {
+        if !self.may_stage() {
             return Err(Trap::ReadOnly);
         }
         match self.vm.as_deref_mut() {
@@ -573,6 +579,7 @@ impl From<NativeTrap> for Trap {
             NativeTrap::Unwrap => Self::Unwrap,
             NativeTrap::Native(code) => Self::Native(code),
             NativeTrap::Unsupported => Self::Unsupported,
+            NativeTrap::RowBorrowed => Self::RowBorrowed,
         }
     }
 }
@@ -803,6 +810,48 @@ impl NativeAbi for VmAbi {
         };
         Ok(f(recv))
     }
+    fn with_receiver_cx<T: 'static, R>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        f: impl FnOnce(&T, &mut NativeCx<'_>) -> R,
+    ) -> Result<R, Trap> {
+        let Some(entity) = slot.as_entity() else {
+            let recv = Self::share_handle::<T>(cx, slot)?;
+            return Ok(f(&recv, cx));
+        };
+        cx.check(Caps::READ_WORLD)?;
+        let NativeCx {
+            world,
+            granted,
+            entity: self_entity,
+            event,
+            strings,
+            handles,
+            commands,
+            vm,
+            ..
+        } = cx;
+        let world = world.as_ref().ok_or(Trap::NoWorld)?;
+        let recv = world.get::<T>(entity).ok_or(Trap::MissingComponent)?;
+        // The row stays borrowed from the World while `f` runs, so the rest
+        // of the call shares it.
+        let mut lent = NativeCx {
+            world: Some(world.shared()),
+            granted: *granted,
+            entity: *self_entity,
+            event: *event,
+            strings: strings.as_deref_mut().map(|s| s as &mut dyn NativeStrings),
+            handles: handles.as_deref_mut().map(|h| h as &mut dyn NativeHandles),
+            commands: commands.as_mut().map(DeferredCommands::reborrow),
+            vm: vm.as_deref_mut().map(|v| v as &mut dyn NativeVm),
+            handler: None,
+            component_type: None,
+        };
+        Ok(f(recv, &mut lent))
+    }
+    fn is_row(slot: &Val) -> bool {
+        slot.as_entity().is_some()
+    }
     fn with_receiver_mut<T: 'static, R>(
         cx: &mut NativeCx<'_>,
         slot: Val,
@@ -961,8 +1010,8 @@ pub struct NativeRegistry {
     registered: Vec<Registered>,
     descriptions: Vec<&'static ApiDescription>,
     thunks: Vec<NativeThunk>,
-    /// What each callable would change in a read-only run, by thunk index.
-    read_refusals: Vec<Option<crate::error::ReadOnlyWrite>>,
+    /// What each callable needs from the World, by thunk index.
+    accesses: Vec<crate::Access>,
     /// Native type of every `ComponentQuery` callable, by thunk index.
     component_types: Vec<(u32, core::any::TypeId)>,
 }
@@ -1025,8 +1074,8 @@ impl NativeRegistry {
             }
         }
         self.thunks.extend(thunks);
-        self.read_refusals
-            .extend(desc.callables().map(|(_, callable)| read_refusal(callable)));
+        self.accesses
+            .extend(desc.callables().map(|(_, callable)| access(callable)));
         self.registered.push(Registered { desc, base });
         self.descriptions.push(desc);
         Ok(())
@@ -1100,10 +1149,29 @@ impl NativeRegistry {
             .map(|(_, ty)| *ty)
     }
 
-    /// What the callable at a linked runtime index would change in a
-    /// read-only run; `None` when it may run there.
-    pub fn read_refusal(&self, index: u32) -> Option<crate::error::ReadOnlyWrite> {
-        self.read_refusals.get(index as usize).copied().flatten()
+    /// The name of the callable at a linked runtime index, as `Type::name`
+    /// for a method.
+    pub fn callable_name(&self, index: u32) -> Option<alloc::string::String> {
+        use mirui_schema::api::{CallableRef, TyRef};
+        let r = self.registered.iter().rev().find(|r| r.base <= index)?;
+        let local = u16::try_from(index - r.base).ok()?;
+        let (_, callable) = r.desc.callables().find(|(id, _)| *id == local)?;
+        Some(match callable {
+            CallableRef::Method { owner, item } => match owner.self_ty {
+                TyRef::Named(path) => alloc::format!("{}::{}", path.name, item.name),
+                _ => item.name.into(),
+            },
+            CallableRef::Fn { item, .. } => item.name.into(),
+            _ => return None,
+        })
+    }
+
+    /// What the callable at a linked runtime index needs from the World.
+    pub fn access(&self, index: u32) -> crate::Access {
+        self.accesses
+            .get(index as usize)
+            .copied()
+            .unwrap_or(crate::Access::World)
     }
 
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {
@@ -1129,32 +1197,38 @@ impl ApiCatalog for NativeRegistry {
     }
 }
 
-/// What `callable` would change in a read-only run (a paint function),
-/// which refuses it before it runs; `None` for a callable such a run may
-/// make. Every kind of callable is listed, so a new kind does not compile
-/// until it is classified. A function or method may run unless its
-/// capabilities include changing the World or staging commands; a method
-/// that updates a model through `&mut self` is refused as a model update.
-pub(crate) fn read_refusal(
-    callable: mirui_schema::api::CallableRef,
-) -> Option<crate::error::ReadOnlyWrite> {
-    use crate::error::ReadOnlyWrite::{Model, World};
+/// What `callable` needs from the World ([`crate::Access`]), which a run's
+/// [`crate::WorldAccess`] permits or refuses before the call. Every kind of
+/// callable is listed, so a new kind does not compile until it is
+/// classified. A function or method needs what its capabilities say: a
+/// World write, or staged commands; a method that updates a model through
+/// `&mut self` is a model update.
+pub(crate) fn access(callable: mirui_schema::api::CallableRef) -> crate::Access {
+    use crate::Access::{Model, Read, Stage, World};
     use mirui_schema::api::{CallableRef as C, Receiver};
-    let writes = |caps: Caps| caps.contains(Caps::WRITE_WORLD) || caps.contains(Caps::COMMANDS);
+    let by_caps = |caps: Caps| {
+        if caps.contains(Caps::WRITE_WORLD) {
+            World
+        } else if caps.contains(Caps::COMMANDS) {
+            Stage
+        } else {
+            Read
+        }
+    };
     match callable {
         C::Method { item, .. }
         | C::Fn { item, .. }
         | C::ComponentBuilder { item, .. }
         | C::ModelNew { item, .. }
-        | C::ModelPrepared { item, .. } => writes(item.caps).then_some(World),
+        | C::ModelPrepared { item, .. } => by_caps(item.caps),
         C::ModelMethod { item, .. } => {
             if item.receiver == Receiver::RefMut {
-                Some(Model)
+                Model
             } else {
-                writes(item.caps).then_some(World)
+                by_caps(item.caps)
             }
         }
-        C::ModelAdopt(_) => Some(Model),
+        C::ModelAdopt(_) => Model,
         C::Const { .. }
         | C::ModuleConst { .. }
         | C::ResourceGet(_)
@@ -1164,19 +1238,16 @@ pub(crate) fn read_refusal(
         | C::ComponentGet(_)
         | C::ComponentQuery(_)
         | C::ModelGet { .. }
-        | C::ComponentField { write: false, .. } => None,
+        | C::ComponentField { write: false, .. } => Read,
+        C::Command(_) | C::EventEmit(_) | C::ComponentInsert(_) | C::ComponentRemove(_) => Stage,
         C::ResourceSet(_)
-        | C::Command(_)
-        | C::EventEmit(_)
         | C::EventBind(_)
         | C::WidgetSpawn(_)
         | C::PropApply { .. }
         | C::CommonPropApply(_)
-        | C::ComponentInsert(_)
-        | C::ComponentRemove(_)
         | C::ComponentWrite(_)
         | C::ComponentAttach(_)
         | C::ComponentField { write: true, .. }
-        | C::ComposeMount(_) => Some(World),
+        | C::ComposeMount(_) => World,
     }
 }
