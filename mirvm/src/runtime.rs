@@ -970,6 +970,8 @@ pub struct VmRuntime {
     /// Set while a read-only entry runs (a paint function): stores through
     /// model references are refused.
     pub(crate) read_only: bool,
+    /// The handle of the latest paint context lent to a paint call.
+    pub(crate) paint_loans: u32,
     staged_values: Vec<Val>,
     staged_strings: Option<ScratchBuf>,
     staged_arena: Option<Box<TempArena>>,
@@ -1713,6 +1715,7 @@ impl VmRuntime {
             native_commands: mirui::ecs::StagedCommands::begin(),
             pending_install: None,
             read_only: false,
+            paint_loans: 0,
             staged_values: Vec::new(),
             staged_strings: None,
             staged_arena: None,
@@ -2873,6 +2876,22 @@ impl VmRuntime {
         let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
         let link = *links.get(usize::from(index))?;
         (link & crate::lang::LINK_BIT != 0).then_some(link & !crate::lang::LINK_BIT)
+    }
+
+    /// What the native import `index` of `module_id` would change in a
+    /// read-only run; `None` when it may run there.
+    pub(crate) fn native_read_refusal(
+        &self,
+        module_id: ModuleId,
+        index: u16,
+    ) -> Option<crate::error::ReadOnlyWrite> {
+        let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
+        let link = *links.get(usize::from(index))?;
+        if link & crate::lang::LINK_BIT != 0 {
+            crate::lang::read_refusal(link & !crate::lang::LINK_BIT)
+        } else {
+            self.registry.natives().read_refusal(link)
+        }
     }
 
     pub(crate) fn native_thunk(

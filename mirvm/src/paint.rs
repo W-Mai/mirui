@@ -11,10 +11,12 @@ use core::cell::RefCell;
 use alloc::boxed::Box;
 use mirui::ecs::World;
 use mirui::ui::PaintPhaseHost;
+use mirui::ui::view::PaintCtx;
 
 use crate::exec::ExecContext;
 use crate::runtime::{FnId, ModuleId, VmRuntime};
 use crate::val::Val;
+use crate::world_access::PaintLoan;
 use crate::{VmError, WorldAccess};
 
 /// Where the [`VmRuntime`] waits while a frame paints.
@@ -61,9 +63,9 @@ impl VmRuntime {
     /// access to `world` only, and copy its result slots into `out`;
     /// returns how many slots it returned.
     ///
-    /// The run may not change the World: an instruction or native call that
-    /// would (a property, a signal or model write, a staged command, a
-    /// registration) fails it with [`VmError::PermissionDenied`], and model
+    /// The run may only read: an instruction or native call is refused with
+    /// [`VmError::ReadOnly`] before it runs unless it is classified as a
+    /// read (`op_read_refusal`, `NativeRegistry::read_refusal`), and model
     /// methods refuse updates as they do in any read-only callback.
     ///
     /// Outside the paint phase, or with no runtime installed, this fails with
@@ -76,34 +78,81 @@ impl VmRuntime {
         args: &[Val],
         out: &mut [Val],
     ) -> Result<usize, VmError> {
-        let paint = world.resource::<PaintVm>().ok_or(VmError::ModuleNotFound)?;
-        let mut slot = paint.0.try_borrow_mut().map_err(|_| VmError::Reentrancy)?;
-        let rt = slot.as_deref_mut().ok_or(VmError::ModuleNotFound)?;
-        let default_model_slot = rt
-            .get_module(module_id)
-            .and_then(|m| m.model_slots.first().copied());
-        let ctx = ExecContext {
-            default_model_slot,
-            ..ExecContext::default()
-        };
-        rt.scratch.clear();
-        rt.arena.reset();
-        let mut fuel = rt.fuel_budget;
-        rt.read_only = true;
-        let result = mirui::core::model::with_model_read_only(|| {
-            crate::exec::exec_function_slots_in(
-                rt,
-                &mut WorldAccess::Read(world),
-                module_id,
-                fn_id.0,
-                args,
-                out,
-                &ctx,
-                &mut fuel,
-                0,
-            )
-        });
-        rt.read_only = false;
-        result
+        run_read(world, module_id, fn_id, args, out, None)
     }
+
+    /// [`Self::call_slots_read`] for a paint function: `paint` is lent to
+    /// the call as its first argument, a `&mut PaintCtx` handle, followed by
+    /// `args` (at most [`MAX_PAINT_ARGS`]). The handle is valid until the
+    /// call returns: a copy kept and used in a later call, or outside paint,
+    /// traps `InvalidHandle`.
+    pub fn call_paint(
+        world: &World,
+        module_id: ModuleId,
+        fn_id: FnId,
+        paint: &mut PaintCtx<'_>,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<usize, VmError> {
+        run_read(world, module_id, fn_id, args, out, Some(paint))
+    }
+}
+
+/// Most arguments [`VmRuntime::call_paint`] passes after the paint handle.
+pub const MAX_PAINT_ARGS: usize = 7;
+
+fn run_read(
+    world: &World,
+    module_id: ModuleId,
+    fn_id: FnId,
+    args: &[Val],
+    out: &mut [Val],
+    paint: Option<&mut PaintCtx<'_>>,
+) -> Result<usize, VmError> {
+    let cell = world.resource::<PaintVm>().ok_or(VmError::ModuleNotFound)?;
+    let mut slot = cell.0.try_borrow_mut().map_err(|_| VmError::Reentrancy)?;
+    let rt = slot.as_deref_mut().ok_or(VmError::ModuleNotFound)?;
+    let default_model_slot = rt
+        .get_module(module_id)
+        .and_then(|m| m.model_slots.first().copied());
+    let ctx = ExecContext {
+        default_model_slot,
+        ..ExecContext::default()
+    };
+    let mut with_handle = [Val::UNIT; MAX_PAINT_ARGS + 1];
+    let (args, mut access) = match paint {
+        Some(paint) => {
+            if args.len() > MAX_PAINT_ARGS {
+                return Err(VmError::ResourceLimitExceeded);
+            }
+            rt.paint_loans = rt.paint_loans.wrapping_add(1).max(1);
+            let id = rt.paint_loans;
+            with_handle[0] = Val::u32(id);
+            with_handle[1..=args.len()].copy_from_slice(args);
+            (
+                &with_handle[..=args.len()],
+                WorldAccess::Paint(world, PaintLoan::new(id, paint)),
+            )
+        }
+        None => (args, WorldAccess::Read(world)),
+    };
+    rt.scratch.clear();
+    rt.arena.reset();
+    let mut fuel = rt.fuel_budget;
+    rt.read_only = true;
+    let result = mirui::core::model::with_model_read_only(|| {
+        crate::exec::exec_function_slots_in(
+            rt,
+            &mut access,
+            module_id,
+            fn_id.0,
+            args,
+            out,
+            &ctx,
+            &mut fuel,
+            0,
+        )
+    });
+    rt.read_only = false;
+    result
 }

@@ -441,7 +441,7 @@ impl<'w> NativeCx<'w> {
         self.check(Caps::WRITE_WORLD)?;
         match self.world.as_mut().ok_or(Trap::NoWorld)? {
             crate::WorldAccess::Write(world) => Ok(world),
-            crate::WorldAccess::Read(_) => Err(Trap::ReadOnly),
+            crate::WorldAccess::Read(_) | crate::WorldAccess::Paint(..) => Err(Trap::ReadOnly),
         }
     }
 
@@ -852,6 +852,22 @@ impl NativeAbi for VmAbi {
             .map_err(|_| Trap::InvalidHandle)
     }
 
+    fn with_paint<R>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        f: impl FnOnce(&mut mirui::ui::view::PaintCtx<'_>) -> R,
+    ) -> Result<R, Trap> {
+        let id = match slot.tag_enum() {
+            Some(ValTag::U32) => slot.data,
+            _ => return Err(Trap::InvalidHandle),
+        };
+        cx.world
+            .as_mut()
+            .and_then(|world| world.paint(id))
+            .and_then(|loan| loan.with(f))
+            .ok_or(Trap::InvalidHandle)
+    }
+
     fn world<'c>(cx: &'c mut NativeCx<'_>) -> Result<&'c World, Trap> {
         NativeCx::world(cx)
     }
@@ -945,6 +961,8 @@ pub struct NativeRegistry {
     registered: Vec<Registered>,
     descriptions: Vec<&'static ApiDescription>,
     thunks: Vec<NativeThunk>,
+    /// What each callable would change in a read-only run, by thunk index.
+    read_refusals: Vec<Option<crate::error::ReadOnlyWrite>>,
     /// Native type of every `ComponentQuery` callable, by thunk index.
     component_types: Vec<(u32, core::any::TypeId)>,
 }
@@ -1007,6 +1025,8 @@ impl NativeRegistry {
             }
         }
         self.thunks.extend(thunks);
+        self.read_refusals
+            .extend(desc.callables().map(|(_, callable)| read_refusal(callable)));
         self.registered.push(Registered { desc, base });
         self.descriptions.push(desc);
         Ok(())
@@ -1080,6 +1100,12 @@ impl NativeRegistry {
             .map(|(_, ty)| *ty)
     }
 
+    /// What the callable at a linked runtime index would change in a
+    /// read-only run; `None` when it may run there.
+    pub fn read_refusal(&self, index: u32) -> Option<crate::error::ReadOnlyWrite> {
+        self.read_refusals.get(index as usize).copied().flatten()
+    }
+
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {
         self.thunks.get(index as usize).copied()
     }
@@ -1100,5 +1126,57 @@ impl NativeRegistry {
 impl ApiCatalog for NativeRegistry {
     fn descriptions(&self) -> &[&'static ApiDescription] {
         &self.descriptions
+    }
+}
+
+/// What `callable` would change in a read-only run (a paint function),
+/// which refuses it before it runs; `None` for a callable such a run may
+/// make. Every kind of callable is listed, so a new kind does not compile
+/// until it is classified. A function or method may run unless its
+/// capabilities include changing the World or staging commands; a method
+/// that updates a model through `&mut self` is refused as a model update.
+pub(crate) fn read_refusal(
+    callable: mirui_schema::api::CallableRef,
+) -> Option<crate::error::ReadOnlyWrite> {
+    use crate::error::ReadOnlyWrite::{Model, World};
+    use mirui_schema::api::{CallableRef as C, Receiver};
+    let writes = |caps: Caps| caps.contains(Caps::WRITE_WORLD) || caps.contains(Caps::COMMANDS);
+    match callable {
+        C::Method { item, .. }
+        | C::Fn { item, .. }
+        | C::ComponentBuilder { item, .. }
+        | C::ModelNew { item, .. }
+        | C::ModelPrepared { item, .. } => writes(item.caps).then_some(World),
+        C::ModelMethod { item, .. } => {
+            if item.receiver == Receiver::RefMut {
+                Some(Model)
+            } else {
+                writes(item.caps).then_some(World)
+            }
+        }
+        C::ModelAdopt(_) => Some(Model),
+        C::Const { .. }
+        | C::ModuleConst { .. }
+        | C::ResourceGet(_)
+        | C::ResourceTryGet(_)
+        | C::EventPayload(_)
+        | C::ComponentNew(_)
+        | C::ComponentGet(_)
+        | C::ComponentQuery(_)
+        | C::ModelGet { .. }
+        | C::ComponentField { write: false, .. } => None,
+        C::ResourceSet(_)
+        | C::Command(_)
+        | C::EventEmit(_)
+        | C::EventBind(_)
+        | C::WidgetSpawn(_)
+        | C::PropApply { .. }
+        | C::CommonPropApply(_)
+        | C::ComponentInsert(_)
+        | C::ComponentRemove(_)
+        | C::ComponentWrite(_)
+        | C::ComponentAttach(_)
+        | C::ComponentField { write: true, .. }
+        | C::ComposeMount(_) => Some(World),
     }
 }

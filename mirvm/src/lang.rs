@@ -145,6 +145,42 @@ const fn names<const N: usize>(table: &[(&'static str, Thunk)]) -> [&'static str
 /// All intrinsic names, sorted. Index = local id in namespace `lang`.
 pub const INTRINSICS: &[&str] = &names::<{ TABLE.len() }>(TABLE);
 
+/// The intrinsics that change a model's lists, which a read-only run
+/// (a paint function) refuses. The other model intrinsics only read
+/// ([`MODEL_READS`]); the rest work on the module's own strings, vectors
+/// and numbers.
+const MODEL_WRITES: &[&str] = &[
+    "ModelList::clear",
+    "ModelList::move_to",
+    "ModelList::remove",
+    "ModelList::reserve",
+    "ModelList::retain",
+    "ModelList::rotate_left",
+    "ModelList::swap",
+    "ModelList::try_insert",
+    "ModelList::try_push",
+];
+
+/// The model intrinsics a read-only run may call.
+#[cfg(test)]
+const MODEL_READS: &[&str] = &[
+    "Model::child",
+    "ModelList::get",
+    "ModelList::get_by_id",
+    "ModelList::id_of",
+    "ModelList::items",
+    "ModelList::len",
+];
+
+/// What intrinsic `id` would change in a read-only run; `None` when it may
+/// run there.
+pub(crate) fn read_refusal(id: u32) -> Option<crate::error::ReadOnlyWrite> {
+    let name = INTRINSICS.get(id as usize)?;
+    MODEL_WRITES
+        .contains(name)
+        .then_some(crate::error::ReadOnlyWrite::Model)
+}
+
 // ---------------------------------------------------------------- operands
 
 fn word(v: Val) -> R<u32> {
@@ -1674,6 +1710,13 @@ mod tests {
             assert!(pair[0] < pair[1], "{} !< {}", pair[0], pair[1]);
         }
         assert_eq!(INTRINSICS.len(), TABLE.len());
+        // Every model intrinsic is classified for read-only runs.
+        for name in INTRINSICS.iter().filter(|n| n.starts_with("Model")) {
+            assert!(
+                MODEL_WRITES.contains(name) != MODEL_READS.contains(name),
+                "{name} is classified once"
+            );
+        }
     }
 
     #[test]

@@ -206,6 +206,17 @@ impl fmt::Display for VerifyError {
 
 impl core::error::Error for VerifyError {}
 
+/// What a read-only run tried to change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadOnlyWrite {
+    /// A model: a field store, a commit, a list change or a model method
+    /// that updates it.
+    Model,
+    /// The World or what it registers: a property, a mount, a signal, a
+    /// staged command, a setup, a motion, the canvas, a document or theme.
+    World,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum VmError {
@@ -243,9 +254,11 @@ pub enum VmError {
     InvalidProp(PropId),
     PropDispatch(PropDispatchError),
     InvalidEntity,
-    /// The module changed an entity it does not own, or changed the World
-    /// in a read-only callback (a paint function).
+    /// The module changed an entity it does not own.
     PermissionDenied,
+    /// A read-only run (a paint function) tried to change what it may only
+    /// read.
+    ReadOnly(ReadOnlyWrite),
     UnsupportedWidget {
         widget_id: u16,
     },
@@ -380,9 +393,13 @@ impl fmt::Display for VmError {
             Self::InvalidProp(prop) => write!(f, "invalid property {prop:?}"),
             Self::PropDispatch(err) => write!(f, "property dispatch error: {err:?}"),
             Self::InvalidEntity => f.write_str("invalid or unowned target entity"),
-            Self::PermissionDenied => f.write_str(
-                "module does not own the ECS target, or updates are not allowed in a read-only callback",
-            ),
+            Self::PermissionDenied => f.write_str("module does not own the ECS target"),
+            Self::ReadOnly(ReadOnlyWrite::Model) => {
+                f.write_str("model updates are not allowed in a read-only callback")
+            }
+            Self::ReadOnly(ReadOnlyWrite::World) => {
+                f.write_str("the World cannot be changed in a read-only callback")
+            }
             Self::UnsupportedWidget { widget_id } => {
                 write!(f, "unsupported widget id {widget_id}")
             }

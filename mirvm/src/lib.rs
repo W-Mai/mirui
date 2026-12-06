@@ -38,7 +38,7 @@ mod style_class;
 pub mod val;
 mod world_access;
 
-pub use error::{TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
+pub use error::{ReadOnlyWrite, TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
 pub use linker::{HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry};
 pub use model::ModelSlotId;
@@ -47,7 +47,7 @@ pub use package::{
     BundleFont, BundleFrames, BundleImage, BundleVector, InspectReport, ModulePackage,
     PackageError, inspect_mirx, inspect_mrvm,
 };
-pub use paint::{PaintVm, VmPaintHost};
+pub use paint::{MAX_PAINT_ARGS, PaintVm, VmPaintHost};
 pub use resources::{
     ComposeTarget, Module, ModuleBytes, ModuleLoader, ModuleMeta, ModuleResourcesPlugin,
     ModuleSyncEvent, MountSpec, SourceModuleLoader, mount, try_mount,
@@ -55,4 +55,4 @@ pub use resources::{
 pub use runtime::{FnId, MirvmAppExt, ModuleId, MountId, VmLimits, VmRuntime};
 pub use scheduled::{InstallSpec, ModuleHandle, PendingModule};
 pub use val::{IntoVal, Val};
-pub use world_access::WorldAccess;
+pub use world_access::{PaintLoan, WorldAccess};

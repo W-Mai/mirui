@@ -10,7 +10,7 @@ use mirui::app::App;
 use mirui::ecs::World;
 use mirui::ui::PaintPhaseHost;
 use mirvm::format::{CapabilityMask, FunctionFlags, FunctionSlots, Inst, ModuleBuilder, Op};
-use mirvm::{FnId, ModuleId, PaintVm, Val, VmError, VmPaintHost, VmRuntime};
+use mirvm::{FnId, ModuleId, PaintVm, ReadOnlyWrite, Val, VmError, VmPaintHost, VmRuntime};
 
 mod ext {
     use std::cell::Cell;
@@ -146,12 +146,12 @@ fn a_read_run_reads_and_refuses_writes() {
 
     assert!(matches!(
         read(world, fns.write_native, &mut out),
-        Err(VmError::PermissionDenied)
+        Err(VmError::ReadOnly(ReadOnlyWrite::World))
     ));
     assert_eq!(marker(world), 5, "the native did not run its write");
     assert!(matches!(
         read(world, fns.write_op, &mut out),
-        Err(VmError::PermissionDenied)
+        Err(VmError::ReadOnly(ReadOnlyWrite::World))
     ));
     // The runtime is not left read-only after a refused run.
     read(world, fns.read, &mut out).unwrap();

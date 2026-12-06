@@ -212,6 +212,19 @@ pub trait NativeAbi: Sized + 'static {
         slot: Self::Slot,
     ) -> Result<Rc<T>, Self::Trap>;
 
+    /// Run `f` on the paint context the running call lends under the
+    /// handle `slot`: the receiver of a [`PaintCtx`](crate::ui::view::PaintCtx)
+    /// method. A handle the running call does not lend, kept from an
+    /// earlier paint call or used outside paint, traps `InvalidHandle`.
+    fn with_paint<R>(
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
+        f: impl FnOnce(&mut crate::ui::view::PaintCtx<'_>) -> R,
+    ) -> Result<R, Self::Trap> {
+        let _ = (cx, slot, f);
+        Err(Self::trap(NativeTrap::InvalidHandle))
+    }
+
     fn world<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c World, Self::Trap>;
     fn world_mut<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c mut World, Self::Trap>;
     /// The command queue of the running callback, for the length of one call.

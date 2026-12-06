@@ -3395,6 +3395,198 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
     if ok { Ok(()) } else { Err(invalid) }
 }
 
+/// What `inst` would change in a read-only run (a paint function), which
+/// refuses it; `None` for an instruction such a run may execute.
+///
+/// Every opcode is listed, so a new one does not compile until it is
+/// classified. A store through a reference is allowed here and refused at
+/// run time when the reference is into a model; a native call is refused
+/// by its callable (`NativeRegistry::read_refusal`); a model method refuses
+/// an update itself, as for native code.
+pub(crate) const fn op_read_refusal(inst: Inst) -> Option<crate::error::ReadOnlyWrite> {
+    use crate::error::ReadOnlyWrite::{Model, World};
+    match inst.op {
+        Op::ModelStoreField | Op::ModelCommit => Some(Model),
+        Op::ApplyProp
+        | Op::ApplyTextScratch
+        | Op::MountBlueprint
+        | Op::SignalNew
+        | Op::SignalSet
+        | Op::LocalCompStoreField
+        | Op::BuiltinCompStoreField
+        | Op::CmdInsertEnchant
+        | Op::CmdInsertLocalComp
+        | Op::CmdRemoveComp
+        | Op::CmdDespawn
+        | Op::CmdEmit
+        | Op::SetupAddSystem
+        | Op::SetupAddTimer
+        | Op::SetupNewStyleSheet
+        | Op::SetupAddStyleClass
+        | Op::SetupInstallStyleSheet
+        | Op::MotionFromTransition
+        | Op::MotionAdvance
+        | Op::MotionRetire
+        | Op::MotionSetMode
+        | Op::CanvasDraw => Some(World),
+        // Reads of the document are allowed; its edits are not.
+        Op::DocumentOp => {
+            if inst.aux >= DocumentOpKind::SetText as u8 {
+                Some(World)
+            } else {
+                None
+            }
+        }
+        // Resolving a color and reading the theme id are allowed; staging a
+        // theme is not.
+        Op::ThemeOp => {
+            if inst.aux >= 2 {
+                Some(World)
+            } else {
+                None
+            }
+        }
+        Op::Nop
+        | Op::PushConst
+        | Op::PushUnit
+        | Op::PushTrue
+        | Op::PushFalse
+        | Op::PushSmallI32
+        | Op::Pop
+        | Op::Dup
+        | Op::LoadLocal
+        | Op::StoreLocal
+        | Op::Add
+        | Op::Sub
+        | Op::Mul
+        | Op::Div
+        | Op::Mod
+        | Op::Neg
+        | Op::BitAnd
+        | Op::BitOr
+        | Op::BitXor
+        | Op::Shl
+        | Op::Shr
+        | Op::FixedAdd
+        | Op::FixedSub
+        | Op::FixedMul
+        | Op::FixedDiv
+        | Op::FixedFromInt
+        | Op::FixedToInt
+        | Op::Eq
+        | Op::Ne
+        | Op::Lt
+        | Op::Le
+        | Op::Gt
+        | Op::Ge
+        | Op::Not
+        | Op::Jump
+        | Op::JumpIfFalse
+        | Op::JumpIfTrue
+        | Op::Call
+        | Op::CallImport
+        | Op::Return
+        | Op::ReturnVal
+        | Op::ModelLoadField
+        | Op::ModelLoadFieldUntracked
+        | Op::HostModelGetField
+        | Op::HostModelCallMethod
+        | Op::MakeColorRgba
+        | Op::MakeTransformTranslate
+        | Op::MakeTransformScale
+        | Op::MakePaddingAll
+        | Op::MakePaddingHv
+        | Op::MakeDimensionPx
+        | Op::FormatToScratch
+        | Op::LoadLayoutValue
+        | Op::LoadEventField
+        | Op::LoadComposeArg
+        | Op::PushNone
+        | Op::IsNone
+        | Op::IsSome
+        | Op::SignalGet
+        | Op::WrapErr
+        | Op::IsOk
+        | Op::IsErr
+        | Op::UnwrapErr
+        | Op::MakeEnumPayload
+        | Op::EnumDiscriminant
+        | Op::EnumUnwrapPayload
+        | Op::StrNew
+        | Op::StrAssign
+        | Op::StrPush
+        | Op::StrClear
+        | Op::StrLen
+        | Op::StrEq
+        | Op::I32ToU32
+        | Op::U32ToI32
+        | Op::SaturatingAdd
+        | Op::SaturatingSub
+        | Op::PushAnimOverride
+        | Op::PopAnimOverride
+        | Op::MakeOrigin
+        | Op::MakeTransform3D
+        | Op::ComposeTransform3D
+        | Op::MakeTransformRotate
+        | Op::MakeTransformSkew
+        | Op::ComposeTransform
+        | Op::LocalCompLoadField
+        | Op::QueryOpen
+        | Op::QueryNext
+        | Op::QueryClose
+        | Op::QueryWith
+        | Op::QueryWithout
+        | Op::HasComponent
+        | Op::BuiltinCompLoadField
+        | Op::ReadBuiltinRes
+        | Op::QueryTest
+        | Op::Swap
+        | Op::ReadSelfEntity
+        | Op::EcsMissing
+        | Op::ReadModelBinding
+        | Op::FixedMath
+        | Op::LoadSlots
+        | Op::StoreSlots
+        | Op::LocalRef
+        | Op::RefLoad
+        | Op::RefStore
+        | Op::ConstLoad
+        | Op::ConstRef
+        | Op::IndexRef
+        | Op::IndexRefDyn
+        | Op::Arith
+        | Op::Cmp
+        | Op::Unary
+        | Op::Cast
+        | Op::Switch
+        | Op::CaseTarget
+        | Op::CallN
+        | Op::PushFn
+        | Op::CallIndirect
+        | Op::Ret
+        | Op::NativeCall
+        | Op::Trap
+        | Op::DupSlots
+        | Op::PopSlots
+        | Op::ModelRef
+        | Op::VecNew
+        | Op::VecLen
+        | Op::VecPush
+        | Op::VecPop
+        | Op::VecIndexRef
+        | Op::VecData
+        | Op::VecInsert
+        | Op::VecRemove
+        | Op::VecClear
+        | Op::Drop
+        | Op::RefOffset
+        | Op::LoadEventSlot
+        | Op::ReadAnimatedSignal
+        | Op::MakeTransition
+        | Op::BitNot => None,
+    }
+}
+
 pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHeader) -> (u16, u16) {
     use crate::num::{ArithOp, NumKind};
     let count = u16::from(inst.aux);
@@ -7562,5 +7754,63 @@ mod component_handle_tests {
         assert!(field.accepts(ModelSlotId(3).handle(0x0001_0002)));
         assert!(!field.accepts(Val::handle(crate::val::HandleKind::StringSlot, 3)));
         assert!(!field.accepts(Val::i32(3)));
+    }
+}
+
+#[cfg(test)]
+mod read_refusal_tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// The opcodes a read-only run refuses whatever their operands. A new
+    /// opcode is classified in `op_read_refusal` before it compiles; this
+    /// list pins which side each one is on.
+    #[test]
+    fn every_opcode_is_classified_for_read_only_runs() {
+        let refused: Vec<Op> = (0..=u8::MAX)
+            .filter_map(Op::from_u8)
+            .filter(|&op| op_read_refusal(Inst::new(op, 0, 0)).is_some())
+            .collect();
+        assert_eq!(
+            refused,
+            [
+                Op::ModelStoreField,
+                Op::ModelCommit,
+                Op::ApplyProp,
+                Op::ApplyTextScratch,
+                Op::MountBlueprint,
+                Op::SignalNew,
+                Op::SignalSet,
+                Op::LocalCompStoreField,
+                Op::BuiltinCompStoreField,
+                Op::CmdInsertEnchant,
+                Op::CmdInsertLocalComp,
+                Op::CmdRemoveComp,
+                Op::CmdDespawn,
+                Op::SetupAddSystem,
+                Op::SetupAddTimer,
+                Op::MotionFromTransition,
+                Op::MotionAdvance,
+                Op::MotionRetire,
+                Op::MotionSetMode,
+                Op::SetupNewStyleSheet,
+                Op::SetupAddStyleClass,
+                Op::SetupInstallStyleSheet,
+                Op::CanvasDraw,
+                Op::CmdEmit,
+            ]
+        );
+        let model = crate::error::ReadOnlyWrite::Model;
+        assert_eq!(op_read_refusal(Inst::op(Op::ModelStoreField)), Some(model));
+        assert_eq!(op_read_refusal(Inst::op(Op::ModelCommit)), Some(model));
+        // Operand-dependent: document edits and theme staging.
+        let doc = |kind: DocumentOpKind| op_read_refusal(Inst::new(Op::DocumentOp, kind as u8, 0));
+        assert_eq!(
+            doc(DocumentOpKind::SetText),
+            Some(crate::error::ReadOnlyWrite::World)
+        );
+        let theme = |aux| op_read_refusal(Inst::new(Op::ThemeOp, aux, 0));
+        assert_eq!((theme(0), theme(1)), (None, None));
+        assert!((2..=4).all(|aux| theme(aux).is_some()));
     }
 }

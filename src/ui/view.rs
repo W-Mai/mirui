@@ -13,10 +13,17 @@ use crate::types::Rect;
 use crate::ui::outputs::OutputDependency;
 
 mod paint;
+mod paint_api;
 mod registry;
 
+#[doc(hidden)]
+pub use paint::__native_derived_PaintCtx;
+#[doc(hidden)]
+pub use paint::__native_type_PaintCtx;
 pub(crate) use paint::FrameRequest;
 pub use paint::PaintCtx;
+#[doc(hidden)]
+pub use paint_api::__native_impl_PaintCtx;
 pub use registry::ViewRegistry;
 
 #[cfg(test)]

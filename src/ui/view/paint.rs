@@ -22,6 +22,11 @@ pub(crate) enum FrameRequest {
 }
 
 /// Drawing context supplied to one View paint invocation.
+///
+/// Module code receives it as `&mut PaintCtx`, a handle its paint call
+/// lends: the handle is valid until the call returns, and using it later
+/// traps.
+#[mirui::native(opaque(ty_only))]
 pub struct PaintCtx<'frame> {
     renderer: &'frame mut dyn Renderer,
     style: &'frame Style,

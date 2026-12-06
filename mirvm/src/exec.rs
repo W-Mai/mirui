@@ -337,43 +337,6 @@ pub(crate) fn exec_function_slots_in(
     Ok(count)
 }
 
-/// Whether `inst` changes the World, the reactive graph or a model, which a
-/// read-only run (a paint function) may not do. Model methods are left to
-/// the model, which refuses an update in a read-only callback as it does
-/// for native code; a store through a model reference is refused where it
-/// is made.
-fn writes_in_read_only(inst: Inst) -> bool {
-    match inst.op {
-        Op::DocumentOp => inst.aux >= DocumentOpKind::SetText as u8,
-        Op::ThemeOp => inst.aux >= 2,
-        Op::ModelStoreField
-        | Op::ModelCommit
-        | Op::ApplyProp
-        | Op::ApplyTextScratch
-        | Op::MountBlueprint
-        | Op::SignalNew
-        | Op::SignalSet
-        | Op::LocalCompStoreField
-        | Op::BuiltinCompStoreField
-        | Op::CmdInsertEnchant
-        | Op::CmdInsertLocalComp
-        | Op::CmdRemoveComp
-        | Op::CmdDespawn
-        | Op::CmdEmit
-        | Op::SetupAddSystem
-        | Op::SetupAddTimer
-        | Op::SetupNewStyleSheet
-        | Op::SetupAddStyleClass
-        | Op::SetupInstallStyleSheet
-        | Op::MotionFromTransition
-        | Op::MotionSetMode
-        | Op::MotionAdvance
-        | Op::MotionRetire
-        | Op::CanvasDraw => true,
-        _ => false,
-    }
-}
-
 /// The function a dispatch loop is running.
 #[derive(Clone, Copy)]
 struct Activation {
@@ -861,8 +824,8 @@ fn interpret(
             {
                 return Err(VmError::PermissionDenied);
             }
-            if read_only && writes_in_read_only(inst) {
-                return Err(VmError::PermissionDenied);
+            if read_only && let Some(write) = crate::format::op_read_refusal(inst) {
+                return Err(VmError::ReadOnly(write));
             }
 
             if !rt.string_scope.is_empty() && moves_operands(inst.op) {
@@ -1841,7 +1804,7 @@ fn exec_data(
                     .as_reference()
                     .is_some_and(|(region, _, _)| region == RefRegion::Model)
             {
-                return Err(VmError::PermissionDenied);
+                return Err(VmError::ReadOnly(crate::error::ReadOnlyWrite::Model));
             }
             for i in 0..count {
                 let value = rt.vstack[start + i];
@@ -3025,6 +2988,11 @@ fn op_native_call(
         .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
     let params = usize::from(import.param_slots);
     let rets = usize::from(import.ret_slots);
+    if world.is_read_only()
+        && let Some(write) = rt.native_read_refusal(module_id, inst.imm)
+    {
+        return Err(VmError::ReadOnly(write));
+    }
     if let Some(id) = rt.lang_intrinsic(module_id, inst.imm) {
         let start = frame.take(params)?;
         let call = crate::lang::Call {
@@ -3107,7 +3075,9 @@ fn op_native_call(
         Ok(()) => {}
         Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
         Err(crate::native::Trap::HeapBudget) => trap!(TrapCode::HeapBudget),
-        Err(crate::native::Trap::ReadOnly) => return Err(VmError::PermissionDenied),
+        Err(crate::native::Trap::ReadOnly) => {
+            return Err(VmError::ReadOnly(crate::error::ReadOnlyWrite::World));
+        }
         Err(native) => trap!(TrapCode::Native(native)),
     }
     // A staged change to an entity the module does not own fails the call,
