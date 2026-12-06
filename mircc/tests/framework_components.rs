@@ -165,7 +165,7 @@ const SOURCE: &str = r#"
         if focus.focused.is_none() {
             flags += 1;
         }
-        if motion == MotionPolicy::Normal {
+        if *motion == MotionPolicy::Normal {
             flags += 10;
         }
         for s in states {

@@ -7,6 +7,7 @@
 //! (a reference to it, which code generation addresses field by field).
 
 use syn::ext::IdentExt;
+use syn::spanned::Spanned;
 
 use super::expr::{FnCx, err_expr, mk};
 use crate::compose::{ComposeParamKind, QueryItemIr, parse_role_type};
@@ -38,6 +39,9 @@ impl FnCx<'_, '_> {
         inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     ) -> Vec<Stmt> {
         let mut prologue = Vec::new();
+        // The components the queries borrow, in order: native code refuses
+        // to add a system that borrows one mutably and again elsewhere.
+        let mut accesses: Vec<(CompRef, bool, Span)> = Vec::new();
         for input in inputs {
             let syn::FnArg::Typed(pt) = input else {
                 continue;
@@ -90,6 +94,7 @@ impl FnCx<'_, '_> {
                         if !required.contains(&comp) {
                             required.push(comp);
                         }
+                        accesses.push((comp, *mutable, span));
                         items.push(Some((comp, *mutable)));
                     }
                 }
@@ -121,21 +126,42 @@ impl FnCx<'_, '_> {
                 },
             ));
         }
+        for (i, &(comp, mutable, _)) in accesses.iter().enumerate() {
+            let Some(&(_, _, span)) = accesses[i + 1..]
+                .iter()
+                .find(|(c, m, _)| *c == comp && (mutable || *m))
+            else {
+                continue;
+            };
+            let shown = self.show(&self.component_ty(comp));
+            self.push_diag(
+                crate::diag::Diagnostic::error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    format!("conflicting access to `{shown}`: it is borrowed mutably and again"),
+                )
+                .note("native code panics when a system with conflicting access is added")
+                .help("take the component once, in one `query!`, and read it from there"),
+            );
+            break;
+        }
         prologue
     }
 
-    /// `let name = <resource>;` for `name: res!(T)`: native code reads the
-    /// resource in place, and nothing changes it while a system runs. With
-    /// `optional` (`res!(optional T)`), an `Option<T>` that is `None` when
-    /// the world has no such resource.
+    /// `let name = &<resource>;` for `name: res!(T)`: native code reads the
+    /// resource in place through a `&T`, and nothing changes it while a
+    /// system runs. With `optional` (`res!(optional T)`), an `Option<&T>`
+    /// that is `None` when the world has no such resource.
     fn read_resource(
         &mut self,
         pat: &syn::Pat,
         ty: &syn::Type,
         optional: bool,
         span: Span,
-    ) -> Option<Stmt> {
-        let (r, entry) = self.described_resource(ty, span)?;
+    ) -> Vec<Stmt> {
+        let Some((r, entry)) = self.described_resource(ty, span) else {
+            return Vec::new();
+        };
         let mut rty = self.cx.ty_from_ref(&r.ty, span);
         let get = entry.id.unwrap_or(0);
         let (id, item) = if optional {
@@ -157,16 +183,29 @@ impl FnCx<'_, '_> {
                 },
                 args: Vec::new(),
             },
-            rty.clone(),
+            rty,
             span,
         );
-        let pat = self.pat(pat, &rty);
-        Some(Stmt::Let {
-            pat,
-            init: Some(init),
-            otherwise: None,
-            span,
-        })
+        // The value read, and the reference the parameter names.
+        let name = self.fresh_ident("resource");
+        let (read, _) = self.temp_stmt(&name, init, false);
+        let sp = pat.span();
+        let reference: syn::Expr = if optional {
+            syn::parse_quote_spanned!(sp=> match &#name { Some(r) => Some(r), None => None })
+        } else {
+            syn::parse_quote_spanned!(sp=> &#name)
+        };
+        let value = self.expr(&reference, None);
+        let pat = self.pat(pat, &value.ty);
+        vec![
+            read,
+            Stmt::Let {
+                pat,
+                init: Some(value),
+                otherwise: None,
+                span,
+            },
+        ]
     }
 
     /// The resource `ty` names in the API catalog, with the entry of its
@@ -469,7 +508,19 @@ impl FnCx<'_, '_> {
 
     /// `q.get(entity)` on a `query!` parameter, if `e` is one: the query and
     /// the entity argument.
-    fn query_get<'e>(&self, e: &'e syn::Expr) -> Option<(QueryBinding, &'e syn::Expr)> {
+    fn query_get(&mut self, e: &syn::Expr) -> Option<(QueryBinding, syn::Expr)> {
+        if let Some((comp, entity)) = self.component_read(e) {
+            return Some((
+                QueryBinding {
+                    items: vec![Some((comp, false))],
+                    filter: QueryFilter {
+                        required: vec![comp],
+                        excluded: Vec::new(),
+                    },
+                },
+                entity,
+            ));
+        }
         let syn::Expr::MethodCall(m) = e else {
             return None;
         };
@@ -490,7 +541,61 @@ impl FnCx<'_, '_> {
             .find(|(n, _)| *n == name)?
             .1
             .clone();
-        Some((binding, &m.args[0]))
+        Some((binding, m.args[0].clone()))
+    }
+
+    /// `com!(entity, T)` in the `let` statements of a `#[compose]`: the
+    /// component it reads (without subscribing) and the entity.
+    pub(crate) fn component_read(&mut self, e: &syn::Expr) -> Option<(CompRef, syn::Expr)> {
+        let syn::Expr::Macro(mac) = e else {
+            return None;
+        };
+        if !self.composing || !mac.mac.path.is_ident("com") {
+            return None;
+        }
+        let span = self.span(e);
+        let read = match syn::parse2::<crate::expr_macro::ComponentRead>(mac.mac.tokens.clone()) {
+            Ok(read) => read,
+            Err(err) => {
+                self.error(codes::MACRO_EXPANSION, span, err.to_string());
+                return None;
+            }
+        };
+        let comp = self.component(&read.component)?;
+        Some((comp, read.entity))
+    }
+
+    /// `com!(entity, T).is_some()` / `.is_none()` in the `let` statements
+    /// of a `#[compose]`: whether the entity has the component.
+    pub(crate) fn component_read_test(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
+        let negate = match m.method.to_string().as_str() {
+            "is_some" => false,
+            "is_none" => true,
+            _ => return None,
+        };
+        if !m.args.is_empty() {
+            return None;
+        }
+        let (comp, arg) = self.component_read(&m.receiver)?;
+        let span = self.span(m);
+        let filter = QueryFilter {
+            required: vec![comp],
+            excluded: Vec::new(),
+        };
+        let (stmt, _, cond) = self.query_get_test(&filter, &arg, span)?;
+        let cond = if negate {
+            mk(ExprKind::Unary(UnOp::Not, Box::new(cond)), Ty::Bool, span)
+        } else {
+            cond
+        };
+        Some(mk(
+            ExprKind::Block(Block {
+                stmts: vec![stmt],
+                tail: Some(Box::new(cond)),
+            }),
+            Ty::Bool,
+            span,
+        ))
     }
 
     /// The row pattern `p` of `Some(p)` matched against `q.get(entity)`.
@@ -568,7 +673,7 @@ impl FnCx<'_, '_> {
             return Some(err_expr(span));
         };
         self.scopes.push(Vec::new());
-        let Some((stmt, entity, cond)) = self.query_get_test(&binding.filter, arg, span) else {
+        let Some((stmt, entity, cond)) = self.query_get_test(&binding.filter, &arg, span) else {
             self.scopes.pop();
             return Some(err_expr(span));
         };
@@ -634,7 +739,7 @@ impl FnCx<'_, '_> {
             return Some(vec![Stmt::Expr(err_expr(span))]);
         };
         let row = self.query_get_row(pat)?;
-        let (stmt, entity, cond) = self.query_get_test(&binding.filter, arg, span)?;
+        let (stmt, entity, cond) = self.query_get_test(&binding.filter, &arg, span)?;
         let otherwise = self.expr(diverge, None);
         if !matches!(self.shallow(&otherwise.ty), Ty::Never | Ty::Error) {
             self.error(
@@ -722,6 +827,25 @@ impl FnCx<'_, '_> {
         let span = self.span(pat);
         match (pat, items) {
             (syn::Pat::Wild(_), _) => {}
+            // `&_` / `&mut _` on a component the row borrows that way.
+            (syn::Pat::Reference(r), [Some((comp, mutable))])
+                if matches!(r.pat.as_ref(), syn::Pat::Wild(_)) =>
+            {
+                if r.mutability.is_some() != *mutable {
+                    let found = if r.mutability.is_some() {
+                        "&mut _"
+                    } else {
+                        "&_"
+                    };
+                    let want = Ty::Ref(*mutable, Box::new(self.component_ty(*comp)));
+                    let want = self.show(&want);
+                    self.error(
+                        codes::TYPE_MISMATCH,
+                        span,
+                        format!("mismatched types: expected `{want}`, found `{found}`"),
+                    );
+                }
+            }
             (syn::Pat::Tuple(t), _) if t.elems.len() == items.len() && items.len() > 1 => {
                 for (p, item) in t.elems.iter().zip(items) {
                     self.bind_row(p, std::slice::from_ref(item), entity);

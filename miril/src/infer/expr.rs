@@ -75,6 +75,12 @@ pub(crate) struct FnCx<'c, 'a> {
     pub closures: Vec<super::closure::PendingClosure>,
     /// `query!` parameters of a `#[system]`, by name.
     pub queries: Vec<(String, super::system::QueryBinding)>,
+    /// Lowering the `let` statements of a `#[compose]`, where `com!` reads
+    /// a component.
+    pub composing: bool,
+    /// The `animated!` locals of a `#[compose]`, by name, with the type of
+    /// the value each presents.
+    pub animated: Vec<(String, Ty)>,
     /// Locals that name a component of the current query row.
     pub rows: std::collections::HashMap<LocalId, super::system::RowAlias>,
     /// Names bound to a `res!(mut T)` resource: its namespace and the ID of
@@ -329,6 +335,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             int_lits: Vec::new(),
             closures: Vec::new(),
             queries: Vec::new(),
+            composing: false,
+            animated: Vec::new(),
             rows: std::collections::HashMap::new(),
             resources: std::collections::HashMap::new(),
             commands: Vec::new(),

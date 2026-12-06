@@ -15,6 +15,9 @@ impl FnCx<'_, '_> {
         if let Some(e) = self.try_iterator_chain(m, expected) {
             return e;
         }
+        if let Some(e) = self.component_read_test(m) {
+            return e;
+        }
         if let Some(e) = self.command_call(m) {
             return e;
         }

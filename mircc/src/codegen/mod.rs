@@ -264,6 +264,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         import_cache: HashMap::new(),
         compose_binds: Vec::new(),
         compose_routes: Vec::new(),
+        compose_animated: Vec::new(),
     };
     let mut errors = Vec::new();
     let mut composes = Vec::new();
@@ -385,6 +386,10 @@ pub(crate) struct ModCx<'p> {
     /// with the compose argument of the first slot each is forwarded as
     /// and its slot count.
     pub(crate) compose_routes: Vec<(miril::thir::LocalId, u16, u16)>,
+    /// The `animated!` locals of the typed compose whose blueprint is
+    /// being built: the compose argument each is bound to and its
+    /// `AnimatedKind`.
+    pub(crate) compose_animated: Vec<(miril::thir::LocalId, u8, u8)>,
 }
 
 impl<'p> ModCx<'p> {
@@ -955,6 +960,17 @@ fn relocate_blueprint(
                 } => BlueprintOp::AttachLocalComponent {
                     type_id,
                     init_fn_idx: fn_of(init_fn_idx)?,
+                },
+                BlueprintOp::BindAnimatedSignal {
+                    arg_idx,
+                    transition_fn,
+                    value_fn,
+                    kind,
+                } => BlueprintOp::BindAnimatedSignal {
+                    arg_idx,
+                    transition_fn: fn_of(transition_fn)?,
+                    value_fn: fn_of(value_fn)?,
+                    kind,
                 },
                 BlueprintOp::PopWidget => BlueprintOp::PopWidget,
                 BlueprintOp::End => BlueprintOp::End,

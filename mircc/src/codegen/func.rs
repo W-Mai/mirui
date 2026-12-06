@@ -1690,6 +1690,11 @@ impl FnCx<'_, '_> {
                 1,
             );
         }
+        if let Callee::Intrinsic(name) = callee
+            && let Some(read) = name.strip_prefix("compose::animated")
+        {
+            return self.animated(read, args, ret);
+        }
         let rets = self.slots(ret)?;
         if let Callee::Indirect(f) = callee {
             self.expr_n(f, 1)?;
@@ -1851,6 +1856,38 @@ impl FnCx<'_, '_> {
                 )
             }
         }
+    }
+
+    /// `animated!(transition, value)` (`read` empty) as the compose's entry
+    /// runs it: a slot the blueprint binds to the signal's owner, the
+    /// transition and the value evaluated there. `v.get()` (`read` is
+    /// `_get`): the signal's moving value, read where the compose's
+    /// bindings are evaluated.
+    fn animated(&mut self, read: &str, args: &[Expr], ret: &Ty) -> R {
+        if read.is_empty() {
+            return self.push_u32(0);
+        }
+        let [
+            Expr {
+                kind: ExprKind::Local(local),
+                ..
+            },
+        ] = args
+        else {
+            return Err("malformed animated read".into());
+        };
+        let &(_, arg, kind) = self
+            .m
+            .compose_animated
+            .iter()
+            .find(|(l, _, _)| l == local)
+            .ok_or("an `animated!` value is read in the `ui!` bindings of its compose")?;
+        let slots = self.slots(ret)?;
+        self.emit(
+            Inst::new(Op::ReadAnimatedSignal, arg, u16::from(kind)),
+            0,
+            u32::from(slots),
+        )
     }
 
     /// The slots padding a value of `vm` crossing as `desc`, an erased

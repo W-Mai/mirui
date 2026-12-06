@@ -138,8 +138,23 @@ fn tap(world: &mut mirui::ecs::World, name: &str) {
     mirui::__macro_support::dispatch_entity_gesture(world, &gesture, 0).unwrap();
 }
 
+/// The role lowering and the typed pipeline, which binds the
+/// `animated!` signal in the value's own layout.
+fn compilers() -> [mircc::Compiler; 2] {
+    [
+        mircc::Compiler::new(),
+        mircc::Compiler::new().with_new_pipeline(),
+    ]
+}
+
 #[test]
 fn aot_and_vm_match_at_mount_midflight_and_settle() {
+    for compiler in compilers() {
+        aot_and_vm_match_at_mount_midflight_and_settle_with(&compiler);
+    }
+}
+
+fn aot_and_vm_match_at_mount_midflight_and_settle_with(compiler: &mircc::Compiler) {
     let mut aot = App::headless(180, 150);
     aot.with_default_widgets().with_default_systems();
     aot.world.insert_resource(MonoClock::manual(0));
@@ -151,7 +166,7 @@ fn aot_and_vm_match_at_mount_midflight_and_settle() {
     vm.with_default_widgets().with_default_systems();
     vm.world.insert_resource(MonoClock::manual(0));
     let root = vm.spawn_root().id();
-    let compiled = mircc::Compiler::new()
+    let compiled = compiler
         .compile_str(SOURCE)
         .expect("compile animated scene");
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
@@ -247,11 +262,19 @@ fn aot_and_vm_match_at_mount_midflight_and_settle() {
 
 #[test]
 fn retained_vm_compose_snaps_projection_on_show_and_retires_on_unload() {
+    for compiler in compilers() {
+        retained_vm_compose_snaps_projection_on_show_and_retires_on_unload_with(&compiler);
+    }
+}
+
+fn retained_vm_compose_snaps_projection_on_show_and_retires_on_unload_with(
+    compiler: &mircc::Compiler,
+) {
     let mut app = App::headless(180, 150);
     app.with_default_widgets().with_default_systems();
     app.world.insert_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
-    let compiled = mircc::Compiler::new().compile_str(SOURCE).unwrap();
+    let compiled = compiler.compile_str(SOURCE).unwrap();
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
     let module_id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
     VmRuntime::mount(&mut app.world, root, module_id, "retained", &[]).unwrap();

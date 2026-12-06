@@ -1265,6 +1265,10 @@ impl FnCx<'_, '_> {
             "vec" => self.vec_macro(mac, expected, span),
             // A registration of a typed `#[install]` (see `hir::install`).
             "__mirui_setup" => self.setup_registration(&mac.tokens, span),
+            // `let v = animated!(..);` and `v.get()` in a `#[compose]` (see
+            // `FnCx::compose_body`).
+            "__mirui_animated" => self.animated_signal(&mac.tokens, span),
+            "__mirui_animated_get" => self.animated_read(&mac.tokens, span),
             // `x?` in an inlined closure body (see `rewrite_tries`).
             "__mir_try" => {
                 let parsed = (|input: syn::parse::ParseStream| {
@@ -1448,6 +1452,24 @@ impl FnCx<'_, '_> {
                             err_expr(span)
                         }
                     };
+                }
+                if name == "com" {
+                    // Native `com!` reads through the composition's `cx`.
+                    self.push_diag(
+                        Diagnostic::error(
+                            codes::UNSUPPORTED_EXPR,
+                            span,
+                            "`com!` reads a component only in the `let` statements of a \
+                             `#[compose]` function",
+                        )
+                        .help(
+                            "match it there with `if let Some(c) = com!(entity, T)`, \
+                             `let Some(c) = com!(entity, T) else { .. }` or \
+                             `com!(entity, T).is_some()`; systems and handlers read \
+                             components through `query!` parameters",
+                        ),
+                    );
+                    return err_expr(span);
                 }
                 self.push_diag(
                     Diagnostic::error(
@@ -1662,6 +1684,99 @@ impl FnCx<'_, '_> {
     /// `__mirui_setup!(system | timer, path, args..)`: register the
     /// module's `#[system]` or `#[timer]` at `path` with its installation
     /// arguments, a call of the built-in `setup::{kind}::{path}`.
+    /// `animated!(transition, value)` bound to `name`: a signal presenting
+    /// `value` through `transition`, its owner bound when the blueprint
+    /// mounts.
+    fn animated_signal(&mut self, tokens: &TokenStream, span: Span) -> Expr {
+        let parsed = (|input: syn::parse::ParseStream| {
+            let name: syn::Ident = input.parse()?;
+            input.parse::<syn::Token![,]>()?;
+            let rest: TokenStream = input.parse()?;
+            Ok((name, rest))
+        })
+        .parse2(tokens.clone());
+        let parsed = parsed.and_then(|(name, rest)| {
+            let mac: syn::Macro = syn::parse_quote!(animated!(#rest));
+            crate::expr_macro::parse_animated(&mac).map(|a| (name, a))
+        });
+        let (name, crate::expr_macro::Animated { transition, value }) = match parsed {
+            Ok(p) => p,
+            Err(e) => {
+                self.error(codes::MACRO_EXPANSION, span, e.to_string());
+                return err_expr(span);
+            }
+        };
+        let Some(desc) = self.cx.catalog.find_type("mirui", "Transition") else {
+            self.error(
+                codes::UNKNOWN_EXTERN,
+                span,
+                "`Transition` is missing from the API catalog",
+            );
+            return err_expr(span);
+        };
+        let transition_ty = self.cx.extern_ty("mirui", desc);
+        let transition = self.expr_coerce(&transition, &transition_ty);
+        let mut value = self.expr(&value, None);
+        if matches!(self.shallow(&value.ty), Ty::Infer(_)) {
+            value = self.coerce(value, &Ty::Int(IntTy::I32));
+        }
+        let ty = self.shallow(&value.ty);
+        let animatable = match &ty {
+            Ty::Int(IntTy::I32 | IntTy::U8) | Ty::Error => true,
+            Ty::Extern(x) => ["Fixed", "Color", "Dimension", "FontSize"].contains(&x.desc.name),
+            _ => false,
+        };
+        if !animatable {
+            let shown = self.show(&ty);
+            self.error(
+                codes::TRAIT_BOUND,
+                value.span,
+                format!("the trait bound `{shown}: Animatable` is not satisfied"),
+            );
+        }
+        self.animated.push((name.unraw().to_string(), ty));
+        mk(
+            ExprKind::Call {
+                callee: Callee::Intrinsic("compose::animated".into()),
+                args: vec![transition, value],
+            },
+            Ty::Int(IntTy::U32),
+            span,
+        )
+    }
+
+    /// `v.get()` of the animated local `v`: the value it presents now.
+    fn animated_read(&mut self, tokens: &TokenStream, span: Span) -> Expr {
+        let Ok(name) = syn::parse2::<syn::Ident>(tokens.clone()) else {
+            self.error(codes::MACRO_EXPANSION, span, "malformed animated read");
+            return err_expr(span);
+        };
+        let name = name.unraw().to_string();
+        let found = self
+            .animated
+            .iter()
+            .rev()
+            .find(|(n, _)| *n == name)
+            .map(|(_, t)| t.clone());
+        let (Some(ty), Some(local)) = (found, self.lookup_local(&name)) else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("cannot find value `{name}` in this scope"),
+            );
+            return err_expr(span);
+        };
+        let lty = self.locals[local.0 as usize].ty.clone();
+        mk(
+            ExprKind::Call {
+                callee: Callee::Intrinsic("compose::animated_get".into()),
+                args: vec![mk(ExprKind::Local(local), lty, span)],
+            },
+            ty,
+            span,
+        )
+    }
+
     fn setup_registration(&mut self, tokens: &TokenStream, span: Span) -> Expr {
         let parsed = (|input: syn::parse::ParseStream| {
             let kind: syn::Ident = input.parse()?;

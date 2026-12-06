@@ -69,13 +69,17 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
     }
     let (lets, tree) = body_parts(m, id)?;
     let mut used = std::collections::BTreeSet::new();
-    for e in tree.exprs() {
+    let animated = animated_lets(&lets);
+    let reads = animated.iter().flat_map(|(_, t, v)| [*t, *v]);
+    for e in tree.exprs().into_iter().chain(reads) {
         crate::codegen::walk_expr(e, &mut |x| {
             if let ExprKind::Local(l) = x.kind {
                 used.insert(l);
             }
         });
     }
+    // An animated signal is bound to a compose argument, read or not.
+    used.extend(animated.iter().map(|(l, _, _)| *l));
     for stmt in &lets {
         if let Stmt::Let { pat, .. } = stmt {
             for l in pat.bindings().into_iter().filter(|l| used.contains(l)) {
@@ -92,6 +96,51 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
         ));
     }
     Ok(out)
+}
+
+/// The `let v = animated!(transition, value);` statements of a compose's
+/// body: the local, the transition and the value.
+fn animated_lets(lets: &[Stmt]) -> Vec<(LocalId, &Expr, &Expr)> {
+    lets.iter()
+        .filter_map(|stmt| {
+            let Stmt::Let {
+                pat,
+                init: Some(init),
+                ..
+            } = stmt
+            else {
+                return None;
+            };
+            let ExprKind::Call {
+                callee: miril::thir::Callee::Intrinsic(name),
+                args,
+            } = &init.kind
+            else {
+                return None;
+            };
+            let ([local], [transition, value]) = (&pat.bindings()[..], &args[..]) else {
+                return None;
+            };
+            (name == "compose::animated").then_some((*local, transition, value))
+        })
+        .collect()
+}
+
+/// The `AnimatedKind` of an animated value of type `ty`.
+fn animated_kind(ty: &Ty) -> Option<mirvm::format::AnimatedKind> {
+    use mirvm::format::AnimatedKind;
+    Some(match ty {
+        Ty::Int(miril::thir::IntTy::I32) => AnimatedKind::I32,
+        Ty::Int(miril::thir::IntTy::U8) => AnimatedKind::U8,
+        Ty::Extern(x) => match x.desc.name {
+            "Fixed" => AnimatedKind::Fixed,
+            "Color" => AnimatedKind::Color,
+            "Dimension" => AnimatedKind::Dimension,
+            "FontSize" => AnimatedKind::FontSize,
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 /// The `model!` parameters of a compose: model handles typed code reads
@@ -176,13 +225,67 @@ pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) ->
 /// The blueprint of compose `id`. The functions its ops run are appended
 /// to the module.
 pub(in crate::codegen) fn blueprint(m: &mut ModCx<'_>, id: FnId) -> R<Vec<BlueprintOp>> {
-    let (_, tree) = body_parts(m, id)?;
+    let (lets, tree) = body_parts(m, id)?;
+    let forwarded = forwarded(m, id)?;
+    let mut signals = Vec::new();
+    for (local, transition, value) in animated_lets(&lets) {
+        let &(_, arg, _) = forwarded
+            .iter()
+            .find(|(l, _, _)| *l == local)
+            .ok_or("an `animated!` local is not forwarded")?;
+        let arg = u8::try_from(arg).map_err(|_| "compose argument out of range")?;
+        let kind = animated_kind(&value.ty).ok_or(
+            "`animated!` presents an `i32`, `u8`, `Fixed`, `Color`, `Dimension` or `FontSize`",
+        )?;
+        signals.push((local, arg, kind as u8, transition.clone(), value.clone()));
+    }
+    m.compose_animated = signals.iter().map(|(l, a, k, _, _)| (*l, *a, *k)).collect();
+    let built = animated_blueprint(m, id, &tree, &signals);
+    m.compose_animated.clear();
+    built
+}
+
+/// The blueprint of compose `id`, whose animated signals are `signals`:
+/// they are bound on its root widget before anything reads them.
+fn animated_blueprint(
+    m: &mut ModCx<'_>,
+    id: FnId,
+    tree: &UiTree,
+    signals: &[(LocalId, u8, u8, Expr, Expr)],
+) -> R<Vec<BlueprintOp>> {
     let mut ops = Vec::new();
     for node in &tree.nodes {
         node_ops(m, id, node, &mut ops)?;
     }
+    if !signals.is_empty() {
+        if !matches!(ops.first(), Some(BlueprintOp::SpawnNative { .. })) {
+            return Err("`animated!` needs a widget at the root of the compose's tree".into());
+        }
+        let mut binds = Vec::with_capacity(signals.len());
+        for (_, arg_idx, kind, transition, value) in signals {
+            binds.push(BlueprintOp::BindAnimatedSignal {
+                arg_idx: *arg_idx,
+                transition_fn: animated_fn(m, id, "transition", transition)?,
+                value_fn: animated_fn(m, id, "value", value)?,
+                kind: *kind,
+            });
+        }
+        ops.splice(1..1, binds);
+    }
     ops.push(BlueprintOp::End);
     Ok(ops)
+}
+
+/// `fn() -> value`: the transition or the value of an animated signal,
+/// evaluated where the compose's bindings are.
+fn animated_fn(m: &mut ModCx<'_>, id: FnId, what: &str, value: &Expr) -> R<u16> {
+    let name = format!("{}#animated_{what}", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = cx.slots(&value.ty)?;
+    cx.expr_n(value, cx.ret_slots)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, FunctionFlags::EFFECT.0 | SCOPED_STRINGS, 0)?;
+    push(m, f)
 }
 
 fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintOp>) -> R {
@@ -646,10 +749,13 @@ fn binding_fn(m: &mut ModCx<'_>, id: FnId, local: LocalId) -> R<u16> {
 /// locals, loaded back into the compose's locals, then the body, whose
 /// value it returns.
 fn inline_fn(m: &mut ModCx<'_>, id: FnId, body: &Expr, bound: &[LocalId], base: usize) -> R<u16> {
-    // The bindings come from the captures, not from matching again.
+    // The bindings come from the captures, not from matching again; a
+    // handler reads no animated signal.
     let binds = std::mem::take(&mut m.compose_binds);
+    let animated = std::mem::take(&mut m.compose_animated);
     let f = inline_body(m, id, body, bound, base);
     m.compose_binds = binds;
+    m.compose_animated = animated;
     push(m, f?)
 }
 

@@ -4,6 +4,9 @@
 
 use std::collections::BTreeSet;
 
+use syn::ext::IdentExt;
+use syn::spanned::Spanned;
+
 use mirui_schema::api::{CallableRef, RouteKind};
 use mirui_schema::style::{StyleFieldId, StyleTarget};
 use proc_macro2::{Group, TokenStream, TokenTree};
@@ -51,7 +54,15 @@ impl FnCx<'_, '_> {
             );
             return err_expr(span);
         };
-        let tree = match crate::ui::parse_ui(prop_reads(tokens, props)) {
+        let lets = &block.stmts[..block.stmts.len() - 1];
+        // `let v = animated!(transition, value);`, read as `v.get()`.
+        let animated: BTreeSet<String> = lets
+            .iter()
+            .filter_map(animated_let)
+            .map(|(n, _)| n)
+            .collect();
+        let tokens = self.animated_reads(prop_reads(tokens, props), &animated);
+        let tree = match crate::ui::parse_ui(tokens) {
             Ok(tree) => tree,
             Err(e) => {
                 let at = Span::of(self.file, e.span());
@@ -59,7 +70,6 @@ impl FnCx<'_, '_> {
                 return err_expr(span);
             }
         };
-        let lets = &block.stmts[..block.stmts.len() - 1];
         if lets.is_empty() {
             let nodes = self.ui_nodes(&tree.nodes);
             return mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
@@ -68,7 +78,14 @@ impl FnCx<'_, '_> {
         let lets: Vec<syn::Stmt> = lets
             .iter()
             .map(|s| {
-                let tokens = prop_reads(quote::quote!(#s), props);
+                let tokens = match animated_let(s) {
+                    Some((name, mac)) => {
+                        let name = syn::Ident::new(&name, mac.path.span());
+                        let args = self.animated_reads(prop_reads(mac.tokens.clone(), props), &animated);
+                        quote::quote_spanned!(mac.path.span()=> let #name = __mirui_animated!(#name, #args);)
+                    }
+                    None => self.animated_reads(prop_reads(quote::quote!(#s), props), &animated),
+                };
                 syn::parse2::<syn::Block>(quote::quote!({ #tokens }))
                     .ok()
                     .and_then(|b| b.stmts.into_iter().next())
@@ -76,8 +93,10 @@ impl FnCx<'_, '_> {
             })
             .collect();
         self.scopes.push(Vec::new());
-        let ExprKind::Block(Block { stmts, .. }) = self.stmts(&lets, Some(&Ty::Unit), span).kind
-        else {
+        self.composing = true;
+        let lowered = self.stmts(&lets, Some(&Ty::Unit), span);
+        self.composing = false;
+        let ExprKind::Block(Block { stmts, .. }) = lowered.kind else {
             unreachable!("statements lower to a block");
         };
         let nodes = self.ui_nodes(&tree.nodes);
@@ -1772,6 +1791,82 @@ impl FnCx<'_, '_> {
             return self.described_into(e, x, span);
         }
         self.coerce(e, ty)
+    }
+}
+
+/// `let name = animated!(..);` in a compose body: the name and the macro.
+fn animated_let(stmt: &syn::Stmt) -> Option<(String, &syn::Macro)> {
+    let syn::Stmt::Local(local) = stmt else {
+        return None;
+    };
+    let syn::Pat::Ident(pi) = &local.pat else {
+        return None;
+    };
+    let init = local.init.as_ref().filter(|i| i.diverge.is_none())?;
+    let syn::Expr::Macro(m) = init.expr.as_ref() else {
+        return None;
+    };
+    let last = m.mac.path.segments.last()?;
+    (last.ident == "animated" && pi.subpat.is_none() && pi.by_ref.is_none())
+        .then(|| (pi.ident.unraw().to_string(), &m.mac))
+}
+
+impl FnCx<'_, '_> {
+    /// `tokens` with each `v.get()` of an animated local `v` read through
+    /// `__mirui_animated_get!(v)`; any other use of `v` is reported, as
+    /// native code has an `AnimatedValue` there.
+    fn animated_reads(
+        &mut self,
+        tokens: proc_macro2::TokenStream,
+        names: &BTreeSet<String>,
+    ) -> proc_macro2::TokenStream {
+        use proc_macro2::Delimiter;
+        if names.is_empty() {
+            return tokens;
+        }
+        let tts: Vec<TokenTree> = tokens.into_iter().collect();
+        let mut out: Vec<TokenTree> = Vec::with_capacity(tts.len());
+        let punct = |t: Option<&TokenTree>, c: char| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c);
+        let mut i = 0;
+        while i < tts.len() {
+            match &tts[i] {
+                TokenTree::Group(g) => {
+                    let mut group =
+                        Group::new(g.delimiter(), self.animated_reads(g.stream(), names));
+                    group.set_span(g.span());
+                    out.push(TokenTree::Group(group));
+                }
+                TokenTree::Ident(name)
+                    if names.contains(&name.to_string())
+                        && !punct(out.last(), '.')
+                        && !punct(out.last(), ':') =>
+                {
+                    let read = punct(tts.get(i + 1), '.')
+                        && matches!(tts.get(i + 2), Some(TokenTree::Ident(m)) if m == "get")
+                        && matches!(tts.get(i + 3), Some(TokenTree::Group(g))
+                            if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty());
+                    if read {
+                        let sp = name.span();
+                        out.extend(quote::quote_spanned!(sp=> __mirui_animated_get!(#name)));
+                        i += 4;
+                        continue;
+                    }
+                    let at = Span::of(self.file, name.span());
+                    self.push_diag(
+                        Diagnostic::error(
+                            codes::TYPE_MISMATCH,
+                            at,
+                            format!("`{name}` is an `AnimatedValue`, not the value it presents"),
+                        )
+                        .help(format!("read the moving value with `{name}.get()`")),
+                    );
+                    out.push(tts[i].clone());
+                }
+                other => out.push(other.clone()),
+            }
+            i += 1;
+        }
+        out.into_iter().collect()
     }
 }
 
