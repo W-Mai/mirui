@@ -125,6 +125,25 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<&'static [T], Self::Trap> {
         Err(Self::trap(NativeTrap::BadSlot(base)))
     }
+    /// The elements of a `Vec<T>` argument, the calling code's vector the
+    /// slot names, copied out. Fails with `BadSlot` where the runtime has
+    /// no vectors.
+    fn get_vec<T: ApiValue>(
+        _cx: &mut Self::Cx<'_>,
+        _slot: Self::Slot,
+        base: usize,
+    ) -> Result<alloc::vec::Vec<T>, Self::Trap> {
+        Err(Self::trap(NativeTrap::BadSlot(base)))
+    }
+    /// A slot naming a new vector of the calling code holding `items`, for
+    /// a `Vec<T>` result. Fails with `Unsupported` where the runtime has no
+    /// vectors.
+    fn put_vec<T: ApiValue>(
+        _cx: &mut Self::Cx<'_>,
+        _items: alloc::vec::Vec<T>,
+    ) -> Result<Self::Slot, Self::Trap> {
+        Err(Self::trap(NativeTrap::Unsupported))
+    }
     /// A string slot for a `&'static str` result, which crosses back as a
     /// `&'static str` argument.
     fn put_static_str(

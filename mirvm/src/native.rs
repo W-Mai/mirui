@@ -67,6 +67,8 @@ pub enum Trap {
     Native(u16),
     /// No thunk is linked at this index.
     Unlinked,
+    /// The module's heap budget cannot hold a vector the call returns.
+    HeapBudget,
     /// The call runs a VM callable but no VM is attached to this call.
     NoVm,
     /// A VM callable this call ran trapped. The callback that made the native
@@ -204,6 +206,23 @@ pub trait NativeVm {
     /// Give a buffer from [`Self::take_string_buf`] back.
     fn recycle_string_buf(&mut self, buf: String) {
         drop(buf);
+    }
+    /// `(len, element slots)` of the calling module's vector `handle`.
+    fn vec_shape(&self, handle: Val) -> Result<(u32, u16), Trap> {
+        let _ = handle;
+        Err(Trap::Unsupported)
+    }
+    /// Slot `at` of the elements of the calling module's vector `handle`.
+    fn vec_slot(&self, handle: Val, at: u32) -> Result<Val, Trap> {
+        let _ = (handle, at);
+        Err(Trap::Unsupported)
+    }
+    /// A new vector of the calling module holding `len` elements of
+    /// `elem_slots` slots each, laid out in `slots`. Elements that own a
+    /// string, vector or handle are refused.
+    fn vec_new(&mut self, elem_slots: u16, len: u32, slots: &[Val]) -> Result<Val, Trap> {
+        let _ = (elem_slots, len, slots);
+        Err(Trap::Unsupported)
     }
 }
 
@@ -454,6 +473,26 @@ impl<'w> NativeCx<'w> {
             .ref_write(reference, extra, value)
     }
 
+    /// `(len, element slots)` of a vector argument; see
+    /// [`NativeVm::vec_shape`].
+    pub fn vec_shape(&self, handle: Val) -> Result<(u32, u16), Trap> {
+        self.vm.as_deref().ok_or(Trap::NoVm)?.vec_shape(handle)
+    }
+
+    /// Slot `at` of a vector argument's elements; see
+    /// [`NativeVm::vec_slot`].
+    pub fn vec_slot(&self, handle: Val, at: u32) -> Result<Val, Trap> {
+        self.vm.as_deref().ok_or(Trap::NoVm)?.vec_slot(handle, at)
+    }
+
+    /// A new vector of the calling module; see [`NativeVm::vec_new`].
+    pub fn vec_new(&mut self, elem_slots: u16, len: u32, slots: &[Val]) -> Result<Val, Trap> {
+        self.vm
+            .as_deref_mut()
+            .ok_or(Trap::NoVm)?
+            .vec_new(elem_slots, len, slots)
+    }
+
     pub fn handles(&mut self) -> Result<&mut dyn NativeHandles, Trap> {
         match self.vm.as_deref_mut() {
             Some(vm) => Ok(vm.handles()),
@@ -652,6 +691,41 @@ impl NativeAbi for VmAbi {
         };
         vm.keep_const_slice(slots[0], kept);
         Ok(slice)
+    }
+    fn get_vec<T: mirui::api::ApiValue>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        base: usize,
+    ) -> Result<Vec<T>, Trap> {
+        let bad = || Trap::from(NativeTrap::BadSlot(base));
+        let (len, elem_slots) = cx.vec_shape(slot).map_err(|_| bad())?;
+        let n = T::SLOTS;
+        if len > 0 && usize::from(elem_slots) != n {
+            return Err(bad());
+        }
+        let mut items = Vec::with_capacity(len as usize);
+        let mut buf = alloc::vec![Val::UNIT; n];
+        let mut at = 0u32;
+        for _ in 0..len {
+            for slot_value in buf.iter_mut() {
+                *slot_value = cx.vec_slot(slot, at)?;
+                at = at.checked_add(1).ok_or_else(bad)?;
+            }
+            items.push(T::read::<Self>(cx, &buf, base)?);
+        }
+        Ok(items)
+    }
+    fn put_vec<T: mirui::api::ApiValue>(cx: &mut NativeCx<'_>, items: Vec<T>) -> Result<Val, Trap> {
+        let n = T::SLOTS;
+        let elem_slots = u16::try_from(n).map_err(|_| Trap::Unsupported)?;
+        let len = u32::try_from(items.len()).map_err(|_| Trap::HeapBudget)?;
+        let mut slots = Vec::with_capacity(items.len() * n);
+        let mut buf = alloc::vec![Val::UNIT; n];
+        for item in items {
+            item.write::<Self>(cx, &mut buf)?;
+            slots.extend_from_slice(&buf);
+        }
+        cx.vec_new(elem_slots, len, &slots)
     }
     fn put_static_str(cx: &mut NativeCx<'_>, value: &'static str) -> Result<Val, Trap> {
         let slot = Self::put_str(cx, value)?;

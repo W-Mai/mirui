@@ -2983,6 +2983,7 @@ fn op_native_call(
     match result {
         Ok(()) => {}
         Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
+        Err(crate::native::Trap::HeapBudget) => trap!(TrapCode::HeapBudget),
         Err(native) => trap!(TrapCode::Native(native)),
     }
     frame.reserve(rets)?;
@@ -4480,6 +4481,72 @@ impl crate::native::NativeVm for VmBridge<'_> {
 
     fn static_slices(&mut self) -> Option<&mut alloc::vec::Vec<&'static dyn core::any::Any>> {
         Some(&mut self.rt.static_slices)
+    }
+
+    fn vec_shape(&self, handle: Val) -> Result<(u32, u16), crate::native::Trap> {
+        let (len, elem_slots, _) = self
+            .rt
+            .heap
+            .shape(self.module, handle)
+            .map_err(|_| crate::native::Trap::InvalidHandle)?;
+        Ok((len, elem_slots))
+    }
+
+    fn vec_slot(&self, handle: Val, at: u32) -> Result<Val, crate::native::Trap> {
+        self.rt
+            .heap
+            .elements(self.module, handle)
+            .ok_or(crate::native::Trap::InvalidHandle)?
+            .get(at as usize)
+            .copied()
+            .ok_or(crate::native::Trap::OutOfBounds)
+    }
+
+    fn vec_new(
+        &mut self,
+        elem_slots: u16,
+        len: u32,
+        slots: &[Val],
+    ) -> Result<Val, crate::native::Trap> {
+        use crate::native::Trap;
+        let width = usize::from(elem_slots);
+        if slots.len() != len as usize * width {
+            return Err(Trap::SlotCount {
+                expected: (len as usize * width).min(usize::from(u16::MAX)) as u16,
+                got: slots.len().min(usize::from(u16::MAX)) as u16,
+            });
+        }
+        // The vector does not own its elements, so an element holding a
+        // string, vector or handle would outlive what it names.
+        if slots.iter().any(|&value| {
+            VmRuntime::scope_entry(value).is_some()
+                || matches!(
+                    ValTag::from_u8(value.tag),
+                    Some(ValTag::ScratchStr | ValTag::TempArena | ValTag::Handle)
+                )
+        }) {
+            return Err(Trap::Unsupported);
+        }
+        let budget = self.rt.vm_limits.heap_bytes;
+        let heap_trap = |_| Trap::HeapBudget;
+        let handle = self
+            .rt
+            .heap
+            .alloc(self.module, elem_slots, false, budget)
+            .map_err(heap_trap)?;
+        if self.scoped
+            && let Some(entry) = VmRuntime::scope_entry(handle)
+        {
+            self.rt.string_scope.push(entry);
+        }
+        for i in 0..len as usize {
+            let element = &slots[i * width..(i + 1) * width];
+            if let Err(code) = self.rt.heap.push(self.module, handle, element, budget) {
+                self.rt.drop_value(self.module, handle);
+                return Err(heap_trap(code));
+            }
+        }
+        Ok(handle)
     }
 
     fn ref_write(

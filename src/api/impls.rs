@@ -279,6 +279,27 @@ impl<T: ApiValue, E: ApiValue> ApiValue for Result<T, E> {
     }
 }
 
+/// A vector of the calling code: one slot naming it. An argument copies
+/// its elements out; a result becomes a new vector of the calling code.
+impl<T: ApiType> ApiType for alloc::vec::Vec<T> {
+    const TY: TyRef = TyRef::Vec(&T::TY);
+    const SLOTS: usize = 1;
+}
+
+impl<T: ApiValue> ApiValue for alloc::vec::Vec<T> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        A::get_vec::<T>(cx, slots[0], base)
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_vec::<T>(cx, self)?;
+        Ok(())
+    }
+}
+
 /// A slice literal of the calling code, kept for the life of the program
 /// (see [`NativeAbi::static_slice`]).
 impl<T: ApiType> ApiType for &'static [T] {
