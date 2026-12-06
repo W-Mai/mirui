@@ -178,3 +178,73 @@ fn in_place_changes_through_a_model_field_notify() {
     press(&mut app, "add");
     assert_eq!(text(&app.world, "count").as_deref(), Some("N=1"));
 }
+
+/// Element writes through a model's vector field: an assignment, a
+/// compound assignment and a `&mut` borrow of the element.
+const ELEMENT_WRITES: &str = r#"
+        #[model(export)]
+        pub struct Grid {
+            #[observe]
+            pub cells: Vec<i32>,
+            #[observe]
+            pub names: Vec<String>,
+        }
+
+        #[model]
+        impl Grid {
+            pub fn new() -> Self {
+                Self { cells: vec![5, 6], names: vec![String::from("a")] }
+            }
+
+            pub fn set(&mut self) {
+                self.cells[0] = 9;
+            }
+
+            pub fn bump(&mut self) {
+                self.cells[1] += 10;
+            }
+
+            pub fn rename(&mut self) {
+                self.names[0].push_str("b");
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(Grid)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "cells", capacity: 16, "C={},{}", m.cells()[0], m.cells()[1])
+                    Text (id: "names", capacity: 16, "N={}", m.names()[0])
+                    Button (id: "set", "set") on Tap { m.set(); }
+                    Button (id: "bump", "bump") on Tap { m.bump(); }
+                    Button (id: "rename", "rename") on Tap { m.rename(); }
+                }
+            }
+        }
+    "#;
+
+#[test]
+fn element_writes_through_a_model_vector_notify() {
+    let compiler = Compiler::new().with_new_pipeline();
+    let module = compile_with(&compiler, ELEMENT_WRITES).unwrap_or_else(|error| panic!("{error}"));
+    let mut app: Headless = App::headless(160, 120);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).expect("load").id();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");
+    app.step();
+    assert_eq!(text(&app.world, "cells").as_deref(), Some("C=5,6"));
+    assert_eq!(text(&app.world, "names").as_deref(), Some("N=a"));
+    let mut now = 0;
+    let mut press = |app: &mut Headless, id: &str| {
+        now += 10_000;
+        tap(app, id, now);
+        app.step();
+    };
+    press(&mut app, "set");
+    assert_eq!(text(&app.world, "cells").as_deref(), Some("C=9,6"));
+    press(&mut app, "bump");
+    assert_eq!(text(&app.world, "cells").as_deref(), Some("C=9,16"));
+    press(&mut app, "rename");
+    assert_eq!(text(&app.world, "names").as_deref(), Some("N=ab"));
+}

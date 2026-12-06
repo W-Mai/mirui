@@ -880,6 +880,17 @@ impl FnCx<'_, '_> {
     /// Emit the address computation of `e`. A non-place operand is evaluated
     /// into a temporary.
     pub fn place(&mut self, e: &Expr) -> R<Place> {
+        self.place_in(e, false)
+    }
+
+    /// [`Self::place`] of a place the code writes or borrows mutably: an
+    /// element of a vector held in a model field is reached through the
+    /// field, so the write updates the model.
+    pub fn place_mut(&mut self, e: &Expr) -> R<Place> {
+        self.place_in(e, true)
+    }
+
+    fn place_in(&mut self, e: &Expr, write: bool) -> R<Place> {
         if let ExprKind::Field(base, i) = &e.kind
             && let Some(adt) = self.model_of(base)
         {
@@ -948,12 +959,12 @@ impl FnCx<'_, '_> {
                         self.expr(base)?;
                         (Place::Ref(0), (**inner).clone())
                     }
-                    t => (self.place(base)?, t.clone()),
+                    t => (self.place_in(base, write)?, t.clone()),
                 };
                 let off = self.m.layout.field_offset(&ty, 0, *i)?;
                 p.shift(off)
             }
-            ExprKind::Index(base, idx) => self.index_place(base, idx),
+            ExprKind::Index(base, idx) => self.index_place(base, idx, write),
             ExprKind::Deref(inner) => match &inner.ty {
                 Ty::Ref(_, t) if !matches!(**t, Ty::Str | Ty::Slice(_)) => {
                     self.expr(inner)?;
@@ -998,7 +1009,7 @@ impl FnCx<'_, '_> {
         u8_count(e)
     }
 
-    fn index_place(&mut self, base: &Expr, idx: &Expr) -> R<Place> {
+    fn index_place(&mut self, base: &Expr, idx: &Expr, write: bool) -> R<Place> {
         let arr = match &base.ty {
             Ty::Array(t, n) => Some((false, (**t).clone(), *n)),
             Ty::Ref(_, inner) => match &**inner {
@@ -1013,7 +1024,7 @@ impl FnCx<'_, '_> {
                 self.expr(base)?;
                 Place::Ref(0)
             } else {
-                self.place(base)?
+                self.place_in(base, write)?
             };
             if let ExprKind::Lit(Lit::Int(i)) = idx.kind
                 && i >= 0
@@ -1034,6 +1045,20 @@ impl FnCx<'_, '_> {
             return Ok(Place::Ref(0));
         }
         if matches!(base.ty.peel_refs(), Ty::Vec(_)) {
+            if write {
+                // The vector by reference: through a model field, the
+                // element write updates the model.
+                match &base.ty {
+                    Ty::Vec(_) => match self.place_in(base, true)? {
+                        p @ Place::Model { .. } => self.place_ref(p)?,
+                        p => self.load(p, 1, 0)?,
+                    },
+                    _ => self.expr(base)?,
+                }
+                self.expr_n(idx, 1)?;
+                self.intrinsic("Vec::index_mut", 2, 1)?;
+                return Ok(Place::Ref(0));
+            }
             self.handle(base)?;
             self.expr_n(idx, 1)?;
             self.intrinsic("Vec::index_ref", 2, 1)?;
@@ -1224,7 +1249,7 @@ impl FnCx<'_, '_> {
             ExprKind::Logic(op, a, b) => self.logic(*op, a, b),
             ExprKind::Assign(lhs, rhs) => {
                 let n = self.slots(&lhs.ty)?;
-                let p = self.place(lhs)?;
+                let p = self.place_mut(lhs)?;
                 self.expr_n(rhs, n)?;
                 self.store(p, n)
             }
@@ -1240,10 +1265,10 @@ impl FnCx<'_, '_> {
             ExprKind::Ref(false, x) if matches!(x.kind, ExprKind::Deref(_)) => {
                 match self.component_of(x) {
                     Some((entity, adt)) => self.row_copy_ref(entity, adt),
-                    None => self.reference(x),
+                    None => self.reference(x, false),
                 }
             }
-            ExprKind::Ref(_, x) => self.reference(x),
+            ExprKind::Ref(mutable, x) => self.reference(x, *mutable),
             ExprKind::Unsize(x) => match &x.ty {
                 Ty::Ref(_, inner) => match &**inner {
                     Ty::Array(_, n) => {
@@ -1571,7 +1596,7 @@ impl FnCx<'_, '_> {
     fn assign_op(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> R {
         let k = self.kind_of(&lhs.ty)?;
         let n = k.slots();
-        let p = self.place(lhs)?;
+        let p = self.place_mut(lhs)?;
         if let Place::Ref(_) = p {
             self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
         }
@@ -1939,7 +1964,7 @@ impl FnCx<'_, '_> {
         }
         let n = self.slots(&inner_ty)?;
         let p = match &recv.kind {
-            ExprKind::Ref(_, inner) => self.place(inner)?,
+            ExprKind::Ref(mutable, inner) => self.place_in(inner, *mutable)?,
             ExprKind::ComponentRow { .. } | ExprKind::ResourceRow { .. } => self.place(recv)?,
             _ => {
                 self.expr(recv)?;
@@ -2024,7 +2049,7 @@ impl FnCx<'_, '_> {
     /// and the local holding the reference when the place is behind one.
     fn in_out_arg(&mut self, a: &Expr, n: u16) -> R<(Place, Option<u16>, u16)> {
         let place = match &a.kind {
-            ExprKind::Ref(_, inner) => self.place(inner)?,
+            ExprKind::Ref(_, inner) => self.place_mut(inner)?,
             _ => {
                 self.expr(a)?;
                 Place::Ref(0)
@@ -2073,13 +2098,13 @@ impl FnCx<'_, '_> {
         self.expr_n(a, n)
     }
 
-    fn reference(&mut self, x: &Expr) -> R {
+    fn reference(&mut self, x: &Expr, mutable: bool) -> R {
         match (&x.kind, &x.ty) {
             (ExprKind::Deref(inner), Ty::Str) => self.expr_n(inner, 1),
             (ExprKind::Deref(inner), Ty::Slice(_)) => self.expr_n(inner, 2),
             (_, Ty::Str | Ty::Slice(_)) => Err(format!("reference to unsized `{}`", x.ty)),
             _ => {
-                let p = self.place(x)?;
+                let p = self.place_in(x, mutable)?;
                 self.place_ref(p)
             }
         }

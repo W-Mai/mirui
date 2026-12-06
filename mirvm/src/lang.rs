@@ -175,6 +175,7 @@ const RECEIVER_WRITES: &[&str] = &[
     "Vec::clear",
     "Vec::drain_settle",
     "Vec::extend_from_slice",
+    "Vec::index_mut",
     "Vec::insert",
     "Vec::pop",
     "Vec::push",
@@ -1453,6 +1454,13 @@ fn vec_truncate(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     Ok(())
 }
 
+/// `(&mut vec, index) -> &mut T`: [`vec_index_ref`] for a write, with the
+/// vector by reference so a write through a model field updates the model
+/// ([`RECEIVER_WRITES`]).
+fn vec_index_mut(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    vec_index_ref(cx, a, o)
+}
+
 /// `(vec, index) -> &T`.
 fn vec_index_ref(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let handle = cx.vec(at(a, 0)?)?;
@@ -1602,6 +1610,7 @@ const TABLE: &[(&str, Thunk)] = &[
     ("Vec::drain_settle", vec_drain_settle),
     ("Vec::extend_from_slice", vec_extend_from_slice),
     ("Vec::from_array", vec_from_array),
+    ("Vec::index_mut", vec_index_mut),
     ("Vec::index_ref", vec_index_ref),
     ("Vec::insert", vec_insert),
     ("Vec::len", vec_len),
