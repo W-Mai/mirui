@@ -2003,19 +2003,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     BinOp::Eq | BinOp::Ne => (Derives::PARTIAL_EQ, "PartialEq"),
                     _ => (Derives::PARTIAL_ORD, "PartialOrd"),
                 };
-                if x.desc.derives.contains(derive) {
-                    // Through the described `eq` / `ne` / `lt` / ..; a
-                    // fieldless enum without them compares its tag.
-                    let name = match op {
-                        BinOp::Eq => "eq",
-                        BinOp::Ne => "ne",
-                        BinOp::Lt => "lt",
-                        BinOp::Le => "le",
-                        BinOp::Gt => "gt",
-                        _ => "ge",
-                    };
-                    let x = *x;
-                    let entry = self.cx.catalog.find_callable(x.namespace, &mut |c| {
+                // Through the described `eq` / `ne` / `lt` / .., derived or
+                // implemented by hand (`!=` through `eq` when `ne` is not
+                // described); a fieldless enum deriving without them
+                // compares its tag.
+                let x = *x;
+                let find = |cx: &mut Self, name: &str| {
+                    cx.cx.catalog.find_callable(x.namespace, &mut |c| {
                         matches!(c, mirui_schema::api::CallableRef::Method { owner, item }
                             if owner.trait_name == Some(trait_name)
                                 && matches!(&owner.self_ty,
@@ -2025,33 +2019,51 @@ impl<'c, 'a> FnCx<'c, 'a> {
                                 && matches!(item.params, [p] if matches!(&p.ty,
                                     mirui_schema::api::TyRef::Ref(mirui_schema::api::TyRef::Named(t))
                                     | mirui_schema::api::TyRef::Named(t) if t.name == x.desc.name)))
-                    });
-                    if let Some(entry) = entry {
-                        let by_ref = |e: Expr| {
-                            let (ty, span) = (Ty::Ref(false, Box::new(e.ty.clone())), e.span);
-                            mk(ExprKind::Ref(false, Box::new(e)), ty, span)
-                        };
-                        return mk(
-                            ExprKind::Call {
-                                callee: Callee::Native {
-                                    namespace: entry.namespace,
-                                    id: entry.id.unwrap_or(0),
-                                    item: entry.item,
-                                },
-                                // A native `&Self` parameter crosses as the value.
-                                args: vec![by_ref(l), r],
+                    })
+                };
+                let name = match op {
+                    BinOp::Eq => "eq",
+                    BinOp::Ne => "ne",
+                    BinOp::Lt => "lt",
+                    BinOp::Le => "le",
+                    BinOp::Gt => "gt",
+                    _ => "ge",
+                };
+                let (entry, negate) = match find(self, name) {
+                    Some(entry) => (Some(entry), false),
+                    None if op == BinOp::Ne => (find(self, "eq"), true),
+                    None => (None, false),
+                };
+                if let Some(entry) = entry {
+                    let by_ref = |e: Expr| {
+                        let (ty, span) = (Ty::Ref(false, Box::new(e.ty.clone())), e.span);
+                        mk(ExprKind::Ref(false, Box::new(e)), ty, span)
+                    };
+                    let call = mk(
+                        ExprKind::Call {
+                            callee: Callee::Native {
+                                namespace: entry.namespace,
+                                id: entry.id.unwrap_or(0),
+                                item: entry.item,
                             },
-                            Ty::Bool,
-                            span,
-                        );
-                    }
-                    if derive == Derives::PARTIAL_EQ {
-                        return mk(
-                            ExprKind::Binary(op, Box::new(l), Box::new(r)),
-                            Ty::Bool,
-                            span,
-                        );
-                    }
+                            // A native `&Self` parameter crosses as the value.
+                            args: vec![by_ref(l), r],
+                        },
+                        Ty::Bool,
+                        span,
+                    );
+                    return if negate {
+                        mk(ExprKind::Unary(UnOp::Not, Box::new(call)), Ty::Bool, span)
+                    } else {
+                        call
+                    };
+                }
+                if derive == Derives::PARTIAL_EQ && x.desc.derives.contains(derive) {
+                    return mk(
+                        ExprKind::Binary(op, Box::new(l), Box::new(r)),
+                        Ty::Bool,
+                        span,
+                    );
                 }
                 let shown = self.show(&t);
                 self.error(
