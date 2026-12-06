@@ -2978,6 +2978,7 @@ fn op_native_call(
     let event = rt.current_event.map(|event| unsafe { &*event });
     let call = rt.native_handles.begin_call(module_id);
     let staging = rt.ecs_call_active;
+    let staged_mark = rt.native_commands.len();
     let mut bridge = VmBridge {
         rt: &mut *rt,
         view,
@@ -3022,6 +3023,17 @@ fn op_native_call(
         Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
         Err(crate::native::Trap::HeapBudget) => trap!(TrapCode::HeapBudget),
         Err(native) => trap!(TrapCode::Native(native)),
+    }
+    // A staged change to an entity the module does not own fails the call,
+    // as the module's own insert, remove and despawn operations do; the
+    // failed call's staged commands are discarded with it.
+    if staging
+        && rt.native_commands.mutated_from(staged_mark).any(|entity| {
+            world.is_alive(entity)
+                && !crate::runtime::is_entity_owned_by_module(world, entity, module_id)
+        })
+    {
+        return Err(VmError::PermissionDenied);
     }
     frame.reserve(rets)?;
     rt.vstack[start..start + rets].copy_from_slice(out);

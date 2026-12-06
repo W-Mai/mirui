@@ -278,6 +278,10 @@ struct CommandRecord {
     apply: ApplyCommand,
     drop_payload: Option<unsafe fn(*mut u8)>,
     consumed: bool,
+    /// The command changes its target entity itself (inserts or removes a
+    /// component, sets a property, despawns it), as opposed to delivering
+    /// something to it, such as an event.
+    mutates: bool,
 }
 
 #[derive(Default)]
@@ -333,6 +337,7 @@ impl CommandQueue {
             apply,
             drop_payload: Some(drop_stored::<T>),
             consumed: false,
+            mutates: false,
         });
         Ok(())
     }
@@ -405,7 +410,15 @@ impl CommandQueue {
             apply,
             drop_payload: None,
             consumed: false,
+            mutates: false,
         });
+    }
+
+    /// Mark the command just staged as one that changes its target.
+    fn mark_last_mutating(&mut self) {
+        if let Some(record) = self.records.last_mut() {
+            record.mutates = true;
+        }
     }
 
     fn record_ptr(&mut self, record: CommandRecord) -> *mut u8 {
@@ -489,6 +502,20 @@ impl StagedCommands {
 
     pub fn is_empty(&self) -> bool {
         self.queue.records.is_empty()
+    }
+
+    /// The entities that the commands staged from position `start` on
+    /// change themselves: inserted into, removed from, set or despawned.
+    /// Commands that deliver something to an entity, such as an event, are
+    /// not listed.
+    pub fn mutated_from(&self, start: usize) -> impl Iterator<Item = Entity> + '_ {
+        self.queue
+            .records
+            .get(start..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|record| record.mutates)
+            .filter_map(|record| record.target)
     }
 
     /// Apply the staged commands up to (not including) position `end`, in
@@ -600,6 +627,17 @@ impl DeferredCommands<'_> {
             .push_payload(Some(entity), payload, apply_value::<EntityPayload<T>>);
     }
 
+    /// [`Self::apply`] for a change to the entity itself.
+    pub(crate) fn apply_mutating<T: 'static>(
+        &mut self,
+        entity: Entity,
+        value: T,
+        apply: fn(&mut World, Entity, T) -> Result<(), CommandError>,
+    ) {
+        self.apply(entity, value, apply);
+        self.queue.mark_last_mutating();
+    }
+
     pub(crate) fn apply_event<E: 'static>(
         &mut self,
         entity: Entity,
@@ -622,15 +660,19 @@ impl DeferredCommands<'_> {
     pub fn insert<T: Component>(&mut self, entity: Entity, component: T) {
         self.queue
             .push_payload(Some(entity), component, apply_insert::<T>);
+        self.queue.mark_last_mutating();
     }
 
     #[doc(hidden)]
     pub fn remove<T: Component>(&mut self, entity: Entity) {
         self.queue.push_empty(Some(entity), apply_remove::<T>);
+        self.queue.mark_last_mutating();
     }
 
+    /// Stage a change to `entity` itself that carries no payload.
     pub(crate) fn apply_empty(&mut self, entity: Entity, apply: ApplyCommand) {
         self.queue.push_empty(Some(entity), apply);
+        self.queue.mark_last_mutating();
     }
 
     #[doc(hidden)]

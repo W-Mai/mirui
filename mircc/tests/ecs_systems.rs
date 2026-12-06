@@ -642,3 +642,45 @@ fn stages_extension_enchants_and_rechecks_animated_retirement_ownership() {
     assert!(app.world.is_alive(retiring));
     assert!(app.world.is_alive(host_child));
 }
+
+/// A described component's staged native insert from typed code is checked
+/// like the module's own commands: on an entity the module does not own it
+/// fails with `PermissionDenied` and nothing lands.
+#[test]
+fn typed_native_insert_checks_ownership() {
+    const TYPED: &str = r#"
+        #[compose(export)]
+        fn panel() {
+            ui! {
+                Column (id: "own") {}
+            }
+        }
+
+        #[system]
+        fn insert(focus: res!(FocusState), c: commands!()) {
+            if let Some(e) = focus.focused { c.insert(e, HitTarget); }
+        }
+    "#;
+    let out = Compiler::new()
+        .with_new_pipeline()
+        .compile_str(TYPED)
+        .unwrap();
+    let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut app = App::headless(32, 32);
+    let root = app.spawn_root().id();
+    let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+    let host = app.world.spawn(Style::default());
+    for target in [root, host] {
+        focus(&mut app.world, target);
+        assert!(matches!(
+            VmRuntime::call_named(&mut app.world, id, "insert", &[]),
+            Err(VmError::PermissionDenied)
+        ));
+        assert!(!app.world.has::<HitTarget>(target));
+    }
+    let own = entity(&app.world, "own");
+    focus(&mut app.world, own);
+    VmRuntime::call_named(&mut app.world, id, "insert", &[]).unwrap();
+    assert!(app.world.has::<HitTarget>(own));
+}

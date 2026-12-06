@@ -87,7 +87,7 @@ impl crate::ecs::commands::DeferredCommands<'_> {
         P: Property,
         P::Value: 'static,
     {
-        self.apply(entity, value, apply_deferred::<P>);
+        self.apply_mutating(entity, value, apply_deferred::<P>);
     }
 }
 
