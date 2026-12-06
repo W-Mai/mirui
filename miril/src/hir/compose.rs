@@ -730,7 +730,10 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 }
                 (
                     Binding::Static,
-                    Class::Capacity { preedit: false } | Class::Paragraph | Class::ParagraphPart(_),
+                    Class::Capacity { preedit: false }
+                    | Class::Paragraph
+                    | Class::ParagraphPart(_)
+                    | Class::TextPath,
                 ) => true,
                 (Binding::Static, Class::Capacity { preedit: true }) => component_widget(w),
                 (Binding::Reactive, Class::Bound(prop)) if prop.rust_name == "TextContent" => {

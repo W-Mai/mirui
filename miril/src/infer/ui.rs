@@ -936,9 +936,6 @@ impl FnCx<'_, '_> {
                         Class::Image => {
                             "give the widget an `Image (..)` child, which shows the same image"
                         }
-                        Class::TextPath => {
-                            "a dynamic module cannot make the `PathId` a `TextPath` follows yet"
-                        }
                         _ => "set it in native code, or leave it out of the dynamic module",
                     }),
                 );
@@ -1281,6 +1278,10 @@ impl FnCx<'_, '_> {
                         "border".to_string(),
                         vec![StepArg::Into(color), StepArg::Into(width)],
                     )),
+                    // `.text_path(..)` of the native builder.
+                    Class::TextPath => {
+                        steps.push(("text_path".to_string(), vec![StepArg::Into(a.value)]));
+                    }
                     // Applied after the build.
                     _ => {}
                 },
@@ -1933,6 +1934,67 @@ impl FnCx<'_, '_> {
         )
     }
 
+    /// A call on the `cx` scope a native `#[compose]` is given, in the
+    /// statements before its `ui!` tree: `cx.paths().insert_static(..)` and
+    /// `cx.paths().insert(..)` make a path in the path store, through the
+    /// framework steps of the same meaning. Any other use of `cx` is an
+    /// error. `None` when `m` is not called on `cx`.
+    pub(super) fn scope_call(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
+        let span = self.span(m);
+        let on_cx = |e: &syn::Expr| matches!(e, syn::Expr::Path(p) if p.qself.is_none() && p.path.is_ident("cx"));
+        let (accessor, method) = match m.receiver.as_ref() {
+            syn::Expr::MethodCall(inner) if on_cx(&inner.receiver) => (Some(inner), &m.method),
+            r if on_cx(r) => (None, &m.method),
+            _ => return None,
+        };
+        if !self.composing || self.lookup_local("cx").is_some() {
+            return None;
+        }
+        let step = match accessor {
+            Some(inner) if inner.method == "paths" && inner.args.is_empty() => {
+                match method.to_string().as_str() {
+                    "insert_static" => Some("insert_static_path"),
+                    "insert" => Some("insert_path"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(step) = step else {
+            let written = match accessor {
+                Some(inner) => format!("cx.{}().{method}(..)", inner.method),
+                None => format!("cx.{method}(..)"),
+            };
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    format!("`{written}` is not supported in a dynamic module yet"),
+                )
+                .help("of the compose scope `cx`, a dynamic module makes paths with `cx.paths().insert_static(..)` and `cx.paths().insert(..)`"),
+            );
+            return Some(err_expr(span));
+        };
+        let [arg] = m.args.iter().collect::<Vec<_>>()[..] else {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                span,
+                format!(
+                    "`{method}` takes 1 argument but {} were supplied",
+                    m.args.len()
+                ),
+            );
+            return Some(err_expr(span));
+        };
+        let call = self.native_step(
+            &format!("__macro_support::widget::{step}"),
+            vec![StepArg::Value(Box::new(arg.clone()))],
+            &[],
+            span,
+        );
+        Some(call.unwrap_or_else(|| err_expr(span)))
+    }
+
     /// A call of the framework function at `path` with `args`;
     /// `locals` are the parent and the widget.
     fn native_step(
@@ -2559,6 +2621,7 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
             | Class::Capacity { preedit: false }
             | Class::Paragraph
             | Class::ParagraphPart(_)
+            | Class::TextPath
             | Class::Property(_),
         ) => true,
         (
