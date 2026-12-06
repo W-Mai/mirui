@@ -3891,21 +3891,37 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                 .collect::<Vec<_>>()
                 .join("::")
         };
+        // A target written `::krate::path` is in the description whose
+        // namespace is that crate's name.
         let alias_d: Vec<_> = m
             .aliases
             .iter()
             .map(|(alias, target)| {
-                let (a, t) = (path_str(alias), path_str(target));
-                quote!(#p::AliasDesc { path: #a, target: #t })
+                let a = path_str(alias);
+                let (namespace, t) = match target.leading_colon {
+                    Some(_) => {
+                        let mut segments = target.segments.iter().map(|s| s.ident.to_string());
+                        let krate = segments.next().unwrap_or_default();
+                        let rest = segments.collect::<Vec<_>>().join("::");
+                        (quote!(Some(#krate)), rest)
+                    }
+                    None => (quote!(None), path_str(target)),
+                };
+                quote!(#p::AliasDesc { path: #a, namespace: #namespace, target: #t })
             })
             .collect();
-        // Both paths must name a real item of this crate.
+        // Both paths must name a real item: the alias in this crate, the
+        // target in this crate or in the crate it names.
         let alias_checks = m.aliases.iter().map(|(alias, target)| {
+            let target = match target.leading_colon {
+                Some(_) => quote!(#target),
+                None => quote!(crate::#target),
+            };
             quote! {
                 #[allow(unused_imports)]
                 use crate::#alias as _;
                 #[allow(unused_imports)]
-                use crate::#target as _;
+                use #target as _;
             }
         });
         let vis = &m.vis;

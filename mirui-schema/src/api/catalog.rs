@@ -469,10 +469,12 @@ pub trait ApiCatalog {
     }
 
     /// `path` with a re-export prefix replaced by its defining path:
-    /// `"prelude::SNAPPY"` → `"anim::SNAPPY"`. Other paths are kept.
+    /// `"prelude::SNAPPY"` → `"anim::SNAPPY"`. Other paths are kept, and so
+    /// are re-exports of another namespace's items, which the front end
+    /// follows into that namespace.
     fn resolve_alias<'p>(&self, namespace: &str, path: &'p str) -> ApiPath<'p> {
         if let Some(d) = self.description(namespace) {
-            for a in d.aliases {
+            for a in d.aliases.iter().filter(|a| a.namespace.is_none()) {
                 if path == a.path {
                     return ApiPath {
                         head: a.target,

@@ -63,11 +63,18 @@ const DESC: ApiDescription = ApiDescription {
     aliases: &[
         AliasDesc {
             path: "prelude::dist",
+            namespace: None,
             target: "geo::dist",
         },
         AliasDesc {
             path: "shapes",
+            namespace: None,
             target: "geo",
+        },
+        AliasDesc {
+            path: "prelude::Ink",
+            namespace: Some("paint"),
+            target: "types::Ink",
         },
     ],
     type_aliases: &[
@@ -215,12 +222,20 @@ fn fingerprint_tracks_contents() {
     changed.version = 2;
     assert!(!changed.is_sealed());
     assert_ne!(changed.sealed().fingerprint, DESC.fingerprint);
+
+    // Which namespace an alias's target is in counts.
+    let mut aliases = DESC.aliases.to_vec();
+    aliases[2].namespace = None;
+    let mut local = DESC;
+    local.aliases = aliases.leak();
+    assert_ne!(local.sealed().fingerprint, DESC.fingerprint);
 }
 
 #[cfg(feature = "alloc")]
 #[test]
 fn wire_form_keeps_type_aliases() {
     let decoded = wire::decode(&wire::encode(&DESC)).unwrap();
+    assert_eq!(decoded.aliases, DESC.aliases);
     assert_eq!(decoded.type_aliases, DESC.type_aliases);
     assert_eq!(*decoded, DESC);
 }

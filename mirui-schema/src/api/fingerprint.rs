@@ -214,7 +214,7 @@ const fn module(h: u64, d: &ModuleDesc) -> u64 {
 }
 
 const fn alias(h: u64, a: &AliasDesc) -> u64 {
-    str_(str_(h, a.path), a.target)
+    str_(opt_str(str_(h, a.path), a.namespace), a.target)
 }
 
 const fn type_alias(h: u64, a: &TypeAliasDesc) -> u64 {

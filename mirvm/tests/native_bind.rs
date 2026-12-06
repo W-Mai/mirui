@@ -4319,3 +4319,33 @@ fn fixed_arithmetic_that_would_overflow_traps() {
     let sum = [wide(i64::MAX), wide(1)].concat();
     assert_eq!(fail(add64, &sum, slots), Trap::Overflow);
 }
+
+/// mirui's re-exports of `mirx` types are described as aliases into the
+/// `mirx` description, whose types they name.
+#[test]
+fn mirx_re_exports_alias_into_the_mirx_description() {
+    let mirui = mirui::api::Mirui::description();
+    let mirx = mirui::api::Mirx::description();
+    let alias = |path: &str| {
+        mirui
+            .aliases
+            .iter()
+            .find(|a| a.path == path)
+            .unwrap_or_else(|| panic!("{path}"))
+    };
+    for (path, target) in [
+        ("render::scene::MirxColor", "types::Color"),
+        ("render::scene::MirxFixed", "types::Fixed"),
+        ("render::scene::GradientStop", "scene::GradientStop"),
+        ("render::scene::SpreadMode", "scene::SpreadMode"),
+        ("render::canvas::LineCap", "scene::LineCap"),
+        ("render::raster::LineJoin", "scene::LineJoin"),
+    ] {
+        let a = alias(path);
+        assert_eq!((a.namespace, a.target), (Some("mirx"), target), "{path}");
+        let name = target.rsplit("::").next().unwrap();
+        assert!(mirx.find_type(name).is_some(), "{target}");
+    }
+    assert_eq!(alias("render::Paint").namespace, Some("mirx"));
+    assert_eq!(alias("prelude::SMOOTH").namespace, None);
+}

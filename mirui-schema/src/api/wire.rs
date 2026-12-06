@@ -285,6 +285,7 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
     });
     w.list(d.aliases, |w, a| {
         w.str(a.path);
+        w.opt_str(a.namespace);
         w.str(a.target);
     });
     w.list(d.type_aliases, |w, a| {
@@ -655,6 +656,7 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
         aliases: r.list(|r| {
             Ok(AliasDesc {
                 path: r.str()?,
+                namespace: r.opt_str()?,
                 target: r.str()?,
             })
         })?,

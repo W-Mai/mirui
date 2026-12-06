@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 18;
+pub const API_FORMAT_VERSION: u16 = 19;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -291,11 +291,16 @@ pub struct ConstDesc {
 }
 
 /// A public re-export: `path` (e.g. `"prelude::SNAPPY"`) names the item or
-/// module described at `target` (e.g. `"anim::SNAPPY"`). Both are paths
-/// inside the crate, without the crate name.
+/// module described at `target` (e.g. `"anim::SNAPPY"`). `path` is inside
+/// this description's crate and `target` inside the crate of `namespace`,
+/// both without the crate name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AliasDesc {
     pub path: &'static str,
+    /// The description `target` is in: `None` for this one, or another
+    /// namespace (`Some("mirx")` for `mirui::render::scene::MirxColor`,
+    /// which re-exports `mirx::types::Color`).
+    pub namespace: Option<&'static str>,
     pub target: &'static str,
 }
 
