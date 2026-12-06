@@ -42,7 +42,6 @@ pub struct PathCommandError {
     pub len: usize,
 }
 
-#[mirui::native]
 impl Path {
     /// The path of the commands `cmds`, borrowed for the life of the
     /// program; `path!` builds one from its literal.
@@ -50,6 +49,52 @@ impl Path {
         Self {
             cmds: Cow::Borrowed(cmds),
         }
+    }
+}
+
+/// `Path::from_static` for typed code, described by hand: a path of a
+/// constant is kept with the constant, as a native constant path costs
+/// nothing to build, so building it each frame allocates nothing.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_impl_Path(());
+
+impl __native_impl_Path {
+    fn from_static<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        crate::api::__check_slots::<A>(2, args.len())?;
+        crate::api::__check_slots::<A>(1, out.len())?;
+        let cmds = A::static_slice::<PathCmd>(cx, args, 0)?;
+        let key = (cmds.as_ptr() as usize, cmds.len());
+        out[0] = A::put_kept_handle(cx, key, || Path::from_static(cmds))?;
+        Ok(())
+    }
+}
+
+impl crate::api::NativeFragment for __native_impl_Path {
+    type Desc = crate::api::ImplDesc;
+    const DESC: crate::api::ImplDesc = crate::api::ImplDesc {
+        self_ty: <Path as crate::api::ApiType>::TY,
+        trait_name: None,
+        consts: &[],
+        fns: &[crate::api::FnDesc {
+            name: "from_static",
+            receiver: crate::api::Receiver::None,
+            params: &[crate::api::ParamDesc {
+                name: "cmds",
+                ty: <&'static [PathCmd] as crate::api::ApiType>::TY,
+            }],
+            ret: <Path as crate::api::ApiType>::TY,
+            caps: crate::api::Caps::PURE,
+            is_const: true,
+            erased: &[],
+        }],
+    };
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        const { &[Self::from_static::<A> as crate::api::Thunk<A>] }
     }
 }
 

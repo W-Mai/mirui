@@ -206,6 +206,11 @@ pub trait NativeVm {
     fn static_slices(&mut self) -> Option<&mut Vec<&'static dyn Any>> {
         None
     }
+    /// The native objects kept for the constants they were built from
+    /// ([`NativeAbi::put_kept_handle`]).
+    fn kept_objects(&mut self) -> Option<&mut Vec<(KeptKey, Rc<dyn Any>)>> {
+        None
+    }
     /// Give a buffer from [`Self::take_string_buf`] back.
     fn recycle_string_buf(&mut self, buf: String) {
         drop(buf);
@@ -583,6 +588,10 @@ impl From<NativeTrap> for Trap {
     }
 }
 
+/// What a kept native object was built from: the address and length of
+/// the kept constant ([`NativeAbi::put_kept_handle`]).
+pub type KeptKey = (usize, usize);
+
 /// The `mirvm` instance of [`NativeAbi`]: slots are [`Val`]s, the context is
 /// [`NativeCx`], traps are [`Trap`]. `Thunk<VmAbi>` is [`NativeThunk`].
 pub struct VmAbi;
@@ -792,6 +801,28 @@ impl NativeAbi for VmAbi {
     fn put_handle<T: 'static>(cx: &mut NativeCx<'_>, value: T) -> Result<Val, Trap> {
         cx.handles()?.put(Rc::new(value))
     }
+    fn put_kept_handle<T: 'static>(
+        cx: &mut NativeCx<'_>,
+        key: KeptKey,
+        make: impl FnOnce() -> T,
+    ) -> Result<Val, Trap> {
+        let Some(pool) = cx.vm.as_deref_mut().and_then(|vm| vm.kept_objects()) else {
+            return Self::put_handle(cx, make());
+        };
+        let kept = pool
+            .iter()
+            .find(|(k, object)| *k == key && object.is::<T>())
+            .map(|(_, object)| object.clone());
+        let object = match kept {
+            Some(object) => object,
+            None => {
+                let object: Rc<dyn Any> = Rc::new(make());
+                pool.push((key, object.clone()));
+                object
+            }
+        };
+        cx.handles()?.put(object)
+    }
     fn with_receiver<T: 'static, R>(
         cx: &mut NativeCx<'_>,
         slot: Val,
@@ -950,15 +981,85 @@ impl NativeAbi for VmAbi {
         slot: Val,
         f: impl FnOnce(&mut mirui::ui::view::PaintCtx<'_>) -> R,
     ) -> Result<R, Trap> {
-        let id = match slot.tag_enum() {
-            Some(ValTag::U32) => slot.data,
-            _ => return Err(Trap::InvalidHandle),
-        };
+        let id = paint_handle(slot)?;
         cx.world
             .as_mut()
             .and_then(|world| world.paint(id))
             .and_then(|loan| loan.with(f))
             .ok_or(Trap::InvalidHandle)
+    }
+    fn paint_style(cx: &mut NativeCx<'_>, slot: Val) -> Result<Val, Trap> {
+        let id = paint_handle(slot)?;
+        cx.world
+            .as_mut()
+            .and_then(|world| world.paint(id))
+            .map(|loan| loan.style_ref())
+            .ok_or(Trap::InvalidHandle)
+    }
+    fn with_paint_body<R>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        callable: &[Val],
+        f: impl FnOnce(
+            &mut mirui::ui::view::PaintCtx<'_>,
+            &mut dyn FnMut(&mut mirui::ui::view::PaintCtx<'_>),
+        ) -> R,
+    ) -> Result<R, Trap> {
+        let id = paint_handle(slot)?;
+        let callable = VmCallable::read(callable, 0)?;
+        let NativeCx {
+            world,
+            granted,
+            entity,
+            event,
+            strings,
+            handles,
+            commands,
+            vm,
+            ..
+        } = cx;
+        let Some(crate::WorldAccess::Paint(world, loan)) = world.as_mut() else {
+            return Err(Trap::InvalidHandle);
+        };
+        if loan.id != id {
+            return Err(Trap::InvalidHandle);
+        }
+        let world: &World = world;
+        let (at, handle) = (loan.at, loan.ctx_ref());
+        let mut trap = None;
+        let mut body = |inner: &mut mirui::ui::view::PaintCtx<'_>| {
+            if trap.is_some() {
+                return;
+            }
+            // The scope's context, lent under the same handle while the
+            // closure runs.
+            let mut lent = NativeCx {
+                world: Some(crate::WorldAccess::Paint(
+                    world,
+                    crate::PaintLoan::new(id, at, inner),
+                )),
+                granted: *granted,
+                entity: *entity,
+                event: *event,
+                strings: strings.as_deref_mut().map(|s| s as &mut dyn NativeStrings),
+                handles: handles.as_deref_mut().map(|h| h as &mut dyn NativeHandles),
+                commands: commands.as_mut().map(DeferredCommands::reborrow),
+                vm: vm.as_deref_mut().map(|v| v as &mut dyn NativeVm),
+                handler: None,
+                component_type: None,
+            };
+            // The body returns `()`: no result slots.
+            if let Err(error) = lent.call(callable, &[handle], &mut []) {
+                trap = Some(error);
+            }
+        };
+        let result = loan
+            .with(|ctx| f(ctx, &mut body))
+            .ok_or(Trap::InvalidHandle)?;
+        match trap {
+            Some(error) => Err(error),
+            None => Ok(result),
+        }
     }
 
     fn world<'c>(cx: &'c mut NativeCx<'_>) -> Result<&'c World, Trap> {
@@ -993,6 +1094,14 @@ impl NativeAbi for VmAbi {
     fn component_type(cx: &mut NativeCx<'_>, ty: core::any::TypeId) -> Result<(), Trap> {
         cx.report_component_type(ty);
         Ok(())
+    }
+}
+
+/// The loan id a paint context handle slot names.
+fn paint_handle(slot: Val) -> Result<u32, Trap> {
+    match slot.tag_enum() {
+        Some(ValTag::U32) => Ok(slot.data),
+        _ => Err(Trap::InvalidHandle),
     }
 }
 

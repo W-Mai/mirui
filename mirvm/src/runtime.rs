@@ -950,6 +950,9 @@ pub struct VmRuntime {
     /// One kept copy of each distinct `&'static [T]` slice constant a
     /// module passed to a native call, each a `&'static [T]`.
     pub(crate) static_slices: Vec<&'static dyn core::any::Any>,
+    /// One kept native object per distinct constant it was built from
+    /// alone, by key and type (`NativeAbi::put_kept_handle`).
+    pub(crate) kept_objects: Vec<(crate::native::KeptKey, Rc<dyn core::any::Any>)>,
     /// Per module, by [`ModuleId`], what each of its constants crossed as.
     const_statics: Vec<ConstStatics>,
     /// The static strings native calls returned, by the string slot each
@@ -1703,6 +1706,7 @@ impl VmRuntime {
             string_bufs: Vec::new(),
             static_strs: alloc::collections::BTreeSet::new(),
             static_slices: Vec::new(),
+            kept_objects: Vec::new(),
             const_statics: Vec::new(),
             static_string_slots: alloc::collections::BTreeMap::new(),
             documents: DocumentSlots::default(),

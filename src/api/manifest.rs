@@ -170,6 +170,8 @@ crate::native_manifest! {
         crate::ui::widgets::lazy_list::items::ListItems,
         crate::render::path::PathCmd,
         crate::render::path::Path,
+        crate::render::raster::FillRule,
+        crate::render::command::DrawCommand,
         crate::ui::widgets::text::Text,
         crate::ui::widgets::button::Button,
         crate::ui::widgets::button::ButtonSize,

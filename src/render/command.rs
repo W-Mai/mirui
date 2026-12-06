@@ -7,6 +7,11 @@ use crate::types::{Color, Fixed, Opa, Point, Rect, Transform};
 
 pub use mirx::scene::{LineCap, LineJoin, Paint};
 
+#[path = "command_api.rs"]
+mod api;
+pub(crate) use api::with_command;
+pub use api::{__native_derived_DrawCommand, __native_type_DrawCommand, DASH_INLINE, UNDESCRIBED};
+
 /// Straight-alpha blending. Opaque targets fold each mode into the destination
 /// with the source alpha; transparent targets also account for destination
 /// alpha. A zero-alpha source leaves the destination unchanged.

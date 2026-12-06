@@ -4,13 +4,26 @@
 //! call alone, so a receiver is reached through [`NativeAbi::with_paint`]
 //! rather than decoded: the context borrows the frame and cannot be stored.
 //! The methods are described by hand for that reason; each matches the
-//! native method of the same name.
+//! native method of the same name. `poll_draw` is not described
+//! ([`UNDESCRIBED`]): it serves a command whose resource may still be
+//! loading, and no command typed code builds has one.
+
+/// The methods of [`PaintCtx`] left out of the description, with what typed
+/// code does instead; the compiler names it in its error.
+pub const UNDESCRIBED: &[(&str, &str)] = &[(
+    "poll_draw",
+    "every command typed code builds is ready when drawn; draw it with `draw`",
+)];
 
 use crate::api::{
     __check_slots, ApiType, ApiValue, Caps, FnDesc, ImplDesc, NativeAbi, NativeFragment, ParamDesc,
     Receiver, Thunk, TyRef,
 };
+use crate::render::command::{DrawCommand, with_command};
+use crate::render::path::Path;
+use crate::render::raster::FillRule;
 use crate::types::{Fixed, Point, Rect, Transform};
+use crate::ui::Style;
 use crate::ui::theme::WidgetState;
 
 use super::PaintCtx;
@@ -131,7 +144,83 @@ impl __native_impl_PaintCtx {
         out[0] = args[0];
         Ok(())
     }
+
+    /// The painted widget's `Style`, read where it lives, not copied.
+    fn style<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        __check_slots::<A>(1, args.len())?;
+        __check_slots::<A>(1, out.len())?;
+        out[0] = A::paint_style(cx, args[0])?;
+        Ok(())
+    }
+
+    fn draw<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        __check_slots::<A>(1 + COMMAND_SLOTS, args.len())?;
+        __check_slots::<A>(1, out.len())?;
+        with_command::<A, _>(cx, &args[1..], 1, |cx, command| {
+            A::with_paint(cx, args[0], |ctx| ctx.draw(command))
+        })?;
+        out[0] = args[0];
+        Ok(())
+    }
+
+    fn draw_clipped<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        let rect = <Rect as ApiType>::SLOTS;
+        __check_slots::<A>(1 + COMMAND_SLOTS + rect, args.len())?;
+        __check_slots::<A>(1, out.len())?;
+        let at = 1 + COMMAND_SLOTS;
+        let clip = Rect::read::<A>(cx, &args[at..at + rect], at)?;
+        with_command::<A, _>(cx, &args[1..at], 1, |cx, command| {
+            A::with_paint(cx, args[0], |ctx| ctx.draw_clipped(command, clip))
+        })?;
+        out[0] = args[0];
+        Ok(())
+    }
+
+    /// The body runs with the clip scope's context lent under the same
+    /// handle.
+    fn with_clip_path<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        let transform = <Transform as ApiType>::SLOTS;
+        let fill_rule = <FillRule as ApiType>::SLOTS;
+        __check_slots::<A>(2 + transform + fill_rule + CALLABLE_SLOTS, args.len())?;
+        __check_slots::<A>(1, out.len())?;
+        let path = A::share_handle::<Path>(cx, args[1])?;
+        let mut at = 2;
+        let tf = Transform::read::<A>(cx, &args[at..at + transform], at)?;
+        at += transform;
+        let rule = FillRule::read::<A>(cx, &args[at..at + fill_rule], at)?;
+        at += fill_rule;
+        let callable = &args[at..at + CALLABLE_SLOTS];
+        A::with_paint_body(cx, args[0], callable, |ctx, body| {
+            ctx.with_clip_path(&path, tf, rule, |inner| body(inner));
+        })?;
+        out[0] = args[0];
+        Ok(())
+    }
 }
+
+/// Slots of a closure argument: its function and its environment.
+const CALLABLE_SLOTS: usize = 2;
+/// Slots of a [`DrawCommand`] argument, which crosses as its value.
+const COMMAND_SLOTS: usize = <DrawCommand<'static> as ApiType>::SLOTS;
+const COMMAND: TyRef = TyRef::Ref(&<DrawCommand<'static> as ApiType>::TY);
+const STYLE: TyRef = TyRef::Ref(&<Style as ApiType>::TY);
+const PAINT_CTX_MUT: TyRef = TyRef::RefMut(&self_ty());
 
 const fn self_ty() -> TyRef {
     <PaintCtx<'static> as ApiType>::TY
@@ -171,6 +260,54 @@ impl NativeFragment for __native_impl_PaintCtx {
                 }],
                 <() as ApiType>::TY,
             ),
+            method("style", Receiver::Ref, &[], STYLE),
+            method(
+                "draw",
+                Receiver::RefMut,
+                &[ParamDesc {
+                    name: "command",
+                    ty: COMMAND,
+                }],
+                <() as ApiType>::TY,
+            ),
+            method(
+                "draw_clipped",
+                Receiver::RefMut,
+                &[
+                    ParamDesc {
+                        name: "command",
+                        ty: COMMAND,
+                    },
+                    ParamDesc {
+                        name: "clip",
+                        ty: <Rect as ApiType>::TY,
+                    },
+                ],
+                <() as ApiType>::TY,
+            ),
+            method(
+                "with_clip_path",
+                Receiver::RefMut,
+                &[
+                    ParamDesc {
+                        name: "path",
+                        ty: TyRef::Ref(&<Path as ApiType>::TY),
+                    },
+                    ParamDesc {
+                        name: "transform",
+                        ty: <Transform as ApiType>::TY,
+                    },
+                    ParamDesc {
+                        name: "fill_rule",
+                        ty: <FillRule as ApiType>::TY,
+                    },
+                    ParamDesc {
+                        name: "body",
+                        ty: TyRef::Closure(&[PAINT_CTX_MUT], &TyRef::Unit),
+                    },
+                ],
+                <() as ApiType>::TY,
+            ),
         ],
     };
 
@@ -186,6 +323,10 @@ impl NativeFragment for __native_impl_PaintCtx {
                 Self::background_handled::<A>,
                 Self::request_frame::<A>,
                 Self::set_background_handled::<A>,
+                Self::style::<A>,
+                Self::draw::<A>,
+                Self::draw_clipped::<A>,
+                Self::with_clip_path::<A>,
             ]
         }
     }

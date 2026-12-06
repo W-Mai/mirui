@@ -1,7 +1,8 @@
 #![cfg(feature = "std")]
-//! A paint function receives the frame's `PaintCtx` as a handle lent for
-//! that call: its described methods reach the context, and the handle
-//! stops working when the call returns.
+//! A paint function receives the frame's `PaintCtx` as a `&mut PaintCtx`,
+//! a reference to a slot holding a handle lent for that call: its described
+//! methods reach the context, and the handle stops working when the call
+//! returns.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -33,7 +34,7 @@ thread_local! {
     static RESULTS: RefCell<Vec<Result<[Val; 4], VmError>>> = const { RefCell::new(Vec::new()) };
 }
 
-fn render(world: &World, _entity: Entity, paint: &mut PaintCtx<'_>) {
+fn render(world: &World, entity: Entity, paint: &mut PaintCtx<'_>) {
     let Some(call) = CALL.with(Cell::get) else {
         return;
     };
@@ -42,7 +43,15 @@ fn render(world: &World, _entity: Entity, paint: &mut PaintCtx<'_>) {
         Some(val) => core::slice::from_ref(val),
         None => &[],
     };
-    let result = VmRuntime::call_paint(world, call.module, call.func, paint, extra, &mut out);
+    let result = VmRuntime::call_paint(
+        world,
+        call.module,
+        call.func,
+        entity,
+        paint,
+        extra,
+        &mut out,
+    );
     RESULTS.with(|r| r.borrow_mut().push(result.map(|_| out)));
 }
 
@@ -98,6 +107,7 @@ fn module() -> (Vec<u8>, Fns) {
             slots(1, rect_slots),
             vec![
                 Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::RefLoad, 1, 0),
                 Inst::new(Op::NativeCall, 0, rect),
                 Inst::op(Op::Ret),
             ],
@@ -105,7 +115,11 @@ fn module() -> (Vec<u8>, Fns) {
         escape: add(
             "escape",
             slots(1, 1),
-            vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::Ret)],
+            vec![
+                Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::RefLoad, 1, 0),
+                Inst::op(Op::Ret),
+            ],
         ),
         use_kept: add(
             "use_kept",
@@ -121,6 +135,7 @@ fn module() -> (Vec<u8>, Fns) {
             slots(1, 1),
             vec![
                 Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::RefLoad, 1, 0),
                 Inst::op(Op::PushTrue),
                 Inst::new(Op::NativeCall, 0, set_bg),
                 Inst::new(Op::NativeCall, 0, get_bg),

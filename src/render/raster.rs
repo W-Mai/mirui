@@ -16,6 +16,7 @@ pub struct LineSeg {
 }
 
 /// Polygon fill rule.
+#[mirui::native]
 #[allow(dead_code)] // NonZero is used by the ttf-parser path; tests verify both rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillRule {

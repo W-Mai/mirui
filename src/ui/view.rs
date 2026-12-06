@@ -24,6 +24,7 @@ pub(crate) use paint::FrameRequest;
 pub use paint::PaintCtx;
 #[doc(hidden)]
 pub use paint_api::__native_impl_PaintCtx;
+pub use paint_api::UNDESCRIBED as PAINT_UNDESCRIBED;
 pub use registry::ViewRegistry;
 
 #[cfg(test)]

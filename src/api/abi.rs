@@ -169,6 +169,21 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<T, Self::Trap>;
     /// Store a native object and return its opaque handle slot.
     fn put_handle<T: 'static>(cx: &mut Self::Cx<'_>, value: T) -> Result<Self::Slot, Self::Trap>;
+    /// [`Self::put_handle`] for an object built only from a constant the
+    /// runtime keeps for the life of the program, such as a path borrowing
+    /// a kept slice constant: `key` names that constant (its address and
+    /// length). The runtime may keep one object per key and type and hand
+    /// out handles sharing it, so building it again allocates nothing, as
+    /// a native constant of the type does not. The object is shared: only
+    /// for types typed code never changes in place.
+    fn put_kept_handle<T: 'static>(
+        cx: &mut Self::Cx<'_>,
+        key: (usize, usize),
+        make: impl FnOnce() -> T,
+    ) -> Result<Self::Slot, Self::Trap> {
+        let _ = key;
+        Self::put_handle(cx, make())
+    }
     /// Run `f` on a method receiver of an opaque type where it lives,
     /// without copying it: the object an opaque handle slot names, or, for
     /// an entity slot (a query row), the component `T` on that entity.
@@ -255,6 +270,32 @@ pub trait NativeAbi: Sized + 'static {
         f: impl FnOnce(&mut crate::ui::view::PaintCtx<'_>) -> R,
     ) -> Result<R, Self::Trap> {
         let _ = (cx, slot, f);
+        Err(Self::trap(NativeTrap::InvalidHandle))
+    }
+    /// The result of [`PaintCtx::style`](crate::ui::view::PaintCtx::style)
+    /// for the paint context lent under the handle `slot`: a `&Style`
+    /// reference to the painted widget's style, read where it lives, valid
+    /// for the rest of the paint call.
+    fn paint_style(cx: &mut Self::Cx<'_>, slot: Self::Slot) -> Result<Self::Slot, Self::Trap> {
+        let _ = (cx, slot);
+        Err(Self::trap(NativeTrap::InvalidHandle))
+    }
+    /// [`Self::with_paint`] for a method that runs a closure argument on a
+    /// paint context of its own, such as the scope of a clip: `f` gets the
+    /// lent context and `body`, which lends the context it is given under
+    /// the same handle and calls back the closure `callable` (its
+    /// [`TyRef::Closure`] slots) with that handle. A trap in the closure is
+    /// returned once `f` is done; `body` does nothing after one.
+    fn with_paint_body<R>(
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
+        callable: &[Self::Slot],
+        f: impl FnOnce(
+            &mut crate::ui::view::PaintCtx<'_>,
+            &mut dyn FnMut(&mut crate::ui::view::PaintCtx<'_>),
+        ) -> R,
+    ) -> Result<R, Self::Trap> {
+        let _ = (cx, slot, callable, f);
         Err(Self::trap(NativeTrap::InvalidHandle))
     }
 

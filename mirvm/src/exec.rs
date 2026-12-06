@@ -4648,6 +4648,13 @@ impl crate::native::NativeVm for VmBridge<'_> {
         Some(&mut self.rt.static_slices)
     }
 
+    fn kept_objects(
+        &mut self,
+    ) -> Option<&mut alloc::vec::Vec<(crate::native::KeptKey, alloc::rc::Rc<dyn core::any::Any>)>>
+    {
+        Some(&mut self.rt.kept_objects)
+    }
+
     fn const_slice_offset(
         &self,
         kept: &dyn Fn(&'static dyn core::any::Any) -> bool,

@@ -6,6 +6,7 @@ use mirui::ecs::World;
 use mirui::ui::view::PaintCtx;
 
 use crate::error::{ReadOnlyWrite, VmError};
+use crate::val::{RefRegion, Val};
 
 /// The World a run of module code may use, named by what it allows.
 /// Reads go through [`Self::get`]; what a mode does not allow fails before
@@ -51,6 +52,9 @@ pub enum Access {
 /// a handle kept past it names no loan and traps.
 pub struct PaintLoan<'a> {
     pub(crate) id: u32,
+    /// The first of the two value-stack slots under the paint call's frame
+    /// that hold the painted entity's row and the handle `id`.
+    pub(crate) at: u32,
     ctx: &'a mut (dyn LendPaint + 'a),
 }
 
@@ -66,8 +70,19 @@ impl LendPaint for PaintCtx<'_> {
 }
 
 impl<'a> PaintLoan<'a> {
-    pub(crate) fn new(id: u32, ctx: &'a mut PaintCtx<'_>) -> Self {
-        Self { id, ctx }
+    pub(crate) fn new(id: u32, at: u32, ctx: &'a mut PaintCtx<'_>) -> Self {
+        Self { id, at, ctx }
+    }
+
+    /// `PaintCtx::style`'s result: a `&Style`, the reference to the slot
+    /// holding the painted entity's row.
+    pub(crate) fn style_ref(&self) -> Val {
+        Val::reference(RefRegion::Stack, 0, self.at)
+    }
+
+    /// A `&mut PaintCtx`: the reference to the slot holding the handle.
+    pub(crate) fn ctx_ref(&self) -> Val {
+        Val::reference(RefRegion::Stack, 0, self.at + 1)
     }
 
     /// Run `f` on the lent context; `None` only if the context did not
@@ -86,6 +101,7 @@ impl<'a> PaintLoan<'a> {
     fn reborrow(&mut self) -> PaintLoan<'_> {
         PaintLoan {
             id: self.id,
+            at: self.at,
             ctx: &mut *self.ctx,
         }
     }

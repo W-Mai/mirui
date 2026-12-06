@@ -382,6 +382,10 @@ impl FnCx<'_, '_> {
                                  `ui!` tree",
                             );
                         }
+                        if let Some(help) = crate::undescribed::help(x.namespace, x.desc.name, name)
+                        {
+                            d = d.help(help);
+                        }
                     }
                     self.push_diag(d);
                     return err_expr(span);
@@ -712,7 +716,7 @@ impl FnCx<'_, '_> {
             },
             _ => self.native_ty(&closures, &desc.ret, span),
         };
-        mk(
+        let call = mk(
             ExprKind::Call {
                 callee: Callee::Native {
                     namespace,
@@ -722,6 +726,54 @@ impl FnCx<'_, '_> {
                 args: lowered,
             },
             ret,
+            span,
+        );
+        match desc.ret {
+            TyRef::Ref(TyRef::Named(p)) => {
+                match self.cx.catalog.find_component(p.namespace, p.name) {
+                    Some(entry) => {
+                        let comp = NativeComp {
+                            namespace: entry.namespace,
+                            id: entry.id.unwrap_or(0),
+                            desc: entry.item,
+                        };
+                        self.lent_row(call, comp, span)
+                    }
+                    None => call,
+                }
+            }
+            _ => call,
+        }
+    }
+
+    /// A native call returning `&C` for a described component `C` (the
+    /// painted entity's `style()`): the reference it returns holds an
+    /// entity, and the call is `C`'s row on that entity, read through its
+    /// fields as a query row is.
+    fn lent_row(&mut self, mut call: Expr, comp: NativeComp, span: Span) -> Expr {
+        let Some(entity_ty) = self.entity_ty(span) else {
+            return err_expr(span);
+        };
+        let row_ty = core::mem::replace(&mut call.ty, Ty::Ref(false, Box::new(entity_ty.clone())));
+        let held = mk(ExprKind::Deref(Box::new(call)), entity_ty, span);
+        let name = self.fresh_ident("row");
+        self.scopes.push(Vec::new());
+        let (stmt, entity) = self.temp_stmt(&name, held, false);
+        self.scopes.pop();
+        let row = mk(
+            ExprKind::ComponentRow {
+                entity,
+                comp: CompRef::Native(comp),
+            },
+            row_ty.clone(),
+            span,
+        );
+        mk(
+            ExprKind::Block(Block {
+                stmts: vec![stmt],
+                tail: Some(Box::new(row)),
+            }),
+            row_ty,
             span,
         )
     }

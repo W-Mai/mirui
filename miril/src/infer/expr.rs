@@ -2792,13 +2792,27 @@ impl<'c, 'a> FnCx<'c, 'a> {
             syn::Member::Named(n) => (n.unraw().to_string(), None),
             syn::Member::Unnamed(i) => (i.index.to_string(), Some(i.index)),
         };
+        // A row a native call lends (`ctx.style()`) holds its entity in a
+        // local the block binds first.
+        let (lent, base) = lent_row_parts(base);
         // A row of a described component reads and writes its fields in
         // place, whatever form its value crosses in.
         if let Some(comp) = native_row(&base) {
             return match comp.desc.fields.iter().position(|fd| fd.name == name) {
                 Some(i) => {
                     let ty = self.cx.ty_from_ref(&comp.desc.fields[i].ty, span);
-                    mk(ExprKind::Field(Box::new(base), i as u32), ty, span)
+                    let field = mk(ExprKind::Field(Box::new(base), i as u32), ty, span);
+                    match lent {
+                        Some(stmts) => mk(
+                            ExprKind::Block(Block {
+                                stmts,
+                                tail: Some(Box::new(field.clone())),
+                            }),
+                            field.ty,
+                            span,
+                        ),
+                        None => field,
+                    }
                 }
                 None => {
                     self.error(
@@ -2900,11 +2914,20 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         span,
                     );
                 }
-                self.error(
+                let mut d = Diagnostic::error(
                     codes::NO_FIELD,
                     span,
                     format!("no field `{name}` on type `{}`", x.desc.name),
                 );
+                if let Some(comp) = self.cx.catalog.find_component(x.namespace, x.desc.name)
+                    && comp.item.fields.iter().any(|fd| fd.name == name)
+                {
+                    d = d.help(format!(
+                        "the fields of a component are read on its row: a query row, or \
+                         `ctx.style()` itself (`ctx.style().{name}`)"
+                    ));
+                }
+                self.push_diag(d);
                 err_expr(span)
             }
             other => {
@@ -3980,7 +4003,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         mirui_schema::api::CallableRef::ComponentNew(entry.item),
                     ));
                 }
-                self.error(
+                let mut d = Diagnostic::error(
                     codes::UNKNOWN_EXTERN,
                     span,
                     format!(
@@ -3988,6 +4011,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         x.desc.name
                     ),
                 );
+                if let Some(help) = crate::undescribed::help(x.namespace, x.desc.name, name) {
+                    d = d.help(help);
+                }
+                self.push_diag(d);
                 return None;
             }
             Ty::Model(m) => {
@@ -5222,6 +5249,35 @@ fn peel_paren(e: &syn::Expr) -> &syn::Expr {
 }
 
 /// The described component a query row expression names.
+/// `*{ let row = ..; C's row }`, the row a native call lends, split into
+/// the block's statements and the row it reads; any other base as is.
+fn lent_row_parts(base: Expr) -> (Option<Vec<Stmt>>, Expr) {
+    let Expr { kind, ty, span } = base;
+    let ExprKind::Deref(inner) = kind else {
+        return (None, Expr { kind, ty, span });
+    };
+    match *inner {
+        Expr {
+            kind:
+                ExprKind::Block(Block {
+                    stmts,
+                    tail: Some(row),
+                }),
+            ..
+        } if matches!(
+            row.kind,
+            ExprKind::ComponentRow {
+                comp: CompRef::Native(_),
+                ..
+            }
+        ) =>
+        {
+            (Some(stmts), mk(ExprKind::Deref(row), ty, span))
+        }
+        inner => (None, mk(ExprKind::Deref(Box::new(inner)), ty, span)),
+    }
+}
+
 pub(crate) fn native_row(e: &Expr) -> Option<NativeComp> {
     match &e.kind {
         ExprKind::ComponentRow {
