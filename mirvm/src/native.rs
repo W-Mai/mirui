@@ -1379,6 +1379,7 @@ pub(crate) fn access(callable: mirui_schema::api::CallableRef) -> crate::Access 
         C::ResourceSet(_)
         | C::EventBind(_)
         | C::WidgetSpawn(_)
+        | C::WidgetInsert(_)
         | C::PropApply { .. }
         | C::CommonPropApply(_)
         | C::ComponentWrite(_)

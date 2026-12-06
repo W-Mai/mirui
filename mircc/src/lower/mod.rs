@@ -1820,6 +1820,7 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         | C::EventEmit(_)
         | C::EventBind(_)
         | C::WidgetSpawn(_)
+        | C::WidgetInsert(_)
         | C::PropApply { .. }
         | C::CommonPropApply(_)
         | C::ComponentInsert(_)

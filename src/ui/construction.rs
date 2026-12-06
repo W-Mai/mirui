@@ -26,7 +26,63 @@ pub fn init_scroll_container(world: &mut World, entity: Entity) {
 #[doc(hidden)]
 pub struct ForwardProp;
 
+/// The signals behind the `Prop` fields a dynamic module binds with `$`,
+/// by field slot: each `Prop` reads its signal, which the binding sets.
+#[derive(Default)]
+struct ForwardedFields(alloc::vec::Vec<(u16, alloc::boxed::Box<dyn core::any::Any>)>);
+
+impl crate::ecs::Component for ForwardedFields {}
+
 impl ForwardProp {
+    /// A dynamic module's write of `value` to the `Prop<V>` field `slot` of
+    /// component `C`: a plain write (`set`) stores it as a static `Prop`, as
+    /// `field: value` does; a `$` binding's first write gives the field a
+    /// `Prop` reading a signal that its later writes set, as the native
+    /// `Prop::new(read)` follows the binding. `false` without the component.
+    #[doc(hidden)]
+    pub fn __mirui_apply<C: crate::ecs::Component, V: Clone + 'static>(
+        world: &mut World,
+        entity: Entity,
+        slot: u16,
+        field: fn(&mut C) -> &mut super::Prop<V>,
+        value: V,
+        set: bool,
+    ) -> bool {
+        use crate::core::reactive::Signal;
+        if world.get::<C>(entity).is_none() {
+            return false;
+        }
+        let bound = world.get::<ForwardedFields>(entity).and_then(|fields| {
+            fields
+                .0
+                .iter()
+                .find(|(s, _)| *s == slot)
+                .and_then(|(_, signal)| signal.downcast_ref::<Signal<V>>())
+                .cloned()
+        });
+        match (set, bound) {
+            (false, Some(signal)) => signal.set(value),
+            (true, _) => {
+                *field(world.get_mut::<C>(entity).expect("checked component")) = value.into();
+                world.mark_subtree_dirty(entity);
+            }
+            (false, None) => {
+                let signal = Signal::new(value);
+                let read = signal.clone();
+                *field(world.get_mut::<C>(entity).expect("checked component")) =
+                    super::Prop::new(move || read.get());
+                if world.get::<ForwardedFields>(entity).is_none() {
+                    world.insert(entity, ForwardedFields::default());
+                }
+                if let Some(fields) = world.get_mut::<ForwardedFields>(entity) {
+                    fields.0.push((slot, alloc::boxed::Box::new(signal)));
+                }
+                world.mark_subtree_dirty(entity);
+            }
+        }
+        true
+    }
+
     pub fn __mirui_prepare_field<V: 'static, T: From<super::Prop<V>>, F: Fn() -> V + 'static>(
         self,
         field: &mut T,
@@ -38,11 +94,60 @@ impl ForwardProp {
     }
 }
 
+/// A value of type `V` to store in a field of type `F`, converted with
+/// `From` as native `field: value` converts it; [`KeepField`] gives `None`
+/// where `F` has no `From<V>`.
+#[doc(hidden)]
+pub struct FieldValue<F, V>(
+    core::cell::Cell<Option<V>>,
+    core::marker::PhantomData<fn() -> F>,
+);
+
+impl<F, V> FieldValue<F, V> {
+    pub fn new(value: V) -> Self {
+        Self(
+            core::cell::Cell::new(Some(value)),
+            core::marker::PhantomData,
+        )
+    }
+}
+
+#[doc(hidden)]
+pub trait ConvertField<F> {
+    fn __mirui_convert(&self) -> Option<F>;
+}
+
+impl<F: From<V>, V> ConvertField<F> for FieldValue<F, V> {
+    fn __mirui_convert(&self) -> Option<F> {
+        self.0.take().map(F::from)
+    }
+}
+
+#[doc(hidden)]
+pub trait KeepField<F> {
+    fn __mirui_convert(&self) -> Option<F>;
+}
+
+impl<F, V> KeepField<F> for &FieldValue<F, V> {
+    fn __mirui_convert(&self) -> Option<F> {
+        None
+    }
+}
+
 #[doc(hidden)]
 pub struct FieldProperty<P>(core::marker::PhantomData<fn() -> P>);
 
 impl<P: super::property::Property> FieldProperty<P> {
     pub const MARKER: Self = Self(core::marker::PhantomData);
+
+    /// A dynamic module's write of `value` through `P`, as the native
+    /// binding's effect applies it.
+    #[doc(hidden)]
+    pub fn __mirui_apply(self, world: &mut World, entity: Entity, value: P::Value) {
+        if world.is_alive(entity) && world.has::<Widget>(entity) {
+            super::property::apply_to_world::<P>(world, entity, value);
+        }
+    }
 
     pub fn __mirui_prepare_field<T, F: Fn() -> P::Value + 'static>(
         self,
@@ -90,6 +195,13 @@ impl<C, V> DirectFieldProperty<C, V> {
 }
 
 impl<C: crate::ecs::Component, V: PartialEq + 'static> DirectFieldProperty<C, V> {
+    /// A dynamic module's write of `value` to the field, as the native
+    /// binding's effect writes it.
+    #[doc(hidden)]
+    pub fn __mirui_apply(self, world: &mut World, entity: Entity, value: V) {
+        crate::anim::write_field(world, entity, (self.read, self.write), value, self.change);
+    }
+
     pub fn __mirui_prepare_field<F: Fn() -> V + 'static>(
         self,
         _field: &mut V,

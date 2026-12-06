@@ -2812,7 +2812,8 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         out.extend(event_fragment(ident, &name, &args)?);
     }
     if args.widget {
-        out.extend(widget_fragment(ident, &name, &args, &fields)?);
+        let forms = field_forms(&input.data);
+        out.extend(widget_fragment(ident, &name, &args, &fields, &forms)?);
     }
     if args.common_props {
         out.extend(common_props_fragment(ident, &args)?);
@@ -3412,11 +3413,65 @@ fn common_props_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
     ))
 }
 
+/// How a `$` binding of a widget field reaches it, as native `ui!`
+/// chooses: through the field's `#[property]` declaration, or as a `Prop`
+/// field the binding forwards.
+enum FieldForm {
+    /// `#[property]` or `#[property(P)]`: `__mirui_property_<field>()`,
+    /// with the value type of `P` for the latter.
+    Declared(Option<Type>),
+    /// A `Prop<V>` field, with `V`.
+    Forward(Type),
+}
+
+/// The [`FieldForm`] of each named field that has one.
+fn field_forms(data: &Data) -> Vec<(String, FieldForm)> {
+    let Data::Struct(s) = data else {
+        return Vec::new();
+    };
+    s.fields
+        .iter()
+        .filter_map(|f| {
+            let name = f.ident.as_ref()?.to_string();
+            if let Some(attr) = f.attrs.iter().find(|a| a.path().is_ident("property")) {
+                // `#[property(visual)]` and its kin write the field itself.
+                let marker = match &attr.meta {
+                    syn::Meta::List(list) => list
+                        .parse_args::<Type>()
+                        .ok()
+                        .filter(|t| {
+                            !last_ident(t).is_some_and(|i| {
+                                ["visual", "layout", "transform"].contains(&i.to_string().as_str())
+                            })
+                        })
+                        .map(|t| syn::parse_quote!(<#t as ::mirui::ui::property::Property>::Value)),
+                    _ => None,
+                };
+                return Some((name, FieldForm::Declared(marker)));
+            }
+            let Type::Path(tp) = &f.ty else {
+                return None;
+            };
+            let last = tp.path.segments.last()?;
+            let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+                return None;
+            };
+            match (last.ident == "Prop", args.args.first()) {
+                (true, Some(syn::GenericArgument::Type(v))) if args.args.len() == 1 => {
+                    Some((name, FieldForm::Forward(v.clone())))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn widget_fragment(
     ident: &Ident,
     name: &str,
     args: &Args,
     fields: &[(String, Type, TokenStream, bool)],
+    forms: &[(String, FieldForm)],
 ) -> Result<TokenStream> {
     let p = p();
     let direction = match args.direction.as_deref().unwrap_or("row") {
@@ -3477,7 +3532,13 @@ fn widget_fragment(
         thunks.extend(marker_thunks);
         Vec::new()
     };
-    for (fname, ty, access, _) in field_props {
+    for (slot, (fname, field_ty, access, _)) in field_props.into_iter().enumerate() {
+        let ty = field_ty;
+        let form = forms.iter().find(|(n, _)| n == fname).map(|(_, f)| f);
+        let ty = match form {
+            Some(FieldForm::Forward(value) | FieldForm::Declared(Some(value))) => value,
+            _ => ty,
+        };
         let tr = ty_ref(ty)?;
         props.push(quote!(#p::PropDesc {
             name: #fname,
@@ -3487,24 +3548,99 @@ fn widget_fragment(
             apply_first: false,
             effect_role: #p::__private::PropertyEffectRole::Ordinary,
         }));
-        thunks.push((
-            format_ident!("__prop_{}", fname),
-            quote! {
-                // The trailing `PropMode` slot does not change a field write.
-                #p::__check_slots::<__A>(2 + <#ty as #p::ApiType>::SLOTS, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
-                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
-                let __v: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
-                let __world = __A::world_mut(__cx)?;
+        let write = match form {
+            // Through the field's declared property, as the native binding
+            // writes it.
+            Some(FieldForm::Declared(marker_value)) => {
+                let marker = format_ident!("__mirui_property_{}", fname);
+                let apply = quote! {
+                    let __property = __world
+                        .get::<#ident>(__e)
+                        .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
+                        .#marker();
+                    __property.__mirui_apply(__world, __e, __v);
+                };
+                match marker_value {
+                    // A static value is converted into the field as native
+                    // `field: value` writes it, not applied through `P`.
+                    Some(value) => quote! {
+                        if __mode == #p::PropMode::Set {
+                            #[allow(unused_imports)]
+                            use ::mirui::__macro_support::{ConvertField as _, KeepField as _};
+                            let __field = (&::mirui::__macro_support::FieldValue::<#field_ty, #value>::new(__v))
+                                .__mirui_convert()
+                                .ok_or_else(|| __A::trap(#p::NativeTrap::Unsupported))?;
+                            __world
+                                .get_mut::<#ident>(__e)
+                                .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
+                                .#access = __field;
+                            __world.mark_subtree_dirty(__e);
+                        } else {
+                            #apply
+                        }
+                    },
+                    None => apply,
+                }
+            }
+            Some(FieldForm::Forward(value)) => {
+                let slot = u16::try_from(slot)
+                    .map_err(|_| Error::new(Span::call_site(), "widget field slot exceeds u16"))?;
+                quote! {
+                    if !::mirui::__macro_support::ForwardProp::__mirui_apply::<#ident, #value>(
+                        __world,
+                        __e,
+                        #slot,
+                        |__c| &mut __c.#access,
+                        __v,
+                        __mode == #p::PropMode::Set,
+                    ) {
+                        return Err(__A::trap(#p::NativeTrap::MissingComponent));
+                    }
+                }
+            }
+            None => quote! {
                 __world
                     .get_mut::<#ident>(__e)
                     .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
                     .#access = __v;
                 __world.mark_subtree_dirty(__e);
+            },
+        };
+        thunks.push((
+            format_ident!("__prop_{}", fname),
+            quote! {
+                const __S: usize = <#ty as #p::ApiType>::SLOTS;
+                #p::__check_slots::<__A>(2 + __S, __args.len())?;
+                #p::__check_slots::<__A>(0, __out.len())?;
+                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+                let __v: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..1 + __S], 1)?;
+                let __mode = <#p::PropMode as #p::ApiValue>::read::<__A>(__cx, &__args[1 + __S..], 1 + __S)?;
+                let _ = __mode;
+                let __world = __A::world_mut(__cx)?;
+                #write
                 Ok(())
             },
         ));
     }
+    // The widget's component at its default value, inserted into a widget
+    // being built, for a widget spawned the default way.
+    thunks.push((
+        format_ident!("__insert"),
+        match &args.spawn {
+            Some(_) => quote! {
+                let _ = (__cx, __args, __out);
+                Err(__A::trap(#p::NativeTrap::Unsupported))
+            },
+            None => quote! {
+                #p::__check_slots::<__A>(1, __args.len())?;
+                #p::__check_slots::<__A>(0, __out.len())?;
+                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+                let __world = __A::world_mut(__cx)?;
+                __world.insert(__e, <#ident as ::core::default::Default>::default());
+                Ok(())
+            },
+        },
+    ));
     let marker = format_ident!("__native_widget_{}", ident);
     Ok(fragment(
         &marker,

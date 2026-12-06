@@ -58,6 +58,11 @@ pub enum CallableRef {
     /// Applies a prop every widget accepts; arguments are the entity and
     /// the value.
     CommonPropApply(&'static PropDesc),
+    /// Inserts the widget's component, at its default value, into an entity
+    /// a widget is being built on, as native `ui!` inserts it after the
+    /// builder steps; the argument is the entity. Traps for a widget with a
+    /// spawn of its own.
+    WidgetInsert(&'static WidgetDesc),
     /// Builds the component value from its constructor parameters.
     ComponentNew(&'static ComponentDesc),
     /// Builder method on a component value.
@@ -163,12 +168,14 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
             .chain(core::iter::once(CallableRef::EventBind(e)))
     });
     let widgets = d.widgets.iter().flat_map(|widget| {
-        core::iter::once(CallableRef::WidgetSpawn(widget)).chain(
-            widget
-                .props
-                .iter()
-                .map(move |prop| CallableRef::PropApply { widget, prop }),
-        )
+        core::iter::once(CallableRef::WidgetSpawn(widget))
+            .chain(
+                widget
+                    .props
+                    .iter()
+                    .map(move |prop| CallableRef::PropApply { widget, prop }),
+            )
+            .chain(core::iter::once(CallableRef::WidgetInsert(widget)))
     });
     let common_props = d.common_props.iter().map(CallableRef::CommonPropApply);
     // Per component: new, builders.., insert, remove, get, write, query,

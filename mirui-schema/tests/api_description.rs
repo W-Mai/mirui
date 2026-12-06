@@ -145,7 +145,7 @@ fn callable_ids_follow_section_order() {
         .collect();
     // The event is host-emitted, so it has a payload reader and a binding
     // callable, and no emit.
-    assert_eq!(ids.len(), 12);
+    assert_eq!(ids.len(), 13);
     let catalog = SliceCatalog(&[&DESC]);
     assert_eq!(
         catalog.find_const("demo", "Point", "ORIGIN").unwrap().id,
@@ -194,11 +194,16 @@ fn callable_ids_follow_section_order() {
         catalog.callable("demo", 10),
         Some(CallableRef::PropApply { .. })
     ));
-    // Widget props first, then the namespace's common props.
+    // Widget props, the widget's component insert, then the namespace's
+    // common props.
     assert_eq!(catalog.find_prop("demo", "Dot", "at").unwrap().id, Some(10));
+    assert!(matches!(
+        catalog.callable("demo", 11),
+        Some(CallableRef::WidgetInsert(w)) if w.name == "Dot"
+    ));
     assert_eq!(
         catalog.find_prop("demo", "Dot", "tint").unwrap().id,
-        Some(11)
+        Some(12)
     );
     assert!(catalog.find_prop("demo", "Nope", "tint").is_none());
     assert_eq!(
