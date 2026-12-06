@@ -2484,7 +2484,9 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                             __f: impl FnOnce(&mut Self, &mut __A::Cx<'_>) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             if __A::is_row(&__slots[0]) {
-                                return Err(__A::trap(#p::NativeTrap::RowBorrowed));
+                                let __r = __A::with_row_mut_cx::<Self, __R>(__cx, __slots[0], __f)?;
+                                __out[0] = __slots[0];
+                                return Ok(__r);
                             }
                             let mut __value = <Self as #p::ApiValue>::read::<__A>(__cx, __slots, __base)?;
                             let __r = __f(&mut __value, __cx);
@@ -2553,7 +2555,9 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                             __f: impl FnOnce(&mut Self, &mut __A::Cx<'_>) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             if __A::is_row(&__slots[0]) {
-                                return Err(__A::trap(#p::NativeTrap::RowBorrowed));
+                                let __r = __A::with_row_mut_cx::<Self, __R>(__cx, __slots[0], __f)?;
+                                __out[0] = __slots[0];
+                                return Ok(__r);
                             }
                             let mut __value = <Self as #p::ApiValue>::read::<__A>(__cx, __slots, __base)?;
                             let __r = __f(&mut __value, __cx);

@@ -77,10 +77,6 @@ pub enum Trap {
     /// The call cannot be carried out here, such as a handler binding without
     /// a handler or on an event no handler can be installed for.
     Unsupported,
-    /// A `&mut self` method with a closure argument called on a query row's
-    /// component ([`NativeTrap::RowBorrowed`]); the call fails as
-    /// [`Self::Unsupported`], with a message naming it.
-    RowBorrowed,
     /// The call changes the World or stages commands in a read-only run,
     /// such as a paint function: paint only reads, as a native view's does.
     ReadOnly,
@@ -437,7 +433,10 @@ impl<'w> NativeCx<'w> {
     /// Shared World access; needs [`Caps::READ_WORLD`].
     pub fn world(&self) -> Result<&World, Trap> {
         self.check(Caps::READ_WORLD)?;
-        self.world.as_deref().ok_or(Trap::NoWorld)
+        self.world
+            .as_ref()
+            .and_then(|world| world.get().ok())
+            .ok_or(Trap::NoWorld)
     }
 
     /// Exclusive World access; needs [`Caps::WRITE_WORLD`].
@@ -448,6 +447,7 @@ impl<'w> NativeCx<'w> {
             crate::WorldAccess::Read(_)
             | crate::WorldAccess::ReadStage(_)
             | crate::WorldAccess::Paint(..) => Err(Trap::ReadOnly),
+            crate::WorldAccess::Borrowed => Err(Trap::NoWorld),
         }
     }
 
@@ -579,7 +579,6 @@ impl From<NativeTrap> for Trap {
             NativeTrap::Unwrap => Self::Unwrap,
             NativeTrap::Native(code) => Self::Native(code),
             NativeTrap::Unsupported => Self::Unsupported,
-            NativeTrap::RowBorrowed => Self::RowBorrowed,
         }
     }
 }
@@ -832,7 +831,11 @@ impl NativeAbi for VmAbi {
             ..
         } = cx;
         let world = world.as_ref().ok_or(Trap::NoWorld)?;
-        let recv = world.get::<T>(entity).ok_or(Trap::MissingComponent)?;
+        let recv = world
+            .get()
+            .map_err(|_| Trap::NoWorld)?
+            .get::<T>(entity)
+            .ok_or(Trap::MissingComponent)?;
         // The row stays borrowed from the World while `f` runs, so the rest
         // of the call shares it.
         let mut lent = NativeCx {
@@ -851,6 +854,47 @@ impl NativeAbi for VmAbi {
     }
     fn is_row(slot: &Val) -> bool {
         slot.as_entity().is_some()
+    }
+    fn with_row_mut_cx<T: 'static, R>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        f: impl FnOnce(&mut T, &mut NativeCx<'_>) -> R,
+    ) -> Result<R, Trap> {
+        let entity = slot.as_entity().ok_or(Trap::InvalidHandle)?;
+        cx.check(Caps::WRITE_WORLD)?;
+        let NativeCx {
+            world,
+            granted,
+            entity: self_entity,
+            event,
+            strings,
+            handles,
+            vm,
+            ..
+        } = cx;
+        let world = match world.as_mut().ok_or(Trap::NoWorld)? {
+            crate::WorldAccess::Write(world) => world,
+            crate::WorldAccess::Read(_)
+            | crate::WorldAccess::ReadStage(_)
+            | crate::WorldAccess::Paint(..) => return Err(Trap::ReadOnly),
+            crate::WorldAccess::Borrowed => return Err(Trap::NoWorld),
+        };
+        let recv = world.get_mut::<T>(entity).ok_or(Trap::MissingComponent)?;
+        // The row holds the World exclusively while `f` runs, so the rest
+        // of the call has none.
+        let mut lent = NativeCx {
+            world: Some(crate::WorldAccess::Borrowed),
+            granted: *granted,
+            entity: *self_entity,
+            event: *event,
+            strings: strings.as_deref_mut().map(|s| s as &mut dyn NativeStrings),
+            handles: handles.as_deref_mut().map(|h| h as &mut dyn NativeHandles),
+            commands: None,
+            vm: vm.as_deref_mut().map(|v| v as &mut dyn NativeVm),
+            handler: None,
+            component_type: None,
+        };
+        Ok(f(recv, &mut lent))
     }
     fn with_receiver_mut<T: 'static, R>(
         cx: &mut NativeCx<'_>,
@@ -1147,23 +1191,6 @@ impl NativeRegistry {
             .iter()
             .find(|(at, _)| *at == index)
             .map(|(_, ty)| *ty)
-    }
-
-    /// The name of the callable at a linked runtime index, as `Type::name`
-    /// for a method.
-    pub fn callable_name(&self, index: u32) -> Option<alloc::string::String> {
-        use mirui_schema::api::{CallableRef, TyRef};
-        let r = self.registered.iter().rev().find(|r| r.base <= index)?;
-        let local = u16::try_from(index - r.base).ok()?;
-        let (_, callable) = r.desc.callables().find(|(id, _)| *id == local)?;
-        Some(match callable {
-            CallableRef::Method { owner, item } => match owner.self_ty {
-                TyRef::Named(path) => alloc::format!("{}::{}", path.name, item.name),
-                _ => item.name.into(),
-            },
-            CallableRef::Fn { item, .. } => item.name.into(),
-            _ => return None,
-        })
     }
 
     /// What the callable at a linked runtime index needs from the World.

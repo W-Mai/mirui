@@ -30,10 +30,6 @@ pub enum NativeTrap {
     /// The VM cannot carry out this call, such as a handler on an event whose
     /// route or options a handler cannot be installed for.
     Unsupported,
-    /// A `&mut self` method with a closure argument called on a query row's
-    /// component, which would stay borrowed from the World while the closure
-    /// runs.
-    RowBorrowed,
 }
 
 /// A handler the VM supplies for an event binding: it runs the bound
@@ -202,6 +198,18 @@ pub trait NativeAbi: Sized + 'static {
         let _ = slot;
         false
     }
+    /// [`Self::with_receiver_cx`] for a `&mut self` method on a query row
+    /// ([`Self::is_row`]): the component is borrowed from the World in place
+    /// and changed there, so while it is, the context `f` gets has no World,
+    /// as a native closure cannot reach the World a query borrows mutably.
+    fn with_row_mut_cx<T: 'static, R>(
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
+        f: impl FnOnce(&mut T, &mut Self::Cx<'_>) -> R,
+    ) -> Result<R, Self::Trap> {
+        let _ = (cx, slot, f);
+        Err(Self::trap(NativeTrap::Unsupported))
+    }
     /// [`Self::with_receiver`] for a `&mut self` method: the change lands
     /// in the handle or the component itself.
     fn with_receiver_mut<T: 'static, R>(
@@ -363,10 +371,8 @@ pub trait ApiValue: ApiType + Sized {
     }
 
     /// [`Self::__with_mut`] for a call that also needs its context, to call
-    /// a closure argument. An opaque object on a query row refuses with
-    /// [`NativeTrap::RowBorrowed`]: changing it in place would keep it
-    /// borrowed from the World while the closure runs, and changing a copy
-    /// would lose the change.
+    /// a closure argument. An opaque object on a query row changes in place
+    /// ([`NativeAbi::with_row_mut_cx`]).
     #[doc(hidden)]
     #[inline]
     fn __with_mut_cx<A: NativeAbi, R>(

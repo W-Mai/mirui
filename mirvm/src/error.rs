@@ -259,6 +259,9 @@ pub enum VmError {
     /// A read-only run (a paint function) tried to change what it may only
     /// read.
     ReadOnly(ReadOnlyWrite),
+    /// A closure called on a query row's component through `&mut self` used
+    /// the World, which that row borrows while the closure runs.
+    WorldBorrowed,
     UnsupportedWidget {
         widget_id: u16,
     },
@@ -400,6 +403,10 @@ impl fmt::Display for VmError {
             Self::ReadOnly(ReadOnlyWrite::World) => {
                 f.write_str("the World cannot be changed in a read-only callback")
             }
+            Self::WorldBorrowed => f.write_str(
+                "the World is borrowed by the row the closure is called on, so the closure \
+                 cannot use it",
+            ),
             Self::UnsupportedWidget { widget_id } => {
                 write!(f, "unsupported widget id {widget_id}")
             }

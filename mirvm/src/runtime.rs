@@ -2894,12 +2894,6 @@ impl VmRuntime {
         }
     }
 
-    /// The runtime index the native import `index` of `module_id` links to.
-    pub(crate) fn native_link(&self, module_id: ModuleId, index: u16) -> Option<u32> {
-        let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
-        links.get(usize::from(index)).copied()
-    }
-
     pub(crate) fn native_thunk(
         &self,
         module_id: ModuleId,

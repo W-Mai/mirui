@@ -3,8 +3,8 @@
 //! component: the component is borrowed from the World in place, never
 //! copied, and the closure runs with the World shared. It may stage
 //! commands, which apply after the run, but cannot change the World
-//! directly. A `&mut self` method with a closure is refused on a row and
-//! names the call.
+//! directly. A `&mut self` method with a closure changes the row's
+//! component in place, and its closure runs with no World at all.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -140,6 +140,8 @@ struct Fns {
     stage: FnId,
     /// Closure: sets the tally directly.
     write: FnId,
+    /// Closure: reads the tally.
+    read: FnId,
 }
 
 fn module() -> (Vec<u8>, Fns) {
@@ -214,6 +216,10 @@ fn module() -> (Vec<u8>, Fns) {
                 Inst::op(Op::Ret),
             ],
         ),
+        read: add_fn(
+            "read",
+            vec![Inst::new(Op::NativeCall, 0, tally), Inst::op(Op::Ret)],
+        ),
     };
     (b.encode(), fns)
 }
@@ -242,9 +248,10 @@ fn run(
     closure: FnId,
 ) -> Result<Val, VmError> {
     let args = [Val::from_entity(row), Val::fn_ref(closure.0)];
-    let mut out = [Val::UNIT];
-    VmRuntime::call_slots(&mut app.world, id, func, &args, &mut out)?;
-    Ok(out[0])
+    let mut out = [Val::UNIT; 2];
+    let count = VmRuntime::call_slots(&mut app.world, id, func, &args, &mut out)?;
+    // A `&mut self` call returns the receiver's slot before the result.
+    Ok(out[count - 1])
 }
 
 #[test]
@@ -280,19 +287,34 @@ fn a_closure_under_a_row_borrow_cannot_write_the_world() {
 }
 
 #[test]
-fn a_mut_self_method_with_a_closure_is_refused_on_a_row() {
+fn a_mut_self_method_with_a_closure_changes_the_row_in_place() {
     let (mut app, id, fns, row) = setup();
     CLONES.store(0, Ordering::Relaxed);
-    let result = run(&mut app, id, fns.edit, row, fns.double);
-    let Err(VmError::Trap(info)) = &result else {
-        panic!("{result:?}");
-    };
-    assert_eq!(info.code, TrapCode::Native(Trap::Unsupported));
-    let message = info.message.as_ref().expect("a message").as_str();
-    assert!(message.contains("Note::edit"), "{message}");
-    assert_eq!(CLONES.load(Ordering::Relaxed), 0, "no copy is written");
+    let out = run(&mut app, id, fns.edit, row, fns.double).unwrap();
+    assert_eq!(out.as_i32(), Ok(10));
+    assert_eq!(CLONES.load(Ordering::Relaxed), 0, "the row is never cloned");
     assert_eq!(
         app.world.get::<ext::Note>(row).map(|n| n.text.as_str()),
-        Some("hello")
+        Some("hello!")
     );
+}
+
+#[test]
+fn a_closure_under_a_mut_row_borrow_has_no_world() {
+    let (mut app, id, fns, row) = setup();
+    let read = run(&mut app, id, fns.edit, row, fns.read);
+    let Err(VmError::Trap(info)) = &read else {
+        panic!("{read:?}");
+    };
+    assert_eq!(info.code, TrapCode::Native(Trap::NoWorld));
+    let message = info.message.as_ref().expect("a message").as_str();
+    assert!(
+        message.contains("borrowed by the row the closure is called on"),
+        "{message}"
+    );
+    let stage = run(&mut app, id, fns.edit, row, fns.stage);
+    assert!(matches!(stage, Err(VmError::WorldBorrowed)), "{stage:?}");
+    let write = run(&mut app, id, fns.edit, row, fns.write);
+    assert!(matches!(write, Err(VmError::WorldBorrowed)), "{write:?}");
+    assert_eq!(app.world.resource::<ext::Tally>(), Some(&ext::Tally(0)));
 }

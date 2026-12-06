@@ -1,7 +1,6 @@
 //! The World as the VM sees it during a run: exclusive for systems, events
-//! and mounts, shared during paint.
-
-use core::ops::Deref;
+//! and mounts, shared during paint and under a query row's borrow, absent
+//! under a row's `&mut` borrow.
 
 use mirui::ecs::World;
 use mirui::ui::view::PaintCtx;
@@ -9,8 +8,8 @@ use mirui::ui::view::PaintCtx;
 use crate::error::{ReadOnlyWrite, VmError};
 
 /// The World a run of module code may use, named by what it allows.
-/// Reads go through `Deref`; what a mode does not allow fails with
-/// [`VmError::ReadOnly`] before it runs ([`Self::permits`]).
+/// Reads go through [`Self::get`]; what a mode does not allow fails before
+/// it runs ([`Self::permits`]).
 pub enum WorldAccess<'a> {
     /// Reads only: a paint function, which like a native view's paint has
     /// only `&World`.
@@ -25,6 +24,11 @@ pub enum WorldAccess<'a> {
     /// [`Self::Read`], with the paint context of the running paint call lent
     /// to the native calls it makes.
     Paint(&'a World, PaintLoan<'a>),
+    /// No World: a closure called while a query row's component is borrowed
+    /// from the World through `&mut self`. The closure works on its own
+    /// values and models; using the World fails with
+    /// [`VmError::WorldBorrowed`].
+    Borrowed,
 }
 
 /// What an instruction or a native call needs from the World, for
@@ -96,6 +100,7 @@ impl<'a> WorldAccess<'a> {
             Self::Read(_) | Self::ReadStage(_) | Self::Paint(..) => {
                 Err(VmError::ReadOnly(ReadOnlyWrite::World))
             }
+            Self::Borrowed => Err(VmError::WorldBorrowed),
         }
     }
 
@@ -105,21 +110,27 @@ impl<'a> WorldAccess<'a> {
         matches!(self, Self::Write(_))
     }
 
-    /// Whether this mode allows reads only.
+    /// Whether `access` is allowed in this mode, and the error when it is
+    /// not.
     #[inline]
-    pub fn is_read_only(&self) -> bool {
-        matches!(self, Self::Read(_) | Self::Paint(..))
-    }
-
-    /// Whether `access` is allowed in this mode; what it would change when
-    /// it is not.
-    #[inline]
-    pub fn permits(&self, access: Access) -> Result<(), ReadOnlyWrite> {
+    pub fn permits(&self, access: Access) -> Result<(), VmError> {
         match (self, access) {
             (Self::Write(_), _) | (_, Access::Read) => Ok(()),
-            (Self::ReadStage(_), Access::Stage | Access::Model) => Ok(()),
-            (_, Access::Model) => Err(ReadOnlyWrite::Model),
-            (_, Access::Stage | Access::World) => Err(ReadOnlyWrite::World),
+            (Self::ReadStage(_) | Self::Borrowed, Access::Model) => Ok(()),
+            (Self::ReadStage(_), Access::Stage) => Ok(()),
+            (Self::Borrowed, Access::Stage | Access::World) => Err(VmError::WorldBorrowed),
+            (_, Access::Model) => Err(VmError::ReadOnly(ReadOnlyWrite::Model)),
+            (_, Access::Stage | Access::World) => Err(VmError::ReadOnly(ReadOnlyWrite::World)),
+        }
+    }
+
+    /// The World to read; [`VmError::WorldBorrowed`] in [`Self::Borrowed`].
+    #[inline]
+    pub fn get(&self) -> Result<&World, VmError> {
+        match self {
+            Self::Read(world) | Self::ReadStage(world) | Self::Paint(world, _) => Ok(world),
+            Self::Write(world) => Ok(world),
+            Self::Borrowed => Err(VmError::WorldBorrowed),
         }
     }
 
@@ -131,6 +142,7 @@ impl<'a> WorldAccess<'a> {
             Self::Write(world) => WorldAccess::ReadStage(world),
             Self::ReadStage(world) => WorldAccess::ReadStage(world),
             Self::Read(world) | Self::Paint(world, _) => WorldAccess::Read(world),
+            Self::Borrowed => WorldAccess::Borrowed,
         }
     }
 
@@ -150,18 +162,7 @@ impl<'a> WorldAccess<'a> {
             Self::ReadStage(world) => WorldAccess::ReadStage(world),
             Self::Write(world) => WorldAccess::Write(world),
             Self::Paint(world, loan) => WorldAccess::Paint(world, loan.reborrow()),
-        }
-    }
-}
-
-impl Deref for WorldAccess<'_> {
-    type Target = World;
-
-    #[inline]
-    fn deref(&self) -> &World {
-        match self {
-            Self::Read(world) | Self::ReadStage(world) | Self::Paint(world, _) => world,
-            Self::Write(world) => world,
+            Self::Borrowed => WorldAccess::Borrowed,
         }
     }
 }

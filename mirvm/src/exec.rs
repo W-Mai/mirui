@@ -825,9 +825,7 @@ fn interpret(
                 return Err(VmError::PermissionDenied);
             }
             if restricted {
-                world
-                    .permits(crate::format::op_access(inst))
-                    .map_err(VmError::ReadOnly)?;
+                world.permits(crate::format::op_access(inst))?;
             }
 
             if !rt.string_scope.is_empty() && moves_operands(inst.op) {
@@ -1769,10 +1767,13 @@ fn exec_data(
         Op::QueryNext => {
             let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
             let slot = &mut rt.query_cursors[cursor_base + usize::from(inst.aux)];
-            let next = slot
-                .as_mut()
-                .ok_or(VmError::TypeMismatch)?
-                .next(world, module_id, natives, code, fuel)?;
+            let next = slot.as_mut().ok_or(VmError::TypeMismatch)?.next(
+                world.get()?,
+                module_id,
+                natives,
+                code,
+                fuel,
+            )?;
             if next.is_none() {
                 *slot = None;
             }
@@ -1958,7 +1959,7 @@ fn op_read_animated_signal(
             .get_mut(..usize::from(kind.slots()))
             .ok_or(VmError::TypeMismatch)?;
         crate::runtime::read_typed_animated_signal(
-            world,
+            world.get()?,
             module_id,
             &ctx.compose_args,
             inst.aux,
@@ -1970,7 +1971,8 @@ fn op_read_animated_signal(
         }
         return Ok(());
     }
-    let val = crate::runtime::read_animated_signal(world, module_id, &ctx.compose_args, inst.aux)?;
+    let val =
+        crate::runtime::read_animated_signal(world.get()?, module_id, &ctx.compose_args, inst.aux)?;
     push!(val)?;
     Ok(())
 }
@@ -2079,6 +2081,7 @@ fn op_query_test(
         };
     }
     let value = pop!()?;
+    let world = world.get()?;
     let matches = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
         let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
         query_matches(
@@ -2116,6 +2119,7 @@ fn op_has_component(
         };
     }
     let value = pop!()?;
+    let world = world.get()?;
     let has = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
         let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
         crate::ecs_bridge::has_component(world, module_id, entity, inst.imm, natives)
@@ -2151,7 +2155,7 @@ fn op_builtin_comp_field(
     if inst.op == Op::BuiltinCompStoreField {
         let value = pop!()?;
         let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-        if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
+        if !crate::runtime::is_entity_owned_by_module(world.get()?, entity, module_id) {
             return Err(VmError::PermissionDenied);
         }
         store_field(
@@ -2166,10 +2170,10 @@ fn op_builtin_comp_field(
         )?;
     } else {
         let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-        if !in_query_scope(world, module_id, entity) {
+        if !in_query_scope(world.get()?, module_id, entity) {
             return Err(VmError::PermissionDenied);
         }
-        push!(load_field(rt, world, entity, view, id, inst.aux)?)?;
+        push!(load_field(rt, world.get()?, entity, view, id, inst.aux)?)?;
     }
     Ok(())
 }
@@ -2241,7 +2245,7 @@ fn op_setup_registration(
     let end = frame.sp;
     let start = frame.take(usize::from(inst.aux))?;
     let slots = core::mem::take(&mut rt.vstack);
-    let staged = rt.stage_setup_registration(world, module_id, inst.imm, &slots[start..end]);
+    let staged = rt.stage_setup_registration(world.get()?, module_id, inst.imm, &slots[start..end]);
     rt.vstack = slots;
     staged?;
     Ok(())
@@ -2399,7 +2403,7 @@ fn op_motion_retire(
     }
     let entity = decode_entity_with_ctx(pop!()?, ctx)?;
     rt.stage_command(
-        world,
+        world.get()?,
         module_id,
         entity,
         crate::runtime::DeferredKind::RemoveLocal(inst.imm),
@@ -2422,7 +2426,11 @@ fn op_read_builtin_res(
         }};
     }
     let id = BuiltinResId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
-    push!(crate::ecs_bridge::read_resource(world, id, inst.aux)?)?;
+    push!(crate::ecs_bridge::read_resource(
+        world.get()?,
+        id,
+        inst.aux
+    )?)?;
     Ok(())
 }
 
@@ -2449,7 +2457,13 @@ fn op_stage_command(
     let entity_slot = frame.take(1)?;
     let entity = decode_entity_with_ctx(rt.vstack[entity_slot], ctx)?;
     let slots = core::mem::take(&mut rt.vstack);
-    let staged = rt.stage_command(world, module_id, entity, kind, &slots[value_start..end]);
+    let staged = rt.stage_command(
+        world.get()?,
+        module_id,
+        entity,
+        kind,
+        &slots[value_start..end],
+    );
     rt.vstack = slots;
     staged?;
     Ok(())
@@ -2510,7 +2524,7 @@ fn op_local_comp_field(
         None
     };
     let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-    if !world.is_alive(entity) {
+    if !world.get()?.is_alive(entity) {
         return Err(VmError::InvalidEntity);
     }
     let field_idx = usize::from(inst.aux);
@@ -2555,6 +2569,7 @@ fn op_local_comp_field(
         *field = value;
     } else {
         let value = world
+            .get()?
             .get::<VmLocalComponents>(entity)
             .and_then(|components| components.get(module_id, inst.imm))
             .and_then(|instance| instance.fields.as_slice().get(field_idx))
@@ -2991,9 +3006,7 @@ fn op_native_call(
     let params = usize::from(import.param_slots);
     let rets = usize::from(import.ret_slots);
     if !world.is_write() {
-        world
-            .permits(rt.native_access(module_id, inst.imm))
-            .map_err(VmError::ReadOnly)?;
+        world.permits(rt.native_access(module_id, inst.imm))?;
     }
     if let Some(id) = rt.lang_intrinsic(module_id, inst.imm) {
         let start = frame.take(params)?;
@@ -3077,23 +3090,21 @@ fn op_native_call(
         Ok(()) => {}
         Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
         Err(crate::native::Trap::HeapBudget) => trap!(TrapCode::HeapBudget),
-        Err(crate::native::Trap::ReadOnly) => {
-            return Err(VmError::ReadOnly(crate::error::ReadOnlyWrite::World));
-        }
-        Err(crate::native::Trap::RowBorrowed) => {
-            let name = rt
-                .native_link(module_id, inst.imm)
-                .and_then(|link| rt.registry.natives().callable_name(link))
-                .unwrap_or_else(|| alloc::string::String::from("the method"));
+        // In a closure called on a row borrowed through `&mut self`, a
+        // native call that reaches for the World finds none.
+        Err(crate::native::Trap::NoWorld | crate::native::Trap::ReadOnly)
+            if matches!(world, WorldAccess::Borrowed) =>
+        {
             return Err(trap_at!(
                 pc - 1,
-                TrapCode::Native(crate::native::Trap::Unsupported),
-                Some(crate::error::TrapMessage::new(alloc::format!(
-                    "{name} takes `&mut self` and a closure, so it cannot be called on a query \
-                     row's component: the component stays borrowed from the World while the \
-                     closure runs"
-                )))
+                TrapCode::Native(crate::native::Trap::NoWorld),
+                Some(crate::error::TrapMessage::new(
+                    "the World is borrowed by the row the closure is called on"
+                ))
             ));
+        }
+        Err(crate::native::Trap::ReadOnly) => {
+            return Err(VmError::ReadOnly(crate::error::ReadOnlyWrite::World));
         }
         Err(native) => trap!(TrapCode::Native(native)),
     }
@@ -3102,8 +3113,10 @@ fn op_native_call(
     // failed call's staged commands are discarded with it.
     if staging
         && rt.native_commands.mutated_from(staged_mark).any(|entity| {
-            world.is_alive(entity)
-                && !crate::runtime::is_entity_owned_by_module(world, entity, module_id)
+            world.get().is_ok_and(|world| {
+                world.is_alive(entity)
+                    && !crate::runtime::is_entity_owned_by_module(world, entity, module_id)
+            })
         })
     {
         return Err(VmError::PermissionDenied);
@@ -3346,7 +3359,7 @@ fn op_host_model_get_field(
         .registry
         .find_host_model(name)
         .ok_or(VmError::ImportNotLinked { index: imp_idx })?
-        .get_field(world, inst.imm)?;
+        .get_field(world.get()?, inst.imm)?;
     push!(val)?;
     Ok(())
 }
@@ -3763,7 +3776,7 @@ fn op_canvas_draw(
         }
         _ => return Err(VmError::TypeMismatch),
     };
-    if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
+    if !crate::runtime::is_entity_owned_by_module(world.get()?, entity, module_id) {
         return Err(VmError::InvalidEntity);
     }
     const MAX_CANVAS_OPS: usize = 2048;
@@ -3857,6 +3870,7 @@ fn op_theme_op(
             let color_val = pop!()?;
             let themed = color_val.as_themed_color_with(|idx| view.get_str(idx))?;
             let resolved = world
+                .get()?
                 .resource::<mirui::ui::Theme>()
                 .map_or(mirui::types::Color::rgb(255, 255, 255), |t| {
                     themed.resolve(t)
@@ -3865,6 +3879,7 @@ fn op_theme_op(
         }
         1 => {
             let id_str = world
+                .get()?
                 .resource::<mirui::ui::Theme>()
                 .map_or("dark", |t| t.id().as_str());
             let offset =
@@ -4009,7 +4024,7 @@ fn op_apply_prop(
     }
     let val = pop!()?;
     let target_val = pop!()?;
-    let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
+    let entity = resolve_owned_entity(world.get()?, module_id, target_val, ctx)?;
     rt.apply_prop_by_id(
         world.write()?,
         module_id,
@@ -4040,7 +4055,7 @@ fn op_apply_text_scratch(
     }
     let text_val = pop!()?;
     let target_val = pop!()?;
-    let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
+    let entity = resolve_owned_entity(world.get()?, module_id, target_val, ctx)?;
     let text = resolve_str_val(module_id, text_val, view, &rt.scratch, &rt.string_slots)?;
     mirui::ui::property::apply_text_str(world.write()?, entity, text);
     Ok(())
@@ -4073,7 +4088,7 @@ fn op_mount_blueprint(
         };
     }
     let parent_val = pop!()?;
-    let parent = resolve_mount_parent(world, module_id, parent_val, ctx.self_entity)?;
+    let parent = resolve_mount_parent(world.get()?, module_id, parent_val, ctx.self_entity)?;
     let mut compose_args = ctx.compose_args;
     let fwd_count = if inst.aux > 0 {
         usize::from(inst.aux).min(8)
