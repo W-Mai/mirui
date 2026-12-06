@@ -977,6 +977,24 @@ fn relocate_blueprint(
                     value_fn: fn_of(value_fn)?,
                     kind,
                 },
+                BlueprintOp::BindNativeLayoutProp {
+                    fn_idx,
+                    dep_count,
+                    dep_axes,
+                    mut dep_named_strs,
+                } => {
+                    for named in dep_named_strs.iter_mut().filter(|s| **s != u16::MAX) {
+                        *named = *strings
+                            .get(usize::from(*named))
+                            .ok_or("a layout dependency names a string of the module")?;
+                    }
+                    BlueprintOp::BindNativeLayoutProp {
+                        fn_idx: fn_of(fn_idx)?,
+                        dep_count,
+                        dep_axes,
+                        dep_named_strs,
+                    }
+                }
                 BlueprintOp::MountLocalCompose {
                     name_idx,
                     arg_count,

@@ -482,7 +482,11 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
             state_slots,
         });
     }
-    for prop in w.props.iter().filter(|p| !p.reactive) {
+    for prop in w
+        .props
+        .iter()
+        .filter(|p| !p.reactive && p.layout.is_empty())
+    {
         let fn_idx = prop_fn(m, id, w.entity, prop)?;
         ops.push(BlueprintOp::SetNativeProp { fn_idx });
     }
@@ -505,6 +509,9 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
         };
         let fn_idx = prop_fn(m, id, w.entity, prop)?;
         ops.push(BlueprintOp::BindNativeProp { fn_idx, role });
+    }
+    for prop in w.props.iter().filter(|p| !p.layout.is_empty()) {
+        ops.push(layout_prop_op(m, id, prop)?);
     }
     // Event handlers after the bindings, as the native expansion installs
     // them.
@@ -654,6 +661,53 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<u16
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, params)?;
     push(m, f)
+}
+
+/// A `@` value in the widget's layout binding: `fn(widget) -> bool` reads
+/// the sizes into their locals, applies the value through the prop's apply
+/// callable and returns whether it changed the widget.
+fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<BlueprintOp> {
+    let PropApply::Prop(apply) = &prop.apply else {
+        return Err("a `@` value is applied through a prop".into());
+    };
+    let dep_count = prop.layout.len();
+    if dep_count > 4 {
+        return Err(format!(
+            "a `@` value reads at most 4 layout sizes, not {dep_count}"
+        ));
+    }
+    let mut dep_axes = [0u8; 4];
+    let mut dep_named_strs = [u16::MAX; 4];
+    for (i, dep) in prop.layout.iter().enumerate() {
+        dep_axes[i] = u8::from(dep.height);
+        if let Some(named) = &dep.named {
+            dep_named_strs[i] = m.intern_str(named)?;
+        }
+    }
+    let name = format!("{}#layout", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 1)?;
+    cx.ret_slots = 1;
+    for (i, dep) in prop.layout.iter().enumerate() {
+        let index = u8::try_from(i).map_err(|_| "layout value out of range")?;
+        cx.emit(Inst::new(Op::LoadLayoutValue, index, 0), 0, 1)?;
+        let (off, _) = cx.local(dep.local)?;
+        cx.store_local(off, 1)?;
+    }
+    cx.load_local(0, 1)?;
+    let n = cx.slots(&prop.value.ty)?;
+    cx.expr_n(&prop.value, n)?;
+    cx.push_u32(PropMode::Set as u32)?;
+    let args = 2 + n;
+    let import = cx.m.import(apply.namespace, apply.id, args, 1)?;
+    cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 1)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    Ok(BlueprintOp::BindNativeLayoutProp {
+        fn_idx: push(m, f)?,
+        dep_count: dep_count as u8,
+        dep_axes,
+        dep_named_strs,
+    })
 }
 
 /// `fn(page root) -> Entity`, the `CreatePage` handler of a page widget:

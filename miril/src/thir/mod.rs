@@ -481,6 +481,18 @@ pub struct UiProp {
     /// A `$` value: applied in an effect that re-runs when what it read
     /// changes.
     pub reactive: bool,
+    /// A `@` value: applied in the widget's layout binding each time the
+    /// sizes it depends on change, with each size in its local.
+    pub layout: Vec<LayoutDep>,
+}
+
+/// A size a `@` value reads: the width or height of the widget with `id`
+/// `named`, or of the nearest container, in `local` (a `Fixed`).
+#[derive(Clone, Debug)]
+pub struct LayoutDep {
+    pub named: Option<String>,
+    pub height: bool,
+    pub local: LocalId,
 }
 
 impl UiTree {

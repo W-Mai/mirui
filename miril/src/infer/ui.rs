@@ -22,9 +22,9 @@ use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, PageBuild, Pat, PatKind, PropApply,
-    Stmt, StyleBind, Ty, UiBind, UiBranches, UiCompose, UiEvent, UiHandler, UiNode, UiProp, UiTree,
-    UiWalk, WidgetNode,
+    Block, Callee, Expr, ExprKind, IntTy, LayoutDep, LocalId, NativeRef, PageBuild, Pat, PatKind,
+    PropApply, Stmt, StyleBind, Ty, UiBind, UiBranches, UiCompose, UiEvent, UiHandler, UiNode,
+    UiProp, UiTree, UiWalk, WidgetNode,
 };
 use crate::ui::{
     ComposeCallIr, EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WalkNodeIr, WidgetNodeIr,
@@ -646,6 +646,63 @@ impl FnCx<'_, '_> {
         })]
     }
 
+    /// A `@` value: its body, with each size it reads a `Fixed` local, as
+    /// the native expansion binds `__layout_values.get(i)`, converted into
+    /// the prop's type with `Into::into`. The native body is a `fn`, which
+    /// sees no local of the compose.
+    fn layout_value(
+        &mut self,
+        layout: &crate::layout::LayoutValue,
+        ty: &Ty,
+        at: Span,
+    ) -> Option<(Expr, Vec<LayoutDep>)> {
+        let mut layout = layout.clone();
+        let capacity = 4;
+        if layout.dependencies.len() > capacity {
+            self.error(
+                codes::UNSUPPORTED_EXPR,
+                at,
+                format!("a `@` value reads at most {capacity} layout sizes"),
+            );
+            return None;
+        }
+        let fixed = self.lower_ty(&syn::parse_quote!(::mirui::types::Fixed));
+        let outer = std::mem::replace(&mut self.scopes, vec![Vec::new()]);
+        let mut deps = Vec::with_capacity(layout.dependencies.len());
+        let mut replacements = Vec::with_capacity(layout.dependencies.len());
+        for (i, dep) in layout.dependencies.iter().enumerate() {
+            let name = format!("__mirui_layout_value_{i}");
+            let local = self.new_local(&name, fixed.clone(), false, at);
+            self.bind_name(&name, local);
+            replacements.push((dep.binding_key(), syn::Ident::new(&name, dep.span)));
+            deps.push(LayoutDep {
+                named: match &dep.source {
+                    crate::layout::Source::Named(n) => Some(n.clone()),
+                    crate::layout::Source::Nearest => None,
+                },
+                height: dep.axis == crate::layout::Axis::Height,
+                local,
+            });
+        }
+        let value = match layout.rewrite_body(&replacements) {
+            Ok(()) => {
+                let body = syn::Expr::Block(syn::ExprBlock {
+                    attrs: Vec::new(),
+                    label: None,
+                    block: layout.body.clone(),
+                });
+                Some(self.ui_value(&body, ty))
+            }
+            Err(e) => {
+                let at = Span::of(self.file, e.span());
+                self.error(codes::UNSUPPORTED_EXPR, at, e.to_string());
+                None
+            }
+        };
+        self.scopes = outer;
+        Some((value?, deps))
+    }
+
     /// The native expansion's error for `$` control flow directly inside
     /// the arms of a `$ if` or `$ match` (`place`), at the first such node.
     fn uncontained<'a>(
@@ -896,6 +953,7 @@ impl FnCx<'_, '_> {
                             ),
                             value: call,
                             reactive,
+                            layout: Vec::new(),
                         });
                     }
                     continue;
@@ -907,6 +965,7 @@ impl FnCx<'_, '_> {
                 Class::Bound(p) if p.rust_name == "TextContent" => continue,
                 Class::Bound(_) => (true, authored.name.as_str()),
                 Class::Transform(t) => (authored.binding == Binding::Reactive, t.prop_name()),
+                Class::Responsive(..) => (false, authored.name.as_str()),
                 // Part of the build.
                 _ => continue,
             };
@@ -925,7 +984,23 @@ impl FnCx<'_, '_> {
                 continue;
             };
             let ty = self.cx.ty_from_ref(&entry.item.ty, at);
-            let value = self.ui_value(authored.value, &ty);
+            let (value, layout) = match &authored.class {
+                Class::Responsive(_, layout) => {
+                    if !entry.item.responsive {
+                        self.error(
+                            codes::UNSUPPORTED_EXPR,
+                            at,
+                            format!("`{prop}` of `{name}` does not take a responsive `@` value"),
+                        );
+                        continue;
+                    }
+                    let Some((value, deps)) = self.layout_value(layout, &ty, at) else {
+                        continue;
+                    };
+                    (value, deps)
+                }
+                _ => (self.ui_value(authored.value, &ty), Vec::new()),
+            };
             props.push(UiProp {
                 apply: PropApply::Prop(NativeRef {
                     namespace: entry.namespace,
@@ -934,6 +1009,7 @@ impl FnCx<'_, '_> {
                 }),
                 value,
                 reactive,
+                layout,
             });
         }
         let events = w

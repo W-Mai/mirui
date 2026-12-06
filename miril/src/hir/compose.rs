@@ -734,6 +734,7 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                     cx.reactive_read(a.value)
                 }
                 (Binding::Static, Class::Property(_)) => shape.props.contains(&a.name),
+                (Binding::Responsive, Class::Responsive(..)) => shape.props.contains(&a.name),
                 // A transform channel applies through its property.
                 (Binding::Static, Class::Transform(t)) => shape.props.contains(t.prop_name()),
                 (Binding::Reactive, Class::Transform(t)) => {
