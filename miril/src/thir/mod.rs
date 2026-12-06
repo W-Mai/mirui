@@ -754,8 +754,10 @@ pub struct FnDef {
     /// A `#[system]`: its `&mut M` parameters of a `#[model]` struct are the
     /// model handles the scheduler installs.
     pub system: bool,
-    /// A `#[compose]`: its value is the [`ExprKind::Ui`] tree it mounts and
-    /// its `&mut M` parameters are model handles, as for a system.
+    /// A `#[compose]`: its value is the [`ExprKind::Ui`] tree it mounts,
+    /// in a block after the `let` statements its body runs first when it
+    /// has any, and its `&mut M` parameters are model handles, as for a
+    /// system.
     pub compose: bool,
 }
 

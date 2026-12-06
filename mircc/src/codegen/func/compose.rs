@@ -7,8 +7,8 @@
 //! loads them back into the compose's own locals before evaluating a value.
 
 use miril::thir::{
-    Expr, FnId, LocalId, PageBuild, PropApply, StyleBind, Ty, UiBind, UiBranches, UiEvent,
-    UiHandler, UiNode, UiProp, WidgetNode,
+    Block, Expr, ExprKind, FnId, LocalId, PageBuild, PropApply, Stmt, StyleBind, Ty, UiBind,
+    UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
 };
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
@@ -20,8 +20,40 @@ use crate::codegen::{CodegenFn, ModCx, SCOPED_STRINGS};
 /// Most compose arguments `MountBlueprint` forwards.
 const MAX_FORWARDED: u16 = 8;
 
-/// The parameters a compose forwards (all but its models), with the
-/// compose argument index of their first slot.
+/// The `let` statements of compose `id`'s body, which its entry runs
+/// once, and the tree it mounts.
+fn body_parts(m: &ModCx<'_>, id: FnId) -> R<(Vec<Stmt>, UiTree)> {
+    let def = m.program().func(id);
+    match &def.body.value.kind {
+        ExprKind::Ui(tree) => Ok((Vec::new(), (**tree).clone())),
+        ExprKind::Block(Block {
+            stmts,
+            tail: Some(tail),
+        }) => match &tail.kind {
+            ExprKind::Ui(tree) => Ok((stmts.clone(), (**tree).clone())),
+            _ => Err(format!("`{}` is not a `ui!` tree", def.name)),
+        },
+        _ => Err(format!("`{}` is not a `ui!` tree", def.name)),
+    }
+}
+
+/// The parameter slots a compose's entry takes after the parent: those of
+/// its parameters other than models.
+fn param_slots(m: &ModCx<'_>, id: FnId) -> R<u16> {
+    let def = m.program().func(id);
+    let models = model_params(m, id);
+    let mut n = 0;
+    for (l, t) in def.body.params.iter().zip(&def.params) {
+        if !models.iter().any(|(m, _)| m == l) {
+            n += m.slots(t)?;
+        }
+    }
+    Ok(n)
+}
+
+/// The locals a compose forwards, with the compose argument index of their
+/// first slot: its parameters other than models, then the locals its body's
+/// `let` statements bind.
 fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
     let def = m.program().func(id);
     let models = model_params(m, id);
@@ -34,6 +66,16 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
         let n = m.slots(t)?;
         out.push((*l, next, n));
         next += n;
+    }
+    let (lets, _) = body_parts(m, id)?;
+    for stmt in &lets {
+        if let Stmt::Let { pat, .. } = stmt {
+            for l in pat.bindings() {
+                let n = m.slots(&def.body.locals[l.0 as usize].ty)?;
+                out.push((l, next, n));
+                next += n;
+            }
+        }
     }
     if next > MAX_FORWARDED {
         return Err(format!(
@@ -63,30 +105,68 @@ pub(super) fn model_params(m: &ModCx<'_>, id: FnId) -> Vec<(LocalId, miril::hir:
 }
 
 /// The entry of compose `id`: mount blueprint `bp` under the parent with
-/// the forwarded parameters and return the first widget it spawned.
+/// the forwarded parameters and return the first widget it spawned. A body
+/// with `let` statements runs them first and forwards their locals after
+/// the parameters.
 pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) -> R<CodegenFn> {
-    let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
+    let params = param_slots(m, id)?;
+    let forwarded = forwarded(m, id)?;
+    let total: u16 = forwarded.iter().map(|(_, _, n)| n).sum();
     let name = m.program().func(id).name.clone();
-    let mut cx = FnCx::bare(m, 1 + forwarded, 1);
+    let (lets, _) = body_parts(m, id)?;
+    if lets.is_empty() {
+        let mut cx = FnCx::bare(m, 1 + total, 1);
+        cx.load_local(0, 1)?;
+        cx.emit(Inst::new(Op::MountBlueprint, total as u8, bp), 1, 1)?;
+        cx.ret()?;
+        return cx.finish(
+            name,
+            id,
+            FunctionFlags::COMPOSE.0 | SCOPED_STRINGS,
+            1 + total,
+        );
+    }
+    let mut cx = FnCx::compose_frame(m, id, 1 + params)?;
+    for &(local, arg, n) in forwarded.iter().filter(|(_, arg, _)| *arg < params) {
+        cx.load_local(1 + arg, n)?;
+        let (off, _) = cx.local(local)?;
+        cx.store_local(off, n)?;
+    }
+    for stmt in &lets {
+        let Stmt::Let {
+            pat,
+            init,
+            otherwise,
+            ..
+        } = stmt
+        else {
+            return Err("a `#[compose]` body runs only `let` statements".into());
+        };
+        cx.let_stmt(pat, init.as_ref(), otherwise.as_deref())?;
+    }
+    // `MountBlueprint` forwards the slots after the parent: the locals
+    // move there after the parameters, all read before any is written.
+    for &(local, _, n) in forwarded.iter().filter(|(_, arg, _)| *arg >= params) {
+        let (off, _) = cx.local(local)?;
+        cx.load_local(off, n)?;
+    }
+    cx.store_local(1 + params, total - params)?;
     cx.load_local(0, 1)?;
-    cx.emit(Inst::new(Op::MountBlueprint, forwarded as u8, bp), 1, 1)?;
+    cx.emit(Inst::new(Op::MountBlueprint, total as u8, bp), 1, 1)?;
+    cx.ret_slots = 1;
     cx.ret()?;
     cx.finish(
         name,
         id,
         FunctionFlags::COMPOSE.0 | SCOPED_STRINGS,
-        1 + forwarded,
+        1 + params,
     )
 }
 
 /// The blueprint of compose `id`. The functions its ops run are appended
 /// to the module.
 pub(in crate::codegen) fn blueprint(m: &mut ModCx<'_>, id: FnId) -> R<Vec<BlueprintOp>> {
-    let def = m.program().func(id);
-    let miril::thir::ExprKind::Ui(tree) = &def.body.value.kind else {
-        return Err(format!("`{}` is not a `ui!` tree", def.name));
-    };
-    let tree = tree.clone();
+    let (_, tree) = body_parts(m, id)?;
     let mut ops = Vec::new();
     for node in &tree.nodes {
         node_ops(m, id, node, &mut ops)?;

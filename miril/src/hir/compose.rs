@@ -98,11 +98,17 @@ struct Cx<'a> {
     in_arm: std::cell::Cell<u32>,
 }
 
-/// The tokens of the single `ui!` the block consists of.
+/// The tokens of the `ui!` the block ends in, after `let` statements
+/// with an initializer and no `else`, which run once when the compose is
+/// mounted.
 pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
-    let [stmt] = block.stmts.as_slice() else {
+    let (stmt, lets) = block.stmts.split_last()?;
+    if !lets
+        .iter()
+        .all(|s| matches!(s, syn::Stmt::Local(l) if l.init.as_ref().is_some_and(|i| i.diverge.is_none())))
+    {
         return None;
-    };
+    }
     let mac = match stmt {
         syn::Stmt::Macro(m) => &m.mac,
         syn::Stmt::Expr(syn::Expr::Macro(m), _) => &m.mac,

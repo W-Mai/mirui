@@ -37,15 +37,17 @@ pub(crate) struct NicheFrame {
 }
 
 impl FnCx<'_, '_> {
-    /// The value of a `#[compose]` body (a single `ui!`), of type `ret`.
-    /// Its `props` hold their values as they were given.
+    /// The value of a `#[compose]` body (`let` statements and a `ui!`), of
+    /// type `ret`: the [`ExprKind::Ui`] tree, in a block after the
+    /// statements when there are any. Its `props` hold their values as they
+    /// were given.
     pub fn compose_body(&mut self, block: &syn::Block, ret: &Ty, props: &BTreeSet<String>) -> Expr {
         let span = self.span(block);
         let Some(tokens) = crate::hir::compose::ui_body(block) else {
             self.error(
                 codes::UNSUPPORTED_EXPR,
                 span,
-                "a `#[compose]` body is one `ui!`",
+                "a `#[compose]` body is `let` statements and one `ui!`",
             );
             return err_expr(span);
         };
@@ -57,8 +59,38 @@ impl FnCx<'_, '_> {
                 return err_expr(span);
             }
         };
+        let lets = &block.stmts[..block.stmts.len() - 1];
+        if lets.is_empty() {
+            let nodes = self.ui_nodes(&tree.nodes);
+            return mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
+        }
+        // `p.get()` of a `prop!` parameter reads its value here too.
+        let lets: Vec<syn::Stmt> = lets
+            .iter()
+            .map(|s| {
+                let tokens = prop_reads(quote::quote!(#s), props);
+                syn::parse2::<syn::Block>(quote::quote!({ #tokens }))
+                    .ok()
+                    .and_then(|b| b.stmts.into_iter().next())
+                    .unwrap_or_else(|| s.clone())
+            })
+            .collect();
+        self.scopes.push(Vec::new());
+        let ExprKind::Block(Block { stmts, .. }) = self.stmts(&lets, Some(&Ty::Unit), span).kind
+        else {
+            unreachable!("statements lower to a block");
+        };
         let nodes = self.ui_nodes(&tree.nodes);
-        mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span)
+        self.scopes.pop();
+        let tree = mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
+        mk(
+            ExprKind::Block(Block {
+                stmts,
+                tail: Some(Box::new(tree)),
+            }),
+            ret.clone(),
+            span,
+        )
     }
 
     fn ui_nodes(&mut self, nodes: &[UiNodeIr]) -> Vec<UiNode> {
