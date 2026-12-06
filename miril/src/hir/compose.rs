@@ -388,6 +388,8 @@ impl<'a> Cx<'a> {
             {
                 q.to_string()
             }
+            // `on TextEditing::Changed`: a described event of the owner.
+            Some(q) if self.bindable.contains(&format!("{q}{}", e.name)) => e.name.to_string(),
             _ => return false,
         };
         if let Some(c) = inline_closure(&e.callback) {
