@@ -24,7 +24,7 @@ use crate::val::{Val, ValTag};
 /// revision 12 the `lang` intrinsic `Vec::try_reserve`; revision 13 plain
 /// slots as module-local component fields; revision 14 owned model lists in a
 /// model schema.
-pub const MRVM_FORMAT_MINOR: u16 = 15;
+pub const MRVM_FORMAT_MINOR: u16 = 16;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -4278,8 +4278,13 @@ pub fn verify_module<'a>(
                         .and_then(|comp| comp.fields().get(usize::from(inst.aux)))
                         .is_some_and(|field| inst.op == Op::BuiltinCompLoadField || field.writable)
                 }
-                Op::SetupNewStyleSheet | Op::SetupInstallStyleSheet => {
+                Op::SetupNewStyleSheet => {
                     installers[usize::from(fn_idx)] && inst.aux == 0 && inst.imm == 0
+                }
+                // aux 0: a sheet from `SetupNewStyleSheet`; aux 1: a native
+                // `StyleSheet` handle, moved in.
+                Op::SetupInstallStyleSheet => {
+                    installers[usize::from(fn_idx)] && inst.aux <= 1 && inst.imm == 0
                 }
                 Op::SetupAddStyleClass => {
                     installers[usize::from(fn_idx)] && inst.aux == 0 && is_style_class(inst.imm)

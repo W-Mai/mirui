@@ -2126,6 +2126,25 @@ fn op_setup_style_sheet(
             frame.pop(&rt.vstack)
         };
     }
+    if inst.op == Op::SetupInstallStyleSheet && inst.aux == 1 {
+        // A `StyleSheet` built by native calls: moved out of its handle,
+        // which nothing else may share.
+        let handle = pop!()?;
+        if rt.pending_install.is_none() {
+            return Err(VmError::PermissionDenied);
+        }
+        let sheet = rt
+            .native_handles
+            .take_owned(at.module_id, handle)
+            .ok_or(VmError::TypeMismatch)?;
+        let sheet = alloc::rc::Rc::downcast::<mirui::ui::StyleSheet>(sheet)
+            .map_err(|_| VmError::TypeMismatch)?;
+        let sheet = alloc::rc::Rc::try_unwrap(sheet).map_err(|_| VmError::TypeMismatch)?;
+        if let Some(pending) = rt.pending_install.as_mut() {
+            pending.install_native_style_sheet(sheet);
+        }
+        return Ok(());
+    }
     let pending = rt
         .pending_install
         .as_mut()

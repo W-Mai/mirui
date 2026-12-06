@@ -264,9 +264,14 @@ impl PendingInstall {
             .sheet_slot(handle)?
             .take()
             .ok_or(VmError::TypeMismatch)?;
+        self.install_native_style_sheet(sheet);
+        Ok(())
+    }
+
+    /// Install a sheet built by native calls, moved out of its handle.
+    pub(crate) fn install_native_style_sheet(&mut self, sheet: StyleSheet) {
         self.registrations
             .push(SetupRegistration::StyleSheet(sheet));
-        Ok(())
     }
 }
 

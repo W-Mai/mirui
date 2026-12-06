@@ -21,6 +21,7 @@ pub use list::ClassList;
 
 /// Typed style stored by a stylesheet rule.
 #[doc(hidden)]
+#[mirui::native(opaque(owned))]
 #[derive(PartialEq, Eq)]
 pub struct ClassRule {
     common: StyleFields,
@@ -58,6 +59,7 @@ enum RuleWidget {
     Text(ParagraphStyle),
 }
 
+#[mirui::native(name = "From_StylePreset_for_ClassRule")]
 impl From<StylePreset> for ClassRule {
     fn from(style: StylePreset) -> Self {
         Self {
@@ -69,6 +71,7 @@ impl From<StylePreset> for ClassRule {
     }
 }
 
+#[mirui::native(name = "From_ButtonStylePreset_for_ClassRule")]
 impl From<StylePreset<Button>> for ClassRule {
     fn from(style: StylePreset<Button>) -> Self {
         Self {
@@ -80,6 +83,7 @@ impl From<StylePreset<Button>> for ClassRule {
     }
 }
 
+#[mirui::native(name = "From_TextStylePreset_for_ClassRule")]
 impl From<StylePreset<Text>> for ClassRule {
     fn from(style: StylePreset<Text>) -> Self {
         Self {
@@ -152,7 +156,7 @@ enum Definition {
 
 /// App-scoped class definitions. The next UI preparation applies rule changes
 /// to widgets that use the corresponding names.
-#[derive(Default)]
+#[mirui::native(opaque(owned))]
 pub struct StyleSheet {
     rules: Vec<Rule>,
     members_pending: Vec<Entity>,
@@ -162,6 +166,23 @@ pub struct StyleSheet {
     change_order: u64,
 }
 
+// Written out so it can be described: a derived impl cannot carry the attribute.
+#[allow(clippy::derivable_impls)]
+#[mirui::native]
+impl Default for StyleSheet {
+    fn default() -> Self {
+        Self {
+            rules: Vec::new(),
+            members_pending: Vec::new(),
+            rules_pending: false,
+            rules_changed: false,
+            generation: 0,
+            change_order: 0,
+        }
+    }
+}
+
+#[mirui::native]
 impl StyleSheet {
     /// Create an empty style sheet.
     pub fn new() -> Self {
@@ -201,6 +222,7 @@ impl StyleSheet {
     }
 
     /// Bind a rule to a reactive value. The getter runs once for the rule.
+    #[native(skip)]
     pub fn bind_class<S: Into<ClassRule>>(
         &mut self,
         name: impl Into<Cow<'static, str>>,
@@ -214,6 +236,7 @@ impl StyleSheet {
     }
 
     /// Iterate over all currently defined class names in this style sheet.
+    #[native(skip)]
     pub fn class_names(&self) -> impl Iterator<Item = &str> {
         self.rules
             .iter()
@@ -222,6 +245,7 @@ impl StyleSheet {
     }
 
     /// Remove a definition. Widgets can keep using the name.
+    #[native(no_panic = "the index comes from a successful binary search of the rules")]
     pub fn remove(&mut self, name: &str) -> bool {
         let Ok(index) = self.index(name) else {
             return false;

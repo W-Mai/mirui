@@ -168,6 +168,27 @@ impl VmHandles {
             .flatten()
     }
 
+    /// Move the value out of the entry `value` names, if `owner` holds it
+    /// and nothing else shares it: a native object an op consumes. The entry
+    /// stays allocated, empty, until it is released, as after a by-value
+    /// native argument.
+    pub fn take_owned(&mut self, owner: ModuleId, value: Val) -> Option<Rc<dyn Any>> {
+        let (id, generation) = decode(value)?;
+        let entry = self.entries.get_mut(id as usize)?;
+        if entry.owner != owner || entry.generation != generation {
+            return None;
+        }
+        if entry
+            .value
+            .as_ref()
+            .is_none_or(|v| Rc::strong_count(v) != 1)
+        {
+            return None;
+        }
+        entry.moved = true;
+        entry.value.take()
+    }
+
     pub fn live_count(&self) -> usize {
         self.live
     }
