@@ -4252,3 +4252,70 @@ fn slice_arguments_read_and_write_through_the_reference() {
         Err(Trap::NoVm)
     );
 }
+
+/// A described `Fixed` or `Fixed64` call whose native arithmetic would
+/// overflow (and so panic in a debug build) traps instead, before the body
+/// runs; values in range compute as native.
+#[test]
+fn fixed_arithmetic_that_would_overflow_traps() {
+    use mirui::api::{ApiType, TyRef};
+    use mirui::types::Fixed64;
+    const FIXED: TyRef = <Fixed as ApiType>::TY;
+    let r = registry();
+    let fail = |index: u32, args: &[Val], out_len: usize| {
+        let mut out = vec![Val::UNIT; out_len];
+        r.call(index, &mut NativeCx::pure(), args, &mut out)
+            .unwrap_err()
+    };
+    let min = Val::fixed(Fixed::MIN);
+    let max = Val::fixed(Fixed::MAX);
+    for (name, arg) in [
+        ("abs", min),
+        ("trunc_to_int", min),
+        ("round", max),
+        ("ceil", max),
+    ] {
+        let f = method(&r, "mirui", "Fixed", name);
+        assert_eq!(fail(f, &[arg], 1), Trap::Overflow, "{name}");
+    }
+    let atan2 = method(&r, "mirui", "Fixed", "atan2");
+    assert_eq!(
+        fail(atan2, &[min, Val::fixed(Fixed::ONE)], 1),
+        Trap::Overflow
+    );
+    let add = method_of(&r, FIXED, "add", Some(FIXED));
+    let sub = method_of(&r, FIXED, "sub", Some(FIXED));
+    let neg = method_of(&r, FIXED, "neg", None);
+    let mul = method_of(&r, FIXED, "mul", Some(TyRef::I32));
+    assert_eq!(fail(add, &[max, Val::fixed(Fixed::ONE)], 1), Trap::Overflow);
+    assert_eq!(fail(sub, &[min, Val::fixed(Fixed::ONE)], 1), Trap::Overflow);
+    assert_eq!(fail(neg, &[min], 1), Trap::Overflow);
+    assert_eq!(fail(mul, &[max, Val::i32(2)], 1), Trap::Overflow);
+
+    // In range, the same calls compute as native.
+    let near = Fixed::MAX - Fixed::ONE;
+    let one = Val::fixed(Fixed::ONE);
+    let abs = method(&r, "mirui", "Fixed", "abs");
+    let round = method(&r, "mirui", "Fixed", "round");
+    let value = |v: Val| v.as_fixed().unwrap();
+    assert_eq!(
+        value(call(&r, abs, &[Val::fixed(Fixed::MIN + Fixed::from_bits(1))], 1)[0]),
+        Fixed::MAX
+    );
+    assert_eq!(
+        value(call(&r, round, &[Val::fixed(near)], 1)[0]),
+        near.round()
+    );
+    assert_eq!(
+        value(call(&r, add, &[Val::fixed(near), one], 1)[0]),
+        Fixed::MAX
+    );
+
+    let slots = <Fixed64 as ApiType>::SLOTS;
+    let wide = |bits: i64| [Val::u32(bits as u32), Val::u32((bits >> 32) as u32)];
+    let abs64 = method(&r, "mirui", "Fixed64", "abs");
+    assert_eq!(fail(abs64, &wide(i64::MIN), slots), Trap::Overflow);
+    let add64 = method(&r, "mirui", "Fixed64", "add");
+    let sum = [wide(i64::MAX), wide(1)].concat();
+    assert_eq!(fail(add64, &sum, slots), Trap::Overflow);
+}

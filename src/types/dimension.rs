@@ -82,11 +82,25 @@ impl From<Fixed> for Dimension {
     }
 }
 
+impl Dimension {
+    /// Whether `op` on the raw values of two lengths of one unit stays in
+    /// range; lengths of different units combine to the left one.
+    fn fits(self, rhs: Self, op: fn(i32, i32) -> Option<i32>) -> bool {
+        match (self, rhs) {
+            (Self::Px(a), Self::Px(b)) | (Self::Percent(a), Self::Percent(b)) => {
+                op(a.to_bits(), b.to_bits()).is_some()
+            }
+            _ => true,
+        }
+    }
+}
+
 #[mirui::native]
 impl core::ops::Add for Dimension {
     type Output = Self;
     /// Px + Px = Px, Percent + Percent = Percent, otherwise panics.
     #[inline]
+    #[native(check = "Dimension::fits(self, rhs, i32::checked_add)", trap = Overflow)]
     fn add(self, rhs: Self) -> Self {
         match (self, rhs) {
             (Self::Px(a), Self::Px(b)) => Self::Px(a + b),
@@ -100,6 +114,7 @@ impl core::ops::Add for Dimension {
 impl core::ops::Sub for Dimension {
     type Output = Self;
     #[inline]
+    #[native(check = "Dimension::fits(self, rhs, i32::checked_sub)", trap = Overflow)]
     fn sub(self, rhs: Self) -> Self {
         match (self, rhs) {
             (Self::Px(a), Self::Px(b)) => Self::Px(a - b),

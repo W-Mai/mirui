@@ -195,6 +195,10 @@ impl MirxFixed {
     }
 
     #[native(check = "denominator != 0", trap = DivideByZero)]
+    #[native(
+        check = "crate::types::Fixed::checked_ratio(numerator, denominator).is_some()",
+        trap = OutOfBounds
+    )]
     pub const fn from_ratio(numerator: i32, denominator: i32) -> mirx::types::Fixed {
         mirx::types::Fixed::from_ratio(numerator, denominator)
     }

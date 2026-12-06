@@ -114,6 +114,7 @@ impl Fixed {
 
     /// Truncate toward zero, unlike [`Self::to_int`] which floors negative values. Subtracting the result leaves a fractional residue with the original sign.
     #[inline]
+    #[native(check = "self.0 != i32::MIN", trap = Overflow)]
     pub const fn trunc_to_int(self) -> i32 {
         if self.0 >= 0 {
             self.0 >> FRAC_BITS
@@ -124,12 +125,14 @@ impl Fixed {
 
     /// Round to nearest integer, returning Fixed
     #[inline]
+    #[native(check = "self.0 <= i32::MAX - (SCALE >> 1)", trap = Overflow)]
     pub const fn round(self) -> Self {
         Self((self.0 + (SCALE >> 1)) & !(SCALE - 1))
     }
 
     /// Round up (ceiling), returning Fixed
     #[inline]
+    #[native(check = "self.0 <= i32::MAX - (SCALE - 1)", trap = Overflow)]
     pub const fn ceil(self) -> Self {
         Self((self.0 + SCALE - 1) & !(SCALE - 1))
     }
@@ -152,6 +155,7 @@ impl Fixed {
     }
 
     #[inline]
+    #[native(check = "self.0 != i32::MIN", trap = Overflow)]
     pub const fn abs(self) -> Self {
         if self.0 < 0 { Self(-self.0) } else { self }
     }
@@ -167,6 +171,7 @@ impl Fixed {
     }
 
     #[native(check = "from.0 != from.1", trap = DivideByZero)]
+    #[native(check = "map_range_fits(self, from, to)", trap = Overflow)]
     pub fn map_range(
         self,
         from: (impl Into<Self>, impl Into<Self>),
@@ -242,9 +247,32 @@ impl Fixed {
 
     /// Two-argument arctangent — angle (in radians) of the vector
     /// `(x, y)`, in `(-π, π]`. Pure integer math, no FP fallback.
+    #[native(check = "y.0 != i32::MIN && x.0 != i32::MIN", trap = Overflow)]
     pub fn atan2(y: Self, x: Self) -> Self {
         atan2_rad(y, x)
     }
+}
+
+/// Whether [`Fixed::map_range`] stays within Q24.8 for these arguments.
+fn map_range_fits(
+    value: Fixed,
+    from: (impl Into<Fixed>, impl Into<Fixed>),
+    to: (impl Into<Fixed>, impl Into<Fixed>),
+) -> bool {
+    let (from_min, from_max): (Fixed, Fixed) = (from.0.into(), from.1.into());
+    let (to_min, to_max): (Fixed, Fixed) = (to.0.into(), to.1.into());
+    let (Some(offset), Some(span), Some(range)) = (
+        value.0.checked_sub(from_min.0),
+        from_max.0.checked_sub(from_min.0),
+        to_max.0.checked_sub(to_min.0),
+    ) else {
+        return false;
+    };
+    if span == 0 {
+        return true;
+    }
+    let t = Fixed(offset) / Fixed(span);
+    to_min.0.checked_add((t * Fixed(range)).0).is_some()
 }
 
 fn sin_rad(x: Fixed) -> Fixed {
@@ -345,6 +373,7 @@ fn atan2_rad(y: Fixed, x: Fixed) -> Fixed {
 impl Add for Fixed {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_add(rhs.0).is_some()", trap = Overflow)]
     fn add(self, rhs: Self) -> Self {
         Self(self.0 + rhs.0)
     }
@@ -353,6 +382,7 @@ impl Add for Fixed {
 #[mirui::native]
 impl AddAssign for Fixed {
     #[inline]
+    #[native(check = "self.0.checked_add(rhs.0).is_some()", trap = Overflow)]
     fn add_assign(&mut self, rhs: Self) {
         self.0 += rhs.0;
     }
@@ -362,6 +392,7 @@ impl AddAssign for Fixed {
 impl Sub for Fixed {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_sub(rhs.0).is_some()", trap = Overflow)]
     fn sub(self, rhs: Self) -> Self {
         Self(self.0 - rhs.0)
     }
@@ -370,6 +401,7 @@ impl Sub for Fixed {
 #[mirui::native]
 impl SubAssign for Fixed {
     #[inline]
+    #[native(check = "self.0.checked_sub(rhs.0).is_some()", trap = Overflow)]
     fn sub_assign(&mut self, rhs: Self) {
         self.0 -= rhs.0;
     }
@@ -411,6 +443,7 @@ fn native_fixed_quotient(numerator: i32, denominator: i32) -> Option<i32> {
 impl Neg for Fixed {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_neg().is_some()", trap = Overflow)]
     fn neg(self) -> Self {
         Self(-self.0)
     }
@@ -420,6 +453,7 @@ impl Neg for Fixed {
 impl Mul<i32> for Fixed {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_mul(rhs).is_some()", trap = Overflow)]
     fn mul(self, rhs: i32) -> Self {
         Self(self.0 * rhs)
     }
@@ -595,6 +629,7 @@ impl Fixed64 {
     }
 
     #[inline]
+    #[native(check = "self.0 != i64::MIN", trap = Overflow)]
     pub const fn abs(self) -> Self {
         if self.0 < 0 { Self(-self.0) } else { self }
     }
@@ -660,6 +695,7 @@ impl Fixed64 {
 impl Add for Fixed64 {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_add(rhs.0).is_some()", trap = Overflow)]
     fn add(self, rhs: Self) -> Self {
         Self(self.0 + rhs.0)
     }
@@ -668,6 +704,7 @@ impl Add for Fixed64 {
 #[mirui::native]
 impl AddAssign for Fixed64 {
     #[inline]
+    #[native(check = "self.0.checked_add(rhs.0).is_some()", trap = Overflow)]
     fn add_assign(&mut self, rhs: Self) {
         self.0 += rhs.0;
     }
@@ -677,6 +714,7 @@ impl AddAssign for Fixed64 {
 impl Sub for Fixed64 {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_sub(rhs.0).is_some()", trap = Overflow)]
     fn sub(self, rhs: Self) -> Self {
         Self(self.0 - rhs.0)
     }
@@ -685,6 +723,7 @@ impl Sub for Fixed64 {
 #[mirui::native]
 impl SubAssign for Fixed64 {
     #[inline]
+    #[native(check = "self.0.checked_sub(rhs.0).is_some()", trap = Overflow)]
     fn sub_assign(&mut self, rhs: Self) {
         self.0 -= rhs.0;
     }
@@ -694,6 +733,7 @@ impl SubAssign for Fixed64 {
 impl Mul for Fixed64 {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_mul(rhs.0).is_some()", trap = Overflow)]
     fn mul(self, rhs: Self) -> Self {
         // Plain i64 multiply, matching the pre-Fixed64 `q_mul`. Two Q48.16
         // raws squared fit i64 as long as each side stays under ±2^31,
@@ -750,6 +790,7 @@ impl Div for Fixed64 {
 impl Neg for Fixed64 {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_neg().is_some()", trap = Overflow)]
     fn neg(self) -> Self {
         Self(-self.0)
     }
@@ -759,6 +800,7 @@ impl Neg for Fixed64 {
 impl Mul<i64> for Fixed64 {
     type Output = Self;
     #[inline]
+    #[native(check = "self.0.checked_mul(rhs).is_some()", trap = Overflow)]
     fn mul(self, rhs: i64) -> Self {
         Self(self.0 * rhs)
     }
