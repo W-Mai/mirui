@@ -53,6 +53,14 @@ sources! {
         text_parity = "../../../../mircc/tests/fixtures/text_parity.rs",
         walk_order = "../../../../mircc/tests/fixtures/walk_order.rs",
         compose_args = "../../../../mircc/tests/fixtures/compose_args.rs",
+        ecs_systems = "../../../../mircc/tests/fixtures/ecs_systems.rs",
+        local_components = "../../../../mircc/tests/fixtures/local_components.rs",
+        typed_animate = "../../../../mircc/tests/fixtures/typed_animate.rs",
+        typed_animate_modules = "../../../../mircc/tests/fixtures/typed_animate_modules.rs",
+        typed_bracket_components = "../../../../mircc/tests/fixtures/typed_bracket_components.rs",
+        typed_model_handles = "../../../../mircc/tests/fixtures/typed_model_handles.rs",
+        typed_motion_component = "../../../../mircc/tests/fixtures/typed_motion_component.rs",
+        typed_system_parity = "../../../../mircc/tests/fixtures/typed_system_parity.rs",
         compose_style_params = "../../../../mircc/tests/fixtures/compose_style_params.rs",
         resolve_parity = "../../../../mircc/tests/fixtures/resolve_parity.rs",
         animate_parity = "../../../../mircc/tests/fixtures/animate_parity.rs",
@@ -101,17 +109,28 @@ fn every_source_file_is_listed() {
     }
 }
 
+/// Presets compile with the default compiler; the shared `mircc` fixtures
+/// with the typed pipeline, which their own tests run them on.
 #[test]
 fn mircc_compiles_every_source() {
-    let failures: Vec<_> = PRESETS
-        .iter()
-        .chain(FIXTURES)
-        .filter_map(|(name, source)| {
-            mircc::Compiler::new()
+    let compile = |typed: bool| {
+        move |(name, source): &(&str, &str)| {
+            let compiler = mircc::Compiler::new();
+            let compiler = if typed {
+                compiler.with_new_pipeline()
+            } else {
+                compiler
+            };
+            compiler
                 .compile_str(source)
                 .err()
                 .map(|error| format!("{name}: {error}"))
-        })
+        }
+    };
+    let failures: Vec<_> = PRESETS
+        .iter()
+        .filter_map(compile(false))
+        .chain(FIXTURES.iter().filter_map(compile(true)))
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
