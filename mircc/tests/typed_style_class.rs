@@ -55,6 +55,8 @@ crate::dual_module!(module {
                 Stack (style: CARD, class: $ if m.n() > 4 { "card" } else { "hero card" })
                 Button (style: TALL, "go")
                 Text (style: CARD, "label")
+                View (class: ["card", "hero"])
+                View (width: 3, class: &["hero"])
             }
         }
     }

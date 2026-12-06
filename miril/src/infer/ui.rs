@@ -917,8 +917,12 @@ impl FnCx<'_, '_> {
         ));
         if let Some(classes) = classes {
             let defaults = style_defaults(w);
+            let static_names = static_class_names(classes.value);
             let names = match classes.binding {
-                Binding::Static | Binding::Responsive => StepArg::Into(classes.value),
+                Binding::Static | Binding::Responsive => match &static_names {
+                    Some(names) => StepArg::Into(names),
+                    None => StepArg::Into(classes.value),
+                },
                 Binding::Reactive => StepArg::Value(Box::new(syn::parse_quote!(
                     ::mirui::ui::ClassList::default()
                 ))),
@@ -1204,7 +1208,10 @@ impl FnCx<'_, '_> {
             .find(|(a, _)| matches!(a.class, Class::Classes) && a.binding == Binding::Reactive)?;
         // A string literal goes through the step the native expansion
         // takes for one, which borrows it instead of building a list.
-        let value = self.expr(classes.value, None);
+        let value = match static_class_names(classes.value) {
+            Some(names) => self.expr(&names, None),
+            None => self.expr(classes.value, None),
+        };
         let found = self.shallow(&value.ty);
         if matches!(&found, Ty::Ref(_, inner) if **inner == Ty::Str) {
             return self.native_step(
@@ -1835,6 +1842,35 @@ fn text_widget(w: &WidgetNodeIr) -> bool {
 fn holds_text(w: &WidgetNodeIr) -> bool {
     mirui_schema::widget::widget_by_name(&w.name.to_string())
         .is_some_and(|desc| desc.default_paragraph().is_some())
+}
+
+/// A `class:` list of string literals (`["a", "b"]` or `&["a", "b"]`) as
+/// a borrow of a constant slice, the `ClassList` source the catalog
+/// describes; native `From<[&str; N]>` builds an equal list.
+fn static_class_names(value: &syn::Expr) -> Option<syn::Expr> {
+    let array = match value {
+        syn::Expr::Array(a) => a,
+        syn::Expr::Reference(r) if r.mutability.is_none() => match r.expr.as_ref() {
+            syn::Expr::Array(a) => a,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let literals = array.elems.iter().all(|e| {
+        matches!(
+            e,
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(_),
+                ..
+            })
+        )
+    });
+    literals.then(|| {
+        syn::parse_quote!({
+            let __mirui_classes: &'static [&'static str] = &#array;
+            __mirui_classes
+        })
+    })
 }
 
 /// Whether `w` shows its text in a label beside its component (`Button`).
