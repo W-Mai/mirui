@@ -1344,6 +1344,14 @@ impl super::Lowerer {
         )?;
         self.record_scheduled_export(&name, desc, params);
         let index = self.builder.add_system(&name, desc, signature);
+        if self.typed.is_some()
+            && let Some(&(expected, _)) = self.typed_scheduled.get(&name)
+            && expected != index
+        {
+            return Err(invalid(format!(
+                "`{name}` is descriptor {index}, but typed code registers descriptor {expected}"
+            )));
+        }
         self.scheduled_functions
             .insert(name, (index, desc.timer, params.to_vec()));
         Ok(())
@@ -1385,6 +1393,14 @@ impl super::Lowerer {
             self.compile_ecs_fn(prefix, &short_name, &params, &animation.body, desc, context)?;
         self.record_scheduled_export(&name, desc, &animation.params);
         let index = self.builder.add_system(&name, desc, signature);
+        if self.typed.is_some()
+            && let Some(&(expected, _)) = self.typed_scheduled.get(&name)
+            && expected != index
+        {
+            return Err(invalid(format!(
+                "`{name}` is descriptor {index}, but typed code registers descriptor {expected}"
+            )));
+        }
         self.scheduled_functions
             .insert(name, (index, false, animation.params.clone()));
         Ok(())
@@ -1488,7 +1504,7 @@ impl super::Lowerer {
             format!("{prefix}::{short_name}")
         };
         let typed = match context {
-            EcsFnContext::Scheduled => self.typed_system(&name),
+            EcsFnContext::Scheduled | EcsFnContext::Install(_) => self.typed_system(&name),
             EcsFnContext::Typed(fn_idx) => Some(fn_idx),
             _ => None,
         };

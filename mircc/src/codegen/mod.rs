@@ -164,6 +164,9 @@ pub struct Models {
     /// calls `new()` and stores each field it returns, untracked. Owned
     /// child models have their own.
     pub init_fns: bool,
+    /// The module's `#[system]` and `#[timer]` descriptors by path, with
+    /// whether each is a timer: what a typed installer registers.
+    pub scheduled: std::collections::BTreeMap<String, (u16, bool)>,
 }
 
 /// [`generate`] resolving named native types through `catalog`.
@@ -191,6 +194,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
     let role_abi = role.is_some();
     let models = role.cloned().unwrap_or_default();
     let enum_ids = models.enum_ids.clone();
+    let scheduled = models.scheduled.clone();
     // Typed ADT names are short; the role lowering keys a component of a
     // submodule by its path. A short name declared in two modules matches
     // neither.
@@ -252,6 +256,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         components,
         events,
         enum_ids,
+        scheduled,
         reprs: Vec::new(),
         const_cache: HashMap::new(),
         data_cache: HashMap::new(),
@@ -363,6 +368,8 @@ pub(crate) struct ModCx<'p> {
     /// Section indexes of module events ([`Models::events`]).
     events: HashMap<DefId, u16>,
     enum_ids: std::collections::BTreeMap<String, u16>,
+    /// [`Models::scheduled`].
+    pub(crate) scheduled: std::collections::BTreeMap<String, (u16, bool)>,
     /// Role-lowering representations of boxed model fields, by
     /// [`func::Place::Boxed`] index.
     pub(crate) reprs: Vec<boundary::Repr>,

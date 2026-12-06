@@ -1263,6 +1263,8 @@ impl FnCx<'_, '_> {
                 self.expr(&body, Some(&Ty::Bool))
             }
             "vec" => self.vec_macro(mac, expected, span),
+            // A registration of a typed `#[install]` (see `hir::install`).
+            "__mirui_setup" => self.setup_registration(&mac.tokens, span),
             // `x?` in an inlined closure body (see `rewrite_tries`).
             "__mir_try" => {
                 let parsed = (|input: syn::parse::ParseStream| {
@@ -1651,4 +1653,187 @@ fn log_macro(
             );
         }
     }))
+}
+
+use crate::hir::DefKind;
+use crate::resolve_names::{Ns, Res};
+
+impl FnCx<'_, '_> {
+    /// `__mirui_setup!(system | timer, path, args..)`: register the
+    /// module's `#[system]` or `#[timer]` at `path` with its installation
+    /// arguments, a call of the built-in `setup::{kind}::{path}`.
+    fn setup_registration(&mut self, tokens: &TokenStream, span: Span) -> Expr {
+        let parsed = (|input: syn::parse::ParseStream| {
+            let kind: syn::Ident = input.parse()?;
+            input.parse::<syn::Token![,]>()?;
+            if kind == "style_sheet" {
+                let _: TokenStream = input.parse()?;
+                return Ok((kind, None, Vec::new()));
+            }
+            let path: syn::Path = input.parse()?;
+            let mut args = Vec::new();
+            while input.parse::<Option<syn::Token![,]>>()?.is_some() {
+                if input.is_empty() {
+                    break;
+                }
+                args.push(input.parse::<syn::Expr>()?);
+            }
+            Ok((kind, Some(path), args))
+        })
+        .parse2(tokens.clone());
+        let Ok((kind, path, args)) = parsed else {
+            self.error(
+                codes::MACRO_EXPANSION,
+                span,
+                "malformed installer registration",
+            );
+            return err_expr(span);
+        };
+        let Some(path) = path else {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "`with_style_sheet` is not supported in dynamic module installers yet",
+                )
+                .help(
+                    "give the widgets their styles with `style:` in the `ui!` trees, or install \
+                     the style sheet from native code",
+                ),
+            );
+            return err_expr(span);
+        };
+        let segs: Vec<String> = path
+            .segments
+            .iter()
+            .map(|s| s.ident.unraw().to_string())
+            .collect();
+        let shown = segs.join("::");
+        let target = self
+            .cx
+            .res
+            .resolve_segments(self.module, &segs, Ns::Value)
+            .filter(|pr| pr.consumed == segs.len())
+            .and_then(|pr| match pr.res {
+                Res::Def(id) if matches!(self.cx.def(id).kind, DefKind::Fn | DefKind::RoleFn) => {
+                    Some(id)
+                }
+                _ => None,
+            });
+        // An animation is registered by its motion component (`C::system()`),
+        // which typed code may not declare; the code generator checks the
+        // name against the module's descriptors.
+        let Some(target) = target else {
+            let module = self.cx.krate.path_of(self.module);
+            let name = if module.is_empty() {
+                shown.clone()
+            } else {
+                format!("{module}::{shown}")
+            };
+            let lowered = args
+                .iter()
+                .map(|a| self.untyped_installation_arg(a))
+                .collect();
+            return mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic(format!("setup::{kind}::{name}")),
+                    args: lowered,
+                },
+                Ty::Unit,
+                span,
+            );
+        };
+        let params: Option<Vec<Ty>> = (self.cx.def(target).kind == DefKind::Fn).then(|| {
+            self.cx
+                .fn_sig(target, None)
+                .params
+                .into_iter()
+                .filter(|t| !matches!(t, Ty::Extern(x) if x.desc.name == "Entity"))
+                .collect()
+        });
+        let lowered = match params {
+            Some(params) => {
+                if params.len() != args.len() {
+                    self.error(
+                        codes::WRONG_ARG_COUNT,
+                        span,
+                        format!(
+                            "`{shown}::{kind}` takes {} argument(s) but {} were supplied",
+                            params.len(),
+                            args.len()
+                        ),
+                    );
+                    return err_expr(span);
+                }
+                args.iter()
+                    .zip(&params)
+                    .map(|(a, t)| match self.peeled_model(t) {
+                        // A model handle: any reference to the model.
+                        Some(model) => {
+                            let v = self.expr(a, None);
+                            let found = self.shallow(&v.ty);
+                            if self.peeled_model(&found) != Some(model) {
+                                let (want, got) = (self.show(t), self.show(&found));
+                                self.error(
+                                    codes::TYPE_MISMATCH,
+                                    v.span,
+                                    format!("mismatched types: expected `{want}`, found `{got}`"),
+                                );
+                            }
+                            self.setup_model(model, v.span)
+                        }
+                        None => self.expr_coerce(a, t),
+                    })
+                    .collect()
+            }
+            None => args
+                .iter()
+                .map(|a| self.untyped_installation_arg(a))
+                .collect(),
+        };
+        let name = self.cx.krate.path_of(target);
+        mk(
+            ExprKind::Call {
+                callee: Callee::Intrinsic(format!("setup::{kind}::{name}")),
+                args: lowered,
+            },
+            Ty::Unit,
+            span,
+        )
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// A module model as an installer registers it: its handle, one slot (a
+    /// reference to the model is none).
+    fn setup_model(&self, model: crate::hir::DefId, span: Span) -> Expr {
+        mk(
+            ExprKind::Call {
+                callee: Callee::Intrinsic(format!("setup::model::{}", model.0)),
+                args: Vec::new(),
+            },
+            Ty::Int(IntTy::U32),
+            span,
+        )
+    }
+
+    /// An installation argument of a registration whose parameters typed
+    /// code does not know.
+    fn untyped_installation_arg(&mut self, a: &syn::Expr) -> Expr {
+        let v = self.expr(a, None);
+        let t = self.shallow(&v.ty);
+        match self.peeled_model(&t) {
+            Some(model) => self.setup_model(model, v.span),
+            None => v,
+        }
+    }
+
+    /// The model `t` refers to, through any references.
+    fn peeled_model(&self, t: &Ty) -> Option<crate::hir::DefId> {
+        match self.shallow(t) {
+            Ty::Ref(_, inner) => self.peeled_model(&inner),
+            Ty::Adt(id) if self.cx.def(id).attrs.model => Some(id),
+            _ => None,
+        }
+    }
 }

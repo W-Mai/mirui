@@ -121,6 +121,9 @@ struct Lowerer {
     )>,
     /// Code generated from `typed`, once the model layouts are known.
     typed_module: Option<crate::codegen::CodegenModule>,
+    /// The descriptor indexes typed installers register
+    /// ([`Self::expected_scheduled`]).
+    typed_scheduled: BTreeMap<String, (u16, bool)>,
     /// Index of the first function of `typed_module`.
     typed_base: u16,
     capabilities: CapabilityMask,
@@ -161,6 +164,7 @@ impl Lowerer {
             builder: ModuleBuilder::new(),
             typed: None,
             typed_module: None,
+            typed_scheduled: BTreeMap::new(),
             typed_base: 0,
             capabilities: CapabilityMask::NONE,
             extensions: extensions.to_vec(),
@@ -1550,8 +1554,10 @@ impl Lowerer {
                 .iter()
                 .map(|(name, meta)| (name.clone(), meta.index))
                 .collect(),
+            scheduled: self.expected_scheduled(program),
             ..Default::default()
         };
+        self.typed_scheduled = models.scheduled.clone();
         for adt in tp.adts.iter().filter(|a| a.is_model) {
             let Some(meta) = self.models.get(&adt.name) else {
                 continue;
@@ -1723,6 +1729,35 @@ impl Lowerer {
             }
         }
         Some(out)
+    }
+
+    /// The descriptor index each animation (by its motion component),
+    /// `#[system]` and `#[timer]` gets, by path, with whether it is a
+    /// timer: descriptors are added for the animations, then the systems,
+    /// then the timers, in program order.
+    pub(super) fn expected_scheduled(&self, program: &ProgramIr) -> BTreeMap<String, (u16, bool)> {
+        let mut out = BTreeMap::new();
+        let mut next = 0u16;
+        for (prefix, animation) in &program.animates {
+            let name = ecs::qualify_local(prefix, &animation.component_name.to_string());
+            out.insert(name, (next, false));
+            next += 1;
+        }
+        for (prefix, system) in &program.systems {
+            out.insert(
+                ecs::qualify_local(prefix, &system.name.to_string()),
+                (next, false),
+            );
+            next += 1;
+        }
+        for (prefix, timer) in &program.timers {
+            out.insert(
+                ecs::qualify_local(prefix, &timer.name.to_string()),
+                (next, true),
+            );
+            next += 1;
+        }
+        out
     }
 
     /// The index role code calls for the typed function `name` (a model

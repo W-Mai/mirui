@@ -1673,6 +1673,23 @@ impl FnCx<'_, '_> {
     }
 
     fn call(&mut self, callee: &Callee, args: &[Expr], ret: &Ty) -> R {
+        // A module model as a typed installer passes it to a registration:
+        // its model-slot handle.
+        if let Callee::Intrinsic(name) = callee
+            && let Some(adt) = name.strip_prefix("setup::model::")
+        {
+            let adt = miril::hir::DefId(adt.parse().map_err(|_| "malformed `setup::model`")?);
+            let selector = self
+                .m
+                .model_slots(adt)
+                .ok_or("an installer registers only module models")?
+                .selector;
+            return self.emit(
+                Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+                0,
+                1,
+            );
+        }
         let rets = self.slots(ret)?;
         if let Callee::Indirect(f) = callee {
             self.expr_n(f, 1)?;
@@ -1799,6 +1816,26 @@ impl FnCx<'_, '_> {
                 let (elem, _) = self.vec_elem(&vec.ok_or("`Vec::try_reserve` takes a vector")?)?;
                 self.push_u32(u32::from(elem))?;
                 self.intrinsic(name, p16 + 1, rets)
+            }
+            Callee::Intrinsic(name) if name.starts_with("setup::") => {
+                // A typed installer's registration: the descriptor with its
+                // installation arguments.
+                let rest = &name["setup::".len()..];
+                let (kind, path) = rest.split_once("::").ok_or("malformed registration")?;
+                let timer = kind == "timer";
+                let &(index, _) = self
+                    .m
+                    .scheduled
+                    .get(path)
+                    .filter(|(_, t)| *t == timer)
+                    .ok_or_else(|| format!("`{path}` is not a `#[{kind}]` of this module"))?;
+                let op = if timer {
+                    Op::SetupAddTimer
+                } else {
+                    Op::SetupAddSystem
+                };
+                let argc = u8::try_from(params).map_err(|_| "too many installation arguments")?;
+                self.emit(Inst::new(op, argc, index), params, 0)
             }
             Callee::Intrinsic(name) => self.intrinsic(name, p16, rets),
             Callee::Indirect(_) => {

@@ -11,6 +11,7 @@ pub mod compose;
 pub mod derive;
 mod impl_trait;
 pub mod include;
+pub mod install;
 pub mod macros;
 pub mod prelude;
 pub mod system;
@@ -119,7 +120,8 @@ pub struct DefAttrs {
     /// `#[lang = ".."]`: a prelude item the type checker refers to by name.
     pub lang: Option<String>,
     pub is_const_fn: bool,
-    /// A `#[system]` the typed pipeline compiles (see [`system::typed`]).
+    /// A `#[system]`, `#[timer]`, `#[event]` or `#[install]` the typed
+    /// pipeline compiles (see [`system::typed`], [`install::desugar`]).
     pub system: bool,
     /// `#[component]` on a struct.
     pub component: bool,
@@ -769,6 +771,14 @@ impl Builder<'_> {
                 }
             }
             Item::Fn(f) => {
+                if has_attr(&f.attrs, "install") {
+                    compose::registered_niches(&f.block, &mut self.niches.installed);
+                }
+                let (f, install) =
+                    match self.components.last().and_then(|c| install::desugar(&f, c)) {
+                        Some(g) => (g, true),
+                        None => (f, false),
+                    };
                 let system = self
                     .components
                     .last()
@@ -777,9 +787,6 @@ impl Builder<'_> {
                     .components
                     .last()
                     .is_some_and(|c| compose::typed(&f, c, &self.described, &self.niches));
-                if has_attr(&f.attrs, "install") {
-                    compose::registered_niches(&f.block, &mut self.niches.installed);
-                }
                 if !system && !compose && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
                     if has_attr(&f.attrs, "compose")
                         && let Some(locals) = self.components.last()
@@ -802,7 +809,7 @@ impl Builder<'_> {
                 }
                 self.check_fn_sig(file, &f.sig);
                 let attrs = DefAttrs {
-                    system,
+                    system: system || install,
                     compose,
                     ..fn_attrs(&f.attrs, &f.sig)
                 };
