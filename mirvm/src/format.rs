@@ -12,19 +12,8 @@ use crate::error::VerifyError;
 use crate::val::{Val, ValTag};
 
 /// Revision of the MRVM layout inside major [`MODULE_FORMAT_MAJOR`]. Modules
-/// with any other revision are rejected: revision 1 introduced slot-width
-/// function headers, typed numeric instructions, constant data, references
-/// and native calls; revision 2 added Model initialisers and persistence;
-/// revision 5 added the option arguments of a described event binding;
-/// revision 6 added `RebuildBranch`; revision 7 the capture record of an
-/// event binding; revision 8 `BindStatefulProp`; revision 9 the event
-/// payload slots `LoadEventField` 5 to 12 read; revision 10 the `lang`
-/// intrinsics `Vec::take_at` and `Vec::drain_settle`, which renumber the
-/// intrinsics after them; revision 11 the owned children of a model schema;
-/// revision 12 the `lang` intrinsic `Vec::try_reserve`; revision 13 plain
-/// slots as module-local component fields; revision 14 owned model lists in a
-/// model schema.
-pub const MRVM_FORMAT_MINOR: u16 = 17;
+/// with any other revision are rejected.
+pub const MRVM_FORMAT_MINOR: u16 = 0;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.

@@ -895,10 +895,10 @@ fn other_format_revisions_are_rejected() {
     );
     let mut bytes = b.encode();
     assert!(verify_module(&bytes, &VerifyLimits::default()).is_ok());
-    bytes[6..8].copy_from_slice(&0u16.to_le_bytes());
+    bytes[6..8].copy_from_slice(&1u16.to_le_bytes());
     assert!(matches!(
         verify_module(&bytes, &VerifyLimits::default()),
-        Err(VerifyError::UnsupportedVersion { minor: 0, .. })
+        Err(VerifyError::UnsupportedVersion { minor: 1, .. })
     ));
 }
 
