@@ -31,6 +31,18 @@ pub(crate) struct RowAlias {
     mutable: bool,
 }
 
+impl RowAlias {
+    /// The read-only row a native call lends (`ctx.style()`), on the entity
+    /// in `entity`.
+    pub(crate) fn lent(entity: LocalId, comp: CompRef) -> Self {
+        Self {
+            entity,
+            comp,
+            mutable: false,
+        }
+    }
+}
+
 impl FnCx<'_, '_> {
     /// Bind the `query!`, `res!` and `commands!` parameters of a
     /// `#[system]`; the result reads the resources when the system starts.

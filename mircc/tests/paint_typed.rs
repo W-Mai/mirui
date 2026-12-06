@@ -1,7 +1,7 @@
 //! Paint functions compiled by the typed pipeline draw what the same
 //! functions draw natively: fills, borders, lines, filled and stroked paths
 //! (constant and local dash patterns), a border of the painted entity's
-//! style read through `ctx.style()`, a clip path whose body draws through
+//! style read through `ctx.style()` and a name bound to it, a clip path whose body draws through
 //! the scope's own context, and an explicitly clipped draw. Once warm, a
 //! frame of a typed paint allocates nothing, as the native one does not:
 //! a path of a constant is kept with the constant.
@@ -119,8 +119,9 @@ paint_fns! {
 
     pub fn styled(ctx: &mut PaintCtx) {
         let width = ctx.style().border_width;
-        let radius = ctx.style().border_radius;
-        let clip = ctx.style().clip_children;
+        let style = ctx.style();
+        let radius = style.border_radius;
+        let clip = style.clip_children;
         ctx.draw(&DrawCommand::Border {
             area: ctx.rect(),
             transform: ctx.transform(),
@@ -306,9 +307,10 @@ fn undescribed_paint_items_are_refused_with_their_help() {
             "ctx.draw(&DrawCommand::GlyphRun { opa: 255 });",
             COMMANDS[0].1,
         ),
-        // The style is the painted entity's row, read through its fields.
+        // A `&Style` parameter may hold a style value, not a row.
         (
-            "let style = ctx.style(); let _ = style.border_width;",
+            "let _ = width(ctx.style()); } \
+             fn width(style: &mirui::ui::Style) -> mirui::types::Fixed { style.border_width",
             "`ctx.style().border_width`",
         ),
     ];

@@ -1063,8 +1063,59 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             None => (None, None),
         };
+        let mut init = init;
+        if otherwise.is_none()
+            && let Some(stmt) = self.let_lent_row(pat_syn, &mut init)
+        {
+            return stmt;
+        }
+        self.let_rest(pat_syn, &ty, init, otherwise, span)
+    }
+
+    /// `let name = ctx.style();`: the name stands for the row the call
+    /// lends, as a query row's name does; the statement binds the entity
+    /// the row is read on.
+    fn let_lent_row(&mut self, pat: &syn::Pat, init: &mut Option<Expr>) -> Option<Stmt> {
+        let syn::Pat::Ident(pi) = pat else {
+            return None;
+        };
+        if pi.by_ref.is_some() || pi.subpat.is_some() {
+            return None;
+        }
+        let lent = matches!(init, Some(Expr { kind: ExprKind::Block(Block { stmts, tail: Some(t) }), .. })
+            if stmts.len() == 1
+                && matches!(t.kind, ExprKind::ComponentRow { comp: CompRef::Native(_), .. }));
+        if !lent {
+            return None;
+        }
+        let ExprKind::Block(Block {
+            mut stmts,
+            tail: Some(row),
+        }) = init.take()?.kind
+        else {
+            unreachable!("checked above")
+        };
+        let ExprKind::ComponentRow { entity, comp } = row.kind else {
+            unreachable!("checked above")
+        };
+        let name = pi.ident.unraw().to_string();
+        let id = self.new_local(&name, row.ty, false, row.span);
+        self.rows
+            .insert(id, super::system::RowAlias::lent(entity, comp));
+        self.bind_name(&name, id);
+        stmts.pop()
+    }
+
+    fn let_rest(
+        &mut self,
+        pat_syn: &syn::Pat,
+        ty: &Ty,
+        init: Option<Expr>,
+        otherwise: Option<Box<Expr>>,
+        span: Span,
+    ) -> Stmt {
         let first = self.locals.len();
-        let pat = self.pat(pat_syn, &ty);
+        let pat = self.pat(pat_syn, ty);
         if init.is_none() {
             let depth = self.loop_depth();
             for i in first..self.locals.len() {
@@ -2924,7 +2975,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 {
                     d = d.help(format!(
                         "the fields of a component are read on its row: a query row, or \
-                         `ctx.style()` itself (`ctx.style().{name}`)"
+                         `ctx.style()` and a name bound to it (`ctx.style().{name}`); a \
+                         `&{ty}` parameter may hold a `{ty}` value, which has no fields to read",
+                        ty = x.desc.name
                     ));
                 }
                 self.push_diag(d);
