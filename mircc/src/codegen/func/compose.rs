@@ -940,8 +940,8 @@ impl<'m, 'p> FnCx<'m, 'p> {
             code: Vec::new(),
             depth: 0,
             max_depth: 0,
-            local_off: Vec::new(),
-            next_local: u32::from(params),
+            local_off: Default::default(),
+            next_local: std::cell::Cell::new(u32::from(params)),
             loops: Vec::new(),
             reachable: true,
             ret_slots,
@@ -980,23 +980,20 @@ impl<'m, 'p> FnCx<'m, 'p> {
     }
 
     /// A function with `params` parameter slots and the locals of compose
-    /// `id` after them, none of them loaded yet.
+    /// `id` after them, none of them loaded yet. A local gets its slots when
+    /// the function first uses it: each of a compose's functions uses few of
+    /// its locals.
     fn compose_frame(m: &'m mut ModCx<'p>, id: FnId, params: u16) -> R<Self> {
         let body = &m.program().func(id).body;
-        let mut local_off = vec![u16::MAX; body.locals.len()];
-        let mut next = u32::from(params);
-        for (i, decl) in body.locals.iter().enumerate() {
-            local_off[i] = u16::try_from(next).map_err(|_| "more than 65535 local slots")?;
-            next += u32::from(m.slots(&decl.ty)?);
-        }
+        let local_off = vec![u16::MAX; body.locals.len()];
         let locals_ty = body.locals.iter().map(|l| l.ty.clone()).collect();
         Ok(FnCx {
             m,
             code: Vec::new(),
             depth: 0,
             max_depth: 0,
-            local_off,
-            next_local: next,
+            local_off: std::cell::RefCell::new(local_off),
+            next_local: std::cell::Cell::new(u32::from(params)),
             loops: Vec::new(),
             reachable: true,
             ret_slots: 0,
@@ -1007,7 +1004,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
     }
 
     fn finish(self, name: String, source: FnId, flags: u16, param_slots: u16) -> R<CodegenFn> {
-        let local_slots = u16::try_from(self.next_local)
+        let local_slots = u16::try_from(self.next_local.get())
             .map_err(|_| "more than 65535 local slots".to_string())?;
         let max_stack =
             u16::try_from(self.max_depth).map_err(|_| "operand stack too deep".to_string())?;

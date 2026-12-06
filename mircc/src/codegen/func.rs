@@ -132,8 +132,10 @@ pub(super) struct FnCx<'m, 'p> {
     pub code: Vec<Inst>,
     pub depth: u32,
     max_depth: u32,
-    local_off: Vec<u16>,
-    next_local: u32,
+    /// Each local's first slot; `u16::MAX` until a compose frame's local
+    /// is first used, when it gets its slots.
+    local_off: std::cell::RefCell<Vec<u16>>,
+    next_local: std::cell::Cell<u32>,
     loops: Vec<LoopCx>,
     /// Whether the next emitted instruction can execute.
     pub reachable: bool,
@@ -188,8 +190,8 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         code: Vec::new(),
         depth: 0,
         max_depth: 0,
-        local_off,
-        next_local: next,
+        local_off: std::cell::RefCell::new(local_off),
+        next_local: std::cell::Cell::new(next),
         loops: Vec::new(),
         reachable: true,
         ret_slots,
@@ -201,8 +203,8 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     if cx.reachable {
         cx.ret()?;
     }
-    let local_slots =
-        u16::try_from(cx.next_local).map_err(|_| "more than 65535 local slots".to_string())?;
+    let local_slots = u16::try_from(cx.next_local.get())
+        .map_err(|_| "more than 65535 local slots".to_string())?;
     let max_stack =
         u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
     Ok(CodegenFn {
@@ -236,8 +238,8 @@ pub(super) fn compile_role_entry(
         code: Vec::new(),
         depth: 0,
         max_depth: 0,
-        local_off: Vec::new(),
-        next_local: u32::from(arity),
+        local_off: Default::default(),
+        next_local: std::cell::Cell::new(u32::from(arity)),
         loops: Vec::new(),
         reachable: true,
         ret_slots: outer_ret,
@@ -259,8 +261,8 @@ pub(super) fn compile_role_entry(
         cx.boxed(ret)?;
     }
     cx.emit(Inst::op(Op::Ret), u32::from(outer_ret), 0)?;
-    let local_slots =
-        u16::try_from(cx.next_local).map_err(|_| "more than 65535 local slots".to_string())?;
+    let local_slots = u16::try_from(cx.next_local.get())
+        .map_err(|_| "more than 65535 local slots".to_string())?;
     let max_stack =
         u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
     Ok(CodegenFn {
@@ -295,8 +297,8 @@ pub(super) fn compile_model_init(
         code: Vec::new(),
         depth: 0,
         max_depth: 0,
-        local_off: Vec::new(),
-        next_local: 0,
+        local_off: Default::default(),
+        next_local: Default::default(),
         loops: Vec::new(),
         reachable: true,
         ret_slots: 0,
@@ -330,8 +332,8 @@ pub(super) fn compile_model_init(
         }
     }
     cx.emit(Inst::op(Op::Ret), 0, 0)?;
-    let local_slots =
-        u16::try_from(cx.next_local).map_err(|_| "more than 65535 local slots".to_string())?;
+    let local_slots = u16::try_from(cx.next_local.get())
+        .map_err(|_| "more than 65535 local slots".to_string())?;
     let max_stack =
         u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
     let name = format!("{}#init", cx.m.adt_name(adt));
@@ -400,19 +402,23 @@ impl FnCx<'_, '_> {
     }
 
     pub fn alloc_temp(&mut self, slots: u16) -> R<u16> {
-        let o = u16::try_from(self.next_local).map_err(|_| "more than 65535 local slots")?;
-        self.next_local += u32::from(slots);
+        let next = self.next_local.get();
+        let o = u16::try_from(next).map_err(|_| "more than 65535 local slots")?;
+        self.next_local.set(next + u32::from(slots));
         Ok(o)
     }
 
     pub fn local(&self, id: LocalId) -> R<(u16, &Ty)> {
-        match (
-            self.local_off.get(id.0 as usize),
-            self.locals_ty.get(id.0 as usize),
-        ) {
-            (Some(&o), Some(t)) => Ok((o, t)),
-            _ => Err(format!("unknown local #{}", id.0)),
+        let unknown = || format!("unknown local #{}", id.0);
+        let t = self.locals_ty.get(id.0 as usize).ok_or_else(unknown)?;
+        let mut offsets = self.local_off.borrow_mut();
+        let o = offsets.get_mut(id.0 as usize).ok_or_else(unknown)?;
+        if *o == u16::MAX {
+            let next = self.next_local.get();
+            *o = u16::try_from(next).map_err(|_| "more than 65535 local slots")?;
+            self.next_local.set(next + u32::from(self.m.slots(t)?));
         }
+        Ok((*o, t))
     }
 
     pub fn slots(&self, ty: &Ty) -> R<u16> {
