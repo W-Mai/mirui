@@ -1264,6 +1264,7 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
 
     let compile = |src: &str| {
         let out = mircc::Compiler::new()
+            .with_new_pipeline()
             .with_module_name("mig")
             .compile_str(src)
             .expect("compile");
@@ -1278,7 +1279,7 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
         pub struct Telemetry {
             #[observe] pub rpm: i32,
             #[observe] pub mode: DriveMode,
-            #[observe] pub status: Str,
+            #[observe] pub status: &'static str,
             #[observe] pub flag: i32,
             #[observe] pub opt_num: Option<i32>,
         }
@@ -1335,7 +1336,7 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
     // - Prepend a new `#[model]` (`Config`) above `Telemetry` (must NOT steal `Telemetry`'s slot!)
     // - Prepend a new `enum` (`Extra`) above `DriveMode` (shifts `DriveMode` type_id 0 -> 1)
     // - Change `flag: i32` -> `flag: Option<bool>` and `opt_num: Option<i32>` -> `opt_num: i32`
-    // - Keep `status: Str` (must preserve `"Running"`, NOT reset to `"Idle"`!)
+    // - Keep `status: &'static str` (must preserve `"Running"`, NOT reset to `"Idle"`!)
     let v2 = r#"
         pub enum Extra { A, B }
         #[derive(Clone, Copy, PartialEq)]
@@ -1354,7 +1355,7 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
         pub struct Telemetry {
             #[observe] pub rpm: i32,
             #[observe] pub mode: DriveMode,
-            #[observe] pub status: Str,
+            #[observe] pub status: &'static str,
             #[observe] pub flag: Option<bool>,
             #[observe] pub opt_num: i32,
         }

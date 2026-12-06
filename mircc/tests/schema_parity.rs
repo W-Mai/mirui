@@ -236,22 +236,40 @@ fn easing_and_theme_names_match_core() {
 }
 
 #[test]
-fn compiler_encodes_builtin_theme_tokens() {
+fn every_builtin_theme_token_reaches_the_style() {
+    use mirui::app::App;
+    use mirui::ui::{ColorToken, ThemedColor};
+    use mirvm::{MirvmAppExt, VmRuntime};
+
     let mut source = String::from("#[compose(export)] pub fn palette() { ui! { Column {\n");
     for &(_, name) in BUILTIN_COLOR_TOKENS {
         writeln!(source, "View(bg_color: ColorToken::{name})").unwrap();
     }
     source.push_str("} } }");
 
-    let output = mircc::Compiler::new().compile_str(&source).unwrap();
-    let module =
-        mirvm::format::verify_module(&output.mrvm_bytes, &mirvm::format::VerifyLimits::default())
-            .unwrap();
-    for &(id, name) in BUILTIN_COLOR_TOKENS {
-        let expected = mirvm::Val::builtin_color_token(id);
-        assert!(
-            (0..module.const_count()).any(|index| module.get_const(index) == Some(expected)),
-            "bytecode has no constant for ColorToken::{name}"
+    let output = mircc::Compiler::new()
+        .with_new_pipeline()
+        .compile_str(&source)
+        .unwrap();
+    let module = mirvm::Module::from_mrvm(output.mrvm_bytes).unwrap();
+    let mut app = App::headless(32, 32);
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut app.world, root, id, "palette", &[]).unwrap();
+    let column = app.world.get::<mirui::ui::Children>(root).unwrap().0[0];
+    let views = app
+        .world
+        .get::<mirui::ui::Children>(column)
+        .unwrap()
+        .0
+        .clone();
+    assert_eq!(views.len(), BUILTIN_COLOR_TOKENS.len());
+    for (&(id, name), view) in BUILTIN_COLOR_TOKENS.iter().zip(views) {
+        let style = app.world.get::<mirui::ui::Style>(view).unwrap();
+        assert_eq!(
+            style.bg_color,
+            Some(ThemedColor::Token(ColorToken::from(id))),
+            "ColorToken::{name}"
         );
     }
 }
