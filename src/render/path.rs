@@ -2,7 +2,7 @@ use crate::types::{Fixed, Point, Rect};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 
-mod store;
+pub(crate) mod store;
 
 pub(crate) use store::PathSubscription;
 pub use store::{PathId, PathRevision, PathStore, PathStoreError};

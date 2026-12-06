@@ -8,6 +8,7 @@ use crate::ecs::world::WorldId;
 
 const NO_SLOT: u32 = u32::MAX;
 
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct PathId {
     slot: u32,
@@ -27,6 +28,7 @@ impl PathRevision {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathStoreError {
     Allocation,

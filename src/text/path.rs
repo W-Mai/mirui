@@ -8,6 +8,7 @@ use crate::types::fixed::{from_textflow, to_textflow};
 #[cfg(test)]
 use crate::ui::dirty::Dirty;
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum PathDirection {
     #[default]
@@ -28,6 +29,7 @@ pub struct TextPath {
     seam: Option<Fixed>,
 }
 
+#[mirui::native]
 impl TextPath {
     pub const fn new(path: PathId) -> Self {
         Self {
@@ -104,6 +106,7 @@ impl TextPath {
     }
 }
 
+#[mirui::native]
 impl From<PathId> for TextPath {
     fn from(path: PathId) -> Self {
         Self::new(path)
@@ -194,6 +197,7 @@ impl World {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathAccessError {
     StoreUnavailable,

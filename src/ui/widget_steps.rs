@@ -8,7 +8,8 @@ use alloc::string::String;
 
 use crate::ecs::{Entity, World};
 use crate::render::font::FontToken;
-use crate::text::TextPath;
+use crate::render::path::{Path, PathCmd, PathId};
+use crate::text::{PathAccessError, TextPath};
 use crate::types::Fixed;
 use crate::ui::FontSize;
 use crate::ui::id::IdMap;
@@ -100,6 +101,26 @@ pub fn font_size(world: &mut World, entity: Entity, size: impl Into<FontSize>) {
 #[mirui::native(path = "__macro_support::widget")]
 pub fn text_path(world: &mut World, entity: Entity, path: impl Into<TextPath>) {
     WidgetBuilder::from_entity(world, entity).text_path(path);
+}
+
+/// `cx.paths().insert_static(commands)` in a `#[compose]`: the path of the
+/// constant `commands` in the path store.
+#[mirui::native(path = "__macro_support::widget")]
+pub fn insert_static_path(
+    world: &mut World,
+    commands: &'static [PathCmd],
+) -> Result<PathId, PathAccessError> {
+    world.paths().insert_static(commands)
+}
+
+/// `cx.paths().insert(path)` in a `#[compose]`: `path` in the path store,
+/// where it can be edited.
+#[mirui::native(
+    path = "__macro_support::widget",
+    no_panic = "PathAccess::insert reports a missing or full store as an error"
+)]
+pub fn insert_path(world: &mut World, path: Path) -> Result<PathId, PathAccessError> {
+    world.paths().insert(path)
 }
 
 /// The widget registered under `id` in the [`IdMap`], as `ui!` resolves an

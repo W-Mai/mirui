@@ -256,8 +256,8 @@ pub mod __macro_support {
         };
         pub use crate::ui::widget_steps::{
             bg_color, border, border_color, border_radius, border_width, build_reserved,
-            clip_children, find_by_id, font, font_size, layout, reserve, spawn, text_color,
-            text_path,
+            clip_children, find_by_id, font, font_size, insert_path, insert_static_path, layout,
+            reserve, spawn, text_color, text_path,
         };
     }
     pub use crate::ui::delivery::{
