@@ -1,7 +1,7 @@
 //! `let` statements before the `ui!` of a typed `#[compose]`: they run
 //! once when the compose is mounted, as the native function body does, and
 //! the tree reads their values in static attributes, `$` bindings, text and
-//! handlers.
+//! handlers. Only the locals the tree reads are kept for it.
 
 mod support;
 
@@ -28,6 +28,10 @@ crate::dual_module!(module {
         pub fn bump(&mut self) {
             self.n += 2;
         }
+
+        pub fn add(&mut self, d: i32) {
+            self.n += d;
+        }
     }
 
     fn doubled(v: i32) -> i32 {
@@ -40,12 +44,14 @@ crate::dual_module!(module {
         let (wide, tall) = (base + 10, k + 4);
         let start = m.n();
         let label = if k > 2 { "big" } else { "small" };
+        let unused = doubled(label.len() as i32);
+        let step = k * 10 + unused - unused;
         ui! {
             Column {
                 View (id: "fixed", width: base, height: tall)
                 View (id: "live", height: 4, width: $ m.n() * 3 + wide)
                 Text (id: "label", capacity: 32, "{} {} {}", label, start, base)
-                Button (id: "go", "go") on Tap { m.bump(); }
+                Button (id: "go", "go") on Tap { m.add(step); }
             }
         }
     }
@@ -85,6 +91,8 @@ fn lets_run_once_at_mount_like_native() {
             if round > 0 {
                 mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
                 vm.call_model_method(id, slot, "bump", &[]).unwrap();
+                support::tap(&mut native, "go");
+                support::tap(&mut vm, "go");
             }
             native.step();
             vm.step();

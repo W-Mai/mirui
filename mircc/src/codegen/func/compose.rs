@@ -53,7 +53,7 @@ fn param_slots(m: &ModCx<'_>, id: FnId) -> R<u16> {
 
 /// The locals a compose forwards, with the compose argument index of their
 /// first slot: its parameters other than models, then the locals its body's
-/// `let` statements bind.
+/// `let` statements bind that the tree uses.
 fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
     let def = m.program().func(id);
     let models = model_params(m, id);
@@ -67,10 +67,18 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
         out.push((*l, next, n));
         next += n;
     }
-    let (lets, _) = body_parts(m, id)?;
+    let (lets, tree) = body_parts(m, id)?;
+    let mut used = std::collections::BTreeSet::new();
+    for e in tree.exprs() {
+        crate::codegen::walk_expr(e, &mut |x| {
+            if let ExprKind::Local(l) = x.kind {
+                used.insert(l);
+            }
+        });
+    }
     for stmt in &lets {
         if let Stmt::Let { pat, .. } = stmt {
-            for l in pat.bindings() {
+            for l in pat.bindings().into_iter().filter(|l| used.contains(l)) {
                 let n = m.slots(&def.body.locals[l.0 as usize].ty)?;
                 out.push((l, next, n));
                 next += n;
@@ -150,7 +158,9 @@ pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) ->
         let (off, _) = cx.local(local)?;
         cx.load_local(off, n)?;
     }
-    cx.store_local(1 + params, total - params)?;
+    if total > params {
+        cx.store_local(1 + params, total - params)?;
+    }
     cx.load_local(0, 1)?;
     cx.emit(Inst::new(Op::MountBlueprint, total as u8, bp), 1, 1)?;
     cx.ret_slots = 1;
