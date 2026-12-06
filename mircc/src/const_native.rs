@@ -221,7 +221,8 @@ fn val(r: RawSlot) -> Val {
 }
 
 /// [`ApiCatalog`] over borrowed descriptions that also runs `const`
-/// callables of the namespaces whose thunks are linked into the compiler.
+/// callables of the namespaces whose thunks are linked into the compiler:
+/// `mirui` and the namespaces this build of it links beside it.
 pub(crate) struct ConstCatalog<'a> {
     apis: &'a [&'static ApiDescription],
     linked: Vec<(&'static str, Vec<Thunk<ConstAbi>>)>,
@@ -229,11 +230,17 @@ pub(crate) struct ConstCatalog<'a> {
 
 impl<'a> ConstCatalog<'a> {
     pub(crate) fn new(apis: &'a [&'static ApiDescription]) -> Self {
-        let mirui = mirui::api::Mirui::description().namespace;
-        Self {
-            apis,
-            linked: vec![(mirui, mirui::api::Mirui::thunks::<ConstAbi>())],
+        struct Link<'l>(&'l mut Vec<(&'static str, Vec<Thunk<ConstAbi>>)>);
+        impl mirui::api::FeatureApiVisitor for Link<'_> {
+            fn visit<N: NativeApi>(&mut self) {
+                self.0
+                    .push((N::description().namespace, N::thunks::<ConstAbi>()));
+            }
         }
+        let mirui = mirui::api::Mirui::description().namespace;
+        let mut linked = vec![(mirui, mirui::api::Mirui::thunks::<ConstAbi>())];
+        mirui::api::visit_feature_apis(&mut Link(&mut linked));
+        Self { apis, linked }
     }
 
     /// Slot width of a value of `ty` crossing the call, for the types a

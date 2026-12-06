@@ -7,12 +7,14 @@ use crate::render::raster::FillRule;
 use crate::render::scene::{PosedGlyphBuffer, ResourceRef, Scene, SceneOp};
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D, fixed::storage};
 
+#[mirui::native(name = "From_MirxFixed_for_Fixed")]
 impl From<mirx::types::Fixed> for Fixed {
     fn from(v: mirx::types::Fixed) -> Self {
         storage::from_mirx(v)
     }
 }
 
+#[mirui::native(name = "From_Fixed_for_MirxFixed")]
 impl From<Fixed> for mirx::types::Fixed {
     fn from(v: Fixed) -> Self {
         storage::to_mirx(v)
@@ -31,6 +33,7 @@ impl From<Fixed64> for mirx::types::Fixed64 {
     }
 }
 
+#[mirui::native(name = "From_MirxPoint_for_Point")]
 impl From<mirx::types::Point> for Point {
     fn from(p: mirx::types::Point) -> Self {
         Self {
@@ -40,6 +43,7 @@ impl From<mirx::types::Point> for Point {
     }
 }
 
+#[mirui::native(name = "From_Point_for_MirxPoint")]
 impl From<Point> for mirx::types::Point {
     fn from(p: Point) -> Self {
         Self {
@@ -71,6 +75,7 @@ impl From<Rect> for mirx::types::Rect {
     }
 }
 
+#[mirui::native(name = "From_MirxTransform_for_Transform")]
 impl From<mirx::types::Transform> for Transform {
     fn from(t: mirx::types::Transform) -> Self {
         Self {
@@ -84,6 +89,7 @@ impl From<mirx::types::Transform> for Transform {
     }
 }
 
+#[mirui::native(name = "From_Transform_for_MirxTransform")]
 impl From<Transform> for mirx::types::Transform {
     fn from(t: Transform) -> Self {
         Self {
@@ -129,6 +135,7 @@ impl From<Transform3D> for mirx::types::Transform3D {
     }
 }
 
+#[mirui::native(name = "From_MirxColor_for_Color")]
 impl From<mirx::types::Color> for Color {
     fn from(c: mirx::types::Color) -> Self {
         Self {
@@ -140,6 +147,7 @@ impl From<mirx::types::Color> for Color {
     }
 }
 
+#[mirui::native(name = "From_Color_for_MirxColor")]
 impl From<Color> for mirx::types::Color {
     fn from(c: Color) -> Self {
         Self {

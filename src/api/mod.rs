@@ -37,6 +37,7 @@ mod erased;
 mod fmt;
 mod impls;
 mod manifest;
+mod mirx;
 mod route;
 
 pub use abi::CLOSURE_SLOTS as __CLOSURE_SLOTS;
@@ -51,6 +52,7 @@ pub use manifest::Mirui;
 pub use manifest::MiruiAudio;
 #[cfg(feature = "persistence")]
 pub use manifest::MiruiPersistence;
+pub use manifest::Mirx;
 pub use mirui_schema::api::*;
 pub use route::{
     ApiEventHost, ApiEventOptions, ApiEventSource, ApiRoute, bind_event as __bind_event,
@@ -69,10 +71,12 @@ pub trait FeatureApiVisitor {
     fn visit<N: NativeApi>(&mut self);
 }
 
-/// Visit each feature namespace this build links (`mirui_persistence` with
-/// the `persistence` feature), so a compiler's catalog and a runtime's
-/// registry hold the same namespaces as the native build.
+/// Visit each namespace this build links beside `mirui`: `mirx`'s value
+/// types, and `mirui_persistence` with the `persistence` feature, so a
+/// compiler's catalog and a runtime's registry hold the same namespaces as
+/// the native build.
 pub fn visit_feature_apis(visitor: &mut impl FeatureApiVisitor) {
+    visitor.visit::<Mirx>();
     #[cfg(feature = "persistence")]
     visitor.visit::<MiruiPersistence>();
     let _ = visitor;

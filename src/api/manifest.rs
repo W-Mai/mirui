@@ -563,6 +563,39 @@ crate::native_manifest! {
     ];
 }
 
+// The value types of the `mirx` crate, which typed code names at their
+// `mirx` paths (see `super::mirx`).
+crate::native_manifest! {
+    pub Mirx;
+    namespace = "mirx";
+    mount = "mirx";
+    version = 1;
+    types: [
+        crate::api::mirx::MirxFixed,
+        crate::api::mirx::MirxColor,
+        crate::api::mirx::MirxPoint,
+        crate::api::mirx::MirxTransform,
+        crate::api::mirx::MirxGradientStop,
+        crate::api::mirx::MirxLineCap,
+        crate::api::mirx::MirxLineJoin,
+        crate::api::mirx::MirxSpreadMode,
+        crate::api::mirx::MirxGradientUnits,
+    ];
+    impls: [
+        crate::api::mirx::MirxFixed,
+        crate::api::mirx::MirxColor,
+        crate::api::mirx::MirxTransform,
+        crate::render::mirx_convert::From_MirxFixed_for_Fixed,
+        crate::render::mirx_convert::From_Fixed_for_MirxFixed,
+        crate::render::mirx_convert::From_MirxPoint_for_Point,
+        crate::render::mirx_convert::From_Point_for_MirxPoint,
+        crate::render::mirx_convert::From_MirxTransform_for_Transform,
+        crate::render::mirx_convert::From_Transform_for_MirxTransform,
+        crate::render::mirx_convert::From_MirxColor_for_Color,
+        crate::render::mirx_convert::From_Color_for_MirxColor,
+    ];
+}
+
 #[cfg(feature = "audio")]
 crate::native_manifest! {
     pub MiruiAudio;
