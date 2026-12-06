@@ -1,0 +1,94 @@
+//! A typed `#[compose]` handler capturing a `Signal` it made: the binding
+//! keeps the signal as a native closure keeps its clone, the handler calls
+//! its described methods on every run, and each run's handle is released
+//! when the run ends.
+
+mod support;
+
+use std::rc::Rc;
+
+use mircc::Compiler;
+use mirui::app::App;
+use mirvm::ModulePackage;
+use mirvm::runtime::{MirvmAppExt, VmRuntime};
+use support::{Headless, tap, text};
+
+const SOURCE: &str = r#"
+    #[compose(export)]
+    pub fn panel() -> Entity {
+        let s = Signal::new(0);
+        ui! {
+            Column () {
+                Text (id: "t", text: $ s.get())
+                Button (id: "go", "go") on Tap { s.set(s.get() + 1); }
+            }
+        }
+    }
+
+    #[compose(export)]
+    pub fn wide() -> Entity {
+        let s = Signal::new(0);
+        let (a, b, c, d) = (1, 2, 3, 4);
+        ui! {
+            Column () {
+                Text (id: "t", text: $ s.get())
+                Button (id: "go", "go") on Tap { s.set(s.get() + a + b + c + d); }
+            }
+        }
+    }
+"#;
+
+fn mounted(compose: &str) -> Headless {
+    let out = Compiler::new()
+        .with_new_pipeline()
+        .compile_str(SOURCE)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let bytes: Rc<[u8]> = Rc::from(ModulePackage::new(out.mrvm_bytes).encode_mirx().unwrap());
+    let module = mirvm::Module::from_mirx(bytes).unwrap();
+    let mut app: Headless = App::headless(240, 160);
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).expect("load").id();
+    VmRuntime::mount(&mut app.world, root, id, compose, &[]).expect("mount");
+    app.step();
+    assert_eq!(text(&app.world, "t"), "0");
+    app
+}
+
+fn handles(app: &Headless) -> usize {
+    app.world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .native_handle_counts()
+        .0
+}
+
+#[test]
+fn a_handler_keeps_the_signal_it_captured() {
+    let mut app = mounted("panel");
+
+    tap(&mut app, "go");
+    app.step();
+    assert_eq!(text(&app.world, "t"), "1");
+    let after_one = handles(&app);
+    for _ in 0..4 {
+        tap(&mut app, "go");
+        app.step();
+    }
+    assert_eq!(text(&app.world, "t"), "5");
+    assert_eq!(handles(&app), after_one, "each run's handle is released");
+}
+
+/// Five captures go into one capture record; the signal among them is kept
+/// the same way.
+#[test]
+fn a_capture_record_keeps_the_signal_it_holds() {
+    let mut app = mounted("wide");
+    tap(&mut app, "go");
+    app.step();
+    assert_eq!(text(&app.world, "t"), "10");
+    let after_one = handles(&app);
+    tap(&mut app, "go");
+    app.step();
+    assert_eq!(text(&app.world, "t"), "20");
+    assert_eq!(handles(&app), after_one);
+}

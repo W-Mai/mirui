@@ -60,7 +60,7 @@ use crate::error::VmError;
 use crate::exec::ExecContext;
 use crate::format::ModuleView;
 use crate::linker::{EventBindTarget, ModuleRegistry, spawn_widget_entity};
-use crate::runtime::{VmRuntime, install_pending_effects, record_app_listener};
+use crate::runtime::{CaptureRecord, VmRuntime, install_pending_effects, record_app_listener};
 use crate::val::{ScratchBuf, Val, ValTag, decode_wire};
 
 /// Register mirui’s built-in widgets, events, and enchants.
@@ -573,12 +573,12 @@ fn invoke_event_fn(
         event_origin,
         commands,
         event,
-        &[],
+        None,
     )
 }
 
-/// [`invoke_event_fn`] whose handler takes `args`: the binding's capture
-/// record.
+/// [`invoke_event_fn`] whose handler takes the binding's capture record as
+/// its arguments.
 #[allow(clippy::too_many_arguments)]
 fn invoke_event_fn_with(
     world: &mut World,
@@ -588,7 +588,7 @@ fn invoke_event_fn_with(
     event_origin: Option<Entity>,
     commands: Option<DeferredCommands<'_>>,
     event: &dyn core::any::Any,
-    args: &[Val],
+    record: Option<&CaptureRecord>,
 ) -> bool {
     let ctx = ExecContext {
         event_fields,
@@ -598,8 +598,11 @@ fn invoke_event_fn_with(
         default_model_slot: bind.default_model_slot,
         ..ExecContext::default()
     };
-    run_event(world, bind, commands, event, |rt, world| {
-        rt.run_staged(world, bind.module_id, bind.fn_id, args, ctx)
+    run_event(world, bind, commands, event, |rt, world| match record {
+        Some(record) => record.with_args(rt, bind.module_id, ctx, |rt, args, ctx| {
+            rt.run_staged(world, bind.module_id, bind.fn_id, args, ctx)
+        }),
+        None => rt.run_staged(world, bind.module_id, bind.fn_id, &[], ctx),
     })
 }
 
@@ -679,14 +682,13 @@ pub(crate) fn bind_module_event(
     entity: Entity,
     key: u32,
     bind: EventBindTarget,
-    record: Option<alloc::rc::Rc<[Val]>>,
+    record: Option<alloc::rc::Rc<CaptureRecord>>,
 ) -> Result<(), VmError> {
     let cb = crate::ModuleNotification::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::ModuleEvent",
         event_command_capacity(bind),
         move |world, event, target, commands| {
             if event.key() == key {
-                let args = record.as_deref().unwrap_or(&[]);
                 invoke_event_fn_with(
                     world,
                     target,
@@ -695,7 +697,7 @@ pub(crate) fn bind_module_event(
                     None,
                     commands,
                     event,
-                    args,
+                    record.as_deref(),
                 );
             }
         },
@@ -709,13 +711,12 @@ pub(crate) fn bind_module_event(
 /// arguments; the payload is read through the event's payload callable.
 pub(crate) fn event_handler(
     bind: EventBindTarget,
-    record: Option<alloc::rc::Rc<[Val]>>,
+    record: Option<alloc::rc::Rc<CaptureRecord>>,
 ) -> mirui::api::EventHandler {
     mirui::api::EventHandler {
         name: "mirvm::DescribedEvent",
         capacity: event_command_capacity(bind),
         run: alloc::rc::Rc::new(move |world, target, event, commands| {
-            let args = record.as_deref().unwrap_or(&[]);
             invoke_event_fn_with(
                 world,
                 target,
@@ -724,7 +725,7 @@ pub(crate) fn event_handler(
                 None,
                 commands,
                 event,
-                args,
+                record.as_deref(),
             )
         }),
     }

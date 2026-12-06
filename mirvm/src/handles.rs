@@ -217,28 +217,11 @@ impl NativeHandles for VmHandles {
 
     fn put(&mut self, value: Rc<dyn Any>) -> Result<Val, Trap> {
         let owner = self.module.ok_or(Trap::InvalidHandle)?;
-        if self.live >= MAX_LIVE_HANDLES {
-            return Err(Trap::OutOfBounds);
+        let handle = self.lend(owner, value)?;
+        if let Some((id, _)) = decode(handle) {
+            self.created.push(id);
         }
-        let id = if let Some(id) = self.free.pop() {
-            let entry = &mut self.entries[id as usize];
-            entry.owner = owner;
-            entry.value = Some(value);
-            entry.moved = false;
-            id
-        } else {
-            let id = u32::try_from(self.entries.len()).map_err(|_| Trap::OutOfBounds)?;
-            self.entries.push(Entry {
-                owner,
-                generation: 0,
-                value: Some(value),
-                moved: false,
-            });
-            id
-        };
-        self.live += 1;
-        self.created.push(id);
-        Ok(encode(id, self.entries[id as usize].generation))
+        Ok(handle)
     }
 
     fn share(&self, slot: Val) -> Result<Rc<dyn Any>, Trap> {
@@ -259,6 +242,35 @@ impl NativeHandles for VmHandles {
         let value = entry.value.take().ok_or(Trap::InvalidHandle)?;
         entry.moved = true;
         Ok(value)
+    }
+}
+
+impl VmHandles {
+    /// A new handle of `owner` to `value`, which no native call in progress
+    /// counts as its own: an object an event binding keeps, lent to its
+    /// handler for one run.
+    pub fn lend(&mut self, owner: ModuleId, value: Rc<dyn Any>) -> Result<Val, Trap> {
+        if self.live >= MAX_LIVE_HANDLES {
+            return Err(Trap::OutOfBounds);
+        }
+        let id = if let Some(id) = self.free.pop() {
+            let entry = &mut self.entries[id as usize];
+            entry.owner = owner;
+            entry.value = Some(value);
+            entry.moved = false;
+            id
+        } else {
+            let id = u32::try_from(self.entries.len()).map_err(|_| Trap::OutOfBounds)?;
+            self.entries.push(Entry {
+                owner,
+                generation: 0,
+                value: Some(value),
+                moved: false,
+            });
+            id
+        };
+        self.live += 1;
+        Ok(encode(id, self.entries[id as usize].generation))
     }
 }
 

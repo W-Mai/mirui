@@ -5192,6 +5192,7 @@ impl VmRuntime {
         st.require_widget()?;
         let mut options = [Val::UNIT; mirui_schema::api::MAX_EVENT_OPTION_SLOTS];
         let option_count = captures.map_or(0, |captures| captures.options().len());
+        let mut arg_objects = Vec::new();
         let compose_args = if let Some(captures) = captures {
             let mut values = [Val::UNIT; 8];
             st.enter(current);
@@ -5212,7 +5213,9 @@ impl VmRuntime {
                 }
                 *slot = value;
             }
-            for (&index, slot) in captures.functions().iter().zip(&mut values) {
+            for (position, (&index, slot)) in
+                (0u8..).zip(captures.functions().iter().zip(&mut values))
+            {
                 let value = exec_function(
                     self,
                     world,
@@ -5223,13 +5226,21 @@ impl VmRuntime {
                     fuel,
                     st.depth + 1,
                 )?;
+                *slot = value;
+                if value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8 {
+                    let object = self
+                        .native_handles
+                        .value_of(st.module_id, value)
+                        .ok_or(VmError::TypeMismatch)?;
+                    arg_objects.push((position, object));
+                    continue;
+                }
                 let model = value.tag == ValTag::Handle as u8
                     && (value.aux == HandleKind::ModelSlot as u8
                         || value.aux == HandleKind::HostModel as u8);
                 if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
                     return Err(VmError::TypeMismatch);
                 }
-                *slot = value;
             }
             values
         } else {
@@ -5237,8 +5248,12 @@ impl VmRuntime {
         };
         let record = match captures.filter(|c| c.record_slots > 0) {
             Some(captures) => Some(self.capture_record(world, st, current, captures, fuel)?),
-            None => None,
-        };
+            None => (!arg_objects.is_empty()).then(CaptureRecord::default),
+        }
+        .map(|mut record| {
+            record.arg_objects = arg_objects.into_boxed_slice();
+            Rc::new(record)
+        });
         let deferred = captures.is_some_and(|captures| captures.deferred);
         self.bind_event(
             world,
@@ -5254,8 +5269,10 @@ impl VmRuntime {
     }
 
     /// The capture record of an event binding: its function's results,
-    /// evaluated once at mount, each a scalar or a model handle as an
-    /// installation argument is. The handler takes them as its parameters.
+    /// evaluated once at mount, each a scalar, a model handle as an
+    /// installation argument is, or a native object (a `Signal`), which the
+    /// binding keeps as a native closure keeps what it captured. The
+    /// handler takes them as its parameters.
     #[inline(never)]
     fn capture_record(
         &mut self,
@@ -5264,7 +5281,7 @@ impl VmRuntime {
         current: Entity,
         captures: EventCaptures,
         fuel: &mut u32,
-    ) -> Result<Rc<[Val]>, VmError> {
+    ) -> Result<CaptureRecord, VmError> {
         st.enter(current);
         let mut values = alloc::vec![Val::UNIT; usize::from(captures.record_slots)];
         crate::exec::exec_function_slots(
@@ -5278,7 +5295,16 @@ impl VmRuntime {
             fuel,
             st.depth + 1,
         )?;
-        for value in &values {
+        let mut objects = Vec::new();
+        for (index, value) in (0u8..).zip(&values) {
+            if value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8 {
+                let object = self
+                    .native_handles
+                    .value_of(st.module_id, *value)
+                    .ok_or(VmError::TypeMismatch)?;
+                objects.push((index, object));
+                continue;
+            }
             let model = value.tag == ValTag::Handle as u8
                 && (value.aux == HandleKind::ModelSlot as u8
                     || value.aux == HandleKind::HostModel as u8);
@@ -5286,7 +5312,11 @@ impl VmRuntime {
                 return Err(VmError::TypeMismatch);
             }
         }
-        Ok(Rc::from(values))
+        Ok(CaptureRecord {
+            slots: values.into_boxed_slice(),
+            objects: objects.into_boxed_slice(),
+            arg_objects: Box::default(),
+        })
     }
 
     #[inline(never)]
@@ -5301,7 +5331,7 @@ impl VmRuntime {
         compose_args: [Val; 8],
         deferred: bool,
         options: &[Val],
-        record: Option<Rc<[Val]>>,
+        record: Option<Rc<CaptureRecord>>,
     ) -> Result<(), VmError> {
         use crate::format::ModuleEventSchema;
         let target = EventBindTarget {
@@ -5350,7 +5380,7 @@ impl VmRuntime {
         index: u16,
         target: EventBindTarget,
         options: &[Val],
-        record: Option<Rc<[Val]>>,
+        record: Option<Rc<CaptureRecord>>,
     ) -> Result<(), VmError> {
         let thunk = self
             .native_thunk(target.module_id, index)
@@ -7300,13 +7330,73 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
     }
 }
 
+/// What an event binding captured beyond scalars (see `capture_record`):
+/// the record slots its handler takes, and the native objects (a `Signal`)
+/// at some record slots or installation arguments, kept for as long as the
+/// binding lives, as a native closure keeps what it captured.
+#[derive(Default)]
+pub(crate) struct CaptureRecord {
+    slots: Box<[Val]>,
+    objects: Box<[(u8, Rc<dyn core::any::Any>)]>,
+    /// Objects at installation arguments (`ExecContext::compose_args`).
+    arg_objects: Box<[(u8, Rc<dyn core::any::Any>)]>,
+}
+
+impl CaptureRecord {
+    /// Run `f` with the record's slots as arguments of `module`'s handler
+    /// and `ctx` as its context, each kept object lent to it as a fresh
+    /// handle that the run releases unless the handler moves it out, as a
+    /// scoped frame releases what it received.
+    pub(crate) fn with_args<R>(
+        &self,
+        rt: &mut VmRuntime,
+        module: ModuleId,
+        mut ctx: ExecContext,
+        f: impl FnOnce(&mut VmRuntime, &[Val], ExecContext) -> Result<R, VmError>,
+    ) -> Result<R, VmError> {
+        if self.objects.is_empty() && self.arg_objects.is_empty() {
+            return f(rt, &self.slots, ctx);
+        }
+        let mut args = [Val::UNIT; u8::MAX as usize];
+        let args = &mut args[..self.slots.len()];
+        args.copy_from_slice(&self.slots);
+        let start = rt.string_scope.len();
+        let mut lend = |object: &Rc<dyn core::any::Any>| {
+            let handle = rt
+                .native_handles
+                .lend(module, Rc::clone(object))
+                .map_err(|_| VmError::TypeMismatch)?;
+            if let Some(entry) = VmRuntime::scope_entry(handle) {
+                rt.string_scope.push(entry);
+            }
+            Ok::<Val, VmError>(handle)
+        };
+        let mut lent_all = Ok(());
+        for (index, object) in &self.objects {
+            match lend(object) {
+                Ok(handle) => args[usize::from(*index)] = handle,
+                Err(error) => lent_all = Err(error),
+            }
+        }
+        for (index, object) in &self.arg_objects {
+            match lend(object) {
+                Ok(handle) => ctx.compose_args[usize::from(*index)] = handle,
+                Err(error) => lent_all = Err(error),
+            }
+        }
+        let result = lent_all.and_then(|()| f(rt, args, ctx));
+        rt.close_string_scope(start, false, &(0..0));
+        result
+    }
+}
+
 #[cfg(feature = "builtins")]
 fn bind_module_event(
     world: &mut World,
     entity: Entity,
     key: u32,
     target: EventBindTarget,
-    record: Option<Rc<[Val]>>,
+    record: Option<Rc<CaptureRecord>>,
 ) -> Result<(), VmError> {
     crate::builtins::bind_module_event(world, entity, key, target, record)
 }
@@ -7317,7 +7407,7 @@ fn bind_module_event(
     _entity: Entity,
     _key: u32,
     _target: EventBindTarget,
-    _record: Option<Rc<[Val]>>,
+    _record: Option<Rc<CaptureRecord>>,
 ) -> Result<(), VmError> {
     Err(VmError::TypeMismatch)
 }
@@ -7325,7 +7415,7 @@ fn bind_module_event(
 #[cfg(feature = "builtins")]
 fn described_event_handler(
     target: EventBindTarget,
-    record: Option<Rc<[Val]>>,
+    record: Option<Rc<CaptureRecord>>,
 ) -> Option<mirui::api::EventHandler> {
     Some(crate::builtins::event_handler(target, record))
 }
@@ -7333,7 +7423,7 @@ fn described_event_handler(
 #[cfg(not(feature = "builtins"))]
 fn described_event_handler(
     _target: EventBindTarget,
-    _record: Option<Rc<[Val]>>,
+    _record: Option<Rc<CaptureRecord>>,
 ) -> Option<mirui::api::EventHandler> {
     None
 }
