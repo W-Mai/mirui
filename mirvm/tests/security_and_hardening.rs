@@ -1355,3 +1355,55 @@ fn verifier_checks_branch_ops() {
         }
     }
 }
+
+#[test]
+fn verifier_checks_mount_walk() {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    // Function 0: fn() -> i32. Blueprint 0 holds the op under a widget and
+    // blueprint 1 is the row.
+    let verify = |count_fn_idx: u16, item_bp_idx: u16, var_arg_idx: u8| {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        let count = vec![Inst::new(Op::PushSmallI32, 2, 0), Inst::op(Op::ReturnVal)];
+        builder.add_function("count", FunctionFlags::NONE, 0, 0, 1, count);
+        builder.add_blueprint(vec![
+            BlueprintOp::SpawnWidget { widget_id: 0 },
+            BlueprintOp::MountWalk {
+                count_fn_idx,
+                item_bp_idx,
+                var_arg_idx,
+            },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]);
+        builder.add_blueprint(vec![BlueprintOp::End]);
+        let bytes = builder.encode();
+        verify_module(&bytes, &limits).map(|_| {
+            let module = mirvm::Module::from_mrvm(bytes.clone()).unwrap();
+            let view = module.view().unwrap();
+            view.blueprint_stream(0)
+                .unwrap()
+                .map(|op| op.unwrap())
+                .collect::<Vec<_>>()
+        })
+    };
+    let ops = verify(0, 1, 7).unwrap();
+    assert_eq!(
+        ops[1],
+        BlueprintOp::MountWalk {
+            count_fn_idx: 0,
+            item_bp_idx: 1,
+            var_arg_idx: 7,
+        }
+    );
+    // An argument past the eighth, a missing function or row, and the
+    // op's own blueprint as its row.
+    for (count_fn, item_bp, var_arg) in [(0, 1, 8), (1, 1, 0), (0, 2, 0), (0, 0, 0)] {
+        assert!(
+            verify(count_fn, item_bp, var_arg).is_err(),
+            "{count_fn} {item_bp} {var_arg}"
+        );
+    }
+}

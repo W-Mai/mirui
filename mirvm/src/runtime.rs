@@ -4796,6 +4796,19 @@ impl VmRuntime {
                 } => {
                     self.mount_branch(world, &mut st, current, select_fn, first_bp, count, fuel)?
                 }
+                BlueprintOp::MountWalk {
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                } => self.mount_walk(
+                    world,
+                    &mut st,
+                    current,
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                    fuel,
+                )?,
                 BlueprintOp::BindBranches {
                     select_fn,
                     first_bp,
@@ -5253,6 +5266,47 @@ impl VmRuntime {
     ) -> Result<(), VmError> {
         if let Some(i) = self.select_branch(world, st, current, select_fn, count, fuel)? {
             self.mount_in_place(world, st, current, first_bp + i, fuel)?;
+        }
+        Ok(())
+    }
+
+    /// `MountWalk`: mount the row blueprint in place once per index of the
+    /// count `count_fn` returns, read once.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn mount_walk(
+        &mut self,
+        world: &mut World,
+        st: &mut MountState<'_>,
+        current: Entity,
+        count_fn: u16,
+        item_bp: u16,
+        var_arg: u8,
+        fuel: &mut u32,
+    ) -> Result<(), VmError> {
+        st.enter(current);
+        let count = exec_function(
+            self,
+            world,
+            st.module_id,
+            count_fn,
+            &[],
+            &st.ctx,
+            fuel,
+            st.depth + 1,
+        )?
+        .as_i32()
+        .map_err(|_| VmError::TypeMismatch)?;
+        let outer = st.compose_args;
+        for index in 0..count.max(0) {
+            let mut args = outer;
+            *args
+                .get_mut(usize::from(var_arg))
+                .ok_or(VmError::TypeMismatch)? = Val::i32(index);
+            st.compose_args = args;
+            let mounted = self.mount_in_place(world, st, current, item_bp, fuel);
+            st.compose_args = outer;
+            mounted?;
         }
         Ok(())
     }
@@ -6016,6 +6070,7 @@ impl VmRuntime {
             | BlueprintOp::BindTextEditing { .. }
             | BlueprintOp::SpawnNative { .. }
             | BlueprintOp::MountBranch { .. }
+            | BlueprintOp::MountWalk { .. }
             | BlueprintOp::BindBranches { .. }
             | BlueprintOp::RebuildBranch { .. }
             | BlueprintOp::SetNativeProp { .. }

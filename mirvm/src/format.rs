@@ -1408,6 +1408,16 @@ pub enum BlueprintOp {
         item_bp_idx: u16,
         var_arg_idx: u8,
     },
+    /// Run function `count_fn_idx` (no parameters, an `i32` result) once
+    /// and mount blueprint `item_bp_idx` in place under the current parent
+    /// that many times, each with compose argument `var_arg_idx` set to its
+    /// index: a `ui!` `walk` without `$`, which the native expansion runs
+    /// once where it stands.
+    MountWalk {
+        count_fn_idx: u16,
+        item_bp_idx: u16,
+        var_arg_idx: u8,
+    },
     /// Set the transition of one animation slot on the current widget, in
     /// the widget's own layer (`is_ui_layer`) or its `style:` preset layer.
     SetAnimSlot {
@@ -1560,6 +1570,7 @@ const BP_TAG_BIND_BRANCHES: u8 = 39;
 const BP_TAG_REBUILD_BRANCH: u8 = 40;
 const BP_TAG_BIND_STATEFUL_PROP: u8 = 41;
 const BP_TAG_BIND_LIST_WALK: u8 = 42;
+const BP_TAG_MOUNT_WALK: u8 = 43;
 /// Most slots of state a [`BlueprintOp::BindStatefulProp`] keeps.
 pub const MAX_BIND_STATE_SLOTS: u8 = 4;
 const BP_TAG_END: u8 = 255;
@@ -2589,7 +2600,7 @@ impl Iterator for BlueprintIter<'_> {
                 self.pos += 2;
                 BlueprintOp::SetLocalizedText { str_idx }
             }
-            BP_TAG_BIND_REACTIVE_WALK => {
+            tag @ (BP_TAG_BIND_REACTIVE_WALK | BP_TAG_MOUNT_WALK) => {
                 let (Some(count_fn_idx), Some(item_bp_idx), Some(var_arg_idx)) = (
                     read_u16(self.bytes, self.pos),
                     read_u16(self.bytes, self.pos + 2),
@@ -2598,10 +2609,18 @@ impl Iterator for BlueprintIter<'_> {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
                 self.pos += 5;
-                BlueprintOp::BindReactiveWalk {
-                    count_fn_idx,
-                    item_bp_idx,
-                    var_arg_idx,
+                if tag == BP_TAG_MOUNT_WALK {
+                    BlueprintOp::MountWalk {
+                        count_fn_idx,
+                        item_bp_idx,
+                        var_arg_idx,
+                    }
+                } else {
+                    BlueprintOp::BindReactiveWalk {
+                        count_fn_idx,
+                        item_bp_idx,
+                        var_arg_idx,
+                    }
                 }
             }
             BP_TAG_BIND_LIST_WALK => {
@@ -5516,6 +5535,11 @@ pub fn verify_module<'a>(
                     count_fn_idx,
                     item_bp_idx,
                     var_arg_idx,
+                }
+                | BlueprintOp::MountWalk {
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
                 } => {
                     if depth == 0
                         || count_fn_idx >= fn_count
@@ -6508,8 +6532,17 @@ impl ModuleBuilder {
                         count_fn_idx,
                         item_bp_idx,
                         var_arg_idx,
+                    }
+                    | BlueprintOp::MountWalk {
+                        count_fn_idx,
+                        item_bp_idx,
+                        var_arg_idx,
                     } => {
-                        data.push(BP_TAG_BIND_REACTIVE_WALK);
+                        data.push(if matches!(op, BlueprintOp::MountWalk { .. }) {
+                            BP_TAG_MOUNT_WALK
+                        } else {
+                            BP_TAG_BIND_REACTIVE_WALK
+                        });
                         data.extend_from_slice(&count_fn_idx.to_le_bytes());
                         data.extend_from_slice(&item_bp_idx.to_le_bytes());
                         data.push(var_arg_idx);
