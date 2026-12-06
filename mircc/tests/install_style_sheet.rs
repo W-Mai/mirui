@@ -9,9 +9,11 @@ use mirvm::{MirvmAppExt, Module, VmRuntime};
 #[path = "fixtures/install_style_sheet.rs"]
 mod native;
 
-fn compile() -> Module {
+/// The fixture compiled by the role lowering and by the typed pipeline.
+fn compiled() -> [Module; 2] {
     let source = include_str!("fixtures/install_style_sheet.rs");
-    Module::from_mrvm(Compiler::new().compile_str(source).unwrap().mrvm_bytes).unwrap()
+    [Compiler::new(), Compiler::new().with_new_pipeline()]
+        .map(|c| Module::from_mrvm(c.compile_str(source).unwrap().mrvm_bytes).unwrap())
 }
 
 fn style<'a>(world: &'a World, name: &str) -> &'a Style {
@@ -26,7 +28,12 @@ fn button(world: &World) -> &Button {
 
 #[test]
 fn chained_and_mutable_style_sheets_render_like_native() {
-    let module = compile();
+    for module in compiled() {
+        chained_and_mutable_style_sheets_render_like_native_with(&module);
+    }
+}
+
+fn chained_and_mutable_style_sheets_render_like_native_with(module: &Module) {
     for (export, install) in [
         ("setup", native::setup as fn(&mut mirui::app::Setup<'_>)),
         ("set_rules", native::set_rules),
@@ -40,7 +47,7 @@ fn chained_and_mutable_style_sheets_render_like_native() {
         let mut vm = App::headless(64, 24);
         vm.with_default_systems();
         let root = vm.spawn_root().id();
-        let id = vm.load_module(&module).unwrap().id();
+        let id = vm.load_module(module).unwrap().id();
         VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
         vm.install_module((id, export)).unwrap();
 
@@ -78,10 +85,15 @@ fn chained_and_mutable_style_sheets_render_like_native() {
 
 #[test]
 fn trapping_installer_discards_new_rules_and_replacements() {
-    let module = compile();
+    for module in compiled() {
+        trapping_installer_discards_new_rules_and_replacements_with(&module);
+    }
+}
+
+fn trapping_installer_discards_new_rules_and_replacements_with(module: &Module) {
     let mut vm = App::headless(64, 24);
     vm.with_default_systems();
-    let id = vm.load_module(&module).unwrap().id();
+    let id = vm.load_module(module).unwrap().id();
 
     assert!(vm.world.resource::<StyleSheet>().is_none());
     assert!(vm.install_module((id, "trap", 0)).is_err());
@@ -112,20 +124,20 @@ fn installers_reject_dynamic_class_rules() {
     for (body, diagnostic) in [
         (
             "let mut sheet = StyleSheet::default(); sheet.bind_class(\"accent\", || style!(width: 8)); app.with_style_sheet(sheet);",
-            "dynamic bind_class is unsupported",
+            "help: build the class from a style preset with `class` or `set`",
         ),
         (
             "app.with_style_sheet(StyleSheet::new().class(\"accent\", size));",
-            "require a constant StylePreset",
+            "the trait bound `ClassRule: From<i32>` is not satisfied",
         ),
         (
             "app.with_style_sheet(StyleSheet::new().class(\"accent\", style!(bg_color: size)));",
-            "non-constant style class field",
+            "the trait bound `ThemedColor: From<i32>` is not satisfied",
         ),
     ] {
         let source =
             format!("#[install(export)] fn setup(app: &mut Setup<'_>, size: i32) {{ {body} }}");
-        let Err(error) = Compiler::new().compile_str(&source) else {
+        let Err(error) = Compiler::new().with_new_pipeline().compile_str(&source) else {
             panic!("accepted {body}");
         };
         assert!(error.to_string().contains(diagnostic), "{error}");

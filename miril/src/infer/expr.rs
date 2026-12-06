@@ -4515,6 +4515,22 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 );
             }
         }
+        // `Into::into(x)` is `x.into()`: conversions go through `From` of
+        // the target type.
+        if let ["Into", "into"] | ["core" | "std", "convert", "Into", "into"] =
+            segs.iter().map(String::as_str).collect::<Vec<_>>()[..]
+            && let [x] = c.args.iter().collect::<Vec<_>>()[..]
+            && (segs.len() > 2
+                || self
+                    .cx
+                    .res
+                    .resolve_segments(self.module, &segs[..1], Ns::Type)
+                    .is_none())
+        {
+            let sp = c.span();
+            let m: syn::ExprMethodCall = syn::parse_quote_spanned!(sp=> (#x).into());
+            return self.method_call(&m, expected);
+        }
         if let ["core" | "std", "array", "from_fn"] =
             segs.iter().map(String::as_str).collect::<Vec<_>>()[..]
             && let [f] = c.args.iter().collect::<Vec<_>>()[..]

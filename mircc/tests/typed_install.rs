@@ -1,19 +1,22 @@
 //! `#[install]` bodies compiled by the typed pipeline: registrations on the
 //! `Setup` (one by one or chained, behind any control flow) register the
-//! module's systems and timers with their installation arguments as the
-//! native installer does.
+//! module's systems and timers with their installation arguments, and a
+//! style sheet built at run time installs its classes, as the native
+//! installer does.
 
 mod support;
 
 use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::MonoClock;
-use mirvm::{MirvmAppExt, Val};
+use mirui::ui::Style;
+use mirvm::{MirvmAppExt, Val, VmRuntime};
 use support::Headless;
 use support::conformance::compile_with;
 
 crate::dual_module!(module {
     use mirui::app::Setup;
+    use mirui::ecs::Entity;
 
     #[model(export)]
     pub struct Count {
@@ -64,6 +67,29 @@ crate::dual_module!(module {
         }
         app.add_timer(tick::timer(count.clone()));
     }
+
+    #[install(export)]
+    pub fn paint(app: &mut Setup<'_>, red: i32) {
+        // A class field from an installation argument, and a conversion
+        // spelled as a path call.
+        let tint = Color::rgb(red as u8, 40, 60);
+        let border: ThemedColor = core::convert::Into::into(Color::rgb(1, 2, red as u8));
+        app.with_style_sheet(
+            StyleSheet::new()
+                .class("tinted", style!(bg_color: tint, width: 12, height: 6))
+                .class("framed", style!(border_color: border, border_width: 1)),
+        );
+    }
+
+    #[compose(export)]
+    pub fn panel() -> Entity {
+        ui! {
+            Row () {
+                View (id: "tinted", class: "tinted")
+                View (id: "framed", class: "framed", width: 4, height: 4)
+            }
+        }
+    }
 });
 
 #[test]
@@ -104,21 +130,42 @@ fn typed_installers_register_like_native() {
 }
 
 #[test]
-fn installer_style_sheets_are_reported_with_a_help() {
-    let source = r#"
-        #[install(export)]
-        fn setup(app: &mut Setup<'_>) {
-            app.with_style_sheet(StyleSheet::new());
+fn typed_installers_install_run_time_style_sheets_like_native() {
+    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    for red in [0, 200] {
+        let mut native: Headless = App::headless(40, 20);
+        native.with_default_systems();
+        let root = native.spawn_root().id();
+        native.compose(root, module::panel());
+        native.install(module::paint(red));
+
+        let mut vm: Headless = App::headless(40, 20);
+        vm.with_default_systems();
+        let root = vm.spawn_root().id();
+        let id = vm.load_module(&module).unwrap().id();
+        VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
+        vm.install_module((id, "paint", red)).unwrap();
+
+        native.step();
+        vm.step();
+        for name in ["tinted", "framed"] {
+            let style = |app: &Headless| {
+                app.world
+                    .get::<Style>(app.world.find_by_id(name).unwrap())
+                    .unwrap()
+                    .clone()
+            };
+            let (a, b) = (style(&native), style(&vm));
+            assert_eq!(b.bg_color, a.bg_color, "{name}, red {red}");
+            assert_eq!(b.border_color, a.border_color, "{name}, red {red}");
+            assert_eq!(b.layout, a.layout, "{name}, red {red}");
         }
-    "#;
-    let error = Compiler::new()
-        .with_new_pipeline()
-        .compile_str(source)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("`with_style_sheet` is not supported in dynamic module installers yet")
-            && error.contains("help: give the widgets their styles"),
-        "{error}"
-    );
+        assert_eq!(
+            vm.world
+                .get::<Style>(vm.world.find_by_id("tinted").unwrap())
+                .unwrap()
+                .bg_color,
+            Some(mirui::types::Color::rgb(red as u8, 40, 60).into())
+        );
+    }
 }

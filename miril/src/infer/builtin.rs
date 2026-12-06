@@ -1667,8 +1667,9 @@ impl FnCx<'_, '_> {
             let kind: syn::Ident = input.parse()?;
             input.parse::<syn::Token![,]>()?;
             if kind == "style_sheet" {
-                let _: TokenStream = input.parse()?;
-                return Ok((kind, None, Vec::new()));
+                let sheet: syn::Expr = input.parse()?;
+                input.parse::<Option<syn::Token![,]>>()?;
+                return Ok((kind, None, vec![sheet]));
             }
             let path: syn::Path = input.parse()?;
             let mut args = Vec::new();
@@ -1690,18 +1691,26 @@ impl FnCx<'_, '_> {
             return err_expr(span);
         };
         let Some(path) = path else {
-            self.push_diag(
-                Diagnostic::error(
-                    codes::UNSUPPORTED_EXPR,
+            // `app.with_style_sheet(sheet)`: the native sheet moves into the
+            // module's installation.
+            let Some(desc) = self.cx.catalog.find_type("mirui", "StyleSheet") else {
+                self.error(
+                    codes::UNKNOWN_EXTERN,
                     span,
-                    "`with_style_sheet` is not supported in dynamic module installers yet",
-                )
-                .help(
-                    "give the widgets their styles with `style:` in the `ui!` trees, or install \
-                     the style sheet from native code",
-                ),
+                    "`StyleSheet` is missing from the API catalog",
+                );
+                return err_expr(span);
+            };
+            let sheet_ty = self.cx.extern_ty("mirui", desc);
+            let sheet = self.expr_coerce(&args[0], &sheet_ty);
+            return mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("setup::style_sheet".into()),
+                    args: vec![sheet],
+                },
+                Ty::Unit,
+                span,
             );
-            return err_expr(span);
         };
         let segs: Vec<String> = path
             .segments

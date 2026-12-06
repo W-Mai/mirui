@@ -1817,6 +1817,10 @@ impl FnCx<'_, '_> {
                 self.push_u32(u32::from(elem))?;
                 self.intrinsic(name, p16 + 1, rets)
             }
+            Callee::Intrinsic(name) if name == "setup::style_sheet" => {
+                // The installer's native sheet moves out of its handle.
+                self.emit(Inst::new(Op::SetupInstallStyleSheet, 1, 0), params, 0)
+            }
             Callee::Intrinsic(name) if name.starts_with("setup::") => {
                 // A typed installer's registration: the descriptor with its
                 // installation arguments.

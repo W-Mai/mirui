@@ -370,6 +370,15 @@ impl FnCx<'_, '_> {
                             "`{}::{}` has no method `{name}` in the API catalog",
                             x.namespace, x.desc.name
                         ));
+                        if x.desc.name == "StyleSheet" && name == "bind_class" {
+                            // Its rule is a native closure the module cannot
+                            // hand over.
+                            d = d.help(
+                                "build the class from a style preset with `class` or `set`, \
+                                 and give a widget a style that changes with `${ .. }` in its \
+                                 `ui!` tree",
+                            );
+                        }
                     }
                     self.push_diag(d);
                     return err_expr(span);
