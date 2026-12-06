@@ -1145,6 +1145,7 @@ impl<T: 'static> Drop for SignalSubscription<T> {
     }
 }
 
+#[mirui::native(name = "Clone_for_Signal")]
 impl<T: 'static> Clone for Signal<T> {
     fn clone(&self) -> Self {
         Signal {

@@ -1754,6 +1754,24 @@ fn signal_get_set_through_handles() {
     r.call(get, &mut cx, &[slot], &mut out).unwrap();
     assert_eq!(text.get_untracked(), "new");
     assert_eq!(strings.read(out[0]).unwrap(), "new");
+
+    // `clone` shares the signal, as native's does.
+    let ty = <Signal<i32> as ApiType>::TY;
+    let clone = r.find_method_of(&ty, "clone", &mut |_| true).unwrap();
+    let clone = link(&r, "mirui", clone.id.unwrap());
+    let original =
+        mirvm::native::NativeHandles::put(&mut handles, std::rc::Rc::new(signal.clone())).unwrap();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    let mut shared = [Val::UNIT];
+    r.call(clone, &mut cx, &[original], &mut shared).unwrap();
+    assert_ne!(shared[0], original);
+    let set_i32 = r
+        .find_method_of(&ty, "set", &mut |_| true)
+        .map(|e| link(&r, "mirui", e.id.unwrap()))
+        .unwrap();
+    r.call(set_i32, &mut cx, &[shared[0], Val::i32(4)], &mut [])
+        .unwrap();
+    assert_eq!(signal.get_untracked(), 4);
 }
 
 #[test]
