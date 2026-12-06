@@ -47,6 +47,7 @@ impl PartialEq for ClassList {
 
 impl Eq for ClassList {}
 
+#[mirui::native(name = "From_str_slice_for_ClassList")]
 impl From<&'static [&'static str]> for ClassList {
     fn from(names: &'static [&'static str]) -> Self {
         Self(Names::Static(names))

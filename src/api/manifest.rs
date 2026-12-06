@@ -310,6 +310,7 @@ crate::native_manifest! {
         crate::ui::style::classes::list::From_String_for_ClassList,
         crate::ui::style::classes::list::From_ref_str_for_ClassList,
         crate::ui::style::classes::list::From_Cow_str_for_ClassList,
+        crate::ui::style::classes::list::From_str_slice_for_ClassList,
         crate::ui::widgets::transform_3d::Default_for_TransformOrigin,
         crate::ui::widgets::button::Button,
         crate::ui::widgets::button::Default_for_Button,

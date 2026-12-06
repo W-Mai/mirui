@@ -1118,7 +1118,7 @@ mod tests {
             let list = value.list(0).unwrap();
             assert_eq!(list.len(), 3);
             (
-                list.entries().nth(0).unwrap().0,
+                list.entries().next().unwrap().0,
                 list.entries().nth(1).unwrap().0,
             )
         });
