@@ -866,17 +866,99 @@ pub(crate) const fn from_textflow(value: i32) -> Fixed {
 
 #[mirui::native]
 impl fmt::Display for Fixed {
+    /// The decimal value, `-` before a negative one. With a precision the
+    /// exact value is rounded to that many digits as `f64` rounds the same
+    /// value (half to even); without one it shows two truncated digits, or
+    /// none when the value is whole. Width, fill, alignment, `+` and `0`
+    /// pad as for `f64`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Show as decimal: integer.fraction
-        let int = self.0 >> FRAC_BITS;
-        let frac = (self.0 & (SCALE - 1)).unsigned_abs();
-        if frac == 0 {
-            write!(f, "{int}")
-        } else {
-            // Convert fraction to decimal (2 digits)
-            let decimal = (frac * 100) / SCALE as u32;
-            write!(f, "{int}.{decimal:02}")
+        /// The eight decimal digits of a fraction of 256ths are exact.
+        const DIGITS: u32 = 8;
+        let negative = self.0 < 0;
+        let magnitude = self.0.unsigned_abs();
+        let mut int = magnitude >> FRAC_BITS;
+        // `frac / 256` as eight decimal digits: 10^8 / 256 = 390625.
+        let exact = (magnitude & (SCALE as u32 - 1)) * 390_625;
+        let (shown, places) = match f.precision() {
+            Some(places) if places < DIGITS as usize => {
+                let divisor = 10_u32.pow(DIGITS - places as u32);
+                let (mut q, r) = (exact / divisor, exact % divisor);
+                let odd = if places == 0 { int & 1 } else { q & 1 };
+                if r > divisor / 2 || (r == divisor / 2 && odd == 1) {
+                    q += 1;
+                }
+                if q == 10_u32.pow(places as u32) {
+                    int += 1;
+                    q = 0;
+                }
+                (q, places)
+            }
+            Some(places) => (exact, places),
+            None if exact == 0 => (0, 0),
+            None => (exact / 1_000_000, 2),
+        };
+        // The digits written after the point, then the zeros after them.
+        let written = places.min(DIGITS as usize);
+        let mut int_text = [0_u8; 10];
+        let mut start = int_text.len();
+        let mut rest = int;
+        loop {
+            start -= 1;
+            int_text[start] = b'0' + (rest % 10) as u8;
+            rest /= 10;
+            if rest == 0 {
+                break;
+            }
         }
+        let mut frac_text = [b'0'; DIGITS as usize];
+        let mut rest = shown;
+        for digit in frac_text[..written].iter_mut().rev() {
+            *digit = b'0' + (rest % 10) as u8;
+            rest /= 10;
+        }
+        let sign = if negative {
+            "-"
+        } else if f.sign_plus() {
+            "+"
+        } else {
+            ""
+        };
+        let int_text = &int_text[start..];
+        let len = sign.len() + int_text.len() + if places > 0 { 1 + places } else { 0 };
+        let pad = f.width().unwrap_or(0).saturating_sub(len);
+        let body = |f: &mut fmt::Formatter<'_>| -> fmt::Result {
+            // ASCII digits.
+            f.write_str(core::str::from_utf8(int_text).unwrap_or_default())?;
+            if places > 0 {
+                f.write_str(".")?;
+                f.write_str(core::str::from_utf8(&frac_text[..written]).unwrap_or_default())?;
+                for _ in written..places {
+                    f.write_str("0")?;
+                }
+            }
+            Ok(())
+        };
+        let fill = |f: &mut fmt::Formatter<'_>, c: char, n: usize| -> fmt::Result {
+            for _ in 0..n {
+                fmt::Write::write_char(f, c)?;
+            }
+            Ok(())
+        };
+        if f.sign_aware_zero_pad() {
+            f.write_str(sign)?;
+            fill(f, '0', pad)?;
+            return body(f);
+        }
+        let (before, after) = match f.align() {
+            Some(fmt::Alignment::Left) => (0, pad),
+            Some(fmt::Alignment::Center) => (pad / 2, pad - pad / 2),
+            _ => (pad, 0),
+        };
+        let c = f.fill();
+        fill(f, c, before)?;
+        f.write_str(sign)?;
+        body(f)?;
+        fill(f, c, after)
     }
 }
 
@@ -1125,6 +1207,45 @@ mod tests {
         assert_eq!(alloc::format!("{a}"), "42");
         let b = Fixed::from_f32(1.5);
         assert_eq!(alloc::format!("{b}"), "1.50");
+        for (raw, text) in [
+            (-320, "-1.25"),
+            (-128, "-0.50"),
+            (-1, "-0.00"),
+            (-768, "-3"),
+            (1, "0.00"),
+            (i32::MIN, "-8388608"),
+            (i32::MAX, "8388607.99"),
+        ] {
+            assert_eq!(alloc::format!("{}", Fixed(raw)), text, "{raw}");
+        }
+    }
+
+    #[test]
+    fn display_with_a_precision_matches_f64() {
+        let mut raws: alloc::vec::Vec<i32> = (-70_000..=70_000).step_by(7).collect();
+        raws.extend((-1024..=1024).chain([i32::MIN, i32::MIN + 1, i32::MAX, i32::MAX - 1]));
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        for _ in 0..20_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            raws.push(seed as i32);
+        }
+        for raw in raws {
+            let (fixed, wide) = (Fixed(raw), f64::from(raw) / 256.0);
+            for places in 0..=10 {
+                assert_eq!(
+                    alloc::format!("{fixed:.places$}"),
+                    alloc::format!("{wide:.places$}"),
+                    "{raw} at {places}"
+                );
+            }
+            assert_eq!(
+                alloc::format!("{fixed:+012.3}|{fixed:>12.2}|{fixed:*^13.1}|{fixed:<9.0}"),
+                alloc::format!("{wide:+012.3}|{wide:>12.2}|{wide:*^13.1}|{wide:<9.0}"),
+                "{raw}"
+            );
+        }
     }
 
     #[test]

@@ -1984,7 +1984,6 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
     .expect("mount");
     app.step();
 
-    // `Fixed`'s `Display` ignores the precision, as native does.
     let native = format!(
         "{:.2}|{:.1}|{:+05}|{:04x}|{:X}|{:08b}",
         Fixed::from_f32(1.5),
@@ -1994,7 +1993,7 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
         0x00ff_u32,
         0b1010_u32
     );
-    assert_eq!(native, "1.50|-2.75|+0007|00ff|FF|00001010");
+    assert_eq!(native, "1.50|-1.2|+0007|00ff|FF|00001010");
     assert_eq!(
         text_of(&app.world, "fmt_out").as_deref(),
         Some(native.as_str())
@@ -2356,9 +2355,8 @@ fn single_scalar_payload_enum_in_models_and_match() {
     )
     .expect("temp");
     flush_signal_dirty(&mut app.world);
-    // `Fixed`'s `Display` ignores the precision, as native does.
     let native = format!("T={:.1}", Fixed::from_f32(38.5));
-    assert_eq!(native, "T=38.50");
+    assert_eq!(native, "T=38.5");
     assert_eq!(
         text_of(&app.world, "job_txt").as_deref(),
         Some(native.as_str())

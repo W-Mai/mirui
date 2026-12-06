@@ -1199,6 +1199,7 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
     use mirvm::runtime::MirvmAppExt;
 
     let compiled = mircc::Compiler::new()
+        .with_new_pipeline()
         .with_module_name("metrics")
         .compile_str(
             r#"
@@ -1249,8 +1250,12 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
         .unwrap()
         .resolve(None)
         .into_owned();
+    let native = |code: i32, ratio: f32, active: bool| {
+        format!("C={} R={:.1} ON={}", code, Fixed::from_f32(ratio), active)
+    };
+    assert_eq!(t0, native(7, 1.5, true));
+    assert_eq!(t1, native(9, 2.5, false));
     assert_eq!(t0, "C=7 R=1.5 ON=true");
-    assert_eq!(t1, "C=9 R=2.5 ON=false");
 }
 
 #[test]

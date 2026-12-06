@@ -241,10 +241,11 @@ pub(super) fn bool(out: &mut String, v: bool, s: &Spec) -> bool {
     text(out, v, s, true)
 }
 
-/// `Fixed` writes its digits without consulting the formatter's options.
+/// `Fixed`: `Display` honors the options as a number does; `Debug` writes
+/// its text without consulting them, as the native impls do.
 pub(super) fn fixed(out: &mut String, v: Fixed, s: &Spec) -> bool {
     match s.kind {
-        Kind::Display => write!(out, "{v}").is_ok(),
+        Kind::Display => number(out, s, |out, zw| render!(out, v, s, zw, "")),
         Kind::Debug => write!(out, "{v:?}").is_ok(),
         _ => false,
     }
@@ -418,12 +419,19 @@ mod tests {
     }
 
     #[test]
-    fn fixed_ignores_options() {
-        let v = Fixed::from_f32(2.5);
-        case!(fixed, v, [], ' ', 0, None, None);
-        case!(fixed, v, [">9"], ' ', RIGHT, Some(9), None);
-        case!(fixed, v, ["?"], ' ', DEBUG, None, None);
-        case!(fixed, v, ["+08?"], ' ', DEBUG | PLUS | ZERO, Some(8), None);
+    fn fixed_matches_core_for_every_spec() {
+        for v in [
+            Fixed::from_f32(2.5),
+            Fixed::from_f32(-1.25),
+            Fixed::ZERO,
+            Fixed::from_bits(-1),
+            Fixed::from_bits(i32::MIN),
+            Fixed::from_bits(i32::MAX),
+        ] {
+            all_specs!(fixed, v, "", 0);
+            case!(fixed, v, ["?"], ' ', DEBUG, None, None);
+            case!(fixed, v, ["+08?"], ' ', DEBUG | PLUS | ZERO, Some(8), None);
+        }
     }
 
     #[test]
