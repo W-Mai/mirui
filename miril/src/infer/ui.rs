@@ -1603,9 +1603,23 @@ impl FnCx<'_, '_> {
             return None;
         };
         let at = self.span(&call.func);
-        let Some(ValueTarget::Res(Res::Def(def))) = self.resolve_value_path(&handler_path, at)
-        else {
-            return None;
+        let def = match self.resolve_value_path(&handler_path, at) {
+            Some(ValueTarget::Res(Res::Def(def)))
+                if self.cx.def(def).kind == crate::hir::DefKind::Fn =>
+            {
+                def
+            }
+            // Reported where the path failed to resolve.
+            None => return None,
+            Some(_) => {
+                let shown = quote::ToTokens::to_token_stream(&handler_path).to_string();
+                self.error(
+                    codes::UNRESOLVED_NAME,
+                    at,
+                    format!("`{shown}` is not an `#[event]` fn of this module"),
+                );
+                return None;
+            }
         };
         let sig = self.cx.fn_sig(def, None);
         let handler = self.cx.instance(def, None);
@@ -1796,8 +1810,18 @@ impl FnCx<'_, '_> {
     /// notification whose handler reads the payload's slots.
     fn module_event_bind(&mut self, event: &syn::Ident, span: Span) -> Option<UiBound> {
         let ty = self.lower_ty(&syn::parse_quote!(#event));
-        let Ty::Adt(adt) = ty else {
-            return None;
+        let adt = match ty {
+            Ty::Adt(adt) => adt,
+            // Reported where the type failed to resolve.
+            Ty::Error => return None,
+            _ => {
+                self.error(
+                    codes::UNRESOLVED_NAME,
+                    span,
+                    format!("`{event}` is not an `#[event]` struct of this module"),
+                );
+                return None;
+            }
         };
         if !self.cx.def(adt).attrs.event {
             self.error(

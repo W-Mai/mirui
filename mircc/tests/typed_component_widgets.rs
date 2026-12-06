@@ -203,3 +203,34 @@ fn widget_events_bind_on_the_widget_like_native() {
     );
     assert_eq!(components(&native.world), components(&vm.world));
 }
+
+/// A handler that is not an `#[event]` fn, and an event that is not one,
+/// are errors on either pipeline rather than a binding silently dropped.
+#[test]
+fn handlers_and_events_that_are_not_ones_are_rejected() {
+    for (source, expected) in [
+        (
+            "#[component] pub struct Mark; \
+             #[compose(export)] fn panel() -> Entity { ui! { View () on Tap(Mark::callback()) } }",
+            [
+                "undefined symbol `Mark`",
+                "`Mark` is not an `#[event]` fn of this module",
+            ],
+        ),
+        (
+            "#[compose(export)] fn panel() -> Entity { ui! { View () on Color::EVENT(panel::callback()) } }",
+            ["unknown event `EVENT`", "no event `Color::EVENT`"],
+        ),
+    ] {
+        for compiler in [Compiler::new(), Compiler::new().with_new_pipeline()] {
+            let Err(error) = compiler.compile_str(source) else {
+                panic!("accepted {source}");
+            };
+            let error = error.to_string();
+            assert!(
+                expected.iter().any(|e| error.contains(e)),
+                "{source}: {error}"
+            );
+        }
+    }
+}
