@@ -81,6 +81,17 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Lowering the `let` statements of a `#[compose]`, where `com!` reads
     /// a component.
     pub composing: bool,
+    /// Lowering the values of a `ui!` tree, where `id("name")` and
+    /// `id(name)` look the widget up as the native expansion does.
+    pub id_lookups: bool,
+    /// Keys to reserve, as earlier siblings refer to them, at the start of
+    /// the build of the widget lowered next.
+    pub reserve_now: Vec<String>,
+    /// The key the widget lowered next was reserved under.
+    pub reserved_widget: Option<String>,
+    /// Set by a widget lowering its children: the reservations of a list
+    /// whose first node is not a widget go to the end of its build.
+    pub parent_reserves: Option<Vec<Expr>>,
     /// The `animated!` locals of a `#[compose]`, by name, with the type of
     /// the value each presents.
     pub animated: Vec<(String, Ty)>,
@@ -340,6 +351,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             closures: Vec::new(),
             queries: Vec::new(),
             composing: false,
+            id_lookups: false,
+            reserve_now: Vec::new(),
+            reserved_widget: None,
+            parent_reserves: None,
             animated: Vec::new(),
             rows: std::collections::HashMap::new(),
             resources: std::collections::HashMap::new(),
@@ -4608,6 +4623,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 let f = mk(ExprKind::Local(id), ty, span);
                 return self.indirect_call(f, &c.args, span);
             }
+            if segs[0] == "id"
+                && self.id_lookups
+                && let Some(e) = self.id_lookup(c, span)
+            {
+                return e;
+            }
             if segs[0] == "__variant_index" && c.args.len() == 1 {
                 let a = self.expr(&c.args[0], None);
                 let a = self.place_auto_deref(a);
@@ -4639,6 +4660,28 @@ impl<'c, 'a> FnCx<'c, 'a> {
             && let [f] = c.args.iter().collect::<Vec<_>>()[..]
         {
             return self.array_from_fn(f, expected, span);
+        }
+        // `T(a, ..)` of a native tuple struct: its fields by position.
+        if let Some(pr) = self.cx.res.resolve_segments(self.module, &segs, Ns::Type)
+            && pr.consumed == segs.len()
+            && let Res::Extern(ExternRes::Type(_, desc)) = pr.res
+            && let mirui_schema::api::TypeKind::Struct {
+                shape: mirui_schema::api::Shape::Tuple,
+                ..
+            } = desc.kind
+            && self
+                .cx
+                .res
+                .resolve_segments(self.module, &segs, Ns::Value)
+                .is_none_or(|v| v.consumed != segs.len())
+        {
+            let path = &p.path;
+            let members = (0..c.args.len()).map(syn::Index::from);
+            let args = c.args.iter();
+            let sp = c.span();
+            let lit: syn::ExprStruct =
+                syn::parse_quote_spanned!(sp=> #path { #(#members: #args),* });
+            return self.struct_lit(&lit, expected);
         }
         let Some(target) = self.resolve_value_path(&p.path, span) else {
             self.discard_args(&c.args);

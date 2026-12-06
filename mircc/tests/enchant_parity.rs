@@ -150,6 +150,24 @@ fn has<C: Component>(aot: &World, vm: &World, name: &str) {
     }
 }
 
+/// `source` compiled by the typed pipeline, which owns `compose`.
+fn typed(compiler: mircc::Compiler, source: &str, compose: &str) -> Module {
+    let compiled = compiler
+        .with_new_pipeline()
+        .compile_str(source)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+    assert!(
+        module
+            .view()
+            .unwrap()
+            .find_function(&format!("{compose}#spawn"))
+            .is_some(),
+        "the typed pipeline owns `{compose}`"
+    );
+    module
+}
+
 #[test]
 fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
     let mut aot = app();
@@ -158,8 +176,7 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
 
     let mut vm = app();
     let root = vm.spawn_root().id();
-    let compiled = mircc::Compiler::new().compile_str(SOURCE).unwrap();
-    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+    let module = typed(mircc::Compiler::new(), SOURCE, "scene");
     let id = VmRuntime::instantiate_module(&mut vm.world, &module).unwrap();
     VmRuntime::mount(&mut vm.world, root, id, "scene", &[Val::i32(28)]).unwrap();
 
@@ -257,27 +274,47 @@ fn built_in_enchants_mount_with_native_component_and_pixel_parity() {
     );
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ExtComp {
-    distance: Fixed,
-    enabled: bool,
-}
-impl Component for ExtComp {}
+/// Components a native extension describes, which typed code attaches
+/// through their described constructors and fields.
+mod fixture {
+    use mirui::types::Fixed;
 
-impl ExtComp {
-    fn new(distance: Fixed, enabled: bool) -> Self {
-        Self { distance, enabled }
+    #[mirui::component]
+    #[mirui::native(namespace = "fixture", component)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ExtComp {
+        pub distance: Fixed,
+        pub enabled: bool,
+    }
+
+    #[mirui::native]
+    impl ExtComp {
+        pub fn new(distance: Fixed, enabled: bool) -> Self {
+            Self { distance, enabled }
+        }
+    }
+
+    #[mirui::component]
+    #[mirui::native(namespace = "fixture", component)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ExtTag;
+
+    mirui::native_manifest! {
+        pub Fixture;
+        namespace = "fixture";
+        version = 1;
+        types: [ExtComp, ExtTag];
+        impls: [ExtComp];
+        components: [ExtComp, ExtTag];
     }
 }
-
-struct ExtTag;
-impl Component for ExtTag {}
 
 mod extension_fixture {
     use super::*;
 
     fixture! {
         use super::*;
+        use fixture::{ExtComp, ExtTag};
 
         #[compose(export)]
         pub fn custom(distance: Fixed) -> Entity {
@@ -301,42 +338,8 @@ mod extension_fixture {
 
 #[test]
 fn extension_enchants_mount_with_static_and_dynamic_arguments() {
-    use mirui_schema::enchant::EnchantArgDesc;
-    use mirui_schema::extension::{EXTENSION_ID_BASE, ExtensionEnchantDesc, ExtensionSchema};
-    use mirui_schema::prop::PropValueKind;
-
-    static EXTENSION: ExtensionSchema = ExtensionSchema {
-        namespace: "fixture",
-        version: 1,
-        widgets: &[],
-        enchants: &[
-            ExtensionEnchantDesc {
-                local_id: 0,
-                name: "ExtTag",
-                args: &[],
-                supports_id_ref: false,
-                run_before_props: true,
-            },
-            ExtensionEnchantDesc {
-                local_id: 1,
-                name: "ExtComp",
-                supports_id_ref: false,
-                run_before_props: false,
-                args: &[
-                    EnchantArgDesc {
-                        name: "distance",
-                        kind: PropValueKind::Fixed,
-                        optional: false,
-                    },
-                    EnchantArgDesc {
-                        name: "enabled",
-                        kind: PropValueKind::Bool,
-                        optional: false,
-                    },
-                ],
-            },
-        ],
-    };
+    use fixture::{ExtComp, ExtTag};
+    use mirui::api::NativeApi;
 
     let mut aot = app();
     let root = aot.spawn_root().id();
@@ -344,27 +347,17 @@ fn extension_enchants_mount_with_static_and_dynamic_arguments() {
     aot.compose(root, extension_fixture::native::custom(distance));
 
     let mut vm = app();
-    vm.add_plugin(
-        mirvm::ModuleResourcesPlugin::new()
-            .with_extension(&EXTENSION)
-            .with_enchant(EXTENSION_ID_BASE, |world, entity, _, _, _, _| {
-                world.insert(entity, ExtTag);
-                Ok(())
-            })
-            .with_enchant(EXTENSION_ID_BASE + 1, |world, entity, args, _, _, _| {
-                world.insert(
-                    entity,
-                    ExtComp::new(args[0].as_fixed()?, args[1].as_bool()?),
-                );
-                Ok(())
-            }),
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<fixture::Fixture>()
+            .unwrap(),
     );
     let root = vm.spawn_root().id();
-    let compiled = mircc::Compiler::new()
-        .with_extension(&EXTENSION)
-        .compile_str(extension_fixture::SOURCE)
-        .unwrap();
-    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+    let module = typed(
+        mircc::Compiler::new().with_api(fixture::Fixture::description()),
+        extension_fixture::SOURCE,
+        "custom",
+    );
     let id = VmRuntime::instantiate_module(&mut vm.world, &module).unwrap();
     VmRuntime::mount(&mut vm.world, root, id, "custom", &[Val::fixed(distance)]).unwrap();
     has::<ExtTag>(&aot.world, &vm.world, "constructor");
@@ -377,35 +370,103 @@ fn extension_enchants_mount_with_static_and_dynamic_arguments() {
     }
 }
 
-#[test]
-fn deferred_enchants_evaluate_scratch_strings_after_forward_ids_exist() {
-    let source = r#"
+/// A sibling looked up before it is built is reserved under its `id`, as
+/// the native expansion reserves it, wherever the first sibling is.
+mod forward_fixture {
+    use super::*;
+
+    fixture! {
+        use super::*;
+
+        #[compose]
+        fn badge(source: Entity) -> Entity {
+            ui! { View (id: "badge") [ MirrorOf::new(source) ] }
+        }
+
         #[compose(export)]
-        pub fn dynamic(number: i32) -> Entity {
+        pub fn forward(opacity: i32) -> Entity {
             ui! {
                 Column () {
+                    badge (id("card"))
                     View (id: "shadow") [
-                        DropShadow::new(id(format!("card{}", number))).with_opacity(number),
+                        DropShadow::new(id(card)).with_opacity(opacity as u8),
                     ]
-                    View (id: "unresolved") [
-                        MirrorOf::new(id("missing")),
-                    ]
-                    View (id: "card17")
+                    Column (id: "group") {
+                        View (id: "inner") [ DropGlow::new(id("late")) ]
+                        View (id: "late")
+                    }
+                    View (id: "card")
                 }
             }
         }
+    }
+}
+
+#[test]
+fn forward_ids_resolve_to_reserved_siblings_like_native() {
+    let mut aot = app();
+    let root = aot.spawn_root().id();
+    aot.compose(root, forward_fixture::native::forward(17));
+
+    let mut vm = app();
+    let root = vm.spawn_root().id();
+    let module = typed(mircc::Compiler::new(), forward_fixture::SOURCE, "forward");
+    let id = VmRuntime::instantiate_module(&mut vm.world, &module).unwrap();
+    VmRuntime::mount(&mut vm.world, root, id, "forward", &[Val::i32(17)]).unwrap();
+    for world in [&aot.world, &vm.world] {
+        let find = |name| world.find_by_id(name).unwrap();
+        let card = find("card");
+        assert_eq!(world.get::<MirrorOf>(find("badge")).unwrap().source, card);
+        let shadow = world.get::<DropShadow>(find("shadow")).unwrap();
+        assert_eq!((shadow.source, shadow.opacity), (card, 17));
+        assert_eq!(
+            world.get::<DropGlow>(find("inner")).unwrap().source,
+            find("late")
+        );
+    }
+}
+
+/// What rustc rejects of `id(..)` lookups is rejected: a key that is not a
+/// literal or a name, and a value of the wrong type.
+#[test]
+fn id_lookups_native_code_rejects_are_rejected() {
+    for (body, expected) in [
+        (
+            "View (id: \"shadow\") [ DropShadow::new(id(format!(\"card{}\", number))) ]",
+            "`id`",
+        ),
+        (
+            "View (id: \"shadow\") [ DropShadow::new(id(\"card\")).with_opacity(number) ]",
+            "mismatched types",
+        ),
+    ] {
+        let source = format!(
+            "#[compose(export)] pub fn dynamic(number: i32) -> Entity {{ ui! {{ Column () {{ {body} View (id: \"card17\") }} }} }}"
+        );
+        let Err(error) = mircc::Compiler::new()
+            .with_new_pipeline()
+            .compile_str(&source)
+        else {
+            panic!("accepted {body}");
+        };
+        let error = error.to_string();
+        assert!(error.contains(expected), "{body}: {error}");
+    }
+}
+
+/// A lookup of an `id` no widget has fails where native code panics.
+#[test]
+fn a_missing_id_traps_where_native_code_panics() {
+    let source = r#"
+        #[compose(export)]
+        pub fn dynamic() -> Entity {
+            ui! { Column () { View (id: "unresolved") [ MirrorOf::new(id("missing")) ] } }
+        }
     "#;
-    let compiled = mircc::Compiler::new().compile_str(source).unwrap();
-    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+    let module = typed(mircc::Compiler::new(), source, "dynamic");
     let mut app = app();
     let root = app.spawn_root().id();
     let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
-    VmRuntime::mount(&mut app.world, root, id, "dynamic", &[Val::i32(17)]).unwrap();
-    let shadow = app.world.find_by_id("shadow").unwrap();
-    let unresolved = app.world.find_by_id("unresolved").unwrap();
-    let card = app.world.find_by_id("card17").unwrap();
-    let component = app.world.get::<DropShadow>(shadow).unwrap();
-    assert_eq!(component.source, card);
-    assert_eq!(component.opacity, 17);
-    assert!(!app.world.has::<MirrorOf>(unresolved));
+    let error = VmRuntime::mount(&mut app.world, root, id, "dynamic", &[]).unwrap_err();
+    assert!(format!("{error:?}").contains("Trap"), "{error:?}");
 }

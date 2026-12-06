@@ -115,8 +115,12 @@ impl FnCx<'_, '_> {
     }
 
     fn ui_nodes(&mut self, nodes: &[UiNodeIr]) -> Vec<UiNode> {
+        let outer = std::mem::replace(&mut self.id_lookups, true);
+        let mut parent_reserves = self.parent_reserves.take();
+        let mut first_reserves = self.reservations(nodes, &mut parent_reserves);
+        let reserved = reserved_widgets(nodes);
         let mut out = Vec::new();
-        for node in nodes {
+        for (index, node) in nodes.iter().enumerate() {
             match node {
                 UiNodeIr::Widget(w) => {
                     let name = w.name.to_string();
@@ -124,10 +128,29 @@ impl FnCx<'_, '_> {
                         .then(|| self.cx.krate.niches.iter().find(|n| n.name == name))
                         .flatten()
                         .cloned();
+                    self.reserve_now = std::mem::take(&mut first_reserves);
+                    self.reserved_widget = reserved[index].clone();
                     let built = match niche {
-                        Some(niche) => self.ui_niche(w, &niche),
+                        Some(niche) => {
+                            if let Some(key) = self.reserved_widget.take() {
+                                let at = self.span(&w.name);
+                                self.push_diag(
+                                    Diagnostic::error(
+                                        codes::UNSUPPORTED_EXPR,
+                                        at,
+                                        format!(
+                                            "the widget `{name}` named `{key}`, which an earlier sibling looks up with `id`, is not supported in a dynamic module yet"
+                                        ),
+                                    )
+                                    .help("look it up from a later sibling, or wrap it in a widget such as `View`"),
+                                );
+                            }
+                            self.ui_niche(w, &niche)
+                        }
                         None => self.ui_widget(w),
                     };
+                    self.reserve_now.clear();
+                    self.reserved_widget = None;
                     if let Some(w) = built {
                         out.push(UiNode::Widget(w));
                     }
@@ -151,7 +174,113 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.parent_reserves = parent_reserves;
+        self.id_lookups = outer;
         out
+    }
+
+    /// The reservations `nodes` need, as the native expansion makes them
+    /// before its first node: the widgets with a literal `id:` that an
+    /// earlier sibling looks up. Run by the first node when it is a widget
+    /// (returned), else at the end of the enclosing widget's build.
+    fn reservations(&mut self, nodes: &[UiNodeIr], parent: &mut Option<Vec<Expr>>) -> Vec<String> {
+        let keys: Vec<String> = reserved_widgets(nodes).into_iter().flatten().collect();
+        if keys.is_empty() {
+            return keys;
+        }
+        if let Some(UiNodeIr::Widget(w)) = nodes.first()
+            && self.find_widget(&w.name.to_string())
+        {
+            return keys;
+        }
+        let span = nodes.first().map_or(Span::default(), |n| self.node_span(n));
+        match parent {
+            Some(steps) => {
+                for key in &keys {
+                    steps.extend(self.reserve_step(key, span));
+                }
+            }
+            None => self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    format!(
+                        "`{}` is looked up with `id` before it is built, outside the children of a widget",
+                        keys.join("`, `")
+                    ),
+                )
+                .help("put these nodes inside a widget such as `Column`, or start them with a widget"),
+            ),
+        }
+        Vec::new()
+    }
+
+    fn node_span(&self, node: &UiNodeIr) -> Span {
+        match node {
+            UiNodeIr::Widget(w) => self.span(&w.name),
+            UiNodeIr::Compose(c) => self.span(&c.function),
+            UiNodeIr::Walk(w) => self.span(&w.variable),
+            UiNodeIr::Niche(n) => self.span(&n.name),
+            UiNodeIr::If(i) => i.branches[0]
+                .condition
+                .as_ref()
+                .map_or(Span::default(), |c| self.span(c)),
+            UiNodeIr::Match(m) => self.span(&m.scrutinee),
+            UiNodeIr::CodeBlock(tokens) => self.span(tokens),
+        }
+    }
+
+    /// `ReservedWidget::new(world, key)`: the entity registered under `key`
+    /// before its widget is built.
+    fn reserve_step(&mut self, key: &str, span: Span) -> Option<Expr> {
+        let key = syn::LitStr::new(key, proc_macro2::Span::call_site());
+        self.native_step(
+            "__macro_support::widget::reserve",
+            vec![StepArg::Value(Box::new(syn::parse_quote!(#key)))],
+            &[],
+            span,
+        )
+    }
+
+    /// `id("name")` or `id(name)` in a value of a `ui!` tree: the widget
+    /// registered under `name`, as the native expansion looks it up,
+    /// `World::find_by_id(..).expect(..)`. `None` when the module defines
+    /// an `id` of its own.
+    pub(super) fn id_lookup(&mut self, c: &syn::ExprCall, span: Span) -> Option<Expr> {
+        let [arg] = c.args.iter().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        let key = crate::visit_id::extract_id_arg(arg)?;
+        if self
+            .cx
+            .res
+            .resolve_segments(
+                self.module,
+                &["id".to_string()],
+                crate::resolve_names::Ns::Value,
+            )
+            .is_some()
+        {
+            return None;
+        }
+        Some(
+            self.find_by_id(&key, span)
+                .unwrap_or_else(|| err_expr(span)),
+        )
+    }
+
+    fn find_by_id(&mut self, key: &str, span: Span) -> Option<Expr> {
+        let lit = syn::LitStr::new(key, proc_macro2::Span::call_site());
+        let found = self.native_step(
+            "__macro_support::widget::find_by_id",
+            vec![StepArg::Value(Box::new(syn::parse_quote!(#lit)))],
+            &[],
+            span,
+        )?;
+        let v = self.fresh_ident("id");
+        let message = format!("ui!: id '{key}' not found in IdMap");
+        let lookup: syn::Expr = syn::parse_quote!(#v.expect(#message));
+        Some(self.with_bindings(vec![(v, found, false)], &lookup, None, span))
     }
 
     /// An `if`: its conditions in a cascade giving the index of the first
@@ -947,7 +1076,7 @@ impl FnCx<'_, '_> {
             .then(|| self.page_route(w, &plan, span))
             .flatten();
         let mut components = Vec::new();
-        let build = self.ui_build(
+        let mut build = self.ui_build(
             w,
             &plan,
             parent,
@@ -1042,6 +1171,7 @@ impl FnCx<'_, '_> {
                 layout,
             });
         }
+        let lookups = std::mem::replace(&mut self.id_lookups, false);
         let events = w
             .events
             .iter()
@@ -1052,7 +1182,10 @@ impl FnCx<'_, '_> {
             (Some((route, _)), Some(c)) => self.page_build(c, route, span).map(Box::new),
             _ => None,
         };
+        self.id_lookups = lookups;
+        self.parent_reserves = Some(Vec::new());
         let children = self.ui_nodes(&w.children);
+        build.extend(self.parent_reserves.take().unwrap_or_default());
         Some(WidgetNode {
             name,
             parent,
@@ -1339,11 +1472,27 @@ impl FnCx<'_, '_> {
 
         let mut out = Vec::new();
         let entity_ty = self.locals[entity.0 as usize].ty.clone();
-        if let Some(spawn) = self.native_step("__macro_support::widget::spawn", vec![], &[], span) {
+        for key in std::mem::take(&mut self.reserve_now) {
+            out.extend(self.reserve_step(&key, span));
+        }
+        let reserved = self.reserved_widget.take();
+        let spawn = match &reserved {
+            Some(key) => self.find_by_id(key, span),
+            None => self.native_step("__macro_support::widget::spawn", vec![], &[], span),
+        };
+        if let Some(spawn) = spawn {
             let place = mk(ExprKind::Local(entity), entity_ty, span);
             out.push(mk(
                 ExprKind::Assign(Box::new(place), Box::new(spawn)),
                 Ty::Unit,
+                span,
+            ));
+        }
+        if reserved.is_some() {
+            out.extend(self.native_step(
+                "__macro_support::widget::build_reserved",
+                vec![StepArg::Widget],
+                &[parent, entity],
                 span,
             ));
         }
@@ -1423,8 +1572,8 @@ impl FnCx<'_, '_> {
                         .find_component(x.namespace, x.desc.name)
                         .is_some() =>
                 {
-                    let name = x.desc.name;
-                    out.extend(self.attach_value(name, value, entity, span));
+                    let (namespace, name) = (x.namespace, x.desc.name);
+                    out.extend(self.attach_value_in(namespace, name, value, entity, span));
                 }
                 Ty::Error => {}
                 other => {
@@ -2113,9 +2262,21 @@ impl FnCx<'_, '_> {
         entity: LocalId,
         span: Span,
     ) -> Option<Expr> {
+        self.attach_value_in(FRAMEWORK, name, value, entity, span)
+    }
+
+    /// [`Self::attach_value`] of a component described in `namespace`.
+    fn attach_value_in(
+        &mut self,
+        namespace: &str,
+        name: &str,
+        value: Expr,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Expr> {
         let catalog = self.cx.catalog;
         let found = catalog.find_callable(
-            FRAMEWORK,
+            namespace,
             &mut |c| matches!(c, CallableRef::ComponentAttach(c) if c.name == name),
         );
         let Some((namespace, id, item)) = found.and_then(|e| Some((e.namespace, e.id?, e.item)))
@@ -2952,4 +3113,84 @@ fn route_reads(tokens: TokenStream, param: &syn::Ident) -> TokenStream {
         i += 1;
     }
     out.into_iter().collect()
+}
+
+/// For each of `nodes`, the key it is reserved under: its literal `id:`
+/// when an earlier sibling looks that up with `id(..)`.
+fn reserved_widgets(nodes: &[UiNodeIr]) -> Vec<Option<String>> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let UiNodeIr::Widget(w) = node else {
+                return None;
+            };
+            let key = w.attrs.iter().find_map(|a| {
+                let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) = &a.value
+                else {
+                    return None;
+                };
+                (a.name_str().as_deref() == Some("id") && !a.reactive).then(|| s.value())
+            })?;
+            nodes[..index]
+                .iter()
+                .any(|n| looks_up(n, &key))
+                .then_some(key)
+        })
+        .collect()
+}
+
+/// Whether `node` looks `key` up with `id(..)` where the native expansion
+/// collects lookups: attribute values, presence and `animate:` entries,
+/// `[..]` lists and compose arguments, in it or its children.
+fn looks_up(node: &UiNodeIr, key: &str) -> bool {
+    struct Finder<'k> {
+        key: &'k str,
+        found: bool,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Finder<'_> {
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(p) = c.func.as_ref()
+                && p.qself.is_none()
+                && p.path.is_ident("id")
+                && c.args.len() == 1
+                && let Some(found) = crate::visit_id::extract_id_arg(&c.args[0])
+            {
+                self.found |= found == self.key;
+                return;
+            }
+            syn::visit::visit_expr_call(self, c);
+        }
+    }
+    let in_exprs = |exprs: &mut dyn Iterator<Item = &syn::Expr>| {
+        let mut finder = Finder { key, found: false };
+        for e in exprs {
+            syn::visit::Visit::visit_expr(&mut finder, e);
+        }
+        finder.found
+    };
+    let in_body = |body: &[UiNodeIr]| body.iter().any(|n| looks_up(n, key));
+    match node {
+        UiNodeIr::Widget(w) => {
+            in_exprs(
+                &mut w
+                    .attrs
+                    .iter()
+                    .map(|a| &a.value)
+                    .chain(w.enter.iter())
+                    .chain(w.exit.iter())
+                    .chain(w.transitions.iter().map(|t| &t.value))
+                    .chain(w.enchants.iter()),
+            ) || in_body(&w.children)
+        }
+        UiNodeIr::Compose(c) => in_exprs(&mut c.args.iter().map(|a| &a.expr)),
+        UiNodeIr::Walk(w) => in_body(&w.body),
+        UiNodeIr::If(i) => i.branches.iter().any(|b| in_body(&b.body)),
+        UiNodeIr::Match(m) => m.arms.iter().any(|a| in_body(&a.body)),
+        UiNodeIr::Niche(n) => in_body(&n.body),
+        UiNodeIr::CodeBlock(_) => false,
+    }
 }

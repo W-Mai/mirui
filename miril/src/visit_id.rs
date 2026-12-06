@@ -30,7 +30,7 @@ impl VisitMut for IdRewriter<'_> {
     }
 }
 
-fn extract_id_arg(arg: &Expr) -> Option<String> {
+pub fn extract_id_arg(arg: &Expr) -> Option<String> {
     match arg {
         Expr::Lit(ExprLit {
             lit: Lit::Str(s), ..

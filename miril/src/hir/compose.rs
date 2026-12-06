@@ -175,13 +175,11 @@ impl<'a> Cx<'a> {
     /// path naming one, a call of one of its associated functions or of a
     /// function of the module, without an `id(..)` lookup the native expansion rewrites.
     fn component(&self, e: &syn::Expr) -> bool {
-        let mut ids = Vec::new();
-        syn::visit_mut::VisitMut::visit_expr_mut(
-            &mut crate::visit_id::IdRewriter { captured: &mut ids },
-            &mut e.clone(),
-        );
-        if !ids.is_empty() {
-            return false;
+        // A builder chain (`DropShadow::new(..).with_opacity(..)`) makes
+        // what its first call makes, which typed code checks.
+        let mut e = e;
+        while let syn::Expr::MethodCall(m) = e {
+            e = &m.receiver;
         }
         let path = match e {
             syn::Expr::Call(c) => match c.func.as_ref() {
@@ -205,7 +203,8 @@ impl<'a> Cx<'a> {
         let mut segments = path.segments.iter().rev();
         helper
             || segments.next().is_some_and(names)
-            || matches!(e, syn::Expr::Call(_)) && segments.next().is_some_and(names)
+            || matches!(e, syn::Expr::Call(_) | syn::Expr::Path(_))
+                && segments.next().is_some_and(names)
     }
 
     /// An instance of declaration `w.name` (see [`niche_declaration`]):
