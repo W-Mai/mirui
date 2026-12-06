@@ -807,6 +807,12 @@ impl<'a> Resolver<'a> {
         Some(PathRes { res: cur, consumed })
     }
 
+    /// The path a `use` of something outside the crate and the API catalog
+    /// brings in as `name`.
+    pub fn foreign_import(&self, name: &str) -> Option<&str> {
+        self.foreign_imports.get(name).map(String::as_str)
+    }
+
     /// Lookup of a single identifier in a module (with prelude fallback).
     pub fn lookup_name(&self, module: DefId, name: &str, ns: Ns) -> Option<Res> {
         self.lookup_root_segment(module, name, ns)

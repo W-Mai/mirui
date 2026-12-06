@@ -392,6 +392,24 @@ impl FnCx<'_, '_> {
     fn ui_compose(&mut self, c: &ComposeCallIr) -> Vec<UiNode> {
         let at = self.span(&c.function);
         let name = c.function.to_string();
+        if self
+            .cx
+            .res
+            .lookup_name(self.module, &name, crate::resolve_names::Ns::Value)
+            .is_none()
+            && let Some(path) = self.cx.res.foreign_import(&name)
+        {
+            let path = path.to_string();
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    format!("`{name}` (`{path}`) is a compose of another module or the host, which a typed `#[compose]` cannot call yet"),
+                )
+                .help("its signature is not known when this module is compiled; write what it shows in this module"),
+            );
+            return Vec::new();
+        }
         let path: syn::Path = c.function.clone().into();
         let def = match self.resolve_value_path(&path, at) {
             Some(ValueTarget::Res(Res::Def(def)))

@@ -163,6 +163,9 @@ fn cross_module_linking_mirx_to_mirx_and_mirx_to_host() {
 
     // Package A: independent `.mirx` invoking BOTH `host_banner()` (host AOT) and `shared_badge()` (pkg B .mirx)
     let pkg_a_src = r#"
+        use app::host_banner;
+        use module::shared_badge;
+
         #[compose(export)]
         pub fn main_view() {
             ui! {
@@ -351,6 +354,8 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
     let consumer = cc
         .compile_str(
             r#"
+            use module::badge_v2;
+
             #[compose(export)]
             pub fn host_slot() {
                 ui! {
@@ -440,6 +445,8 @@ fn cross_module_compose_call_forwards_runtime_arguments() {
     let consumer = cc
         .compile_str(
             r#"
+            use module::tag_badge;
+
             #[compose(export)]
             pub fn consumer_root() {
                 ui! {
@@ -780,11 +787,13 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
         )
         .expect("compile qualified consumer");
 
-    // Cross-module .mirx using bare `panel()` without namespace -> must fail with AmbiguousImport!
+    // A `panel` the host does not provide, which two modules export -> must fail with AmbiguousImport!
     let consumer_ambiguous = mircc::Compiler::new()
         .with_module_name("bad_consumer")
         .compile_str(
             r#"
+            use app::panel;
+
             #[compose(export)]
             pub fn bad_combined() {
                 ui! {

@@ -491,6 +491,8 @@ pub(super) fn collect_use_compose_aliases(
         if matches!(
             first.as_str(),
             "mirui" | "mirvm" | "mirx" | "core" | "alloc" | "std" | "self" | "super" | "crate"
+            // The host's composes, mounted by name.
+            | "app"
         ) {
             return;
         }
