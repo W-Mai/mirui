@@ -540,12 +540,28 @@ impl FnCx<'_, '_> {
         turbofish: Option<Vec<Ty>>,
         span: Span,
     ) -> Expr {
+        // A component's constructor `C::new(..)`, described by its
+        // parameters alone: it returns the component.
+        let ctor;
         let desc = match item {
             CallableRef::Method { item, .. }
             | CallableRef::Fn { item, .. }
             | CallableRef::ModelNew { item, .. }
             | CallableRef::ModelPrepared { item, .. }
-            | CallableRef::ModelMethod { item, .. } => item,
+            | CallableRef::ModelMethod { item, .. }
+            | CallableRef::ComponentBuilder { item, .. } => item,
+            CallableRef::ComponentNew(c) => {
+                ctor = mirui_schema::api::FnDesc {
+                    name: "new",
+                    receiver: Receiver::None,
+                    params: c.params,
+                    ret: TyRef::Unit,
+                    caps: mirui_schema::api::Caps::PURE,
+                    is_const: false,
+                    erased: &[],
+                };
+                &ctor
+            }
             CallableRef::Const { item: c, .. } | CallableRef::ModuleConst { item: c, .. } => {
                 let ty = self.cx.ty_from_ref(&c.ty, span);
                 let read = mk(
@@ -676,7 +692,12 @@ impl FnCx<'_, '_> {
                 lowered.push(self.native_into_iter_arg(a, elem, span));
                 continue;
             }
-            let t = self.native_ty(&closures, &p.ty, span);
+            let mut t = self.native_ty(&closures, &p.ty, span);
+            // A framework model parameter (`TextEditing::new(document)`)
+            // takes the registered model's handle, not a prepared local.
+            if let (TyRef::Named(_), Ty::Model(m)) = (&p.ty, &mut t) {
+                m.prepared = false;
+            }
             let value = self.expr_coerce(a, &t);
             lowered.push(match p.ty {
                 TyRef::String => super::expr::literal_string(value),
@@ -684,7 +705,13 @@ impl FnCx<'_, '_> {
             });
         }
         self.check_closure_borrows(&closures, desc, &lowered);
-        let ret = self.native_ty(&closures, &desc.ret, span);
+        let ret = match item {
+            CallableRef::ComponentNew(c) => match self.cx.catalog.find_type(namespace, c.name) {
+                Some(ty) => self.cx.extern_ty(namespace, ty),
+                None => Ty::Error,
+            },
+            _ => self.native_ty(&closures, &desc.ret, span),
+        };
         mk(
             ExprKind::Call {
                 callee: Callee::Native {

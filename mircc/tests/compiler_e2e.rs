@@ -2078,31 +2078,13 @@ fn pooled_string_model_fields_and_text_input_binding() {
     let out = Compiler::new()
         .compile_str(src)
         .expect("compile pooled String model");
-    let append_fn = out.summary.models[0]
-        .methods
-        .iter()
-        .find(|m| m.name == "append_bang")
-        .unwrap()
-        .fn_idx;
-    let clear_fn = out.summary.models[0]
-        .methods
-        .iter()
-        .find(|m| m.name == "clear_name")
-        .unwrap()
-        .fn_idx;
-    let set_name_fn = out.summary.models[0]
-        .methods
-        .iter()
-        .find(|m| m.name == "set_name")
-        .unwrap()
-        .fn_idx;
-
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
         .load_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load")
         .id();
+    let slot = app.module_model_slot(mod_id, "Profile").unwrap();
     VmRuntime::mount(&mut app.world, root, mod_id, "profile_view", &[]).expect("mount");
     app.step();
 
@@ -2122,20 +2104,19 @@ fn pooled_string_model_fields_and_text_input_binding() {
     assert_eq!(editor_str(&app.world), "");
 
     // In-place `self.name.push_str("!")` updates BOTH Text and TextInput document!
-    VmRuntime::call(&mut app.world, mod_id, FnId(append_fn), &[]).expect("append");
-    flush_signal_dirty(&mut app.world);
+    app.call_model_method(mod_id, slot, "append_bang", &[])
+        .expect("append");
+    app.step();
     assert_eq!(
         text_of(&app.world, "greet").as_deref(),
         Some("Hi Alice! (6)")
     );
     assert_eq!(editor_str(&app.world), "Alice!");
 
-    // Exercise `set_name` via a helper method that matches string literal `"admin"`
-    let _ = set_name_fn;
-
     // Clear name -> empty string
-    VmRuntime::call(&mut app.world, mod_id, FnId(clear_fn), &[]).expect("clear");
-    flush_signal_dirty(&mut app.world);
+    app.call_model_method(mod_id, slot, "clear_name", &[])
+        .expect("clear");
+    app.step();
     assert_eq!(text_of(&app.world, "greet").as_deref(), Some("Hi  (0)"));
     assert_eq!(editor_str(&app.world), "");
 

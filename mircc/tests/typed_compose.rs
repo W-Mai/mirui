@@ -52,11 +52,6 @@ fn binding(counter: model!(Counter), a: i32, b: i32, c: i32, d: i32) {
         }
     }
 }
-
-#[compose]
-fn staging() {
-    ui! { Column on Pressed { commands!().despawn(entity!()); } }
-}
 "#;
 
 fn program() -> Program {
@@ -178,14 +173,6 @@ fn static_styles_are_built_by_described_calls() {
         callees,
         ["spawn", "layout", "IgnoreHitTest", "finish_widget_static"]
     );
-}
-
-/// What typed code does not lower yet (an inline handler staging
-/// commands) keeps the compose with the role lowering.
-#[test]
-fn undescribed_lowerings_stay_with_the_role_lowering() {
-    let program = program();
-    assert!(program.fns.iter().all(|f| f.name != "staging"));
 }
 
 /// A text widget's static text is typed: its `Text` is inserted through

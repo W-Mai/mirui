@@ -296,12 +296,57 @@ impl FnCx<'_, '_> {
                 span,
             });
         }
-        let found = name.as_deref().and_then(|name| {
-            self.cx
-                .catalog
-                .descriptions()
-                .iter()
-                .find_map(|d| self.cx.catalog.find_event(d.namespace, name))
+        // The payload type names the event; two widgets may each describe
+        // an event `ValueChanged`.
+        let resolves = match ty {
+            syn::Type::Path(p) => {
+                let segs: Vec<String> = p
+                    .path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.unraw().to_string())
+                    .collect();
+                self.cx
+                    .res
+                    .resolve_segments(self.module, &segs, crate::resolve_names::Ns::Type)
+                    .is_some_and(|pr| pr.consumed == segs.len())
+            }
+            _ => false,
+        };
+        let payload = if resolves {
+            self.lower_ty(ty)
+        } else {
+            Ty::Error
+        };
+        let found = match payload {
+            Ty::Extern(x) => {
+                let catalog = self.cx.catalog;
+                catalog.descriptions().iter().find_map(|d| {
+                    let entry = catalog.find_callable(d.namespace, &mut |c| {
+                        matches!(c, mirui_schema::api::CallableRef::EventPayload(e)
+                            if matches!(e.payload, mirui_schema::api::TyRef::Named(p)
+                                if p.namespace == x.namespace && p.name == x.desc.name))
+                    })?;
+                    let mirui_schema::api::CallableRef::EventPayload(e) = entry.item else {
+                        return None;
+                    };
+                    Some(mirui_schema::api::CatalogEntry {
+                        namespace: entry.namespace,
+                        id: entry.id,
+                        item: e,
+                    })
+                })
+            }
+            _ => None,
+        };
+        let found = found.or_else(|| {
+            name.as_deref().and_then(|name| {
+                self.cx
+                    .catalog
+                    .descriptions()
+                    .iter()
+                    .find_map(|d| self.cx.catalog.find_event(d.namespace, name))
+            })
         });
         let Some(entry) = found else {
             self.error(

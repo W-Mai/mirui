@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 
-use mirui_schema::api::{CallableRef, RouteKind};
+use mirui_schema::api::{CallableRef, RouteKind, TyRef};
 use mirui_schema::style::{StyleFieldId, StyleTarget};
 use proc_macro2::{Group, TokenStream, TokenTree};
 
@@ -137,9 +137,30 @@ impl FnCx<'_, '_> {
                 }
                 UiNodeIr::If(i) => out.push(UiNode::Branches(self.ui_if(i))),
                 UiNodeIr::Match(m) => out.push(UiNode::Branches(self.ui_match(m))),
-                _ => unreachable!(
-                    "the typed `#[compose]` predicate admits only widgets, `if`s and `match`es"
-                ),
+                UiNodeIr::Compose(c) => {
+                    let at = self.span(&c.function);
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        at,
+                        "a compose call inside `ui!` is not compiled by the typed pipeline yet",
+                    );
+                }
+                UiNodeIr::Walk(w) => {
+                    let at = self.span(&w.iterable);
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        at,
+                        "a `for` walk inside `ui!` is not compiled by the typed pipeline yet",
+                    );
+                }
+                UiNodeIr::CodeBlock(tokens) => {
+                    let at = self.span(tokens);
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        at,
+                        "a code block inside `ui!` is not compiled by the typed pipeline yet",
+                    );
+                }
             }
         }
         out
@@ -519,7 +540,7 @@ impl FnCx<'_, '_> {
             .events
             .iter()
             .filter(|e| create_page(e).is_none())
-            .filter_map(|e| self.ui_event(e))
+            .filter_map(|e| self.ui_event(e, &w.name))
             .collect();
         let pages = match (&route, w.events.iter().find_map(create_page)) {
             (Some((route, _)), Some(c)) => self.page_build(c, route, span).map(Box::new),
@@ -1472,12 +1493,9 @@ impl FnCx<'_, '_> {
 
     /// `on E(handler::callback(args))`, `on E { .. }` or `on E(|event| ..)`
     /// (see [`crate::hir::compose`]).
-    fn ui_event(&mut self, e: &EventHandlerIr) -> Option<UiEvent> {
+    fn ui_event(&mut self, e: &EventHandlerIr, widget: &syn::Ident) -> Option<UiEvent> {
         let span = self.span(&e.name);
-        let bound = match &e.qualifier {
-            Some(event) => self.module_event_bind(event, span)?,
-            None => self.described_event_bind(e, span)?,
-        };
+        let bound = self.event_bind(e, widget, span)?;
         if let Some(c) = crate::hir::compose::inline_closure(&e.callback) {
             let body = self.ui_inline(c, bound.payload, bound.consumable, span)?;
             return Some(UiEvent {
@@ -1490,7 +1508,13 @@ impl FnCx<'_, '_> {
         let UiBound { bind, options, .. } = bound;
         let (syn::Expr::Call(call), Some(handler_path)) = (&e.callback, handler_path(&e.callback))
         else {
-            unreachable!("the typed `#[compose]` predicate admits only `handler::callback(..)`");
+            let at = self.span(&e.callback);
+            self.error(
+                codes::UNSUPPORTED_EXPR,
+                at,
+                "this event handler form is not compiled by the typed pipeline yet",
+            );
+            return None;
         };
         let at = self.span(&call.func);
         let Some(ValueTarget::Res(Res::Def(def))) = self.resolve_value_path(&handler_path, at)
@@ -1533,15 +1557,65 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// `on E`: the described event `E`, its options and how its handler
-    /// reads the payload.
-    fn described_event_bind(&mut self, e: &EventHandlerIr, span: Span) -> Option<UiBound> {
-        let name = e.name.to_string();
+    /// The event `on ..` names on `widget`: `on Ping::EVENT` the event
+    /// struct `Ping` (one the module declares or the catalog describes),
+    /// `on Widget::E` the event `E` of a described widget or component,
+    /// and a bare `on E` the described event `E`, or the event `E` of
+    /// `widget` itself (`on ValueChanged` on a `ProgressBar`).
+    fn event_bind(
+        &mut self,
+        e: &EventHandlerIr,
+        widget: &syn::Ident,
+        span: Span,
+    ) -> Option<UiBound> {
+        let name = e.name.unraw().to_string();
+        let found = match &e.qualifier {
+            Some(event) if name == "EVENT" => {
+                let ty = self.lower_ty(&syn::parse_quote!(#event));
+                match ty {
+                    Ty::Extern(x) => self.described_event(|d| {
+                        matches!(d.payload, TyRef::Named(p)
+                            if p.namespace == x.namespace && p.name == x.desc.name)
+                    }),
+                    Ty::Error => return None,
+                    _ => return self.module_event_bind(event, span),
+                }
+            }
+            Some(owner) => {
+                let full = format!("{}{name}", owner.unraw());
+                self.described_event(|d| d.name == full)
+            }
+            None => {
+                let own = format!("{}{name}", widget.unraw());
+                self.described_event(|d| d.name == name)
+                    .or_else(|| self.described_event(|d| d.name == own))
+            }
+        };
+        let Some((bind, desc)) = found else {
+            let shown = match &e.qualifier {
+                Some(q) => format!("{q}::{name}"),
+                None => name,
+            };
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("no event `{shown}` in the API catalog"),
+            );
+            return None;
+        };
+        self.described_event_bind(e, bind, desc, span)
+    }
+
+    /// The described event matching `pick`, with its bind callable.
+    fn described_event(
+        &self,
+        mut pick: impl FnMut(&mirui_schema::api::EventDesc) -> bool,
+    ) -> Option<(NativeRef, &'static mirui_schema::api::EventDesc)> {
         let catalog = self.cx.catalog;
-        let Some((bind, desc)) = catalog.descriptions().iter().find_map(|d| {
+        catalog.descriptions().iter().find_map(|d| {
             let entry = catalog.find_callable(
                 d.namespace,
-                &mut |c| matches!(c, CallableRef::EventBind(desc) if desc.name == name),
+                &mut |c| matches!(c, CallableRef::EventBind(desc) if pick(desc)),
             )?;
             let CallableRef::EventBind(desc) = entry.item else {
                 return None;
@@ -1554,14 +1628,20 @@ impl FnCx<'_, '_> {
                 },
                 desc,
             ))
-        }) else {
-            self.error(
-                codes::UNRESOLVED_NAME,
-                span,
-                format!("no event `{name}` in the API catalog"),
-            );
-            return None;
-        };
+        })
+    }
+
+    /// `on E`: the described event `E`, its options and how its handler
+    /// reads the payload.
+    fn described_event_bind(
+        &mut self,
+        e: &EventHandlerIr,
+        bind: NativeRef,
+        desc: &'static mirui_schema::api::EventDesc,
+        span: Span,
+    ) -> Option<UiBound> {
+        let name = e.name.to_string();
+        let catalog = self.cx.catalog;
         // Native `on E` installs a bubbling event only for a gesture
         // payload (`EntityInstallRoute for EntityBubble`).
         if desc.route == RouteKind::Bubble && !desc.gesture {

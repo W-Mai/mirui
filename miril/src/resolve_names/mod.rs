@@ -629,7 +629,8 @@ impl<'a> Resolver<'a> {
                     self.catalog
                         .find_model(ns_name, name)
                         .map(|m| Res::Extern(ExternRes::Model(ns_name, m)))
-                }),
+                })
+                .or_else(|| self.widget_event_type(ns_name, module, name)),
             Ns::Value => {
                 let base = self.module_path(module);
                 let full = if base.is_empty() {
@@ -643,6 +644,35 @@ impl<'a> Resolver<'a> {
                     .and_then(|e| Some(Res::Extern(ExternRes::Callable(e.namespace, e.id?))))
             }
         }
+    }
+
+    /// The payload type `name` of a widget's or component's event inside
+    /// its module (`progress_bar::ValueChanged`): `widget_events!`
+    /// describes it under the owner's name followed by the event's
+    /// (`ProgressBarValueChanged`), since two owners may each declare an
+    /// event of one name.
+    fn widget_event_type(&self, ns_name: &'static str, module: u32, name: &str) -> Option<Res> {
+        let base = self.module_path(module);
+        let owner = base.rsplit("::").next().filter(|m| !m.is_empty())?;
+        let mut described = String::new();
+        for part in owner.split('_').filter(|p| !p.is_empty()) {
+            let mut chars = part.chars();
+            described.extend(chars.next().map(|c| c.to_ascii_uppercase()));
+            described.push_str(chars.as_str());
+        }
+        described.push_str(name);
+        self.catalog.descriptions().iter().find_map(|d| {
+            if d.namespace != ns_name {
+                return None;
+            }
+            let event = d.events.iter().find(|e| e.name == described)?;
+            let mirui_schema::api::TyRef::Named(p) = event.payload else {
+                return None;
+            };
+            self.catalog
+                .find_type(p.namespace, p.name)
+                .map(|t| Res::Extern(ExternRes::Type(p.namespace, t)))
+        })
     }
 
     /// `name` inside the extern module `module` of `ns_name` when the

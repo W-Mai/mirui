@@ -3965,6 +3965,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         entry.item,
                     ));
                 }
+                if name == "new"
+                    && let Some(entry) = self.cx.catalog.find_component(x.namespace, x.desc.name)
+                    && let Some(id) = entry.id
+                {
+                    return Some(ValueTarget::ExternCall(
+                        owner.clone(),
+                        entry.namespace,
+                        id,
+                        mirui_schema::api::CallableRef::ComponentNew(entry.item),
+                    ));
+                }
                 self.error(
                     codes::UNKNOWN_EXTERN,
                     span,

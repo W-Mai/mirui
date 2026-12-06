@@ -559,25 +559,22 @@ impl Lowerer {
                     // field's declared type stays the same.
                     let ty = quote::ToTokens::to_token_stream(&field.ty).to_string();
                     let vec = slots == 1 && type_short_name(&field.ty) == "Vec";
-                    let document = is_document_field(program, field);
                     for j in 0..slots {
                         let name = if j == 0 {
                             fname.clone()
                         } else {
                             format!("{fname}#{j}")
                         };
-                        let flags = if document {
-                            flags
+                        // An owned document's slot is its model handle, kept
+                        // like any other typed slot.
+                        let tag = if vec {
+                            mirvm::val::ValTag::Vec as u8
                         } else {
-                            let tag = if vec {
-                                mirvm::val::ValTag::Vec as u8
-                            } else {
-                                ModelFieldSchema::TYPED_SLOT_TAG
-                            };
-                            let hash = fnv1a64(format!("{ty}#{j}").as_bytes());
-                            let hash7 = 1 + (hash % 127) as u8;
-                            ModelFieldSchema::with_type_meta(flags, false, tag, hash7)
+                            ModelFieldSchema::TYPED_SLOT_TAG
                         };
+                        let hash = fnv1a64(format!("{ty}#{j}").as_bytes());
+                        let hash7 = 1 + (hash % 127) as u8;
+                        let flags = ModelFieldSchema::with_type_meta(flags, false, tag, hash7);
                         schema_fields.push((name, flags, Val::UNIT));
                     }
                     continue;

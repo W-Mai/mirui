@@ -7,6 +7,8 @@ use mirui::ui::{ComputedRect, IdMap};
 use mirvm::{MirvmAppExt, Module, Val, VmRuntime};
 
 const SOURCE: &str = r#"
+    use mirui::ui::widgets::progress_bar::ValueChanged;
+
     #[model(export)]
     struct Seen {
         #[observe]

@@ -1083,6 +1083,17 @@ impl<'a> Cx<'a> {
         let mut first = None;
         for d in self.catalog.descriptions() {
             for (id, c) in d.callables() {
+                if let mirui_schema::api::CallableRef::ComponentBuilder { component, item } = c
+                    && item.name == name
+                    && component.name == x.desc.name
+                    && d.namespace == x.namespace
+                {
+                    return Some(mirui_schema::api::CatalogEntry {
+                        namespace: d.namespace,
+                        id: Some(id),
+                        item: c,
+                    });
+                }
                 let mirui_schema::api::CallableRef::Method { owner, item } = c else {
                     continue;
                 };
