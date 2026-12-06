@@ -490,24 +490,104 @@ pub(crate) struct DynamicStringSlot {
 #[derive(Clone, Copy)]
 enum VmAnimatedSignal {
     Initial(Val),
+    /// The first value of a typed signal, before its effect mounts.
+    InitialTyped(AnimatedSeed),
     I32(AnimatedValue<i32>),
     U8(AnimatedValue<u8>),
     Fixed(AnimatedValue<Fixed>),
     Color(AnimatedValue<Color>),
     Dimension(AnimatedValue<Dimension>),
+    FontSize(AnimatedValue<mirui::ui::FontSize>),
 }
+
+/// A value of a typed animated signal, decoded from its described layout.
+#[derive(Clone, Copy)]
+enum AnimatedSeed {
+    I32(i32),
+    U8(u8),
+    Fixed(Fixed),
+    Color(Color),
+    Dimension(Dimension),
+    FontSize(mirui::ui::FontSize),
+}
+
+impl AnimatedSeed {
+    /// Decode `slots`, the described layout of a `kind` value.
+    fn decode(kind: crate::format::AnimatedKind, slots: &[Val]) -> Option<Self> {
+        use crate::format::AnimatedKind as K;
+        use crate::native::VmAbi;
+        use mirui::api::ApiValue;
+        let mut cx = crate::native::NativeCx::pure();
+        let cx = &mut cx;
+        Some(match kind {
+            K::I32 => Self::I32(i32::read::<VmAbi>(cx, slots, 0).ok()?),
+            K::U8 => Self::U8(u8::read::<VmAbi>(cx, slots, 0).ok()?),
+            K::Fixed => Self::Fixed(Fixed::read::<VmAbi>(cx, slots, 0).ok()?),
+            K::Color => Self::Color(Color::read::<VmAbi>(cx, slots, 0).ok()?),
+            K::Dimension => Self::Dimension(Dimension::read::<VmAbi>(cx, slots, 0).ok()?),
+            K::FontSize => Self::FontSize(mirui::ui::FontSize::read::<VmAbi>(cx, slots, 0).ok()?),
+        })
+    }
+
+    fn kind(self) -> crate::format::AnimatedKind {
+        use crate::format::AnimatedKind as K;
+        match self {
+            Self::I32(_) => K::I32,
+            Self::U8(_) => K::U8,
+            Self::Fixed(_) => K::Fixed,
+            Self::Color(_) => K::Color,
+            Self::Dimension(_) => K::Dimension,
+            Self::FontSize(_) => K::FontSize,
+        }
+    }
+
+    /// Encode into `out`, the slots of the value's described layout; a
+    /// value of another kind than `kind` is a type mismatch.
+    fn encode(self, kind: crate::format::AnimatedKind, out: &mut [Val]) -> Result<(), VmError> {
+        if self.kind() != kind || out.len() != usize::from(kind.slots()) {
+            return Err(VmError::TypeMismatch);
+        }
+        use crate::native::VmAbi;
+        use mirui::api::ApiValue;
+        let mut cx = crate::native::NativeCx::pure();
+        let cx = &mut cx;
+        match self {
+            Self::I32(v) => v.write::<VmAbi>(cx, out),
+            Self::U8(v) => v.write::<VmAbi>(cx, out),
+            Self::Fixed(v) => v.write::<VmAbi>(cx, out),
+            Self::Color(v) => v.write::<VmAbi>(cx, out),
+            Self::Dimension(v) => v.write::<VmAbi>(cx, out),
+            Self::FontSize(v) => v.write::<VmAbi>(cx, out),
+        }
+        .map_err(|_| VmError::TypeMismatch)
+    }
+}
+
+/// Most slots a typed animated signal's transition or value takes.
+const MAX_ANIMATED_SLOTS: usize = 8;
+
+const _: () = {
+    use crate::format::AnimatedKind as K;
+    assert!(K::TRANSITION_SLOTS as usize <= MAX_ANIMATED_SLOTS);
+    let kinds = [K::I32, K::U8, K::Fixed, K::Color, K::Dimension, K::FontSize];
+    let mut i = 0;
+    while i < kinds.len() {
+        assert!(kinds[i].slots() as usize <= MAX_ANIMATED_SLOTS);
+        i += 1;
+    }
+};
 
 #[derive(Default)]
 struct VmAnimatedSignals([Option<VmAnimatedSignal>; 8]);
 
 impl Component for VmAnimatedSignals {}
 
-pub(crate) fn read_animated_signal(
+fn animated_signal(
     world: &World,
     module_id: ModuleId,
     args: &[Val; 8],
     index: u8,
-) -> Result<Val, VmError> {
+) -> Result<VmAnimatedSignal, VmError> {
     let index = usize::from(index);
     let entity = args
         .get(index)
@@ -519,8 +599,39 @@ pub(crate) fn read_animated_signal(
     let signals = world
         .get::<VmAnimatedSignals>(entity)
         .ok_or(VmError::TypeMismatch)?;
-    let signal = signals.0[index].ok_or(VmError::TypeMismatch)?;
-    let value = match signal {
+    signals.0[index].ok_or(VmError::TypeMismatch)
+}
+
+/// The current value of a typed animated signal, written to `out` in the
+/// described layout of its kind.
+pub(crate) fn read_typed_animated_signal(
+    world: &World,
+    module_id: ModuleId,
+    args: &[Val; 8],
+    index: u8,
+    kind: crate::format::AnimatedKind,
+    out: &mut [Val],
+) -> Result<(), VmError> {
+    let value = match animated_signal(world, module_id, args, index)? {
+        VmAnimatedSignal::InitialTyped(seed) => Some(seed),
+        VmAnimatedSignal::I32(value) => value.try_get_in(world).map(AnimatedSeed::I32),
+        VmAnimatedSignal::U8(value) => value.try_get_in(world).map(AnimatedSeed::U8),
+        VmAnimatedSignal::Fixed(value) => value.try_get_in(world).map(AnimatedSeed::Fixed),
+        VmAnimatedSignal::Color(value) => value.try_get_in(world).map(AnimatedSeed::Color),
+        VmAnimatedSignal::Dimension(value) => value.try_get_in(world).map(AnimatedSeed::Dimension),
+        VmAnimatedSignal::FontSize(value) => value.try_get_in(world).map(AnimatedSeed::FontSize),
+        VmAnimatedSignal::Initial(_) => None,
+    };
+    value.ok_or(VmError::TypeMismatch)?.encode(kind, out)
+}
+
+pub(crate) fn read_animated_signal(
+    world: &World,
+    module_id: ModuleId,
+    args: &[Val; 8],
+    index: u8,
+) -> Result<Val, VmError> {
+    let value = match animated_signal(world, module_id, args, index)? {
         VmAnimatedSignal::Initial(value) => Some(value),
         VmAnimatedSignal::I32(value) => value.try_get_in(world).map(Val::i32),
         VmAnimatedSignal::U8(value) => value
@@ -529,6 +640,7 @@ pub(crate) fn read_animated_signal(
         VmAnimatedSignal::Fixed(value) => value.try_get_in(world).map(Val::fixed),
         VmAnimatedSignal::Color(value) => value.try_get_in(world).map(Val::color),
         VmAnimatedSignal::Dimension(value) => value.try_get_in(world).map(Val::from),
+        VmAnimatedSignal::InitialTyped(_) | VmAnimatedSignal::FontSize(_) => None,
     };
     value.ok_or(VmError::TypeMismatch)
 }
@@ -552,6 +664,8 @@ enum PendingEffectKind {
         arg_idx: u8,
         transition: Transition,
         fn_id: FnId,
+        /// The value's typed layout, or `None` for one legacy slot.
+        kind: Option<crate::format::AnimatedKind>,
     },
     Prop {
         prop_id: u16,
@@ -4584,13 +4698,14 @@ impl VmRuntime {
                     arg_idx,
                     transition_fn,
                     value_fn,
+                    kind,
                 } => self.mount_animated_signal(
                     world,
                     &mut st,
                     current,
                     arg_idx,
-                    transition_fn,
-                    value_fn,
+                    [transition_fn, value_fn],
+                    crate::format::AnimatedKind::from_u8(kind),
                     fuel,
                 )?,
                 BlueprintOp::AttachLocalComponent {
@@ -4846,27 +4961,89 @@ impl VmRuntime {
         st: &mut MountState<'_>,
         current: Entity,
         arg_idx: u8,
-        transition_fn: u16,
-        value_fn: u16,
+        [transition_fn, value_fn]: [u16; 2],
+        kind: Option<crate::format::AnimatedKind>,
         fuel: &mut u32,
     ) -> Result<(), VmError> {
         let module_id = st.module_id;
         let depth = st.depth + 1;
         st.enter(current);
         let ctx = &st.ctx;
-        let transition = without_tracking(|| {
-            exec_function(self, world, module_id, transition_fn, &[], ctx, fuel, depth)
-        })?
-        .as_transition()?;
+        let mut slots = [Val::UNIT; MAX_ANIMATED_SLOTS];
+        let transition = match kind {
+            None => without_tracking(|| {
+                exec_function(self, world, module_id, transition_fn, &[], ctx, fuel, depth)
+            })?
+            .as_transition()?,
+            Some(_) => {
+                let n = usize::from(crate::format::AnimatedKind::TRANSITION_SLOTS);
+                without_tracking(|| {
+                    crate::exec::exec_function_slots(
+                        self,
+                        world,
+                        module_id,
+                        transition_fn,
+                        &[],
+                        &mut slots[..n],
+                        ctx,
+                        fuel,
+                        depth,
+                    )
+                })?;
+                self.decode_transition(module_id, &slots[..n])?
+            }
+        };
         let arg = st
             .compose_args
             .get_mut(usize::from(arg_idx))
             .ok_or(VmError::TypeMismatch)?;
         *arg = Val::from_entity(current);
-        let value = without_tracking(|| {
-            exec_function(self, world, module_id, value_fn, &[], ctx, fuel, depth)
-        })?;
-        self.seed_animated_signal(world, st, current, arg_idx, transition, value_fn, value)
+        let ctx = &st.ctx;
+        let value = match kind {
+            None => VmAnimatedSignal::Initial(without_tracking(|| {
+                exec_function(self, world, module_id, value_fn, &[], ctx, fuel, depth)
+            })?),
+            Some(kind) => {
+                let n = usize::from(kind.slots());
+                without_tracking(|| {
+                    crate::exec::exec_function_slots(
+                        self,
+                        world,
+                        module_id,
+                        value_fn,
+                        &[],
+                        &mut slots[..n],
+                        ctx,
+                        fuel,
+                        depth,
+                    )
+                })?;
+                VmAnimatedSignal::InitialTyped(
+                    AnimatedSeed::decode(kind, &slots[..n]).ok_or(VmError::TypeMismatch)?,
+                )
+            }
+        };
+        self.seed_animated_signal(
+            world, st, current, arg_idx, transition, value_fn, value, kind,
+        )
+    }
+
+    /// Decode the typed layout of a `Transition`, as a native argument
+    /// carries it: a custom easing is a handle of `module`.
+    fn decode_transition(
+        &mut self,
+        module: ModuleId,
+        slots: &[Val],
+    ) -> Result<Transition, VmError> {
+        use mirui::api::ApiValue;
+        let call = self.native_handles.begin_call(module);
+        let result = {
+            let mut cx = crate::native::NativeCx::pure().with_handles(&mut self.native_handles);
+            Transition::read::<crate::native::VmAbi>(&mut cx, slots, 0)
+        };
+        self.native_handles.end_call(call, &[], result.is_ok());
+        self.native_handles.finish_call(call);
+        result.map_err(|_| VmError::TypeMismatch)
     }
 
     /// Seed an animated signal with its first value and queue its effect.
@@ -4880,7 +5057,8 @@ impl VmRuntime {
         arg_idx: u8,
         transition: Transition,
         value_fn: u16,
-        value: Val,
+        value: VmAnimatedSignal,
+        kind: Option<crate::format::AnimatedKind>,
     ) -> Result<(), VmError> {
         if !world.has::<VmAnimatedSignals>(current) {
             world.insert(current, VmAnimatedSignals::default());
@@ -4890,13 +5068,14 @@ impl VmRuntime {
         let signals = world
             .get_mut::<VmAnimatedSignals>(current)
             .ok_or(VmError::InvalidEntity)?;
-        signals.0[usize::from(arg_idx)] = Some(VmAnimatedSignal::Initial(value));
+        signals.0[usize::from(arg_idx)] = Some(value);
         self.pending_effects.push(st.effect(
             current,
             PendingEffectKind::Animated {
                 arg_idx,
                 transition,
                 fn_id: FnId(value_fn),
+                kind,
             },
         ));
         Ok(())
@@ -6382,6 +6561,69 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     arg_idx,
                     transition,
                     fn_id,
+                    kind: Some(kind),
+                } => {
+                    with_world(|world| {
+                        if !world.is_alive(entity) {
+                            return;
+                        }
+                        let ctx = ExecContext {
+                            compose_args,
+                            default_model_slot,
+                            self_entity: Some(entity),
+                            ..ExecContext::default()
+                        };
+                        let n = usize::from(kind.slots());
+                        let get = move |world: &mut World| {
+                            let mut slots = [Val::UNIT; MAX_ANIMATED_SLOTS];
+                            VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                rt.call_inner_slots(
+                                    world,
+                                    module_id,
+                                    fn_id,
+                                    &[],
+                                    &mut slots[..n],
+                                    ctx,
+                                )
+                            })
+                            .ok()?;
+                            AnimatedSeed::decode(kind, &slots[..n])
+                        };
+                        macro_rules! mount {
+                            ($variant:ident) => {
+                                VmAnimatedSignal::$variant(
+                                    mount_projection(world, entity, transition, move || {
+                                        match with_world(get).flatten() {
+                                            Some(AnimatedSeed::$variant(value)) => Some(value),
+                                            _ => None,
+                                        }
+                                    })
+                                    .0,
+                                )
+                            };
+                        }
+                        let signal = match without_tracking(|| get(world)) {
+                            Some(AnimatedSeed::I32(_)) => mount!(I32),
+                            Some(AnimatedSeed::U8(_)) => mount!(U8),
+                            Some(AnimatedSeed::Fixed(_)) => mount!(Fixed),
+                            Some(AnimatedSeed::Color(_)) => mount!(Color),
+                            Some(AnimatedSeed::Dimension(_)) => mount!(Dimension),
+                            Some(AnimatedSeed::FontSize(_)) => mount!(FontSize),
+                            None => return,
+                        };
+                        if !world.has::<VmAnimatedSignals>(entity) {
+                            world.insert(entity, VmAnimatedSignals::default());
+                        }
+                        if let Some(signals) = world.get_mut::<VmAnimatedSignals>(entity) {
+                            signals.0[usize::from(arg_idx)] = Some(signal);
+                        }
+                    });
+                }
+                PendingEffectKind::Animated {
+                    arg_idx,
+                    transition,
+                    fn_id,
+                    kind: None,
                 } => {
                     with_world(|world| {
                         if !world.is_alive(entity) {

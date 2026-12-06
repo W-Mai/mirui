@@ -24,7 +24,7 @@ use crate::val::{Val, ValTag};
 /// revision 12 the `lang` intrinsic `Vec::try_reserve`; revision 13 plain
 /// slots as module-local component fields; revision 14 owned model lists in a
 /// model schema.
-pub const MRVM_FORMAT_MINOR: u16 = 16;
+pub const MRVM_FORMAT_MINOR: u16 = 17;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1222,6 +1222,58 @@ const EVENT_RECORD_FLAG: u8 = 0x20;
 /// Most slots of an event binding's capture record.
 pub const MAX_EVENT_RECORD_SLOTS: u8 = 64;
 
+/// The value type of a typed animated signal (`BindAnimatedSignal`'s
+/// `kind`, `ReadAnimatedSignal`'s `imm`): the value crosses in the slots of
+/// its described layout. 0 is the legacy one-slot form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AnimatedKind {
+    I32 = 1,
+    U8 = 2,
+    Fixed = 3,
+    Color = 4,
+    Dimension = 5,
+    FontSize = 6,
+}
+
+impl AnimatedKind {
+    /// Slots of the `Transition` a typed `transition_fn` returns.
+    pub const TRANSITION_SLOTS: u16 =
+        <mirui::anim::Transition as mirui::api::ApiType>::SLOTS as u16;
+
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        Some(match raw {
+            1 => Self::I32,
+            2 => Self::U8,
+            3 => Self::Fixed,
+            4 => Self::Color,
+            5 => Self::Dimension,
+            6 => Self::FontSize,
+            _ => return None,
+        })
+    }
+
+    pub const fn from_u16(raw: u16) -> Option<Self> {
+        if raw > u8::MAX as u16 {
+            return None;
+        }
+        Self::from_u8(raw as u8)
+    }
+
+    /// Slots of the value's described layout.
+    pub const fn slots(self) -> u16 {
+        use mirui::api::ApiType;
+        (match self {
+            Self::I32 => <i32 as ApiType>::SLOTS,
+            Self::U8 => <u8 as ApiType>::SLOTS,
+            Self::Fixed => <mirui::types::Fixed as ApiType>::SLOTS,
+            Self::Color => <mirui::types::Color as ApiType>::SLOTS,
+            Self::Dimension => <mirui::types::Dimension as ApiType>::SLOTS,
+            Self::FontSize => <mirui::ui::FontSize as ApiType>::SLOTS,
+        }) as u16
+    }
+}
+
 /// Compact UI tree blueprint operation encoded flat in the `Blueprints` section
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1389,10 +1441,16 @@ pub enum BlueprintOp {
         arg_count: u8,
         arg_fns: [u16; 4],
     },
+    /// Bind compose argument `arg_idx` to an animated signal of the value
+    /// `value_fn` reads, moving by the transition `transition_fn` returns.
+    /// `kind` 0: both return one legacy slot (`Val::transition`, a tagged
+    /// value); otherwise both return typed layouts, the `Transition` as a
+    /// native argument carries it and the value as [`AnimatedKind`] `kind`.
     BindAnimatedSignal {
         arg_idx: u8,
         transition_fn: u16,
         value_fn: u16,
+        kind: u8,
     },
     /// Spawn a widget under the current parent through function `fn_idx`
     /// (`fn(parent: Entity) -> Entity`, making the described native calls
@@ -2570,14 +2628,15 @@ impl Iterator for BlueprintIter<'_> {
                 }
             }
             BP_TAG_BIND_ANIMATED_SIGNAL => {
-                let Some(bytes) = self.bytes.get(self.pos..self.pos + 5) else {
+                let Some(bytes) = self.bytes.get(self.pos..self.pos + 6) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
-                self.pos += 5;
+                self.pos += 6;
                 BlueprintOp::BindAnimatedSignal {
                     arg_idx: bytes[0],
                     transition_fn: u16::from_le_bytes([bytes[1], bytes[2]]),
                     value_fn: u16::from_le_bytes([bytes[3], bytes[4]]),
+                    kind: bytes[5],
                 }
             }
             BP_TAG_BIND_BRANCH_VISIBILITY => {
@@ -3471,8 +3530,11 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
         | Op::LoadEventField
         | Op::LoadEventSlot
         | Op::LoadComposeArg
-        | Op::ReadAnimatedSignal
         | Op::PushNone => (0, 1),
+        Op::ReadAnimatedSignal => (
+            0,
+            AnimatedKind::from_u16(inst.imm).map_or(1, AnimatedKind::slots),
+        ),
         Op::Pop
         | Op::StoreLocal
         | Op::JumpIfFalse
@@ -4468,7 +4530,10 @@ pub fn verify_module<'a>(
                     }
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
                 }
-                Op::ReadAnimatedSignal if inst.aux >= 8 || inst.imm != 0 => {
+                Op::ReadAnimatedSignal
+                    if inst.aux >= 8
+                        || (inst.imm != 0 && AnimatedKind::from_u16(inst.imm).is_none()) =>
+                {
                     return Err(VerifyError::InvalidAnimationScope {
                         fn_index: fn_idx,
                         pc: pc as u32,
@@ -5059,15 +5124,27 @@ pub fn verify_module<'a>(
                     arg_idx,
                     transition_fn,
                     value_fn,
+                    kind,
                 } => {
+                    // A typed form names the slots each function returns.
+                    let rets = match kind {
+                        0 => None,
+                        _ => match AnimatedKind::from_u8(kind) {
+                            Some(kind) => Some((AnimatedKind::TRANSITION_SLOTS, kind.slots())),
+                            None => return Err(VerifyError::InvalidBlueprint),
+                        },
+                    };
+                    let returns = |idx: u16, slots: Option<u16>| {
+                        view.get_function(idx).is_some_and(|function| {
+                            function.param_slots == 0
+                                && function.flags.0 & FunctionFlags::EFFECT.0 != 0
+                                && slots.is_none_or(|slots| function.ret_slots == slots)
+                        })
+                    };
                     if depth != 1
                         || arg_idx >= 8
-                        || [transition_fn, value_fn].into_iter().any(|idx| {
-                            !view.get_function(idx).is_some_and(|function| {
-                                function.param_slots == 0
-                                    && function.flags.0 & FunctionFlags::EFFECT.0 != 0
-                            })
-                        })
+                        || !returns(transition_fn, rets.map(|r| r.0))
+                        || !returns(value_fn, rets.map(|r| r.1))
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -6299,10 +6376,12 @@ impl ModuleBuilder {
                         arg_idx,
                         transition_fn,
                         value_fn,
+                        kind,
                     } => {
                         data.extend_from_slice(&[BP_TAG_BIND_ANIMATED_SIGNAL, arg_idx]);
                         data.extend_from_slice(&transition_fn.to_le_bytes());
                         data.extend_from_slice(&value_fn.to_le_bytes());
+                        data.push(kind);
                     }
                     BlueprintOp::BindBranchVisibility { fn_idx } => {
                         data.push(BP_TAG_BIND_BRANCH_VISIBILITY);

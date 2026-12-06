@@ -224,6 +224,7 @@ impl Lowerer {
                     arg_idx,
                     transition_fn,
                     value_fn,
+                    kind: 0,
                 });
                 env.animated_params.insert(lname.clone(), (arg_idx, ty));
                 fc.emit(Inst::op(Op::PushUnit)); // replaced by the projection owner during mount

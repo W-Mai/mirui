@@ -1912,6 +1912,24 @@ fn op_read_animated_signal(
             frame.push(&mut rt.vstack, val)
         }};
     }
+    if let Some(kind) = crate::format::AnimatedKind::from_u16(inst.imm) {
+        let mut slots = [Val::UNIT; 8];
+        let slots = slots
+            .get_mut(..usize::from(kind.slots()))
+            .ok_or(VmError::TypeMismatch)?;
+        crate::runtime::read_typed_animated_signal(
+            world,
+            module_id,
+            &ctx.compose_args,
+            inst.aux,
+            kind,
+            slots,
+        )?;
+        for &val in slots.iter() {
+            push!(val)?;
+        }
+        return Ok(());
+    }
     let val = crate::runtime::read_animated_signal(world, module_id, &ctx.compose_args, inst.aux)?;
     push!(val)?;
     Ok(())
