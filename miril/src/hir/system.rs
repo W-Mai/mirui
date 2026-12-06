@@ -190,8 +190,18 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                     | ComposeParamKind::ResourceMut(ty)
                     | ComposeParamKind::ResourceOptional(ty),
                 ) => !timer && last(&ty, &described.resources),
+                // A widget's event is described under the widget's name
+                // followed by its own (`ProgressBarValueChanged`).
                 Ok(ComposeParamKind::Event(ty)) => {
-                    event && (named(&ty, &locals.events) || last(&ty, &described.events))
+                    let widget_event = matches!(&ty, syn::Type::Path(p)
+                    if p.path.segments.last().is_some_and(|s| {
+                        let name = s.ident.to_string();
+                        described.events.iter().any(|e| e.len() > name.len() && e.ends_with(&name))
+                    }));
+                    event
+                        && (named(&ty, &locals.events)
+                            || last(&ty, &described.events)
+                            || widget_event)
                 }
                 Ok(ComposeParamKind::Entity) => event || timer,
                 Ok(ComposeParamKind::Plain(ty)) => {

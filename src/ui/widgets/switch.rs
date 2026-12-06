@@ -12,7 +12,9 @@ crate::input::event::contract::widget_events! {
     Toggled as "SwitchToggled" { now: bool },
 }
 
+#[mirui::native(component)]
 #[crate::component]
+#[derive(Clone)]
 pub struct Switch {
     pub on: bool,
     pub on_color: ThemedColor,
@@ -20,6 +22,7 @@ pub struct Switch {
     pub thumb_color: ThemedColor,
 }
 
+#[mirui::native]
 impl Default for Switch {
     fn default() -> Self {
         Self {

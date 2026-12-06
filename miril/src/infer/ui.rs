@@ -859,6 +859,7 @@ impl FnCx<'_, '_> {
             out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
+        out.extend(self.component_insert(w, plan, entity, span));
         // A `PageView`'s component, for its route type.
         if let Some(route) = route {
             out.extend(self.erased_call("insert_page_view", entity, None, route, span));
@@ -1063,6 +1064,91 @@ impl FnCx<'_, '_> {
             applied,
             initial,
         }))
+    }
+
+    /// The component of a widget that is one (`ProgressBar`, `Slider`,
+    /// `TextInput`, ..), as the native expansion inserts it: its default
+    /// (`new()` for a text-editing widget) with the static fields written
+    /// over it. A text-editing widget with a `capacity:` or
+    /// `preedit_capacity:` also gets a `TextEditing` reserved for it.
+    /// Text, labelled and page widgets insert theirs elsewhere.
+    fn component_insert(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        entity: LocalId,
+        span: Span,
+    ) -> Vec<Expr> {
+        use mirui_schema::widget::WidgetDescriptor;
+        let name = w.name.to_string();
+        let Some(desc) = mirui_schema::widget::widget_by_name(&name) else {
+            return Vec::new();
+        };
+        if !matches!(w.kind, crate::ui::UiWidgetKind::Component)
+            || desc.is_content_widget()
+            || WidgetDescriptor::has_label(desc)
+            || desc.is_page_widget()
+        {
+            return Vec::new();
+        }
+        let editing = desc.is_text_editing_widget();
+        let ident = quote::format_ident!("{name}");
+        // A component style field through its `with_<name>` setter, in
+        // the order written, as the native expansion chains them.
+        let setters = plan
+            .authored()
+            .map(|(a, _)| a)
+            .filter(|a| matches!(a.class, Class::ComponentSetter))
+            .map(|a| {
+                let method = quote::format_ident!("with_{}", a.name);
+                let value = a.value;
+                quote::quote!(.#method(#value))
+            });
+        let value: syn::Expr = if editing {
+            syn::parse_quote!(::mirui::ui::widgets::#ident::new() #(#setters)*)
+        } else {
+            syn::parse_quote!(::mirui::ui::widgets::#ident::default() #(#setters)*)
+        };
+        let mut value = self.expr(&value, None);
+        let fields: Vec<_> = plan
+            .authored()
+            .map(|(a, _)| a)
+            .filter(|a| a.binding == Binding::Static && matches!(a.class, Class::Field))
+            .collect();
+        if !fields.is_empty() {
+            value = self.write_fields(value, &fields, span);
+        }
+        let mut out: Vec<Expr> = self
+            .attach_value(&name, value, entity, span)
+            .into_iter()
+            .collect();
+        if editing {
+            let find = |preedit: bool| {
+                plan.authored()
+                    .map(|(a, _)| a)
+                    .find(|a| matches!(a.class, Class::Capacity { preedit: p } if p == preedit))
+                    .map(|a| a.value)
+            };
+            let capacity = find(false).map(|c| {
+                quote::quote! {
+                    .with_capacity(#c).expect("TextEditing capacity could not be reserved")
+                }
+            });
+            let preedit = find(true).map(|c| {
+                quote::quote! {
+                    .with_preedit_capacity(#c)
+                        .expect("TextEditing preedit capacity could not be reserved")
+                }
+            });
+            if capacity.is_some() || preedit.is_some() {
+                let editing: syn::Expr = syn::parse_quote!(
+                    ::mirui::ui::widgets::TextEditing::default() #capacity #preedit
+                );
+                let editing = self.expr(&editing, None);
+                out.extend(self.attach_value("TextEditing", editing, entity, span));
+            }
+        }
+        out
     }
 
     /// The `Text` of a text widget, as the native expansion inserts it: an

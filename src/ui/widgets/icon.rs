@@ -5,6 +5,7 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 /// `scale` is a unitless multiplier orthogonal to `size`. Animate
 /// `scale` (e.g. through `#[mirui::animate]`) so hover bounces
 /// don't replace the `Dimension::Percent` / `Auto` variant on `size`.
+#[mirui::native(component)]
 #[crate::component]
 #[derive(Clone, Debug)]
 pub struct Icon {
@@ -15,6 +16,7 @@ pub struct Icon {
     pub scale: Fixed,
 }
 
+#[mirui::native]
 impl Default for Icon {
     fn default() -> Self {
         Self::new(Path::new())

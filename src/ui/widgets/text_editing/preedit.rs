@@ -90,6 +90,7 @@ impl Preedit {
     }
 }
 
+#[mirui::native(name = "TextEditing_preedit")]
 impl TextEditing {
     /// Override the preedit byte limit independently of the document capacity.
     pub fn with_preedit_capacity(mut self, capacity: usize) -> Result<Self, TextEditError> {

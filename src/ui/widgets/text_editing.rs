@@ -9,6 +9,8 @@ pub(crate) mod edit_target;
 pub(crate) mod geometry;
 mod input;
 mod preedit;
+#[doc(hidden)]
+pub(crate) use preedit::__native_impl_TextEditing_preedit;
 
 /// Caret visibility shared by editors using the App clock.
 #[derive(Default, Clone, Copy)]

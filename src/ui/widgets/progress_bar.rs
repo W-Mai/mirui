@@ -10,7 +10,9 @@ crate::input::event::contract::widget_events! {
     ValueChanged as "ProgressBarValueChanged" { new: Fixed, old: Fixed },
 }
 
+#[mirui::native(component)]
 #[crate::component]
+#[derive(Clone)]
 pub struct ProgressBar {
     /// Filled fraction in `0..=1`.
     pub value: Fixed,
@@ -18,6 +20,7 @@ pub struct ProgressBar {
     pub fill_color: ThemedColor,
 }
 
+#[mirui::native]
 impl Default for ProgressBar {
     fn default() -> Self {
         Self {

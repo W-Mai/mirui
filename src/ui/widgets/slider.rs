@@ -14,7 +14,9 @@ crate::input::event::contract::widget_events! {
     DragCancelled as "SliderDragCancelled",
 }
 
+#[mirui::native(component)]
 #[crate::component]
+#[derive(Clone)]
 pub struct Slider {
     pub value: Fixed,
     pub min: Fixed,
@@ -24,6 +26,7 @@ pub struct Slider {
     pub thumb_color: ThemedColor,
 }
 
+#[mirui::native]
 impl Default for Slider {
     fn default() -> Self {
         Self::new(Fixed::ZERO, Fixed::ONE)

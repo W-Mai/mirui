@@ -9,13 +9,16 @@ crate::input::event::contract::widget_events! {
     Toggled as "CheckboxToggled" { now: bool },
 }
 
+#[mirui::native(component)]
 #[crate::component]
+#[derive(Clone)]
 pub struct Checkbox {
     pub checked: bool,
     pub checked_color: ThemedColor,
     pub unchecked_color: ThemedColor,
 }
 
+#[mirui::native]
 impl Default for Checkbox {
     fn default() -> Self {
         Self {

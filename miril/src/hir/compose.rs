@@ -309,12 +309,15 @@ impl<'a> Cx<'a> {
                 };
                 let name = w.name.to_string();
                 let page = page_widget(&name);
-                (w.kind == UiWidgetKind::Layout || text_widget(&name) || page)
+                (w.kind == UiWidgetKind::Layout
+                    || text_widget(&name)
+                    || page
+                    || component_widget(w))
                     && w.events.iter().all(|e| match create_page(e) {
                         Some(c) => page && !self.in_page.get() && self.pages(c),
                         // A page has no event handlers yet: an inline one
                         // would not keep the route.
-                        None => !self.in_page.get() && self.event(e),
+                        None => !self.in_page.get() && self.event(e, &name),
                     })
                     && (!page || page_route(w).is_some())
                     && w.enchants.iter().all(|e| self.component(e))
@@ -348,11 +351,14 @@ impl<'a> Cx<'a> {
     /// event whose binding callable installs the handler, or an event of
     /// the module, and a typed handler of that event given each
     /// installation argument, a model as the compose's own parameter.
-    fn event(&self, e: &EventHandlerIr) -> bool {
+    fn event(&self, e: &EventHandlerIr, widget: &str) -> bool {
         // `on Ping::EVENT`: an `#[event]` struct of the module, which takes
-        // no options.
+        // no options. A bare `on E` may name the event of the widget it is
+        // written on (`on ValueChanged` on a `ProgressBar`).
+        let own = format!("{widget}{}", e.name);
         let name = match &e.qualifier {
             None if self.bindable.contains(&e.name.to_string()) => e.name.to_string(),
+            None if self.bindable.contains(&own) => e.name.to_string(),
             Some(q)
                 if e.name == "EVENT"
                     && e.options.is_empty()
@@ -667,8 +673,10 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                     StyleTarget::Button => has_label(w),
                     StyleTarget::Text => false,
                 },
+                (Binding::Static, Class::ComponentSetter) => component_widget(w),
                 (Binding::Static, Class::Field) => {
                     has_label(w)
+                        || component_widget(w)
                         || (page_widget(&w.name.to_string())
                             && (a.name == "page" || a.name == "transition"))
                 }
@@ -698,6 +706,7 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                     )
                 }
                 (Binding::Static, Class::Capacity { preedit: false } | Class::Paragraph) => true,
+                (Binding::Static, Class::Capacity { preedit: true }) => component_widget(w),
                 (Binding::Reactive, Class::Bound(prop)) if prop.rust_name == "TextContent" => {
                     cx.reactive_read(a.value)
                 }
@@ -734,6 +743,20 @@ fn text_widget(name: &str) -> bool {
 fn has_label(w: &WidgetNodeIr) -> bool {
     mirui_schema::widget::widget_by_name(&w.name.to_string())
         .is_some_and(mirui_schema::widget::WidgetDescriptor::has_label)
+}
+
+/// Whether widget `w` inserts a described component of its own, built
+/// from its default with its fields written over it (`ProgressBar`).
+fn component_widget(w: &WidgetNodeIr) -> bool {
+    [
+        "ProgressBar",
+        "Slider",
+        "Checkbox",
+        "Switch",
+        "Icon",
+        "TextInput",
+    ]
+    .contains(&w.name.to_string().as_str())
 }
 
 fn bound(property: &str, value: &syn::Expr, cx: &Cx<'_>) -> bool {
