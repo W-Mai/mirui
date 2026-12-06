@@ -966,13 +966,19 @@ impl World {
             .map(|value| *value)
     }
 
-    pub(crate) fn take_resource_box<T: 'static>(&mut self) -> Option<Box<T>> {
+    /// Move resource `T` out in its own allocation, leaving its slot empty;
+    /// [`Self::put_resource_box`] puts it back without allocating. Between the
+    /// two, `T` reads as absent. Use [`Self::with_resource_box`] when the
+    /// resource comes back within one call.
+    pub fn take_resource_box<T: 'static>(&mut self) -> Option<Box<T>> {
         resource_slot_mut(&mut self.resources, TypeId::of::<T>())
             .and_then(Option::take)
             .and_then(|v| v.downcast::<T>().ok())
     }
 
-    pub(crate) fn put_resource_box<T: 'static>(&mut self, value: Box<T>) {
+    /// Install `value` as resource `T`, reusing the slot an earlier
+    /// [`Self::take_resource_box`] left, so the map does not grow.
+    pub fn put_resource_box<T: 'static>(&mut self, value: Box<T>) {
         if let Some(slot) = resource_slot_mut(&mut self.resources, TypeId::of::<T>()) {
             drop(slot.replace(value));
         } else {

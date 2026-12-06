@@ -967,6 +967,9 @@ pub struct VmRuntime {
     /// with [`Self::staged_commands`] in program order, dropped on a trap.
     pub(crate) native_commands: mirui::ecs::StagedCommands,
     pub(crate) pending_install: Option<crate::scheduled::PendingInstall>,
+    /// Set while a read-only entry runs (a paint function): stores through
+    /// model references are refused.
+    pub(crate) read_only: bool,
     staged_values: Vec<Val>,
     staged_strings: Option<ScratchBuf>,
     staged_arena: Option<Box<TempArena>>,
@@ -1709,6 +1712,7 @@ impl VmRuntime {
             staged_commands: Vec::new(),
             native_commands: mirui::ecs::StagedCommands::begin(),
             pending_install: None,
+            read_only: false,
             staged_values: Vec::new(),
             staged_strings: None,
             staged_arena: None,
@@ -3108,6 +3112,7 @@ impl VmRuntime {
             world.register_component_despawn_hook::<VmLocalComponents>(
                 on_vm_local_components_despawn,
             );
+            mirui::ui::PaintPhaseHosts::install::<crate::VmPaintHost>(world);
         }
     }
 

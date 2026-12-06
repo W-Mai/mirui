@@ -16,6 +16,7 @@ use mirui_schema::prop::{BUILTIN_PROPS, PropId, PropValueKind};
 
 use mirui_schema::api::Caps;
 
+use crate::WorldAccess;
 use crate::error::{TrapCode, TrapInfo, VmError};
 use crate::format::{
     DocumentOpKind, FormatPart, FunctionFlags, FunctionHeader, Inst, ModuleView, Op,
@@ -231,7 +232,7 @@ pub(crate) fn exec_function(
 ) -> Result<Val, VmError> {
     let (base, count) = call_frame(
         rt,
-        world,
+        &mut WorldAccess::Write(world),
         module_id,
         fn_idx,
         Args::Slice(args),
@@ -264,7 +265,7 @@ pub(crate) fn exec_function_with_receiver(
 ) -> Result<Val, VmError> {
     let (base, count) = call_frame(
         rt,
-        world,
+        &mut WorldAccess::Write(world),
         module_id,
         fn_idx,
         Args::Env(receiver, args),
@@ -294,6 +295,32 @@ pub(crate) fn exec_function_slots(
     fuel: &mut u32,
     depth: usize,
 ) -> Result<usize, VmError> {
+    exec_function_slots_in(
+        rt,
+        &mut WorldAccess::Write(world),
+        module_id,
+        fn_idx,
+        args,
+        out,
+        ctx,
+        fuel,
+        depth,
+    )
+}
+
+/// [`exec_function_slots`] with the access the run has to the World.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exec_function_slots_in(
+    rt: &mut VmRuntime,
+    world: &mut WorldAccess<'_>,
+    module_id: ModuleId,
+    fn_idx: u16,
+    args: &[Val],
+    out: &mut [Val],
+    ctx: &ExecContext,
+    fuel: &mut u32,
+    depth: usize,
+) -> Result<usize, VmError> {
     let (base, count) = call_frame(
         rt,
         world,
@@ -308,6 +335,43 @@ pub(crate) fn exec_function_slots(
     let copied = count.min(out.len());
     out[..copied].copy_from_slice(&rt.vstack[base..base + copied]);
     Ok(count)
+}
+
+/// Whether `inst` changes the World, the reactive graph or a model, which a
+/// read-only run (a paint function) may not do. Model methods are left to
+/// the model, which refuses an update in a read-only callback as it does
+/// for native code; a store through a model reference is refused where it
+/// is made.
+fn writes_in_read_only(inst: Inst) -> bool {
+    match inst.op {
+        Op::DocumentOp => inst.aux >= DocumentOpKind::SetText as u8,
+        Op::ThemeOp => inst.aux >= 2,
+        Op::ModelStoreField
+        | Op::ModelCommit
+        | Op::ApplyProp
+        | Op::ApplyTextScratch
+        | Op::MountBlueprint
+        | Op::SignalNew
+        | Op::SignalSet
+        | Op::LocalCompStoreField
+        | Op::BuiltinCompStoreField
+        | Op::CmdInsertEnchant
+        | Op::CmdInsertLocalComp
+        | Op::CmdRemoveComp
+        | Op::CmdDespawn
+        | Op::CmdEmit
+        | Op::SetupAddSystem
+        | Op::SetupAddTimer
+        | Op::SetupNewStyleSheet
+        | Op::SetupAddStyleClass
+        | Op::SetupInstallStyleSheet
+        | Op::MotionFromTransition
+        | Op::MotionSetMode
+        | Op::MotionAdvance
+        | Op::MotionRetire
+        | Op::CanvasDraw => true,
+        _ => false,
+    }
 }
 
 /// The function a dispatch loop is running.
@@ -365,7 +429,7 @@ pub(crate) struct CallRecord {
 #[allow(clippy::too_many_arguments)]
 fn call_frame(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     module_id: ModuleId,
     fn_idx: u16,
     args: Args<'_>,
@@ -453,7 +517,7 @@ fn arg_slot(rt: &VmRuntime, args: Args<'_>, index: usize) -> Option<Val> {
 /// instance) the call traps before it runs, at `trap_at` (function, pc).
 fn call_in_update(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     call: Call<'_>,
     fuel: &mut u32,
     update: OpenUpdate,
@@ -496,7 +560,7 @@ fn call_in_update(
 #[allow(clippy::too_many_arguments)]
 fn finish_update(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     call: &Call<'_>,
     fuel: &mut u32,
     slot: ModelSlotId,
@@ -525,7 +589,7 @@ fn finish_update(
 /// [`call_frame`] without opening an update.
 fn call_frame_plain(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     call: Call<'_>,
     fuel: &mut u32,
 ) -> Result<(usize, usize), VmError> {
@@ -678,7 +742,7 @@ struct At<'a> {
 #[allow(clippy::too_many_arguments)]
 fn interpret(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     module_id: ModuleId,
     entry: Activation,
     args: Args<'_>,
@@ -699,6 +763,7 @@ fn interpret(
         ..entry
     };
     let preparing_installer = rt.pending_install.is_some();
+    let read_only = world.is_read_only();
     loop {
         let Activation {
             fn_idx,
@@ -794,6 +859,9 @@ fn interpret(
                             | Op::MotionRetire
                     ))
             {
+                return Err(VmError::PermissionDenied);
+            }
+            if read_only && writes_in_read_only(inst) {
                 return Err(VmError::PermissionDenied);
             }
 
@@ -1679,7 +1747,7 @@ fn exec_fixed_cmp(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(
 /// References, vectors, queries, model reads and enum values.
 fn exec_data(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -1768,6 +1836,13 @@ fn exec_data(
             let count = usize::from(inst.aux);
             let start = frame.take(count)?;
             let reference = pop!()?;
+            if rt.read_only
+                && reference
+                    .as_reference()
+                    .is_some_and(|(region, _, _)| region == RefRegion::Model)
+            {
+                return Err(VmError::PermissionDenied);
+            }
             for i in 0..count {
                 let value = rt.vstack[start + i];
                 if !ref_write(
@@ -1899,7 +1974,7 @@ fn exec_data(
 #[inline(never)]
 fn op_read_animated_signal(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2019,7 +2094,7 @@ fn op_pop_anim_override(rt: &mut VmRuntime, at: &At<'_>) -> Result<(), VmError> 
 #[inline(never)]
 fn op_query_test(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2057,7 +2132,7 @@ fn op_query_test(
 #[inline(never)]
 fn op_has_component(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2087,7 +2162,7 @@ fn op_has_component(
 #[inline(never)]
 fn op_builtin_comp_field(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2114,7 +2189,16 @@ fn op_builtin_comp_field(
         if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
             return Err(VmError::PermissionDenied);
         }
-        store_field(rt, world, module_id, entity, view, id, inst.aux, value)?;
+        store_field(
+            rt,
+            world.write()?,
+            module_id,
+            entity,
+            view,
+            id,
+            inst.aux,
+            value,
+        )?;
     } else {
         let entity = decode_entity_with_ctx(pop!()?, ctx)?;
         if !in_query_scope(world, module_id, entity) {
@@ -2183,7 +2267,7 @@ fn op_setup_style_sheet(
 #[inline(never)]
 fn op_setup_registration(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2336,7 +2420,7 @@ fn op_motion_advance(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Resu
 #[inline(never)]
 fn op_motion_retire(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2362,7 +2446,7 @@ fn op_motion_retire(
 #[inline(never)]
 fn op_read_builtin_res(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     frame: &mut Frame,
     inst: Inst,
 ) -> Result<(), VmError> {
@@ -2380,7 +2464,7 @@ fn op_read_builtin_res(
 #[inline(never)]
 fn op_stage_command(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2434,7 +2518,7 @@ fn op_emit_module_event(
 #[inline(never)]
 fn op_local_comp_field(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2474,6 +2558,7 @@ fn op_local_comp_field(
             return Err(VmError::TypeMismatch);
         }
         let field = world
+            .write()?
             .get_mut::<VmLocalComponents>(entity)
             .and_then(|components| components.get_mut(module_id, inst.imm))
             .and_then(|instance| instance.fields.as_mut_slice().get_mut(field_idx))
@@ -2518,7 +2603,7 @@ fn op_local_comp_field(
 #[inline(never)]
 fn op_call_import(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2553,7 +2638,7 @@ fn op_call_import(
         .registry
         .find_host_fn(name)
         .ok_or(VmError::ImportNotLinked { index: inst.imm })?
-        .call(world, &call_args[..argc])?;
+        .call(world.write()?, &call_args[..argc])?;
     push!(res)?;
     Ok(())
 }
@@ -2912,7 +2997,7 @@ fn op_drop(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame, inst: Inst) -> Re
 #[inline(never)]
 fn op_native_call(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -2993,7 +3078,7 @@ fn op_native_call(
         live_end: frame.stack_base,
     };
     let result = {
-        let mut cx = NativeCx::new(world, granted).with_vm(&mut bridge);
+        let mut cx = NativeCx::with_access(world.reborrow(), granted).with_vm(&mut bridge);
         if let Some(entity) = at.ctx.self_entity {
             cx = cx.with_entity(entity);
         }
@@ -3022,6 +3107,7 @@ fn op_native_call(
         Ok(()) => {}
         Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
         Err(crate::native::Trap::HeapBudget) => trap!(TrapCode::HeapBudget),
+        Err(crate::native::Trap::ReadOnly) => return Err(VmError::PermissionDenied),
         Err(native) => trap!(TrapCode::Native(native)),
     }
     // A staged change to an entity the module does not own fails the call,
@@ -3176,7 +3262,7 @@ fn is_err(results: &[Val]) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn watch_selection(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     view: &ModuleView<'_>,
     call: &Call<'_>,
     fuel: &mut u32,
@@ -3250,7 +3336,7 @@ fn watch_selection(
 #[inline(never)]
 fn op_host_model_get_field(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -3281,7 +3367,7 @@ fn op_host_model_get_field(
 #[inline(never)]
 fn op_host_model_call_method(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -3317,7 +3403,7 @@ fn op_host_model_call_method(
         .registry
         .find_host_model(name)
         .ok_or(VmError::ImportNotLinked { index: imp_idx })?
-        .call_method(world, inst.imm, &call_args[..argc])?;
+        .call_method(world.write()?, inst.imm, &call_args[..argc])?;
     push!(val)?;
     Ok(())
 }
@@ -3536,7 +3622,7 @@ fn op_fixed_math(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<()
 #[inline(never)]
 fn op_canvas_draw(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -3695,6 +3781,7 @@ fn op_canvas_draw(
     }
     const MAX_CANVAS_OPS: usize = 2048;
     let canvas = world
+        .write()?
         .get_mut::<mirui::ui::widgets::Canvas>(entity)
         .ok_or(VmError::TypeMismatch)?;
     match op_opt {
@@ -3707,7 +3794,7 @@ fn op_canvas_draw(
         }
     }
     mirui::ui::property::invalidate_for_change(
-        world,
+        world.write()?,
         entity,
         mirui::ui::property::PropertyChange::Visual,
     );
@@ -3717,7 +3804,7 @@ fn op_canvas_draw(
 #[inline(never)]
 fn op_document_op(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -3745,7 +3832,7 @@ fn op_document_op(
     let receiver = pop!()?;
     let value = crate::document::run(
         rt,
-        world,
+        world.write()?,
         module_id,
         view,
         ctx,
@@ -3760,7 +3847,7 @@ fn op_document_op(
 #[inline(never)]
 fn op_theme_op(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -3920,7 +4007,7 @@ fn op_format_to_scratch(
 #[inline(never)]
 fn op_apply_prop(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -3937,7 +4024,14 @@ fn op_apply_prop(
     let target_val = pop!()?;
     let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
     rt.apply_prop_by_id(
-        world, module_id, entity, inst.imm, val, view, &rt.arena, None,
+        world.write()?,
+        module_id,
+        entity,
+        inst.imm,
+        val,
+        view,
+        &rt.arena,
+        None,
     )?;
     Ok(())
 }
@@ -3945,7 +4039,7 @@ fn op_apply_prop(
 #[inline(never)]
 fn op_apply_text_scratch(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
 ) -> Result<(), VmError> {
@@ -3961,14 +4055,14 @@ fn op_apply_text_scratch(
     let target_val = pop!()?;
     let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
     let text = resolve_str_val(module_id, text_val, view, &rt.scratch, &rt.string_slots)?;
-    mirui::ui::property::apply_text_str(world, entity, text);
+    mirui::ui::property::apply_text_str(world.write()?, entity, text);
     Ok(())
 }
 
 #[inline(never)]
 fn op_mount_blueprint(
     rt: &mut VmRuntime,
-    world: &mut World,
+    world: &mut WorldAccess<'_>,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
@@ -4008,7 +4102,7 @@ fn op_mount_blueprint(
         note_string_moved(rt, *slot);
     }
     let spawned = rt.mount_blueprint_nested(
-        world,
+        world.write()?,
         module_id,
         parent,
         inst.imm,
@@ -4411,6 +4505,9 @@ pub(crate) fn ref_write(
             let Ok(field) = u16::try_from(at) else {
                 return false;
             };
+            if rt.read_only {
+                return false;
+            }
             note_string_moved(rt, value);
             rt.get_model_slot_mut(ModelSlotId(u32::from(key)))
                 .filter(|slot| slot.owner_module == Some(module_id))
@@ -4650,7 +4747,7 @@ impl crate::native::NativeVm for VmBridge<'_> {
 
     fn call(
         &mut self,
-        world: &mut World,
+        world: &mut WorldAccess<'_>,
         callable: crate::native::VmCallable,
         args: &[Val],
         out: &mut [Val],

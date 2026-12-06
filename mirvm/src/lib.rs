@@ -28,6 +28,7 @@ mod module_event;
 pub mod native;
 pub mod num;
 pub mod package;
+mod paint;
 #[cfg(feature = "persistence")]
 mod persist;
 pub mod resources;
@@ -35,6 +36,7 @@ pub mod runtime;
 mod scheduled;
 mod style_class;
 pub mod val;
+mod world_access;
 
 pub use error::{TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
@@ -45,6 +47,7 @@ pub use package::{
     BundleFont, BundleFrames, BundleImage, BundleVector, InspectReport, ModulePackage,
     PackageError, inspect_mirx, inspect_mrvm,
 };
+pub use paint::{PaintVm, VmPaintHost};
 pub use resources::{
     ComposeTarget, Module, ModuleBytes, ModuleLoader, ModuleMeta, ModuleResourcesPlugin,
     ModuleSyncEvent, MountSpec, SourceModuleLoader, mount, try_mount,
@@ -52,3 +55,4 @@ pub use resources::{
 pub use runtime::{FnId, MirvmAppExt, ModuleId, MountId, VmLimits, VmRuntime};
 pub use scheduled::{InstallSpec, ModuleHandle, PendingModule};
 pub use val::{IntoVal, Val};
+pub use world_access::WorldAccess;

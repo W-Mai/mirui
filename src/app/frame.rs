@@ -212,6 +212,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             return Err(error);
         }
         self.needs_full_redraw = true;
+        crate::ui::PaintPhaseHosts::before_paint(&mut self.world);
         let render_result = {
             crate::trace_span!("frame.render");
             let _outputs_batch = self
@@ -255,6 +256,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 Ok(output)
             })
         };
+        crate::ui::PaintPhaseHosts::after_paint(&mut self.world);
         let frame_output = match render_result {
             Ok(output) => output,
             Err(error) => {
@@ -504,6 +506,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 self.world
                     .insert_resource(crate::ui::render_system::LastDirtyRegions(plan.clone()));
             }
+            crate::ui::PaintPhaseHosts::before_paint(&mut self.world);
             let render_result = (|| {
                 let _outputs_batch = self
                     .world
@@ -560,6 +563,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             })();
 
             drop(renderer);
+            crate::ui::PaintPhaseHosts::after_paint(&mut self.world);
             drop(render_span);
             if let Err(error) = render_result {
                 self.record_phase(FramePhase::Render, layout_end, self.timing_clock_ns());

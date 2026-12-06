@@ -77,6 +77,9 @@ pub enum Trap {
     /// The call cannot be carried out here, such as a handler binding without
     /// a handler or on an event no handler can be installed for.
     Unsupported,
+    /// The call changes the World or stages commands in a read-only run,
+    /// such as a paint function: paint only reads, as a native view's does.
+    ReadOnly,
 }
 
 /// String storage owned by the interpreter.
@@ -159,7 +162,7 @@ pub trait NativeVm {
     /// Run `callable` inside the running callback; see [`NativeCx::call`].
     fn call(
         &mut self,
-        world: &mut World,
+        world: &mut crate::WorldAccess<'_>,
         callable: VmCallable,
         args: &[Val],
         out: &mut [Val],
@@ -312,7 +315,7 @@ impl NativeHandles for HandleTable {
 
 /// Per-call context handed to a [`NativeThunk`].
 pub struct NativeCx<'w> {
-    world: Option<&'w mut World>,
+    world: Option<crate::WorldAccess<'w>>,
     granted: Caps,
     entity: Option<Entity>,
     event: Option<&'w dyn Any>,
@@ -343,6 +346,13 @@ impl<'w> NativeCx<'w> {
 
     /// A context over `world` granting `granted` capability bits.
     pub fn new(world: &'w mut World, granted: Caps) -> Self {
+        Self::with_access(crate::WorldAccess::Write(world), granted)
+    }
+
+    /// A context over `world` as the running callback may use it: read-only
+    /// in a paint function, where changing the World or staging commands
+    /// traps [`Trap::ReadOnly`].
+    pub fn with_access(world: crate::WorldAccess<'w>, granted: Caps) -> Self {
         Self {
             world: Some(world),
             granted,
@@ -429,12 +439,24 @@ impl<'w> NativeCx<'w> {
     /// Exclusive World access; needs [`Caps::WRITE_WORLD`].
     pub fn world_mut(&mut self) -> Result<&mut World, Trap> {
         self.check(Caps::WRITE_WORLD)?;
-        self.world.as_deref_mut().ok_or(Trap::NoWorld)
+        match self.world.as_mut().ok_or(Trap::NoWorld)? {
+            crate::WorldAccess::Write(world) => Ok(world),
+            crate::WorldAccess::Read(_) => Err(Trap::ReadOnly),
+        }
+    }
+
+    fn read_only(&self) -> bool {
+        self.world
+            .as_ref()
+            .is_some_and(crate::WorldAccess::is_read_only)
     }
 
     /// The command queue of the running callback; needs [`Caps::COMMANDS`].
     pub fn commands(&mut self) -> Result<DeferredCommands<'_>, Trap> {
         self.check(Caps::COMMANDS)?;
+        if self.read_only() {
+            return Err(Trap::ReadOnly);
+        }
         match self.vm.as_deref_mut() {
             Some(vm) => vm.commands(),
             None => self.commands.as_mut().map(DeferredCommands::reborrow),
@@ -522,8 +544,8 @@ impl<'w> NativeCx<'w> {
         out: &mut [Val],
     ) -> Result<(), Trap> {
         let vm = self.vm.as_deref_mut().ok_or(Trap::NoVm)?;
-        let world = self.world.as_deref_mut().ok_or(Trap::NoWorld)?;
-        vm.call(world, callable, args, out)
+        let world = self.world.as_mut().ok_or(Trap::NoWorld)?;
+        vm.call(&mut world.reborrow(), callable, args, out)
     }
 
     /// Give back the command queue after the call.

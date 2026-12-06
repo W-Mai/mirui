@@ -243,6 +243,8 @@ pub enum VmError {
     InvalidProp(PropId),
     PropDispatch(PropDispatchError),
     InvalidEntity,
+    /// The module changed an entity it does not own, or changed the World
+    /// in a read-only callback (a paint function).
     PermissionDenied,
     UnsupportedWidget {
         widget_id: u16,
@@ -378,7 +380,9 @@ impl fmt::Display for VmError {
             Self::InvalidProp(prop) => write!(f, "invalid property {prop:?}"),
             Self::PropDispatch(err) => write!(f, "property dispatch error: {err:?}"),
             Self::InvalidEntity => f.write_str("invalid or unowned target entity"),
-            Self::PermissionDenied => f.write_str("module does not own the ECS target"),
+            Self::PermissionDenied => f.write_str(
+                "module does not own the ECS target, or updates are not allowed in a read-only callback",
+            ),
             Self::UnsupportedWidget { widget_id } => {
                 write!(f, "unsupported widget id {widget_id}")
             }

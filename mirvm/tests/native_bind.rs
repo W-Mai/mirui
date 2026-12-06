@@ -2928,7 +2928,7 @@ impl mirvm::native::NativeVm for Closures {
     }
     fn call(
         &mut self,
-        _world: &mut World,
+        _world: &mut mirvm::WorldAccess<'_>,
         callable: mirvm::native::VmCallable,
         args: &[Val],
         out: &mut [Val],

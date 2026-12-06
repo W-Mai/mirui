@@ -29,6 +29,7 @@ pub(crate) mod lifecycle;
 pub mod niche;
 pub mod offscreen;
 pub mod outputs;
+pub mod paint_phase;
 pub(crate) mod prepared_layout;
 mod prop;
 pub mod property;
@@ -63,6 +64,7 @@ pub use offscreen::{
     OffscreenGeneration, OffscreenRender, WidgetTexture, WidgetTextureOwned, WidgetTextureRead,
 };
 pub use outputs::{Output, Outputs};
+pub use paint_phase::{PaintPhaseHost, PaintPhaseHosts};
 pub use prop::Prop;
 pub use property::WidgetMut;
 pub use retirement::{despawn_subtree, retire_or_despawn_subtree, retire_or_despawn_subtree_if};
