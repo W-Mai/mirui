@@ -730,7 +730,9 @@ struct PendingEffect {
 }
 
 struct ResponsivePropEntry {
-    prop_id: u16,
+    /// `None`: the function applies the value through the prop's native
+    /// apply itself, given the widget, and returns whether it changed.
+    prop_id: Option<u16>,
     fn_id: FnId,
     dep_remap: [u8; 4],
     dep_count: u8,
@@ -851,6 +853,15 @@ impl<'a> MountState<'a> {
                                 self_entity: Some(target_entity),
                                 default_model_slot,
                             };
+                            let Some(prop_id) = entry.prop_id else {
+                                let widget = Val::from_entity(target_entity);
+                                if let Ok(val) =
+                                    rt.call_inner(world, module_id, entry.fn_id, &[widget], ctx)
+                                {
+                                    changed |= val.as_bool().unwrap_or(false);
+                                }
+                                continue;
+                            };
                             if let Ok(val) = rt.call_inner(world, module_id, entry.fn_id, &[], ctx)
                                 && let Some(loaded) = rt.get_module(module_id)
                             {
@@ -860,7 +871,7 @@ impl<'a> MountState<'a> {
                                         world,
                                         module_id,
                                         target_entity,
-                                        entry.prop_id,
+                                        prop_id,
                                         val,
                                         view,
                                         &rt.arena,
@@ -5938,13 +5949,23 @@ impl VmRuntime {
                     },
                 ));
             }
-            BlueprintOp::BindResponsiveProp {
-                prop_id,
+            op @ (BlueprintOp::BindResponsiveProp {
                 fn_idx,
                 dep_count,
                 dep_axes,
                 dep_named_strs,
-            } => {
+                ..
+            }
+            | BlueprintOp::BindNativeLayoutProp {
+                fn_idx,
+                dep_count,
+                dep_axes,
+                dep_named_strs,
+            }) => {
+                let prop_id = match op {
+                    BlueprintOp::BindResponsiveProp { prop_id, .. } => Some(prop_id),
+                    _ => None,
+                };
                 st.require_widget()?;
                 let count = usize::from(dep_count.min(4));
                 let group = if let Some(existing) = st

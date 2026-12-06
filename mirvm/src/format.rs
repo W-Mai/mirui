@@ -1368,6 +1368,16 @@ pub enum BlueprintOp {
         dep_axes: [u8; 4],
         dep_named_strs: [u16; 4],
     },
+    /// A `@` value of a typed `ui!` tree, in the widget's `LayoutBinding`
+    /// as [`Self::BindResponsiveProp`] is: `fn_idx` takes the widget, reads
+    /// the layout values, applies the value through the prop's native
+    /// apply and returns whether it changed.
+    BindNativeLayoutProp {
+        fn_idx: u16,
+        dep_count: u8,
+        dep_axes: [u8; 4],
+        dep_named_strs: [u16; 4],
+    },
     /// Bind a notification/gesture event (`mirui_schema::event::EventId as u16`) to `fn_idx`.
     BindEvent {
         event_id: u16,
@@ -1571,6 +1581,7 @@ const BP_TAG_REBUILD_BRANCH: u8 = 40;
 const BP_TAG_BIND_STATEFUL_PROP: u8 = 41;
 const BP_TAG_BIND_LIST_WALK: u8 = 42;
 const BP_TAG_MOUNT_WALK: u8 = 43;
+const BP_TAG_BIND_NATIVE_LAYOUT_PROP: u8 = 44;
 /// Most slots of state a [`BlueprintOp::BindStatefulProp`] keeps.
 pub const MAX_BIND_STATE_SLOTS: u8 = 4;
 const BP_TAG_END: u8 = 255;
@@ -2456,18 +2467,26 @@ impl Iterator for BlueprintIter<'_> {
                 self.pos += 4;
                 BlueprintOp::BindReactiveText { fn_idx, capacity }
             }
-            BP_TAG_BIND_RESPONSIVE_PROP => {
+            tag @ (BP_TAG_BIND_RESPONSIVE_PROP | BP_TAG_BIND_NATIVE_LAYOUT_PROP) => {
+                // The native form has no prop id.
+                let native = tag == BP_TAG_BIND_NATIVE_LAYOUT_PROP;
+                let at = if native { 0 } else { 2 };
+                let prop_id = if native {
+                    Some(0)
+                } else {
+                    read_u16(self.bytes, self.pos)
+                };
                 let (Some(prop_id), Some(fn_idx), Some(dep_count)) = (
-                    read_u16(self.bytes, self.pos),
-                    read_u16(self.bytes, self.pos + 2),
-                    self.bytes.get(self.pos + 4).copied(),
+                    prop_id,
+                    read_u16(self.bytes, self.pos + at),
+                    self.bytes.get(self.pos + at + 2).copied(),
                 ) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
                 if dep_count == 0 || dep_count > 4 {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 }
-                self.pos += 5;
+                self.pos += at + 3;
                 let mut dep_axes = [0u8; 4];
                 let mut dep_named_strs = [u16::MAX; 4];
                 for i in 0..usize::from(dep_count) {
@@ -2481,12 +2500,21 @@ impl Iterator for BlueprintIter<'_> {
                     dep_axes[i] = axis;
                     dep_named_strs[i] = named_str;
                 }
-                BlueprintOp::BindResponsiveProp {
-                    prop_id,
-                    fn_idx,
-                    dep_count,
-                    dep_axes,
-                    dep_named_strs,
+                if native {
+                    BlueprintOp::BindNativeLayoutProp {
+                        fn_idx,
+                        dep_count,
+                        dep_axes,
+                        dep_named_strs,
+                    }
+                } else {
+                    BlueprintOp::BindResponsiveProp {
+                        prop_id,
+                        fn_idx,
+                        dep_count,
+                        dep_axes,
+                        dep_named_strs,
+                    }
                 }
             }
             BP_TAG_BIND_EVENT | BP_TAG_BIND_NAMED_EVENT => {
@@ -5484,14 +5512,25 @@ pub fn verify_module<'a>(
                     }
                 }
                 BlueprintOp::BindResponsiveProp {
-                    prop_id,
                     fn_idx,
                     dep_count,
                     dep_axes,
                     dep_named_strs,
+                    ..
+                }
+                | BlueprintOp::BindNativeLayoutProp {
+                    fn_idx,
+                    dep_count,
+                    dep_axes,
+                    dep_named_strs,
+                    ..
                 } => {
+                    let prop_id = match op {
+                        BlueprintOp::BindResponsiveProp { prop_id, .. } => Some(prop_id),
+                        _ => None,
+                    };
                     if depth == 0
-                        || !is_valid_prop_id(prop_id)
+                        || prop_id.is_some_and(|p| !is_valid_prop_id(p))
                         || fn_idx >= fn_count
                         || dep_count == 0
                         || dep_count > 4
@@ -6457,15 +6496,25 @@ impl ModuleBuilder {
                         data.extend_from_slice(&capacity.to_le_bytes());
                     }
                     BlueprintOp::BindResponsiveProp {
-                        prop_id,
+                        fn_idx,
+                        dep_count,
+                        dep_axes,
+                        dep_named_strs,
+                        ..
+                    }
+                    | BlueprintOp::BindNativeLayoutProp {
                         fn_idx,
                         dep_count,
                         dep_axes,
                         dep_named_strs,
                     } => {
                         let count = dep_count.clamp(1, 4);
-                        data.push(BP_TAG_BIND_RESPONSIVE_PROP);
-                        data.extend_from_slice(&prop_id.to_le_bytes());
+                        if let BlueprintOp::BindResponsiveProp { prop_id, .. } = op {
+                            data.push(BP_TAG_BIND_RESPONSIVE_PROP);
+                            data.extend_from_slice(&prop_id.to_le_bytes());
+                        } else {
+                            data.push(BP_TAG_BIND_NATIVE_LAYOUT_PROP);
+                        }
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                         data.push(count);
                         for i in 0..usize::from(count) {

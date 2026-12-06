@@ -1439,3 +1439,62 @@ fn walks_verify_at_the_root_of_a_blueprint() {
         );
     }
 }
+
+/// A typed `@` value: it round-trips with its dependencies, and the
+/// verifier refuses a missing function, a bad axis and the op outside a
+/// widget.
+#[test]
+fn verifier_checks_native_layout_props() {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let verify = |fn_idx: u16, dep_count: u8, axis: u8, in_widget: bool| {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        let apply = vec![Inst::new(Op::PushSmallI32, 0, 0), Inst::op(Op::ReturnVal)];
+        builder.add_function("apply", FunctionFlags::NONE, 1, 1, 1, apply);
+        let named = builder.add_str("panel");
+        let op = BlueprintOp::BindNativeLayoutProp {
+            fn_idx,
+            dep_count,
+            dep_axes: [axis, 1, 0, 0],
+            dep_named_strs: [named, u16::MAX, u16::MAX, u16::MAX],
+        };
+        builder.add_blueprint(if in_widget {
+            vec![
+                BlueprintOp::SpawnWidget { widget_id: 0 },
+                op,
+                BlueprintOp::PopWidget,
+                BlueprintOp::End,
+            ]
+        } else {
+            vec![op, BlueprintOp::End]
+        });
+        let bytes = builder.encode();
+        verify_module(&bytes, &limits).map(|_| {
+            let module = mirvm::Module::from_mrvm(bytes.clone()).unwrap();
+            let view = module.view().unwrap();
+            view.blueprint_stream(0)
+                .unwrap()
+                .map(|op| op.unwrap())
+                .collect::<Vec<_>>()
+        })
+    };
+    let ops = verify(0, 2, 0, true).unwrap();
+    assert!(matches!(
+        ops[1],
+        BlueprintOp::BindNativeLayoutProp {
+            fn_idx: 0,
+            dep_count: 2,
+            dep_axes: [0, 1, _, _],
+            dep_named_strs: [_, u16::MAX, _, _],
+        }
+    ));
+    for (fn_idx, dep_count, axis, in_widget) in [(1, 1, 0, true), (0, 1, 2, true), (0, 1, 0, false)]
+    {
+        assert!(
+            verify(fn_idx, dep_count, axis, in_widget).is_err(),
+            "{fn_idx} {dep_count} {axis} {in_widget}"
+        );
+    }
+}
