@@ -1138,6 +1138,14 @@ impl TryFrom<&FontToken> for mirui_schema::font::BuiltinFontToken {
     }
 }
 
+#[mirui::native]
+impl FontToken {
+    /// Build a custom font token from a static key without allocating.
+    pub const fn custom(name: &'static str) -> Self {
+        Self::Custom(Cow::Borrowed(name))
+    }
+}
+
 #[mirui::native(name = "From_FontToken_for_FontStack")]
 impl From<FontToken> for FontStack {
     fn from(primary: FontToken) -> Self {
@@ -1151,11 +1159,6 @@ impl FontToken {
     /// its own faces lack from it. A Latin UI face can lean on a CJK face
     /// this way without every style listing the fallback.
     pub const FALLBACK: FontToken = FontToken::Custom(Cow::Borrowed("\0mirui-font-fallback"));
-
-    /// Build a custom font token from a static key without allocating.
-    pub const fn custom(name: &'static str) -> Self {
-        Self::Custom(Cow::Borrowed(name))
-    }
 
     /// Build a custom font token from a runtime string or static key.
     pub fn dynamic(name: impl Into<Cow<'static, str>>) -> Self {

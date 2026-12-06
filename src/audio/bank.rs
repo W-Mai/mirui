@@ -50,6 +50,7 @@ impl AudioTone {
     }
 }
 
+#[mirui::native(namespace = "mirui_audio")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoteEvent {
     pub start_ticks: u16,
@@ -59,6 +60,7 @@ pub struct NoteEvent {
     pub waveform: Waveform,
 }
 
+#[mirui::native]
 impl NoteEvent {
     pub const fn new(
         start_ticks: u16,

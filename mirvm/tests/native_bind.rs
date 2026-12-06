@@ -647,6 +647,22 @@ fn wrapper_commands_and_feature_namespaces_link() {
     );
     let fields: Vec<u32> = delayed.iter().map(|v| v.as_u32().unwrap()).collect();
     assert_eq!(fields, [60, 2, 120, 200, 30]);
+
+    // NoteEvent::new(0, 4, 64, 100, Triangle)
+    let note = call(
+        &r,
+        method(&r, "mirui_audio", "NoteEvent", "new"),
+        &[
+            Val::u32(0),
+            Val::u32(4),
+            Val::u32(64),
+            Val::u32(100),
+            Val::u32(1),
+        ],
+        5,
+    );
+    let fields: Vec<u32> = note.iter().map(|v| v.as_u32().unwrap()).collect();
+    assert_eq!(fields, [0, 4, 64, 100, 1]);
 }
 
 #[test]

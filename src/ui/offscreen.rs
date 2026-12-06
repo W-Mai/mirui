@@ -76,6 +76,7 @@ pub(crate) struct CompositeFallback {
 }
 impl crate::ecs::Component for CompositeFallback {}
 
+#[mirui::native]
 impl Default for OffscreenRender {
     fn default() -> Self {
         Self::new()

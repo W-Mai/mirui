@@ -260,6 +260,7 @@ crate::native_manifest! {
         crate::ui::widgets::transform_3d::TransformOrigin,
         crate::ui::style::typography::FontSize,
         crate::ui::offscreen::OffscreenRender,
+        crate::ui::offscreen::Default_for_OffscreenRender,
         crate::ui::style::StylePreset,
         crate::ui::style::StylePreset_presence<()>,
         crate::ui::style::StylePreset_presence<crate::ui::widgets::text::Text>,
@@ -276,6 +277,7 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::TextSelection,
         crate::ui::widgets::text_editing::TextEditing,
         crate::ui::widgets::text_editing::Default_for_TextEditing,
+        crate::render::font::FontToken,
         crate::render::font::FontStack,
         crate::render::font::From_FontToken_for_FontStack,
         crate::ui::style::TransformStyleFields,
@@ -568,6 +570,7 @@ crate::native_manifest! {
     types: [
         crate::audio::bank::Waveform,
         crate::audio::bank::AudioTone,
+        crate::audio::bank::NoteEvent,
         crate::audio::bank::CueId,
         crate::audio::bus::AudioOutputState,
         crate::audio::state::AudioState,
@@ -576,6 +579,7 @@ crate::native_manifest! {
     impls: [
         crate::audio::bank::CueId,
         crate::audio::bank::AudioTone,
+        crate::audio::bank::NoteEvent,
         crate::audio::handle::AudioHandle,
     ];
     resources: [
