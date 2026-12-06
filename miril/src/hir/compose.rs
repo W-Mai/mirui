@@ -35,10 +35,21 @@ pub struct Niches {
 
 /// Whether `f` is a `#[compose]` typed code compiles (see the module docs).
 pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches) -> bool {
-    let scalar = |ty: &syn::Type| {
-        matches!(ty, syn::Type::Path(p) if p.qself.is_none()
-            && p.path.get_ident().is_some_and(|i| ["bool", "i32", "u32", "Fixed"].iter().any(|s| i == s)))
-    };
+    // A value the compose arguments forward: a named type, a tuple or
+    // array of them, or a borrowed string.
+    fn forwarded(ty: &syn::Type) -> bool {
+        match ty {
+            syn::Type::Path(p) => p.qself.is_none(),
+            syn::Type::Tuple(t) => t.elems.iter().all(forwarded),
+            syn::Type::Array(a) => forwarded(&a.elem),
+            syn::Type::Paren(p) => forwarded(&p.elem),
+            syn::Type::Reference(r) => {
+                r.mutability.is_none()
+                    && matches!(r.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("str"))
+            }
+            _ => false,
+        }
+    }
     let local_model = |ty: &syn::Type| {
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
             && p.path.segments.len() == 1
@@ -62,7 +73,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches
             matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 && match parse_role_type(&pt.ty) {
                     Ok(ComposeParamKind::ModelRead(ty)) => local_model(&ty),
-                    Ok(ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty)) => scalar(&ty),
+                    Ok(ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty)) => forwarded(&ty),
                     _ => false,
                 }
         })
