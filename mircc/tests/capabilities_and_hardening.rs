@@ -544,6 +544,67 @@ fn fixed_math_extremes_and_canvas_op_cap_do_not_panic() {
     );
 }
 
+/// Typed code calls the native `Fixed` methods: one that overflows, which
+/// panics natively, traps instead of panicking the host, and the others
+/// return the native value.
+#[test]
+fn typed_fixed_extremes_trap_where_native_panics() {
+    type Case = (&'static str, fn(Fixed) -> Fixed, i32);
+    let cases: [Case; 5] = [
+        ("abs", Fixed::abs, i32::MIN),
+        ("ceil", Fixed::ceil, i32::MAX),
+        ("round", Fixed::round, i32::MAX),
+        ("floor", Fixed::floor, i32::MIN),
+        ("sqrt", Fixed::sqrt, i32::MAX),
+    ];
+    for (name, native, bits) in cases {
+        let src = format!(
+            r#"
+            #[model(export)]
+            pub struct MathState {{
+                #[observe]
+                pub bits: i32,
+            }}
+            #[model]
+            impl MathState {{
+                pub fn new() -> Self {{ Self {{ bits: 0 }} }}
+                pub fn run(&mut self) {{
+                    self.bits = Fixed::from_bits({bits}).{name}().to_bits();
+                }}
+            }}
+            #[compose(export)]
+            pub fn panel(state: model!(MathState)) -> Entity {{
+                ui! {{ View () }}
+            }}
+            "#
+        );
+        let out = Compiler::new()
+            .with_new_pipeline()
+            .compile_str(&src)
+            .expect(name);
+        let module = Module::from_mrvm(out.mrvm_bytes).expect("verify");
+        let mut app = make_app();
+        let handle = app.load_module(&module).expect("load");
+        let root = app.spawn_root().id();
+        app.compose(root, handle.mount("panel"));
+        app.step();
+        let slot = app
+            .module_model_slot(handle.id(), "MathState")
+            .expect("slot");
+        let vm = app
+            .call_model_method(handle.id(), slot, "run", &[])
+            .ok()
+            .map(|_| {
+                app.read_model_field(slot, "bits")
+                    .unwrap()
+                    .as_i32()
+                    .unwrap()
+            });
+        let native = std::panic::catch_unwind(|| native(Fixed::from_bits(bits)).to_bits()).ok();
+        assert_eq!(vm, native, "{name}");
+    }
+}
+
 #[test]
 fn owned_model_rejects_duplicates_and_cycles() {
     let dup_src = r#"
