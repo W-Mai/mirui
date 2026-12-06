@@ -929,7 +929,15 @@ impl FnCx<'_, '_> {
                             authored.name
                         ),
                     )
-                    .help("set it in native code, or leave it out of the dynamic module"),
+                    .help(match authored.class {
+                        Class::LayoutText => {
+                            "give the widget a `Text (..)` child, which shows the same text"
+                        }
+                        Class::Image => {
+                            "give the widget an `Image (..)` child, which shows the same image"
+                        }
+                        _ => "set it in native code, or leave it out of the dynamic module",
+                    }),
                 );
             }
         }
@@ -1270,6 +1278,10 @@ impl FnCx<'_, '_> {
                         "border".to_string(),
                         vec![StepArg::Into(color), StepArg::Into(width)],
                     )),
+                    // `.text_path(..)` of the native builder.
+                    Class::TextPath => {
+                        steps.push(("text_path".to_string(), vec![StepArg::Into(a.value)]));
+                    }
                     // Applied after the build.
                     _ => {}
                 },
@@ -1649,6 +1661,42 @@ impl FnCx<'_, '_> {
         out
     }
 
+    /// The paragraph of a text widget: its `paragraph:` value, or the
+    /// widget's default when only parts are given, with each part written
+    /// over it in the native expansion's order.
+    fn paragraph(&self, w: &WidgetNodeIr, plan: &WidgetPlan<'_>) -> Option<syn::Expr> {
+        let authored = || plan.authored().map(|(a, _)| a);
+        let given = authored()
+            .find(|a| matches!(a.class, Class::Paragraph))
+            .map(|a| a.value.clone());
+        let parts: Vec<_> = authored()
+            .filter_map(|a| match &a.class {
+                Class::ParagraphPart(key) => Some((*key, a.value)),
+                _ => None,
+            })
+            .collect();
+        if parts.is_empty() {
+            return given;
+        }
+        let mut paragraph = given.unwrap_or_else(|| {
+            let label = mirui_schema::widget::widget_by_name(&w.name.to_string())
+                .and_then(mirui_schema::widget::WidgetDescriptor::default_paragraph)
+                == Some(mirui_schema::text::ParagraphBase::Label);
+            if label {
+                syn::parse_quote!(::mirui::ui::widgets::ParagraphStyle::label())
+            } else {
+                syn::parse_quote!(::mirui::ui::widgets::ParagraphStyle::new())
+            }
+        });
+        for (_, key) in crate::resolve::PARAGRAPH_OVERRIDES {
+            if let Some((_, value)) = parts.iter().find(|(k, _)| *k == key) {
+                let method = syn::Ident::new(key.method(), proc_macro2::Span::call_site());
+                paragraph = syn::parse_quote!((#paragraph).#method(#value));
+            }
+        }
+        Some(paragraph)
+    }
+
     /// The `Text` of a text widget, as the native expansion inserts it: an
     /// empty one reserved for its `capacity` and filled with the static text
     /// unless the text is bound, or one holding the static text, laid out
@@ -1670,7 +1718,8 @@ impl FnCx<'_, '_> {
         };
         let primary = find(|c| matches!(c, Class::PrimaryText));
         let text: syn::Expr = primary.map_or_else(|| syn::parse_quote!(""), |a| a.value.clone());
-        let paragraph = find(|c| matches!(c, Class::Paragraph)).map(|a| a.value);
+        let paragraph = self.paragraph(w, plan);
+        let paragraph = paragraph.as_ref();
         let bound = find(|c| matches!(c, Class::Bound(p) if p.rust_name == "TextContent"));
         let locals = [parent, entity];
         let mut out = Vec::new();
@@ -2510,6 +2559,8 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
             | Class::Border { .. }
             | Class::Capacity { preedit: false }
             | Class::Paragraph
+            | Class::ParagraphPart(_)
+            | Class::TextPath
             | Class::Property(_),
         ) => true,
         (

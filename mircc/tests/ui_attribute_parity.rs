@@ -22,7 +22,11 @@ fn rejected(source: &str, diagnostic: &str) {
     };
     let error = error.to_string();
     assert!(error.contains(diagnostic), "{error}");
-    assert!(error.contains("(line "), "missing position: {error}");
+    // The role lowering's `(line ..)`, or the typed front end's `lib.rs:..`.
+    assert!(
+        error.contains("(line ") || error.contains("lib.rs:"),
+        "missing position: {error}"
+    );
 }
 
 #[test]
