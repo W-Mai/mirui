@@ -941,6 +941,9 @@ impl<'a> Cx<'a> {
             // The callee receives the elements; callers pass an array or a
             // `Vec` of them.
             TyRef::IntoIter(t) => Ty::Vec(Box::new(self.ty_from_ref(t, span))),
+            TyRef::Named(p) if p.namespace == "core" && p.name == "Range" && p.args.len() == 1 => {
+                Ty::Range(Box::new(self.ty_from_ref(&p.args[0], span)), false)
+            }
             TyRef::Named(p) if p.namespace == "core" => match self.core_type(p.name) {
                 Some(d) => Ty::Adt(d),
                 None => {
