@@ -1,6 +1,7 @@
 use crate::types::Fixed;
 
 /// Scroll direction
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ScrollAxis {
     #[default]
@@ -13,6 +14,7 @@ pub enum ScrollAxis {
 ///
 /// The nearest non-`Auto` value between the hit widget and the scroller wins.
 /// Wheel and rotary input are unaffected.
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum TouchAction {
     /// Defer to the nearest ancestor with an explicit policy.
@@ -52,6 +54,8 @@ impl crate::ecs::Component for ScrollOffset {}
 ///
 /// A zero content dimension derives that extent from the widget's retained
 /// descendants. Virtualized content can provide an explicit dimension.
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollConfig {
     pub direction: ScrollAxis,
     pub elastic: bool,
@@ -63,6 +67,7 @@ pub struct ScrollConfig {
 
 impl crate::ecs::Component for ScrollConfig {}
 
+#[mirui::native]
 impl Default for ScrollConfig {
     fn default() -> Self {
         Self {

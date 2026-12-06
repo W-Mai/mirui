@@ -21,6 +21,7 @@ pub struct DropShadow {
     pub opacity: u8,
 }
 
+#[mirui::native]
 impl DropShadow {
     pub fn new(source: Entity) -> Self {
         Self {
@@ -303,6 +304,7 @@ pub struct DropGlow {
     pub opacity: u8,
 }
 
+#[mirui::native]
 impl DropGlow {
     pub fn new(source: Entity) -> Self {
         Self {

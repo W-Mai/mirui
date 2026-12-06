@@ -14,13 +14,16 @@ use crate::ui::outputs::Outputs;
 use crate::ui::view::{PaintMeasurement, SourceGeometry, View};
 
 #[crate::component]
+#[mirui::native(component)]
 #[retain_previous(WidgetTexture)]
+#[derive(Clone, Copy)]
 pub struct TemporalMix {
     #[depends_on(WidgetTexture)]
     pub source: Entity,
     pub mix: u8,
 }
 
+#[mirui::native]
 impl TemporalMix {
     pub fn new(source: Entity) -> Self {
         Self { source, mix: 128 }

@@ -10,6 +10,7 @@ pub struct BackgroundBlur {
     pub spread: Fixed,
 }
 
+#[mirui::native]
 impl BackgroundBlur {
     pub fn new(radius: impl Into<Fixed>) -> Self {
         Self {

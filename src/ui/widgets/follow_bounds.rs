@@ -35,6 +35,7 @@ pub struct FollowBounds {
     pub transition: Option<Transition>,
 }
 
+#[mirui::native]
 impl FollowBounds {
     /// Follow a target's border bounds without expansion or translation.
     pub const fn new(target: Entity) -> Self {

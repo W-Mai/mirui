@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 /// Marker placed on each tab's content widget. The `tab_pages_system`
 /// keeps `Hidden` synced: only the entity whose `index` matches the
 /// referenced `TabBar`'s `selected` is rendered.
+#[mirui::native(component)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabContent {
     pub tab_bar: Entity,
     pub index: u8,

@@ -94,6 +94,7 @@ impl crate::ecs::Component for Widget {}
 
 /// Applies the surface safe area as minimum layout padding for this entity.
 #[crate::component]
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RespectSafeArea;
 

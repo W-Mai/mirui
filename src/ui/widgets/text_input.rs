@@ -177,14 +177,17 @@ impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::Ent
 /// as a separate component so the common case (no placeholder) doesn't
 /// pay extra bytes inside `TextInput`.
 #[crate::component]
+#[mirui::native(component)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placeholder(pub alloc::borrow::Cow<'static, str>);
 
+#[mirui::native]
 impl Placeholder {
     pub fn new(text: impl Into<alloc::borrow::Cow<'static, str>>) -> Self {
         Self(text.into())
     }
 
+    #[native(skip)]
     pub fn as_str(&self) -> &str {
         &self.0
     }

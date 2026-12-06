@@ -130,6 +130,7 @@ impl crate::ecs::Component for Focusable {}
 
 /// Controls whether pointer activation changes keyboard focus. The closest explicit policy on the hit node or an ancestor applies.
 #[crate::component]
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerFocus {
     /// Focus the closest focusable ancestor, or clear focus when none exists.
