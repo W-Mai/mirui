@@ -37,7 +37,7 @@ pub use lazy_list::{LazyList, ListItem, ListItems};
 pub use mirror::MirrorOf;
 pub use navigation::{
     NavigationError, NavigationPath, NavigationStack, PageDirection, PageTransition,
-    insert_navigation_stack, set_stack_transition,
+    insert_navigation_stack, set_stack_path, set_stack_transition,
 };
 pub use page_view::{PageView, insert_page_view, set_page, set_page_transition};
 pub use progress_bar::ProgressBar;

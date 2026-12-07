@@ -4375,6 +4375,7 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
         quote!(#p::ModelDesc),
         quote!(#p::ModelDesc {
             name: #model_name,
+            generics: &[],
             fields: &[#(#descs),*],
             methods: &[],
             constructors: &[],

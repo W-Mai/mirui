@@ -61,6 +61,7 @@ crate::native_manifest! {
         crate::anim::Transition,
         crate::ui::widgets::navigation::transition::PageDirection,
         crate::ui::widgets::navigation::transition::PageTransition,
+        crate::ui::widgets::navigation::path::NavigationError,
         crate::api::impls::AnimSlotDesc,
         crate::api::impls::PresencePhaseDesc,
         crate::anim::Spring,
@@ -473,6 +474,7 @@ crate::native_manifest! {
         crate::ui::widgets::navigation::stack::insert_navigation_stack,
         crate::ui::widgets::page_view::set_page,
         crate::ui::widgets::page_view::set_page_transition,
+        crate::ui::widgets::navigation::stack::set_stack_path,
         crate::ui::widgets::navigation::stack::set_stack_transition,
         crate::ui::construction::widget::insert_text,
         crate::ui::construction::widget::insert_text_paragraph,
@@ -678,6 +680,7 @@ crate::native_manifest! {
     models: [
         crate::ui::widgets::text_document::TextDocument,
         crate::ui::widgets::lazy_list::item::ListItem,
+        crate::ui::widgets::navigation::path::NavigationPath,
     ];
 }
 

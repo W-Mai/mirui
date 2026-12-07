@@ -338,6 +338,7 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
     });
     w.list(d.models, |w, m| {
         w.str(m.name);
+        w.type_params(m.generics);
         w.fields(m.fields);
         w.fns(m.methods);
         w.fns(m.constructors);
@@ -764,6 +765,7 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
         models: r.list(|r| {
             Ok(ModelDesc {
                 name: r.str()?,
+                generics: r.type_params()?,
                 fields: r.fields()?,
                 methods: r.fns()?,
                 constructors: r.fns()?,

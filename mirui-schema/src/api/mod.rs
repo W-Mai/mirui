@@ -583,6 +583,8 @@ impl ComponentDesc {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModelDesc {
     pub name: &'static str,
+    /// Generic parameters (`NavigationPath<R>` → `[R]`).
+    pub generics: &'static [TypeParamDesc],
     pub fields: &'static [FieldDesc],
     /// Methods called through the model handle.
     pub methods: &'static [FnDesc],

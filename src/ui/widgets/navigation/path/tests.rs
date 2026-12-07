@@ -105,3 +105,44 @@ fn mutations_do_not_clone_route_payloads() {
     path.push(Route).unwrap();
     path.clear().unwrap();
 }
+
+#[test]
+fn top_observes_path_mutations_and_tracks_current_entry() {
+    use crate::core::model::ModelHandle;
+
+    let mut raw = NavigationPath::with_capacity(2);
+    assert_eq!(raw.top(), None);
+    raw.push(11u32).unwrap();
+    assert_eq!(raw.top(), Some(11));
+    raw.push(22u32).unwrap();
+    assert_eq!(raw.top(), Some(22));
+    raw.pop().unwrap();
+    assert_eq!(raw.top(), Some(11));
+    raw.clear().unwrap();
+    assert_eq!(raw.top(), None);
+
+    let mut app = App::headless(32, 32);
+    let workspace = app
+        .add_model(Workspace {
+            path: NavigationPath::with_capacity(2).into(),
+        })
+        .finish();
+    let path = workspace.path();
+    let probe = path.clone();
+    let top = with_world_scope(&mut app.world, || Computed::new(move || probe.top()));
+    assert_eq!(top.get(), None);
+    assert_eq!(workspace.read(|w| w.path.top()), None);
+
+    path.push(10).unwrap();
+    assert_eq!(top.get(), Some(10));
+    assert_eq!(workspace.read(|w| w.path.top()), Some(10));
+
+    path.push(20).unwrap();
+    assert_eq!(top.get(), Some(20));
+
+    path.pop().unwrap();
+    assert_eq!(top.get(), Some(10));
+
+    path.clear().unwrap();
+    assert_eq!(top.get(), None);
+}

@@ -1475,3 +1475,423 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     assert!(cell_texts(&vm).contains(&"row 5".to_string()));
     assert!(!cell_texts(&vm).contains(&"row 0".to_string()));
 }
+
+/// `NavigationStack` + described `NavigationPath<R>` in VM matches native
+/// `push` / `pop` / `clear`, retained page construction via `CreatePage`, and
+/// reactive observation of `len()` / `is_empty()` / `top()`.
+#[test]
+fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
+    use mirui::api::{ApiType, DynValue};
+    use mirui::ui;
+    use mirui::ui::widgets::{NavigationError, NavigationPath, NavigationStack, Text};
+    use mirui::ui::{Children, Hidden};
+    use mirui_schema::prop::PropId;
+    use mirvm::format::FormatPart;
+
+    let mirui_desc = mirui::api::Mirui::description();
+    let find = |pred: &dyn Fn(CallableRef) -> bool| -> u16 {
+        mirui_desc
+            .callables()
+            .find_map(|(id, c)| pred(c).then_some(id))
+            .expect("callable")
+    };
+    let path_ctor_id = find(
+        &|c| matches!(c, CallableRef::ModelNew { model, item } if model.name == "NavigationPath" && item.name == "with_capacity"),
+    );
+    let path_adopt_id =
+        find(&|c| matches!(c, CallableRef::ModelAdopt(model) if model.name == "NavigationPath"));
+    let path_len_id = find(
+        &|c| matches!(c, CallableRef::ModelMethod { model, item } if model.name == "NavigationPath" && item.name == "len"),
+    );
+    let path_top_id = find(
+        &|c| matches!(c, CallableRef::ModelMethod { model, item } if model.name == "NavigationPath" && item.name == "top"),
+    );
+    let path_push_id = find(
+        &|c| matches!(c, CallableRef::ModelMethod { model, item } if model.name == "NavigationPath" && item.name == "push"),
+    );
+    let path_pop_id = find(
+        &|c| matches!(c, CallableRef::ModelMethod { model, item } if model.name == "NavigationPath" && item.name == "pop"),
+    );
+    let path_clear_id = find(
+        &|c| matches!(c, CallableRef::ModelMethod { model, item } if model.name == "NavigationPath" && item.name == "clear"),
+    );
+    let set_stack_path_id = find(
+        &|c| matches!(c, CallableRef::Fn { module, item } if module.path == "ui::widgets" && item.name == "set_stack_path"),
+    );
+
+    // --- Native reference app ---
+    let mut native = App::headless(120, 60);
+    native
+        .with_default_widgets()
+        .with_widget(mirui::ui::widgets::navigation::view::<u32>())
+        .with_default_systems();
+    let nroot = native.spawn_root().id();
+    let npath = native
+        .add_model(NavigationPath::<u32>::with_capacity(3))
+        .finish();
+    let npath_ui = npath.clone();
+    native.compose(nroot, |cx| {
+        let header_path = npath_ui.clone();
+        ui! {
+            Text (id: "status", ${
+                match header_path.top() {
+                    Some(r) => format!("{}:{}", header_path.len(), r),
+                    None => format!("{}:root", header_path.len()),
+                }
+            })
+        };
+        ui! {
+            NavigationStack (id: "stack", width: 120, height: 40, path: npath_ui.clone()) {
+                Text (width: 120, height: 40, "root")
+            } on CreatePage(|ev| {
+                let r = *ev.route();
+                ui! { Text (width: 120, height: 40, format!("page {r}")) }
+            })
+        };
+    });
+
+    // --- VM app ---
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let m_dep = b.add_native_dependency(
+        mirui_desc.namespace,
+        mirui_desc.version,
+        mirui_desc.fingerprint,
+    );
+    let route_slots = <DynValue<0> as ApiType>::SLOTS as u16;
+    let opt_route_slots = <Option<DynValue<0>> as ApiType>::SLOTS as u16;
+    let res_slots = <Result<(), NavigationError> as ApiType>::SLOTS as u16;
+
+    let ctor_imp = b.add_native_import(m_dep, path_ctor_id, 1, 1);
+    let adopt_imp = b.add_native_import(m_dep, path_adopt_id, 1, 1);
+    let len_imp = b.add_native_import(m_dep, path_len_id, 1, 1);
+    let top_imp = b.add_native_import(m_dep, path_top_id, 1, opt_route_slots);
+    let push_imp = b.add_native_import(m_dep, path_push_id, 1 + route_slots, res_slots);
+    let pop_imp = b.add_native_import(m_dep, path_pop_id, 1, res_slots);
+    let clear_imp = b.add_native_import(m_dep, path_clear_id, 1, res_slots);
+    let set_path_imp = b.add_native_import(m_dep, set_stack_path_id, 3, 0);
+
+    let s_root = b.add_str("root");
+    let s_page = b.add_str("page ");
+    let s_colon = b.add_str(":");
+    let s_colon_root = b.add_str(":root");
+    let s_empty = b.add_str("");
+    let c_root = b.add_const(Val::const_str(s_root));
+    let c_cap = b.add_const(Val::u32(3));
+    let c_some = b.add_const(Val::u32(1));
+    let c_zero = b.add_const(Val::u32(0));
+    let c_pad = b.add_const(Val::from_bits(0));
+    let w120 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(120)));
+    let h40 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(40)));
+    let fmt_page = b.add_format_spec(vec![
+        FormatPart::Literal { str_idx: s_page },
+        FormatPart::arg_padded(0, 0),
+    ]);
+    let fmt_some = b.add_format_spec(vec![
+        FormatPart::Literal { str_idx: s_empty },
+        FormatPart::arg_padded(0, 0),
+        FormatPart::Literal { str_idx: s_colon },
+        FormatPart::arg_padded(1, 0),
+    ]);
+    let fmt_none = b.add_format_spec(vec![
+        FormatPart::Literal { str_idx: s_empty },
+        FormatPart::arg_padded(0, 0),
+        FormatPart::Literal {
+            str_idx: s_colon_root,
+        },
+    ]);
+
+    // Store the adopted NavigationPath handle in module model slot 0, field 0.
+    let _nav_model = b.add_model("Nav", true, &[("path", 0, Val::UNIT)]);
+
+    // fn init_path(): creates NavigationPath::with_capacity(3), adopts it, stores in model field 0.
+    let init_path = b.add_function_slots(
+        "init_path",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, 1, 4),
+        vec![
+            Inst::new(Op::PushConst, 0, c_cap),
+            Inst::new(Op::NativeCall, 0, ctor_imp),
+            Inst::new(Op::NativeCall, 0, adopt_imp),
+            Inst::new(Op::ModelStoreField, 0, 0),
+            Inst::new(Op::ModelCommit, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // fn push_route(r: u32) -> u32 (0 = Ok, 1 = Err)
+    let mut push_code = vec![
+        Inst::new(Op::ModelLoadFieldUntracked, 0, 0),
+        Inst::new(Op::LoadLocal, 0, 0),
+    ];
+    for _ in 1..route_slots {
+        push_code.push(Inst::new(Op::PushConst, 0, c_pad));
+    }
+    push_code.push(Inst::new(Op::NativeCall, 0, push_imp));
+    push_code.push(Inst::new(Op::StoreSlots, res_slots as u8, 1));
+    push_code.push(Inst::new(Op::LoadLocal, 1, 0));
+    push_code.push(Inst::op(Op::Ret));
+    let push_fn = b.add_function_slots(
+        "push_route",
+        FunctionFlags::NONE,
+        slots(1, 1, 1 + res_slots, 2 + route_slots),
+        push_code,
+    );
+
+    // fn pop_route() -> u32
+    let pop_fn = b.add_function_slots(
+        "pop_route",
+        FunctionFlags::NONE,
+        slots(0, 1, res_slots, 4),
+        vec![
+            Inst::new(Op::ModelLoadFieldUntracked, 0, 0),
+            Inst::new(Op::NativeCall, 0, pop_imp),
+            Inst::new(Op::StoreSlots, res_slots as u8, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // fn clear_route() -> u32
+    let clear_fn = b.add_function_slots(
+        "clear_route",
+        FunctionFlags::NONE,
+        slots(0, 1, res_slots, 4),
+        vec![
+            Inst::new(Op::ModelLoadFieldUntracked, 0, 0),
+            Inst::new(Op::NativeCall, 0, clear_imp),
+            Inst::new(Op::StoreSlots, res_slots as u8, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // Reactive status text: reads `path.top()` and `path.len()`.
+    let status_fn = b.add_function_slots(
+        "bind_status",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, opt_route_slots + 2, opt_route_slots + 4),
+        vec![
+            Inst::new(Op::ModelLoadFieldUntracked, 0, 0), // 0: handle
+            Inst::new(Op::NativeCall, 0, top_imp),        // 1: [tag, r0..r7]
+            Inst::new(Op::StoreSlots, opt_route_slots as u8, 0), // 2: local[0]=tag, local[1]=r0
+            Inst::new(Op::ModelLoadFieldUntracked, 0, 0), // 3: handle
+            Inst::new(Op::NativeCall, 0, len_imp),        // 4: len
+            Inst::new(Op::StoreLocal, opt_route_slots as u8, 0), // 5: local[opt]=len
+            Inst::new(Op::LoadLocal, 0, 0),               // 6: tag
+            Inst::new(Op::PushConst, 0, c_zero),          // 7: 0 (None)
+            Inst::op(Op::Eq),                             // 8
+            Inst::new(Op::JumpIfFalse, 0, 13),            // 9 -> pc 13 (Some)
+            Inst::new(Op::LoadLocal, opt_route_slots as u8, 0), // 10: len
+            Inst::new(Op::FormatToScratch, 1, fmt_none),  // 11: "{len}:root"
+            Inst::op(Op::Ret),                            // 12
+            Inst::new(Op::LoadLocal, opt_route_slots as u8, 0), // 13: len
+            Inst::new(Op::LoadLocal, 1, 0),               // 14: r0
+            Inst::new(Op::FormatToScratch, 2, fmt_some),  // 15: "{len}:{r}"
+            Inst::op(Op::Ret),                            // 16
+        ],
+    );
+
+    // Static native prop setter on NavigationStack: `set_stack_path(widget, Some(path))`.
+    let bind_path_fn = b.add_function_slots(
+        "bind_stack_path",
+        FunctionFlags::NONE,
+        slots(1, 0, 1, 4),
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::PushConst, 0, c_some),
+            Inst::new(Op::ModelLoadFieldUntracked, 0, 0),
+            Inst::new(Op::NativeCall, 0, set_path_imp),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let page_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w120,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h40,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    // `CreatePage` handler: `fn(parent: Entity) -> Entity`.
+    let create_page_fn = b.add_function_slots(
+        "create_page",
+        FunctionFlags::NONE,
+        slots(1, 1, 2, 6),
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, page_bp),
+            Inst::op(Op::Dup),
+            Inst::new(Op::StoreLocal, 1, 0),
+            Inst::new(Op::LoadEventField, 0, 0),
+            Inst::new(Op::FormatToScratch, 1, fmt_page),
+            Inst::op(Op::ApplyTextScratch),
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let id_status = b.add_str("status");
+    let id_stack = b.add_str("stack");
+    let root_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_status },
+        BlueprintOp::BindReactiveProp {
+            prop_id: PropId::TextContent as u16,
+            fn_idx: status_fn,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::NavigationStack as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_stack },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w120,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h40,
+        },
+        BlueprintOp::SetNativeProp {
+            fn_idx: bind_path_fn,
+        },
+        BlueprintOp::BindEvent {
+            event_id: EventId::CreatePage as u16,
+            fn_idx: create_page_fn,
+            captures: None,
+        },
+        // Root page child:
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w120,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h40,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::TextContent as u16,
+            const_idx: c_root,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    let mount_fn = b.add_function(
+        "mount",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, root_bp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
+
+    let mut vm = App::headless(120, 60);
+    vm.with_default_widgets()
+        .with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
+        .with_default_systems();
+    vm.world.insert_resource(VmRuntime::new());
+    let vroot = vm.spawn_root().id();
+    let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
+    VmRuntime::call_slots(&mut vm.world, mod_id, FnId(init_path), &[], &mut []).expect("init_path");
+    VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+
+    let snapshot = |app: &mut App<_>| -> (String, Vec<String>) {
+        app.step();
+        app.render_dirty().unwrap();
+        let ids = app.world.resource::<IdMap>().unwrap();
+        let status = app
+            .world
+            .get::<Text>(ids.get("status").unwrap())
+            .unwrap()
+            .resolve(None)
+            .into_owned();
+        let stack = ids.get("stack").unwrap();
+        let mut visible = Vec::new();
+        let mut walk = vec![stack];
+        while let Some(e) = walk.pop() {
+            if e != stack && app.world.has::<Hidden>(e) {
+                continue;
+            }
+            if let Some(t) = app.world.get::<Text>(e) {
+                visible.push(t.resolve(None).into_owned());
+            }
+            if let Some(children) = app.world.get::<Children>(e) {
+                walk.extend(children.0.iter().rev());
+            }
+        }
+        (status, visible)
+    };
+
+    // Initial: root page.
+    let s0 = snapshot(&mut native);
+    assert_eq!(s0, ("0:root".into(), vec!["root".into()]));
+    assert_eq!(snapshot(&mut vm), s0);
+
+    // Push 10.
+    npath.push(10).unwrap();
+    let mut out = [Val::UNIT];
+    VmRuntime::call_slots(
+        &mut vm.world,
+        mod_id,
+        FnId(push_fn),
+        &[Val::u32(10)],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[0], Val::u32(0));
+    let s1 = snapshot(&mut native);
+    assert_eq!(s1, ("1:10".into(), vec!["page 10".into()]));
+    assert_eq!(snapshot(&mut vm), s1);
+
+    // Push 20.
+    npath.push(20).unwrap();
+    VmRuntime::call_slots(
+        &mut vm.world,
+        mod_id,
+        FnId(push_fn),
+        &[Val::u32(20)],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[0], Val::u32(0));
+    let s2 = snapshot(&mut native);
+    assert_eq!(s2, ("2:20".into(), vec!["page 20".into()]));
+    assert_eq!(snapshot(&mut vm), s2);
+
+    // Pop -> back to retained page 10.
+    npath.pop().unwrap();
+    VmRuntime::call_slots(&mut vm.world, mod_id, FnId(pop_fn), &[], &mut out).unwrap();
+    assert_eq!(out[0], Val::u32(0));
+    let s3 = snapshot(&mut native);
+    assert_eq!(s3, ("1:10".into(), vec!["page 10".into()]));
+    assert_eq!(snapshot(&mut vm), s3);
+
+    // Clear -> back to root.
+    npath.clear().unwrap();
+    VmRuntime::call_slots(&mut vm.world, mod_id, FnId(clear_fn), &[], &mut out).unwrap();
+    assert_eq!(out[0], Val::u32(0));
+    let s4 = snapshot(&mut native);
+    assert_eq!(s4, ("0:root".into(), vec!["root".into()]));
+    assert_eq!(snapshot(&mut vm), s4);
+}

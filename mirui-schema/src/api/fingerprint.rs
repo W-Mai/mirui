@@ -289,7 +289,10 @@ const fn component(h: u64, c: &ComponentDesc) -> u64 {
 }
 
 const fn model(h: u64, m: &ModelDesc) -> u64 {
-    let h = fn_list(fields(str_(h, m.name), m.fields), m.methods);
+    let h = fn_list(
+        fields(type_params(str_(h, m.name), m.generics), m.fields),
+        m.methods,
+    );
     fn_list(fn_list(h, m.constructors), m.prepared)
 }
 

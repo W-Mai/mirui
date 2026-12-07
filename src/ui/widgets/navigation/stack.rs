@@ -28,6 +28,22 @@ pub fn insert_navigation_stack<R: Clone + 'static>(world: &mut World, entity: En
     world.insert(entity, NavigationStack::<R>::default());
 }
 
+/// Bind or clear the `path:` of the `NavigationStack<R>` of `entity`.
+/// A change invalidates the widget.
+#[mirui::native(path = "ui::widgets", erased)]
+pub fn set_stack_path<R: Clone + 'static>(
+    world: &mut World,
+    entity: Entity,
+    path: Option<super::path::NavigationPathHandle<R>>,
+) {
+    if let Some(stack) = world.get_mut::<NavigationStack<R>>(entity)
+        && !same_path::<R>(stack.path.as_ref(), path.as_ref())
+    {
+        stack.path = path;
+        world.invalidate(entity);
+    }
+}
+
 /// Set the `transition:` of the `NavigationStack<R>` of `entity`. A change
 /// invalidates the widget.
 #[mirui::native(path = "ui::widgets", erased)]

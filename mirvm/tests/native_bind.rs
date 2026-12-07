@@ -1624,6 +1624,173 @@ fn mirui_events_carry_routes_and_unique_names() {
 }
 
 #[test]
+fn navigation_path_and_stack_are_described_and_run_through_thunks() {
+    use mirui::api::{DynValue, ParamKind};
+    use mirui::ui::widgets::{NavigationPath, NavigationStack};
+
+    let r = registry();
+    let path_model = r
+        .find_model("mirui", "NavigationPath")
+        .expect("NavigationPath model");
+    assert_eq!(path_model.generics.len(), 1);
+    assert_eq!(path_model.generics[0].name, "R");
+    assert_eq!(
+        path_model.generics[0].kind,
+        ParamKind::Value {
+            eq: false,
+            ord: false,
+        }
+    );
+    assert!(path_model.adoptable());
+    let expected = [
+        "len", "is_empty", "capacity", "revision", "top", "push", "pop", "clear",
+    ];
+    let methods: Vec<&str> = path_model.methods.iter().map(|m| m.name).collect();
+    let prepared: Vec<&str> = path_model.prepared.iter().map(|m| m.name).collect();
+    assert_eq!(methods, expected);
+    assert_eq!(prepared, expected);
+    assert_eq!(
+        path_model
+            .constructors
+            .iter()
+            .map(|c| c.name)
+            .collect::<Vec<_>>(),
+        vec!["with_capacity"]
+    );
+
+    let find = |pred: &mut dyn FnMut(CallableRef) -> bool| -> u32 {
+        let local = mirui::api::Mirui::description()
+            .callables()
+            .find_map(|(id, c)| pred(c).then_some(id))
+            .expect("callable");
+        link(&r, "mirui", local)
+    };
+    let ctor = find(
+        &mut |c| matches!(c, CallableRef::ModelNew { model, item } if model.name == "NavigationPath" && item.name == "with_capacity"),
+    );
+    let adopt = find(
+        &mut |c| matches!(c, CallableRef::ModelAdopt(model) if model.name == "NavigationPath"),
+    );
+    let m_id = |name: &str| {
+        find(
+            &mut |c| matches!(c, CallableRef::ModelMethod { model, item } if model.name == "NavigationPath" && item.name == name),
+        )
+    };
+    let p_id = |name: &str| {
+        find(
+            &mut |c| matches!(c, CallableRef::ModelPrepared { model, item } if model.name == "NavigationPath" && item.name == name),
+        )
+    };
+    let insert_stack = find(
+        &mut |c| matches!(c, CallableRef::Fn { module, item } if module.path == "ui::widgets" && item.name == "insert_navigation_stack"),
+    );
+    let set_path = find(
+        &mut |c| matches!(c, CallableRef::Fn { module, item } if module.path == "ui::widgets" && item.name == "set_stack_path"),
+    );
+
+    let route_slots = |v: u32| -> [Val; 8] {
+        let mut s = [Val::from_bits(0); 8];
+        s[0] = Val::u32(v);
+        s
+    };
+
+    let mut handles = HandleTable::default();
+    let mut app = mirui::app::App::headless(32, 32);
+    let all = Caps::READ_WORLD.union(Caps::WRITE_WORLD);
+
+    // Prepared local: with_capacity(2) -> push(7) -> top == Some(7) -> adopt.
+    let mut prep = [Val::UNIT];
+    {
+        let mut cx = NativeCx::pure().with_handles(&mut handles);
+        r.call(ctor, &mut cx, &[Val::u32(2)], &mut prep).unwrap();
+    }
+    let mut push_args = [Val::UNIT; 9];
+    push_args[0] = prep[0];
+    push_args[1..].copy_from_slice(&route_slots(7));
+    let mut prep_push_out = [Val::UNIT; 4]; // updated handle + Result<(), NavigationError> (3 slots)
+    {
+        let mut cx = NativeCx::pure().with_handles(&mut handles);
+        r.call(p_id("push"), &mut cx, &push_args, &mut prep_push_out)
+            .unwrap();
+    }
+    assert_eq!(prep_push_out[1], Val::u32(0), "Ok(())");
+    let mut top_out = [Val::UNIT; 9];
+    {
+        let mut cx = NativeCx::pure().with_handles(&mut handles);
+        r.call(p_id("top"), &mut cx, &[prep_push_out[0]], &mut top_out)
+            .unwrap();
+    }
+    assert_eq!(top_out[0], Val::u32(1), "Some");
+    assert_eq!(top_out[1], Val::u32(7));
+
+    // Adopt into World as a registered NavigationPath<DynValue<0>> model.
+    let mut handle = [Val::UNIT];
+    {
+        let mut cx = NativeCx::new(&mut app.world, all).with_handles(&mut handles);
+        r.call(adopt, &mut cx, &[prep_push_out[0]], &mut handle)
+            .unwrap();
+    }
+
+    // Handle methods: len == 1, is_empty == false, push(9) -> Ok, push(11) -> Err(Capacity(2)).
+    let mut one = [Val::UNIT];
+    {
+        let mut cx = NativeCx::new(&mut app.world, all).with_handles(&mut handles);
+        r.call(m_id("len"), &mut cx, &handle, &mut one).unwrap();
+        assert_eq!(one[0], Val::u32(1));
+        r.call(m_id("is_empty"), &mut cx, &handle, &mut one)
+            .unwrap();
+        assert_eq!(one[0], Val::bool(false));
+
+        let mut args = [Val::UNIT; 9];
+        args[0] = handle[0];
+        args[1..].copy_from_slice(&route_slots(9));
+        let mut res = [Val::UNIT; 3];
+        r.call(m_id("push"), &mut cx, &args, &mut res).unwrap();
+        assert_eq!(res[0], Val::u32(0), "second push Ok");
+
+        args[1..].copy_from_slice(&route_slots(11));
+        r.call(m_id("push"), &mut cx, &args, &mut res).unwrap();
+        assert_eq!(res[0], Val::u32(1), "third push Err");
+        assert_eq!(res[1], Val::u32(0), "NavigationError::Capacity tag");
+        assert_eq!(res[2], Val::u32(2), "NavigationError::Capacity(2)");
+
+        r.call(m_id("top"), &mut cx, &handle, &mut top_out).unwrap();
+        assert_eq!((top_out[0], top_out[1]), (Val::u32(1), Val::u32(9)));
+
+        r.call(m_id("pop"), &mut cx, &handle, &mut res).unwrap();
+        assert_eq!(res[0], Val::u32(0));
+        r.call(m_id("top"), &mut cx, &handle, &mut top_out).unwrap();
+        assert_eq!((top_out[0], top_out[1]), (Val::u32(1), Val::u32(7)));
+
+        r.call(m_id("clear"), &mut cx, &handle, &mut res).unwrap();
+        assert_eq!(res[0], Val::u32(0));
+        r.call(m_id("top"), &mut cx, &handle, &mut top_out).unwrap();
+        assert_eq!(top_out[0], Val::u32(0), "None after clear");
+    }
+
+    // Bind handle onto a NavigationStack<DynValue<0>> via set_stack_path.
+    let stack = app.world.spawn_empty();
+    {
+        let mut cx = NativeCx::new(&mut app.world, all).with_handles(&mut handles);
+        r.call(insert_stack, &mut cx, &[Val::from_entity(stack)], &mut [])
+            .unwrap();
+        r.call(
+            set_path,
+            &mut cx,
+            &[Val::from_entity(stack), Val::u32(1), handle[0]],
+            &mut [],
+        )
+        .unwrap();
+    }
+    let bound = app
+        .world
+        .get::<NavigationStack<DynValue<0>>>(stack)
+        .expect("NavigationStack");
+    assert!(bound.path.is_some());
+    let _ = NavigationPath::<u32>::with_capacity(1);
+}
+
+#[test]
 fn fixed_color_point_rect_dimension_through_thunks() {
     let r = registry();
     let half = call(
