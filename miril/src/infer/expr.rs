@@ -4190,6 +4190,26 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 break;
             }
         }
+        if chosen.is_none() && (self.vars.is_int_var(&t) || self.vars.is_float_var(&t)) {
+            let int = self.vars.is_int_var(&t);
+            let matching: Vec<_> = candidates
+                .iter()
+                .filter(|(entry, _)| {
+                    first_param(entry).is_some_and(|p| {
+                        let pt = self.cx.ty_from_ref(&p, span);
+                        if int {
+                            pt.is_integer()
+                        } else {
+                            matches!(pt, Ty::Float(_))
+                        }
+                    })
+                })
+                .map(|(entry, _)| *entry)
+                .collect();
+            if let [one] = matching.as_slice() {
+                chosen = Some(*one);
+            }
+        }
         let entry = chosen.unwrap_or(candidates[0].0);
         self.pending_arg = Some(value);
         let e = call(self, &entry);
@@ -5258,6 +5278,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
         for (a, t) in args.iter().zip(params) {
             lowered.push(self.expr_coerce(a, t));
         }
+        // `T::from(0.5)` / `From::from(0.5)` with an unsuffixed numeric
+        // literal picks the single matching numeric `From` impl (e.g.
+        // `From<f32>`) before float/int fallback defaults to `f64`/`i32`.
+        if let Some(st) = self_ty.as_ref()
+            && self.cx.def(item).parent == self.cx.lang_trait("From")
+            && self.cx.def(item).name == "from"
+            && let [arg_ty] = gargs.as_slice()
+            && let Some(pick) = self.literal_type_for_into(arg_ty, Some(st))
+        {
+            self.vars.unify(arg_ty, &pick);
+        }
         let sig = self.settle_projections(item, self_ty.as_ref(), &gargs, sig);
         if self.in_const
             && !self.cx.def(item).attrs.is_const_fn
@@ -5390,6 +5421,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if let Ty::Extern(x) = &self_ty
             && let Some(entry) = self.cx.extern_method(x, name)
         {
+            if receiver.is_none()
+                && let Some(e) = self.described_from_call(&self_ty, &entry.item, args, span)
+            {
+                return e;
+            }
             let rest = if receiver.is_some() { &args[1..] } else { args };
             return self.native_call(
                 entry.namespace,
