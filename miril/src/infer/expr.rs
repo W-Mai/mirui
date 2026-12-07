@@ -106,6 +106,11 @@ pub(crate) struct FnCx<'c, 'a> {
     pub resources: std::collections::HashMap<LocalId, (&'static str, u16)>,
     /// `commands!` parameters of a `#[system]`, by name.
     pub commands: Vec<String>,
+    /// Inside an inline `on E { .. }` event closure, where `commands!()`
+    /// stages commands on the deferred command buffer.
+    pub inline_commands: bool,
+    /// Set when an inline event closure staged a `commands!()` call.
+    pub used_inline_commands: bool,
     /// Errors reported before this body was lowered (see
     /// [`Self::tainted`]).
     pub errors_before: usize,
@@ -364,6 +369,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             rows: std::collections::HashMap::new(),
             resources: std::collections::HashMap::new(),
             commands: Vec::new(),
+            inline_commands: false,
+            used_inline_commands: false,
             errors_before,
             opaque_ret: false,
             iter_ret: None,

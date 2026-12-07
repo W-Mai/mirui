@@ -399,14 +399,35 @@ impl FnCx<'_, '_> {
             .any(|d| d.attrs.event && d.name == name && d.file == self.file)
     }
 
-    /// A method call on a `commands!` parameter, if `m` is one.
+    /// A method call on a `commands!` parameter (or `commands!()` inside an
+    /// inline event closure), if `m` is one.
     pub(crate) fn command_call(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
-        let syn::Expr::Path(p) = m.receiver.as_ref() else {
-            return None;
-        };
-        let name = p.path.get_ident()?.unraw().to_string();
-        if self.lookup_local(&name).is_some() || !self.commands.contains(&name) {
-            return None;
+        let mut recv = m.receiver.as_ref();
+        loop {
+            recv = match recv {
+                syn::Expr::Paren(p) if p.attrs.is_empty() => &p.expr,
+                syn::Expr::Group(g) if g.attrs.is_empty() => &g.expr,
+                _ => break,
+            };
+        }
+        match recv {
+            syn::Expr::Path(p) => {
+                let name = p.path.get_ident()?.unraw().to_string();
+                if self.lookup_local(&name).is_some() || !self.commands.contains(&name) {
+                    return None;
+                }
+            }
+            syn::Expr::Macro(mac)
+                if self.inline_commands && crate::binding::is_event_commands(&mac.mac.path) =>
+            {
+                if let Err(err) = mac.mac.parse_body::<crate::binding::EmptyCommandsRole>() {
+                    let at = Span::of(self.file, err.span());
+                    self.error(codes::MACRO_EXPANSION, at, err.to_string());
+                    return Some(err_expr(at));
+                }
+                self.used_inline_commands = true;
+            }
+            _ => return None,
         }
         let span = self.span(m);
         let entity_ty = self.entity_ty(span)?;

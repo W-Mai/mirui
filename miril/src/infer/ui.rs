@@ -2644,12 +2644,12 @@ impl FnCx<'_, '_> {
         let span = self.span(&e.name);
         let bound = self.event_bind(e, widget, span)?;
         if let Some(c) = crate::hir::compose::inline_closure(&e.callback) {
-            let body = self.ui_inline(c, bound.payload, bound.consumable, span)?;
+            let (body, deferred) = self.ui_inline(c, bound.payload, bound.consumable, span)?;
             return Some(UiEvent {
                 bind: bound.bind,
                 handler: UiHandler::Inline(body),
                 options: bound.options,
-                deferred: false,
+                deferred,
             });
         }
         let UiBound { bind, options, .. } = bound;
@@ -2910,7 +2910,7 @@ impl FnCx<'_, '_> {
         payload: Option<Expr>,
         consumable: bool,
         span: Span,
-    ) -> Option<Expr> {
+    ) -> Option<(Expr, bool)> {
         let param = match c.inputs.first() {
             Some(syn::Pat::Ident(pi)) => {
                 let pspan = self.span(pi);
@@ -2933,6 +2933,8 @@ impl FnCx<'_, '_> {
         };
         let saved_ret = std::mem::replace(&mut self.ret_ty, ret.clone());
         let saved_labels = std::mem::take(&mut self.labels);
+        let saved_inline_commands = std::mem::replace(&mut self.inline_commands, true);
+        let saved_used_commands = std::mem::replace(&mut self.used_inline_commands, false);
         self.scopes.push(Vec::new());
         let mut stmts = Vec::new();
         if let Some((pi, read, pspan)) = param {
@@ -2958,15 +2960,21 @@ impl FnCx<'_, '_> {
         };
         let body = self.coerce(body, &ret);
         self.scopes.pop();
+        let deferred = self.used_inline_commands;
+        self.used_inline_commands = saved_used_commands;
+        self.inline_commands = saved_inline_commands;
         self.labels = saved_labels;
         self.ret_ty = saved_ret;
-        Some(mk(
-            ExprKind::Block(Block {
-                stmts,
-                tail: Some(Box::new(body)),
-            }),
-            ret,
-            span,
+        Some((
+            mk(
+                ExprKind::Block(Block {
+                    stmts,
+                    tail: Some(Box::new(body)),
+                }),
+                ret,
+                span,
+            ),
+            deferred,
         ))
     }
 

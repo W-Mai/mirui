@@ -419,9 +419,9 @@ impl Cx<'_> {
 
     /// An inline event closure, `on E { .. }` or `on E(|event| ..)`: one
     /// plain parameter borrowing the payload, a body of typed code that
-    /// stages no commands, mounts nothing and leaves the native callback's
-    /// context alone. The compose's parameters and the bindings of the
-    /// arms around are kept for it.
+    /// mounts nothing and leaves the native callback's context alone. The
+    /// compose's parameters and the bindings of the arms around are kept
+    /// for it.
     fn inline(&self, c: &syn::ExprClosure) -> bool {
         let [input] = c.inputs.iter().collect::<Vec<_>>()[..] else {
             return false;
@@ -431,7 +431,11 @@ impl Cx<'_> {
             syn::Pat::Wild(_) => true,
             _ => false,
         };
-        let mut body = InlineBody::default();
+        let mut body = InlineBody {
+            locals: self.locals,
+            described: self.described,
+            foreign: false,
+        };
         syn::visit::Visit::visit_expr(&mut body, &c.body);
         plain
             && c.asyncness.is_none()
@@ -443,16 +447,110 @@ impl Cx<'_> {
     }
 }
 
-/// What an inline event body uses that typed code does not lower: macros
-/// (`commands!()`, `ui!`) and the native callback's `cx`.
-#[derive(Default)]
-struct InlineBody {
+/// What an inline event body uses that typed code does not lower: the
+/// native callback's `cx`, `ui!`, resource role macros (`res!`,
+/// `resources!`), and `commands!()` calls other than staged ECS commands
+/// (`insert`, `remove`, `despawn`, `emit`). Ordinary expression macros
+/// (`format!`, `vec!`, `matches!`, `t!`, `tr!`, ...) are allowed.
+struct InlineBody<'a> {
+    locals: &'a Locals,
+    described: &'a Described,
     foreign: bool,
 }
 
-impl<'ast> syn::visit::Visit<'ast> for InlineBody {
-    fn visit_macro(&mut self, _: &'ast syn::Macro) {
-        self.foreign = true;
+impl InlineBody<'_> {
+    fn is_foreign_macro(path: &syn::Path) -> bool {
+        path.segments.last().is_some_and(|s| {
+            matches!(
+                s.ident.to_string().as_str(),
+                "ui" | "res" | "resources" | "query" | "entity" | "commands"
+            )
+        })
+    }
+
+    fn is_component_type(&self, ty: &syn::Type) -> bool {
+        let syn::Type::Path(p) = ty else {
+            return false;
+        };
+        let Some(last) = p.path.segments.last() else {
+            return false;
+        };
+        let name = last.ident.to_string();
+        (p.qself.is_none() && p.path.segments.len() == 1 && self.locals.is_component(&name))
+            || self.described.components.contains(&name)
+    }
+
+    fn scan_tokens(&mut self, tokens: &proc_macro2::TokenStream) {
+        use proc_macro2::TokenTree;
+        let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
+        for (i, tt) in tts.iter().enumerate() {
+            match tt {
+                TokenTree::Ident(id) => {
+                    let foreign_macro = matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!')
+                        && matches!(
+                            id.to_string().as_str(),
+                            "ui" | "res" | "resources" | "query" | "entity" | "commands"
+                        );
+                    self.foreign |= id == "cx" || foreign_macro;
+                }
+                TokenTree::Group(g) => self.scan_tokens(&g.stream()),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for InlineBody<'_> {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        let mut recv = call.receiver.as_ref();
+        loop {
+            recv = match recv {
+                syn::Expr::Paren(p) if p.attrs.is_empty() => &p.expr,
+                syn::Expr::Group(g) if g.attrs.is_empty() => &g.expr,
+                _ => break,
+            };
+        }
+        if let syn::Expr::Macro(mac) = recv
+            && crate::binding::is_event_commands(&mac.mac.path)
+        {
+            let empty_ok = mac
+                .mac
+                .parse_body::<crate::binding::EmptyCommandsRole>()
+                .is_ok();
+            let method = call.method.to_string();
+            let turbofish: Vec<&syn::Type> = call
+                .turbofish
+                .iter()
+                .flat_map(|t| &t.args)
+                .filter_map(|a| match a {
+                    syn::GenericArgument::Type(ty) => Some(ty),
+                    _ => None,
+                })
+                .collect();
+            let allowed = empty_ok
+                && match (method.as_str(), call.args.len(), turbofish.as_slice()) {
+                    ("despawn", 1, []) | ("insert" | "emit", 2, []) => true,
+                    ("remove", 1, [ty]) => self.is_component_type(ty),
+                    _ => false,
+                };
+            if !allowed {
+                self.foreign = true;
+                return;
+            }
+            for arg in &call.args {
+                self.visit_expr(arg);
+            }
+            return;
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if Self::is_foreign_macro(&mac.path) {
+            self.foreign = true;
+        } else {
+            self.scan_tokens(&mac.tokens);
+        }
     }
 
     fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
