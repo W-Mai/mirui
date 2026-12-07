@@ -1688,3 +1688,72 @@ fn theme_id_as_str_paragraph_fields_and_fixed64_match_native() {
     assert_eq!(text.paragraph().vertical_align, TextVerticalAlign::Center);
     assert_eq!(text.paragraph().max_lines, Some(1));
 }
+
+#[test]
+fn text_layout_capacity_const_and_limits_match_native() {
+    const SRC: &str = r#"
+        use mirui::prelude::*;
+        use mirui::text::{TextLayoutBuffer, TextLayoutCapacity, TextLayoutLimits, WorkspaceCapacity};
+        use mirui::ui::widgets::Text;
+
+        const TEXT_LAYOUT_CAPACITY: TextLayoutCapacity = TextLayoutCapacity {
+            layout_slots: 33,
+            measurements: 33,
+            lines: 32,
+            runs: 32,
+            glyphs: 384,
+            carets: 448,
+            workspace: WorkspaceCapacity {
+                runs: 16,
+                glyphs: 32,
+                scratch_glyphs: 32,
+                lines: 8,
+            },
+        };
+
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            ui! {
+                Column {
+                    Text ("init", id: "out")
+                }
+            }
+        }
+
+        #[system(export)]
+        pub fn report(q: query!(Entity, mut Text)) {
+            let cap = TEXT_LAYOUT_CAPACITY;
+            let limits = TextLayoutLimits::EMBEDDED.with_cache_bytes(65_536);
+            let buf = TextLayoutBuffer::WorkspaceGlyphs;
+            let is_ws = matches!(buf, TextLayoutBuffer::WorkspaceGlyphs);
+            let msg = format!(
+                "{}|{}|{}|{}|{}|{}",
+                cap.layout_slots,
+                cap.glyphs,
+                cap.workspace.runs,
+                cap.workspace.scratch_glyphs,
+                limits.cache_bytes,
+                is_ws,
+            );
+            for (_e, mut text) in q {
+                let _ = text.try_set_str(&msg);
+            }
+        }
+    "#;
+
+    let out = compiler()
+        .compile_str(SRC)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.add_system(handle.system("report").unwrap());
+    vm.step();
+
+    let out_e = entity(&vm.world, "out");
+    let text = vm.world.get::<mirui::ui::widgets::Text>(out_e).unwrap();
+    assert_eq!(text.resolve(None).as_ref(), "33|384|16|32|65536|true");
+}

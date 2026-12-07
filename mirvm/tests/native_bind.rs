@@ -4935,3 +4935,109 @@ fn builtin_icons_constants_and_conversions_match_native() {
         Path::from(mirui::ui::icons::ICON_HOME)
     );
 }
+
+/// `TextLayoutCapacity`, `WorkspaceCapacity`, `TextLayoutLimits`,
+/// `TextLayoutBuffer`, and all `clipboard`/`selection`/`text_input` command
+/// builder methods (including `text_input().preedit`) are described.
+#[test]
+fn text_layout_capacity_limits_and_command_builders_are_described() {
+    use mirui::api::{ApiType, TyRef, TypeKind};
+    use mirui::text::{TextLayoutCapacity, TextLayoutLimits, WorkspaceCapacity};
+
+    let r = registry();
+    let desc = mirui::api::Mirui::description();
+
+    let ws_ty = desc
+        .find_type("WorkspaceCapacity")
+        .expect("WorkspaceCapacity");
+    let TypeKind::Struct {
+        fields: ws_fields, ..
+    } = ws_ty.kind
+    else {
+        panic!("WorkspaceCapacity should be a struct");
+    };
+    assert_eq!(
+        ws_fields.iter().map(|f| f.name).collect::<Vec<_>>(),
+        vec!["runs", "glyphs", "scratch_glyphs", "lines"]
+    );
+    assert_eq!(<WorkspaceCapacity as ApiType>::SLOTS, 4);
+
+    let cap_ty = desc
+        .find_type("TextLayoutCapacity")
+        .expect("TextLayoutCapacity");
+    let TypeKind::Struct {
+        fields: cap_fields, ..
+    } = cap_ty.kind
+    else {
+        panic!("TextLayoutCapacity should be a struct");
+    };
+    assert_eq!(
+        cap_fields.iter().map(|f| f.name).collect::<Vec<_>>(),
+        vec![
+            "layout_slots",
+            "measurements",
+            "lines",
+            "runs",
+            "glyphs",
+            "carets",
+            "workspace",
+        ]
+    );
+    assert_eq!(<TextLayoutCapacity as ApiType>::SLOTS, 6 + 4);
+
+    let buf_ty = desc
+        .find_type("TextLayoutBuffer")
+        .expect("TextLayoutBuffer");
+    assert!(matches!(buf_ty.kind, TypeKind::Enum { variants } if variants.len() == 10));
+
+    let limits_slots = <TextLayoutLimits as ApiType>::SLOTS;
+    let embedded = r
+        .find_const("mirui", "TextLayoutLimits", "EMBEDDED")
+        .expect("TextLayoutLimits::EMBEDDED");
+    let embedded_vals = call(
+        &r,
+        link(&r, embedded.namespace, embedded.id.unwrap()),
+        &[],
+        limits_slots,
+    );
+    assert_eq!(
+        embedded_vals[0].as_u32(),
+        Ok(TextLayoutLimits::EMBEDDED.text_bytes as u32)
+    );
+    assert_eq!(
+        embedded_vals[5].as_u32(),
+        Ok(TextLayoutLimits::EMBEDDED.cache_bytes as u32)
+    );
+
+    let with_cache = method(&r, "mirui", "TextLayoutLimits", "with_cache_bytes");
+    let mut args = embedded_vals;
+    args.push(Val::u32(65_536));
+    let updated = call(&r, with_cache, &args, limits_slots);
+    assert_eq!(updated[5].as_u32(), Ok(65_536));
+
+    // Verify all clipboard / selection / text_input command builders are described.
+    for cmd_name in [
+        "clipboard.copy",
+        "clipboard.cut",
+        "clipboard.paste",
+        "selection.select_all",
+        "text_input.preedit",
+        "text_input.commit",
+        "text_input.cancel",
+        "text_input.key",
+        "text_input.set_mode",
+    ] {
+        let entry = r
+            .find_command("mirui", cmd_name)
+            .unwrap_or_else(|| panic!("missing command `{cmd_name}`"));
+        assert!(matches!(entry.item, CallableRef::Command(f) if f.name == cmd_name));
+    }
+    let preedit = r
+        .find_command("mirui", "text_input.preedit")
+        .expect("text_input.preedit");
+    let CallableRef::Command(preedit_fn) = preedit.item else {
+        panic!("expected Command callable");
+    };
+    assert_eq!(preedit_fn.params.len(), 3);
+    assert!(matches!(preedit_fn.params[2].ty, TyRef::Option(_)));
+}

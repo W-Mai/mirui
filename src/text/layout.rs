@@ -12,6 +12,81 @@ use textflow::workspace::{
     WorkspaceCapacity, WorkspaceError,
 };
 
+/// Mirror describing `textflow::workspace::WorkspaceCapacity` in the `mirui`
+/// namespace at `mirui::text::WorkspaceCapacity`.
+#[doc(hidden)]
+#[mirui::native(name = "WorkspaceCapacity", path = "text")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WorkspaceCapacityMirror {
+    pub runs: usize,
+    pub glyphs: usize,
+    pub scratch_glyphs: usize,
+    pub lines: usize,
+}
+
+impl From<WorkspaceCapacity> for WorkspaceCapacityMirror {
+    #[inline]
+    fn from(value: WorkspaceCapacity) -> Self {
+        let WorkspaceCapacity {
+            runs,
+            glyphs,
+            scratch_glyphs,
+            lines,
+        } = value;
+        Self {
+            runs,
+            glyphs,
+            scratch_glyphs,
+            lines,
+        }
+    }
+}
+
+impl From<WorkspaceCapacityMirror> for WorkspaceCapacity {
+    #[inline]
+    fn from(value: WorkspaceCapacityMirror) -> Self {
+        let WorkspaceCapacityMirror {
+            runs,
+            glyphs,
+            scratch_glyphs,
+            lines,
+        } = value;
+        Self {
+            runs,
+            glyphs,
+            scratch_glyphs,
+            lines,
+        }
+    }
+}
+
+impl crate::api::ApiType for WorkspaceCapacity {
+    const TY: crate::api::TyRef = <WorkspaceCapacityMirror as crate::api::ApiType>::TY;
+    const SLOTS: usize = <WorkspaceCapacityMirror as crate::api::ApiType>::SLOTS;
+}
+
+impl crate::api::ApiValue for WorkspaceCapacity {
+    #[inline]
+    fn read<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <WorkspaceCapacityMirror as crate::api::ApiValue>::read::<A>(cx, slots, base)
+            .map(Into::into)
+    }
+
+    #[inline]
+    fn write<A: crate::api::NativeAbi>(
+        self,
+        cx: &mut A::Cx<'_>,
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        <WorkspaceCapacityMirror as crate::api::ApiValue>::write::<A>(self.into(), cx, out)
+    }
+}
+
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextLayoutLimits {
     pub text_bytes: usize,
@@ -22,6 +97,7 @@ pub struct TextLayoutLimits {
     pub cache_bytes: usize,
 }
 
+#[mirui::native]
 impl TextLayoutLimits {
     pub const EMBEDDED: Self = Self {
         text_bytes: 2_048,
@@ -47,6 +123,7 @@ impl TextLayoutLimits {
     }
 }
 
+#[mirui::native]
 impl Default for TextLayoutLimits {
     fn default() -> Self {
         if cfg!(feature = "std") {
@@ -61,6 +138,7 @@ impl Default for TextLayoutLimits {
 ///
 /// Output capacities include retained layouts and the temporary output for the
 /// next paragraph. A bounded cache rejects requests that exceed these counts.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TextLayoutCapacity {
     pub layout_slots: usize,
@@ -94,6 +172,7 @@ impl TextLayoutCapacity {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextLayoutBuffer {
     LayoutSlots,

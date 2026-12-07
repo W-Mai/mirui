@@ -164,7 +164,6 @@ impl CommandCapacity {
 }
 #[mirui::native(commands("text_input"))]
 impl TextInputCommands<'_, '_> {
-    #[native(skip)]
     pub fn preedit(
         &mut self,
         session: TextInputSession,
