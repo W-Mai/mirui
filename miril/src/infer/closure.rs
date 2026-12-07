@@ -523,7 +523,8 @@ impl super::Cx<'_> {
         let id = FnId(self.fns.len() as u32);
         self.fns.push(None);
         // Never looked up: the id is not queued or keyed by an instance.
-        self.instance_keys.push((self.krate.root, None, Vec::new()));
+        self.instance_keys
+            .push((self.krate.root, None, Vec::new(), Vec::new()));
         id
     }
 

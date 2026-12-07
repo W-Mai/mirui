@@ -32,14 +32,19 @@ pub(crate) struct RowAlias {
 }
 
 impl RowAlias {
-    /// The read-only row a native call lends (`ctx.style()`), on the entity
-    /// in `entity`.
-    pub(crate) fn lent(entity: LocalId, comp: CompRef) -> Self {
+    /// A component row alias bound to `entity`.
+    pub(crate) fn new(entity: LocalId, comp: CompRef, mutable: bool) -> Self {
         Self {
             entity,
             comp,
-            mutable: false,
+            mutable,
         }
+    }
+
+    /// The read-only row a native call lends (`ctx.style()`), on the entity
+    /// in `entity`.
+    pub(crate) fn lent(entity: LocalId, comp: CompRef) -> Self {
+        Self::new(entity, comp, false)
     }
 }
 
@@ -574,7 +579,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The type a row of component `comp` refers to.
-    fn component_ty(&self, comp: CompRef) -> Ty {
+    pub(crate) fn component_ty(&self, comp: CompRef) -> Ty {
         match comp {
             CompRef::Local(id) => Ty::Adt(id),
             CompRef::Native(c) => match self.cx.catalog.find_type(c.namespace, c.desc.name) {

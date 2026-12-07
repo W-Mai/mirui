@@ -79,9 +79,19 @@ struct ImplInfo {
     trait_def: Option<DefId>,
 }
 
-/// A function instance: the item, `Self` for trait default methods, and
-/// the types of its generic parameters.
-type InstanceKey = (DefId, Option<Ty>, Vec<Ty>);
+/// Component-row calling convention for one parameter of a specialized
+/// helper function: the caller passes the `Entity` slot and the callee
+/// binds the parameter name as a [`system::RowAlias`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RowParam {
+    pub(crate) comp: crate::thir::CompRef,
+    pub(crate) mutable: bool,
+}
+
+/// A function instance: the item, `Self` for trait default methods, the
+/// types of its generic parameters, and per-parameter component-row
+/// specializations (empty when every parameter is passed as a plain value).
+type InstanceKey = (DefId, Option<Ty>, Vec<Ty>, Vec<Option<RowParam>>);
 
 enum ConstState {
     InProgress,
@@ -201,6 +211,7 @@ pub fn check_crate(
         mono: mono::MonoState::default(),
         fns: Vec::new(),
         queue: VecDeque::new(),
+        deferred_row_fns: Vec::new(),
         consts: HashMap::new(),
         const_defs: Vec::new(),
         views: Vec::new(),
@@ -211,6 +222,10 @@ pub fn check_crate(
     };
     cx.collect_impls();
     cx.check_items();
+    while let Some(id) = cx.queue.pop_front() {
+        cx.lower_fn_instance(id);
+    }
+    cx.check_uninstantiated_row_helpers();
     while let Some(id) = cx.queue.pop_front() {
         cx.lower_fn_instance(id);
     }
@@ -245,6 +260,10 @@ pub(crate) struct Cx<'a> {
     instances: HashMap<InstanceKey, FnId>,
     fns: Vec<Option<FnDef>>,
     queue: VecDeque<FnId>,
+    /// Non-generic helpers taking a `&C` / `&mut C` component reference:
+    /// deferred until callers request Value and/or Row specializations, and
+    /// fallback-checked as Value only if uncalled anywhere.
+    deferred_row_fns: Vec<DefId>,
     instance_keys: Vec<InstanceKey>,
     /// Generic parameters in scope while lowering a signature or a body:
     /// each name maps to its concrete type (a monomorphized instance) or to
@@ -1563,16 +1582,22 @@ impl<'a> Cx<'a> {
 
     /// Function instance id, queued for lowering on first request.
     pub(crate) fn instance(&mut self, item: DefId, self_ty: Option<Ty>) -> FnId {
-        self.instance_with(item, self_ty, Vec::new())
+        self.instance_with_rows(item, self_ty, Vec::new(), Vec::new())
     }
 
-    /// [`Self::instance`] of a generic function at concrete `args`.
-    pub(crate) fn instance_with(
+    /// [`Self::instance`] of a generic or component-row-specialized function:
+    /// each `Some(RowParam)` position receives the row's `Entity` and binds the
+    /// parameter name as a [`system::RowAlias`].
+    pub(crate) fn instance_with_rows(
         &mut self,
         item: DefId,
         self_ty: Option<Ty>,
         args: Vec<Ty>,
+        mut row_params: Vec<Option<RowParam>>,
     ) -> FnId {
+        if !row_params.iter().any(Option::is_some) {
+            row_params.clear();
+        }
         // Only trait default methods are instantiated per `Self`.
         let parent_is_trait = self
             .krate
@@ -1580,7 +1605,7 @@ impl<'a> Cx<'a> {
             .parent
             .is_some_and(|p| self.krate.def(p).kind == DefKind::Trait);
         let key_ty = if parent_is_trait { self_ty } else { None };
-        let key = (item, key_ty, args);
+        let key = (item, key_ty, args, row_params);
         if let Some(&id) = self.instances.get(&key) {
             return id;
         }
@@ -1621,21 +1646,37 @@ impl<'a> Cx<'a> {
     }
 
     fn lower_fn_instance(&mut self, id: FnId) {
-        let (item, self_ty, args) = self.instance_keys[id.0 as usize].clone();
+        let (item, self_ty, args, row_params) = self.instance_keys[id.0 as usize].clone();
         self.quietly_if_failed(item, |cx| {
             cx.with_generics(item, &args.clone(), |cx| {
-                cx.lower_fn_instance_inner(id, item, self_ty, &args)
+                cx.lower_fn_instance_inner(id, item, self_ty, &args, &row_params)
             })
         });
     }
 
-    fn lower_fn_instance_inner(&mut self, id: FnId, item: DefId, self_ty: Option<Ty>, args: &[Ty]) {
-        let sig = self.fn_sig_inner(item, self_ty.as_ref());
+    fn lower_fn_instance_inner(
+        &mut self,
+        id: FnId,
+        item: DefId,
+        self_ty: Option<Ty>,
+        args: &[Ty],
+        row_params: &[Option<RowParam>],
+    ) {
+        let mut sig = self.fn_sig_inner(item, self_ty.as_ref());
+        let has_rows = row_params.iter().any(Option::is_some);
+        if has_rows && let Some(entity_desc) = self.catalog.find_type("mirui", "Entity") {
+            let entity_ty = self.extern_ty("mirui", entity_desc);
+            for (slot, rp) in sig.params.iter_mut().zip(row_params.iter()) {
+                if rp.is_some() {
+                    *slot = entity_ty.clone();
+                }
+            }
+        }
         let def = self.krate.def(item);
         let resolved_self = self.self_ty_of(item, self_ty.as_ref());
         let (body, view_meta) = match self.take_opaque_body(item, self_ty.as_ref()) {
             Some(b) => (b, None),
-            None => expr::lower_fn_body(self, item, resolved_self.clone(), &sig),
+            None => expr::lower_fn_body(self, item, resolved_self.clone(), &sig, row_params),
         };
         if let Some(meta) = view_meta {
             if self.views.iter().any(|v| v.name == meta.name) {
@@ -1672,6 +1713,16 @@ impl<'a> Cx<'a> {
             let shown: Vec<String> = args.iter().map(|t| self.ty_name(t)).collect();
             name = format!("{name}::<{}>", shown.join(", "));
         }
+        if has_rows {
+            let tags: Vec<String> = row_params
+                .iter()
+                .enumerate()
+                .filter_map(|(i, rp)| {
+                    rp.map(|r| format!("{}{i}", if r.mutable { "m" } else { "r" }))
+                })
+                .collect();
+            name = format!("{name}::__row_{}", tags.join("_"));
+        }
         self.fns[id.0 as usize] = Some(FnDef {
             def: item,
             self_ty: resolved_self,
@@ -1682,10 +1733,50 @@ impl<'a> Cx<'a> {
             body,
             is_const: def.attrs.is_const_fn,
             model,
-            public: def.public,
+            public: def.public && !has_rows,
             system: def.attrs.system,
             compose: def.attrs.compose,
         });
+    }
+
+    /// Whether `item` is a non-role helper function taking at least one `&C`
+    /// or `&mut C` parameter for a local or described component `C`.
+    fn has_component_ref_param(&mut self, item: DefId) -> bool {
+        let def = self.krate.def(item);
+        if def.attrs.system
+            || def.attrs.compose
+            || def.attrs.view
+            || def.attrs.model
+            || def.attrs.intrinsic
+            || def.parent.is_some_and(|p| self.krate.def(p).attrs.model)
+        {
+            return false;
+        }
+        let sig = self.fn_sig_inner(item, None);
+        sig.params.iter().any(|p| match p {
+            Ty::Ref(_, inner) => match inner.as_ref() {
+                Ty::Adt(c) => self.krate.def(*c).attrs.component,
+                Ty::Extern(x) => self
+                    .catalog
+                    .find_component(x.namespace, x.desc.name)
+                    .is_some(),
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+
+    /// Any deferred component-ref helper that was never specialized as a Row
+    /// or Value by a caller still gets its Value instance lowered so uncalled
+    /// helper bodies are type-checked.
+    fn check_uninstantiated_row_helpers(&mut self) {
+        let deferred = std::mem::take(&mut self.deferred_row_fns);
+        for item in deferred {
+            let instantiated = self.instances.keys().any(|k| k.0 == item);
+            if !instantiated {
+                self.instance(item, None);
+            }
+        }
     }
 
     /// The lowered function (only during const evaluation of already-lowered bodies).
@@ -1725,7 +1816,11 @@ impl<'a> Cx<'a> {
                     }
                     // Generic functions are instantiated where they are used.
                     if self.generic_params(id).is_empty() {
-                        self.instance(id, None);
+                        if self.has_component_ref_param(id) {
+                            self.deferred_row_fns.push(id);
+                        } else {
+                            self.instance(id, None);
+                        }
                     }
                 }
                 DefKind::Const | DefKind::Static => {

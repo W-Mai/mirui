@@ -307,9 +307,10 @@ fn undescribed_paint_items_are_refused_with_their_help() {
             "ctx.draw(&DrawCommand::GlyphRun { opa: 255 });",
             COMMANDS[0].1,
         ),
-        // A `&Style` parameter may hold a style value, not a row.
+        // A `&Style` parameter called with a `&Style` value (not a row) has no fields.
         (
-            "let _ = width(ctx.style()); } \
+            "let _ = ctx.rect(); } \
+             pub fn check(s: &mirui::ui::Style) -> mirui::types::Fixed { width(s) } \
              fn width(style: &mirui::ui::Style) -> mirui::types::Fixed { style.border_width",
             "`ctx.style().border_width`",
         ),

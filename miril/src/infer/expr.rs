@@ -68,7 +68,7 @@ pub(crate) struct FnCx<'c, 'a> {
     pub iter_post: proc_macro2::TokenStream,
     /// Calls of generic functions, instantiated once their type arguments
     /// are inferred: callee `FnId(PENDING + i)` stands for entry `i`.
-    pub generic_calls: Vec<(DefId, Option<Ty>, Vec<Ty>)>,
+    pub generic_calls: Vec<(DefId, Option<Ty>, Vec<Ty>, Vec<Option<super::RowParam>>)>,
     /// Integer literals to range-check after inference: (span, value, type).
     pub int_lits: Vec<(Span, i128, Ty)>,
     /// Types filling erased type parameters of native calls, checked to be
@@ -182,6 +182,7 @@ pub(crate) fn lower_fn_body(
     item: DefId,
     self_ty: Option<Ty>,
     sig: &FnSig,
+    row_params: &[Option<super::RowParam>],
 ) -> (Body, Option<super::view::LoweredViewMeta>) {
     let def = cx.def(item);
     let (sig_syn, block) = match &def.node {
@@ -242,7 +243,58 @@ pub(crate) fn lower_fn_body(
             .inputs
             .iter()
             .filter(|input| !(def.attrs.system && crate::hir::system::is_scheduled(input)));
-        for (input, ty) in inputs.zip(sig.params.iter()) {
+        for (param_idx, (input, ty)) in inputs.zip(sig.params.iter()).enumerate() {
+            if let Some(rp) = row_params.get(param_idx).copied().flatten() {
+                let span = match input {
+                    syn::FnArg::Receiver(r) => Span::of_node(def.file, r),
+                    syn::FnArg::Typed(pt) => Span::of_node(def.file, &pt.pat),
+                };
+                let entity_local = f.new_local("<row_entity>", ty.clone(), false, span);
+                params.push(entity_local);
+                let row_ty = Ty::Ref(rp.mutable, Box::new(f.component_ty(rp.comp)));
+                match input {
+                    syn::FnArg::Receiver(_) => {
+                        let id = f.new_local("self", row_ty, false, span);
+                        f.rows.insert(
+                            id,
+                            super::system::RowAlias::new(entity_local, rp.comp, rp.mutable),
+                        );
+                        f.bind_name("self", id);
+                    }
+                    syn::FnArg::Typed(pt) => {
+                        if let syn::Pat::Ident(pi) = pt.pat.as_ref()
+                            && pi.subpat.is_none()
+                            && pi.by_ref.is_none()
+                        {
+                            let name = pi.ident.unraw().to_string();
+                            let id = f.new_local(&name, row_ty, pi.mutability.is_some(), span);
+                            f.rows.insert(
+                                id,
+                                super::system::RowAlias::new(entity_local, rp.comp, rp.mutable),
+                            );
+                            f.bind_name(&name, id);
+                        } else {
+                            let init = mk(
+                                ExprKind::ComponentRow {
+                                    entity: entity_local,
+                                    comp: rp.comp,
+                                },
+                                row_ty.clone(),
+                                span,
+                            );
+                            let pat = f.pat(&pt.pat, &row_ty);
+                            f.check_irrefutable(&pat);
+                            prologue.push(Stmt::Let {
+                                pat,
+                                init: Some(init),
+                                otherwise: None,
+                                span,
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
             match input {
                 syn::FnArg::Receiver(r) => {
                     let id = f.new_local(
@@ -706,7 +758,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     /// converts only from `f32`).
     fn settle_into_literals(&mut self) {
         for k in 0..self.generic_calls.len() {
-            let (item, _, args) = self.generic_calls[k].clone();
+            let (item, _, args, _) = self.generic_calls[k].clone();
             for (param, target) in self.cx.written_into_bounds(item) {
                 let arg = super::mono::subst(&param, &args);
                 let target = super::mono::subst(&target, &args);
@@ -754,7 +806,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     /// A placeholder for a generic call (see [`Self::generic_calls`]).
     pub fn pending_instance(&mut self, item: DefId, self_ty: Option<Ty>, args: Vec<Ty>) -> FnId {
-        self.generic_calls.push((item, self_ty, args));
+        self.pending_instance_with_rows(item, self_ty, args, Vec::new())
+    }
+
+    pub(crate) fn pending_instance_with_rows(
+        &mut self,
+        item: DefId,
+        self_ty: Option<Ty>,
+        args: Vec<Ty>,
+        row_params: Vec<Option<super::RowParam>>,
+    ) -> FnId {
+        self.generic_calls.push((item, self_ty, args, row_params));
         FnId(PENDING + self.generic_calls.len() as u32 - 1)
     }
 
@@ -769,7 +831,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if id.0 < PENDING {
             return id;
         }
-        let (item, self_ty, args) = self.generic_calls[(id.0 - PENDING) as usize].clone();
+        let (item, self_ty, args, row_params) =
+            self.generic_calls[(id.0 - PENDING) as usize].clone();
         let mut unresolved = false;
         let self_ty = self_ty.map(|t| self.vars.resolve(&t, &mut unresolved));
         let args: Vec<Ty> = args
@@ -793,7 +856,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if !self.cx.check_bounds(item, self_ty.as_ref(), &args, span) {
             return FnId(0);
         }
-        self.cx.instance_with(item, self_ty, args)
+        self.cx.instance_with_rows(item, self_ty, args, row_params)
     }
 
     fn zonk_ty(
@@ -1143,15 +1206,34 @@ impl<'c, 'a> FnCx<'c, 'a> {
         self.let_rest(pat_syn, &ty, init, otherwise, span)
     }
 
-    /// `let name = ctx.style();`: the name stands for the row the call
-    /// lends, as a query row's name does; the statement binds the entity
-    /// the row is read on.
+    /// `let name = ctx.style();` or `let name = row;`: the name stands for the
+    /// component row, as a query row's name does; for a lent call the statement
+    /// binds the entity the row is read on.
     fn let_lent_row(&mut self, pat: &syn::Pat, init: &mut Option<Expr>) -> Option<Stmt> {
         let syn::Pat::Ident(pi) = pat else {
             return None;
         };
         if pi.by_ref.is_some() || pi.subpat.is_some() {
             return None;
+        }
+        if matches!(
+            init,
+            Some(Expr {
+                kind: ExprKind::ComponentRow { .. },
+                ..
+            })
+        ) {
+            let row = init.take()?;
+            let ExprKind::ComponentRow { entity, comp } = row.kind else {
+                unreachable!("checked above")
+            };
+            let mutable = matches!(self.shallow(&row.ty), Ty::Ref(true, _));
+            let name = pi.ident.unraw().to_string();
+            let id = self.new_local(&name, row.ty, false, row.span);
+            self.rows
+                .insert(id, super::system::RowAlias::new(entity, comp, mutable));
+            self.bind_name(&name, id);
+            return Some(Stmt::Expr(mk(ExprKind::Lit(Lit::Unit), Ty::Unit, row.span)));
         }
         let lent = matches!(init, Some(Expr { kind: ExprKind::Block(Block { stmts, tail: Some(t) }), .. })
             if stmts.len() == 1
@@ -4830,11 +4912,27 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     );
                     return err_expr(span);
                 }
-                let args = args
+                let args: Vec<Expr> = args
                     .iter()
                     .zip(ps.iter())
                     .map(|(a, t)| self.expr_coerce(a, t))
                     .collect();
+                for arg in &args {
+                    if is_row_arg(arg) {
+                        self.push_diag(
+                            Diagnostic::error(
+                                codes::UNSUPPORTED_EXPR,
+                                arg.span,
+                                "cannot pass a component row to a function pointer",
+                            )
+                            .help(
+                                "call the helper function directly (e.g. `helper(row)`) instead \
+                                 of through a `fn` pointer, or pass a value copy",
+                            ),
+                        );
+                        return err_expr(span);
+                    }
+                }
                 mk(
                     ExprKind::Call {
                         callee: Callee::Indirect(Box::new(f)),
@@ -5172,6 +5270,28 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         self.note_iterator_call(item, self_ty.as_ref(), span);
         let def = self.cx.def(item);
+        let mut row_params: Vec<Option<super::RowParam>> = Vec::new();
+        if !def.attrs.intrinsic {
+            let mut any_row = false;
+            row_params.resize(lowered.len(), None);
+            for (i, arg) in lowered.iter_mut().enumerate() {
+                if let Some(param_ty) = sig.params.get(i)
+                    && matches!(self.shallow(param_ty), Ty::Ref(..))
+                    && is_row_arg(arg)
+                {
+                    let taken = std::mem::replace(arg, mk(ExprKind::Error, Ty::Error, arg.span));
+                    if let Some((rp, entity_expr)) = self.extract_row_arg(taken) {
+                        row_params[i] = Some(rp);
+                        *arg = entity_expr;
+                        any_row = true;
+                    }
+                }
+            }
+            if !any_row {
+                row_params.clear();
+            }
+        }
+        let def = self.cx.def(item);
         let callee = if def.attrs.intrinsic {
             let owner = match self.cx.self_ty_of(item, self_ty.as_ref()) {
                 Some(t) => self.cx.ty_name(&t),
@@ -5184,9 +5304,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
             })
         } else if !gargs.is_empty() || self_ty.as_ref().is_some_and(Ty::contains_infer) {
             // A method of a type still being inferred is named once it is known.
-            Callee::Fn(self.pending_instance(item, self_ty, gargs))
+            Callee::Fn(self.pending_instance_with_rows(item, self_ty, gargs, row_params))
         } else {
-            Callee::Fn(self.cx.instance(item, self_ty))
+            Callee::Fn(
+                self.cx
+                    .instance_with_rows(item, self_ty, Vec::new(), row_params),
+            )
         };
         mk(
             ExprKind::Call {
@@ -5196,6 +5319,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
             sig.ret,
             span,
         )
+    }
+
+    /// Rewrite a component-row argument expression (`ComponentRow`, a lent-row
+    /// block such as `ctx.style()`, or a reborrow `&*row` / `&mut *row`) into
+    /// its `(RowParam, entity_expr)` pair for a row-specialized helper call.
+    fn extract_row_arg(&mut self, arg: Expr) -> Option<(super::RowParam, Expr)> {
+        let mutable = matches!(self.shallow(&arg.ty), Ty::Ref(true, _));
+        let span = arg.span;
+        let entity_ty = self.entity_ty(span)?;
+        let (comp, entity_expr) = rewrite_row_to_entity(arg, &entity_ty)?;
+        Some((super::RowParam { comp, mutable }, entity_expr))
     }
 
     /// `Trait::method(args)`: `Self` comes from the first argument or the expected type.
@@ -5473,6 +5607,56 @@ pub(crate) fn native_row(e: &Expr) -> Option<NativeComp> {
             ..
         } => Some(*c),
         ExprKind::Deref(x) => native_row(x),
+        _ => None,
+    }
+}
+
+/// Whether `e` evaluates to a component row (a query / `component!()` / helper
+/// row alias, a lent-row block such as `ctx.style()`, or a reborrow `&*row`).
+fn is_row_arg(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::ComponentRow { .. } => true,
+        ExprKind::Block(Block {
+            tail: Some(tail), ..
+        }) => is_row_arg(tail),
+        ExprKind::Ref(_, inner) => match &inner.kind {
+            ExprKind::Deref(inner) => is_row_arg(inner),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Replace the leaf [`ExprKind::ComponentRow`] inside `e` with
+/// `ExprKind::Local(entity)` of type `entity_ty`, preserving any surrounding
+/// block statements (such as the entity binding of `ctx.style()`).
+fn rewrite_row_to_entity(e: Expr, entity_ty: &Ty) -> Option<(CompRef, Expr)> {
+    let span = e.span;
+    match e.kind {
+        ExprKind::ComponentRow { entity, comp } => {
+            Some((comp, mk(ExprKind::Local(entity), entity_ty.clone(), span)))
+        }
+        ExprKind::Block(Block {
+            stmts,
+            tail: Some(tail),
+        }) => {
+            let (comp, entity_expr) = rewrite_row_to_entity(*tail, entity_ty)?;
+            Some((
+                comp,
+                mk(
+                    ExprKind::Block(Block {
+                        stmts,
+                        tail: Some(Box::new(entity_expr)),
+                    }),
+                    entity_ty.clone(),
+                    span,
+                ),
+            ))
+        }
+        ExprKind::Ref(_, inner) => match inner.kind {
+            ExprKind::Deref(inner) => rewrite_row_to_entity(*inner, entity_ty),
+            _ => None,
+        },
         _ => None,
     }
 }

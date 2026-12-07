@@ -1303,9 +1303,48 @@ impl Cx<'_> {
         let mark = self.mark();
         let before = self.diags.error_count();
         self.with_generics(item, &args, |cx| {
-            let sig = cx.fn_sig_inner(item, self_ty.as_ref());
+            let mut sig = cx.fn_sig_inner(item, self_ty.as_ref());
+            let mut row_params: Vec<Option<super::RowParam>> = Vec::new();
+            for p in &sig.params {
+                let rp = match p {
+                    Ty::Ref(mutable, inner) => match inner.as_ref() {
+                        Ty::Extern(x)
+                            if matches!(
+                                x.desc.kind,
+                                mirui_schema::api::TypeKind::Opaque { .. }
+                            ) =>
+                        {
+                            cx.catalog
+                                .find_component(x.namespace, x.desc.name)
+                                .map(|entry| super::RowParam {
+                                    comp: crate::thir::CompRef::Native(crate::thir::NativeComp {
+                                        namespace: entry.namespace,
+                                        id: entry.id.unwrap_or(0),
+                                        desc: entry.item,
+                                    }),
+                                    mutable: *mutable,
+                                })
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                row_params.push(rp);
+            }
+            if row_params.iter().any(Option::is_some)
+                && let Some(entity_desc) = cx.catalog.find_type("mirui", "Entity")
+            {
+                let entity_ty = cx.extern_ty("mirui", entity_desc);
+                for (slot, rp) in sig.params.iter_mut().zip(row_params.iter()) {
+                    if rp.is_some() {
+                        *slot = entity_ty.clone();
+                    }
+                }
+            } else {
+                row_params.clear();
+            }
             let resolved_self = cx.self_ty_of(item, self_ty.as_ref());
-            let _ = super::expr::lower_fn_body(cx, item, resolved_self, &sig);
+            let _ = super::expr::lower_fn_body(cx, item, resolved_self, &sig, &row_params);
         });
         if self.diags.error_count() > before {
             self.mono.traits.failed.insert(item);

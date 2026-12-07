@@ -621,7 +621,7 @@ pub struct QueryFilter {
 }
 
 /// A component a query names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CompRef {
     /// A `#[component]` struct of the module.
     Local(DefId),
@@ -637,6 +637,13 @@ pub struct NativeComp {
     pub namespace: &'static str,
     pub id: u16,
     pub desc: &'static mirui_schema::api::ComponentDesc,
+}
+
+impl core::hash::Hash for NativeComp {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.namespace.hash(state);
+        self.id.hash(state);
+    }
 }
 
 #[derive(Clone, Debug)]

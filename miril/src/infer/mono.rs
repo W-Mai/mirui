@@ -2,7 +2,7 @@
 //! compile-time monomorphization.
 //!
 //! Generic functions are instantiated per concrete use (see
-//! [`Cx::instance_with`]); this module extends the same mechanism to types:
+//! [`Cx::instance_with_rows`]); this module extends the same mechanism to types:
 //!
 //! * a generic struct or enum is described once, as a template whose
 //!   generic parameters are [`Ty::Param`]; a use at arguments is a
