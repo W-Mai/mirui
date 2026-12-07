@@ -9,19 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Typed dynamic language (`miril`, `mircc`, `mirvm`, `mirui-schema`)**: `mircc` now compiles dynamic Rust modules unconditionally through a full typed frontend (`miril::infer`) and slot-model bytecode generator (`mircc::codegen`) backed by `mirui`'s declarative `NativeApi` catalog (`#[mirui::native]`, `#[mirui::api]`, `mirui::native_manifest!`).
+  - Supports generics, traits, inherent and trait `impl` blocks, closures, zero-allocation iterator chains (`iter`, `enumerate`, `map`, `filter`, `zip`, `chain`, `flatten`, `Option` iteration, returned `impl Iterator`), `const` / `static` items, `include_bytes!`, and per-call-kind monomorphized `&Component` / `&mut Component` / `&Style` helper functions.
+  - Supports typed `#[view]` declarations with reactive `Local`/`Global` query and model observation, `#[system]` (including `optional` query items and described `commands.emit`), `#[event]`, `#[paint]`, `#[animate]` (including component-field `animate:` transitions and early `return`), `#[install]`, `#[timer]`, `#[component]`, `#[niche]`, and `#[compose]` (`TabBar`, `Canvas`, `Image`, `MirrorOf`, `LazyList` `on CreateCell` with live `ListItem` scroll rebinding, `NavigationStack` `on CreatePage` with generic `NavigationPath<R>`, `InputFallback` `on Key` / `on TextCommitted`, `LayoutNotification` `on SizeChanged`, reactive `format!` / `t!` / `tr!` i18n, and built-in `ICON_*` assets).
+- `ModuleResourcesPlugin::with_native_api<N: NativeApi>` and `VmRuntime::with_native_api<N: NativeApi>` register host and extension APIs alongside `Compiler::with_api` / `Compiler::with_api_file` and `mircc --extension <api.mrapi>`.
 - Dynamic modules accept `ui!(compose Name)` declarations with `@@slot` placeholders and `@slot` fills.
 - Dynamic modules accept `model!(owned TextDocument)` fields, `TextEditing::new` / `TextEditing::default` attachments, document reads and edits, and `query!(TextEditing)` access.
 - `ui::widgets` exports `NavigationError`, `NavigationPath`, `NavigationStack`, `PageDirection`, `PageTransition` and `PageView`.
 - `Text` implements `Default`, `NavigationStack::new` constructs a stack from a path handle, and builders gain `SliderBuilder::value`, `SwitchBuilder::on`, `TabBarBuilder::selected` and `ImageBuilder::{color, viewbox, scale}`.
-- `mirui-schema` defines the tables for icons, system slots, composite modes, built-in font tokens, physical keys, play modes, easing names, layout, state and input enums, and the string forms of paragraph, page transition and presence properties. `AnimTransitionSpec` and `PresenceSpec` implement `Display` and `FromStr`.
+- `mirui-schema` defines the declarative `NativeApi` catalog schema alongside tables for icons, system slots, composite modes, built-in font tokens, physical keys, play modes, easing names, layout, state and input enums, and the string forms of paragraph, page transition and presence properties. `AnimTransitionSpec` and `PresenceSpec` implement `Display` and `FromStr`.
 - `$` arguments to local compositions stay live in dynamic modules, static style values can be computed from runtime composition parameters, and `Motion::from` is available.
 - `ThemeId` and `ThemeInfo` accept strings owned at run time through `from_owned`.
 - Dynamic modules accept the `TextInput` attributes `lines`, `placeholder_color`, `cursor_color` and `focus_border_color`.
 
 ### Changed
 
+- **Breaking:** removed the legacy role-lowering pipeline (`mircc/src/lower/` blueprint/expression/typeck passes), `Compiler::with_new_pipeline`, `mircc --new-pipeline`, and the legacy `ExtensionSchema` / `Compiler::with_extension` / `ModuleResourcesPlugin::with_extension` bridge in favor of the typed pipeline and `#[mirui::native]` / `NativeApi`.
 - **Breaking:** `ProgressBar.value`, its builder method, `prop::ProgressValue` and the `ProgressBar::ValueChanged` payload use `Fixed` instead of `f32`. A value such as `0.6` is written as `Fixed::from_ratio(3, 5)`.
-- **Breaking:** dynamic modules accept only native spellings. Widget attribute aliases, `Start` / `End` alignment names, `Dimension::AUTO`, `Color::hex`, instance `sin_deg` / `cos_deg`, methods and fields absent from the native types, `res!` expressions, `model!(mut T)`, `Theme::*` static calls and `commands.set_palette` are compile errors.
+- **Breaking:** dynamic modules accept only native spellings. Widget attribute aliases, `Start` / `End` alignment names, `Dimension::AUTO`, `Color::hex`, instance `sin_deg` / `cos_deg`, methods and fields absent from the native types, `res!` expressions, `model!(mut T)`, `Theme::*` static calls, app-source events attached directly to widgets in `ui!`, and `commands.set_palette` are compile errors.
 - **Breaking:** dynamic modules bind events and payload fields by their native names; `TextEditing::Changed` / `TextEditing::Submitted` replace the bare selectors.
 - **Breaking:** `#[system]` and `#[timer]` in dynamic modules accept only ECS and model roles, plain functions accept values only, and `com!` reads in `#[compose]` `let` statements. The bytecode verifier rejects value parameters on system and timer descriptors.
 - **Breaking:** compose calls in dynamic modules take positional arguments only, without children blocks or capitalised calls.
@@ -36,21 +41,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cargo xtask schema check` rejects restated schema tables.
 - **Breaking:** dynamic modules read `prop!` values with `.get()` or `${ name }`; bare use is rejected.
 - **Breaking:** dynamic query bindings offer `get(entity)` and by-value `for row in query`; `get_mut`, `iter`, `iter_mut`, `len`, `is_empty` and iteration by reference are rejected, and the `QueryMeasure` opcode is removed.
-- **Breaking:** a dynamic model `new()` ends with a struct literal of compile-time constants; other statements are rejected, apart from owned `TextDocument` setup.
 - **Breaking:** `mircc` rejects float literals on style values whose native setters take none, events on widgets that do not declare them, and declaration attributes on the wrong item kind.
 - `ui!` reports `gap`, `id`, `style`, `class` and `capacity` binding errors with the same messages in native and dynamic builds.
 - **Breaking:** dynamic modules reject reactive `walk` `by` keys other than the loop variable, and a reactive `walk` directly inside a reactive `walk` body, cached `if` branch or reactive `match` arm.
 - **Breaking:** a dynamic module imports a host model with `use`; an undeclared `model!` name is rejected.
 - **Breaking:** dynamic modules reject type errors that were previously compiled, including `i32 * Fixed` and assigning `&str` to a `String`.
-- **Breaking:** dynamic modules reject transform attributes on extension widgets that do not declare them.
 - **Breaking:** `ThemeId`, `ThemeInfo` and `ThemeError` are no longer `Copy`; `ThemeInfo::name` / `description` are `Cow<'static, str>`, `Theme::info` and `Theme::id` return references, and `ThemeCatalog::get` takes `impl AsRef<str>`.
 - **Breaking:** dynamic modules reject a component property written twice, as native builds do.
 - **Breaking:** `miril::ui::WidgetAttrIr` and `AttrExprIr` are removed, and `WidgetNodeIr` no longer has `id`, `style_preset` or `classes`.
 - **Breaking:** a widget that repeats `id` or `paragraph` is a compile error in native and dynamic builds.
-- **Breaking:** compiled dynamic modules must be rebuilt for the new schema fingerprint.
+- **Breaking:** `View::dynamic` moved off inherent `impl View` to `mirui::ui::view::dynamic_view`.
+- Updated bilingual dynamic-module guides (`docs/dynamic-modules.md`, `docs/zh/dynamic-modules.md`) for the typed pipeline and `NativeApi` extensions.
 
 ### Fixed
 
+- Avoid leaking module-literal strings through `Box::leak` in `Cow<'static, str>::read` and deduplicate `&'static str` / `&'static [T]` native interop allocations in process-global `no_std + alloc` interners.
+- Reborrow active `World` scopes across pure native calls inside `$` effects so `locale()` and `Phrase::get()` work without re-entrancy panics.
+- Lower byte strings (`include_bytes!` / `b"..."`) directly into THIR without `syn` token expansion, eliminating multi-GB compile-time memory spikes on large embedded assets.
+- Trap cleanly on `Fixed::abs(Fixed::MIN)` overflow in VM bytecode and match native `ui!` for `InputFallback` (`Key`, `TextCommitted`), `InputNotification`, and `LayoutNotification` (`SizeChanged`) event installation.
 - Reactive bindings compile for TabBar, Slider, Checkbox and Switch attributes, `Icon` path and `Image` composite mode.
 - Projective paths rendered through the bounded software fallback match direct rendering pixel for pixel.
 - `style!` no longer expands to a redundant struct update when every button or transform field is declared.
@@ -61,7 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dynamic modules accept every `PhysicalKey` variant and every `mirui::anim::ease` constant.
 - `on ValueChanged` binds on `ProgressBar` in dynamic modules.
 - Dynamic `query!(mut T)` rows obtained with `get` are mutable.
-- Playground presets compile as native Rust, and editor completion lists only native symbols.
+- Playground presets compile as native Rust and through the default typed `mircc` pipeline with zero legacy blueprints, and editor completion lists only native symbols.
 - The porting guide samples compile, its low-power loop stays awake during animation, and widget, event and recipe pages match the implementation.
 - A dynamic `set_theme` value registers in `ThemeCatalog` under its own id, so the host reads its id, name and description and `set_theme("<id>")` switches back to it.
 - Reactive `walk` rows in dynamic modules are placed as in native builds.
@@ -71,8 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mircc` reports expressions with type errors, with their line and column.
 - In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
 - In dynamic modules, an authored `[IgnoreHitTest]` is kept on a widget that handles events, and a `Spacer` with an `on Key` handler takes part in hit testing as in native builds.
-- Extension widgets in dynamic modules accept properties named like `Button` or text style fields, such as `normal_color`.
 - A `$` binding on a `TextInput` style field reports that the field does not support it.
+
+### Performance
+
+- Move dynamic component checks off the hot native paint walk (`PreparedPaint::matching_views`), eliminating per-entity copy overhead when no dynamic views are registered.
 
 ## [0.59.0] - 2026-12-02
 
