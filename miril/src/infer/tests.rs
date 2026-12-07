@@ -608,3 +608,64 @@ fn cfg_test_modules_and_items_are_skipped_by_front_end() {
         }
     "#);
 }
+
+#[test]
+fn large_byte_string_and_include_bytes_lower_in_milliseconds() {
+    struct BytesLoader(Vec<u8>);
+    impl crate::hir::SourceLoader for BytesLoader {
+        fn load_submodule(&mut self, _: &str, _: &str) -> Option<(String, String)> {
+            None
+        }
+        fn load_file(&mut self, _: &str, rel: &str) -> Option<Vec<u8>> {
+            (rel == "blob64k.bin").then(|| self.0.clone())
+        }
+    }
+
+    const N: usize = 64 * 1024;
+    let payload: Vec<u8> = (0..N).map(|i| (i & 0xff) as u8).collect();
+    let literal_64k = "a".repeat(N);
+    let src = format!(
+        r#"
+        const BIG: &[u8] = include_bytes!("blob64k.bin");
+        const FIXED: &[u8; {N}] = include_bytes!("blob64k.bin");
+        const LIT: &[u8] = b"{literal_64k}";
+        const EMPTY: &[u8] = b"";
+        const LEN: usize = BIG.len();
+        const FIXED_LEN: usize = FIXED.len();
+        const LIT_LEN: usize = LIT.len();
+        const EMPTY_LEN: usize = EMPTY.len();
+        const FIRST: u8 = BIG[0];
+        const MID: u8 = BIG[259];
+        const LAST: u8 = BIG[65535];
+        const SUB: &[u8] = &BIG[10..20];
+        const SUB_LEN: usize = SUB.len();
+        const SUB_0: u8 = SUB[0];
+
+        pub fn probe() -> usize {{
+            let s: &[u8] = include_bytes!("blob64k.bin");
+            s.len() + BIG.len() + LIT.len() + EMPTY.len()
+        }}
+        "#
+    );
+
+    let start = std::time::Instant::now();
+    let mut loader = BytesLoader(payload);
+    let out = check_source("lib.rs", &src, &mut loader, &SliceCatalog(&[]));
+    let elapsed = start.elapsed();
+    let p = out
+        .program
+        .unwrap_or_else(|| panic!("{}", out.diagnostics.render(&out.sources)));
+    assert_eq!(konst(&p, "LEN"), ConstValue::Int(N as i128));
+    assert_eq!(konst(&p, "FIXED_LEN"), ConstValue::Int(N as i128));
+    assert_eq!(konst(&p, "LIT_LEN"), ConstValue::Int(N as i128));
+    assert_eq!(konst(&p, "EMPTY_LEN"), ConstValue::Int(0));
+    assert_eq!(konst(&p, "FIRST"), ConstValue::Int(0));
+    assert_eq!(konst(&p, "MID"), ConstValue::Int(3));
+    assert_eq!(konst(&p, "LAST"), ConstValue::Int(255));
+    assert_eq!(konst(&p, "SUB_LEN"), ConstValue::Int(10));
+    assert_eq!(konst(&p, "SUB_0"), ConstValue::Int(10));
+    assert!(
+        elapsed.as_secs() < 2,
+        "64 KiB byte_string took too long: {elapsed:?}"
+    );
+}

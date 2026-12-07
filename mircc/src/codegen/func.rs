@@ -1226,10 +1226,20 @@ impl FnCx<'_, '_> {
     fn expr_body(&mut self, e: &Expr) -> R {
         match &e.kind {
             ExprKind::Lit(l) => self.lit(l, &e.ty),
-            ExprKind::Local(_)
-            | ExprKind::Static(_)
-            | ExprKind::Field(..)
-            | ExprKind::Index(..) => {
+            ExprKind::Index(base, idx) => {
+                if let ExprKind::Lit(Lit::Int(i)) = idx.kind
+                    && i >= 0
+                    && let Some(bs) = self.const_bytes(base)
+                    && let Ok(index) = usize::try_from(i)
+                    && let Some(&b) = bs.get(index)
+                {
+                    return self.push_u32(u32::from(b));
+                }
+                let n = self.slots(&e.ty)?;
+                let p = self.place(e)?;
+                self.load(p, n, 0)
+            }
+            ExprKind::Local(_) | ExprKind::Static(_) | ExprKind::Field(..) => {
                 let n = self.slots(&e.ty)?;
                 let p = self.place(e)?;
                 self.load(p, n, 0)
@@ -1490,6 +1500,7 @@ impl FnCx<'_, '_> {
             Lit::Float(f) => ConstValue::Float(*f),
             Lit::Char(c) => ConstValue::Char(*c),
             Lit::Str(s) => ConstValue::Str(s.clone()),
+            Lit::Bytes(bs) => ConstValue::Bytes(bs.clone()),
             Lit::Unit => ConstValue::Unit,
         };
         if let (Lit::Int(i), Some(NumKind::I8 | NumKind::I16 | NumKind::I32)) =
@@ -2180,6 +2191,22 @@ impl FnCx<'_, '_> {
         }
     }
 
+    fn const_bytes<'b>(&'b self, e: &'b Expr) -> Option<&'b [u8]> {
+        match &e.kind {
+            ExprKind::Lit(Lit::Bytes(bs)) => Some(bs.as_slice()),
+            ExprKind::Const(def) => match &self.m.program().konst(*def)?.value {
+                ConstValue::Bytes(bs) => Some(bs.as_slice()),
+                ConstValue::Ref(inner) => match &**inner {
+                    ConstValue::Bytes(bs) => Some(bs.as_slice()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            ExprKind::Unsize(inner) | ExprKind::Deref(inner) => self.const_bytes(inner),
+            _ => None,
+        }
+    }
+
     fn len(&mut self, x: &Expr) -> R {
         match &x.ty {
             Ty::Array(_, n) => return self.push_u32(*n),
@@ -2189,6 +2216,10 @@ impl FnCx<'_, '_> {
                 }
             }
             _ => {}
+        }
+        if let Some(bs) = self.const_bytes(x) {
+            let n = u32::try_from(bs.len()).map_err(|_| "byte slice too large")?;
+            return self.push_u32(n);
         }
         if self.slice_parts(x)?.is_some() {
             let t = self.alloc_temp(2)?;

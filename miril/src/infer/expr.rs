@@ -1540,7 +1540,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 };
                 mk(ExprKind::Lit(Lit::Float(value)), ty, span)
             }
-            syn::Lit::ByteStr(b) => self.byte_string(&b.value(), b.span(), expected),
+            syn::Lit::ByteStr(b) => self.byte_string(b.value(), span),
             syn::Lit::CStr(_) => {
                 self.push_diag(
                     Diagnostic::error(

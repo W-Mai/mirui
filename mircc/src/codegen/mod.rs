@@ -720,6 +720,18 @@ impl<'p> ModCx<'p> {
         Ok(o)
     }
 
+    /// Append (or reuse) a byte slice in `const_data`, reserving one slot for
+    /// empty slices so `ConstRef` always stays in bounds for the verifier.
+    fn bytes_data(&mut self, bs: &[u8]) -> Result<u16, String> {
+        let mut slots = Vec::with_capacity(bs.len().max(1));
+        if bs.is_empty() {
+            slots.push(ConstSlot::U32(0));
+        } else {
+            slots.extend(bs.iter().map(|&b| ConstSlot::U32(u32::from(b))));
+        }
+        self.data(slots)
+    }
+
     /// Slots of a constant value laid out as `ty`.
     pub fn const_slots(&mut self, v: &ConstValue, ty: &Ty) -> Result<Vec<ConstSlot>, String> {
         let mut out = Vec::new();
@@ -778,6 +790,25 @@ impl<'p> ModCx<'p> {
             (ConstValue::Str(s), Ty::Ref(_, inner)) if **inner == Ty::Str => {
                 out.push(ConstSlot::Str(self.intern_str(s)?))
             }
+            (ConstValue::Bytes(bs), Ty::Array(t, n))
+                if **t == Ty::Int(miril::thir::IntTy::U8) && bs.len() == *n as usize =>
+            {
+                out.extend(bs.iter().map(|&b| ConstSlot::U32(u32::from(b))));
+            }
+            (ConstValue::Bytes(bs), Ty::Ref(_, target)) => match &**target {
+                Ty::Array(t, n)
+                    if **t == Ty::Int(miril::thir::IntTy::U8) && bs.len() == *n as usize =>
+                {
+                    let o = self.bytes_data(bs)?;
+                    out.push(ConstSlot::ConstRef(o));
+                }
+                Ty::Slice(t) if **t == Ty::Int(miril::thir::IntTy::U8) => {
+                    let o = self.bytes_data(bs)?;
+                    out.push(ConstSlot::ConstRef(o));
+                    out.push(ConstSlot::U32(bs.len() as u32));
+                }
+                _ => return Err(mismatch()),
+            },
             (ConstValue::Tuple(vs), Ty::Tuple(ts)) if vs.len() == ts.len() => {
                 for (v, t) in vs.iter().zip(ts) {
                     self.const_into(v, t, out)?;
@@ -796,15 +827,32 @@ impl<'p> ModCx<'p> {
             }
             (ConstValue::Ref(inner), Ty::Ref(_, target)) => match (&**inner, &**target) {
                 (ConstValue::Str(s), Ty::Str) => out.push(ConstSlot::Str(self.intern_str(s)?)),
+                (ConstValue::Bytes(bs), Ty::Array(t, n))
+                    if **t == Ty::Int(miril::thir::IntTy::U8) && bs.len() == *n as usize =>
+                {
+                    let o = self.bytes_data(bs)?;
+                    out.push(ConstSlot::ConstRef(o));
+                }
+                (ConstValue::Bytes(bs), Ty::Slice(t)) if **t == Ty::Int(miril::thir::IntTy::U8) => {
+                    let o = self.bytes_data(bs)?;
+                    out.push(ConstSlot::ConstRef(o));
+                    out.push(ConstSlot::U32(bs.len() as u32));
+                }
                 (ConstValue::Array(vs), Ty::Slice(elem)) => {
                     let arr = Ty::Array(elem.clone(), vs.len() as u32);
-                    let slots = self.const_slots(inner, &arr)?;
+                    let mut slots = self.const_slots(inner, &arr)?;
+                    if slots.is_empty() {
+                        slots.push(ConstSlot::U32(0));
+                    }
                     let o = self.data(slots)?;
                     out.push(ConstSlot::ConstRef(o));
                     out.push(ConstSlot::U32(vs.len() as u32));
                 }
                 (_, target) => {
-                    let slots = self.const_slots(inner, target)?;
+                    let mut slots = self.const_slots(inner, target)?;
+                    if slots.is_empty() {
+                        slots.push(ConstSlot::U32(0));
+                    }
                     let o = self.data(slots)?;
                     out.push(ConstSlot::ConstRef(o));
                 }

@@ -29,6 +29,7 @@ enum Val {
     Float(f64),
     Char(char),
     Str(String),
+    Bytes(Vec<u8>),
     /// Tuple, array, struct (tag `None`), enum variant / `Option` / `Result` (tag `Some`), `Vec`.
     Agg(Option<u32>, Vec<Val>),
     Ptr(Place),
@@ -123,6 +124,7 @@ fn from_const(c: ConstValue) -> Val {
         ConstValue::Float(f) => Val::Float(f),
         ConstValue::Char(c) => Val::Char(c),
         ConstValue::Str(s) => Val::Str(s),
+        ConstValue::Bytes(bs) => Val::Bytes(bs),
         ConstValue::Tuple(v) | ConstValue::Array(v) => {
             Val::Agg(None, v.into_iter().map(from_const).collect())
         }
@@ -209,6 +211,7 @@ impl Interp<'_, '_> {
             Val::Float(f) => ConstValue::Float(*f),
             Val::Char(c) => ConstValue::Char(*c),
             Val::Str(s) => ConstValue::Str(s.clone()),
+            Val::Bytes(bs) => ConstValue::Bytes(bs.clone()),
             Val::Fn(f) => ConstValue::FnPtr(*f),
             Val::Native(slots) => ConstValue::Native(slots.clone()),
             Val::Ptr(p) => {
@@ -304,10 +307,19 @@ impl Interp<'_, '_> {
             Root::Local(f, l) => &self.frames[*f][l.0 as usize],
             Root::Value(v) => v.as_ref(),
         };
-        for &i in &p.proj {
+        for (step, &i) in p.proj.iter().enumerate() {
             v = match v {
                 Val::Agg(_, items) => match items.get(i) {
                     Some(x) => x,
+                    None => {
+                        return Err(Flow::Fail(ConstEvalError {
+                            span: None,
+                            message: "index out of bounds in constant".into(),
+                        }));
+                    }
+                },
+                Val::Bytes(bs) if step + 1 == p.proj.len() => match bs.get(i) {
+                    Some(&b) => return Ok(Val::Int(i128::from(b))),
                     None => {
                         return Err(Flow::Fail(ConstEvalError {
                             span: None,
@@ -360,10 +372,12 @@ impl Interp<'_, '_> {
                 let mut p = self.place(base)?;
                 let len = match self.read_place(&p)? {
                     Val::Agg(_, items) => items.len(),
+                    Val::Bytes(bs) => bs.len(),
                     Val::Ptr(inner) => {
                         p = inner;
                         match self.read_place(&p)? {
                             Val::Agg(_, items) => items.len(),
+                            Val::Bytes(bs) => bs.len(),
                             _ => 0,
                         }
                     }
@@ -432,6 +446,10 @@ impl Interp<'_, '_> {
                 Lit::Char(c) => Val::Char(*c),
                 Lit::Str(s) => Val::Ptr(Place {
                     root: Root::Value(Box::new(Val::Str(s.clone()))),
+                    proj: Vec::new(),
+                }),
+                Lit::Bytes(bs) => Val::Ptr(Place {
+                    root: Root::Value(Box::new(Val::Bytes(bs.clone()))),
                     proj: Vec::new(),
                 }),
                 Lit::Unit => Val::Unit,
@@ -508,27 +526,49 @@ impl Interp<'_, '_> {
                     Val::Ptr(p) => self.read_place(p)?,
                     other => other.clone(),
                 };
-                let Val::Agg(_, items) = items else {
-                    return fail(sp, "sub-slicing is only supported on arrays in constants");
-                };
-                let lo = match start {
-                    Some(s) => self.int(s)? as usize,
-                    None => 0,
-                };
-                let mut hi = match end {
-                    Some(s) => self.int(s)? as usize,
-                    None => items.len(),
-                };
-                if *inclusive {
-                    hi += 1;
+                match items {
+                    Val::Agg(_, items) => {
+                        let lo = match start {
+                            Some(s) => self.int(s)? as usize,
+                            None => 0,
+                        };
+                        let mut hi = match end {
+                            Some(s) => self.int(s)? as usize,
+                            None => items.len(),
+                        };
+                        if *inclusive {
+                            hi += 1;
+                        }
+                        if lo > hi || hi > items.len() {
+                            return fail(sp, "slice range out of bounds in constant");
+                        }
+                        Val::Ptr(Place {
+                            root: Root::Value(Box::new(Val::Agg(None, items[lo..hi].to_vec()))),
+                            proj: Vec::new(),
+                        })
+                    }
+                    Val::Bytes(bs) => {
+                        let lo = match start {
+                            Some(s) => self.int(s)? as usize,
+                            None => 0,
+                        };
+                        let mut hi = match end {
+                            Some(s) => self.int(s)? as usize,
+                            None => bs.len(),
+                        };
+                        if *inclusive {
+                            hi += 1;
+                        }
+                        if lo > hi || hi > bs.len() {
+                            return fail(sp, "slice range out of bounds in constant");
+                        }
+                        Val::Ptr(Place {
+                            root: Root::Value(Box::new(Val::Bytes(bs[lo..hi].to_vec()))),
+                            proj: Vec::new(),
+                        })
+                    }
+                    _ => return fail(sp, "sub-slicing is only supported on arrays in constants"),
                 }
-                if lo > hi || hi > items.len() {
-                    return fail(sp, "slice range out of bounds in constant");
-                }
-                Val::Ptr(Place {
-                    root: Root::Value(Box::new(Val::Agg(None, items[lo..hi].to_vec()))),
-                    proj: Vec::new(),
-                })
             }
             ExprKind::Ref(_, x) => Val::Ptr(self.place(x)?),
             ExprKind::Unsize(x) => self.expr(x)?,
@@ -591,6 +631,7 @@ impl Interp<'_, '_> {
                 match v {
                     Val::Agg(_, items) => Val::Int(items.len() as i128),
                     Val::Str(s) => Val::Int(s.len() as i128),
+                    Val::Bytes(bs) => Val::Int(bs.len() as i128),
                     _ => return fail(sp, "length of a non-sequence in constant"),
                 }
             }
@@ -749,6 +790,7 @@ impl Interp<'_, '_> {
                     (Lit::Float(a), Val::Float(b)) => *a == b,
                     (Lit::Char(a), Val::Char(b)) => *a == b,
                     (Lit::Str(a), Val::Str(b)) => *a == b,
+                    (Lit::Bytes(a), Val::Bytes(b)) => *a == b,
                     (Lit::Unit, _) => true,
                     _ => false,
                 }
@@ -961,6 +1003,11 @@ impl Interp<'_, '_> {
                 BinOp::Ne => a != b,
                 _ => return fail(sp, "invalid string operation in constant"),
             }),
+            (Val::Bytes(a), Val::Bytes(b)) => Val::Bool(match op {
+                BinOp::Eq => a == b,
+                BinOp::Ne => a != b,
+                _ => return fail(sp, "invalid byte string operation in constant"),
+            }),
             _ => {
                 return fail(
                     sp,
@@ -1069,6 +1116,7 @@ impl Interp<'_, '_> {
                 match (method, args.as_slice()) {
                     ("len", [Val::Ptr(p)]) => match self.read_place(p)? {
                         Val::Str(s) => Ok(Val::Int(s.len() as i128)),
+                        Val::Bytes(bs) => Ok(Val::Int(bs.len() as i128)),
                         Val::Agg(_, items) => Ok(Val::Int(items.len() as i128)),
                         _ => fail(sp, "invalid `len` in constant"),
                     },
@@ -1141,7 +1189,7 @@ impl Interp<'_, '_> {
             Val::Str(s) => ConstNative::Str(s),
             Val::Native(slots) => ConstNative::Raw(slots),
             Val::Ptr(p) => return self.to_native(self.read_place(&p).ok()?),
-            Val::Agg(..) | Val::Fn(_) | Val::Undef => return None,
+            Val::Agg(..) | Val::Bytes(_) | Val::Fn(_) | Val::Undef => return None,
         })
     }
 

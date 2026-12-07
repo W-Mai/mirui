@@ -57,6 +57,7 @@ pub enum Lit {
     Float(f64),
     Char(char),
     Str(String),
+    Bytes(Vec<u8>),
     Unit,
 }
 
@@ -758,6 +759,7 @@ pub enum ConstValue {
     Float(f64),
     Char(char),
     Str(String),
+    Bytes(Vec<u8>),
     Tuple(Vec<ConstValue>),
     Array(Vec<ConstValue>),
     Adt {

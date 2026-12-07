@@ -37,11 +37,23 @@ mod ext_slices {
         name.len() as u32
     }
 
+    /// Weighted checksum of a `&'static [u8]` byte slice.
+    #[mirui::native(namespace = "ext_slices", path = "")]
+    pub fn static_bytes_sum(data: &'static [u8]) -> u32 {
+        data.iter().map(|&b| u32::from(b)).sum()
+    }
+
+    /// Length of a borrowed `&[u8]` byte slice.
+    #[mirui::native(namespace = "ext_slices", path = "")]
+    pub fn borrowed_bytes_len(data: &[u8]) -> u32 {
+        data.len() as u32
+    }
+
     mirui::native_manifest! {
         pub ExtSlices;
         namespace = "ext_slices";
         version = 1;
-        fns: [command_count, name_len];
+        fns: [command_count, name_len, static_bytes_sum, borrowed_bytes_len];
     }
 }
 
@@ -287,4 +299,112 @@ fn a_reload_crosses_the_new_constants() {
     reload(&mut app.world, v3);
     let back = call(&mut app.world, id, fns[0], &[]).unwrap();
     assert!(core::ptr::eq(before.commands(), back.commands()));
+}
+
+#[test]
+fn byte_strings_and_large_include_bytes_run_and_cross_native() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(std::env::temp_dir().join(format!(
+        "mircc-bytes-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    std::fs::create_dir_all(&dir.0).unwrap();
+
+    let big64k: Vec<u8> = (0..(64 * 1024))
+        .map(|i| ((i * 7 + 3) & 0xff) as u8)
+        .collect();
+    let rt16k: Vec<u8> = (0..(16 * 1024)).map(|i| (i & 0xff) as u8).collect();
+    let expected_rt16k_sum: u32 = rt16k.iter().map(|&b| u32::from(b)).sum();
+    std::fs::write(dir.0.join("big64k.bin"), &big64k).unwrap();
+    std::fs::write(dir.0.join("rt16k.bin"), &rt16k).unwrap();
+
+    let src_path = dir.0.join("mod.rs");
+    std::fs::write(
+        &src_path,
+        r#"
+        use ext_slices::{borrowed_bytes_len, static_bytes_sum};
+
+        const BIG: &[u8] = include_bytes!("big64k.bin");
+        const BIG_ARR: &[u8; 65536] = include_bytes!("big64k.bin");
+        const RT: &[u8] = include_bytes!("rt16k.bin");
+        const EMPTY: &[u8] = b"";
+
+        fn check_big() -> u32 {
+            BIG.len() as u32 + BIG_ARR.len() as u32 + BIG[0] as u32 + BIG[65535] as u32
+        }
+
+        fn check_native(idx: usize) -> u32 {
+            let inline_arr: &[u8; 4] = b"\x01\x02\x03\x04";
+            let inline_slice: &[u8] = b"hi";
+            let empty_inline: &[u8] = b"";
+            static_bytes_sum(RT)
+                + borrowed_bytes_len(RT)
+                + borrowed_bytes_len(inline_arr)
+                + borrowed_bytes_len(inline_slice)
+                + borrowed_bytes_len(EMPTY)
+                + borrowed_bytes_len(empty_inline)
+                + static_bytes_sum(b"\x0a\x14")
+                + RT[idx] as u32
+                + inline_arr[idx % 4] as u32
+        }
+        "#,
+    )
+    .unwrap();
+
+    let start = std::time::Instant::now();
+    let apis = new_pipeline::catalog_apis(&[ExtSlices::description()]);
+    let program = new_pipeline::program(&Input::File(&src_path), &apis).expect("check");
+    let module = new_pipeline::codegen(&program, &apis).expect("codegen");
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed.as_secs() < 2,
+        "64 KiB + 16 KiB include_bytes! compile took too long: {elapsed:?}"
+    );
+
+    let find = |name: &str| {
+        module
+            .functions
+            .iter()
+            .position(|f| f.name == name)
+            .unwrap() as u16
+    };
+    let check_big = find("check_big");
+    let check_native = find("check_native");
+
+    let mut builder = ModuleBuilder::new().with_module_name("bytes");
+    module.emit_into(&mut builder, 0).expect("emit");
+
+    let mut app = App::headless(16, 16);
+    app.world
+        .insert_resource(VmRuntime::new().with_native_api::<ExtSlices>().unwrap());
+    let id = VmRuntime::load_mrvm(&mut app.world, Rc::from(builder.encode())).unwrap();
+
+    let mut out = [Val::UNIT];
+    VmRuntime::call_slots(&mut app.world, id, FnId(check_big), &[], &mut out).unwrap();
+    assert_eq!(
+        out[0].as_u32(),
+        Ok(65536 + 65536 + u32::from(big64k[0]) + u32::from(big64k[65535]))
+    );
+
+    VmRuntime::call_slots(
+        &mut app.world,
+        id,
+        FnId(check_native),
+        &[Val::u32(1025)],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(
+        out[0].as_u32(),
+        Ok(expected_rt16k_sum + 16384 + 4 + 2 + 30 + u32::from(rt16k[1025]) + 2)
+    );
 }

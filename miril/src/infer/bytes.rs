@@ -8,22 +8,24 @@ use crate::thir::*;
 use super::expr::{FnCx, err_expr, mk};
 
 impl FnCx<'_, '_> {
-    /// `&[b0, b1, ..]` for the bytes of a byte string.
-    pub(crate) fn byte_string(
-        &mut self,
-        bytes: &[u8],
-        at: proc_macro2::Span,
-        expected: Option<&Ty>,
-    ) -> Expr {
-        let elems = bytes
-            .iter()
-            .map(|b| syn::LitInt::new(&format!("{b}u8"), at));
-        let e: syn::Expr = if bytes.is_empty() {
-            syn::parse_quote_spanned!(at=> &[0u8; 0])
-        } else {
-            syn::parse_quote_spanned!(at=> &[#(#elems),*])
+    /// `&'static [u8; N]` for the bytes of a byte string or `include_bytes!`.
+    pub(crate) fn byte_string(&mut self, bytes: Vec<u8>, span: Span) -> Expr {
+        let Ok(len) = u32::try_from(bytes.len()) else {
+            self.error(
+                codes::LITERAL_OUT_OF_RANGE,
+                span,
+                "byte string literal is too large",
+            );
+            return err_expr(span);
         };
-        self.expr(&e, expected)
+        mk(
+            ExprKind::Lit(Lit::Bytes(bytes)),
+            Ty::Ref(
+                false,
+                Box::new(Ty::Array(Box::new(Ty::Int(IntTy::U8)), len)),
+            ),
+            span,
+        )
     }
 
     /// `include_str!("path")` / `include_bytes!("path")`, read when the
@@ -32,7 +34,7 @@ impl FnCx<'_, '_> {
         &mut self,
         mac: &syn::Macro,
         name: &str,
-        expected: Option<&Ty>,
+        _expected: Option<&Ty>,
         span: Span,
     ) -> Expr {
         let Some(rel) = crate::hir::include::include_path(mac) else {
@@ -53,8 +55,7 @@ impl FnCx<'_, '_> {
         };
         let bytes = bytes.clone();
         if name == "include_bytes" {
-            let at = syn::spanned::Spanned::span(mac);
-            return self.byte_string(&bytes, at, expected);
+            return self.byte_string(bytes, span);
         }
         match String::from_utf8(bytes) {
             Ok(text) => mk(
