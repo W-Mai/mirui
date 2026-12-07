@@ -84,6 +84,14 @@ fn canvas_drawing_matches_native() {
         .compile_str(SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    assert!(
+        module
+            .view()
+            .unwrap()
+            .find_function("panel#spawn")
+            .is_some(),
+        "the typed pipeline owns `panel`"
+    );
     let mut vm: Headless = App::headless(80, 60);
     vm.with_default_widgets();
     let root = vm.spawn_root().id();
@@ -97,5 +105,10 @@ fn canvas_drawing_matches_native() {
         let drawn = ops(&vm);
         assert_eq!(drawn.len(), 7, "frame {frame}");
         assert_eq!(ops(&native), drawn, "frame {frame}");
+        assert_eq!(
+            support::conformance::pixels(&mut native),
+            support::conformance::pixels(&mut vm),
+            "frame {frame} pixels"
+        );
     }
 }

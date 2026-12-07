@@ -803,6 +803,11 @@ pub(crate) fn component_widget(w: &WidgetNodeIr) -> bool {
         "Switch",
         "Icon",
         "TextInput",
+        "TabBar",
+        "Canvas",
+        "Image",
+        "MirrorOf",
+        "LazyList",
     ]
     .contains(&w.name.to_string().as_str())
 }

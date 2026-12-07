@@ -654,18 +654,21 @@ impl<'a> Resolver<'a> {
     fn widget_event_type(&self, ns_name: &'static str, module: u32, name: &str) -> Option<Res> {
         let base = self.module_path(module);
         let owner = base.rsplit("::").next().filter(|m| !m.is_empty())?;
-        let mut described = String::new();
+        let mut owner_pascal = String::new();
         for part in owner.split('_').filter(|p| !p.is_empty()) {
             let mut chars = part.chars();
-            described.extend(chars.next().map(|c| c.to_ascii_uppercase()));
-            described.push_str(chars.as_str());
+            owner_pascal.extend(chars.next().map(|c| c.to_ascii_uppercase()));
+            owner_pascal.push_str(chars.as_str());
         }
-        described.push_str(name);
         self.catalog.descriptions().iter().find_map(|d| {
             if d.namespace != ns_name {
                 return None;
             }
-            let event = d.events.iter().find(|e| e.name == described)?;
+            let event = d.events.iter().find(|e| {
+                e.name
+                    .strip_suffix(name)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&owner_pascal))
+            })?;
             let mirui_schema::api::TyRef::Named(p) = event.payload else {
                 return None;
             };

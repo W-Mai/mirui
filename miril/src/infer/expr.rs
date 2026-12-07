@@ -2546,7 +2546,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     /// The getter of an opaque handle's `pub` field `name`: a `&self`
     /// method without parameters next to a `set_{name}` setter.
-    fn handle_field(
+    pub(super) fn handle_field(
         &self,
         x: &ExternTy,
         name: &str,

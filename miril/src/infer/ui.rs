@@ -1532,7 +1532,7 @@ impl FnCx<'_, '_> {
             out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
-        out.extend(self.component_insert(w, plan, entity, span));
+        out.extend(self.component_insert(w, plan, parent, entity, span));
         // A `PageView`'s component, for its route type.
         if let Some(route) = route {
             out.extend(self.erased_call("insert_page_view", entity, None, route, span));
@@ -1749,16 +1749,19 @@ impl FnCx<'_, '_> {
         &mut self,
         w: &WidgetNodeIr,
         plan: &WidgetPlan<'_>,
+        parent: LocalId,
         entity: LocalId,
         span: Span,
     ) -> Vec<Expr> {
         use mirui_schema::widget::WidgetDescriptor;
         let name = w.name.to_string();
         let Some(desc) = mirui_schema::widget::widget_by_name(&name) else {
-            return self
+            let mut out: Vec<Expr> = self
                 .described_insert(&name, entity, span)
                 .into_iter()
                 .collect();
+            out.extend(self.component_defaults(w, plan, &[parent, entity], span));
+            return out;
         };
         if !matches!(w.kind, crate::ui::UiWidgetKind::Component)
             || desc.is_content_widget()
@@ -1824,6 +1827,7 @@ impl FnCx<'_, '_> {
                 out.extend(self.attach_value("TextEditing", editing, entity, span));
             }
         }
+        out.extend(self.component_defaults(w, plan, &[parent, entity], span));
         out
     }
 
@@ -2354,17 +2358,28 @@ impl FnCx<'_, '_> {
         let Ty::Extern(x) = &ty else {
             return value;
         };
-        let mirui_schema::api::TypeKind::Struct {
-            fields: described, ..
-        } = x.desc.kind
-        else {
-            return value;
+        let struct_fields = match x.desc.kind {
+            mirui_schema::api::TypeKind::Struct { fields, .. } => Some(fields),
+            mirui_schema::api::TypeKind::Opaque { .. } => None,
+            _ => return value,
         };
         let component = self.fresh_ident("component");
         let mut bindings = vec![(component.clone(), value, true)];
         let mut writes = Vec::new();
         for a in fields {
-            let Some(field) = described.iter().find(|fd| fd.name == a.name) else {
+            let field_ty = match struct_fields {
+                Some(described) => described
+                    .iter()
+                    .find(|fd| fd.name == a.name)
+                    .map(|fd| &fd.ty),
+                None => self
+                    .handle_field(x, &a.name)
+                    .and_then(|entry| match entry.item {
+                        CallableRef::Method { item, .. } => Some(&item.ret),
+                        _ => None,
+                    }),
+            };
+            let Some(field_ty) = field_ty else {
                 self.error(
                     codes::NO_FIELD,
                     span,
@@ -2375,7 +2390,7 @@ impl FnCx<'_, '_> {
                 );
                 continue;
             };
-            let field_ty = self.cx.ty_from_ref(&field.ty, span);
+            let field_ty = self.cx.ty_from_ref(field_ty, span);
             let v = self.fresh_ident("field");
             let converted = self.ui_value(a.value, &field_ty);
             bindings.push((v.clone(), converted, false));
