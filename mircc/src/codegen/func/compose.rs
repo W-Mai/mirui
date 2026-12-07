@@ -523,9 +523,9 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
     m.compose_widgets += 1;
     let built = (|| {
         if let Some(pages) = &w.pages {
-            let fn_idx = page_fn(m, id, pages)?;
+            let (event_id, fn_idx) = page_fn(m, id, pages)?;
             ops.push(BlueprintOp::BindEvent {
-                event_id: mirui_schema::event::EventId::CreatePage as u16,
+                event_id,
                 fn_idx,
                 captures: None,
             });
@@ -712,16 +712,19 @@ fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<BlueprintOp> 
     })
 }
 
-/// `fn(page root) -> Entity`, the `CreatePage` handler of a page widget:
-/// it mounts the pages' blueprint under the root it is given, forwarding
-/// the compose's arguments and, after them, the route of the page.
-fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
+/// `fn(parent) -> Entity`, the `CreatePage` or described construction
+/// (`CreateCell`) handler of a widget: it mounts the subtree blueprint under
+/// the root it is given, forwarding the compose's arguments and, after them,
+/// the route or event payload.
+fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<(u16, u16)> {
     let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
     let outer: u16 = m.compose_routes.iter().map(|(_, _, n)| n).sum();
     let base = forwarded + outer;
     let route_ty = &m.program().func(id).body.locals[pages.route.0 as usize].ty;
     let route = m.slots(route_ty)?;
-    if route > mirui::api::MAX_ERASED_SLOTS {
+    if matches!(pages.kind, miril::thir::ConstructionKind::CreatePage)
+        && route > mirui::api::MAX_ERASED_SLOTS
+    {
         return Err(format!(
             "a page route takes at most {} slots, `{route_ty}` takes {route}",
             mirui::api::MAX_ERASED_SLOTS
@@ -755,18 +758,36 @@ fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
         cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
         cx.store_local(1 + i, 1)?;
     }
-    // The route's slots are the event's payload, fields 5 onwards.
-    for k in 0..route {
-        let field = u8::try_from(5 + k).map_err(|_| "route slot out of range")?;
-        cx.emit(Inst::new(Op::LoadEventField, field, 0), 0, 1)?;
-    }
+    let event_id = match &pages.kind {
+        miril::thir::ConstructionKind::CreatePage => {
+            // The route's slots are the event's payload, fields 5 onwards.
+            for k in 0..route {
+                let field = u8::try_from(5 + k).map_err(|_| "route slot out of range")?;
+                cx.emit(Inst::new(Op::LoadEventField, field, 0), 0, 1)?;
+            }
+            mirui_schema::event::EventId::CreatePage as u16
+        }
+        miril::thir::ConstructionKind::Described { bind, payload } => {
+            let payload_imp = cx.m.import(payload.namespace, payload.id, 0, route)?;
+            cx.emit(
+                Inst::new(Op::NativeCall, 0, payload_imp),
+                0,
+                u32::from(route),
+            )?;
+            let bind_imp = cx.m.import(bind.namespace, bind.id, 1, 0)?;
+            ModuleEventSchema::NATIVE_BIND_BASE
+                .checked_add(bind_imp)
+                .filter(|&e| e < ModuleEventSchema::BIND_BASE)
+                .ok_or("too many native event bindings")?
+        }
+    };
     cx.store_local(1 + base, route)?;
     cx.load_local(0, 1)?;
     cx.emit(Inst::new(Op::MountBlueprint, args as u8, bp), 1, 1)?;
     cx.ret_slots = 1;
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
-    push(m, f)
+    Ok((event_id, push(m, f)?))
 }
 
 /// `BindEvent` of a described event: its binding callable installs a

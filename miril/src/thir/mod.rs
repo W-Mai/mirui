@@ -398,11 +398,26 @@ pub enum PropApply {
     Call(mirui_schema::prop::PropertyEffectRole),
 }
 
-/// The pages a page widget builds on `CreatePage`: `nodes`, built with
-/// local `route` holding the route of the page and optional leading `let`
-/// bindings `binds`, under the page root the widget asks for.
+/// How a [`PageBuild`] construction callback receives its payload and binds
+/// to its host widget.
+#[derive(Clone, Debug)]
+pub enum ConstructionKind {
+    /// Built-in `CreatePage`: route slots come from `LoadEventField(5..)` and
+    /// bind to `EventId::CreatePage`.
+    CreatePage,
+    /// Described `WidgetConstruction` event (such as `LazyList::CreateCell`):
+    /// payload comes from `payload` (`EventPayload`) and binds via `bind`
+    /// (`EventBind`).
+    Described { bind: NativeRef, payload: NativeRef },
+}
+
+/// The subtree a widget builds on a construction callback (`CreatePage` or
+/// `CreateCell`): `nodes`, built with local `route` holding the callback's
+/// payload (the route or `CreateCell` event) and optional leading `let`
+/// bindings `binds`, under the parent root the widget asks for.
 #[derive(Clone, Debug)]
 pub struct PageBuild {
+    pub kind: ConstructionKind,
     pub route: LocalId,
     pub binds: Option<Expr>,
     pub nodes: Vec<UiNode>,

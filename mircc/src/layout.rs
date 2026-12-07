@@ -262,15 +262,23 @@ impl<'a> Layout<'a> {
                 Ty::Adt(adt.def)
             }
             TyRef::Named(p) => {
-                let desc = self
-                    .catalog
-                    .and_then(|c| c.find_type(p.namespace, p.name))
-                    .ok_or_else(|| format!("native type `{}` is not described", p.name))?;
-                Ty::Extern(ExternTy {
-                    namespace: p.namespace,
-                    desc,
-                    arg: ExternTy::arg_of(p.args),
-                })
+                if let Some(desc) = self.catalog.and_then(|c| c.find_model(p.namespace, p.name)) {
+                    Ty::Model(miril::thir::ModelTy {
+                        namespace: p.namespace,
+                        desc,
+                        prepared: false,
+                    })
+                } else {
+                    let desc = self
+                        .catalog
+                        .and_then(|c| c.find_type(p.namespace, p.name))
+                        .ok_or_else(|| format!("native type `{}` is not described", p.name))?;
+                    Ty::Extern(ExternTy {
+                        namespace: p.namespace,
+                        desc,
+                        arg: ExternTy::arg_of(p.args),
+                    })
+                }
             }
             TyRef::Option(t) => Ty::Option(boxed(t)?),
             TyRef::Result(a, b) => Ty::Result(boxed(a)?, boxed(b)?),
@@ -399,6 +407,13 @@ impl<'a> Layout<'a> {
             // `core::num::NonZero*`: one integer.
             TyRef::Named(path) if path.namespace == "core" => 1,
             TyRef::Named(path) => {
+                if self
+                    .catalog
+                    .and_then(|c| c.find_model(path.namespace, path.name))
+                    .is_some()
+                {
+                    return Ok(1);
+                }
                 let desc = self
                     .catalog
                     .and_then(|c| c.find_type(path.namespace, path.name))

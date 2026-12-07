@@ -308,6 +308,7 @@ impl<'a> Cx<'a> {
                 };
                 let name = w.name.to_string();
                 let page = page_widget(&name);
+                let cell = cell_widget(&name);
                 (w.kind == UiWidgetKind::Layout
                     || text_widget(&name)
                     || page
@@ -315,7 +316,10 @@ impl<'a> Cx<'a> {
                     || described_widget(w))
                     && w.events.iter().all(|e| match create_page(e) {
                         Some(c) => page && !self.in_page.get() && self.pages(c),
-                        None => self.event(e, &name),
+                        None => match create_cell(e) {
+                            Some(c) => cell && !self.in_page.get() && self.cells(c),
+                            None => self.event(e, &name),
+                        },
                     })
                     && (!page || page_route(w).is_some())
                     && w.enchants.iter().all(|e| self.component(e))
@@ -408,6 +412,22 @@ impl Cx<'_> {
         {
             return false;
         }
+        self.in_page.set(true);
+        let built = self.nodes(&tree.nodes);
+        self.in_page.set(false);
+        built
+    }
+
+    /// `on CreateCell(|ev| ui!(..))`: a closure of at most one parameter
+    /// whose body is optional `let` statements and one `ui!` tree typed code
+    /// builds.
+    fn cells(&self, c: &syn::ExprClosure) -> bool {
+        let Some((_, _, tokens)) = cell_closure(c) else {
+            return false;
+        };
+        let Ok(tree) = crate::ui::parse_ui(tokens) else {
+            return false;
+        };
         self.in_page.set(true);
         let built = self.nodes(&tree.nodes);
         self.in_page.set(false);
@@ -571,6 +591,77 @@ pub fn inline_closure(callback: &syn::Expr) -> Option<&syn::ExprClosure> {
 /// elsewhere, keeps its compose on the role lowering.
 pub fn page_widget(name: &str) -> bool {
     name == "PageView"
+}
+
+/// Whether widget `name` builds retained cells on `CreateCell`.
+pub fn cell_widget(name: &str) -> bool {
+    name == "LazyList"
+}
+
+/// The closure of `on CreateCell(..)`.
+pub fn create_cell(e: &EventHandlerIr) -> Option<&syn::ExprClosure> {
+    if e.qualifier.is_some() || e.name != "CreateCell" || !e.options.is_empty() {
+        return None;
+    }
+    inline_closure(&e.callback)
+}
+
+/// The parameter of a `CreateCell` closure, its optional leading `let`
+/// statements, and the tokens of the one `ui!` its body ends in.
+pub fn cell_closure(
+    c: &syn::ExprClosure,
+) -> Option<(Option<syn::Ident>, Vec<syn::Stmt>, proc_macro2::TokenStream)> {
+    if c.asyncness.is_some()
+        || c.constness.is_some()
+        || c.movability.is_some()
+        || c.lifetimes.is_some()
+        || !matches!(c.output, syn::ReturnType::Default)
+    {
+        return None;
+    }
+    let param = match c.inputs.iter().collect::<Vec<_>>()[..] {
+        [] | [syn::Pat::Wild(_)] => None,
+        [syn::Pat::Ident(pi)] if pi.by_ref.is_none() && pi.subpat.is_none() => {
+            Some(pi.ident.clone())
+        }
+        [syn::Pat::Type(pt)] => {
+            let syn::Pat::Ident(pi) = pt.pat.as_ref() else {
+                return None;
+            };
+            if pi.by_ref.is_some() || pi.subpat.is_some() || !is_create_cell_event_type(&pt.ty) {
+                return None;
+            }
+            Some(pi.ident.clone())
+        }
+        _ => return None,
+    };
+    match c.body.as_ref() {
+        syn::Expr::Block(b) if b.attrs.is_empty() => {
+            let tokens = ui_body(&b.block)?;
+            let lets = b.block.stmts[..b.block.stmts.len() - 1].to_vec();
+            Some((param, lets, tokens))
+        }
+        syn::Expr::Macro(m) if m.mac.path.is_ident("ui") => {
+            Some((param, Vec::new(), m.mac.tokens.clone()))
+        }
+        _ => None,
+    }
+}
+
+fn is_create_cell_event_type(ty: &syn::Type) -> bool {
+    let syn::Type::Macro(m) = ty else {
+        return false;
+    };
+    if !m.mac.path.is_ident("event") {
+        return false;
+    }
+    let Ok(syn::Type::Path(p)) = syn::parse2::<syn::Type>(m.mac.tokens.clone()) else {
+        return false;
+    };
+    p.path
+        .segments
+        .last()
+        .is_some_and(|s| s.ident == "CreateCell" && s.arguments.is_empty())
 }
 
 /// The closure of `on CreatePage(..)`.

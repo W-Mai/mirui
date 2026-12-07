@@ -717,6 +717,13 @@ impl FnCx<'_, '_> {
                 Some(ty) => self.cx.extern_ty(namespace, ty),
                 None => Ty::Error,
             },
+            CallableRef::ModelNew { .. } => match self.native_ty(&closures, &desc.ret, span) {
+                Ty::Model(mut m) => {
+                    m.prepared = true;
+                    Ty::Model(m)
+                }
+                other => other,
+            },
             _ => self.native_ty(&closures, &desc.ret, span),
         };
         let call = mk(

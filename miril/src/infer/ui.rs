@@ -15,16 +15,17 @@ use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::compose::{
-    PageRoute, component_widget, create_page, described_widget, has_label, page_closure,
-    page_route, page_widget, prop_reads, reactive_control, route_call, shadows_closure_param,
+    PageRoute, cell_closure, cell_widget, component_widget, create_cell, create_page,
+    described_widget, has_label, page_closure, page_route, page_widget, prop_reads,
+    reactive_control, route_call, shadows_closure_param,
 };
 use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Block, Callee, Expr, ExprKind, IntTy, LayoutDep, LocalId, NativeRef, PageBuild, Pat, PatKind,
-    PropApply, Stmt, StyleBind, Ty, UiBind, UiBranches, UiCompose, UiEvent, UiHandler, UiNode,
-    UiProp, UiTree, UiWalk, WidgetNode,
+    Block, Callee, ConstructionKind, Expr, ExprKind, IntTy, LayoutDep, LocalId, NativeRef,
+    PageBuild, Pat, PatKind, PropApply, Stmt, StyleBind, Ty, UiBind, UiBranches, UiCompose,
+    UiEvent, UiHandler, UiNode, UiProp, UiTree, UiWalk, WidgetNode,
 };
 use crate::ui::{
     ComposeCallIr, EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WalkNodeIr, WidgetNodeIr,
@@ -1273,12 +1274,15 @@ impl FnCx<'_, '_> {
         let events = w
             .events
             .iter()
-            .filter(|e| create_page(e).is_none())
+            .filter(|e| create_page(e).is_none() && create_cell(e).is_none())
             .filter_map(|e| self.ui_event(e, &w.name))
             .collect();
         let pages = match (&route, w.events.iter().find_map(create_page)) {
             (Some((route, _)), Some(c)) => self.page_build(c, route, span).map(Box::new),
-            _ => None,
+            _ => match w.events.iter().find_map(create_cell) {
+                Some(c) if cell_widget(&name) => self.cell_build(c, &name, span).map(Box::new),
+                _ => None,
+            },
         };
         self.id_lookups = lookups;
         self.parent_reserves = Some(Vec::new());
@@ -1453,6 +1457,95 @@ impl FnCx<'_, '_> {
         let nodes = self.ui_nodes(&tree.nodes);
         self.scopes.pop();
         Some(PageBuild {
+            kind: ConstructionKind::CreatePage,
+            route: local,
+            binds,
+            nodes,
+        })
+    }
+
+    /// The cell tree of `on CreateCell(|ev| ui!(..))`: optional leading `let`
+    /// statements and the tree, with `ev` bound to the described `CreateCell`
+    /// event carrying the live `ListItem` handle.
+    fn cell_build(&mut self, c: &syn::ExprClosure, widget: &str, span: Span) -> Option<PageBuild> {
+        let (param, lets, tokens) = cell_closure(c)?;
+        let catalog = self.cx.catalog;
+        let bind_entry = catalog.find_callable(FRAMEWORK, &mut |c| {
+            matches!(
+                c,
+                CallableRef::EventBind(e)
+                    if e.name == "CreateCell"
+                        && e.route == RouteKind::WidgetConstruction
+                        && matches!(e.source, mirui_schema::api::EventSourceDesc::Widget(w) if w == widget)
+            )
+        });
+        let payload_entry = catalog.find_callable(FRAMEWORK, &mut |c| {
+            matches!(
+                c,
+                CallableRef::EventPayload(e)
+                    if e.name == "CreateCell"
+                        && e.route == RouteKind::WidgetConstruction
+                        && matches!(e.source, mirui_schema::api::EventSourceDesc::Widget(w) if w == widget)
+            )
+        });
+        let (Some(bind_entry), Some(payload_entry)) = (bind_entry, payload_entry) else {
+            self.error(
+                codes::UNKNOWN_EXTERN,
+                span,
+                format!("`{widget}::CreateCell` is missing from the API catalog"),
+            );
+            return None;
+        };
+        let CallableRef::EventPayload(event_desc) = payload_entry.item else {
+            unreachable!("EventPayload entry")
+        };
+        let payload_ty = self.cx.ty_from_ref(&event_desc.payload, span);
+        let tree = match crate::ui::parse_ui(tokens) {
+            Ok(tree) => tree,
+            Err(e) => {
+                self.error(codes::MACRO_EXPANSION, span, e.to_string());
+                return None;
+            }
+        };
+        self.scopes.push(Vec::new());
+        let local_name = param.as_ref().map_or_else(
+            || "__mirui_cell_event".to_string(),
+            |i| i.unraw().to_string(),
+        );
+        let local = self.new_local(&local_name, payload_ty, false, span);
+        if param.is_some() {
+            self.bind_name(&local_name, local);
+        }
+        let binds = if lets.is_empty() {
+            None
+        } else {
+            let mut stmts = Vec::with_capacity(lets.len());
+            for stmt in &lets {
+                if let syn::Stmt::Local(l) = stmt {
+                    stmts.push(self.let_stmt(l));
+                }
+            }
+            Some(mk(
+                ExprKind::Block(Block { stmts, tail: None }),
+                Ty::Unit,
+                span,
+            ))
+        };
+        let nodes = self.ui_nodes(&tree.nodes);
+        self.scopes.pop();
+        Some(PageBuild {
+            kind: ConstructionKind::Described {
+                bind: NativeRef {
+                    namespace: bind_entry.namespace,
+                    id: bind_entry.id.expect("callable has an id"),
+                    item: bind_entry.item,
+                },
+                payload: NativeRef {
+                    namespace: payload_entry.namespace,
+                    id: payload_entry.id.expect("callable has an id"),
+                    item: payload_entry.item,
+                },
+            },
             route: local,
             binds,
             nodes,

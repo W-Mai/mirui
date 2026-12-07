@@ -989,11 +989,13 @@ impl<'a> Cx<'a> {
                         arg: ExternTy::arg_of(p.args),
                     })
                 } else if let Some(desc) = self.catalog.find_model(p.namespace, p.name) {
-                    // A framework model constructor returns the prepared local.
+                    // In catalog type references (fields, event payloads,
+                    // parameters), a framework model names its handle;
+                    // `CallableRef::ModelNew` marks its return `prepared: true`.
                     Ty::Model(ModelTy {
                         namespace: p.namespace,
                         desc,
-                        prepared: true,
+                        prepared: false,
                     })
                 } else {
                     self.error(
