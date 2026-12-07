@@ -937,3 +937,289 @@ fn an_optional_resource_read_is_none_without_the_resource() {
     VmRuntime::call_slots(&mut app.world, module, FnId(optional), &[], &mut two).unwrap();
     assert_eq!(two, [Val::u32(1), Val::i32(7)]);
 }
+
+/// Calling `locale()`, `Phrase::get()`, and `Localized::fmt` inside VM `$`
+/// reactive effects reborrows the active World window without panicking on
+/// `with_world` re-entrancy, tracks `I18n` updates identically to native, and
+/// still returns `Locale::EnUs` outside a World scope.
+#[test]
+fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
+    use mirui::api::ApiType;
+    use mirui::core::i18n::{I18n, Locale, Localized, Phrase, Translation, locale};
+    use mirui::ui::widgets::Text;
+    use mirui_schema::prop::PropId;
+
+    const LEVELS: Phrase = Phrase::new("Levels", "选关");
+    const TABLE: &[Translation] = &[
+        (Locale::EnUs, "greeting", "Hello"),
+        (Locale::ZhCn, "greeting", "你好"),
+    ];
+
+    let mirui_desc = mirui::api::Mirui::description();
+    let find_fn = |module: &str, name: &str| {
+        mirui_desc
+            .callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::Fn { module: m, item } if m.path == module && item.name == name => {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing fn {module}::{name}"))
+    };
+    let find_method = |ty: &str, trait_name: Option<&str>, name: &str| {
+        mirui_desc
+            .callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::Method { owner, item }
+                    if matches!(owner.self_ty, mirui::api::TyRef::Named(p) if p.name == ty)
+                        && owner.trait_name == trait_name
+                        && item.name == name =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing method {ty}::{name}"))
+    };
+
+    let locale_id = find_fn("core::i18n", "locale");
+    let phrase_new_id = find_method("Phrase", None, "new");
+    let phrase_get_id = find_method("Phrase", None, "get");
+    let localized_new_id = find_method("Localized", None, "new");
+    let localized_fmt_id = find_method("Localized", Some("Display"), "fmt");
+
+    // --- Native reference app ---
+    let mut native = App::headless(128, 64);
+    native.with_default_widgets();
+    native
+        .world
+        .insert_resource(I18n::new(Locale::EnUs).with_translations(TABLE));
+    let nroot = native.spawn_root().id();
+    native.compose(nroot, |cx| {
+        mirui::ui! { Text (id: "phrase", ${ LEVELS.get() }) };
+        mirui::ui! { Text (id: "loc", ${ if locale() == Locale::ZhCn { "zh" } else { "en" } }) };
+        mirui::ui! { Text (id: "tkey", ${ format!("{}", Localized::new("greeting")) }) };
+    });
+
+    // --- VM app ---
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let m_dep = b.add_native_dependency(
+        mirui_desc.namespace,
+        mirui_desc.version,
+        mirui_desc.fingerprint,
+    );
+    let locale_slots = <Locale as ApiType>::SLOTS as u16;
+    let phrase_slots = <Phrase as ApiType>::SLOTS as u16;
+    let localized_slots = <Localized as ApiType>::SLOTS as u16;
+    let locale_imp = b.add_native_import(m_dep, locale_id, 0, locale_slots);
+    let phrase_new_imp = b.add_native_import(m_dep, phrase_new_id, 2, phrase_slots);
+    let phrase_get_imp = b.add_native_import(m_dep, phrase_get_id, phrase_slots, 1);
+    let localized_new_imp = b.add_native_import(m_dep, localized_new_id, 1, localized_slots);
+    let localized_fmt_imp = b.add_native_import(m_dep, localized_fmt_id, localized_slots + 4, 1);
+
+    let s_en = b.add_str("Levels");
+    let s_zh = b.add_str("选关");
+    let s_loc_en = b.add_str("en");
+    let s_loc_zh = b.add_str("zh");
+    let s_key = b.add_str("greeting");
+    let c_en = b.add_const(Val::const_str(s_en));
+    let c_zh = b.add_const(Val::const_str(s_zh));
+    let c_loc_en = b.add_const(Val::const_str(s_loc_en));
+    let c_loc_zh = b.add_const(Val::const_str(s_loc_zh));
+    let c_key = b.add_const(Val::const_str(s_key));
+    let c_zh_tag = b.add_const(Val::u32(1));
+    let c_space = b.add_const(Val::u32(' ' as u32));
+    let c_zero = b.add_const(Val::u32(0));
+    let c_none = b.add_const(Val::u32(u32::MAX));
+
+    // Effect 0: `Phrase::new("Levels", "选关").get()`
+    let phrase_fn = b.add_function_slots(
+        "bind_phrase",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 0, 4),
+        vec![
+            Inst::new(Op::PushConst, 0, c_en),
+            Inst::new(Op::PushConst, 0, c_zh),
+            Inst::new(Op::NativeCall, 0, phrase_new_imp),
+            Inst::new(Op::NativeCall, 0, phrase_get_imp),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // Effect 1: `if locale() == Locale::ZhCn { "zh" } else { "en" }`
+    let loc_fn = b.add_function_slots(
+        "bind_locale",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 2, 4),
+        vec![
+            Inst::new(Op::NativeCall, 0, locale_imp), // 0: pushes [tag, payload]
+            Inst::new(Op::StoreSlots, locale_slots as u8, 0), // 1: local[0] = tag
+            Inst::new(Op::LoadLocal, 0, 0),           // 2: tag
+            Inst::new(Op::PushConst, 0, c_zh_tag),    // 3: 1 (ZhCn)
+            Inst::op(Op::Eq),                         // 4
+            Inst::new(Op::JumpIfFalse, 0, 8),         // 5 -> pc 8 ("en")
+            Inst::new(Op::PushConst, 0, c_loc_zh),    // 6
+            Inst::op(Op::Ret),                        // 7
+            Inst::new(Op::PushConst, 0, c_loc_en),    // 8
+            Inst::op(Op::Ret),                        // 9
+        ],
+    );
+
+    // Effect 2: `format!("{}", Localized::new("greeting"))` via Display::fmt
+    let tkey_fn = b.add_function_slots(
+        "bind_tkey",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 0, 8),
+        vec![
+            Inst::new(Op::PushConst, 0, c_key),
+            Inst::new(Op::NativeCall, 0, localized_new_imp),
+            Inst::new(Op::PushConst, 0, c_space),
+            Inst::new(Op::PushConst, 0, c_zero),
+            Inst::new(Op::PushConst, 0, c_none),
+            Inst::new(Op::PushConst, 0, c_none),
+            Inst::new(Op::NativeCall, 0, localized_fmt_imp),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // Direct probe outside any World scope: `locale()`
+    let probe_locale = b.add_function_slots(
+        "probe_locale",
+        FunctionFlags::NONE,
+        slots(0, locale_slots, 0, locale_slots),
+        vec![Inst::new(Op::NativeCall, 0, locale_imp), Inst::op(Op::Ret)],
+    );
+
+    let id_phrase = b.add_str("phrase");
+    let id_loc = b.add_str("loc");
+    let id_tkey = b.add_str("tkey");
+    let bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_phrase },
+        BlueprintOp::BindReactiveProp {
+            prop_id: PropId::TextContent as u16,
+            fn_idx: phrase_fn,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_loc },
+        BlueprintOp::BindReactiveProp {
+            prop_id: PropId::TextContent as u16,
+            fn_idx: loc_fn,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_tkey },
+        BlueprintOp::BindReactiveProp {
+            prop_id: PropId::TextContent as u16,
+            fn_idx: tkey_fn,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    let mount_fn = b.add_function(
+        "mount",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, bp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
+
+    let mut vm = App::headless(128, 64);
+    vm.with_default_widgets();
+    vm.world
+        .insert_resource(I18n::new(Locale::EnUs).with_translations(TABLE));
+    vm.world.insert_resource(VmRuntime::new());
+    let vroot = vm.spawn_root().id();
+    let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
+    VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+
+    let texts = |app: &App<_>| -> [String; 3] {
+        let i18n = app.world.resource::<I18n>();
+        let ids = app.world.resource::<IdMap>().expect("IdMap");
+        ["phrase", "loc", "tkey"].map(|name| {
+            let e = ids.get(name).unwrap_or_else(|| panic!("missing {name}"));
+            app.world
+                .get::<Text>(e)
+                .expect("Text")
+                .resolve(i18n)
+                .into_owned()
+        })
+    };
+
+    // Initial mount matches native.
+    assert_eq!(texts(&native), ["Levels", "en", "Hello"]);
+    assert_eq!(texts(&vm), texts(&native));
+
+    // Switch locale to ZhCn: all three reactive bindings update identically.
+    native
+        .world
+        .resource::<I18n>()
+        .unwrap()
+        .set_locale(Locale::ZhCn);
+    vm.world
+        .resource::<I18n>()
+        .unwrap()
+        .set_locale(Locale::ZhCn);
+    native.render_dirty().unwrap();
+    vm.render_dirty().unwrap();
+    assert_eq!(texts(&native), ["选关", "zh", "你好"]);
+    assert_eq!(texts(&vm), texts(&native));
+
+    // Outside a World scope, `locale()` still falls back to `Locale::EnUs`
+    // (tag 0), matching native `mirui::core::i18n::locale()`.
+    assert_eq!(locale(), Locale::EnUs);
+    let mut loc_out = [Val::UNIT; 2];
+    VmRuntime::call_slots(
+        &mut vm.world,
+        mod_id,
+        FnId(probe_locale),
+        &[],
+        &mut loc_out[..usize::from(locale_slots)],
+    )
+    .expect("probe_locale");
+    assert_eq!(loc_out[0], Val::u32(0));
+
+    // Dynamic translation overlay updates `Localized` binding on both.
+    native
+        .world
+        .resource_mut::<I18n>()
+        .unwrap()
+        .register_layer([(Locale::ZhCn, "greeting", "欢迎")]);
+    vm.world
+        .resource_mut::<I18n>()
+        .unwrap()
+        .register_layer([(Locale::ZhCn, "greeting", "欢迎")]);
+    native.render_dirty().unwrap();
+    vm.render_dirty().unwrap();
+    assert_eq!(texts(&native), ["选关", "zh", "欢迎"]);
+    assert_eq!(texts(&vm), texts(&native));
+
+    // Switch back to EnUs.
+    native
+        .world
+        .resource::<I18n>()
+        .unwrap()
+        .set_locale(Locale::EnUs);
+    vm.world
+        .resource::<I18n>()
+        .unwrap()
+        .set_locale(Locale::EnUs);
+    native.render_dirty().unwrap();
+    vm.render_dirty().unwrap();
+    assert_eq!(texts(&native), ["Levels", "en", "Hello"]);
+    assert_eq!(texts(&vm), texts(&native));
+}

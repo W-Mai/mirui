@@ -181,6 +181,10 @@ pub mod __macro_support {
         crate::core::reactive::with_world_scope(world, f)
     }
 
+    pub fn has_world_scope(world: &crate::ecs::World) -> bool {
+        crate::core::reactive::has_world_scope(world)
+    }
+
     pub fn new_scope(
         world: &mut crate::ecs::World,
         parent: crate::ecs::Entity,

@@ -2782,6 +2782,18 @@ impl VmRuntime {
         link & crate::lang::LINK_BIT == 0 && self.registry.natives().reads_entity_arg(link)
     }
 
+    /// Whether native import `index` of `module_id` is a pure function/method
+    /// eligible to reborrow an active ambient `with_world` scope.
+    pub(crate) fn native_uses_ambient_world(&self, module_id: ModuleId, index: u16) -> bool {
+        let Some((_, links)) = self.native_links.iter().find(|(id, _)| *id == module_id) else {
+            return false;
+        };
+        let Some(&link) = links.get(usize::from(index)) else {
+            return false;
+        };
+        link & crate::lang::LINK_BIT == 0 && self.registry.natives().ambient_world(link)
+    }
+
     /// What the native import `index` of `module_id` needs from the World.
     pub(crate) fn native_access(&self, module_id: ModuleId, index: u16) -> crate::Access {
         let link = self

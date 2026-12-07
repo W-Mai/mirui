@@ -1181,6 +1181,10 @@ pub struct NativeRegistry {
     /// Whether `args[0]` is an `Entity` whose component the callable reads
     /// (`ComponentGet` or a read-only `ComponentField`).
     reads_entity_arg: Vec<bool>,
+    /// Whether the callable is a pure function/method without closure params,
+    /// so it never needs `cx.world` and can safely reborrow an active ambient
+    /// `with_world` scope (e.g. `locale()`, `Phrase::get()`, `Localized::fmt`).
+    ambient_world: Vec<bool>,
     /// Native type of every `ComponentQuery` callable, by thunk index.
     component_types: Vec<(u32, core::any::TypeId)>,
 }
@@ -1251,6 +1255,16 @@ impl NativeRegistry {
                     callable,
                     mirui_schema::api::CallableRef::ComponentGet(_)
                         | mirui_schema::api::CallableRef::ComponentField { write: false, .. }
+                )
+            }));
+        self.ambient_world
+            .extend(desc.callables().map(|(_, callable)| {
+                matches!(
+                    callable,
+                    mirui_schema::api::CallableRef::Fn { item, .. }
+                        | mirui_schema::api::CallableRef::Method { item, .. }
+                        if item.caps.is_pure()
+                            && !item.params.iter().any(|p| ty_has_closure(&p.ty))
                 )
             }));
         self.registered.push(Registered { desc, base });
@@ -1342,6 +1356,16 @@ impl NativeRegistry {
             .unwrap_or(false)
     }
 
+    /// Whether the callable at `index` is a pure function/method without
+    /// closure arguments, eligible to reborrow an active ambient `with_world`
+    /// scope instead of holding `cx.world`.
+    pub(crate) fn ambient_world(&self, index: u32) -> bool {
+        self.ambient_world
+            .get(index as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {
         self.thunks.get(index as usize).copied()
     }
@@ -1418,5 +1442,23 @@ pub(crate) fn access(callable: mirui_schema::api::CallableRef) -> crate::Access 
         | C::ComponentAttach(_)
         | C::ComponentField { write: true, .. }
         | C::ComposeMount(_) => World,
+    }
+}
+
+fn ty_has_closure(ty: &mirui_schema::api::TyRef) -> bool {
+    use mirui_schema::api::TyRef;
+    match ty {
+        TyRef::Closure(..) => true,
+        TyRef::Option(t)
+        | TyRef::Array(t, _)
+        | TyRef::Slice(t)
+        | TyRef::Ref(t)
+        | TyRef::RefMut(t)
+        | TyRef::Vec(t)
+        | TyRef::BoundedVec(t, _)
+        | TyRef::Into(t) => ty_has_closure(t),
+        TyRef::Result(a, b) => ty_has_closure(a) || ty_has_closure(b),
+        TyRef::Tuple(ts) => ts.iter().any(ty_has_closure),
+        _ => false,
     }
 }

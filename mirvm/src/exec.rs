@@ -3072,6 +3072,12 @@ fn op_native_call(
     let call = rt.native_handles.begin_call(module_id);
     let staging = rt.ecs_call_active;
     let staged_mark = rt.native_commands.len();
+    let reborrow_ambient = rt.native_uses_ambient_world(module_id, inst.imm)
+        && args.first().is_none_or(|slot| slot.as_entity().is_none())
+        && matches!(
+            &*world,
+            crate::WorldAccess::Write(w) if mirui::__macro_support::has_world_scope(w)
+        );
     let mut bridge = VmBridge {
         rt: &mut *rt,
         view,
@@ -3085,7 +3091,19 @@ fn op_native_call(
         frame_base: frame.base,
         live_end: frame.stack_base,
     };
-    let result = {
+    let result = if reborrow_ambient {
+        let crate::WorldAccess::Write(w) = &mut *world else {
+            unreachable!();
+        };
+        let mut cx = NativeCx::pure().with_vm(&mut bridge);
+        if let Some(entity) = at.ctx.self_entity {
+            cx = cx.with_entity(entity);
+        }
+        if let Some(event) = event {
+            cx = cx.with_event(event);
+        }
+        mirui::__macro_support::with_world_scope(w, || thunk(&mut cx, args, out))
+    } else {
         let mut cx = NativeCx::with_access(world.reborrow(), granted).with_vm(&mut bridge);
         if let Some(entity) = at.ctx.self_entity {
             cx = cx.with_entity(entity);

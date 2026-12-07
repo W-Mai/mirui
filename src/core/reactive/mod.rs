@@ -922,6 +922,17 @@ pub(crate) fn with_world_scope<R>(world: &mut World, f: impl FnOnce() -> R) -> R
     f()
 }
 
+/// Whether `world` currently has an active reactive World window for the
+/// current owner (for example inside `flush_signal_dirty` or an active
+/// `with_world_scope`).
+pub(crate) fn has_world_scope(world: &World) -> bool {
+    let id = world.id();
+    with_reactive(|r| {
+        r.world_window
+            .is_some_and(|window| window.owner == id && r.world_id == Some(id))
+    })
+}
+
 /// Reach the structural World window associated with the current reactive owner; return None when no matching window exists. An owner-only scope for another World cannot inherit that window.
 ///
 /// An ownerless Effect returns None even when a World flushes it. The run that binds it to a model also remains ownerless; later runs in the model's World can access that World.
