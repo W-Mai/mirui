@@ -111,7 +111,6 @@ fn source() -> String {
 /// painted by each function of `painters`.
 fn module(painters: &[&str]) -> Module {
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(&source())
         .unwrap_or_else(|error| panic!("{error}"));
     let compiled = Module::from_mrvm(out.mrvm_bytes.clone()).expect("verify module");

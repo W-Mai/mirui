@@ -109,28 +109,22 @@ fn every_source_file_is_listed() {
     }
 }
 
-/// Presets compile with the default compiler; the shared `mircc` fixtures
-/// with the typed pipeline, which their own tests run them on.
+/// Every Playground preset and shared `mircc` fixture compiles through the
+/// typed compiler pipeline with zero legacy role blueprints.
 #[test]
 fn mircc_compiles_every_source() {
-    let compile = |typed: bool| {
-        move |(name, source): &(&str, &str)| {
-            let compiler = mircc::Compiler::new();
-            let compiler = if typed {
-                compiler.with_new_pipeline()
-            } else {
-                compiler
-            };
-            compiler
-                .compile_str(source)
-                .err()
-                .map(|error| format!("{name}: {error}"))
-        }
+    let compile = |(name, source): &(&str, &str)| match mircc::Compiler::new().compile_str(source) {
+        Ok(out) if out.summary.blueprint_count == 0 => None,
+        Ok(out) => Some(format!(
+            "{name}: expected 0 blueprints, got {}",
+            out.summary.blueprint_count
+        )),
+        Err(error) => Some(format!("{name}: {error}")),
     };
     let failures: Vec<_> = PRESETS
         .iter()
-        .filter_map(compile(false))
-        .chain(FIXTURES.iter().filter_map(compile(true)))
+        .chain(FIXTURES.iter())
+        .filter_map(compile)
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

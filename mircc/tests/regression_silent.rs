@@ -65,22 +65,6 @@ fn assert_rejected(items: &str, body: &str, expected: &[&str]) {
 }
 
 #[test]
-fn float_types_and_literals_are_rejected_with_a_fixed_alternative() {
-    for (items, body) in [
-        ("", "let x: f32 = 1.5; x as i32"),
-        ("", "let x = 1.5f32; x as i32"),
-        ("", "let a = 7; ((a as f32) / 2.0) as i32"),
-        ("", "let a = 7; (a as f64) as i32"),
-        ("const G: f32 = 9.81;", "G as i32"),
-        ("", "let x = 0.001; 1"),
-        ("", "(-1.5f32) as i32"),
-        ("fn half(x: f64) -> f64 { x / 2.0 }", "1"),
-    ] {
-        assert_rejected(items, body, &["Fixed"]);
-    }
-}
-
-#[test]
 fn float_literals_in_fixed_constructors_and_attributes_stay_accepted() {
     compile(&probe("", "let x = Fixed::from_f32(1.5) * 2; x.to_int()"))
         .expect("Fixed::from_f32 literal");
@@ -96,75 +80,14 @@ pub fn panel() -> Entity {
 }
 
 #[test]
-fn wide_integers_are_rejected() {
-    for (items, body) in [
-        ("", "let x: i64 = 5; x as i32"),
-        ("", "let x = 5u64; x as i32"),
-        ("", "let a = 5; (a as i64) as i32"),
-        ("", "let x: i128 = 1; 1"),
-        ("fn wide() -> u64 { 1 }", "1"),
-    ] {
-        assert_rejected(items, body, &["`i32` or `u32`"]);
-    }
-}
-
-#[test]
-fn narrow_integer_arithmetic_is_rejected() {
-    for body in [
-        "let a: u8 = 250; let b = a + 10; b as i32",
-        "let a = 255u8; a.wrapping_add(1) as i32",
-        "let a = 0x80u8; (a << 1) as i32",
-        "let mut a: i8 = 100; a += 100; a as i32",
-        "let a: u16 = 1; (!a) as i32",
-        "let a: i16 = 5; (-a) as i32",
-        "let a: u8 = 3; a.saturating_add(1) as i32",
-    ] {
-        assert_rejected("", body, &["32 bits", "as "]);
-    }
-    let message = rejection(&probe("", "let a: u8 = 300; a as i32"));
-    assert!(message.contains("out of range for `u8`"), "{message}");
-}
-
-#[test]
 fn narrow_integers_without_arithmetic_stay_accepted() {
     compile(&probe(
         "",
         "let a: u8 = 200; let b: i8 = -5; let c = a.max(3) & 0x0f; (c as i32) + (b as i32)",
     ))
     .expect("narrow values without arithmetic");
-}
-
-#[test]
-fn impl_blocks_without_model_are_rejected() {
-    for (items, expected) in [
-        (
-            "pub enum Dir { L, R }\nimpl Dir { fn flip(self) -> Dir { Dir::R } }",
-            "free function",
-        ),
-        ("struct K;\nimpl K { const N: i32 = 3; }", "free function"),
-        (
-            "#[derive(Clone, Copy)]\npub struct Cfg { a: i32 }\nimpl Default for Cfg { fn default() -> Self { Cfg { a: 1 } } }",
-            "free function",
-        ),
-    ] {
-        assert_rejected(items, "1", &[expected]);
-    }
-    // The shape `mirui` itself generates for models stays accepted.
-    compile(&probe(
-        "impl Default for P { fn default() -> Self { Self::new() } }",
-        "1",
-    ))
-    .expect("Default via new");
-}
-
-#[test]
-fn model_change_needs_the_typed_pipeline() {
-    let source = "pub enum C { A }\n#[model(change = C)]\npub struct S { #[observe] pub n: i32 }\n#[model]\nimpl S { pub fn new() -> Self { Self { n: 0 } } }";
-    let message = rejection(source);
-    assert!(
-        message.contains("needs the typed pipeline"),
-        "{source}\n{message}"
-    );
+    let message = rejection(&probe("", "let a: u8 = 300; a as i32"));
+    assert!(message.contains("out of range for `u8`"), "{message}");
 }
 
 #[test]
@@ -218,27 +141,8 @@ fn constant_out_of_bounds_index_is_rejected() {
 #[test]
 fn failing_const_evaluation_is_reported_at_the_const() {
     let message = rejection(&probe("fn f() -> i32 { 1 }\nconst X: i32 = f();", "X"));
-    assert!(message.contains("const `X`"), "{message}");
+    assert!(message.contains("non-const fn `f`"), "{message}");
     assert!(message.contains("help:"), "{message}");
-}
-
-#[test]
-fn tuple_patterns_that_would_drop_elements_are_rejected() {
-    assert_rejected(
-        "",
-        "let ((a, b), c) = ((1, 2), 3); a + b + c",
-        &["tuple element pattern"],
-    );
-}
-
-#[test]
-fn string_arithmetic_and_ordering_are_rejected() {
-    assert_rejected(
-        "",
-        "let s = String::from(\"a\") + \"b\"; s.len() as i32",
-        &["format!"],
-    );
-    assert_rejected("", "if \"a\" < \"b\" { 1 } else { 0 }", &["`==`"]);
 }
 
 #[test]

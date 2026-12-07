@@ -100,7 +100,7 @@ fn pages(
 }
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module.view().unwrap().find_function("pages#page").is_some(),
         "the typed pipeline owns `pages`"
@@ -360,11 +360,7 @@ fn tap_entity(app: &mut Headless, target: Entity) {
 
 #[test]
 fn page_event_handlers_capture_routes_like_native() {
-    let module = compile_with(
-        &Compiler::new().with_new_pipeline(),
-        page_events_mod::SOURCE,
-    )
-    .unwrap();
+    let module = compile_with(&Compiler::new(), page_events_mod::SOURCE).unwrap();
     assert!(
         module
             .view()

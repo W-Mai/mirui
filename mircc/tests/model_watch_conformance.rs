@@ -85,7 +85,7 @@ crate::dual_module!(meter {
 });
 
 fn dual() -> Dual {
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     Dual::with_compiler(
         &compiler,
         meter::SOURCE,

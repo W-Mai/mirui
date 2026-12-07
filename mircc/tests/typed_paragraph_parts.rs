@@ -33,7 +33,7 @@ crate::dual_module!(module {
 });
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module
             .view()
@@ -126,7 +126,7 @@ fn text_paths(world: &World) -> Vec<String> {
 
 #[test]
 fn text_paths_follow_the_paths_a_compose_makes_like_native() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), paths::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), paths::SOURCE).unwrap();
     assert!(
         module
             .view()
@@ -166,7 +166,7 @@ fn other_uses_of_the_compose_scope_are_rejected() {
             let parent = cx.parent();
             ui! { Text (\"here\") }
         }";
-    let Err(error) = Compiler::new().with_new_pipeline().compile_str(source) else {
+    let Err(error) = Compiler::new().compile_str(source) else {
         panic!("accepted `cx.parent()`");
     };
     let error = error.to_string();

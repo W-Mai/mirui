@@ -1208,7 +1208,6 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
     use mirvm::runtime::MirvmAppExt;
 
     let compiled = mircc::Compiler::new()
-        .with_new_pipeline()
         .with_module_name("metrics")
         .compile_str(
             r#"
@@ -1273,7 +1272,6 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
 
     let compile = |src: &str| {
         let out = mircc::Compiler::new()
-            .with_new_pipeline()
             .with_module_name("mig")
             .compile_str(src)
             .expect("compile");

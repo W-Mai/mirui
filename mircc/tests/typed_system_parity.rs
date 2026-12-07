@@ -23,7 +23,6 @@ fn entity(world: &mirui::ecs::World, name: &str) -> Entity {
 #[test]
 fn systems_run_alike_natively_and_in_the_vm() {
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();

@@ -65,8 +65,7 @@ crate::dual_module!(module {
 });
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         module
             .view()
@@ -156,7 +155,7 @@ fn unbounded_non_text_primary_value_is_rejected_like_native() {
         "#[compose(export)] pub fn bad() -> Entity { ui! { Text (42) } }",
         "#[compose(export)] pub fn bad() -> Entity { ui! { Button (42) } }",
     ] {
-        let Err(error) = Compiler::new().with_new_pipeline().compile_str(source) else {
+        let Err(error) = Compiler::new().compile_str(source) else {
             panic!("accepted {source}");
         };
         assert!(error.to_string().contains("String"), "{source}: {error}");

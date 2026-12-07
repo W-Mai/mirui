@@ -152,15 +152,15 @@ fn values_computed_from_parameters_are_not_dropped() {
 #[test]
 fn unsupported_attributes_are_positioned_errors() {
     for (body, diagnostic) in [
-        ("View (bg_color: missing)", "for `bg_color`"),
-        ("View (padding: missing)", "for `padding`"),
-        ("View (grow: true)", "for `grow`"),
-        ("View (align: missing)", "for `align`"),
-        ("View (wrap: missing)", "for `wrap`"),
-        ("View (width: missing)", "for `width`"),
-        ("View (gap: missing)", "for `row_gap`"),
-        ("View (border: (missing, 1))", "for `border_color`"),
-        ("View (class: missing)", "`class:` requires constant names"),
+        ("View (bg_color: missing)", "cannot find value `missing`"),
+        ("View (padding: missing)", "cannot find value `missing`"),
+        ("View (grow: true)", "Fixed: From<bool>"),
+        ("View (align: missing)", "cannot find value `missing`"),
+        ("View (wrap: missing)", "cannot find value `missing`"),
+        ("View (width: missing)", "cannot find value `missing`"),
+        ("View (gap: missing)", "cannot find value `missing`"),
+        ("View (border: (missing, 1))", "cannot find value `missing`"),
+        ("View (class: missing)", "cannot find value `missing`"),
         ("View (max_lines: 2)", "has no attribute `max_lines`"),
         (
             "Text (\"a\", normal_color: ColorToken::Primary)",
@@ -173,7 +173,7 @@ fn unsupported_attributes_are_positioned_errors() {
         ),
         (
             "Text (\"a\", capacity: missing)",
-            "requires a constant integer",
+            "cannot find value `missing`",
         ),
         (
             "View (frame: 4, width: 4)",
@@ -188,7 +188,7 @@ fn unsupported_attributes_are_positioned_errors() {
             "Text (\"a\", max_lines: 1, max_lines: 2)",
             "duplicate `max_lines`",
         ),
-        ("View (style: missing)", "non-preset `style:`"),
+        ("View (style: missing)", "cannot find value `missing`"),
         (
             "Button (\"a\", normal_color: ColorToken::Primary, normal_color: ColorToken::Primary)",
             "duplicate component property `normal_color`",
@@ -212,7 +212,7 @@ fn compose_calls_and_presets_reject_what_they_cannot_apply() {
     rejected(
         "const P: StylePreset<Text> = style!(max_lines: 1);\n\
          #[compose(export)] fn panel() { ui! { View (style: P) } }",
-        "applies only to `Text`",
+        "StylePreset: From<StylePreset<Text>>",
     );
     for body in ["child() [ Marker ]", "child() on Tap { }"] {
         rejected(
@@ -280,16 +280,10 @@ fn text_input_style_fields_reject_what_native_builds_reject() {
             "TextInput (lines: @width { 2 })",
             "`lines` does not support layout-responsive `@` binding",
         ),
-        (
-            "TextInput (lines: 256)",
-            "`lines` requires an integer from 0 to 255",
-        ),
-        (
-            "TextInput (lines: -1)",
-            "`lines` requires an integer from 0 to 255",
-        ),
-        ("TextInput (lines: 2.0)", "floating-point literal"),
-        ("TextInput (cursor_color: 1.5)", "floating-point literal"),
+        ("TextInput (lines: 256)", "out of range for `u8`"),
+        ("TextInput (lines: -1)", "cannot apply unary operator `-`"),
+        ("TextInput (lines: 2.0)", "expected `u8`, found `{float}`"),
+        ("TextInput (cursor_color: 1.5)", "ThemedColor: From<f64>"),
     ] {
         rejected(&module(body), diagnostic);
     }

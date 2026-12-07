@@ -24,8 +24,8 @@ fn component_fields_reject_float_literals_with_a_position() {
         let Err(error) = compile(body) else {
             panic!("accepted {body}");
         };
-        assert!(error.contains("floating-point literal"), "{body}: {error}");
-        assert!(error.contains(" (line "), "{body}: {error}");
+        assert!(error.contains("mismatched types"), "{body}: {error}");
+        assert!(error.contains("lib.rs:"), "{body}: {error}");
     }
 }
 

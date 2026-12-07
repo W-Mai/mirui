@@ -12,7 +12,7 @@ mod native;
 /// The fixture compiled by the role lowering and by the typed pipeline.
 fn compiled() -> [Module; 2] {
     let source = include_str!("fixtures/install_style_sheet.rs");
-    [Compiler::new(), Compiler::new().with_new_pipeline()]
+    [Compiler::new(), Compiler::new()]
         .map(|c| Module::from_mrvm(c.compile_str(source).unwrap().mrvm_bytes).unwrap())
 }
 
@@ -137,7 +137,7 @@ fn installers_reject_dynamic_class_rules() {
     ] {
         let source =
             format!("#[install(export)] fn setup(app: &mut Setup<'_>, size: i32) {{ {body} }}");
-        let Err(error) = Compiler::new().with_new_pipeline().compile_str(&source) else {
+        let Err(error) = Compiler::new().compile_str(&source) else {
             panic!("accepted {body}");
         };
         assert!(error.to_string().contains(diagnostic), "{error}");

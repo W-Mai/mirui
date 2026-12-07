@@ -17,7 +17,7 @@ fn new_pipeline_over_fixtures() {
         .filter(|p| p.extension().is_some_and(|x| x == "rs"))
         .collect();
     paths.sort();
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     let mut passed = 0;
     for path in &paths {
         let name = path.file_name().unwrap_or_default().to_string_lossy();

@@ -57,7 +57,7 @@ crate::dual_module!(module {
 });
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module
             .view()
@@ -118,7 +118,7 @@ fn layout_values_native_code_rejects_are_rejected() {
         ),
     ] {
         let source = format!("#[compose(export)] fn panel() -> Entity {{ {body} }}");
-        let Err(error) = Compiler::new().with_new_pipeline().compile_str(&source) else {
+        let Err(error) = Compiler::new().compile_str(&source) else {
             panic!("accepted {body}");
         };
         let error = error.to_string();

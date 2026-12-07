@@ -96,8 +96,7 @@ fn sheet() -> StyleSheet {
 
 #[test]
 fn bare_signal_reads_match_native_across_props_text_and_control_flow() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
     for name in [
         "props_and_text#spawn",
         "branches_and_param#spawn",
@@ -204,7 +203,7 @@ fn bare_dollar_on_plain_non_signal_values_is_rejected_like_native() {
         "#[compose(export)] pub fn bad() -> Entity { let n = 5; ui! { View (width: $ n) } }",
         "#[compose(export)] pub fn bad(n: i32) -> Entity { ui! { Text (text: $ n) } }",
     ] {
-        let Err(error) = Compiler::new().with_new_pipeline().compile_str(source) else {
+        let Err(error) = Compiler::new().compile_str(source) else {
             panic!("accepted {source}");
         };
         let msg = error.to_string();

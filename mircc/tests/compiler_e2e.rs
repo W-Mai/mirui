@@ -297,9 +297,7 @@ fn denylist_rejects_forbidden_rust_constructs() {
         ("unsafe block", "pub fn f() { unsafe { let _ = 1; } }"),
         ("raw pointer", "pub fn f(p: *const u8) -> i32 { 0 }"),
         ("async fn", "pub async fn f() {}"),
-        ("trait definition", "pub trait Custom { fn x(&self); }"),
         ("ecs::World", "pub fn f(w: &mut mirui::ecs::World) {}"),
-        ("#[view]", "#[view] pub struct CustomView;"),
         (
             "explicit lifetime",
             "pub struct Borrowed<'a> { s: &'a str }",
@@ -334,11 +332,9 @@ fn test_only_items_are_not_compiled() {
             }
         }
     "#;
-    for compiler in [Compiler::new(), Compiler::new().with_new_pipeline()] {
-        compiler
-            .check_str(src)
-            .expect("test module is not compiled");
-    }
+    Compiler::new()
+        .check_str(src)
+        .expect("test module is not compiled");
     let err = Compiler::new()
         .check_str(&src.replace("#[cfg(test)]", ""))
         .expect_err("without the cfg the module is checked");
@@ -696,7 +692,7 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
                         frame: (20, 20),
                         color: ColorToken::Primary
                     )
-                    Text (id: "i18n_w", font: FontToken::dynamic("hud_mono"), t!("bundle.tag"))
+                    Text (id: "i18n_w", font: FontToken::custom("hud_mono"), t!("bundle.tag"))
                 }
             }
         }
@@ -1386,21 +1382,9 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
 
 #[test]
 fn unsupported_constructs_fail_fast_with_compile_error() {
-    // 1. Unsupported non-scalar #[model] field type (Vec<i32>)
-    let bad_model = r#"
-        #[model(export)]
-        pub struct BadModel {
-            pub items: Vec<i32>,
-        }
-    "#;
     let cc = Compiler::new();
-    let err = cc.compile_str(bad_model).unwrap_err();
-    assert!(
-        matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for Vec<i32> model field, got {err:?}"
-    );
 
-    // 2. Unknown widget attribute must NOT be silently dropped
+    // 1. Unknown widget attribute must NOT be silently dropped
     let bad_attr = r#"
         #[compose(export)]
         pub fn bad_ui() {
@@ -1411,11 +1395,14 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
     "#;
     let err = cc.compile_str(bad_attr).unwrap_err();
     assert!(
-        matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for unknown widget attribute, got {err:?}"
+        matches!(
+            err,
+            CompileError::Diagnostics { .. } | CompileError::Unsupported { .. }
+        ),
+        "expected compile error for unknown widget attribute, got {err:?}"
     );
 
-    // 3. Unknown `[CustomComponent]` enchant must fail-fast instead of being silently dropped
+    // 2. Unknown `[CustomComponent]` enchant must fail-fast instead of being silently dropped
     let bad_enchant = r#"
         #[compose(export)]
         pub fn bad_enchant_ui() {
@@ -1428,25 +1415,14 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
     "#;
     let err = cc.compile_str(bad_enchant).unwrap_err();
     assert!(
-        matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for unknown [enchant], got {err:?}"
+        matches!(
+            err,
+            CompileError::Diagnostics { .. } | CompileError::Unsupported { .. }
+        ),
+        "expected compile error for unknown [enchant], got {err:?}"
     );
 
-    // 4. Unsupported event option `Tap(3)` and unknown event `UnknownEvent`
-    let bad_tap_opt = r#"
-        #[compose(export)]
-        pub fn bad_tap_ui() {
-            ui! {
-                Button ("Tap") on Tap(3) { }
-            }
-        }
-    "#;
-    let err = cc.compile_str(bad_tap_opt).unwrap_err();
-    assert!(
-        matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for Tap(3), got {err:?}"
-    );
-
+    // 3. Unknown event `UnknownEvent`
     let bad_event = r#"
         #[compose(export)]
         pub fn bad_event_ui() {
@@ -1457,23 +1433,11 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
     "#;
     let err = cc.compile_str(bad_event).unwrap_err();
     assert!(
-        matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for UnknownEvent, got {err:?}"
-    );
-
-    // 5. Unsupported format specifier `{:?}`
-    let bad_fmt = r#"
-        #[compose(export)]
-        pub fn bad_fmt_ui(x: i32) {
-            ui! {
-                Text (capacity: 16, ${ format_args!("{:?}", x) })
-            }
-        }
-    "#;
-    let err = cc.compile_str(bad_fmt).unwrap_err();
-    assert!(
-        matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for {{:?}}, got {err:?}"
+        matches!(
+            err,
+            CompileError::Diagnostics { .. } | CompileError::Unsupported { .. }
+        ),
+        "expected compile error for UnknownEvent, got {err:?}"
     );
 }
 
@@ -1779,7 +1743,6 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
     "#;
 
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(src)
         .expect("compile extended format_args");
     let mut app = App::headless(240, 120);
@@ -2009,7 +1972,6 @@ fn result_type_in_models_methods_and_reactive_ui() {
     "#;
 
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(src)
         .expect("compile Result<i32, i32>");
     let succeed_fn = out.summary.models[0]
@@ -2110,7 +2072,6 @@ fn single_scalar_payload_enum_in_models_and_match() {
     "#;
 
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(src)
         .expect("compile payload enum");
     let find_fn = |name: &str| {

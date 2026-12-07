@@ -434,7 +434,7 @@ crate::dual_module!(module {
 });
 
 fn typed() -> Compiler {
-    Compiler::new().with_new_pipeline()
+    Compiler::new()
 }
 
 /// The transform props put on every widget under `root`, depth first.

@@ -1,9 +1,5 @@
-//! Opt-in compilation through the typed front end (`miril::infer`) and the
+//! Compilation through the typed front end (`miril::infer`) and the
 //! slot-model code generator ([`crate::codegen`]).
-//!
-//! Internal scaffolding while the new pipeline replaces `lower`; selected with
-//! [`Compiler::with_new_pipeline`](crate::Compiler::with_new_pipeline) or
-//! `mircc --new-pipeline`.
 
 use std::collections::BTreeMap;
 use std::path::Path;

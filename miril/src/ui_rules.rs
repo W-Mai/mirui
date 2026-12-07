@@ -175,8 +175,13 @@ impl<'widget> AttributeRules<'widget> {
                 "duplicate `{name}` attribute (already set by `border`)"
             ));
         }
-        self.fields
-            .extend(fields_by_name(name).map(|field| field.key));
+        for field in fields_by_name(name) {
+            if !self.fields.insert(field.key)
+                && field.target == mirui_schema::style::StyleTarget::Layout
+            {
+                return error(format!("duplicate `{}` attribute", field.key));
+            }
+        }
 
         if is_capacity_attr(self.widget, name) {
             if self.once.contains(name) {

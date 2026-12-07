@@ -141,10 +141,7 @@ fn tap(world: &mut mirui::ecs::World, name: &str) {
 /// The role lowering and the typed pipeline, which binds the
 /// `animated!` signal in the value's own layout.
 fn compilers() -> [mircc::Compiler; 2] {
-    [
-        mircc::Compiler::new(),
-        mircc::Compiler::new().with_new_pipeline(),
-    ]
+    [mircc::Compiler::new(), mircc::Compiler::new()]
 }
 
 #[test]

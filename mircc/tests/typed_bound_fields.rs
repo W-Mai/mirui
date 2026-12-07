@@ -165,9 +165,7 @@ fixture! {
 
 fn typed_module() -> Module {
     use mirui::api::NativeApi;
-    let compiler = Compiler::new()
-        .with_new_pipeline()
-        .with_api(ext_bound::ExtBound::description());
+    let compiler = Compiler::new().with_api(ext_bound::ExtBound::description());
     let module = support::conformance::compile_with(&compiler, module::SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
@@ -356,9 +354,7 @@ fn animated_component_fields_match_native() {
 #[test]
 fn field_writes_native_code_rejects_are_rejected() {
     use mirui::api::NativeApi;
-    let compiler = Compiler::new()
-        .with_new_pipeline()
-        .with_api(ext_bound::ExtBound::description());
+    let compiler = Compiler::new().with_api(ext_bound::ExtBound::description());
     for (attr, expected) in [
         ("rotate: 3", "`rotate`"),
         ("count: 3", "u32"),

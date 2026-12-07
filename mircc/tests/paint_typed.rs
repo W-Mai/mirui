@@ -245,8 +245,8 @@ fn draw(painter: Painter, app: &mut Headless) -> (Vec<u8>, usize) {
 
 #[test]
 fn typed_paint_functions_draw_as_native_ones_do() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), native::SOURCE)
-        .unwrap_or_else(|error| panic!("{error}"));
+    let module =
+        compile_with(&Compiler::new(), native::SOURCE).unwrap_or_else(|error| panic!("{error}"));
     let view = module.view().expect("a module");
     let mut vm = app();
     let id = vm.load_module(&module).expect("load").id();
@@ -321,7 +321,7 @@ fn undescribed_paint_items_are_refused_with_their_help() {
              use mirui::ui::view::PaintCtx;\n\
              pub fn paint(ctx: &mut PaintCtx) {{ {body} }}"
         );
-        let error = compile_with(&Compiler::new().with_new_pipeline(), &source)
+        let error = compile_with(&Compiler::new(), &source)
             .err()
             .unwrap_or_else(|| panic!("{body} compiled"))
             .to_string();

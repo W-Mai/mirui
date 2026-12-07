@@ -69,7 +69,7 @@ crate::dual_module!(module {
 });
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module
             .view()
@@ -222,7 +222,7 @@ fn handlers_and_events_that_are_not_ones_are_rejected() {
             ["unknown event `EVENT`", "no event `Color::EVENT`"],
         ),
     ] {
-        for compiler in [Compiler::new(), Compiler::new().with_new_pipeline()] {
+        for compiler in [Compiler::new(), Compiler::new()] {
             let Err(error) = compiler.compile_str(source) else {
                 panic!("accepted {source}");
             };

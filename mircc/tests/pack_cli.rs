@@ -95,7 +95,7 @@ pub fn panel(hud: model!(Hud)) {
         Column (id: "root_box", width: Dimension::px(180), height: Dimension::px(90)) {
             Image (id: "bg_img", src: "gauge_bg", frame: (4, 2))
             Image (id: "bolt_w", src: "bolt_icon", frame: (12, 12), color: ColorToken::Primary)
-            Text (id: "title_w", font: FontToken::dynamic("hud_mono"), t!("hud.title"))
+            Text (id: "title_w", font: FontToken::custom("hud_mono"), t!("hud.title"))
             Text (id: "rpm_w", text: ${ format!("RPM {}", hud.rpm()) })
         }
     }

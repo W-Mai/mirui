@@ -156,7 +156,7 @@ fn compiler_rejects_vm_only_animation_syntax() {
     }
 
     let source = include_str!("fixtures/animate_parity.rs").replace("PlayMode::Once,", "");
-    let Err(error) = Compiler::new().with_new_pipeline().compile_str(&source) else {
+    let Err(error) = Compiler::new().compile_str(&source) else {
         panic!("accepted four-argument Tween::new");
     };
     assert!(

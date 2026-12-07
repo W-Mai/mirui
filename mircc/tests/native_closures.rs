@@ -55,7 +55,7 @@ mod calls {
     });
 
     fn dual() -> Dual {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -124,7 +124,7 @@ fn a_trap_in_the_closure_aborts_the_callback() {
             }
         }
     "#;
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     let module = compile_with(&compiler, SOURCE).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 80);
     app.with_default_widgets();
@@ -147,7 +147,7 @@ fn diagnostics(body: &str) -> String {
     let source = format!(
         "#[model(export)]\npub struct P {{ pub v: i32 }}\n#[model]\nimpl P {{\n    pub fn new() -> Self {{ Self {{ v: 0 }} }}\n    pub fn run(&mut self) {{\n{body}\n    }}\n}}\n"
     );
-    match Compiler::new().with_new_pipeline().compile_str(&source) {
+    match Compiler::new().compile_str(&source) {
         Ok(_) => String::new(),
         Err(error) => error.to_string(),
     }

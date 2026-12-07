@@ -153,7 +153,6 @@ fn has<C: Component>(aot: &World, vm: &World, name: &str) {
 /// `source` compiled by the typed pipeline, which owns `compose`.
 fn typed(compiler: mircc::Compiler, source: &str, compose: &str) -> Module {
     let compiled = compiler
-        .with_new_pipeline()
         .compile_str(source)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
@@ -443,10 +442,7 @@ fn id_lookups_native_code_rejects_are_rejected() {
         let source = format!(
             "#[compose(export)] pub fn dynamic(number: i32) -> Entity {{ ui! {{ Column () {{ {body} View (id: \"card17\") }} }} }}"
         );
-        let Err(error) = mircc::Compiler::new()
-            .with_new_pipeline()
-            .compile_str(&source)
-        else {
+        let Err(error) = mircc::Compiler::new().compile_str(&source) else {
             panic!("accepted {body}");
         };
         let error = error.to_string();

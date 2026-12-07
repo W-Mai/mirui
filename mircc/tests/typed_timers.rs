@@ -75,7 +75,7 @@ crate::dual_module!(module {
 fn typed_timers_fire_on_the_native_schedule() {
     // The role lowering rejects the labeled blocks, so this compiles only
     // when the typed pipeline owns both timers.
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
 
     let mut native: Headless = App::headless(80, 40);
     native.with_default_widgets().with_default_systems();

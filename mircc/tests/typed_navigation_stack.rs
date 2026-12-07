@@ -204,7 +204,6 @@ fn navigation_stack_single_slot_route_matches_native_push_pop_clear_and_tap() {
 
     let out = Compiler::new()
         .with_module_name("nav_single")
-        .with_new_pipeline()
         .compile_str(single_slot_nav::SOURCE)
         .unwrap_or_else(|e| panic!("compile failed:\n{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).expect("verify module");
@@ -436,7 +435,6 @@ fn navigation_stack_multi_slot_route_and_reactive_transition_match_native() {
 
     let out = Compiler::new()
         .with_module_name("nav_multi")
-        .with_new_pipeline()
         .compile_str(multi_slot_nav::SOURCE)
         .unwrap_or_else(|e| panic!("compile failed:\n{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).expect("verify module");

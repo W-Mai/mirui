@@ -71,10 +71,7 @@ fn update_rejects_what_native_rejects_or_cannot_run() {
             }}
             "#
         );
-        let error = Compiler::new()
-            .with_new_pipeline()
-            .compile_str(&source)
-            .expect_err(callback);
+        let error = Compiler::new().compile_str(&source).expect_err(callback);
         assert!(
             error.to_string().contains(diagnostic),
             "{callback}: {error}"
@@ -84,7 +81,7 @@ fn update_rejects_what_native_rejects_or_cannot_run() {
 
 #[test]
 fn each_instantiation_reads_and_writes_its_own_type_like_native() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module
             .view()

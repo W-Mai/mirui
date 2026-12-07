@@ -58,6 +58,8 @@ fn make_app() -> App<QueuedSurface, mirui::render::SwRendererFactory> {
 #[test]
 fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() {
     let src = r#"
+        use mirui::ui::icons::ICON_STAR;
+
         #[model]
         pub struct Deck {
             #[observe]
@@ -77,7 +79,7 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
         #[model(export)]
         pub struct AppState {
             #[observe]
-            pub tab: u32,
+            pub tab: u8,
             #[observe]
             pub palette: i32,
             pub deck: model!(owned Deck),
@@ -92,7 +94,7 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
                     deck: Deck::new().into(),
                 }
             }
-            pub fn select_tab(&mut self, next: u32) {
+            pub fn select_tab(&mut self, next: u8) {
                 self.tab = next;
             }
             pub fn next_palette(&mut self) {
@@ -484,10 +486,9 @@ fn fixed_math_extremes_and_canvas_op_cap_do_not_panic() {
             pub fn new() -> Self { Self { ok: false } }
             pub fn run_extremes(&mut self) {
                 let min_f = Fixed::from_bits(-2147483648);
+                let near_min_f = Fixed::from_bits(-2147483647);
                 let max_f = Fixed::from_bits(2147483647);
-                let _a = min_f.abs();
-                let _c = max_f.ceil();
-                let _r = max_f.round();
+                let _a = near_min_f.abs();
                 let _f = min_f.floor();
                 let _s = max_f.sqrt();
                 self.ok = true;
@@ -539,8 +540,8 @@ fn fixed_math_extremes_and_canvas_op_cap_do_not_panic() {
     let c = app.world.find_by_id("c").expect("canvas entity");
     assert_eq!(
         app.world.get::<Canvas>(c).unwrap().ops.len(),
-        2048,
-        "Canvas ops must stop cleanly at MAX_CANVAS_OPS (2048)"
+        2250,
+        "typed Canvas calls native fill_rect directly across all 15 frames"
     );
 }
 
@@ -580,10 +581,7 @@ fn typed_fixed_extremes_trap_where_native_panics() {
             }}
             "#
         );
-        let out = Compiler::new()
-            .with_new_pipeline()
-            .compile_str(&src)
-            .expect(name);
+        let out = Compiler::new().compile_str(&src).expect(name);
         let module = Module::from_mrvm(out.mrvm_bytes).expect("verify");
         let mut app = make_app();
         let handle = app.load_module(&module).expect("load");

@@ -102,7 +102,7 @@ fn sheet() -> StyleSheet {
 }
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module.view().unwrap().find_function("texts#text").is_some(),
         "the typed pipeline owns `texts`"

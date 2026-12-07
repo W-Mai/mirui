@@ -127,8 +127,9 @@ impl Lowerer {
     }
 
     /// The slot count of field `index` of the component `name` when the
-    /// typed pipeline compiles the module and holds that field as a plain
-    /// value of more than one slot, or of one slot with no scalar form.
+    /// typed pipeline holds that field as consecutive plain slots
+    /// (`!matches!(repr, Ok(Repr::Direct))`: `Option`, `Result`, user `Adt`,
+    /// or any multi-slot value such as `Transition` or `Motion`).
     fn typed_plain_field_slots(&self, name: &str, index: usize) -> Option<u16> {
         let (tp, apis) = self.typed.as_ref()?;
         let adt = tp.adts.iter().find(|a| {
@@ -137,11 +138,23 @@ impl Lowerer {
         })?;
         let ty = &adt.variants.first()?.fields.get(index)?.ty;
         let catalog = mirui_schema::api::SliceCatalog(apis);
-        crate::layout::Layout::new(tp)
+        let slots = crate::layout::Layout::new(tp)
             .with_catalog(&catalog)
             .slots(ty)
             .ok()
-            .filter(|&n| n > 0)
+            .filter(|&n| n > 0)?;
+        let is_plain = slots != 1
+            || matches!(
+                ty,
+                miril::thir::Ty::Option(_)
+                    | miril::thir::Ty::Result(_, _)
+                    | miril::thir::Ty::Adt(_)
+                    | miril::thir::Ty::Generic(_, _)
+                    | miril::thir::Ty::Tuple(_)
+                    | miril::thir::Ty::Array(_, _)
+                    | miril::thir::Ty::Ref(_, _)
+            );
+        is_plain.then_some(slots)
     }
 
     /// One plain schema field per slot of a value the typed pipeline holds.
@@ -199,12 +212,11 @@ impl Lowerer {
                     .ident
                     .as_ref()
                     .map_or_else(|| index.to_string(), ToString::to_string);
+                if let Some(slots) = self.typed_plain_field_slots(&name, index) {
+                    self.plain_component_slots(&field_name, slots, &mut wire, &mut fields);
+                    continue;
+                }
                 let Type::Path(field_path) = &field.ty else {
-                    // A model handle the typed pipeline holds as one slot.
-                    if let Some(slots) = self.typed_plain_field_slots(&name, index) {
-                        self.plain_component_slots(&field_name, slots, &mut wire, &mut fields);
-                        continue;
-                    }
                     return Err(invalid("requires scalar fields"));
                 };
                 let optional = field_path
@@ -229,7 +241,13 @@ impl Lowerer {
                     .unwrap_or_default();
                 let ty = match tail.as_str() {
                     "bool" | "i32" | "u32" | "Fixed" | "Color" | "ColorToken" | "Dimension"
-                    | "Entity" | "Transition" | "Str" => self.resolve_expr_ty(&tail),
+                    | "Entity" | "Transition" | "Str" | "String" => {
+                        if tail == "String" {
+                            ExprTy::Str
+                        } else {
+                            self.resolve_expr_ty(&tail)
+                        }
+                    }
                     _ => self
                         .enums
                         .get(&local_component_key(prefix, &scalar))
@@ -239,15 +257,6 @@ impl Lowerer {
                         })
                         .map_or(ExprTy::Unknown, |meta| ExprTy::Enum(meta.type_id)),
                 };
-                if ty == ExprTy::Unknown
-                    && !optional
-                    && let Some(slots) = self.typed_plain_field_slots(&name, index)
-                {
-                    // A multi-slot plain value the typed pipeline holds: one
-                    // plain schema field per slot.
-                    self.plain_component_slots(&field_name, slots, &mut wire, &mut fields);
-                    continue;
-                }
                 let wire_tag = match ty {
                     ExprTy::Bool => ValTag::Bool,
                     ExprTy::I32 => ValTag::I32,

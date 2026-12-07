@@ -17,8 +17,7 @@ mod native;
 const SOURCE: &str = include_str!("fixtures/typed_model_handles.rs");
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), SOURCE)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let module = compile_with(&Compiler::new(), SOURCE).unwrap_or_else(|e| panic!("{e}"));
     let view = module.view().unwrap();
     assert!(
         view.find_function("panel#component").is_some(),

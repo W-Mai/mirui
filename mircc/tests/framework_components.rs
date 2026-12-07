@@ -231,7 +231,7 @@ fn state(world: &World) -> Vec<String> {
 }
 
 fn compiler() -> Compiler {
-    Compiler::new().with_new_pipeline()
+    Compiler::new()
 }
 
 fn vm_app() -> (Headless, mirvm::ModuleHandle) {

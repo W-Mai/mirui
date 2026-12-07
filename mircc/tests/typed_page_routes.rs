@@ -80,7 +80,7 @@ fn styles(world: &World, root: Entity) -> Vec<String> {
 
 #[test]
 fn wide_routes_reach_their_pages() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module.view().unwrap().find_function("trip#page").is_some(),
         "the typed pipeline owns `trip`"

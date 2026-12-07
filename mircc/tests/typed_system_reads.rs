@@ -90,7 +90,7 @@ fn entity(world: &World, id: &str) -> Entity {
 
 #[test]
 fn compose_component_reads_run_like_native() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for target in ["fast", "plain"] {
         let mut native: Headless = App::headless(40, 20);
         native.with_default_widgets();
@@ -126,7 +126,7 @@ fn compose_component_reads_run_like_native() {
 
 #[test]
 fn resource_references_and_row_patterns_run_like_native() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for (motion, focused) in [(MotionPolicy::Reduced, true), (MotionPolicy::Normal, false)] {
         let mut native: Headless = App::headless(40, 20);
         native.with_default_widgets();
@@ -186,7 +186,7 @@ fn misplaced_reads_and_conflicting_access_are_rejected() {
             "&MotionPolicy",
         ),
     ] {
-        let Err(error) = Compiler::new().with_new_pipeline().compile_str(source) else {
+        let Err(error) = Compiler::new().compile_str(source) else {
             panic!("accepted {source}");
         };
         let error = error.to_string();

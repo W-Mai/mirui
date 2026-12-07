@@ -158,7 +158,6 @@ fn lazy_list_create_cell_rebinds_and_updates_like_native() {
     // --- VM (typed pipeline) ---
     let out = Compiler::new()
         .with_module_name("typed_lazy_list")
-        .with_new_pipeline()
         .compile_str(list_mod::SOURCE)
         .unwrap_or_else(|e| panic!("compile failed:\n{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).expect("verify module");

@@ -239,7 +239,6 @@ fn text_of(world: &World, id: &str) -> String {
 #[test]
 fn compose_corners_match_native() {
     let compiled = Compiler::new()
-        .with_new_pipeline()
         .compile_str(module::SOURCE)
         .expect("compile typed corners");
     assert_eq!(
@@ -358,14 +357,13 @@ fn compose_corners_match_native() {
 fn glass_theme_preset_compiles_with_zero_blueprints() {
     let source = include_str!("../../docs/examples/mirvm-playground/src/presets/glass_theme.rs");
     let compiled = Compiler::new()
-        .with_new_pipeline()
         .compile_str(source)
         .expect("compile glass_theme.rs with new pipeline");
     assert_eq!(
         compiled.summary.blueprint_count, 0,
         "glass_theme.rs must compile with 0 blueprints"
     );
-    let module = compile_with(&Compiler::new().with_new_pipeline(), source).unwrap();
+    let module = compile_with(&Compiler::new(), source).unwrap();
     assert!(
         module
             .view()

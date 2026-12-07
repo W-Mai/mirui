@@ -26,7 +26,6 @@ fn entity(world: &mirui::ecs::World, name: &str) -> Entity {
 #[test]
 fn motions_in_components_step_and_retire_like_native() {
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();

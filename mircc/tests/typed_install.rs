@@ -96,7 +96,7 @@ crate::dual_module!(module {
 fn typed_installers_register_like_native() {
     // The role lowering rejects the labeled block, so this compiles only
     // when the typed pipeline owns the installer.
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for level in [1, 5] {
         let mut native: Headless = App::headless(20, 20);
         native.with_default_systems();
@@ -131,7 +131,7 @@ fn typed_installers_register_like_native() {
 
 #[test]
 fn typed_installers_install_run_time_style_sheets_like_native() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for red in [0, 200] {
         let mut native: Headless = App::headless(40, 20);
         native.with_default_systems();

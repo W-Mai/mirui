@@ -247,10 +247,7 @@ fn every_builtin_theme_token_reaches_the_style() {
     }
     source.push_str("} } }");
 
-    let output = mircc::Compiler::new()
-        .with_new_pipeline()
-        .compile_str(&source)
-        .unwrap();
+    let output = mircc::Compiler::new().compile_str(&source).unwrap();
     let module = mirvm::Module::from_mrvm(output.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 32);
     let root = app.spawn_root().id();

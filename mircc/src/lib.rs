@@ -53,7 +53,6 @@ pub struct Compiler {
     module_name: Option<String>,
     extensions: Vec<&'static ExtensionSchema>,
     native_apis: Vec<&'static mirui_schema::api::ApiDescription>,
-    new_pipeline: bool,
 }
 
 impl Compiler {
@@ -95,25 +94,6 @@ impl Compiler {
     /// The native API descriptions registered on this compiler.
     pub fn api_catalog(&self) -> mirui_schema::api::SliceCatalog<'_> {
         mirui_schema::api::SliceCatalog(&self.native_apis)
-    }
-
-    /// Compile plain functions and const / static items through the typed
-    /// front end and slot-model code generator, inside the same module;
-    /// its diagnostics then gate compilation.
-    #[doc(hidden)]
-    pub fn with_new_pipeline(mut self) -> Self {
-        self.new_pipeline = true;
-        self
-    }
-
-    /// Run only the typed front end and return every diagnostic.
-    #[doc(hidden)]
-    pub fn check_new_pipeline_file(
-        &self,
-        path: impl AsRef<Path>,
-    ) -> Result<miril::infer::FrontendOutput, CompileError> {
-        let apis = new_pipeline::catalog_apis(&self.native_apis);
-        new_pipeline::check(&new_pipeline::Input::File(path.as_ref()), &apis)
     }
 
     /// Register multiple host plugin [`ExtensionSchema`] descriptors.
@@ -195,20 +175,16 @@ impl Compiler {
         program: &graph::ProgramIr,
         input: new_pipeline::Input<'_>,
     ) -> Result<CompileOutput, CompileError> {
-        let lowered = if self.new_pipeline {
-            let apis = new_pipeline::catalog_apis(&self.native_apis);
-            let typed = new_pipeline::program(&input, &apis)?;
-            lower::lower_program_typed(
-                program,
-                &self.extensions,
-                lower::Typed {
-                    program: &typed,
-                    apis: &apis,
-                },
-            )?
-        } else {
-            lower::lower_program_with_extensions(program, &self.extensions)?
-        };
+        let apis = new_pipeline::catalog_apis(&self.native_apis);
+        let typed = new_pipeline::program(&input, &apis)?;
+        let lowered = lower::lower_program_typed(
+            program,
+            &self.extensions,
+            lower::Typed {
+                program: &typed,
+                apis: &apis,
+            },
+        )?;
         let bind_rs = bindgen::generate_bind_rs(&lowered.summary);
         Ok(CompileOutput {
             mrvm_bytes: lowered.mrvm_bytes,

@@ -80,7 +80,6 @@ fn canvas_drawing_matches_native() {
     native.add_system(native::draw::system());
 
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();

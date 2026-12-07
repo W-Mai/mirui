@@ -37,7 +37,7 @@ crate::dual_module!(module {
 
 #[test]
 fn wider_parameter_types_read_like_native() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     assert!(
         module
             .view()
@@ -114,7 +114,7 @@ fn module_and_string_parameters_compile_typed() {
             }
         }
     "#;
-    let module = compile_with(&Compiler::new().with_new_pipeline(), source).unwrap();
+    let module = compile_with(&Compiler::new(), source).unwrap();
     assert!(
         module
             .view()

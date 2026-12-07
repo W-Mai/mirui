@@ -91,7 +91,7 @@ crate::dual_module!(module {
 });
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     let view = module.view().unwrap();
     for f in ["panel#compose_arg", "bar#spawn", "labelled#spawn"] {
         assert!(
@@ -166,7 +166,7 @@ fn compose_calls_native_code_cannot_run_alike_are_rejected() {
             {callee}
             #[compose(export)] fn panel(m: model!(M)) -> Entity {{ {body} }}"
         );
-        let Err(error) = Compiler::new().with_new_pipeline().compile_str(&source) else {
+        let Err(error) = Compiler::new().compile_str(&source) else {
             panic!("accepted {body}");
         };
         let error = error.to_string();

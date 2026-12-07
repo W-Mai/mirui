@@ -41,10 +41,7 @@ fn focus(world: &mut mirui::ecs::World, target: Entity) {
 
 #[test]
 fn executes_queries_and_commands_and_reuses_warmed_storage() {
-    let out = Compiler::new()
-        .with_new_pipeline()
-        .compile_str(SOURCE)
-        .unwrap();
+    let out = Compiler::new().compile_str(SOURCE).unwrap();
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
     app.with_default_widgets();
@@ -256,10 +253,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
         .replace("moving", "sibling_moving")
         .replace("hidden", "sibling_hidden")
         .replace("group", "sibling_group");
-    let sibling_out = Compiler::new()
-        .with_new_pipeline()
-        .compile_str(&sibling_source)
-        .unwrap();
+    let sibling_out = Compiler::new().compile_str(&sibling_source).unwrap();
     let sibling_module = Module::from_mrvm(sibling_out.mrvm_bytes).unwrap();
     let sibling = VmRuntime::instantiate_module(&mut app.world, &sibling_module).unwrap();
     VmRuntime::mount(&mut app.world, root, sibling, "panel", &[]).unwrap();
@@ -325,11 +319,7 @@ fn rejects_conflicting_and_read_only_access() {
             "cannot assign through a `&` reference",
         ),
     ] {
-        let result = Compiler::new()
-            .with_new_pipeline()
-            .compile_str(source)
-            .err()
-            .unwrap();
+        let result = Compiler::new().compile_str(source).err().unwrap();
         assert!(result.to_string().contains(error), "{result}");
     }
 }
@@ -357,10 +347,7 @@ fn computed_rects_are_written_in_place_as_natively() {
             }
         }
     "#;
-    let out = Compiler::new()
-        .with_new_pipeline()
-        .compile_str(source)
-        .unwrap();
+    let out = Compiler::new().compile_str(source).unwrap();
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
     app.with_default_widgets();
@@ -484,10 +471,7 @@ fn typed_native_insert_checks_ownership() {
             if let Some(e) = focus.focused { c.insert(e, HitTarget); }
         }
     "#;
-    let out = Compiler::new()
-        .with_new_pipeline()
-        .compile_str(TYPED)
-        .unwrap();
+    let out = Compiler::new().compile_str(TYPED).unwrap();
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 32);
     let root = app.spawn_root().id();

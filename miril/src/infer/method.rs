@@ -448,6 +448,33 @@ impl FnCx<'_, '_> {
                 ty
             }
             item => {
+                if let CallableRef::ModelMethod {
+                    model: d,
+                    item: method,
+                } = item
+                    && let ExprKind::Field(base, _) = &recv.kind
+                    && let Some(reason) = match &base.kind {
+                        ExprKind::Deref(inner)
+                            if matches!(self.vars.shallow(&inner.ty), Ty::Ref(false, _)) =>
+                        {
+                            Some("cannot mutate an owned model field through `&self`".to_string())
+                        }
+                        _ => self.immutable_reason(base),
+                    }
+                    && (method.receiver == Receiver::RefMut
+                        || d.prepared
+                            .iter()
+                            .any(|p| p.name == method.name && p.receiver == Receiver::RefMut))
+                {
+                    self.error(
+                        codes::IMMUTABLE_ASSIGN,
+                        span,
+                        format!(
+                            "cannot call mutating method `{name}` on owned model field: {reason}"
+                        ),
+                    );
+                    return err_expr(span);
+                }
                 let turbofish = (!m.args.is_empty()).then_some(m.args);
                 return self.native_call_with(
                     namespace,

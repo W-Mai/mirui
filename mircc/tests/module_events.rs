@@ -82,7 +82,7 @@ mod declared {
 
     #[test]
     fn module_events_reach_handlers_in_native_order() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -105,7 +105,7 @@ mod declared {
     #[test]
     fn typed_handlers_emit_and_read_module_events() {
         use mirvm::format::{Inst, Op};
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let module =
             super::compile_with(&compiler, module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
         let view = module.view().unwrap();
@@ -193,7 +193,7 @@ mod implemented {
 
     #[test]
     fn a_native_event_impl_declares_a_module_event() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -212,7 +212,7 @@ mod implemented {
     /// The typed pipeline holds both handlers of the native-form event.
     #[test]
     fn typed_handlers_take_the_native_form_event() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let module =
             super::compile_with(&compiler, module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
         let view = module.view().unwrap();
@@ -225,7 +225,6 @@ mod implemented {
 #[test]
 fn other_event_impls_are_rejected() {
     let error = Compiler::new()
-        .with_new_pipeline()
         .compile_str(
             "pub struct Poke { pub n: i32 }\n\
              impl Event for Poke { type Route = EntityBubble; type Source = EntitySource; type Options = (); }\n",
@@ -281,7 +280,7 @@ fn a_reload_leaves_no_listener_of_the_old_revision() {
             "#
         )
     };
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     let compile = |n| compile_with(&compiler, &source(n)).unwrap_or_else(|e| panic!("{e}"));
     let mut app: Headless = App::headless(160, 80);
     app.with_default_widgets();
@@ -478,9 +477,7 @@ const DESCRIBED: &str = r#"
 #[test]
 fn described_events_emit_and_handle_in_native_order() {
     use mirui::api::NativeApi;
-    let compiler = Compiler::new()
-        .with_new_pipeline()
-        .with_api(ext_ev::ExtEv::description());
+    let compiler = Compiler::new().with_api(ext_ev::ExtEv::description());
     let module = compile_with(&compiler, DESCRIBED).unwrap_or_else(|e| panic!("{e}"));
 
     let mut native: Headless = App::headless(160, 80);
@@ -534,9 +531,7 @@ fn a_bubbling_event_that_is_not_a_gesture_is_rejected() {
             }
         }
     "#;
-    let compiler = Compiler::new()
-        .with_new_pipeline()
-        .with_api(ext_ev::ExtEv::description());
+    let compiler = Compiler::new().with_api(ext_ev::ExtEv::description());
     let error = compile_with(&compiler, source)
         .expect_err("rejected")
         .to_string();

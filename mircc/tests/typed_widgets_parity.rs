@@ -161,8 +161,7 @@ fn image_manager() -> ResourceManager<Texture<'static>> {
 }
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         module
             .view()
@@ -369,8 +368,8 @@ crate::dual_module!(icon_module {
 
 #[test]
 fn builtin_icons_and_icon_widget_match_native_pixels() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), icon_module::SOURCE)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let module =
+        compile_with(&Compiler::new(), icon_module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         module
             .view()

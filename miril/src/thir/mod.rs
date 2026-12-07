@@ -384,6 +384,9 @@ pub struct WidgetNode {
     pub events: Vec<UiEvent>,
     /// `on CreatePage(|ev| ui!(..))` of a page widget.
     pub pages: Option<Box<PageBuild>>,
+    /// Static string literal `src:` on an `Image` widget, used to resolve
+    /// co-packaged `.mirx` vector assets via `PropId::ImageSource`.
+    pub bundle_image_src: Option<String>,
     pub children: Vec<UiNode>,
     pub span: Span,
 }

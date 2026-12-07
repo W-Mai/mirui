@@ -55,7 +55,7 @@ const SOURCE: &str = r#"
 
 #[test]
 fn typed_fields_survive_a_reload() {
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     let module = || compile_with(&compiler, SOURCE).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 80);
     app.with_default_widgets();
@@ -92,7 +92,7 @@ fn typed_fields_survive_a_reload() {
 
 #[test]
 fn a_fallible_method_commits_as_a_result() {
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     let module = compile_with(&compiler, SOURCE).unwrap_or_else(|error| panic!("{error}"));
     let view = module.view().unwrap();
     let commits = |method: &str| -> Vec<u16> {
@@ -155,7 +155,7 @@ const IN_PLACE: &str = r#"
 
 #[test]
 fn in_place_changes_through_a_model_field_notify() {
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     let module = compile_with(&compiler, IN_PLACE).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 120);
     app.with_default_widgets();
@@ -225,7 +225,7 @@ const ELEMENT_WRITES: &str = r#"
 
 #[test]
 fn element_writes_through_a_model_vector_notify() {
-    let compiler = Compiler::new().with_new_pipeline();
+    let compiler = Compiler::new();
     let module = compile_with(&compiler, ELEMENT_WRITES).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 120);
     app.with_default_widgets();

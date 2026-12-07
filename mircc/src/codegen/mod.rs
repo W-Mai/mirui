@@ -577,8 +577,7 @@ impl<'p> ModCx<'p> {
     /// Whether a module-local component stores a field of type `ty` as plain
     /// consecutive slots (`PLAIN_COMPONENT_FIELD`) rather than one boxed `Val`.
     pub fn is_plain_component_field(&self, ty: &Ty) -> bool {
-        self.repr(ty).is_err()
-            || matches!(ty, Ty::Option(inner) if self.handle_model(inner).is_some())
+        !matches!(self.repr(ty), Ok(boundary::Repr::Direct))
     }
 
     /// The schema index of field `i` of a module-local component: a field
@@ -1089,6 +1088,7 @@ fn relocate_blueprint(
     bp_base: u16,
     imports: &[u16],
     strings: &[u16],
+    pool: &[u16],
 ) -> Result<Vec<mirvm::format::BlueprintOp>, String> {
     use mirvm::format::{BlueprintOp, ModuleEventSchema};
     let fn_of = |i: u16| {
@@ -1106,6 +1106,10 @@ fn relocate_blueprint(
             Ok(match *op {
                 BlueprintOp::SpawnNative { fn_idx } => BlueprintOp::SpawnNative {
                     fn_idx: fn_of(fn_idx)?,
+                },
+                BlueprintOp::SetConstProp { prop_id, const_idx } => BlueprintOp::SetConstProp {
+                    prop_id,
+                    const_idx: pool[usize::from(const_idx)],
                 },
                 BlueprintOp::SetNativeProp { fn_idx } => BlueprintOp::SetNativeProp {
                     fn_idx: fn_of(fn_idx)?,
@@ -1399,7 +1403,7 @@ impl CodegenModule {
             .blueprints
             .iter()
             .map(|ops| {
-                let ops = relocate_blueprint(ops, fn_base, bp_base, &imports, &strings)?;
+                let ops = relocate_blueprint(ops, fn_base, bp_base, &imports, &strings, &pool)?;
                 Ok(builder.add_blueprint(ops))
             })
             .collect::<Result<Vec<u16>, String>>()?;

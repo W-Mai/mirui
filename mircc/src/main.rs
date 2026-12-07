@@ -11,7 +11,7 @@ fn print_usage() {
          mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--extension <api.mrapi>]...\n  \
          mircc pack <mirvm.toml> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--icu <bin>] [--cache-dir <dir>] [--no-cache] [--offline]\n  \
          mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--frames <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
-         mircc check <input.rs> [--new-pipeline] [--extension <api.mrapi>]...\n  \
+         mircc check <input.rs> [--extension <api.mrapi>]...\n  \
          mircc inspect <input.mirx|input.mrvm>\n  \
          mircc --version"
     );
@@ -82,7 +82,6 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut no_bind = false;
     let mut module_name: Option<String> = None;
     let mut extensions: Vec<PathBuf> = Vec::new();
-    let mut new_pipeline = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -111,9 +110,6 @@ fn run_compile(args: &[String]) -> ExitCode {
             },
             "--no-bind" => {
                 no_bind = true;
-            }
-            "--new-pipeline" => {
-                new_pipeline = true;
             }
             "--name" => match take_flag_value(args, &mut i, flag) {
                 Ok(v) => module_name = Some(v.to_string()),
@@ -166,9 +162,6 @@ fn run_compile(args: &[String]) -> ExitCode {
     };
 
     let mut compiler = Compiler::new();
-    if new_pipeline {
-        compiler = compiler.with_new_pipeline();
-    }
     if let Some(name) = module_name {
         compiler = compiler.with_module_name(name);
     }
@@ -444,13 +437,11 @@ fn run_pack(args: &[String]) -> ExitCode {
 }
 
 fn run_check(args: &[String]) -> ExitCode {
-    let mut new_pipeline = false;
     let mut compiler = Compiler::new();
     let mut inputs = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--new-pipeline" => new_pipeline = true,
             "--extension" => {
                 let Some(path) = it.next() else {
                     eprintln!("--extension requires a value");
@@ -471,9 +462,6 @@ fn run_check(args: &[String]) -> ExitCode {
         eprintln!("mircc check requires exactly one <input.rs>");
         return ExitCode::FAILURE;
     }
-    if new_pipeline {
-        return run_check_new_pipeline(compiler, &inputs[0]);
-    }
     match compiler.check_file(&inputs[0]) {
         Ok(summary) => {
             println!(
@@ -486,29 +474,6 @@ fn run_check(args: &[String]) -> ExitCode {
                 summary.mrvm_bytes_len,
             );
             ExitCode::SUCCESS
-        }
-        Err(err) => {
-            eprintln!("error: {err}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-/// `mircc check --new-pipeline`: every front-end diagnostic, then a summary.
-fn run_check_new_pipeline(compiler: Compiler, path: &str) -> ExitCode {
-    match compiler.check_new_pipeline_file(path) {
-        Ok(out) => {
-            if !out.diagnostics.is_empty() {
-                eprint!("{}", out.diagnostics.render(&out.sources));
-            }
-            match out.program {
-                Some(program) if !out.diagnostics.has_errors() => {
-                    let fns = program.fns.iter().filter(|f| !f.prelude).count();
-                    println!("ok: {path} ({fns} fns, {} consts)", program.consts.len());
-                    ExitCode::SUCCESS
-                }
-                _ => ExitCode::FAILURE,
-            }
         }
         Err(err) => {
             eprintln!("error: {err}");

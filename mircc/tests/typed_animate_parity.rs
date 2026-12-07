@@ -20,7 +20,6 @@ mod tracking_allocator;
 fn compile() -> Module {
     let source = include_str!("fixtures/typed_animate.rs");
     let compiled = Compiler::new()
-        .with_new_pipeline()
         .compile_str(source)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
@@ -215,7 +214,6 @@ fn early_returns_keep_the_animation_role_lowered() {
     assert_ne!(source, early);
     for (source, typed) in [(source, true), (early.as_str(), false)] {
         let compiled = Compiler::new()
-            .with_new_pipeline()
             .compile_str(source)
             .unwrap_or_else(|e| panic!("{e}"));
         let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
@@ -237,7 +235,6 @@ mod modules;
 #[test]
 fn an_animation_used_from_another_module_is_typed() {
     let compiled = Compiler::new()
-        .with_new_pipeline()
         .compile_str(include_str!("fixtures/typed_animate_modules.rs"))
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();

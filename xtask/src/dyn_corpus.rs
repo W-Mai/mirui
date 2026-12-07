@@ -1,5 +1,5 @@
-//! `cargo xtask dyn-corpus`: compile the dynamic-module corpus with both
-//! pipelines.
+//! `cargo xtask dyn-corpus`: compile the dynamic-module corpus with the typed
+//! compiler pipeline.
 //!
 //! A unit of the corpus is a module file. Files are compiled per crate, from
 //! the crate root through the `mod` graph, so `use super::..` and
@@ -19,19 +19,16 @@
 //! (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`) are
 //! never counted as units.
 //!
-//! - typed pipeline: the front end checks the whole crate, host root
-//!   included, and a file passes when no diagnostic points into it and, once
-//!   no module file has one, the crate without its host code (the reduced
-//!   root) compiles, generates code and verifies. Diagnostics in host code
-//!   are listed but not held against module files;
-//! - old pipeline (`mircc check`): it stops at the first error, so a file
-//!   passes only when its whole crate compiles.
+//! The front end checks the whole crate, host root included, and a file passes
+//! when no diagnostic points into it and, once no module file has one, the
+//! crate without its host code (the reduced root) compiles, generates code and
+//! verifies. Diagnostics in host code are listed but not held against module
+//! files.
 //!
-//! `--new-pipeline` makes `--failures` and `--errors` describe the typed
-//! pipeline (every error, by kind) instead of the old one (first error per
-//! crate). `--list` prints every typed-pipeline error with its file and
-//! line; `--group` limits the run to one group. Corpus files are only parsed and compiled; nothing in them is
-//! built or run.
+//! `--failures` lists failing crates, `--errors` tallies every error by kind,
+//! `--list` prints every error with its file and line, and `--group` limits
+//! the run to one group. Corpus files are only parsed and compiled; nothing in
+//! them is built or run.
 //!
 //! `--scoped` marks each unit file in or out of the acceptance scope: the
 //! module part of potato-bro (`data`, `sim`, `model`, `ui`, `i18n`,
@@ -39,8 +36,7 @@
 //! in; host-side and platform glue (potato-bro's `audio`, `save`, `view`,
 //! the docs examples and the example firmware crates) is out. It prints
 //! the in-scope files per group that compile on the typed pipeline and
-//! those it owns (their crate compiles and every `#[compose]` in them was
-//! compiled by the typed pipeline, none by the role lowering), lists the out-of-scope files
+//! those it owns, lists the out-of-scope files
 //! once, and limits `--errors` and `--list` to in-scope files. Host-side
 //! items are out of scope too, per item: the in-scope groups are checked
 //! from copies (under the target directory) in which the functions whose
@@ -49,7 +45,7 @@
 //! listed once. Functions taking the ECS `World` are blanked too but
 //! listed apart: each is host glue or code not migrated to roles yet.
 //!
-//! Both pipelines see the APIs the potato-bro build has: `mirui` with its
+//! Compilation sees the APIs the potato-bro build has: `mirui` with its
 //! `audio` and `persistence` namespaces, and the sprite-stack extension,
 //! whose description file its `native_api` example writes (as for
 //! `mircc --extension`). `--extension` adds more description files.
@@ -64,7 +60,7 @@ use mirui::api::ApiDescription;
 use crate::Result;
 
 const USAGE: &str = "usage: cargo xtask dyn-corpus [--templates <dir>] [--examples <dir>] \
-                     [--potato <dir>] [--extension <api.mrapi>]... [--new-pipeline] \
+                     [--potato <dir>] [--extension <api.mrapi>]... \
                      [--group <name>] [--failures] [--errors] [--list] [--scoped]";
 
 const HOST_FILES: &[&str] = &["lib.rs", "main.rs", "web.rs", "build.rs"];
@@ -148,10 +144,8 @@ impl Outcome {
 struct Tally {
     files: usize,
     crates: usize,
-    old_files: usize,
-    old_crates: usize,
-    new_files: usize,
-    new_crates: usize,
+    pass_files: usize,
+    pass_crates: usize,
 }
 
 pub fn run(args: &[String]) -> Result {
@@ -160,7 +154,6 @@ pub fn run(args: &[String]) -> Result {
     let mut potato = None;
     let mut failures = false;
     let mut errors = false;
-    let mut new_pipeline = false;
     let mut extension_files = Vec::new();
     let mut only = None;
     let mut list = false;
@@ -176,7 +169,6 @@ pub fn run(args: &[String]) -> Result {
             "--list" => list = true,
             "--scoped" => scoped = true,
             "--group" => only = Some(args.next().ok_or(USAGE)?.clone()),
-            "--new-pipeline" => new_pipeline = true,
             "--extension" => extension_files.push(PathBuf::from(args.next().ok_or(USAGE)?)),
             _ => return Err(USAGE.into()),
         }
@@ -229,7 +221,6 @@ pub fn run(args: &[String]) -> Result {
     ];
 
     let extra = extension_apis(&root, &extension_files)?;
-    let compiler = with_apis(mircc::Compiler::new(), &extra);
     let apis = new_pipeline::catalog_apis(&extra);
     let mut total = Tally::default();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
@@ -237,8 +228,8 @@ pub fn run(args: &[String]) -> Result {
     let mut compiled = BTreeSet::new();
     let mut scope_lines = Vec::new();
     println!(
-        "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
-        "group", "files", "old pass", "new pass", "crates", "old pass", "new pass"
+        "{:<12} {:>6} {:>8} {:>7} {:>8}",
+        "group", "files", "pass", "crates", "pass"
     );
     for group in &groups {
         if only.as_ref().is_some_and(|g| g != group.name) {
@@ -260,76 +251,64 @@ pub fn run(args: &[String]) -> Result {
         let (mut in_files, mut in_pass, mut in_owned, mut in_fallbacks) = (0, 0, 0, 0);
         let (mut demos, mut demos_pass, mut demos_owned) = (0, 0, 0);
         for krate in &crates {
-            let old = check_old(&compiler, krate);
-            let mut new = check_new(&apis, &extra, krate);
+            let mut outcome = check_crate(&apis, &extra, krate);
             if scoped {
                 for file in &krate.files {
                     let rel = paths.show(file);
                     if in_scope(group.name, file) {
                         in_files += 1;
-                        in_pass += usize::from(new.passes(file));
-                        in_owned += usize::from(new.typed_owned(file));
-                        in_fallbacks += new.role_lowered.get(file).map_or(0, Vec::len);
+                        in_pass += usize::from(outcome.passes(file));
+                        in_owned += usize::from(outcome.typed_owned(file));
+                        in_fallbacks += outcome.role_lowered.get(file).map_or(0, Vec::len);
                     } else {
                         out_of_scope.push(format!("{}: {}", group.name, rel));
                     }
                 }
                 if krate.demo {
                     demos += 1;
-                    demos_pass += usize::from(new.crate_passes());
-                    demos_owned += usize::from(new.generated && new.role_lowered.is_empty());
+                    demos_pass += usize::from(outcome.crate_passes());
+                    demos_owned +=
+                        usize::from(outcome.generated && outcome.role_lowered.is_empty());
                 }
             }
-            tally.old_files += krate.files.iter().filter(|f| old.passes(f)).count();
-            tally.new_files += krate.files.iter().filter(|f| new.passes(f)).count();
-            tally.old_crates += usize::from(old.crate_passes());
-            tally.new_crates += usize::from(new.crate_passes());
+            tally.pass_files += krate.files.iter().filter(|f| outcome.passes(f)).count();
+            tally.pass_crates += usize::from(outcome.crate_passes());
             if scoped {
-                new.by_file.retain(|file, _| in_scope(group.name, file));
-                new.role_lowered
+                outcome.by_file.retain(|file, _| in_scope(group.name, file));
+                outcome
+                    .role_lowered
                     .retain(|file, _| in_scope(group.name, file));
-                new.host.clear();
+                outcome.host.clear();
             }
-            let chosen = if new_pipeline { &new } else { &old };
-            if new_pipeline {
-                let all = chosen.by_file.values().flatten();
-                for error in all.chain(&chosen.other).chain(&chosen.host) {
-                    *kinds.entry(kind(error)).or_default() += 1;
-                }
-            } else if let Some(error) = chosen.first() {
+            let all = outcome.by_file.values().flatten();
+            for error in all.chain(&outcome.other).chain(&outcome.host) {
                 *kinds.entry(kind(error)).or_default() += 1;
             }
             if failures {
-                shown.push((krate, chosen.first().cloned()));
+                shown.push((krate, outcome.first().cloned()));
             }
             if list {
-                for (file, errors) in &new.by_file {
+                for (file, errors) in &outcome.by_file {
                     let name = paths.show(file);
                     for error in errors {
                         listed.push(format!("{}: {error}", name));
                     }
                 }
-                for (file, composes) in &new.role_lowered {
+                for (file, composes) in &outcome.role_lowered {
                     let name = paths.show(file);
                     for compose in composes {
                         listed.push(format!("{}: role-lowered compose `{compose}`", name));
                     }
                 }
                 let name = paths.show(&krate.root);
-                for error in new.other.iter().chain(&new.host) {
+                for error in outcome.other.iter().chain(&outcome.host) {
                     listed.push(format!("{} (crate): {error}", name));
                 }
             }
         }
         println!(
-            "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
-            group.name,
-            tally.files,
-            tally.old_files,
-            tally.new_files,
-            tally.crates,
-            tally.old_crates,
-            tally.new_crates
+            "{:<12} {:>6} {:>8} {:>7} {:>8}",
+            group.name, tally.files, tally.pass_files, tally.crates, tally.pass_crates
         );
         for (krate, error) in shown {
             if let Some(error) = error {
@@ -355,20 +334,12 @@ pub fn run(args: &[String]) -> Result {
         }
         total.files += tally.files;
         total.crates += tally.crates;
-        total.old_files += tally.old_files;
-        total.new_files += tally.new_files;
-        total.old_crates += tally.old_crates;
-        total.new_crates += tally.new_crates;
+        total.pass_files += tally.pass_files;
+        total.pass_crates += tally.pass_crates;
     }
     println!(
-        "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
-        "total",
-        total.files,
-        total.old_files,
-        total.new_files,
-        total.crates,
-        total.old_crates,
-        total.new_crates
+        "{:<12} {:>6} {:>8} {:>7} {:>8}",
+        "total", total.files, total.pass_files, total.crates, total.pass_crates
     );
     if scoped {
         println!();
@@ -399,11 +370,7 @@ pub fn run(args: &[String]) -> Result {
     if errors {
         let mut kinds: Vec<_> = kinds.into_iter().collect();
         kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        if new_pipeline {
-            println!("\ntyped pipeline, all errors by kind:");
-        } else {
-            println!("\nold pipeline, first error per crate by kind:");
-        }
+        println!("\ntyped pipeline, all errors by kind:");
         for (kind, count) in kinds {
             println!("{count:>5}  {kind}");
         }
@@ -894,23 +861,6 @@ fn input<'a>(root: &'a Path, text: Option<&'a str>) -> Input<'a> {
     }
 }
 
-fn check_old(compiler: &mircc::Compiler, krate: &Crate) -> Outcome {
-    let result =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match krate.module_text() {
-            Some(text) => compiler.check_root_text(&krate.root, &text).map(drop),
-            None => compiler.check_file(&krate.root).map(drop),
-        }));
-    let error = match result {
-        Ok(Ok(())) => return Outcome::default(),
-        Ok(Err(error)) => one_line(&error.to_string()),
-        Err(_) => "mircc panicked".into(),
-    };
-    Outcome {
-        other: vec![error],
-        ..Outcome::default()
-    }
-}
-
 /// Descriptions beyond `mirui`'s own: the audio and persistence namespaces,
 /// the sprite-stack extension (written by its `native_api` example) and the
 /// given description files.
@@ -950,7 +900,7 @@ fn with_apis(compiler: mircc::Compiler, apis: &[&'static ApiDescription]) -> mir
     apis.iter().fold(compiler, |c, &api| c.with_api(api))
 }
 
-fn check_new(
+fn check_crate(
     apis: &[&'static ApiDescription],
     extra: &[&'static ApiDescription],
     krate: &Crate,
@@ -997,7 +947,7 @@ fn check_new(
         if out.diagnostics.has_errors() {
             return Ok::<_, mircc::CompileError>(Some(out));
         }
-        let compiler = with_apis(mircc::Compiler::new().with_new_pipeline(), extra);
+        let compiler = with_apis(mircc::Compiler::new(), extra);
         let summary = match &text {
             Some(text) => compiler.check_root_text(&krate.root, text),
             None => compiler.check_file(&krate.root),
@@ -1524,7 +1474,7 @@ mod tests {
         let errors: Vec<usize> = crates
             .iter()
             .map(|c| {
-                let new = check_new(&apis, &[], c);
+                let new = check_crate(&apis, &[], c);
                 let files = new.by_file.into_values().flatten();
                 files.chain(new.other).chain(new.host).count()
             })
@@ -1577,7 +1527,7 @@ mod tests {
                 (name.to_string_lossy().into_owned(), c.files.len())
             })
             .collect();
-        let new = check_new(&apis, &[], &crates[0]);
+        let new = check_crate(&apis, &[], &crates[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             shape,

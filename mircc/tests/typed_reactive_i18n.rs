@@ -96,7 +96,7 @@ fn read_texts(app: &Headless) -> [String; 6] {
 
 #[test]
 fn reactive_phrase_and_locale_bindings_update_on_set_locale_like_native() {
-    let module: Module = compile_with(&Compiler::new().with_new_pipeline(), i18n_mod::SOURCE)
+    let module: Module = compile_with(&Compiler::new(), i18n_mod::SOURCE)
         .unwrap_or_else(|e| panic!("compile failed:\n{e}"));
     assert!(
         module

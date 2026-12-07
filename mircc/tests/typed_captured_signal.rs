@@ -40,7 +40,6 @@ const SOURCE: &str = r#"
 
 fn mounted(compose: &str) -> Headless {
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
     let bytes: Rc<[u8]> = Rc::from(ModulePackage::new(out.mrvm_bytes).encode_mirx().unwrap());

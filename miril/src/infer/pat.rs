@@ -178,14 +178,36 @@ impl FnCx<'_, '_> {
             syn::Pat::Or(o) => {
                 let mut alts = Vec::new();
                 let first_local = self.locals.len();
+                let mut first_ids = std::collections::BTreeSet::new();
                 for (i, c) in o.cases.iter().enumerate() {
-                    alts.push(self.pat_mode(c, expected, mode));
+                    let alt = self.pat_mode(c, expected, mode);
                     if i == 0 {
+                        first_ids = alt.bindings().into_iter().collect();
                         let names = (first_local..self.locals.len())
                             .map(|l| (self.locals[l].name.clone(), LocalId(l as u32)))
                             .collect();
                         self.or_binds.push(names);
+                    } else {
+                        let alt_ids: std::collections::BTreeSet<_> =
+                            alt.bindings().into_iter().collect();
+                        for &missing in first_ids.difference(&alt_ids) {
+                            let name = self.locals[missing.0 as usize].name.clone();
+                            self.error(
+                                codes::TYPE_MISMATCH,
+                                alt.span,
+                                format!("variable `{name}` is not bound in all patterns"),
+                            );
+                        }
+                        for &extra in alt_ids.difference(&first_ids) {
+                            let name = self.locals[extra.0 as usize].name.clone();
+                            self.error(
+                                codes::TYPE_MISMATCH,
+                                alt.span,
+                                format!("variable `{name}` is not bound in all patterns"),
+                            );
+                        }
                     }
+                    alts.push(alt);
                 }
                 if !o.cases.is_empty() {
                     self.or_binds.pop();

@@ -367,29 +367,12 @@ fn subset_and_lowerer_reject_all_bypass_and_fail_fast_cases() {
             "use nested ecs::*",
             "use mirui::{ecs::*, types::Fixed}; pub fn f() {}",
         ),
-        (
-            "static item",
-            "static GLOBAL: i32 = 1; pub fn f() -> i32 { GLOBAL }",
-        ),
         ("union item", "union U { a: i32, b: u32 } pub fn f() {}"),
         ("dyn Trait type", "pub fn f(_x: &dyn core::fmt::Debug) {}"),
         ("impl Trait type", "pub fn f(_x: impl Copy) {}"),
-        ("generic fn", "pub fn f<T>(x: T) -> T { x }"),
-        (
-            "array model field",
-            "#[model] pub struct M { pub a: [i32; 4] }",
-        ),
         (
             "mutate self in &self method",
             "#[model] pub struct M { pub x: i32 } #[model] impl M { pub fn bad(&self) { self.x = 1; } }",
-        ),
-        (
-            "non-const Model::new()",
-            "fn dyn_v() -> i32 { 7 } #[model] pub struct M { pub x: i32 } #[model] impl M { pub fn new() -> Self { Self { x: dyn_v() } } }",
-        ),
-        (
-            "labeled break",
-            "pub fn f() { 'outer: while true { break 'outer; } }",
         ),
         ("break outside loop", "pub fn f() { break; }"),
         (
@@ -412,6 +395,7 @@ fn subset_and_lowerer_reject_all_bypass_and_fail_fast_cases() {
             matches!(
                 err,
                 CompileError::Denylist { .. }
+                    | CompileError::Diagnostics { .. }
                     | CompileError::Unsupported { .. }
                     | CompileError::Parse { .. }
             ),

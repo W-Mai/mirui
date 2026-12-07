@@ -85,7 +85,7 @@ mod helpers {
 
     #[test]
     fn model_methods_call_typed_helpers() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -170,7 +170,7 @@ mod boxed_fields {
 
     #[test]
     fn enum_and_option_fields_cross_into_role_code() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -239,7 +239,7 @@ mod generics {
 
     #[test]
     fn generic_helpers_are_monomorphized() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -322,7 +322,7 @@ mod model_init {
 
     #[test]
     fn new_runs_as_the_model_init() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -456,7 +456,7 @@ mod generic_types {
 
     #[test]
     fn generic_types_are_monomorphized() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,
@@ -653,7 +653,7 @@ mod trait_bounds {
 
     #[test]
     fn bounded_generics_and_traits_run_alike() {
-        let compiler = Compiler::new().with_new_pipeline();
+        let compiler = Compiler::new();
         let mut dual = Dual::with_compiler(
             &compiler,
             module::SOURCE,

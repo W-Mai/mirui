@@ -53,7 +53,6 @@ fn registered(app: &Headless) -> usize {
 fn compile_typed(name: &str, src: &str) -> (Module, Vec<u8>) {
     let out = Compiler::new()
         .with_module_name(name)
-        .with_new_pipeline()
         .compile_str(src)
         .unwrap_or_else(|error| panic!("compile `{name}` failed:\n{error}"));
     let module = Module::from_mrvm(out.mrvm_bytes.clone()).expect("verify module");
@@ -1029,7 +1028,7 @@ fn hot_reload_and_unload_compiled_view_module() {
 // ============================================================================
 
 fn compile_err(src: &str) -> String {
-    match Compiler::new().with_new_pipeline().compile_str(src) {
+    match Compiler::new().compile_str(src) {
         Ok(_) => panic!("expected compile failure, but succeeded for:\n{src}"),
         Err(err) => err.to_string(),
     }
@@ -1166,21 +1165,4 @@ fn unsupported_view_options_and_roles_report_actionable_diagnostics() {
         "expected duplicate name error: {err}"
     );
     assert!(err.contains("help"), "expected help hint: {err}");
-
-    // legacy compiler (without new_pipeline) still rejects #[view]
-    let legacy_err = Compiler::new()
-        .compile_str(
-            r#"
-            use mirui::prelude::*;
-            #[component] pub struct Mark;
-            #[view(component = Mark)]
-            pub fn v(ctx: paint!()) { let _ = ctx; }
-            "#,
-        )
-        .expect_err("legacy compiler must still reject #[view]")
-        .to_string();
-    assert!(
-        legacy_err.contains("#[view]"),
-        "expected legacy denylist error: {legacy_err}"
-    );
 }

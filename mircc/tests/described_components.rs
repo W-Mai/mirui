@@ -283,9 +283,7 @@ fn vm_app(compiler: &Compiler) -> (Headless, mirvm::ModuleHandle) {
 
 fn compiler() -> Compiler {
     use mirui::api::NativeApi;
-    Compiler::new()
-        .with_new_pipeline()
-        .with_api(ext_comp::ExtComp::description())
+    Compiler::new().with_api(ext_comp::ExtComp::description())
 }
 
 #[test]

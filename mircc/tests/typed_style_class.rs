@@ -114,7 +114,7 @@ fn sheet() -> StyleSheet {
 }
 
 fn typed_module() -> Module {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     let view = module.view().unwrap();
     for typed in ["styled#class", "restyled#style"] {
         assert!(view.find_function(typed).is_some(), "{typed}");

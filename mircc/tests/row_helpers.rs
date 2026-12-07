@@ -31,7 +31,6 @@ macro_rules! dual_module {
 fn compile_typed(name: &str, src: &str) -> Module {
     let out = Compiler::new()
         .with_module_name(name)
-        .with_new_pipeline()
         .compile_str(src)
         .unwrap_or_else(|error| panic!("compile `{name}` failed:\n{error}"));
     Module::from_mrvm(out.mrvm_bytes).expect("verify module")
@@ -495,7 +494,6 @@ fn fn_pointer_uses_value_instance_and_rejects_component_row_args() {
         }
     "#;
     let err = Compiler::new()
-        .with_new_pipeline()
         .compile_str(QUERY_FP_ERR_INFERRED)
         .expect_err("passing a query row to a fn pointer must fail")
         .to_string();

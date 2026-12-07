@@ -1094,8 +1094,30 @@ impl FnCx<'_, '_> {
         }
         let entity_ty = self.entity_ty(span)?;
         let plan = w.resolve();
+        for err in &plan.errors {
+            let at = Span::of(self.file, err.span());
+            self.error(codes::MACRO_EXPANSION, at, err.to_string());
+        }
         // What the lowering does not apply is reported, not dropped.
         for (authored, at) in plan.authored() {
+            if w.widget_id
+                .and_then(mirui_schema::widget::widget_by_id)
+                .is_some_and(|desc| desc.rejects_text_attr(&authored.name))
+            {
+                let at = Span::of(self.file, at);
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        at,
+                        format!(
+                            "`{name}` has no `{}` attribute; share a document with `[TextEditing::new(..)]`",
+                            authored.name
+                        ),
+                    )
+                    .help("bind a `TextDocument` with `[TextEditing::new(doc)]` instead"),
+                );
+                continue;
+            }
             if !lowers(w, authored) {
                 let at = Span::of(self.file, at);
                 let form = match authored.binding {
@@ -1292,6 +1314,19 @@ impl FnCx<'_, '_> {
         self.parent_reserves = Some(Vec::new());
         let children = self.ui_nodes(&w.children);
         build.extend(self.parent_reserves.take().unwrap_or_default());
+        let bundle_image_src = (w.widget_id == Some(mirui_schema::widget::WidgetId::Image))
+            .then(|| {
+                plan.authored()
+                    .find(|(a, _)| a.name == "src" && a.binding == Binding::Static)
+                    .and_then(|(a, _)| match a.value {
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(s),
+                            ..
+                        }) => Some(s.value()),
+                        _ => None,
+                    })
+            })
+            .flatten();
         Some(WidgetNode {
             name,
             parent,
@@ -1304,6 +1339,7 @@ impl FnCx<'_, '_> {
             props,
             events,
             pages,
+            bundle_image_src,
             children,
             span,
         })
@@ -2825,7 +2861,25 @@ impl FnCx<'_, '_> {
             };
             let field_ty = self.cx.ty_from_ref(field_ty, span);
             let v = self.fresh_ident("field");
-            let converted = self.ui_value(a.value, &field_ty);
+            // Match `mirui-macros`: bare float literals assign directly without `.into()`
+            // so `Fixed` component fields reject them as native `ui!` does.
+            let converted = if matches!(
+                a.value,
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Float(_),
+                    ..
+                })
+            ) {
+                let raw = self.expr(a.value, Some(&field_ty));
+                let coerced = self.coerce(raw, &field_ty);
+                if self.shallow(&coerced.ty) != self.shallow(&field_ty) {
+                    err_expr(coerced.span)
+                } else {
+                    coerced
+                }
+            } else {
+                self.ui_value(a.value, &field_ty)
+            };
             bindings.push((v.clone(), converted, false));
             let name = quote::format_ident!("{}", a.name);
             writes.push(quote::quote!(#component.#name = #v;));

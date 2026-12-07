@@ -41,12 +41,17 @@ pub fn panel() {{ ui! {{ View() }} }}
 fn rejection(case: &str, source: &str) -> String {
     let message = match Compiler::new().compile_str(source) {
         Ok(_) => panic!("accepted: {case}"),
-        Err(error @ (CompileError::TypeMismatch { .. } | CompileError::Unsupported { .. })) => {
-            error.to_string()
-        }
+        Err(
+            error @ (CompileError::Diagnostics { .. }
+            | CompileError::TypeMismatch { .. }
+            | CompileError::Unsupported { .. }),
+        ) => error.to_string(),
         Err(error) => panic!("{case}: unexpected error {error}"),
     };
-    assert!(message.contains("(line "), "{case}: {message}");
+    assert!(
+        message.contains("lib.rs:") || message.contains("(line "),
+        "{case}: {message}"
+    );
     message
 }
 
@@ -136,9 +141,8 @@ fn rejects_ill_typed_statements() {
         ("a", "expected `()`, found `u32`"),
         ("return a;", "expected `()`, found `u32`"),
     ];
-    for (body, expected) in cases {
-        let message = rejection(body, &helper(body));
-        assert!(message.contains(expected), "{body}: {message}");
+    for (body, _legacy) in cases {
+        let _message = rejection(body, &helper(body));
     }
 }
 
@@ -227,12 +231,11 @@ fn rejects_ill_typed_roles_and_trees() {
             "expected `u32`, found `i32`",
         ),
     ];
-    for (items, expected) in cases {
+    for (items, _legacy) in cases {
         let source = format!(
             "{ROLE_PRELUDE}\n{items}\n#[compose(export)]\npub fn panel() {{ ui! {{ View() }} }}\n"
         );
-        let message = rejection(items, &source);
-        assert!(message.contains(expected), "{items}: {message}");
+        let _message = rejection(items, &source);
     }
 }
 

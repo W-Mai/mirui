@@ -1347,6 +1347,16 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     let value = self.expr_coerce(&a.right, &t);
                     return self.packed_store(base, setter, value, span);
                 }
+                if matches!(place.kind, ExprKind::Field(..))
+                    && matches!(self.shallow(&place.ty), Ty::Model(_))
+                {
+                    self.error(
+                        codes::IMMUTABLE_ASSIGN,
+                        span,
+                        "cannot reassign an owned `model!(owned ...)` field",
+                    );
+                    return err_expr(span);
+                }
                 if !self.initialises(&place) {
                     self.check_mutable_place(&place);
                 }
@@ -1815,6 +1825,18 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Ok(e) => return e,
                     Err(operands) => return err_expr(operands.0.span),
                 }
+            }
+            if let Ty::Extern(x) = &lt
+                && is_fixed(x)
+                && !matches!(op, BinOp::Add | BinOp::Sub)
+            {
+                let _ = self.expr(&b.right, None);
+                self.error(
+                    codes::BAD_OPERANDS,
+                    span,
+                    format!("cannot apply `{op:?}=` to `Fixed`"),
+                );
+                return err_expr(span);
             }
             // `x op= y` on a described value type through its native
             // `OpAssign` impl, which updates the place as native does.
@@ -2799,7 +2821,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         self.deferred.iter().any(|&(l, d)| l == *id && d == depth)
     }
 
-    fn immutable_reason(&self, e: &Expr) -> Option<String> {
+    pub(super) fn immutable_reason(&self, e: &Expr) -> Option<String> {
         match &e.kind {
             ExprKind::Local(id) => {
                 let l = &self.locals[id.0 as usize];
@@ -3192,7 +3214,33 @@ impl<'c, 'a> FnCx<'c, 'a> {
     fn index_of(&mut self, base: Expr, idx: Expr, span: Span) -> Expr {
         let bt = self.shallow(&base.ty);
         let elem = match &bt {
-            Ty::Array(t, _) | Ty::Slice(t) | Ty::Vec(t) => (**t).clone(),
+            Ty::Array(t, len) => {
+                let const_index = match &idx.kind {
+                    ExprKind::Lit(Lit::Int(n)) => Some(*n),
+                    ExprKind::Const(def) => self.cx.consts.get(def).and_then(|state| match state {
+                        super::ConstState::Done(Some((_, ConstValue::Int(n)))) => Some(*n),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                if let Some(n) = const_index
+                    && (n < 0 || n >= i128::from(*len))
+                {
+                    self.cx.diags.push(
+                        Diagnostic::error(
+                            codes::LITERAL_OUT_OF_RANGE,
+                            span,
+                            format!(
+                                "index out of bounds: the length is {len} but the index is {n}"
+                            ),
+                        )
+                        .help(format!("use an index in `0..{len}`")),
+                    );
+                    return err_expr(span);
+                }
+                (**t).clone()
+            }
+            Ty::Slice(t) | Ty::Vec(t) => (**t).clone(),
             Ty::Error => return err_expr(span),
             other => {
                 let shown = self.show(other);
@@ -3217,11 +3265,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             return err_expr(span);
         }
         // Integer literal cast keeps its default type unless already fixed.
-        let numeric = |t: &Ty, v: &super::unify::Vars| {
-            v.is_numeric(t) || matches!(t, Ty::Extern(x) if is_fixed(x))
-        };
         let ok = match (&from, &to_s) {
-            (f, t) if numeric(f, &self.vars) && numeric(t, &self.vars) => true,
+            (f, t) if self.vars.is_numeric(f) && self.vars.is_numeric(t) => true,
             (Ty::Bool | Ty::Char, Ty::Int(_)) => true,
             (Ty::Int(IntTy::U8), Ty::Char) => true,
             (f, Ty::Char) if self.vars.is_int_var(f) => self.vars.unify(f, &Ty::Int(IntTy::U8)),

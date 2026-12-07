@@ -210,11 +210,7 @@ fn query_loops_match_the_role_lowering_and_native() {
     ] {
         let expected = native(systems);
         assert_eq!(run(&Compiler::new(), systems), expected, "{systems:?}");
-        assert_eq!(
-            run(&Compiler::new().with_new_pipeline(), systems),
-            expected,
-            "{systems:?}"
-        );
+        assert_eq!(run(&Compiler::new(), systems), expected, "{systems:?}");
     }
 }
 
@@ -241,9 +237,7 @@ fn labeled(spins: query!(Spin), out: query!(mut Out)) {
 #[test]
 fn the_typed_pipeline_owns_the_system_bodies() {
     let source = format!("{SOURCE}{LABELED}");
-    assert!(Compiler::new().compile_str(&source).is_err());
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(&source)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
@@ -280,7 +274,6 @@ fn the_typed_pipeline_owns_the_system_bodies() {
 fn labeled_query_loops_close_their_cursors() {
     let source = format!("{SOURCE}{LABELED}");
     let out = Compiler::new()
-        .with_new_pipeline()
         .compile_str(&source)
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
@@ -315,7 +308,6 @@ fn a_model_parameter_changes_through_its_methods() {
         fn poke(count: model!(Count)) { count.n = 3; }
     "#;
     let error = Compiler::new()
-        .with_new_pipeline()
         .compile_str(source)
         .map(|_| ())
         .expect_err("a field write on a model parameter is rejected")

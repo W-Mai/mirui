@@ -65,7 +65,7 @@ fn tick(app: &mut Headless) {
 
 #[test]
 fn animated_values_follow_the_native_tween() {
-    let module = compile_with(&Compiler::new().with_new_pipeline(), module::SOURCE).unwrap();
+    let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
 
     let mut native: Headless = App::headless(120, 80);
     native.with_default_widgets().with_default_systems();
@@ -113,7 +113,7 @@ fn animated_values_are_read_with_get_and_animatable() {
         ),
     ] {
         let source = format!("#[compose(export)] fn panel() -> Entity {{ {body} }}");
-        let Err(error) = Compiler::new().with_new_pipeline().compile_str(&source) else {
+        let Err(error) = Compiler::new().compile_str(&source) else {
             panic!("accepted {body}");
         };
         let error = error.to_string();

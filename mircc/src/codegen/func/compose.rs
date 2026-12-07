@@ -457,6 +457,14 @@ fn push_blueprints(m: &mut ModCx<'_>, blueprints: Vec<Vec<BlueprintOp>>) -> R<u1
 fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<BlueprintOp>) -> R {
     let fn_idx = spawn_fn(m, id, w)?;
     ops.push(BlueprintOp::SpawnNative { fn_idx });
+    if let Some(name) = &w.bundle_image_src {
+        let sidx = m.intern_str(name)?;
+        let const_idx = m.pool(crate::codegen::ConstSlot::Str(sidx))?;
+        ops.push(BlueprintOp::SetConstProp {
+            prop_id: mirui_schema::prop::PropId::ImageSource as u16,
+            const_idx,
+        });
+    }
     // Its `[..]` components of the module, which the native expansion
     // inserts as it builds the widget.
     for (adt, value) in &w.components {
@@ -818,9 +826,26 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
             }
         }
         UiHandler::Inline(body) => {
-            let forwarded = forwarded(m, id)?;
-            let routes = m.compose_routes.clone();
-            let bound = bound_locals(m, id);
+            let mut used = std::collections::BTreeSet::new();
+            crate::codegen::walk_expr(body, &mut |x| {
+                if let ExprKind::Local(l) = x.kind {
+                    used.insert(l);
+                }
+            });
+            let forwarded: Vec<(LocalId, u16, u16)> = forwarded(m, id)?
+                .into_iter()
+                .filter(|(l, _, _)| used.contains(l))
+                .collect();
+            let routes: Vec<(LocalId, u16, u16)> = m
+                .compose_routes
+                .iter()
+                .copied()
+                .filter(|(l, _, _)| used.contains(l))
+                .collect();
+            let bound: Vec<LocalId> = bound_locals(m, id)
+                .into_iter()
+                .filter(|l| used.contains(l))
+                .collect();
             let count = forwarded.len() + routes.len() + bound.len();
             let bound_slots = bound
                 .iter()
@@ -834,22 +859,23 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
                 .all(|n| n == 1);
             if count <= functions.len() && one_slot {
                 let mut slot_idx = 0;
-                for (_, arg, _) in &forwarded {
-                    functions[slot_idx] = forward_fn(m, id, *arg)?;
+                let mut kept = Vec::with_capacity(count);
+                for &(local, arg, _) in &forwarded {
+                    functions[slot_idx] = forward_fn(m, id, arg)?;
+                    kept.push(local);
                     slot_idx += 1;
                 }
-                for (_, arg, _) in &routes {
-                    functions[slot_idx] = forward_fn(m, id, *arg)?;
+                for &(local, arg, _) in &routes {
+                    functions[slot_idx] = forward_fn(m, id, arg)?;
+                    kept.push(local);
                     slot_idx += 1;
                 }
-                for local in &bound {
-                    functions[slot_idx] = binding_fn(m, id, *local)?;
+                for &local in &bound {
+                    functions[slot_idx] = binding_fn(m, id, local)?;
+                    kept.push(local);
                     slot_idx += 1;
                 }
-                (
-                    inline_fn(m, id, body, &bound, forwarded.len() + routes.len())?,
-                    count,
-                )
+                (inline_fn(m, id, body, &kept)?, count)
             } else {
                 let kept: Vec<(LocalId, u16)> = forwarded
                     .iter()
@@ -958,32 +984,25 @@ fn binding_fn(m: &mut ModCx<'_>, id: FnId, local: LocalId) -> R<u16> {
     push(m, f)
 }
 
-/// The function an inline handler runs: its captures, the compose's
-/// forwarded parameters in order and then the values of the `bound`
-/// locals, loaded back into the compose's locals, then the body, whose
-/// value it returns.
-fn inline_fn(m: &mut ModCx<'_>, id: FnId, body: &Expr, bound: &[LocalId], base: usize) -> R<u16> {
+/// The function an inline handler runs: its one-slot captures loaded from
+/// compose arguments `0..kept.len()` into the compose's locals, then the
+/// body, whose value it returns.
+fn inline_fn(m: &mut ModCx<'_>, id: FnId, body: &Expr, kept: &[LocalId]) -> R<u16> {
     // The bindings come from the captures, not from matching again; a
     // handler reads no animated signal.
     let binds = std::mem::take(&mut m.compose_binds);
     let animated = std::mem::take(&mut m.compose_animated);
-    let f = inline_body(m, id, body, bound, base);
+    let f = inline_body(m, id, body, kept);
     m.compose_binds = binds;
     m.compose_animated = animated;
     push(m, f?)
 }
 
-fn inline_body(
-    m: &mut ModCx<'_>,
-    id: FnId,
-    body: &Expr,
-    bound: &[LocalId],
-    base: usize,
-) -> R<CodegenFn> {
+fn inline_body(m: &mut ModCx<'_>, id: FnId, body: &Expr, kept: &[LocalId]) -> R<CodegenFn> {
     let name = format!("{}#on", m.program().func(id).name);
-    let mut cx = FnCx::compose_value(m, id, 0)?;
-    for (k, local) in bound.iter().enumerate() {
-        let index = u8::try_from(base + k).map_err(|_| "compose argument out of range")?;
+    let mut cx = FnCx::compose_frame(m, id, 0)?;
+    for (k, local) in kept.iter().enumerate() {
+        let index = u8::try_from(k).map_err(|_| "compose argument out of range")?;
         cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
         let (off, _) = cx.local(*local)?;
         cx.store_local(off, 1)?;
