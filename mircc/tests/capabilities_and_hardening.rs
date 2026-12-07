@@ -544,20 +544,22 @@ fn fixed_math_extremes_and_canvas_op_cap_do_not_panic() {
     );
 }
 
-/// Typed code calls the native `Fixed` methods: one that overflows, which
-/// panics natively, traps instead of panicking the host, and the others
-/// return the native value.
+/// Typed code calls the native `Fixed` methods: inputs that overflow (which
+/// panic natively in debug builds) always trap with `TrapCode::Overflow` in
+/// both debug and release builds, and in-range extremes return the native
+/// value.
 #[test]
 fn typed_fixed_extremes_trap_where_native_panics() {
-    type Case = (&'static str, fn(Fixed) -> Fixed, i32);
-    let cases: [Case; 5] = [
-        ("abs", Fixed::abs, i32::MIN),
-        ("ceil", Fixed::ceil, i32::MAX),
-        ("round", Fixed::round, i32::MAX),
-        ("floor", Fixed::floor, i32::MIN),
-        ("sqrt", Fixed::sqrt, i32::MAX),
+    type Case = (&'static str, fn(Fixed) -> Fixed, i32, bool);
+    let cases: [Case; 6] = [
+        ("abs", Fixed::abs, i32::MIN, true),
+        ("abs", Fixed::abs, i32::MIN + 1, false),
+        ("ceil", Fixed::ceil, i32::MAX, true),
+        ("round", Fixed::round, i32::MAX, true),
+        ("floor", Fixed::floor, i32::MIN, false),
+        ("sqrt", Fixed::sqrt, i32::MAX, false),
     ];
-    for (name, native, bits) in cases {
+    for (name, native, bits, overflows) in cases {
         let src = format!(
             r#"
             #[model(export)]
@@ -591,17 +593,37 @@ fn typed_fixed_extremes_trap_where_native_panics() {
         let slot = app
             .module_model_slot(handle.id(), "MathState")
             .expect("slot");
-        let vm = app
-            .call_model_method(handle.id(), slot, "run", &[])
-            .ok()
-            .map(|_| {
-                app.read_model_field(slot, "bits")
-                    .unwrap()
-                    .as_i32()
-                    .unwrap()
-            });
-        let native = std::panic::catch_unwind(|| native(Fixed::from_bits(bits)).to_bits()).ok();
-        assert_eq!(vm, native, "{name}");
+        let result = app.call_model_method(handle.id(), slot, "run", &[]);
+        if overflows {
+            match result {
+                Err(mirvm::VmError::Trap(info)) => {
+                    assert_eq!(
+                        info.code,
+                        mirvm::TrapCode::Native(mirvm::native::Trap::Overflow),
+                        "{name}({bits})"
+                    );
+                }
+                other => panic!("{name}({bits}) expected Native(Overflow) trap, got {other:?}"),
+            }
+            if cfg!(debug_assertions) {
+                assert!(
+                    std::panic::catch_unwind(|| native(Fixed::from_bits(bits))).is_err(),
+                    "{name}({bits}) should panic natively in debug builds"
+                );
+            }
+        } else {
+            result.unwrap_or_else(|e| panic!("{name}({bits}) unexpected trap: {e:?}"));
+            let vm_bits = app
+                .read_model_field(slot, "bits")
+                .unwrap()
+                .as_i32()
+                .unwrap();
+            assert_eq!(
+                vm_bits,
+                native(Fixed::from_bits(bits)).to_bits(),
+                "{name}({bits})"
+            );
+        }
     }
 }
 

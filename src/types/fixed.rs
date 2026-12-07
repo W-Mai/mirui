@@ -154,6 +154,9 @@ impl Fixed {
         self.0 as f32 / SCALE as f32
     }
 
+    /// Absolute value, matching `i32::abs`: panics on [`Self::MIN`] in debug
+    /// builds, wraps in release builds, and traps with overflow in dynamic
+    /// modules.
     #[inline]
     #[native(check = "self.0 != i32::MIN", trap = Overflow)]
     pub const fn abs(self) -> Self {
@@ -628,6 +631,9 @@ impl Fixed64 {
         self.0 < 0
     }
 
+    /// Absolute value, matching `i64::abs`: panics on `i64::MIN` bits in debug
+    /// builds, wraps in release builds, and traps with overflow in dynamic
+    /// modules.
     #[inline]
     #[native(check = "self.0 != i64::MIN", trap = Overflow)]
     pub const fn abs(self) -> Self {
@@ -1604,5 +1610,44 @@ mod tests {
         assert!(Fixed::MIN > i32::MIN);
         assert!(i32::MAX > Fixed::MAX);
         assert!(i32::MIN < Fixed::MIN);
+    }
+
+    #[test]
+    fn abs_in_range_and_near_min_bounds() {
+        assert_eq!(Fixed::ZERO.abs(), Fixed::ZERO);
+        assert_eq!(Fixed::from_bits(-1).abs(), Fixed::from_bits(1));
+        assert_eq!(Fixed::MAX.abs(), Fixed::MAX);
+        assert_eq!((Fixed::MIN + Fixed::from_bits(1)).abs(), Fixed::MAX);
+
+        let min64 = Fixed64::from_bits(i64::MIN);
+        let max64 = Fixed64::from_bits(i64::MAX);
+        assert_eq!(Fixed64::ZERO.abs(), Fixed64::ZERO);
+        assert_eq!(Fixed64::from_bits(-1).abs(), Fixed64::from_bits(1));
+        assert_eq!(max64.abs(), max64);
+        assert_eq!((min64 + Fixed64::from_bits(1)).abs(), max64);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic]
+    fn fixed_abs_min_panics_in_debug() {
+        let _ = Fixed::MIN.abs();
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic]
+    fn fixed64_abs_min_panics_in_debug() {
+        let _ = Fixed64::from_bits(i64::MIN).abs();
+    }
+
+    #[test]
+    #[cfg(not(debug_assertions))]
+    fn fixed_abs_min_wraps_in_release() {
+        assert_eq!(Fixed::MIN.abs(), Fixed::MIN);
+        assert_eq!(
+            Fixed64::from_bits(i64::MIN).abs(),
+            Fixed64::from_bits(i64::MIN)
+        );
     }
 }
