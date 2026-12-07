@@ -226,8 +226,7 @@ impl FnCx<'_, '_> {
         let mut stmts = Vec::new();
         let mut arg_locals = Vec::new();
         for (name, e) in &args {
-            let borrowed: syn::Expr = syn::parse_quote!(&(#e));
-            let v = self.expr(&borrowed, None);
+            let v = self.format_arg(e);
             let id = self.fresh_ident("fmtarg");
             let (s, local) = self.temp_stmt(&id, v, false);
             stmts.push(s);
@@ -312,7 +311,7 @@ impl FnCx<'_, '_> {
                             None => {
                                 // Implicit capture `{x}`.
                                 let path: syn::Expr = match syn::parse_str::<syn::Expr>(&n) {
-                                    Ok(p) => syn::parse_quote!(&(#p)),
+                                    Ok(p) => p,
                                     Err(_) => {
                                         self.error(
                                             codes::MACRO_EXPANSION,
@@ -322,7 +321,7 @@ impl FnCx<'_, '_> {
                                         continue;
                                     }
                                 };
-                                Some(self.expr(&path, None))
+                                Some(self.format_arg(&path))
                             }
                         },
                     };
@@ -349,6 +348,24 @@ impl FnCx<'_, '_> {
             None => (None, Ty::Unit),
         };
         mk(ExprKind::Block(Block { stmts, tail }), ty, span)
+    }
+
+    /// Lower one `format!` / `write!` argument: borrow a non-`Copy` place
+    /// (such as a `String` local or `prop!(String)`) so formatting does not
+    /// move it, while keeping `Copy` values and non-borrowable places (like
+    /// query-row fields) by value.
+    fn format_arg(&mut self, e: &syn::Expr) -> Expr {
+        let v = self.expr(e, None);
+        let t = self.shallow(&v.ty);
+        if !self.cx.is_copy(&t) && is_borrowable_place(&v) {
+            let span = v.span;
+            return mk(
+                ExprKind::Ref(false, Box::new(v)),
+                Ty::Ref(false, Box::new(t)),
+                span,
+            );
+        }
+        v
     }
 
     /// A described type's own `Debug` / `Display`: its `fmt(&self, fill,
@@ -598,5 +615,15 @@ impl FnCx<'_, '_> {
             Some(&Ty::Unit),
             span,
         )
+    }
+}
+
+fn is_borrowable_place(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Local(_) | ExprKind::Static(_) => true,
+        ExprKind::Field(base, _) | ExprKind::Index(base, _) | ExprKind::Deref(base) => {
+            is_borrowable_place(base)
+        }
+        _ => false,
     }
 }
