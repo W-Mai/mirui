@@ -110,10 +110,9 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<&'static str, Self::Trap> {
         Self::try_static_str(cx, slot).ok_or_else(|| Self::trap(NativeTrap::BadSlot(index)))
     }
-    /// The text of a string slot when it is a string literal of the calling
-    /// code, or the slot a `&'static str` result became through
-    /// [`Self::put_static_str`] while it still holds that text (see
-    /// [`Self::get_static_str`]); `None` for any other string.
+    /// The text of a string slot when it already holds a native `&'static str`
+    /// that crossed out through [`Self::put_static_str`], without promoting or
+    /// leaking module string literals; `None` for any other string.
     fn try_static_str(_cx: &mut Self::Cx<'_>, _slot: Self::Slot) -> Option<&'static str> {
         None
     }
@@ -122,7 +121,7 @@ pub trait NativeAbi: Sized + 'static {
     /// the program. Each constant crosses as the same copy every time, and
     /// constants with equal elements share one. Any other slice fails with
     /// `BadSlot`, as does every slice where the runtime keeps no copies.
-    fn static_slice<T: ApiValue + PartialEq + 'static>(
+    fn static_slice<T: ApiValue + PartialEq + Send + Sync + 'static>(
         _cx: &mut Self::Cx<'_>,
         _slots: &[Self::Slot],
         base: usize,

@@ -165,8 +165,10 @@ impl ApiValue for String {
     }
 }
 
-/// Owned or `'static` text; crosses the boundary as a string. A string
-/// literal of the calling code arrives borrowed, any other string owned.
+/// Owned or `'static` text; crosses the boundary as a string. A native
+/// `&'static str` that crossed out through `put_static_str` arrives borrowed;
+/// module string literals and dynamic strings arrive owned so they drop
+/// cleanly without leaking into static storage.
 impl ApiType for alloc::borrow::Cow<'static, str> {
     const TY: TyRef = TyRef::String;
     const SLOTS: usize = 1;
@@ -184,7 +186,10 @@ impl ApiValue for alloc::borrow::Cow<'static, str> {
         }
     }
     fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
-        out[0] = A::put_str(cx, &self)?;
+        out[0] = match self {
+            alloc::borrow::Cow::Borrowed(text) => A::put_static_str(cx, text)?,
+            alloc::borrow::Cow::Owned(text) => A::put_str(cx, &text)?,
+        };
         Ok(())
     }
 }
@@ -310,7 +315,9 @@ impl<T: ApiType + Clone> ApiType for alloc::borrow::Cow<'static, [T]> {
     const SLOTS: usize = 3;
 }
 
-impl<T: ApiValue + Clone + PartialEq + 'static> ApiValue for alloc::borrow::Cow<'static, [T]> {
+impl<T: ApiValue + Clone + PartialEq + Send + Sync + 'static> ApiValue
+    for alloc::borrow::Cow<'static, [T]>
+{
     fn read<A: NativeAbi>(
         cx: &mut A::Cx<'_>,
         slots: &[A::Slot],

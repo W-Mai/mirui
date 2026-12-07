@@ -790,12 +790,58 @@ impl<'a> MountState<'a> {
 /// The kept `&'static` values a module's constants crossed as, by where
 /// each constant sits in the module, so that a constant crosses again with
 /// one index and no comparison. Cleared when the module reloads.
+/// Process-wide interner for genuine `&'static str` crossings of module string
+/// literals, shared across `VmRuntime` instances so hot reloads, resets, and
+/// multiple runtimes do not duplicate permanent allocations.
+static STATIC_STRS: critical_section::Mutex<
+    core::cell::RefCell<alloc::collections::BTreeSet<&'static str>>,
+> = critical_section::Mutex::new(core::cell::RefCell::new(alloc::collections::BTreeSet::new()));
+
+/// Process-wide interner for genuine `&'static [T]` crossings of module slice
+/// constants, shared across `VmRuntime` instances. Each entry boxes a
+/// `&'static [T]`.
+static STATIC_SLICES: critical_section::Mutex<
+    core::cell::RefCell<Vec<&'static (dyn core::any::Any + Send + Sync)>>,
+> = critical_section::Mutex::new(core::cell::RefCell::new(Vec::new()));
+
+pub(crate) fn intern_static_str(text: &str) -> &'static str {
+    critical_section::with(|cs| {
+        let mut set = STATIC_STRS.borrow_ref_mut(cs);
+        if let Some(&kept) = set.get(text) {
+            return kept;
+        }
+        let kept: &'static str = alloc::boxed::Box::leak(alloc::boxed::Box::<str>::from(text));
+        set.insert(kept);
+        kept
+    })
+}
+
+pub(crate) fn intern_static_slice<T: PartialEq + Send + Sync + 'static>(
+    items: Vec<T>,
+) -> (&'static (dyn core::any::Any + Send + Sync), &'static [T]) {
+    critical_section::with(|cs| {
+        let mut pool = STATIC_SLICES.borrow_ref_mut(cs);
+        if let Some(found) = pool.iter().find_map(|&kept| {
+            kept.downcast_ref::<&'static [T]>()
+                .filter(|slice| ***slice == items[..])
+                .map(|slice| (kept, *slice))
+        }) {
+            return found;
+        }
+        let slice: &'static [T] = alloc::boxed::Box::leak(items.into_boxed_slice());
+        let kept: &'static (dyn core::any::Any + Send + Sync) =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new(slice));
+        pool.push(kept);
+        (kept, slice)
+    })
+}
+
 #[derive(Default)]
 struct ConstStatics {
     /// By string index.
     strs: Vec<Option<&'static str>>,
     /// By constant data offset; each a `&'static [T]`.
-    slices: Vec<Option<&'static dyn core::any::Any>>,
+    slices: Vec<Option<&'static (dyn core::any::Any + Send + Sync)>>,
 }
 
 /// `table[at]`, growing `table` to hold it.
@@ -848,13 +894,6 @@ pub struct VmRuntime {
     /// Buffers of freed string slots, reused by the next ones so that a
     /// string built every frame allocates nothing once warm.
     string_bufs: Vec<String>,
-    /// Module string literals given to `&'static str` arguments, each text
-    /// copied once and kept for the rest of the program, so that what a
-    /// native call kept outlives the module and its reloads.
-    static_strs: alloc::collections::BTreeSet<&'static str>,
-    /// One kept copy of each distinct `&'static [T]` slice constant a
-    /// module passed to a native call, each a `&'static [T]`.
-    pub(crate) static_slices: Vec<&'static dyn core::any::Any>,
     /// One kept native object per distinct constant it was built from
     /// alone, by key and type (`NativeAbi::put_kept_handle`).
     pub(crate) kept_objects: Vec<(crate::native::KeptKey, Rc<dyn core::any::Any>)>,
@@ -1594,8 +1633,6 @@ impl VmRuntime {
             string_slots: Vec::new(),
             free_string_slots: Vec::new(),
             string_bufs: Vec::new(),
-            static_strs: alloc::collections::BTreeSet::new(),
-            static_slices: Vec::new(),
             kept_objects: Vec::new(),
             const_statics: Vec::new(),
             static_string_slots: alloc::collections::BTreeMap::new(),
@@ -2067,8 +2104,9 @@ impl VmRuntime {
 
     /// String literal `index` of module `module`, whose text is `text`, as
     /// a `&'static str`: the copy made the first time a literal of that
-    /// text crossed, shared by every later crossing. A literal that crossed
-    /// before is found by its index alone.
+    /// text crossed in this process, shared by every later crossing and
+    /// runtime instance. A literal that crossed in this runtime before is
+    /// found by its index alone in O(1).
     pub(crate) fn static_str(&mut self, module: ModuleId, index: u16, text: &str) -> &'static str {
         let at = module.0 as usize;
         if let Some(&Some(kept)) = self
@@ -2078,20 +2116,19 @@ impl VmRuntime {
         {
             return kept;
         }
-        let kept = match self.static_strs.get(text) {
-            Some(kept) => *kept,
-            None => {
-                let kept: &'static str =
-                    alloc::boxed::Box::leak(alloc::boxed::Box::<str>::from(text));
-                self.static_strs.insert(kept);
-                kept
-            }
-        };
+        let kept = intern_static_str(text);
         *grow_to(
             &mut grow_to(&mut self.const_statics, at).strs,
             usize::from(index),
         ) = Some(kept);
         kept
+    }
+
+    /// Whether `text` is currently present in the process-wide `&'static str`
+    /// interner.
+    #[doc(hidden)]
+    pub fn has_interned_static_str(text: &str) -> bool {
+        critical_section::with(|cs| STATIC_STRS.borrow_ref(cs).contains(text))
     }
 
     /// What the slice constant at `offset` of module `module` crossed as
@@ -2100,7 +2137,7 @@ impl VmRuntime {
         &self,
         module: ModuleId,
         offset: u32,
-    ) -> Option<&'static dyn core::any::Any> {
+    ) -> Option<&'static (dyn core::any::Any + Send + Sync)> {
         let statics = self.const_statics.get(module.0 as usize)?;
         *statics.slices.get(usize::try_from(offset).ok()?)?
     }
@@ -2112,7 +2149,7 @@ impl VmRuntime {
     pub(crate) fn const_slice_offset(
         &self,
         module: ModuleId,
-        matches: &dyn Fn(&'static dyn core::any::Any) -> bool,
+        matches: &dyn Fn(&'static (dyn core::any::Any + Send + Sync)) -> bool,
     ) -> Option<u32> {
         let statics = self.const_statics.get(module.0 as usize)?;
         let at = statics
@@ -2128,7 +2165,7 @@ impl VmRuntime {
         &mut self,
         module: ModuleId,
         offset: u32,
-        kept: &'static dyn core::any::Any,
+        kept: &'static (dyn core::any::Any + Send + Sync),
     ) {
         let Ok(offset) = usize::try_from(offset) else {
             return;

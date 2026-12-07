@@ -20,6 +20,7 @@ persistence = ["mirui/persistence"]
 mirui-schema = { version = "0.59.0", path = "../mirui-schema" }
 mirx = { version = "0.59.0", path = "../mirx" }
 mirui = { version = "0.59.0", path = "..", default-features = false }
+critical-section = { version = "1.2", default-features = false }
 libm = "0.2"
 
 [dev-dependencies]

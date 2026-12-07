@@ -177,9 +177,17 @@ pub trait NativeVm {
     fn take_string_buf(&mut self) -> String {
         String::new()
     }
-    /// The text of a string literal of the calling module, for a
-    /// `&'static str` argument; `None` for any other string.
+    /// The text of a string literal of the calling module, or a slot holding
+    /// a returned native `&'static str`, for a `&'static str` argument; `None`
+    /// for any other string.
     fn static_str(&mut self, slot: Val) -> Option<&'static str> {
+        let _ = slot;
+        None
+    }
+    /// The text of a string slot only when it already holds a native
+    /// `&'static str` returned via `put_static_str`, without promoting or
+    /// leaking module string literals.
+    fn kept_static_str(&mut self, slot: Val) -> Option<&'static str> {
         let _ = slot;
         None
     }
@@ -192,19 +200,14 @@ pub trait NativeVm {
     /// What the slice constant `reference` refers to crossed as before, if
     /// it did; `None` when `reference` is not into the calling module's
     /// constants.
-    fn const_slice(&mut self, reference: Val) -> Option<Option<&'static dyn Any>> {
+    fn const_slice(&mut self, reference: Val) -> Option<Option<&'static (dyn Any + Send + Sync)>> {
         let _ = reference;
         None
     }
     /// Remember that the slice constant `reference` refers to crosses as
     /// `kept`, a `&'static [T]`.
-    fn keep_const_slice(&mut self, reference: Val, kept: &'static dyn Any) {
+    fn keep_const_slice(&mut self, reference: Val, kept: &'static (dyn Any + Send + Sync)) {
         let _ = (reference, kept);
-    }
-    /// One kept copy of each distinct slice constant that crossed, each a
-    /// `&'static [T]`.
-    fn static_slices(&mut self) -> Option<&mut Vec<&'static dyn Any>> {
-        None
     }
     /// The native objects kept for the constants they were built from
     /// ([`NativeAbi::put_kept_handle`]).
@@ -217,7 +220,10 @@ pub trait NativeVm {
     }
     /// The offset of the calling module's slice constant whose kept copy
     /// `kept` accepts, if one crossed.
-    fn const_slice_offset(&self, kept: &dyn Fn(&'static dyn Any) -> bool) -> Option<u32> {
+    fn const_slice_offset(
+        &self,
+        kept: &dyn Fn(&'static (dyn Any + Send + Sync)) -> bool,
+    ) -> Option<u32> {
         let _ = kept;
         None
     }
@@ -694,10 +700,20 @@ impl NativeAbi for VmAbi {
             vm.recycle_string_buf(buf);
         }
     }
-    fn try_static_str(cx: &mut NativeCx<'_>, slot: Val) -> Option<&'static str> {
-        cx.vm.as_deref_mut()?.static_str(slot)
+    fn get_static_str(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        index: usize,
+    ) -> Result<&'static str, Trap> {
+        cx.vm
+            .as_deref_mut()
+            .and_then(|vm| vm.static_str(slot))
+            .ok_or_else(|| Trap::from(NativeTrap::BadSlot(index)))
     }
-    fn static_slice<T: mirui::api::ApiValue + PartialEq + 'static>(
+    fn try_static_str(cx: &mut NativeCx<'_>, slot: Val) -> Option<&'static str> {
+        cx.vm.as_deref_mut()?.kept_static_str(slot)
+    }
+    fn static_slice<T: mirui::api::ApiValue + PartialEq + Send + Sync + 'static>(
         cx: &mut NativeCx<'_>,
         slots: &[Val],
         base: usize,
@@ -717,21 +733,8 @@ impl NativeAbi for VmAbi {
             return Ok(kept);
         }
         let items = mirui::api::__private::read_slice::<Self, T>(cx, slots, base)?;
+        let (kept, slice) = crate::runtime::intern_static_slice::<T>(items);
         let vm = cx.vm.as_deref_mut().ok_or_else(bad)?;
-        let pool = vm.static_slices().ok_or_else(bad)?;
-        let (kept, slice) = match pool.iter().find_map(|&kept| {
-            kept.downcast_ref::<&'static [T]>()
-                .filter(|slice| ***slice == items[..])
-                .map(|slice| (kept, *slice))
-        }) {
-            Some(found) => found,
-            None => {
-                let slice: &'static [T] = alloc::boxed::Box::leak(items.into_boxed_slice());
-                let kept: &'static dyn Any = alloc::boxed::Box::leak(alloc::boxed::Box::new(slice));
-                pool.push(kept);
-                (kept, slice)
-            }
-        };
         vm.keep_const_slice(slots[0], kept);
         Ok(slice)
     }

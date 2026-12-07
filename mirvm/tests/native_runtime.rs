@@ -1895,3 +1895,208 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     assert_eq!(s4, ("0:root".into(), vec!["root".into()]));
     assert_eq!(snapshot(&mut vm), s4);
 }
+
+#[test]
+fn cow_str_owns_module_literals_without_leaking_and_borrows_native_statics() {
+    use std::borrow::Cow;
+
+    const MODULE_LIT: &str = "__module_cow_lit_no_leak__";
+
+    mod ext {
+        use std::borrow::Cow;
+        use std::cell::RefCell;
+
+        pub static NATIVE_TEXT: &str = "__native_static_cow_probe__";
+
+        thread_local! {
+            pub static SEEN: RefCell<Vec<Cow<'static, str>>> = const { RefCell::new(Vec::new()) };
+        }
+
+        #[mirui::native(namespace = "cowstr_test", path = "")]
+        pub fn take_cow(text: Cow<'static, str>) -> u32 {
+            let len = text.len() as u32;
+            SEEN.with(|seen| seen.borrow_mut().push(text));
+            len
+        }
+
+        #[mirui::native(namespace = "cowstr_test", path = "")]
+        pub fn give_native_cow() -> Cow<'static, str> {
+            Cow::Borrowed(NATIVE_TEXT)
+        }
+
+        mirui::native_manifest! {
+            pub CowStrTest;
+            namespace = "cowstr_test";
+            version = 1;
+            fns: [take_cow, give_native_cow];
+        }
+    }
+
+    ext::SEEN.with(|seen| seen.borrow_mut().clear());
+    let desc = ext::CowStrTest::description();
+    let mut b = ModuleBuilder::new();
+    let dep = b.add_native_dependency("cowstr_test", 1, desc.fingerprint);
+    let take_cow = b.add_native_import(dep, 0, 1, 1);
+    let give_native_cow = b.add_native_import(dep, 1, 0, 1);
+    let lit = b.add_str(MODULE_LIT);
+    let lit_const = b.add_const(Val::const_str(lit));
+
+    let probe = b.add_function_slots(
+        "probe",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 2, 0, 4),
+        vec![
+            Inst::new(Op::PushConst, 0, lit_const),
+            Inst::new(Op::NativeCall, 0, take_cow),
+            Inst::new(Op::NativeCall, 0, give_native_cow),
+            Inst::new(Op::NativeCall, 0, take_cow),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let mut app = App::headless(16, 16);
+    app.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<ext::CowStrTest>()
+            .unwrap(),
+    );
+    let id = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).unwrap();
+    let mut out = [Val::UNIT; 2];
+    VmRuntime::call_slots(&mut app.world, id, FnId(probe), &[], &mut out).unwrap();
+    assert_eq!(out[0].as_u32().unwrap(), MODULE_LIT.len() as u32);
+    assert_eq!(out[1].as_u32().unwrap(), ext::NATIVE_TEXT.len() as u32);
+
+    assert!(
+        !VmRuntime::has_interned_static_str(MODULE_LIT),
+        "module literal passed to Cow<'static, str> must not enter the static string interner"
+    );
+    assert!(
+        !VmRuntime::has_interned_static_str(ext::NATIVE_TEXT),
+        "native &'static str already has static lifetime and must not be re-interned"
+    );
+
+    ext::SEEN.with(|seen| {
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 2);
+        match &seen[0] {
+            Cow::Owned(s) => assert_eq!(s, MODULE_LIT),
+            Cow::Borrowed(_) => panic!("module literal should cross as Cow::Owned"),
+        }
+        match &seen[1] {
+            Cow::Borrowed(s) => {
+                assert_eq!(*s, ext::NATIVE_TEXT);
+                assert!(core::ptr::eq(*s, ext::NATIVE_TEXT));
+            }
+            Cow::Owned(_) => panic!("native &'static str should cross back as Cow::Borrowed"),
+        }
+    });
+}
+
+#[test]
+fn static_str_and_slice_interners_dedup_across_runtimes() {
+    use mirui::types::Fixed;
+
+    const UNIQUE_STR: &str = "__global_intern_dedup_str_probe__";
+
+    mod ext {
+        use mirui::types::Fixed;
+        use std::cell::RefCell;
+
+        thread_local! {
+            pub static STRS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+            pub static SLICES: RefCell<Vec<&'static [Fixed]>> = const { RefCell::new(Vec::new()) };
+        }
+
+        #[mirui::native(namespace = "dedup_test", path = "")]
+        pub fn keep_str(s: &'static str) -> u32 {
+            STRS.with(|v| v.borrow_mut().push(s));
+            s.len() as u32
+        }
+
+        #[mirui::native(namespace = "dedup_test", path = "")]
+        pub fn keep_slice(s: &'static [Fixed]) -> u32 {
+            SLICES.with(|v| v.borrow_mut().push(s));
+            s.len() as u32
+        }
+
+        mirui::native_manifest! {
+            pub DedupTest;
+            namespace = "dedup_test";
+            version = 1;
+            fns: [keep_str, keep_slice];
+        }
+    }
+
+    ext::STRS.with(|v| v.borrow_mut().clear());
+    ext::SLICES.with(|v| v.borrow_mut().clear());
+
+    let desc = ext::DedupTest::description();
+    let mut b = ModuleBuilder::new();
+    let dep = b.add_native_dependency("dedup_test", 1, desc.fingerprint);
+    let keep_str = b.add_native_import(dep, 0, 1, 1);
+    let keep_slice = b.add_native_import(dep, 1, 2, 1);
+    let s_idx = b.add_str(UNIQUE_STR);
+    let s_const = b.add_const(Val::const_str(s_idx));
+    let table = b.add_const_data(&[
+        Val::fixed(Fixed::from_int(17)),
+        Val::fixed(Fixed::from_int(29)),
+        Val::fixed(Fixed::from_int(43)),
+    ]);
+    let probe = b.add_function_slots(
+        "probe",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 2, 0, 4),
+        vec![
+            Inst::new(Op::PushConst, 0, s_const),
+            Inst::new(Op::NativeCall, 0, keep_str),
+            Inst::new(Op::ConstRef, 0, table),
+            Inst::new(Op::PushSmallI32, 0, 3),
+            Inst::new(Op::NativeCall, 0, keep_slice),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let bytes: Rc<[u8]> = Rc::from(b.encode());
+
+    // Run in two completely independent App / VmRuntime instances, dropping the
+    // first before constructing the second.
+    for _ in 0..2 {
+        let mut app = App::headless(16, 16);
+        app.world.insert_resource(
+            VmRuntime::new()
+                .with_native_api::<ext::DedupTest>()
+                .unwrap(),
+        );
+        let id = VmRuntime::load_mrvm(&mut app.world, Rc::clone(&bytes)).unwrap();
+        let mut out = [Val::UNIT; 2];
+        VmRuntime::call_slots(&mut app.world, id, FnId(probe), &[], &mut out).unwrap();
+        assert_eq!(out[0].as_u32().unwrap(), UNIQUE_STR.len() as u32);
+        assert_eq!(out[1].as_u32().unwrap(), 3);
+    }
+
+    assert!(VmRuntime::has_interned_static_str(UNIQUE_STR));
+    ext::STRS.with(|v| {
+        let v = v.borrow();
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0], UNIQUE_STR);
+        assert!(
+            core::ptr::eq(v[0], v[1]),
+            "recreating VmRuntime must reuse the interned &'static str pointer"
+        );
+    });
+    ext::SLICES.with(|v| {
+        let v = v.borrow();
+        assert_eq!(v.len(), 2);
+        assert_eq!(
+            v[0],
+            &[
+                Fixed::from_int(17),
+                Fixed::from_int(29),
+                Fixed::from_int(43)
+            ]
+        );
+        assert!(
+            core::ptr::eq(v[0].as_ptr(), v[1].as_ptr()) && v[0].len() == v[1].len(),
+            "recreating VmRuntime must reuse the interned &'static [T] pointer"
+        );
+    });
+}

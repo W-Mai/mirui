@@ -4643,6 +4643,10 @@ impl crate::native::NativeVm for VmBridge<'_> {
             let text = self.view.get_str(slot.flags)?;
             return Some(self.rt.static_str(self.module, slot.flags, text));
         }
+        self.kept_static_str(slot)
+    }
+
+    fn kept_static_str(&mut self, slot: Val) -> Option<&'static str> {
         // The string slot a `&'static str` result became crosses back as
         // that same static text while it holds it; any other string is
         // refused.
@@ -4657,21 +4661,24 @@ impl crate::native::NativeVm for VmBridge<'_> {
         }
     }
 
-    fn const_slice(&mut self, reference: Val) -> Option<Option<&'static dyn core::any::Any>> {
+    fn const_slice(
+        &mut self,
+        reference: Val,
+    ) -> Option<Option<&'static (dyn core::any::Any + Send + Sync)>> {
         match reference.as_reference()? {
             (RefRegion::Const, _, offset) => Some(self.rt.const_slice(self.module, offset)),
             _ => None,
         }
     }
 
-    fn keep_const_slice(&mut self, reference: Val, kept: &'static dyn core::any::Any) {
+    fn keep_const_slice(
+        &mut self,
+        reference: Val,
+        kept: &'static (dyn core::any::Any + Send + Sync),
+    ) {
         if let Some((RefRegion::Const, _, offset)) = reference.as_reference() {
             self.rt.keep_const_slice(self.module, offset, kept);
         }
-    }
-
-    fn static_slices(&mut self) -> Option<&mut alloc::vec::Vec<&'static dyn core::any::Any>> {
-        Some(&mut self.rt.static_slices)
     }
 
     fn kept_objects(
@@ -4683,7 +4690,7 @@ impl crate::native::NativeVm for VmBridge<'_> {
 
     fn const_slice_offset(
         &self,
-        kept: &dyn Fn(&'static dyn core::any::Any) -> bool,
+        kept: &dyn Fn(&'static (dyn core::any::Any + Send + Sync)) -> bool,
     ) -> Option<u32> {
         self.rt.const_slice_offset(self.module, kept)
     }

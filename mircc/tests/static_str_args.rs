@@ -1,8 +1,9 @@
 //! A described `&'static str` parameter: typed code passes a string
-//! literal, which the callee may keep. The VM copies a literal's text once
-//! and hands every later crossing of it the same `&'static str`; any other
-//! string is refused. A `Cow<'static, str>` parameter takes a literal
-//! borrowed the same way and any other string owned.
+//! literal, which the callee may keep. The VM interns a literal's text once
+//! per process and hands every later crossing of it the same `&'static str`;
+//! any other string is refused. A `Cow<'static, str>` parameter borrows only
+//! native `&'static str` values that crossed out via `put_static_str` and
+//! takes module literals and dynamic strings owned without leaking.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -36,11 +37,17 @@ mod ext_static {
         n
     }
 
+    /// A native `&'static str` returned as `Cow::Borrowed`.
+    #[mirui::native(namespace = "ext_static", path = "")]
+    pub fn native_cow() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("native-cow")
+    }
+
     mirui::native_manifest! {
         pub ExtStatic;
         namespace = "ext_static";
         version = 1;
-        fns: [keep, keep_cow];
+        fns: [keep, keep_cow, native_cow];
     }
 }
 
@@ -112,28 +119,32 @@ fn a_built_string_is_refused() {
 }
 
 #[test]
-fn a_cow_borrows_literals_and_owns_built_strings() {
+fn a_cow_owns_module_strings_and_borrows_native_statics() {
     use std::borrow::Cow;
     COWS.with(|kept| kept.borrow_mut().clear());
     let n = run_probe(
         r#"
-        use ext_static::keep_cow;
+        use ext_static::{keep_cow, native_cow};
 
         fn probe() -> i32 {
             let built = format!("he{}", "ro");
-            keep_cow(String::from("card")) as i32
+            keep_cow(String::from("__cow_lit_only__")) as i32
                 + keep_cow(built) as i32
-                + keep_cow(String::from("hero")) as i32
+                + keep_cow(native_cow()) as i32
         }
     "#,
     )
     .unwrap();
-    assert_eq!(n, 12);
+    assert_eq!(n, 30);
+    assert!(
+        !VmRuntime::has_interned_static_str("__cow_lit_only__"),
+        "Cow<'static, str> must not leak module literals into the static interner"
+    );
     COWS.with(|kept| {
         let kept = kept.borrow();
-        assert_eq!(*kept, ["card", "hero", "hero"]);
+        assert_eq!(*kept, ["__cow_lit_only__", "hero", "native-cow"]);
         let borrowed: Vec<bool> = kept.iter().map(|c| matches!(c, Cow::Borrowed(_))).collect();
-        assert_eq!(borrowed, [true, false, true]);
+        assert_eq!(borrowed, [false, false, true]);
     });
 }
 

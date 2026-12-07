@@ -1383,9 +1383,10 @@ fn an_erased_route_holding_a_string_is_rejected() {
 }
 
 /// A string literal a typed `ui!` gives a `Text` or a labelled widget
-/// crosses borrowed: the mounted text is the module's own, not a copy.
+/// crosses as owned text so unloading the module does not leak into the
+/// process-wide static string interner.
 #[test]
-fn literal_texts_mount_borrowed() {
+fn literal_texts_mount_without_leaking_static_strings() {
     use mirui::ui::widgets::{Text, TextContent};
     use std::borrow::Cow;
     const TEXTS: &str = r#"
@@ -1395,8 +1396,8 @@ fn literal_texts_mount_borrowed() {
         pub fn panel() -> Entity {
             ui! {
                 Column {
-                    Text ("hello")
-                    Button ("ok")
+                    Text ("__ui_lit_hello__")
+                    Button ("__ui_lit_ok__")
                 }
             }
         }
@@ -1416,15 +1417,17 @@ fn literal_texts_mount_borrowed() {
     while let Some(e) = stack.pop() {
         if let Some(text) = vm.world.get::<Text>(e) {
             match text.content() {
-                TextContent::Plain(Cow::Borrowed(s)) => texts.push(*s),
-                _ => panic!("{:?} was copied", text.resolve(None)),
+                TextContent::Plain(Cow::Owned(s)) => texts.push(s.clone()),
+                _ => panic!("{:?} should be Cow::Owned", text.resolve(None)),
             }
         }
         if let Some(children) = vm.world.get::<mirui::ui::Children>(e) {
             stack.extend(children.0.iter().rev());
         }
     }
-    assert_eq!(texts, ["hello", "ok"]);
+    assert_eq!(texts, ["__ui_lit_hello__", "__ui_lit_ok__"]);
+    assert!(!VmRuntime::has_interned_static_str("__ui_lit_hello__"));
+    assert!(!VmRuntime::has_interned_static_str("__ui_lit_ok__"));
 }
 
 /// The described constants and constructors of transform and style value

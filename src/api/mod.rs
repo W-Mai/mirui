@@ -132,7 +132,10 @@ pub mod __private {
 
     /// Decode a `&'static [T]` argument: the runtime's kept copy of the
     /// slice constant it refers to.
-    pub fn read_static_slice<A: super::NativeAbi, T: super::ApiValue + PartialEq + 'static>(
+    pub fn read_static_slice<
+        A: super::NativeAbi,
+        T: super::ApiValue + PartialEq + Send + Sync + 'static,
+    >(
         cx: &mut A::Cx<'_>,
         slots: &[A::Slot],
         base: usize,
