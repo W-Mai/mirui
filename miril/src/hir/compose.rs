@@ -726,15 +726,7 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 (Binding::Reactive, Class::Classes) => cx.reactive_read(a.value),
                 // A text widget's static text, its capacity and paragraph,
                 // and its `$` text.
-                (Binding::Static, Class::PrimaryText) => {
-                    matches!(
-                        a.value,
-                        syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Str(_),
-                            ..
-                        })
-                    )
-                }
+                (Binding::Static, Class::PrimaryText) => true,
                 (
                     Binding::Static,
                     Class::Capacity { preedit: false }

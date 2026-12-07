@@ -201,11 +201,13 @@ pub fn i18n_dirty_system(
 }
 
 /// Translation-key reference returned by `t!`. Resolve with an explicitly borrowed [`I18n`], or format inside a reactive binding to use its installed translation resource.
+#[mirui::native]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Localized {
     pub key: Cow<'static, str>,
 }
 
+#[mirui::native]
 impl Localized {
     pub const fn new(key: &'static str) -> Self {
         Self {
@@ -218,6 +220,7 @@ impl Localized {
     }
 
     /// Resolve a key, returning `None` when the translation resource or key is absent.
+    #[native(skip)]
     pub fn resolve<'a>(&self, i18n: Option<&'a I18n>) -> Option<&'a str> {
         i18n?.translate(self.key.as_ref())
     }
@@ -233,11 +236,13 @@ impl Localized {
     /// assert_eq!(greeting.resolve_or_key(Some(&translations)), "你好");
     /// assert_eq!(greeting.resolve_or_key(None), "greeting");
     /// ```
+    #[native(skip)]
     pub fn resolve_or_key<'a>(&'a self, i18n: Option<&'a I18n>) -> &'a str {
         self.resolve(i18n).unwrap_or(self.key.as_ref())
     }
 }
 
+#[mirui::native]
 impl core::fmt::Display for Localized {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match crate::core::reactive::with_world(|world| {

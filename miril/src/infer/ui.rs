@@ -895,10 +895,7 @@ impl FnCx<'_, '_> {
         for p in &decl.params {
             let ty = self.in_niche_scope(niche, |f| f.lower_ty(&p.ty));
             let value = match arguments.iter().find(|(n, _)| p.name == n) {
-                Some((_, arg)) => {
-                    let v = self.expr(arg, Some(&ty));
-                    self.coerce(v, &ty)
-                }
+                Some((_, arg)) => self.ui_value(arg, &ty),
                 None => {
                     let pty = &p.ty;
                     let default: syn::Expr =
@@ -1951,13 +1948,116 @@ impl FnCx<'_, '_> {
                 ));
             }
             if bound.is_none() {
+                if let Some(primary) = primary {
+                    let direct_fmt = matches!(
+                        primary.value,
+                        syn::Expr::Macro(m)
+                            if m.mac.path.is_ident("format") || m.mac.path.is_ident("format_args")
+                    );
+                    if direct_fmt {
+                        out.extend(self.native_step(
+                            "ui::property::set_bounded_text",
+                            vec![
+                                StepArg::Widget,
+                                StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
+                                StepArg::Value(Box::new(formatted(&text))),
+                            ],
+                            &locals,
+                            span,
+                        ));
+                    } else {
+                        let value = self.expr(primary.value, None);
+                        let i18n_step = match self.shallow(&value.ty) {
+                            Ty::Extern(x)
+                                if x.namespace == FRAMEWORK && x.desc.name == "Localized" =>
+                            {
+                                Some("__macro_support::widget::set_bounded_localized")
+                            }
+                            Ty::Extern(x)
+                                if x.namespace == FRAMEWORK && x.desc.name == "Phrase" =>
+                            {
+                                Some("__macro_support::widget::set_bounded_phrase")
+                            }
+                            _ => None,
+                        };
+                        if let Some(step) = i18n_step {
+                            out.extend(self.native_step(
+                                step,
+                                vec![
+                                    StepArg::Widget,
+                                    StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
+                                    StepArg::Typed(value),
+                                ],
+                                &locals,
+                                span,
+                            ));
+                        } else {
+                            let v = self.fresh_ident("text");
+                            let fmt: syn::Expr = syn::parse_quote!(format!("{}", #v).as_str());
+                            let str_ty = Ty::Ref(false, Box::new(Ty::Str));
+                            let fmt = self.with_bindings(
+                                vec![(v, value, false)],
+                                &fmt,
+                                Some(&str_ty),
+                                span,
+                            );
+                            out.extend(self.native_step(
+                                "ui::property::set_bounded_text",
+                                vec![
+                                    StepArg::Widget,
+                                    StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
+                                    StepArg::Typed(fmt),
+                                ],
+                                &locals,
+                                span,
+                            ));
+                        }
+                    }
+                } else {
+                    out.extend(self.native_step(
+                        "ui::property::set_bounded_text",
+                        vec![
+                            StepArg::Widget,
+                            StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
+                            StepArg::Value(Box::new(syn::parse_quote!(""))),
+                        ],
+                        &locals,
+                        span,
+                    ));
+                }
+            }
+        } else if let Some(primary) = primary {
+            let value = self.expr(primary.value, None);
+            let is_text_component = matches!(
+                self.shallow(&value.ty),
+                Ty::Extern(x)
+                    if x.namespace == FRAMEWORK
+                        && matches!(x.desc.name, "Phrase" | "Localized" | "Text")
+            );
+            if is_text_component {
+                out.extend(self.insert_text_component(value, paragraph, labelled, entity, span));
+            } else if let Some(paragraph) = paragraph {
                 out.extend(self.native_step(
-                    "ui::property::set_bounded_text",
+                    "__macro_support::widget::insert_text_paragraph",
                     vec![
                         StepArg::Widget,
-                        StepArg::Value(Box::new(syn::parse_quote!((#capacity) as u32))),
-                        StepArg::Value(Box::new(formatted(&text))),
+                        StepArg::Lowered(value),
+                        StepArg::Into(paragraph),
                     ],
+                    &locals,
+                    span,
+                ));
+            } else if labelled {
+                out.extend(self.native_step(
+                    "__macro_support::widget::insert_label",
+                    vec![StepArg::Widget, StepArg::Lowered(value)],
+                    &locals,
+                    span,
+                ));
+            } else {
+                out.extend(self.native_step(
+                    "__macro_support::widget::insert_text",
+                    vec![StepArg::Widget, StepArg::Lowered(value)],
                     &locals,
                     span,
                 ));
@@ -1973,18 +2073,7 @@ impl FnCx<'_, '_> {
                 &locals,
                 span,
             ));
-        } else if labelled {
-            // A label without text gets its `Text` on the first run of its
-            // `$` text.
-            if primary.is_some() {
-                out.extend(self.native_step(
-                    "__macro_support::widget::insert_label",
-                    vec![StepArg::Widget, StepArg::Into(&text)],
-                    &locals,
-                    span,
-                ));
-            }
-        } else {
+        } else if !labelled {
             out.extend(self.native_step(
                 "__macro_support::widget::insert_text",
                 vec![StepArg::Widget, StepArg::Into(&text)],
@@ -1994,6 +2083,45 @@ impl FnCx<'_, '_> {
         }
         out.extend(self.component_defaults(w, plan, &locals, span));
         out
+    }
+
+    /// Build a `Text` component from a `Phrase`, `Localized` or `Text` value
+    /// (with `paragraph`, or `ParagraphStyle::label()` for a labelled widget),
+    /// matching `TextValue` in `mirui::ui::construction::widget`.
+    fn insert_text_component(
+        &mut self,
+        value: Expr,
+        paragraph: Option<&syn::Expr>,
+        labelled: bool,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Expr> {
+        let found = self.shallow(&value.ty);
+        let Ty::Extern(x) = found else {
+            return None;
+        };
+        let text_ty = self.lower_ty(&syn::parse_quote!(::mirui::ui::widgets::Text));
+        let Ty::Extern(text_extern) = &text_ty else {
+            return None;
+        };
+        let mut text_val = if x.desc.name == "Text" {
+            value
+        } else {
+            self.described_into(value, text_extern, span)
+        };
+        let effective_paragraph: Option<syn::Expr> = match paragraph {
+            Some(p) => Some(p.clone()),
+            None if labelled => Some(syn::parse_quote!(
+                ::mirui::ui::widgets::ParagraphStyle::label()
+            )),
+            None => None,
+        };
+        if let Some(p) = effective_paragraph {
+            let v = self.fresh_ident("text");
+            let body: syn::Expr = syn::parse_quote!(#v.with_paragraph(#p));
+            text_val = self.with_bindings(vec![(v, text_val, false)], &body, Some(&text_ty), span);
+        }
+        self.attach_value("Text", text_val, entity, span)
     }
 
     /// The layout defaults of a component that fills the viewport by
@@ -2940,7 +3068,7 @@ fn formatted(value: &syn::Expr) -> syn::Expr {
                 syn::Stmt::Expr(e, None) => inner = e,
                 syn::Stmt::Macro(m) if m.semi_token.is_none() => {
                     let mac = &m.mac;
-                    if mac.path.is_ident("format_args") {
+                    if mac.path.is_ident("format_args") || mac.path.is_ident("format") {
                         let tokens = &mac.tokens;
                         return syn::parse_quote!(format!(#tokens).as_str());
                     }
@@ -2949,14 +3077,16 @@ fn formatted(value: &syn::Expr) -> syn::Expr {
                 _ => break,
             },
             syn::Expr::Paren(p) => inner = &p.expr,
-            syn::Expr::Macro(m) if m.mac.path.is_ident("format_args") => {
+            syn::Expr::Macro(m)
+                if m.mac.path.is_ident("format_args") || m.mac.path.is_ident("format") =>
+            {
                 let tokens = &m.mac.tokens;
                 return syn::parse_quote!(format!(#tokens).as_str());
             }
             _ => break,
         }
     }
-    syn::parse_quote!(format!("{}", #value).as_str())
+    syn::parse_quote!(format!("{}", #inner).as_str())
 }
 
 /// `handler` of `handler::callback(..)`.

@@ -801,6 +801,7 @@ impl From<Phrase> for TextContent {
     }
 }
 
+#[mirui::native]
 impl From<Phrase> for Text {
     fn from(phrase: Phrase) -> Self {
         Self::new(phrase)
@@ -831,6 +832,7 @@ impl From<Cow<'static, str>> for Text {
     }
 }
 
+#[mirui::native]
 impl From<Localized> for Text {
     fn from(content: Localized) -> Self {
         Self::new(content)

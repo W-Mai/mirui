@@ -81,6 +81,30 @@ pub fn insert_bounded_label(
     )
 }
 
+/// Write a `Localized` value resolved against `world`'s `I18n` into a bounded
+/// `Text`, matching native `apply_bounded_text` inside `with_world_scope`.
+#[mirui::native(
+    path = "__macro_support::widget",
+    no_panic = "set_bounded_text skips missing entities and logs capacity errors"
+)]
+pub fn set_bounded_localized(world: &mut World, entity: Entity, capacity: u32, text: Localized) {
+    let resolved = String::from(text.resolve_or_key(world.resource()));
+    crate::ui::property::set_bounded_text(world, entity, capacity, &resolved);
+}
+
+/// Write a `Phrase` value picked for `world`'s `I18n` locale into a bounded
+/// `Text`, matching native `apply_bounded_text` inside `with_world_scope`.
+#[mirui::native(
+    path = "__macro_support::widget",
+    no_panic = "set_bounded_text skips missing entities and logs capacity errors"
+)]
+pub fn set_bounded_phrase(world: &mut World, entity: Entity, capacity: u32, phrase: Phrase) {
+    let locale = world
+        .resource::<crate::core::i18n::I18n>()
+        .map_or(crate::core::i18n::Locale::EnUs, |i18n| i18n.locale());
+    crate::ui::property::set_bounded_text(world, entity, capacity, phrase.pick(locale));
+}
+
 /// A value `ui!` builds a `Text` from. Strings go through the described
 /// steps above; localized content, which typed code cannot name yet, is
 /// inserted as the same `Text` directly.

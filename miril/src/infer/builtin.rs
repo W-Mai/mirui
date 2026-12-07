@@ -1577,6 +1577,7 @@ fn framework_macro(
 ) -> Option<Result<syn::Expr, String>> {
     let expansion = match name {
         "tr" => tr_macro(tokens),
+        "t" => t_macro(tokens),
         "error" => log_macro("Error", tokens, module_path),
         "warn" => log_macro("Warn", tokens, module_path),
         "info" => log_macro("Info", tokens, module_path),
@@ -1625,6 +1626,12 @@ fn tr_macro(tokens: &TokenStream) -> syn::Result<TokenStream> {
     };
     let (en, zh) = parse.parse2(tokens.clone())?;
     Ok(quote::quote!(::mirui::core::i18n::Phrase::new(#en, #zh)))
+}
+
+/// `t!($key:literal)` => `$crate::core::i18n::Localized::new($key)`.
+fn t_macro(tokens: &TokenStream) -> syn::Result<TokenStream> {
+    let key: syn::LitStr = syn::parse2(tokens.clone())?;
+    Ok(quote::quote!(::mirui::core::i18n::Localized::new(#key)))
 }
 
 /// `warn!([target: $target:expr,] $($arg:tt)+)` and its siblings: when

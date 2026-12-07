@@ -226,7 +226,8 @@ impl FnCx<'_, '_> {
         let mut stmts = Vec::new();
         let mut arg_locals = Vec::new();
         for (name, e) in &args {
-            let v = self.expr(e, None);
+            let borrowed: syn::Expr = syn::parse_quote!(&(#e));
+            let v = self.expr(&borrowed, None);
             let id = self.fresh_ident("fmtarg");
             let (s, local) = self.temp_stmt(&id, v, false);
             stmts.push(s);
@@ -310,8 +311,8 @@ impl FnCx<'_, '_> {
                             )),
                             None => {
                                 // Implicit capture `{x}`.
-                                let path: syn::Expr = match syn::parse_str(&n) {
-                                    Ok(p) => p,
+                                let path: syn::Expr = match syn::parse_str::<syn::Expr>(&n) {
+                                    Ok(p) => syn::parse_quote!(&(#p)),
                                     Err(_) => {
                                         self.error(
                                             codes::MACRO_EXPANSION,
@@ -498,13 +499,18 @@ impl FnCx<'_, '_> {
                 let flags = spec.flags;
                 let width = spec.width.unwrap_or(u32::MAX);
                 let precision = spec.precision.unwrap_or(u32::MAX);
+                let v_ref = mk(
+                    ExprKind::Ref(false, Box::new(value)),
+                    Ty::Ref(false, Box::new(t.clone())),
+                    span,
+                );
                 let body: syn::Expr = syn::parse_quote_spanned!(sp=> {
                     let mut f = Formatter::__new(#fill, #flags, #width, #precision);
-                    let _ = #tr::fmt(&#v, &mut f);
+                    let _ = #tr::fmt(#v, &mut f);
                     #o.push_str(&f.__take());
                 });
                 return self.with_bindings(
-                    vec![(o, out, false), (v, value, false)],
+                    vec![(o, out, false), (v, v_ref, false)],
                     &body,
                     Some(&Ty::Unit),
                     span,
@@ -538,13 +544,13 @@ impl FnCx<'_, '_> {
                     );
                     return err_expr(span);
                 }
-                syn::parse_quote_spanned!(sp=> Debug::fmt_debug(&#v, #o))
+                syn::parse_quote_spanned!(sp=> Debug::fmt_debug(#v, #o))
             }
-            Ty::Option(_) => syn::parse_quote_spanned!(sp=> match &#v {
+            Ty::Option(_) => syn::parse_quote_spanned!(sp=> match #v {
                 Some(x) => { #o.push_str("Some("); let _ = write!(#o, "{:?}", x); #o.push_str(")"); }
                 None => #o.push_str("None"),
             }),
-            Ty::Result(..) => syn::parse_quote_spanned!(sp=> match &#v {
+            Ty::Result(..) => syn::parse_quote_spanned!(sp=> match #v {
                 Ok(x) => { #o.push_str("Ok("); let _ = write!(#o, "{:?}", x); #o.push_str(")"); }
                 Err(x) => { #o.push_str("Err("); let _ = write!(#o, "{:?}", x); #o.push_str(")"); }
             }),
@@ -581,8 +587,13 @@ impl FnCx<'_, '_> {
                 return err_expr(span);
             }
         };
+        let v_ref = mk(
+            ExprKind::Ref(false, Box::new(value)),
+            Ty::Ref(false, Box::new(t.clone())),
+            span,
+        );
         self.with_bindings(
-            vec![(o, out, false), (v, value, false)],
+            vec![(o, out, false), (v, v_ref, false)],
             &body,
             Some(&Ty::Unit),
             span,

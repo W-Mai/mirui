@@ -693,7 +693,11 @@ impl Cx<'_> {
                 Ty::Array(t, _) => all(self, &[(**t).clone()]),
                 // `&str`, by the prelude's impl.
                 Ty::Ref(false, t) if **t == Ty::Str => return None,
-                Ty::Adt(_) | Ty::Generic(..) | Ty::Extern(_) => return None,
+                Ty::Extern(x) => {
+                    x.desc.derives.contains(mirui_schema::api::Derives::DEFAULT)
+                        || self.extern_method(x, "default").is_some()
+                }
+                Ty::Adt(_) | Ty::Generic(..) => return None,
                 _ => false,
             }),
             _ => None,
