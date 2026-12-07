@@ -1,8 +1,7 @@
 // rustc accepts passing an iterator to an `impl Iterator` parameter;
-// dynamic modules only consume, bind or return iterator values, and say
-// how to pass one on. (The generic callee instantiated with the value
-// reports a second, internal error; to be silenced.)
-// expect-errors: 2
+// dynamic modules only consume, bind or return iterator values, and report
+// a single M0311 with actionable help without leaking a second internal error.
+// expect-errors: 1
 // help-contains: collect::<Vec<_>>()
 const KINDS: [i32; 2] = [3, 1];
 

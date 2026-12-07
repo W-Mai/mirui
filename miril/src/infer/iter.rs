@@ -364,7 +364,7 @@ impl FnCx<'_, '_> {
                 self.error(
                     codes::UNBOUNDED_ITERATOR,
                     span,
-                    "iterator values are not supported in dynamic modules; consume the chain in the same expression",
+                    "an iterator chain over this source must be consumed in `for` or a terminal such as `.sum()` or `.collect()`",
                 );
                 return Some(err_expr(span));
             }
@@ -396,7 +396,7 @@ impl FnCx<'_, '_> {
                 self.error(
                     codes::UNSUPPORTED_ITER_ADAPTER,
                     self.span(&f.expr),
-                    "`for` iterates over ranges, arrays, slices, `Vec`, string `chars()` / `bytes()` and chains of supported adapters",
+                    "`for` iterates over ranges, arrays, slices, `Vec`, `Option`, string `chars()` / `bytes()` and chains of supported adapters",
                 );
                 return err_expr(span);
             }
@@ -1295,6 +1295,46 @@ impl FnCx<'_, '_> {
                         rev: src.rev,
                     };
                     return self.source_tokens(&range, id, si, sp, seg, pre, bindings);
+                }
+                // `Option<T>` iterates 0 or 1 times (by value via `.take()`,
+                // or by reference via `.as_ref()` / `.as_mut()`).
+                let is_opt_ref = match (&src.kind, &vt) {
+                    (SourceKind::SeqRef { mutable }, Ty::Ref(m, inner))
+                        if matches!(self.shallow(inner), Ty::Option(_)) =>
+                    {
+                        if *mutable && !m {
+                            return Err("`iter_mut()` needs a mutable reference".into());
+                        }
+                        Some((*mutable, false))
+                    }
+                    (SourceKind::SeqRef { mutable }, Ty::Option(_)) => Some((*mutable, true)),
+                    (SourceKind::SeqVal, Ty::Ref(m, inner))
+                        if matches!(self.shallow(inner), Ty::Option(_)) =>
+                    {
+                        Some((*m, false))
+                    }
+                    _ => None,
+                };
+                if let (SourceKind::SeqVal, Ty::Option(_)) = (&src.kind, &vt) {
+                    bindings.push((seq.clone(), v, true));
+                    let head =
+                        quote_spanned!(sp=> let Some(#e0) = #seq.take() else { break #seg; };);
+                    return Ok((head, quote!(#e0)));
+                }
+                if let Some((mutable, needs_autoref)) = is_opt_ref {
+                    let bound = if needs_autoref {
+                        self.autoref(v, mutable)
+                    } else {
+                        v
+                    };
+                    bindings.push((seq.clone(), bound, false));
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                    let head = if mutable {
+                        quote_spanned!(sp=> if #i > 0 { break #seg; } #i = 1; let Some(#e0) = (*#seq).as_mut() else { break #seg; };)
+                    } else {
+                        quote_spanned!(sp=> if #i > 0 { break #seg; } #i = 1; let Some(#e0) = (*#seq).as_ref() else { break #seg; };)
+                    };
+                    return Ok((head, quote!(#e0)));
                 }
                 let (by_ref, mutable) = match (&src.kind, &vt) {
                     (SourceKind::SeqRef { mutable }, Ty::Ref(m, _)) => {

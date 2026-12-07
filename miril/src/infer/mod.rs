@@ -2041,9 +2041,14 @@ impl<'a> Cx<'a> {
             Err(err) if err.message.is_empty() => None,
             Err(err) => {
                 let span = err.span.unwrap_or_else(|| Span::of_node(file, expr));
+                let help = if err.message.contains("statics cannot be read in constants") {
+                    "declare the item as `const` instead of `static`, or read the `static` at run time"
+                } else {
+                    codes::NOT_CONST.default_help().unwrap_or_default()
+                };
                 self.diags.push(
                     crate::diag::Diagnostic::error(codes::CONST_EVAL, span, err.message.clone())
-                        .help(codes::NOT_CONST.default_help().unwrap_or_default()),
+                        .help(help),
                 );
                 None
             }

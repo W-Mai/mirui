@@ -1024,7 +1024,9 @@ impl FnCx<'_, '_> {
                 self.push_diag(Diagnostic::error(
                     codes::UNBOUNDED_ITERATOR,
                     span,
-                    format!("`.{name}()` must be consumed in the same expression"),
+                    format!(
+                        "`.{name}()` produces an iterator that must be consumed in `for`, a terminal, a local binding, or a returned `impl Iterator`"
+                    ),
                 ));
                 Some(err_expr(span))
             }

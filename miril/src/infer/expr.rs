@@ -5278,6 +5278,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
         for (a, t) in args.iter().zip(params) {
             lowered.push(self.expr_coerce(a, t));
         }
+        if self.reject_unclaimed_iter_args(&lowered) {
+            return err_expr(span);
+        }
         // `T::from(0.5)` / `From::from(0.5)` with an unsuffixed numeric
         // literal picks the single matching numeric `From` impl (e.g.
         // `From<f32>`) before float/int fallback defaults to `f64`/`i32`.

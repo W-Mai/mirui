@@ -669,3 +669,66 @@ fn large_byte_string_and_include_bytes_lower_in_milliseconds() {
         "64 KiB byte_string took too long: {elapsed:?}"
     );
 }
+
+#[test]
+fn by_design_rejections_emit_actionable_help() {
+    let cases: &[(&str, Code, &str)] = &[
+        (
+            "pub struct S<'a> { x: &'a i32 }",
+            codes::REF_IN_STRUCT,
+            "store the value itself",
+        ),
+        (
+            "pub fn f(o: Option<i32>) { if (let Some(x) = o) || false { let _ = x; } }",
+            codes::LET_CHAIN,
+            "nest the conditions",
+        ),
+        (
+            "pub fn f() { let _ = unknown_macro!(1, 2); }",
+            codes::UNSUPPORTED_EXPR,
+            "macro_rules!",
+        ),
+        (
+            "static S: i32 = 7; const C: i32 = S;",
+            codes::CONST_EVAL,
+            "declare the item as `const` instead of `static`",
+        ),
+        (
+            "pub fn f() { for x in 42i32 { let _ = x; } }",
+            codes::UNSUPPORTED_ITER_ADAPTER,
+            "write the loop explicitly",
+        ),
+        (
+            "pub fn f() { let _ = [1i32, 2].iter().collect(); }",
+            codes::TYPE_ANNOTATIONS_NEEDED,
+            ".collect::<Vec<_>>()",
+        ),
+        (
+            "pub fn f() { let s = \"ab\"; let _it = s.chars().map(|c| c); }",
+            codes::UNBOUNDED_ITERATOR,
+            "consume the iterator chain",
+        ),
+    ];
+    for (src, code, help_fragment) in cases {
+        let (got, text) = errs(src);
+        assert!(
+            got.contains(code),
+            "`{src}`: expected {} in:\n{text}",
+            code.as_str()
+        );
+        assert!(
+            text.contains("help:") && text.contains(help_fragment),
+            "`{src}`: expected help containing `{help_fragment}` in:\n{text}"
+        );
+    }
+    // Single M0311 diagnostic (no duplicate iterator error) for a kept chain
+    // over an unsupported source.
+    let (got, text) = errs("pub fn f() { let s = \"ab\"; let _it = s.chars().map(|c| c); }");
+    assert_eq!(
+        got.iter()
+            .filter(|c| **c == codes::UNBOUNDED_ITERATOR)
+            .count(),
+        1,
+        "expected a single M0311 diagnostic, got:\n{text}"
+    );
+}

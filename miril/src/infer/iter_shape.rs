@@ -158,6 +158,24 @@ impl FnCx<'_, '_> {
         Some(entry.1.clone())
     }
 
+    /// Report M0311 and suppress instantiating a callee when an iterator value
+    /// is passed as a call argument (preventing a follow-on internal error on
+    /// the iterator's representation tuple).
+    pub(crate) fn reject_unclaimed_iter_args(&mut self, args: &[Expr]) -> bool {
+        let mut rejected = false;
+        for arg in args {
+            if self.claim_shape(arg).is_some() {
+                self.push_diag(
+                    Diagnostic::error(codes::UNBOUNDED_ITERATOR, arg.span, USE_MSG).help(
+                        "consume it where it is used, or collect it first: `.collect::<Vec<_>>()`",
+                    ),
+                );
+                rejected = true;
+            }
+        }
+        rejected
+    }
+
     /// Report the iterator values used where only consuming, binding or
     /// returning them is supported.
     pub(crate) fn report_unclaimed_iterators(&mut self) {
@@ -380,7 +398,7 @@ impl FnCx<'_, '_> {
                 self.error(
                     codes::UNBOUNDED_ITERATOR,
                     span,
-                    "only chains over a range, an array, a slice or a `Vec` (`iter`, `iter_mut`, `into_iter`, `drain`) can be kept as iterator values",
+                    "only chains over a range, an array, a slice, a `Vec` or an `Option` (`iter`, `iter_mut`, `into_iter`, `drain`) can be kept as iterator values",
                 );
                 return None;
             };
@@ -512,7 +530,9 @@ impl FnCx<'_, '_> {
     /// The element type of a sequence type.
     fn seq_elem(&mut self, t: &Ty) -> Ty {
         match self.shallow(t) {
-            Ty::Array(e, _) | Ty::Vec(e) | Ty::Slice(e) | Ty::ArrayParam(e, _) => *e,
+            Ty::Array(e, _) | Ty::Vec(e) | Ty::Slice(e) | Ty::ArrayParam(e, _) | Ty::Option(e) => {
+                *e
+            }
             Ty::Ref(_, inner) => self.seq_elem(&inner),
             Ty::Error => Ty::Error,
             other => {
@@ -520,7 +540,7 @@ impl FnCx<'_, '_> {
                 self.error(
                     codes::UNSUPPORTED_ITER_ADAPTER,
                     Span::default(),
-                    format!("`{shown}` is not an array, slice or `Vec`"),
+                    format!("`{shown}` is not an array, slice, `Vec` or `Option`"),
                 );
                 Ty::Error
             }
