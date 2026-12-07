@@ -44,7 +44,6 @@ use mirui::ui::layout::Padding;
 use mirui::ui::theme::ThemedColor;
 use mirui::ui::widgets::Text;
 use mirui::ui::{FontSize, Style, UiScope, despawn_subtree};
-use mirui_schema::extension::ExtensionSchema;
 use mirui_schema::widget::DefaultDirection;
 
 use crate::error::VmError;
@@ -1052,13 +1051,6 @@ impl ModuleResourcesPlugin {
                 )
             });
         }));
-        self
-    }
-
-    /// Register an [`ExtensionSchema`] in `VmRuntime`'s [`ModuleRegistry`].
-    pub fn with_extension(mut self, schema: &'static ExtensionSchema) -> Self {
-        self.registry_configs
-            .push(Box::new(move |reg| reg.register_extension(schema)));
         self
     }
 

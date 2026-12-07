@@ -5316,22 +5316,18 @@ impl VmRuntime {
         call: EnchantCall,
         fuel: &mut u32,
     ) -> Result<(), VmError> {
-        let (args, deferred, early) =
-            if let Some(desc) = mirui_schema::enchant::enchant_by_id(call.id) {
-                (desc.args, desc.supports_id_ref, desc.run_before_props)
-            } else {
-                let desc = self
-                    .registry
-                    .extension_enchant(call.id)
-                    .ok_or(VmError::TypeMismatch)?;
-                (desc.args, desc.supports_id_ref, desc.run_before_props)
-            };
-        if (deferred && early) || args.len() != usize::from(call.count) {
+        if let Some(desc) = mirui_schema::enchant::enchant_by_id(call.id) {
+            if (desc.supports_id_ref && desc.run_before_props)
+                || desc.args.len() != usize::from(call.count)
+            {
+                return Err(VmError::TypeMismatch);
+            }
+            if desc.supports_id_ref {
+                self.defer_enchant(st, current, call);
+                return Ok(());
+            }
+        } else if call.id < crate::format::CUSTOM_ID_BASE {
             return Err(VmError::TypeMismatch);
-        }
-        if deferred {
-            self.defer_enchant(st, current, call);
-            return Ok(());
         }
         let module_id = st.module_id;
         let depth = st.depth + 1;
@@ -5582,9 +5578,7 @@ impl VmRuntime {
             compose_args,
             deferred,
         };
-        if (ModuleEventSchema::BIND_BASE..mirui_schema::extension::EXTENSION_ID_BASE)
-            .contains(&event_id)
-        {
+        if (ModuleEventSchema::BIND_BASE..ModuleEventSchema::BIND_LIMIT).contains(&event_id) {
             let key = self
                 .module_event_key(st.module_id, event_id - ModuleEventSchema::BIND_BASE)
                 .ok_or(VmError::TypeMismatch)?;

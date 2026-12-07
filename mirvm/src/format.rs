@@ -24,6 +24,10 @@ pub const MRVM_HEADER_LEN: usize = 24;
 pub const SECTION_ENTRY_LEN: usize = 12;
 pub const MAX_STACK_DEPTH: usize = 64;
 pub const MAX_LOCALS: usize = 32;
+/// Lowest numeric ID reserved for host-registered custom widgets, props,
+/// events, and enchants (built-in schema IDs and module-event binding IDs
+/// stay strictly below this threshold).
+pub const CUSTOM_ID_BASE: u16 = 0x8000;
 
 /// Capability permission bitflags verified before module load.
 #[repr(transparent)]
@@ -858,8 +862,11 @@ pub struct ModuleEventSchema {
 }
 
 impl ModuleEventSchema {
-    /// `BindEvent` ids at or above this name the module's own events, in
-    /// section order.
+    /// Exclusive upper bound on module-event `BindEvent` ids; ids at or above
+    /// this belong to host-registered custom handlers ([`CUSTOM_ID_BASE`]).
+    pub const BIND_LIMIT: u16 = CUSTOM_ID_BASE;
+    /// `BindEvent` ids from this up to [`Self::BIND_LIMIT`] name the module's
+    /// own events, in section order.
     pub const BIND_BASE: u16 = 0x7000;
     /// `BindEvent` ids from this up to [`Self::BIND_BASE`] name a native
     /// import of a described event's binding callable, by import index.
@@ -3167,9 +3174,7 @@ fn verify_views(view: &ModuleView<'_>) -> Result<(), VerifyError> {
 /// A `BindEvent` id in the module-event or native-binding range names an
 /// event the module declares or a native import it has.
 fn bind_event_id_ok(view: &ModuleView<'_>, event_id: u16) -> bool {
-    if (ModuleEventSchema::BIND_BASE..mirui_schema::extension::EXTENSION_ID_BASE)
-        .contains(&event_id)
-    {
+    if (ModuleEventSchema::BIND_BASE..ModuleEventSchema::BIND_LIMIT).contains(&event_id) {
         view.module_event(event_id - ModuleEventSchema::BIND_BASE)
             .is_some()
     } else if (ModuleEventSchema::NATIVE_BIND_BASE..ModuleEventSchema::BIND_BASE)
@@ -3434,7 +3439,7 @@ fn verify_style_class(
 }
 
 fn verify_enchant(depth: usize, id: u16, count: u8) -> Result<(), VerifyError> {
-    use mirui_schema::{enchant::enchant_by_id, extension::EXTENSION_ID_BASE};
+    use mirui_schema::enchant::enchant_by_id;
     if depth == 0 || count > 6 {
         return Err(VerifyError::InvalidBlueprint);
     }
@@ -3445,7 +3450,7 @@ fn verify_enchant(depth: usize, id: u16, count: u8) -> Result<(), VerifyError> {
         {
             Ok(())
         }
-        None if id >= EXTENSION_ID_BASE => Ok(()),
+        None if id >= CUSTOM_ID_BASE => Ok(()),
         _ => Err(VerifyError::InvalidBlueprint),
     }
 }
@@ -4846,7 +4851,7 @@ pub fn verify_module<'a>(
                     inst.aux <= 6
                         && (mirui_schema::enchant::enchant_by_id(inst.imm)
                             .is_some_and(|desc| desc.args.len() == usize::from(inst.aux))
-                            || inst.imm >= mirui_schema::extension::EXTENSION_ID_BASE)
+                            || inst.imm >= CUSTOM_ID_BASE)
                 }
                 Op::CmdInsertLocalComp => component_schemas
                     .get(usize::from(inst.imm))
@@ -7239,7 +7244,7 @@ fn reencode_module_sections(
 }
 
 fn is_valid_prop_id(raw: u16) -> bool {
-    raw >= mirui_schema::extension::EXTENSION_ID_BASE || PropId::from_u16(raw).is_some()
+    raw >= CUSTOM_ID_BASE || PropId::from_u16(raw).is_some()
 }
 
 fn crc32_ieee(bytes: &[u8]) -> u32 {

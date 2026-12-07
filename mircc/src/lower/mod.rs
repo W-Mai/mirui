@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use miril::compose::ComposeParamKind;
 use mirui_schema::api::{ApiCatalog, Caps};
-use mirui_schema::extension::ExtensionSchema;
 use mirui_schema::schema_abi_fingerprint;
 use mirvm::format::{
     CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, ModelFieldSchema,
@@ -1170,7 +1169,6 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
 /// Assemble and verify an `MRVM` module from a typed `miril` program.
 pub fn lower_program_typed(
     program: &ProgramIr,
-    _extensions: &[&'static ExtensionSchema],
     typed: Typed<'_>,
 ) -> Result<LowerResult, CompileError> {
     Lowerer::new(typed).lower_program(program)

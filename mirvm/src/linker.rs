@@ -9,7 +9,6 @@ use mirui::ecs::{Entity, World};
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::layout::FlexDirection;
 use mirui::ui::{Children, Parent, Style, Widget};
-use mirui_schema::extension::{EXTENSION_ID_BASE, ExtensionEnchantDesc, ExtensionSchema};
 use mirui_schema::widget::DefaultDirection;
 
 use crate::error::VmError;
@@ -102,8 +101,8 @@ pub trait HostFnBridge: 'static {
     fn call(&self, world: &mut World, args: &[Val]) -> Result<Val, VmError>;
 }
 
-/// Per-`App` linker registry holding widget factories, event binders, extension
-/// property appliers, host bridges, cross-module exports, and extension schemas.
+/// Per-`App` linker registry holding widget factories, event binders, custom
+/// property appliers, host bridges, cross-module exports, and native APIs.
 ///
 /// Strictly scoped to one `VmRuntime` / `World` with zero global static state.
 #[derive(Default)]
@@ -117,7 +116,6 @@ pub struct ModuleRegistry {
     host_fns: Vec<(String, Box<dyn HostFnBridge>)>,
     /// Exported `.mirx` compose entries indexed by `(module_namespace, export_name, provider)`.
     module_composes: Vec<(String, String, ModuleId)>,
-    extensions: Vec<&'static ExtensionSchema>,
     natives: crate::native::NativeRegistry,
 }
 
@@ -141,18 +139,7 @@ impl ModuleRegistry {
             .map(|entry| entry.1)
     }
 
-    pub(crate) fn extension_enchant(
-        &self,
-        enchant_id: u16,
-    ) -> Option<&'static ExtensionEnchantDesc> {
-        let local_id = enchant_id.checked_sub(EXTENSION_ID_BASE)?;
-        self.extensions
-            .iter()
-            .flat_map(|schema| schema.enchants)
-            .find(|desc| desc.local_id == local_id)
-    }
-
-    /// Register or override a widget spawner for `widget_id` (built-in or extension).
+    /// Register or override a widget spawner for `widget_id` (built-in or custom).
     pub fn register_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn) {
         if let Some(existing) = self.widgets.iter_mut().find(|(id, _)| *id == widget_id) {
             existing.1 = spawner;
@@ -231,16 +218,6 @@ impl ModuleRegistry {
         }
     }
 
-    pub fn register_extension(&mut self, schema: &'static ExtensionSchema) {
-        if !self
-            .extensions
-            .iter()
-            .any(|s| s.namespace == schema.namespace && s.version == schema.version)
-        {
-            self.extensions.push(schema);
-        }
-    }
-
     pub fn find_host_model(&self, name: &str) -> Option<&dyn HostModelBridge> {
         self.host_models
             .iter()
@@ -316,10 +293,6 @@ impl ModuleRegistry {
             }
         }
         Ok(found)
-    }
-
-    pub fn extensions(&self) -> &[&'static ExtensionSchema] {
-        &self.extensions
     }
 
     /// Register a crate's `#[mirui::native]` description and thunks.

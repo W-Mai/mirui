@@ -2,7 +2,7 @@
 //!
 //! Defines stable numeric identifiers, bitmasks, descriptors, and deterministic ABI
 //! fingerprints for built-in widgets, styles, reactive/responsive properties, events,
-//! easing curves, colour tokens, binding roles, and external extensions.
+//! easing curves, colour tokens, binding roles, and native API descriptions.
 
 #![no_std]
 
@@ -17,7 +17,6 @@ pub mod ease;
 pub mod ecs;
 pub mod enchant;
 pub mod event;
-pub mod extension;
 pub mod font;
 pub mod icon;
 pub mod input;

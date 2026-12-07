@@ -740,8 +740,8 @@ fn copackaged_i18n_overlay_scoped_to_module_lifecycle() {
 
 #[test]
 fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
-    use mirui_schema::extension::EXTENSION_ID_BASE;
     use mirui_schema::widget::DefaultDirection;
+    use mirvm::format::CUSTOM_ID_BASE;
     use mirvm::linker::{EventBindTarget, spawn_widget_entity};
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -750,9 +750,9 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct CustomEventBound(u16);
 
-    const CUSTOM_WIDGET_ID: u16 = EXTENSION_ID_BASE + 1;
-    const CUSTOM_PROP_ID: u16 = EXTENSION_ID_BASE + 1;
-    const CUSTOM_EVENT_ID: u16 = EXTENSION_ID_BASE + 1;
+    const CUSTOM_WIDGET_ID: u16 = CUSTOM_ID_BASE + 1;
+    const CUSTOM_PROP_ID: u16 = CUSTOM_ID_BASE + 1;
+    const CUSTOM_EVENT_ID: u16 = CUSTOM_ID_BASE + 1;
 
     fn spawn_custom_gauge(
         world: &mut mirui::ecs::World,

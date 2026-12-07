@@ -7,7 +7,7 @@
 //! Configure a reusable [`Compiler`] once and invoke any terminal method (`compile_str`,
 //! `compile_file`, `compile_sources`, `check_str`, `check_file`) repeatedly:
 //! ```ignore
-//! let cc = mircc::Compiler::new().with_extension(&MY_EXT);
+//! let cc = mircc::Compiler::new().with_api(MyExt::description());
 //! let panel = cc.compile_file("panel.rs")?;
 //! let badge = cc.compile_str(BADGE_SRC)?;
 //! ```
@@ -31,8 +31,6 @@ pub mod subset;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use mirui_schema::extension::ExtensionSchema;
-
 pub use error::CompileError;
 pub use lower::CompiledSummary;
 
@@ -51,12 +49,11 @@ pub struct CompileOutput {
 #[derive(Clone, Debug, Default)]
 pub struct Compiler {
     module_name: Option<String>,
-    extensions: Vec<&'static ExtensionSchema>,
     native_apis: Vec<&'static mirui_schema::api::ApiDescription>,
 }
 
 impl Compiler {
-    /// Create a compiler with default settings (no explicit module name override or extensions).
+    /// Create a compiler with default settings (no explicit module name override or extra APIs).
     pub fn new() -> Self {
         Self::default()
     }
@@ -64,12 +61,6 @@ impl Compiler {
     /// Override the module namespace written into the compiled `MRVM` header.
     pub fn with_module_name(mut self, name: impl Into<String>) -> Self {
         self.module_name = Some(name.into());
-        self
-    }
-
-    /// Register one host plugin [`ExtensionSchema`] enabling custom widget, prop, and event lowering.
-    pub fn with_extension(mut self, extension: &'static ExtensionSchema) -> Self {
-        self.extensions.push(extension);
         self
     }
 
@@ -94,15 +85,6 @@ impl Compiler {
     /// The native API descriptions registered on this compiler.
     pub fn api_catalog(&self) -> mirui_schema::api::SliceCatalog<'_> {
         mirui_schema::api::SliceCatalog(&self.native_apis)
-    }
-
-    /// Register multiple host plugin [`ExtensionSchema`] descriptors.
-    pub fn with_extensions<I>(mut self, extensions: I) -> Self
-    where
-        I: IntoIterator<Item = &'static ExtensionSchema>,
-    {
-        self.extensions.extend(extensions);
-        self
     }
 
     /// Compile a single in-memory Rust module string into verified `MRVM` bytecode + `.bind.rs`.
@@ -179,7 +161,6 @@ impl Compiler {
         let typed = new_pipeline::program(&input, &apis)?;
         let lowered = lower::lower_program_typed(
             program,
-            &self.extensions,
             lower::Typed {
                 program: &typed,
                 apis: &apis,

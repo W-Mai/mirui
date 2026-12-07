@@ -107,7 +107,7 @@ impl Lowerer {
                 payload_slots,
             });
             if usize::from(ModuleEventSchema::BIND_BASE) + usize::from(index)
-                >= usize::from(mirui_schema::extension::EXTENSION_ID_BASE)
+                >= usize::from(ModuleEventSchema::BIND_LIMIT)
             {
                 return Err(fail("exceeds the number of events a module declares"));
             }
