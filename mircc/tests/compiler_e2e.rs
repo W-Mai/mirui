@@ -1438,14 +1438,29 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
                     }) on DragMove(|ev| {
                         log.on_drag(ev.dx, ev.dy);
                     })
-                    TextInput (id: "editor") on TextEditing::Submitted { log.on_submit(); }
+                    TextInput (id: "editor") [TextEditing::default()] on TextEditing::Submitted { log.on_submit(); }
                     Scroll (id: "scroller") on ScrollChanged(|ev| {
                         log.on_scroll(ev.new.y);
                     })
-                } on Suspended { log.on_lifecycle(1); } on Resumed { log.on_lifecycle(10); }
+                }
             }
         }
     "#;
+
+    // App-source events (like `Suspended`/`Resumed`) cannot be attached to entities in `ui!`,
+    // matching native `rustc` (`EntityInstallRoute` is not implemented for `AppNotification`).
+    let invalid_app_event = r#"
+        #[compose(export)]
+        pub fn bad_panel() {
+            ui! {
+                Column (id: "host") {} on Suspended {}
+            }
+        }
+    "#;
+    assert!(
+        Compiler::new().compile_str(invalid_app_event).is_err(),
+        "App-source events must be rejected on entities in `ui!`"
+    );
 
     let out = Compiler::new()
         .compile_str(src)
@@ -1532,15 +1547,8 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
             .unwrap(),
         Fixed::from_int(12)
     );
-    assert_eq!(
-        app.read_model_field(slot_id, "lifecycle_hits")
-            .unwrap()
-            .as_i32()
-            .unwrap(),
-        11
-    );
 
-    // Unload module -> subsequent App lifecycle notifications must NOT crash or fire stale callbacks
+    // Unload module -> subsequent App lifecycle notifications must NOT crash
     assert!(app.unload_module(mod_id));
     app.suspend();
     app.resume();

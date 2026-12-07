@@ -3236,6 +3236,20 @@ impl FnCx<'_, '_> {
     ) -> Option<UiBound> {
         let name = e.name.to_string();
         let catalog = self.cx.catalog;
+        // Native `on E` installs only entity-routed events (`EntityInstallRoute`),
+        // not App-source or App-notification events.
+        if matches!(desc.source, mirui_schema::api::EventSourceDesc::App)
+            || matches!(desc.route, RouteKind::App)
+        {
+            self.error(
+                codes::EVENT_NOT_INSTALLABLE,
+                span,
+                format!(
+                    "event `{name}` is an app-level event and cannot be installed on a widget in `ui!`"
+                ),
+            );
+            return None;
+        }
         // Native `on E` installs a bubbling event only for a gesture
         // payload (`EntityInstallRoute for EntityBubble`).
         if desc.route == RouteKind::Bubble && !desc.gesture {

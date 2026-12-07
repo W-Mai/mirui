@@ -167,7 +167,7 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
             let local_flag = Signal::new(true);
             let cloned_flag = local_flag.clone();
             ui! {
-                Column (width: Dimension::FULL, height: Dimension::FULL, gap: 4) {
+                Column (id: "root_col", width: Dimension::FULL, height: Dimension::FULL, gap: 4) {
                     TabBar (
                         id: "tabs",
                         count: 2,
@@ -238,6 +238,13 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
         Fixed::from_int(50),
         "Slider value listed before min/max must not clamp to default 0..=1"
     );
+
+    // Focus root_col so InputFallback Key events route to its `on Key` listener like native ui!.
+    let root_col = app.world.find_by_id("root_col").expect("root_col");
+    app.world
+        .insert_resource(mirui::input::event::focus::FocusState {
+            focused: Some(root_col),
+        });
 
     // Send Key ArrowRight -> updates nested Deck::angle (30 -> 45).
     app.backend.events.push_back(InputEvent::Key {

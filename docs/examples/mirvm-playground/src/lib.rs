@@ -713,7 +713,7 @@ mod tests {
             #[system(export)]
             fn launch(rows: query!(Entity, Start), commands: commands!()) {
                 for (entity, _) in rows {
-                    commands.insert(entity, Pulse(SNAPPY.motion(8, 24)));
+                    commands.insert(entity, Pulse(SNAPPY.motion(Fixed::from_int(8), Fixed::from_int(24))));
                     commands.remove::<Start>(entity);
                 }
             }

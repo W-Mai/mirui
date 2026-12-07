@@ -139,12 +139,11 @@ pub fn check_source(
             .iter()
             .flat_map(|d| d.events)
             .filter(|e| {
-                use mirui_schema::api::RouteKind;
-                matches!(e.route, RouteKind::Bubble)
-                    || (matches!(
-                        e.route,
-                        RouteKind::Notification | RouteKind::App | RouteKind::InputFallback
-                    ) && e.options.is_empty())
+                use mirui_schema::api::{EventSourceDesc, RouteKind};
+                !matches!(e.source, EventSourceDesc::App)
+                    && (matches!(e.route, RouteKind::Bubble)
+                        || (matches!(e.route, RouteKind::Notification | RouteKind::InputFallback)
+                            && e.options.is_empty()))
             })
             .map(|e| e.name.to_string())
             .collect(),
