@@ -915,16 +915,18 @@ impl Lowerer {
             }
         }
 
-        let any_role_compose = program.composes.iter().any(|(prefix, compose)| {
-            let name = compose.name.to_string();
-            let export_name = if prefix.is_empty() {
-                name
-            } else {
-                format!("{prefix}::{name}")
-            };
-            self.typed_compose(&export_name).is_none()
-        });
-        if any_role_compose {
+        let skip_role_niches = self.typed.is_some()
+            && !program.composes.is_empty()
+            && program.composes.iter().all(|(prefix, compose)| {
+                let name = compose.name.to_string();
+                let export_name = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}::{name}")
+                };
+                self.typed_compose(&export_name).is_some()
+            });
+        if !skip_role_niches {
             for (prefix, niche) in &program.niches {
                 self.register_niche(prefix, niche)?;
             }
