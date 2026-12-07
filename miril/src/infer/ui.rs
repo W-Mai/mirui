@@ -37,11 +37,28 @@ pub(crate) struct NicheFrame {
     module: crate::hir::DefId,
     file: crate::diag::FileId,
     scopes: Vec<Vec<(String, LocalId)>>,
+    props: BTreeSet<String>,
     /// The frames outside the instance.
     depth: usize,
 }
 
 impl FnCx<'_, '_> {
+    /// The expression a `$` binding evaluates, as native `ui!` reads it:
+    /// a bare path naming a `prop!` parameter reads its value directly,
+    /// while any other bare path calls `.get()` (reading a `Signal<T>` or
+    /// `Phrase`, and rejecting a plain non-signal parameter as native does).
+    fn reactive_expr(&self, value: &syn::Expr) -> syn::Expr {
+        if let syn::Expr::Path(p) = value
+            && !p
+                .path
+                .get_ident()
+                .is_some_and(|i| self.compose_props.contains(&i.to_string()))
+        {
+            return syn::parse_quote_spanned!(p.span()=> (#p).get());
+        }
+        value.clone()
+    }
+
     /// The value of a `#[compose]` body (`let` statements and a `ui!`), of
     /// type `ret`: the [`ExprKind::Ui`] tree, in a block after the
     /// statements when there are any. Its `props` hold their values as they
@@ -72,8 +89,10 @@ impl FnCx<'_, '_> {
                 return err_expr(span);
             }
         };
+        let saved_props = std::mem::replace(&mut self.compose_props, props.clone());
         if lets.is_empty() {
             let nodes = self.ui_nodes(&tree.nodes);
+            self.compose_props = saved_props;
             return mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
         }
         // `p.get()` of a `prop!` parameter reads its value here too.
@@ -103,6 +122,7 @@ impl FnCx<'_, '_> {
         };
         let nodes = self.ui_nodes(&tree.nodes);
         self.scopes.pop();
+        self.compose_props = saved_props;
         let tree = mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
         mk(
             ExprKind::Block(Block {
@@ -296,7 +316,14 @@ impl FnCx<'_, '_> {
         for (index, branch) in i.branches.iter().enumerate().rev() {
             let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
             select = match &branch.condition {
-                Some(cond) => syn::parse_quote!(if #cond { #index } else { #select }),
+                Some(cond) => {
+                    let cond = if i.reactive {
+                        self.reactive_expr(cond)
+                    } else {
+                        cond.clone()
+                    };
+                    syn::parse_quote!(if #cond { #index } else { #select })
+                }
                 None => syn::parse_quote!(#index),
             };
         }
@@ -321,7 +348,11 @@ impl FnCx<'_, '_> {
             let arms = m.arms.iter().map(|a| a.body.as_slice());
             self.uncontained(arms, outer, "a reactive `match` arm");
         }
-        let scrutinee = &m.scrutinee;
+        let scrutinee = if m.reactive {
+            self.reactive_expr(&m.scrutinee)
+        } else {
+            m.scrutinee.clone()
+        };
         let arms = m.arms.iter().enumerate().map(|(index, arm)| {
             let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
             let pat = &arm.pat;
@@ -722,7 +753,12 @@ impl FnCx<'_, '_> {
             if *live {
                 live_props.insert(param.to_string());
             }
-            let value = self.expr(&arg.expr, Some(ty));
+            let arg_expr = if arg.reactive {
+                self.reactive_expr(&arg.expr)
+            } else {
+                arg.expr.clone()
+            };
+            let value = self.expr(&arg_expr, Some(ty));
             let value = self.coerce(value, ty);
             let local = self.new_local(&param.to_string(), ty.clone(), false, span);
             bound.push((param.to_string(), local));
@@ -754,9 +790,11 @@ impl FnCx<'_, '_> {
         let module = std::mem::replace(&mut self.module, module);
         let file = std::mem::replace(&mut self.file, file);
         let scopes = std::mem::replace(&mut self.scopes, vec![bound]);
+        let saved_props = std::mem::replace(&mut self.compose_props, props);
         self.inlined_composes.push((def, live_props));
         let nodes = self.ui_nodes(&tree.nodes);
         self.inlined_composes.pop();
+        self.compose_props = saved_props;
         self.module = module;
         self.file = file;
         self.scopes = scopes;
@@ -885,17 +923,24 @@ impl FnCx<'_, '_> {
         view.remove_attrs(param);
         let mut node = self.ui_widget(&view)?;
         let plan = w.resolve();
-        let arguments: Vec<(String, &syn::Expr)> = plan
+        let arguments: Vec<(String, &syn::Expr, bool)> = plan
             .authored()
             .filter(|(a, _)| param(&a.name))
-            .map(|(a, _)| (a.name.clone(), a.value))
+            .map(|(a, _)| (a.name.clone(), a.value, a.binding == Binding::Reactive))
             .collect();
         let mut stmts = Vec::new();
         let mut bound = Vec::new();
         for p in &decl.params {
             let ty = self.in_niche_scope(niche, |f| f.lower_ty(&p.ty));
-            let value = match arguments.iter().find(|(n, _)| p.name == n) {
-                Some((_, arg)) => self.ui_value(arg, &ty),
+            let value = match arguments.iter().find(|(n, _, _)| p.name == n) {
+                Some((_, arg, reactive)) => {
+                    let arg_expr = if *reactive {
+                        self.reactive_expr(arg)
+                    } else {
+                        (*arg).clone()
+                    };
+                    self.ui_value(&arg_expr, &ty)
+                }
                 None => {
                     let pty = &p.ty;
                     let default: syn::Expr =
@@ -939,12 +984,21 @@ impl FnCx<'_, '_> {
             module: self.module,
             file: self.file,
             scopes: self.scopes.clone(),
+            props: self.compose_props.clone(),
             depth: self.niche_frames.len(),
         });
+        let template_props: BTreeSet<String> = decl
+            .params
+            .iter()
+            .filter(|p| p.prop)
+            .map(|p| p.name.to_string())
+            .collect();
         let module = std::mem::replace(&mut self.module, niche.module);
         let file = std::mem::replace(&mut self.file, niche.file);
         let scopes = std::mem::replace(&mut self.scopes, vec![bound]);
+        let saved_props = std::mem::replace(&mut self.compose_props, template_props);
         let template = self.ui_nodes(&decl.nodes);
+        self.compose_props = saved_props;
         self.module = module;
         self.file = file;
         self.scopes = scopes;
@@ -990,7 +1044,9 @@ impl FnCx<'_, '_> {
                 let module = std::mem::replace(&mut self.module, frame.module);
                 let file = std::mem::replace(&mut self.file, frame.file);
                 let scopes = std::mem::replace(&mut self.scopes, frame.scopes.clone());
+                let saved_props = std::mem::replace(&mut self.compose_props, frame.props.clone());
                 let children = self.ui_nodes(&body);
+                self.compose_props = saved_props;
                 self.module = module;
                 self.file = file;
                 self.scopes = scopes;
@@ -1097,11 +1153,18 @@ impl FnCx<'_, '_> {
                     _ => None,
                 };
                 if let Some(setter) = setter {
+                    let reactive = authored.binding == Binding::Reactive;
                     let value = match (setter, page_value) {
                         ("set_page", Some(value)) => value.clone(),
-                        _ => self.expr(authored.value, None),
+                        _ => {
+                            let expr = if reactive {
+                                self.reactive_expr(authored.value)
+                            } else {
+                                authored.value.clone()
+                            };
+                            self.expr(&expr, None)
+                        }
                     };
-                    let reactive = authored.binding == Binding::Reactive;
                     if let Some(call) = self.erased_call(setter, entity, Some(value), route, at) {
                         props.push(UiProp {
                             apply: PropApply::Call(
@@ -1169,7 +1232,14 @@ impl FnCx<'_, '_> {
                     let e = self.expr(&into, Some(&ty));
                     (self.coerce(e, &ty), Vec::new())
                 }
-                _ => (self.ui_value(authored.value, &ty), Vec::new()),
+                _ => {
+                    let expr = if reactive {
+                        self.reactive_expr(authored.value)
+                    } else {
+                        authored.value.clone()
+                    };
+                    (self.ui_value(&expr, &ty), Vec::new())
+                }
             };
             props.push(UiProp {
                 apply: PropApply::Prop(NativeRef {
@@ -1231,7 +1301,12 @@ impl FnCx<'_, '_> {
         let Some(page) = page else {
             return annotated.map(|ty| (ty, None));
         };
-        let value = self.expr(page.value, None);
+        let page_expr = if page.binding == Binding::Reactive {
+            self.reactive_expr(page.value)
+        } else {
+            page.value.clone()
+        };
+        let value = self.expr(&page_expr, None);
         let found = self.shallow(&value.ty);
         let (route, value) = match found {
             Ty::Option(inner) => ((*inner).clone(), value),
@@ -1715,7 +1790,8 @@ impl FnCx<'_, '_> {
         let applied = self.new_local("__mirui_style_applied", mask.clone(), false, span);
         let initial = self.new_local("__mirui_style_initial", Ty::Bool, false, span);
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
-        let (value, kind) = self.preset_kind(preset.value, w);
+        let preset_expr = self.reactive_expr(preset.value);
+        let (value, kind) = self.preset_kind(&preset_expr, w);
         let apply = self.native_step(
             &format!("ui::style::apply_style_binding_{kind}"),
             vec![
@@ -2172,8 +2248,8 @@ impl FnCx<'_, '_> {
         let (bound, _) = plan
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Bound(p) if p.rust_name == "TextContent"))?;
-        let value = bound.value;
-        let text = formatted(value);
+        let value = self.reactive_expr(bound.value);
+        let text = formatted(&value);
         let capacity = plan
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Capacity { preedit: false }));
@@ -2211,9 +2287,10 @@ impl FnCx<'_, '_> {
             .find(|(a, _)| matches!(a.class, Class::Classes) && a.binding == Binding::Reactive)?;
         // A string literal goes through the step the native expansion
         // takes for one, which borrows it instead of building a list.
-        let value = match static_class_names(classes.value) {
+        let class_expr = self.reactive_expr(classes.value);
+        let value = match static_class_names(&class_expr) {
             Some(names) => self.expr(&names, None),
-            None => self.expr(classes.value, None),
+            None => self.expr(&class_expr, None),
         };
         let found = self.shallow(&value.ty);
         if matches!(&found, Ty::Ref(_, inner) if **inner == Ty::Str) {
@@ -3033,10 +3110,23 @@ impl FnCx<'_, '_> {
                         && matches!(tts.get(i + 2), Some(TokenTree::Ident(m)) if m == "get")
                         && matches!(tts.get(i + 3), Some(TokenTree::Group(g))
                             if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty());
+                    let bare_reactive = punct(out.last(), '$')
+                        && match tts.get(i + 1) {
+                            None => true,
+                            Some(TokenTree::Punct(p)) => p.as_char() == ',' || p.as_char() == ';',
+                            Some(TokenTree::Group(g)) => g.delimiter() == Delimiter::Brace,
+                            _ => false,
+                        };
                     if read {
                         let sp = name.span();
                         out.extend(quote::quote_spanned!(sp=> __mirui_animated_get!(#name)));
                         i += 4;
+                        continue;
+                    }
+                    if bare_reactive {
+                        let sp = name.span();
+                        out.extend(quote::quote_spanned!(sp=> __mirui_animated_get!(#name)));
+                        i += 1;
                         continue;
                     }
                     let at = Span::of(self.file, name.span());

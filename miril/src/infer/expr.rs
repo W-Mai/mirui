@@ -51,6 +51,10 @@ pub(crate) struct FnCx<'c, 'a> {
     /// The `#[compose]` calls expanded in place, innermost last, with the
     /// `prop!` parameters each was given a live value for.
     pub inlined_composes: Vec<(DefId, std::collections::BTreeSet<String>)>,
+    /// The `prop!` parameters of the `#[compose]` or niche template being
+    /// lowered: a bare `$ p` reads `p` directly while any other bare `$ path`
+    /// calls `path.get()`, as native `ui!` does.
+    pub compose_props: std::collections::BTreeSet<String>,
     /// Bindings of the first alternative of each enclosing or-pattern; the
     /// other alternatives bind the same locals.
     pub or_binds: Vec<Vec<(String, LocalId)>>,
@@ -340,6 +344,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             update_receiver: None,
             niche_frames: Vec::new(),
             inlined_composes: Vec::new(),
+            compose_props: std::collections::BTreeSet::new(),
             or_binds: Vec::new(),
             deferred: Vec::new(),
             exit_cleanups: Vec::new(),

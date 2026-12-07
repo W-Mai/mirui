@@ -93,10 +93,6 @@ struct Cx<'a> {
     bindable: &'a BTreeSet<String>,
     /// The components the API catalog describes.
     components: &'a BTreeSet<String>,
-    /// The compose's parameters.
-    params: BTreeSet<String>,
-    /// Its `prop!` parameters.
-    props: BTreeSet<String>,
     /// Its `model!` parameters and the model each names.
     models: BTreeMap<String, String>,
     /// Inside the pages a page widget builds.
@@ -131,8 +127,6 @@ pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
 
 impl<'a> Cx<'a> {
     fn new(f: &ItemFn, locals: &'a Locals, described: &'a Described, niches: &'a Niches) -> Self {
-        let mut params = BTreeSet::new();
-        let mut props = BTreeSet::new();
         let mut models = BTreeMap::new();
         for input in &f.sig.inputs {
             let syn::FnArg::Typed(pt) = input else {
@@ -145,12 +139,8 @@ impl<'a> Cx<'a> {
             if let Ok(ComposeParamKind::ModelRead(syn::Type::Path(ty))) = parse_role_type(&pt.ty)
                 && let Some(model) = ty.path.segments.last()
             {
-                models.insert(name.clone(), model.ident.to_string());
+                models.insert(name, model.ident.to_string());
             }
-            if let Ok(ComposeParamKind::Prop(_)) = parse_role_type(&pt.ty) {
-                props.insert(name.clone());
-            }
-            params.insert(name);
         }
         Cx {
             locals,
@@ -159,8 +149,6 @@ impl<'a> Cx<'a> {
             handlers: &locals.handlers,
             bindable: &described.bindable_events,
             components: &described.components,
-            params,
-            props,
             models,
             in_page: std::cell::Cell::new(false),
             niches,
@@ -235,7 +223,7 @@ impl<'a> Cx<'a> {
         let param = |n: &str| decl.params.iter().find(|p| p.name == n);
         let arguments = w.resolve().authored().all(|(a, _)| match param(&a.name) {
             Some(p) => match a.binding {
-                Binding::Reactive => p.prop && self.reactive_read(a.value),
+                Binding::Reactive => p.prop,
                 Binding::Static => plain_argument(a.value),
                 _ => false,
             },
@@ -255,7 +243,7 @@ impl<'a> Cx<'a> {
             }
             other => self.nodes(std::slice::from_ref(other)),
         });
-        if !(arguments && lowered(&view, &view.resolve(), view_shape, self) && children) {
+        if !(arguments && lowered(&view, &view.resolve(), view_shape) && children) {
             return false;
         }
         let mut expanding = self.expanding.clone();
@@ -267,13 +255,6 @@ impl<'a> Cx<'a> {
             handlers: &locals.handlers,
             bindable: self.bindable,
             components: self.components,
-            params: decl.params.iter().map(|p| p.name.to_string()).collect(),
-            props: decl
-                .params
-                .iter()
-                .filter(|p| p.prop)
-                .map(|p| p.name.to_string())
-                .collect(),
             models: BTreeMap::new(),
             in_page: std::cell::Cell::new(self.in_page.get()),
             niches: self.niches,
@@ -343,24 +324,15 @@ impl<'a> Cx<'a> {
                     // A transition keyed by a component field goes with
                     // that field's `$` binding.
                     && w.transitions.iter().all(|t| !t.slots.is_empty())
-                    && lowered(w, &w.resolve(), shape, self)
+                    && lowered(w, &w.resolve(), shape)
                     && self.nodes(&w.children)
             }
-            // The native expansion reads a bare-path `$` condition as a
-            // signal unless it names a `prop!` parameter. `$` control flow
-            // directly inside a `$` arm is the front end's error, as native.
-            UiNodeIr::If(i) => i.branches.iter().all(|b| {
-                b.condition
-                    .as_ref()
-                    .is_none_or(|c| !i.reactive || self.reactive_read(c))
-                    && self.arm(&b.body)
-            }),
+            // `$` control flow directly inside a `$` arm is the front end's
+            // error, as native.
+            UiNodeIr::If(i) => i.branches.iter().all(|b| self.arm(&b.body)),
             // As `if`. An arm whose pattern binds builds with the values it
             // introduces; an inline handler under it keeps them as captures.
-            UiNodeIr::Match(m) => {
-                (!m.reactive || self.reactive_read(&m.scrutinee))
-                    && m.arms.iter().all(|a| self.arm(&a.body))
-            }
+            UiNodeIr::Match(m) => m.arms.iter().all(|a| self.arm(&a.body)),
             UiNodeIr::Niche(slot) => self.slot(slot),
             // A row is built once per item, as an arm is built once.
             UiNodeIr::Walk(w) => self.arm(&w.body),
@@ -682,7 +654,7 @@ pub(crate) fn reactive_control(nodes: &[UiNodeIr]) -> bool {
 /// steps, a static property value goes through the prop's apply callable,
 /// and a `$` value of a reactive property through the same callable in an
 /// effect.
-fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx<'_>) -> bool {
+fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool {
     plan.errors.is_empty()
         && crate::ui::parse_container(&w.attrs).is_ok()
         && plan.entries.iter().all(|entry| match &entry.kind {
@@ -720,10 +692,7 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                     })
                 ),
                 // A widget's `style:` preset and `class:` list.
-                (Binding::Static, Class::Preset) => true,
-                (Binding::Reactive, Class::Preset) => cx.reactive_read(a.value),
-                (Binding::Static, Class::Classes) => true,
-                (Binding::Reactive, Class::Classes) => cx.reactive_read(a.value),
+                (Binding::Static | Binding::Reactive, Class::Preset | Class::Classes) => true,
                 // A text widget's static text, its capacity and paragraph,
                 // and its `$` text.
                 (Binding::Static, Class::PrimaryText) => true,
@@ -735,26 +704,22 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                     | Class::TextPath,
                 ) => true,
                 (Binding::Static, Class::Capacity { preedit: true }) => component_widget(w),
-                (Binding::Reactive, Class::Bound(prop)) if prop.rust_name == "TextContent" => {
-                    cx.reactive_read(a.value)
-                }
+                (Binding::Reactive, Class::Bound(prop)) if prop.rust_name == "TextContent" => true,
                 (Binding::Static, Class::Property(_)) => shape.props.contains(&a.name),
                 (Binding::Responsive, Class::Responsive(..)) => shape.props.contains(&a.name),
                 // A transform channel applies through its property.
-                (Binding::Static, Class::Transform(t)) => shape.props.contains(t.prop_name()),
-                (Binding::Reactive, Class::Transform(t)) => {
-                    shape.props.contains(t.prop_name()) && cx.reactive_read(a.value)
+                (Binding::Static | Binding::Reactive, Class::Transform(t)) => {
+                    shape.props.contains(t.prop_name())
                 }
                 (Binding::Reactive, Class::Bound(prop))
                     if ["Page", "PageTransition"].contains(&prop.rust_name) =>
                 {
-                    page_widget(&w.name.to_string()) && cx.reactive_read(a.value)
+                    page_widget(&w.name.to_string())
                 }
-                (Binding::Reactive, Class::BoundField) => {
-                    shape.props.contains(&a.name) && cx.reactive_read(a.value)
-                }
+                (Binding::Reactive, Class::BoundField) => shape.props.contains(&a.name),
                 (Binding::Reactive, Class::Bound(prop)) => {
-                    shape.props.contains(&a.name) && bound(prop.rust_name, a.value, cx)
+                    shape.props.contains(&a.name)
+                        && !["TextContent", "Page", "PageTransition"].contains(&prop.rust_name)
                 }
                 _ => false,
             },
@@ -802,39 +767,6 @@ pub(crate) fn component_widget(w: &WidgetNodeIr) -> bool {
         "LazyList",
     ]
     .contains(&w.name.to_string().as_str())
-}
-
-fn bound(property: &str, value: &syn::Expr, cx: &Cx<'_>) -> bool {
-    !["TextContent", "Page", "PageTransition"].contains(&property) && cx.reactive_read(value)
-}
-
-impl Cx<'_> {
-    /// Whether typed code reads `$ value` as the native expansion does. A
-    /// `prop!` parameter on its own reads its value; a plain parameter on
-    /// its own is no reactive source, and another bare path reads a
-    /// signal.
-    fn reactive_read(&self, value: &syn::Expr) -> bool {
-        direct_param(value, &self.props)
-            || (!matches!(value, syn::Expr::Path(_)) && !direct_param(value, &self.params))
-    }
-}
-
-/// Whether `value` is one of the compose's parameters, possibly in
-/// parentheses or a block of its own.
-fn direct_param(value: &syn::Expr, params: &BTreeSet<String>) -> bool {
-    match value {
-        syn::Expr::Path(p) => p
-            .path
-            .get_ident()
-            .is_some_and(|i| params.contains(&i.to_string())),
-        syn::Expr::Paren(p) => direct_param(&p.expr, params),
-        syn::Expr::Group(g) => direct_param(&g.expr, params),
-        syn::Expr::Block(b) => match b.block.stmts.as_slice() {
-            [syn::Stmt::Expr(e, None)] => direct_param(e, params),
-            _ => false,
-        },
-        _ => false,
-    }
 }
 
 /// A `ui!(compose Name ..)` item as typed code expands it: each
