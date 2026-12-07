@@ -469,7 +469,8 @@ impl Checker<'_, '_> {
                     let desc = match item {
                         mirui_schema::api::CallableRef::Method { item, .. }
                         | mirui_schema::api::CallableRef::Fn { item, .. }
-                        | mirui_schema::api::CallableRef::ModelMethod { item, .. } => *item,
+                        | mirui_schema::api::CallableRef::ModelMethod { item, .. }
+                        | mirui_schema::api::CallableRef::Command(item) => *item,
                         _ => return false,
                     };
                     let has_recv = !matches!(desc.receiver, mirui_schema::api::Receiver::None);

@@ -132,6 +132,8 @@ pub struct Described {
     /// (gestures) with or without options.
     pub bindable_events: BTreeSet<String>,
     pub components: BTreeSet<String>,
+    pub models: BTreeSet<String>,
+    pub commands: BTreeSet<String>,
     pub widgets: std::collections::BTreeMap<String, super::compose::WidgetShape>,
 }
 
@@ -224,11 +226,13 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                     event && plain_capture(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 }
                 Ok(ComposeParamKind::Commands) => match pt.pat.as_ref() {
-                    syn::Pat::Ident(name) => {
-                        staged_commands(&f.block, &name.ident, &queried, &|ty| {
-                            named(ty, &locals.events)
-                        })
-                    }
+                    syn::Pat::Ident(name) => staged_commands(
+                        &f.block,
+                        &name.ident,
+                        &queried,
+                        &|ty| named(ty, &locals.events),
+                        &described.commands,
+                    ),
                     _ => false,
                 },
                 _ => false,
@@ -238,19 +242,22 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
 
 /// Whether every use of the `commands!` parameter `name` in `body` is a
 /// command typed code stages: `despawn(e)`, `insert(e, C ..)` and
-/// `remove::<C>(e)` of a local or described component `C`, and
-/// `emit(e, E { .. })` of an event `E` the module declares.
-fn staged_commands(
+/// `remove::<C>(e)` of a local or described component `C`,
+/// `emit(e, E { .. })` of an event `E` the module declares, or a described
+/// command (`commands.set_theme(..)`, `commands.clipboard().copy(..)`).
+pub(crate) fn staged_commands(
     body: &syn::Block,
     name: &syn::Ident,
     component: &dyn Fn(&syn::Type) -> bool,
     event: &dyn Fn(&syn::Type) -> bool,
+    commands: &BTreeSet<String>,
 ) -> bool {
     use syn::visit::Visit;
     struct Uses<'a> {
         name: &'a syn::Ident,
         component: &'a dyn Fn(&syn::Type) -> bool,
         event: &'a dyn Fn(&syn::Type) -> bool,
+        commands: &'a BTreeSet<String>,
         uses: usize,
         staged: usize,
     }
@@ -266,6 +273,15 @@ fn staged_commands(
             _ => None,
         }
     }
+    fn peel(mut e: &syn::Expr) -> &syn::Expr {
+        loop {
+            e = match e {
+                syn::Expr::Paren(p) if p.attrs.is_empty() => &p.expr,
+                syn::Expr::Group(g) if g.attrs.is_empty() => &g.expr,
+                _ => return e,
+            };
+        }
+    }
     impl<'ast> Visit<'ast> for Uses<'_> {
         fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
             if p.path.is_ident(self.name) {
@@ -273,7 +289,25 @@ fn staged_commands(
             }
         }
         fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
-            if let syn::Expr::Path(p) = m.receiver.as_ref()
+            let recv = peel(m.receiver.as_ref());
+            if let syn::Expr::MethodCall(inner) = recv
+                && inner.args.is_empty()
+                && inner.turbofish.is_none()
+                && m.turbofish.is_none()
+                && let syn::Expr::Path(p) = peel(inner.receiver.as_ref())
+                && p.path.is_ident(self.name)
+            {
+                let key = format!("{}.{}", inner.method, m.method);
+                if self.commands.contains(&key) {
+                    self.uses += 1;
+                    self.staged += 1;
+                    for arg in &m.args {
+                        self.visit_expr(arg);
+                    }
+                    return;
+                }
+            }
+            if let syn::Expr::Path(p) = recv
                 && p.path.is_ident(self.name)
             {
                 let types: Vec<&syn::Type> = m
@@ -285,11 +319,8 @@ fn staged_commands(
                         _ => None,
                     })
                     .collect();
-                let staged = match (
-                    m.method.to_string().as_str(),
-                    m.args.len(),
-                    types.as_slice(),
-                ) {
+                let method = m.method.to_string();
+                let staged = match (method.as_str(), m.args.len(), types.as_slice()) {
                     ("despawn", 1, []) => true,
                     ("remove", 1, [ty]) => (self.component)(ty),
                     ("insert", 2, []) => constructor(&m.args[1]).is_some_and(|path| {
@@ -304,6 +335,7 @@ fn staged_commands(
                             path: path.clone(),
                         }))
                     }),
+                    (_, _, []) => self.commands.contains(&method),
                     _ => false,
                 };
                 if staged {
@@ -317,6 +349,7 @@ fn staged_commands(
         name,
         component,
         event,
+        commands,
         uses: 0,
         staged: 0,
     };

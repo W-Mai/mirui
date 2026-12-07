@@ -915,8 +915,19 @@ impl Lowerer {
             }
         }
 
-        for (prefix, niche) in &program.niches {
-            self.register_niche(prefix, niche)?;
+        let any_role_compose = program.composes.iter().any(|(prefix, compose)| {
+            let name = compose.name.to_string();
+            let export_name = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}::{name}")
+            };
+            self.typed_compose(&export_name).is_none()
+        });
+        if any_role_compose {
+            for (prefix, niche) in &program.niches {
+                self.register_niche(prefix, niche)?;
+            }
         }
         for (_, install) in &program.installs {
             self.registered_niches.extend(registered_widgets(install));

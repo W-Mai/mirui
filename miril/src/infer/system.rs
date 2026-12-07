@@ -404,10 +404,19 @@ impl FnCx<'_, '_> {
             .any(|d| d.attrs.event && d.name == name && d.file == self.file)
     }
 
-    /// A method call on a `commands!` parameter (or `commands!()` inside an
-    /// inline event closure), if `m` is one.
-    pub(crate) fn command_call(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
-        let mut recv = m.receiver.as_ref();
+    fn find_described_command(
+        &self,
+        name: &str,
+    ) -> Option<(&'static str, u16, mirui_schema::api::CallableRef)> {
+        self.cx.catalog.descriptions().iter().find_map(|d| {
+            let entry = self.cx.catalog.find_command(d.namespace, name)?;
+            Some((entry.namespace, entry.id?, entry.item))
+        })
+    }
+
+    /// Check whether `expr` names a `commands!` parameter or inline
+    /// `commands!()`, marking `used_inline_commands` for the latter.
+    fn match_commands_receiver(&mut self, mut recv: &syn::Expr) -> Option<Result<(), Expr>> {
         loop {
             recv = match recv {
                 syn::Expr::Paren(p) if p.attrs.is_empty() => &p.expr,
@@ -421,6 +430,7 @@ impl FnCx<'_, '_> {
                 if self.lookup_local(&name).is_some() || !self.commands.contains(&name) {
                     return None;
                 }
+                Some(Ok(()))
             }
             syn::Expr::Macro(mac)
                 if self.inline_commands && crate::binding::is_event_commands(&mac.mac.path) =>
@@ -428,15 +438,54 @@ impl FnCx<'_, '_> {
                 if let Err(err) = mac.mac.parse_body::<crate::binding::EmptyCommandsRole>() {
                     let at = Span::of(self.file, err.span());
                     self.error(codes::MACRO_EXPANSION, at, err.to_string());
-                    return Some(err_expr(at));
+                    return Some(Err(err_expr(at)));
                 }
                 self.used_inline_commands = true;
+                Some(Ok(()))
             }
-            _ => return None,
+            _ => None,
+        }
+    }
+
+    /// A method call on a `commands!` parameter (or `commands!()` inside an
+    /// inline event closure), if `m` is one.
+    pub(crate) fn command_call(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
+        let mut recv = m.receiver.as_ref();
+        loop {
+            recv = match recv {
+                syn::Expr::Paren(p) if p.attrs.is_empty() => &p.expr,
+                syn::Expr::Group(g) if g.attrs.is_empty() => &g.expr,
+                _ => break,
+            };
         }
         let span = self.span(m);
-        let entity_ty = self.entity_ty(span)?;
         let method = m.method.unraw().to_string();
+        let args: Vec<&syn::Expr> = m.args.iter().collect();
+        // Builder command chain: `commands.clipboard().copy(..)`.
+        if let syn::Expr::MethodCall(inner) = recv
+            && inner.args.is_empty()
+            && inner.turbofish.is_none()
+            && let Some(matched) = self.match_commands_receiver(&inner.receiver)
+        {
+            if let Err(err) = matched {
+                return Some(err);
+            }
+            let key = format!("{}.{}", inner.method.unraw(), method);
+            if m.turbofish.is_none()
+                && let Some((namespace, id, item)) = self.find_described_command(&key)
+            {
+                return Some(self.native_call(namespace, id, item, None, &args, span));
+            }
+            self.error(
+                codes::UNSUPPORTED_ITEM,
+                span,
+                format!("`commands` has no `{key}` that typed code runs"),
+            );
+            return Some(err_expr(span));
+        }
+        if let Err(err) = self.match_commands_receiver(recv)? {
+            return Some(err);
+        }
         let turbofish: Vec<&syn::Type> = m
             .turbofish
             .iter()
@@ -446,7 +495,7 @@ impl FnCx<'_, '_> {
                 _ => None,
             })
             .collect();
-        let args: Vec<&syn::Expr> = m.args.iter().collect();
+        let entity_ty = self.entity_ty(span)?;
         let op = match (method.as_str(), args.as_slice(), turbofish.as_slice()) {
             ("despawn", [_], []) => CommandOp::Despawn,
             ("remove", [_], [ty]) => match self.component(ty) {
@@ -521,6 +570,10 @@ impl FnCx<'_, '_> {
                     Ty::Unit,
                     span,
                 ));
+            }
+            (_, _, []) if self.find_described_command(&method).is_some() => {
+                let (namespace, id, item) = self.find_described_command(&method).unwrap();
+                return Some(self.native_call(namespace, id, item, None, &args, span));
             }
             _ => {
                 self.error(

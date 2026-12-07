@@ -1762,6 +1762,11 @@ impl FnCx<'_, '_> {
         {
             return self.animated(read, args, ret);
         }
+        if let Callee::Intrinsic(name) = callee
+            && name == "event::self_entity"
+        {
+            return self.emit(Inst::op(Op::ReadSelfEntity), 0, 1);
+        }
         let rets = self.slots(ret)?;
         if let Callee::Indirect(f) = callee {
             self.expr_n(f, 1)?;

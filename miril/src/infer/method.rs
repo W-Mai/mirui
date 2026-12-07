@@ -572,7 +572,8 @@ impl FnCx<'_, '_> {
             | CallableRef::ModelNew { item, .. }
             | CallableRef::ModelPrepared { item, .. }
             | CallableRef::ModelMethod { item, .. }
-            | CallableRef::ComponentBuilder { item, .. } => item,
+            | CallableRef::ComponentBuilder { item, .. }
+            | CallableRef::Command(item) => item,
             CallableRef::ComponentNew(c) => {
                 ctor = mirui_schema::api::FnDesc {
                     name: "new",

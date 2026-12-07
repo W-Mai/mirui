@@ -33,27 +33,32 @@ pub struct Niches {
     pub installed: BTreeSet<String>,
 }
 
+/// A value compose arguments or niche parameters forward: a named type, a
+/// tuple or array of them, or a borrowed string.
+fn forwarded(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Path(p) => p.qself.is_none(),
+        syn::Type::Tuple(t) => t.elems.iter().all(forwarded),
+        syn::Type::Array(a) => forwarded(&a.elem),
+        syn::Type::Paren(p) => forwarded(&p.elem),
+        syn::Type::Reference(r) => {
+            r.mutability.is_none()
+                && matches!(r.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("str"))
+        }
+        _ => false,
+    }
+}
+
 /// Whether `f` is a `#[compose]` typed code compiles (see the module docs).
 pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches) -> bool {
-    // A value the compose arguments forward: a named type, a tuple or
-    // array of them, or a borrowed string.
-    fn forwarded(ty: &syn::Type) -> bool {
-        match ty {
-            syn::Type::Path(p) => p.qself.is_none(),
-            syn::Type::Tuple(t) => t.elems.iter().all(forwarded),
-            syn::Type::Array(a) => forwarded(&a.elem),
-            syn::Type::Paren(p) => forwarded(&p.elem),
-            syn::Type::Reference(r) => {
-                r.mutability.is_none()
-                    && matches!(r.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("str"))
-            }
-            _ => false,
-        }
-    }
-    let local_model = |ty: &syn::Type| {
+    let model = |ty: &syn::Type| {
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
-            && p.path.segments.len() == 1
-            && locals.is_model(&p.path.segments[0].ident.to_string()))
+            && ((p.path.segments.len() == 1
+                && locals.is_model(&p.path.segments[0].ident.to_string()))
+                || p.path
+                    .segments
+                    .last()
+                    .is_some_and(|s| described.models.contains(&s.ident.to_string()))))
     };
     let entity = |ty: &syn::Type| matches!(ty, syn::Type::Path(p) if p.qself.is_none() && p.path.is_ident("Entity"));
     super::has_attr(&f.attrs, "compose")
@@ -72,7 +77,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches
             };
             matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 && match parse_role_type(&pt.ty) {
-                    Ok(ComposeParamKind::ModelRead(ty)) => local_model(&ty),
+                    Ok(ComposeParamKind::ModelRead(ty)) => model(&ty),
                     Ok(ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty)) => forwarded(&ty),
                     _ => false,
                 }
@@ -211,12 +216,9 @@ impl<'a> Cx<'a> {
         };
         if !self.niches.installed.contains(&name)
             || self.expanding.contains(&name)
-            || !w.events.is_empty()
-            || !w.enchants.is_empty()
-            || !w.transitions.is_empty()
-            || w.enter.is_some()
-            || w.exit.is_some()
-            || !decl.params.iter().all(|p| niche_param_ty(&p.ty))
+            || !w.events.iter().all(|e| self.event(e, "View"))
+            || !w.enchants.iter().all(|e| self.component(e))
+            || !decl.params.iter().all(|p| forwarded(&p.ty))
         {
             return false;
         }
@@ -365,7 +367,7 @@ impl<'a> Cx<'a> {
             _ => return false,
         };
         if let Some(c) = inline_closure(&e.callback) {
-            return self.inline(c);
+            return self.inline(c, &name);
         }
         let syn::Expr::Call(call) = &e.callback else {
             return false;
@@ -434,33 +436,99 @@ impl Cx<'_> {
         built
     }
 
-    /// An inline event closure, `on E { .. }` or `on E(|event| ..)`: one
-    /// plain parameter borrowing the payload, a body of typed code that
-    /// mounts nothing and leaves the native callback's context alone. The
-    /// compose's parameters and the bindings of the arms around are kept
-    /// for it.
-    fn inline(&self, c: &syn::ExprClosure) -> bool {
-        let [input] = c.inputs.iter().collect::<Vec<_>>()[..] else {
+    /// An inline event closure, `on E { .. }`, `on E(|event| ..)` or a role
+    /// closure `on E(|theme: res!(Theme), cmds: commands!()| ..)`: either one
+    /// plain parameter borrowing the payload, or explicit role parameters
+    /// (`res!`, `query!`, `commands!`, `event!`, `entity!`), with a body of
+    /// typed code that mounts nothing and leaves the native callback's context
+    /// alone. The compose's parameters and the bindings of the arms around are
+    /// kept for it.
+    fn inline(&self, c: &syn::ExprClosure, event_name: &str) -> bool {
+        if c.asyncness.is_some()
+            || c.constness.is_some()
+            || c.movability.is_some()
+            || c.lifetimes.is_some()
+            || !matches!(c.output, syn::ReturnType::Default)
+        {
             return false;
+        }
+        let inputs: Vec<&syn::Pat> = c.inputs.iter().collect();
+        let role_closure = inputs.iter().any(|p| matches!(p, syn::Pat::Type(_)));
+        let inputs_ok = if !role_closure {
+            match inputs.as_slice() {
+                [syn::Pat::Ident(pi)] => pi.by_ref.is_none() && pi.subpat.is_none(),
+                [syn::Pat::Wild(_)] => true,
+                _ => false,
+            }
+        } else {
+            let last = |ty: &syn::Type, set: &BTreeSet<String>| {
+                matches!(ty, syn::Type::Path(p)
+                    if p.path.segments.last().is_some_and(|s| set.contains(&s.ident.to_string())))
+            };
+            let local_comp = |ty: &syn::Type| {
+                matches!(ty, syn::Type::Path(p) if p.qself.is_none()
+                    && p.path.segments.len() == 1
+                    && self.locals.is_component(&p.path.segments[0].ident.to_string()))
+            };
+            let local_event = |ty: &syn::Type| {
+                matches!(ty, syn::Type::Path(p) if p.qself.is_none()
+                    && p.path.segments.len() == 1
+                    && self.locals.is_event(&p.path.segments[0].ident.to_string()))
+            };
+            let queried = |ty: &syn::Type| local_comp(ty) || last(ty, &self.described.components);
+            let body_block: syn::Block = match c.body.as_ref() {
+                syn::Expr::Block(b) => b.block.clone(),
+                expr => syn::parse_quote!({ #expr }),
+            };
+            !inputs.is_empty()
+                && inputs.iter().all(|input| {
+                    let syn::Pat::Type(pt) = input else {
+                        return false;
+                    };
+                    match parse_role_type(&pt.ty) {
+                        Ok(
+                            ComposeParamKind::ResourceRead(ty)
+                            | ComposeParamKind::ResourceMut(ty)
+                            | ComposeParamKind::ResourceOptional(ty),
+                        ) => last(&ty, &self.described.resources),
+                        Ok(ComposeParamKind::Query(q)) => {
+                            q.items.iter().all(|item| match item {
+                                crate::compose::QueryItemIr::Entity(_) => true,
+                                crate::compose::QueryItemIr::Component { ty, optional, .. } => {
+                                    !optional && queried(ty)
+                                }
+                            }) && q.filters.iter().all(|f| queried(&f.ty))
+                        }
+                        Ok(ComposeParamKind::Commands) => match pt.pat.as_ref() {
+                            syn::Pat::Ident(id) => super::system::staged_commands(
+                                &body_block,
+                                &id.ident,
+                                &queried,
+                                &local_event,
+                                &self.described.commands,
+                            ),
+                            _ => false,
+                        },
+                        Ok(ComposeParamKind::Entity) => true,
+                        Ok(ComposeParamKind::Event(ty)) => {
+                            let matches_bound = matches!(&ty, syn::Type::Path(p)
+                                if p.path.segments.last().is_some_and(|s| s.ident == event_name));
+                            matches_bound || local_event(&ty) || last(&ty, &self.described.events)
+                        }
+                        _ => false,
+                    }
+                })
         };
-        let plain = match input {
-            syn::Pat::Ident(pi) => pi.by_ref.is_none() && pi.subpat.is_none(),
-            syn::Pat::Wild(_) => true,
-            _ => false,
-        };
+        if !inputs_ok {
+            return false;
+        }
         let mut body = InlineBody {
             locals: self.locals,
             described: self.described,
             foreign: false,
         };
         syn::visit::Visit::visit_expr(&mut body, &c.body);
-        plain
-            && c.asyncness.is_none()
-            && c.constness.is_none()
-            && c.movability.is_none()
-            && c.lifetimes.is_none()
-            && matches!(c.output, syn::ReturnType::Default)
-            && !body.foreign
+        !body.foreign
     }
 }
 
@@ -519,13 +587,37 @@ impl InlineBody<'_> {
 
 impl<'ast> syn::visit::Visit<'ast> for InlineBody<'_> {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        let mut recv = call.receiver.as_ref();
-        loop {
-            recv = match recv {
-                syn::Expr::Paren(p) if p.attrs.is_empty() => &p.expr,
-                syn::Expr::Group(g) if g.attrs.is_empty() => &g.expr,
-                _ => break,
-            };
+        fn peel(mut e: &syn::Expr) -> &syn::Expr {
+            loop {
+                e = match e {
+                    syn::Expr::Paren(p) if p.attrs.is_empty() => &p.expr,
+                    syn::Expr::Group(g) if g.attrs.is_empty() => &g.expr,
+                    _ => return e,
+                };
+            }
+        }
+        let recv = peel(call.receiver.as_ref());
+        // Builder command chain: `commands!().clipboard().copy(..)`
+        if let syn::Expr::MethodCall(inner) = recv
+            && inner.args.is_empty()
+            && inner.turbofish.is_none()
+            && call.turbofish.is_none()
+            && let syn::Expr::Macro(mac) = peel(inner.receiver.as_ref())
+            && crate::binding::is_event_commands(&mac.mac.path)
+        {
+            let empty_ok = mac
+                .mac
+                .parse_body::<crate::binding::EmptyCommandsRole>()
+                .is_ok();
+            let key = format!("{}.{}", inner.method, call.method);
+            if empty_ok && self.described.commands.contains(&key) {
+                for arg in &call.args {
+                    self.visit_expr(arg);
+                }
+            } else {
+                self.foreign = true;
+            }
+            return;
         }
         if let syn::Expr::Macro(mac) = recv
             && crate::binding::is_event_commands(&mac.mac.path)
@@ -548,6 +640,7 @@ impl<'ast> syn::visit::Visit<'ast> for InlineBody<'_> {
                 && match (method.as_str(), call.args.len(), turbofish.as_slice()) {
                     ("despawn", 1, []) | ("insert" | "emit", 2, []) => true,
                     ("remove", 1, [ty]) => self.is_component_type(ty),
+                    (_, _, []) => self.described.commands.contains(&method),
                     _ => false,
                 };
             if !allowed {
@@ -999,19 +1092,6 @@ pub fn niche_declaration(item: &syn::ItemMacro) -> Option<NicheDeclIr> {
     let mut item = item.clone();
     item.mac.tokens = prop_reads(item.mac.tokens, &props);
     crate::niche::parse_declaration(&item).ok()
-}
-
-/// A parameter type typed code gives an instance's argument or its
-/// default.
-fn niche_param_ty(ty: &syn::Type) -> bool {
-    let named = |ty: &syn::Type, names: &[&str]| {
-        matches!(ty, syn::Type::Path(p) if p.qself.is_none()
-            && p.path.get_ident().is_some_and(|i| names.iter().any(|n| i == n)))
-    };
-    match ty {
-        syn::Type::Reference(r) => r.mutability.is_none() && named(&r.elem, &["str"]),
-        ty => named(ty, &["bool", "i32", "u32", "Fixed", "String"]),
-    }
 }
 
 /// An argument read again wherever the template reads its parameter: no

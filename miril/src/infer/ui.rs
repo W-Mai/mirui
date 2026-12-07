@@ -686,7 +686,7 @@ impl FnCx<'_, '_> {
             for (((param, kind), ty), arg) in params.iter().zip(&tys).zip(&c.args) {
                 let value = self.expr(&arg.expr, Some(ty));
                 let value = self.coerce(value, ty);
-                if let ComposeParamKind::ModelRead(_) = kind {
+                if matches!(kind, ComposeParamKind::ModelRead(_)) && !matches!(ty, Ty::Model(_)) {
                     // The module's one instance of the model, which
                     // `name` reads itself.
                     if !matches!(&value.kind, ExprKind::Local(_) | ExprKind::Error) {
@@ -3059,10 +3059,10 @@ impl FnCx<'_, '_> {
             bind: UiBind::Native(bind),
             options,
             payload,
-            // A bubbling event's handler decides it: `()` or `true`
-            // consumes it, `false` lets it go on, as a native callback's
+            // A bubbling or input-fallback event's handler decides it: `()` or
+            // `true` consumes it, `false` lets it go on, as a native callback's
             // result does.
-            consumable: desc.route == RouteKind::Bubble,
+            consumable: matches!(desc.route, RouteKind::Bubble | RouteKind::InputFallback),
         })
     }
 
@@ -3110,20 +3110,25 @@ impl FnCx<'_, '_> {
         consumable: bool,
         span: Span,
     ) -> Option<(Expr, bool)> {
-        let param = match c.inputs.first() {
-            Some(syn::Pat::Ident(pi)) => {
-                let pspan = self.span(pi);
-                let Some(read) = payload else {
-                    self.error(
-                        codes::UNRESOLVED_NAME,
-                        pspan,
-                        "the event's payload is missing from the API catalog",
-                    );
-                    return None;
-                };
-                Some((pi, read, pspan))
+        let role_closure = c.inputs.iter().any(|p| matches!(p, syn::Pat::Type(_)));
+        let plain_param = if role_closure {
+            None
+        } else {
+            match c.inputs.first() {
+                Some(syn::Pat::Ident(pi)) => {
+                    let pspan = self.span(pi);
+                    let Some(read) = payload.clone() else {
+                        self.error(
+                            codes::UNRESOLVED_NAME,
+                            pspan,
+                            "the event's payload is missing from the API catalog",
+                        );
+                        return None;
+                    };
+                    Some((pi, read, pspan))
+                }
+                _ => None,
             }
-            _ => None,
         };
         let ret = if consumable {
             self.vars.general()
@@ -3134,9 +3139,12 @@ impl FnCx<'_, '_> {
         let saved_labels = std::mem::take(&mut self.labels);
         let saved_inline_commands = std::mem::replace(&mut self.inline_commands, true);
         let saved_used_commands = std::mem::replace(&mut self.used_inline_commands, false);
+        let saved_commands = std::mem::take(&mut self.commands);
+        let saved_queries = std::mem::take(&mut self.queries);
+        let saved_resources = std::mem::take(&mut self.resources);
         self.scopes.push(Vec::new());
         let mut stmts = Vec::new();
-        if let Some((pi, read, pspan)) = param {
+        if let Some((pi, read, pspan)) = plain_param {
             let ty = read.ty.clone();
             let value = self.new_local("<payload>", ty.clone(), false, pspan);
             stmts.push(let_local(value, read, pspan));
@@ -3150,6 +3158,78 @@ impl FnCx<'_, '_> {
             let param = self.new_local(&name, rty, pi.mutability.is_some(), pspan);
             stmts.push(let_local(param, borrow, pspan));
             self.bind_name(&name, param);
+        } else if role_closure {
+            let mut scheduled = syn::punctuated::Punctuated::<syn::FnArg, syn::Token![,]>::new();
+            let mut role_events = Vec::new();
+            let mut role_entities = Vec::new();
+            for input in &c.inputs {
+                let syn::Pat::Type(pt) = input else {
+                    continue;
+                };
+                match parse_role_type(&pt.ty) {
+                    Ok(ComposeParamKind::Event(_)) => role_events.push(pt),
+                    Ok(ComposeParamKind::Entity) => role_entities.push(pt),
+                    Ok(ComposeParamKind::Commands) => {
+                        self.used_inline_commands = true;
+                        scheduled.push(syn::FnArg::Typed(pt.clone()));
+                    }
+                    Ok(
+                        ComposeParamKind::Query(_)
+                        | ComposeParamKind::ResourceRead(_)
+                        | ComposeParamKind::ResourceMut(_)
+                        | ComposeParamKind::ResourceOptional(_),
+                    ) => scheduled.push(syn::FnArg::Typed(pt.clone())),
+                    _ => {}
+                }
+            }
+            stmts.extend(self.bind_system_params(&scheduled));
+            for pt in role_events {
+                let pspan = self.span(&pt.pat);
+                if let Some(read) = payload.clone() {
+                    let ty = read.ty.clone();
+                    let value = self.new_local("<payload>", ty.clone(), false, pspan);
+                    stmts.push(let_local(value, read, pspan));
+                    let rty = Ty::Ref(false, Box::new(ty.clone()));
+                    let borrow = mk(
+                        ExprKind::Ref(false, Box::new(mk(ExprKind::Local(value), ty, pspan))),
+                        rty.clone(),
+                        pspan,
+                    );
+                    let pat = self.pat(&pt.pat, &rty);
+                    stmts.push(Stmt::Let {
+                        pat,
+                        init: Some(borrow),
+                        otherwise: None,
+                        span: pspan,
+                    });
+                } else {
+                    self.error(
+                        codes::UNRESOLVED_NAME,
+                        pspan,
+                        "the event's payload is missing from the API catalog",
+                    );
+                }
+            }
+            for pt in role_entities {
+                let pspan = self.span(&pt.pat);
+                if let Some(entity_ty) = self.entity_ty(pspan) {
+                    let read = mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("event::self_entity".into()),
+                            args: Vec::new(),
+                        },
+                        entity_ty.clone(),
+                        pspan,
+                    );
+                    let pat = self.pat(&pt.pat, &entity_ty);
+                    stmts.push(Stmt::Let {
+                        pat,
+                        init: Some(read),
+                        otherwise: None,
+                        span: pspan,
+                    });
+                }
+            }
         }
         let body = self.expr(&c.body, Some(&ret));
         let body = self.coerce(body, &ret);
@@ -3160,6 +3240,9 @@ impl FnCx<'_, '_> {
         let body = self.coerce(body, &ret);
         self.scopes.pop();
         let deferred = self.used_inline_commands;
+        self.resources = saved_resources;
+        self.queries = saved_queries;
+        self.commands = saved_commands;
         self.used_inline_commands = saved_used_commands;
         self.inline_commands = saved_inline_commands;
         self.labels = saved_labels;

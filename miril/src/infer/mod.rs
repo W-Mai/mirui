@@ -141,7 +141,8 @@ pub fn check_source(
             .filter(|e| {
                 use mirui_schema::api::RouteKind;
                 matches!(e.route, RouteKind::Bubble)
-                    || (e.route == RouteKind::Notification && e.options.is_empty())
+                    || (matches!(e.route, RouteKind::Notification | RouteKind::InputFallback)
+                        && e.options.is_empty())
             })
             .map(|e| e.name.to_string())
             .collect(),
@@ -149,6 +150,18 @@ pub fn check_source(
             .descriptions()
             .iter()
             .flat_map(|d| d.components)
+            .map(|c| c.name.to_string())
+            .collect(),
+        models: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| d.models)
+            .map(|m| m.name.to_string())
+            .collect(),
+        commands: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| d.commands)
             .map(|c| c.name.to_string())
             .collect(),
         widgets: described_widgets(catalog),

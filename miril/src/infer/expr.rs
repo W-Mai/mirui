@@ -2803,6 +2803,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
         match &e.kind {
             ExprKind::Local(id) => {
                 let l = &self.locals[id.0 as usize];
+                // A registered described model handle mutates through its handle methods.
+                if matches!(self.vars.shallow(&l.ty), Ty::Model(m) if !m.prepared) {
+                    return None;
+                }
                 (!l.mutable).then(|| {
                     format!(
                         "cannot assign to or borrow `{}` mutably: it is not declared `mut`",
