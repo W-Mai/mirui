@@ -104,6 +104,7 @@ impl From<crate::ui::icons::IconAsset> for ImageSource {
     }
 }
 
+#[mirui::native(opaque(fields, owned), component)]
 #[crate::component]
 pub struct Image {
     pub src: ImageSource,
@@ -115,6 +116,21 @@ pub struct Image {
     resource: RefCell<Option<ResourceHandle<Texture<'static>>>>,
 }
 
+impl Clone for Image {
+    fn clone(&self) -> Self {
+        Self {
+            src: self.src.clone(),
+            composite: self.composite,
+            radius: self.radius,
+            color: self.color,
+            viewbox: self.viewbox,
+            scale: self.scale,
+            resource: RefCell::new(None),
+        }
+    }
+}
+
+#[mirui::native]
 impl Default for Image {
     fn default() -> Self {
         Self {
@@ -129,6 +145,7 @@ impl Default for Image {
     }
 }
 
+#[mirui::native]
 impl Image {
     pub fn new(src: impl Into<ImageSource>) -> Self {
         Self {
@@ -162,6 +179,7 @@ impl Image {
         self
     }
 
+    #[native(skip)]
     pub fn build(src: impl Into<ImageSource>) -> ImageBuilder {
         ImageBuilder {
             image: Image::new(src),

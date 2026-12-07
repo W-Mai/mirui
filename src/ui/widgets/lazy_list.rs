@@ -21,9 +21,10 @@ pub use items::ListItems;
 /// A virtual list whose cells are created on demand and retained across scrolling.
 ///
 /// `item_extent` is the cell size along `ScrollConfig.direction` (vertical by default). Supply one `on CreateCell` callback and bind cell properties to `event.item.index()`.
+#[mirui::native(component)]
 #[crate::component]
 #[greedy_viewport]
-#[derive(Default)]
+#[derive(Clone)]
 pub struct LazyList {
     pub items: ListItems,
     pub item_extent: Fixed,
@@ -31,7 +32,20 @@ pub struct LazyList {
     pub visible_start: u32,
 }
 
+#[mirui::native]
+impl Default for LazyList {
+    fn default() -> Self {
+        Self {
+            items: ListItems::default(),
+            item_extent: Fixed::ZERO,
+            visible_start: 0,
+        }
+    }
+}
+
+#[mirui::native]
 impl LazyList {
+    #[native(skip)]
     #[allow(non_upper_case_globals)]
     pub const CreateCell: EventKey<CreateCell> = CreateCell::EVENT;
 

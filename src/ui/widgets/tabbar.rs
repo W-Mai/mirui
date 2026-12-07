@@ -39,12 +39,14 @@ pub struct TabBar {
     pub indicator_height: Fixed,
 }
 
+#[mirui::native]
 impl Default for TabBar {
     fn default() -> Self {
         Self::new(0)
     }
 }
 
+#[mirui::native]
 impl TabBar {
     pub fn new(count: u8) -> Self {
         Self {
@@ -66,6 +68,7 @@ impl TabBar {
         self
     }
 
+    #[native(skip)]
     pub fn build(count: u8) -> TabBarBuilder {
         TabBarBuilder {
             tab_bar: TabBar::new(count),

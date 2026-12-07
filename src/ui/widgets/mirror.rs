@@ -20,6 +20,16 @@ pub struct MirrorOf {
 }
 
 #[mirui::native]
+impl Default for MirrorOf {
+    fn default() -> Self {
+        Self::new(Entity {
+            id: 0,
+            generation: 0,
+        })
+    }
+}
+
+#[mirui::native]
 impl MirrorOf {
     pub fn new(source: Entity) -> Self {
         Self { source, fade: 0 }
