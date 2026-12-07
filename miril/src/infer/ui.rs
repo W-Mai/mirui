@@ -16,7 +16,7 @@ use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::compose::{
     PageRoute, component_widget, create_page, described_widget, has_label, page_closure,
-    page_route, page_widget, prop_reads, reactive_control, route_call,
+    page_route, page_widget, prop_reads, reactive_control, route_call, shadows_closure_param,
 };
 use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
@@ -1387,13 +1387,26 @@ impl FnCx<'_, '_> {
         ))
     }
 
-    /// The pages of `on CreatePage(|ev| ui!(..))`: the tree, with
-    /// `ev.route()` read as a borrow of the route local.
+    /// The pages of `on CreatePage(|ev| ui!(..))`: optional leading `let`
+    /// statements and the tree, with `ev.route()` read as a borrow of the
+    /// route local.
     fn page_build(&mut self, c: &syn::ExprClosure, route: &Ty, span: Span) -> Option<PageBuild> {
-        let (param, tokens) = page_closure(c)?;
-        let tokens = match &param {
-            Some((param, _)) => route_reads(tokens, param),
-            None => tokens,
+        let (param, lets, tokens) = page_closure(c)?;
+        let (lets, tokens) = match &param {
+            Some((param, _)) => {
+                let lets = lets
+                    .into_iter()
+                    .map(|s| {
+                        let rewritten = route_reads(quote::quote!(#s), param);
+                        syn::parse2::<syn::Block>(quote::quote!({ #rewritten }))
+                            .ok()
+                            .and_then(|b| b.stmts.into_iter().next())
+                            .unwrap_or(s)
+                    })
+                    .collect();
+                (lets, route_reads(tokens, param))
+            }
+            None => (lets, tokens),
         };
         let tree = match crate::ui::parse_ui(tokens) {
             Ok(tree) => tree,
@@ -1405,10 +1418,26 @@ impl FnCx<'_, '_> {
         self.scopes.push(Vec::new());
         let local = self.new_local("__mirui_route", route.clone(), false, span);
         self.bind_name("__mirui_route", local);
+        let binds = if lets.is_empty() {
+            None
+        } else {
+            let mut stmts = Vec::with_capacity(lets.len());
+            for stmt in &lets {
+                if let syn::Stmt::Local(l) = stmt {
+                    stmts.push(self.let_stmt(l));
+                }
+            }
+            Some(mk(
+                ExprKind::Block(Block { stmts, tail: None }),
+                Ty::Unit,
+                span,
+            ))
+        };
         let nodes = self.ui_nodes(&tree.nodes);
         self.scopes.pop();
         Some(PageBuild {
             route: local,
+            binds,
             nodes,
         })
     }
@@ -3372,6 +3401,9 @@ pub(super) fn prop_params(sig: &syn::Signature) -> BTreeSet<String> {
 /// `tokens` with each `param.route()` read as `(&__mirui_route)`.
 fn route_reads(tokens: TokenStream, param: &syn::Ident) -> TokenStream {
     let tts: Vec<TokenTree> = tokens.into_iter().collect();
+    if shadows_closure_param(&tts, param) {
+        return tts.into_iter().collect();
+    }
     let mut out: Vec<TokenTree> = Vec::with_capacity(tts.len());
     let mut i = 0;
     while i < tts.len() {

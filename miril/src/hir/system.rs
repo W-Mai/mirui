@@ -162,6 +162,15 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
             && p.path.get_ident().is_some_and(|i| ["bool", "i32", "u32", "Fixed"].iter().any(|s| i == s)))
     };
+    fn plain_capture(ty: &syn::Type) -> bool {
+        match ty {
+            syn::Type::Path(p) => p.qself.is_none(),
+            syn::Type::Tuple(t) => t.elems.iter().all(plain_capture),
+            syn::Type::Array(a) => plain_capture(&a.elem),
+            syn::Type::Paren(p) => plain_capture(&p.elem),
+            _ => false,
+        }
+    }
     let named = |ty: &syn::Type, set: &BTreeSet<String>| {
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
             && p.path.segments.len() == 1
@@ -212,7 +221,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 }
                 Ok(ComposeParamKind::Entity) => event || timer,
                 Ok(ComposeParamKind::Plain(ty)) => {
-                    event && scalar(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
+                    event && plain_capture(&ty) && matches!(pt.pat.as_ref(), syn::Pat::Ident(_))
                 }
                 Ok(ComposeParamKind::Commands) => match pt.pat.as_ref() {
                     syn::Pat::Ident(name) => {

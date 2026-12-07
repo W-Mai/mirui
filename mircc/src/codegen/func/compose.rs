@@ -82,7 +82,9 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
     used.extend(animated.iter().map(|(l, _, _)| *l));
     for stmt in &lets {
         if let Stmt::Let { pat, .. } = stmt {
-            for l in pat.bindings().into_iter().filter(|l| used.contains(l)) {
+            for l in pat.bindings().into_iter().filter(|l| {
+                used.contains(l) && !is_model_handle(m, &def.body.locals[l.0 as usize].ty)
+            }) {
                 let n = m.slots(&def.body.locals[l.0 as usize].ty)?;
                 out.push((l, next, n));
                 next += n;
@@ -715,6 +717,8 @@ fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<BlueprintOp> 
 /// the compose's arguments and, after them, the route of the page.
 fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
     let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
+    let outer: u16 = m.compose_routes.iter().map(|(_, _, n)| n).sum();
+    let base = forwarded + outer;
     let route_ty = &m.program().func(id).body.locals[pages.route.0 as usize].ty;
     let route = m.slots(route_ty)?;
     if route > mirui::api::MAX_ERASED_SLOTS {
@@ -723,19 +727,22 @@ fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
             mirui::api::MAX_ERASED_SLOTS
         ));
     }
-    let args = forwarded + route;
+    let args = base + route;
     if args > MAX_FORWARDED {
         return Err(format!(
-            "pages take at most {MAX_FORWARDED} argument slots with their route, `{}` forwards {forwarded}",
+            "pages take at most {MAX_FORWARDED} argument slots with their route, `{}` forwards {base}",
             m.program().func(id).name
         ));
     }
-    m.compose_routes.push((pages.route, forwarded, route));
+    m.compose_routes.push((pages.route, base, route));
+    let depth = m.compose_binds.len();
+    m.compose_binds.extend(pages.binds.clone());
     let mut ops = Vec::new();
     let built = pages
         .nodes
         .iter()
         .try_for_each(|node| node_ops(m, id, node, &mut ops));
+    m.compose_binds.truncate(depth);
     m.compose_routes.pop();
     built?;
     ops.push(BlueprintOp::End);
@@ -743,7 +750,7 @@ fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
     let name = format!("{}#page", m.program().func(id).name);
     // The root, then the arguments `MountBlueprint` forwards.
     let mut cx = FnCx::compose_frame(m, id, 1 + args)?;
-    for i in 0..forwarded {
+    for i in 0..base {
         let index = u8::try_from(i).map_err(|_| "compose argument out of range")?;
         cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
         cx.store_local(1 + i, 1)?;
@@ -753,7 +760,7 @@ fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
         let field = u8::try_from(5 + k).map_err(|_| "route slot out of range")?;
         cx.emit(Inst::new(Op::LoadEventField, field, 0), 0, 1)?;
     }
-    cx.store_local(1 + forwarded, route)?;
+    cx.store_local(1 + base, route)?;
     cx.load_local(0, 1)?;
     cx.emit(Inst::new(Op::MountBlueprint, args as u8, bp), 1, 1)?;
     cx.ret_slots = 1;
@@ -791,8 +798,9 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
         }
         UiHandler::Inline(body) => {
             let forwarded = forwarded(m, id)?;
-            let bound = bound_locals(m);
-            let count = forwarded.len() + bound.len();
+            let routes = m.compose_routes.clone();
+            let bound = bound_locals(m, id);
+            let count = forwarded.len() + routes.len() + bound.len();
             let bound_slots = bound
                 .iter()
                 .map(|l| m.slots(&m.program().func(id).body.locals[l.0 as usize].ty))
@@ -801,19 +809,31 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
                 .iter()
                 .copied()
                 .chain(forwarded.iter().map(|(_, _, n)| *n))
+                .chain(routes.iter().map(|(_, _, n)| *n))
                 .all(|n| n == 1);
             if count <= functions.len() && one_slot {
-                for ((_, arg, _), slot) in forwarded.iter().zip(&mut functions) {
-                    *slot = forward_fn(m, id, *arg)?;
+                let mut slot_idx = 0;
+                for (_, arg, _) in &forwarded {
+                    functions[slot_idx] = forward_fn(m, id, *arg)?;
+                    slot_idx += 1;
                 }
-                for (local, slot) in bound.iter().zip(&mut functions[forwarded.len()..]) {
-                    *slot = binding_fn(m, id, *local)?;
+                for (_, arg, _) in &routes {
+                    functions[slot_idx] = forward_fn(m, id, *arg)?;
+                    slot_idx += 1;
                 }
-                (inline_fn(m, id, body, &bound, forwarded.len())?, count)
+                for local in &bound {
+                    functions[slot_idx] = binding_fn(m, id, *local)?;
+                    slot_idx += 1;
+                }
+                (
+                    inline_fn(m, id, body, &bound, forwarded.len() + routes.len())?,
+                    count,
+                )
             } else {
                 let kept: Vec<(LocalId, u16)> = forwarded
                     .iter()
                     .map(|(l, _, n)| (*l, *n))
+                    .chain(routes.iter().map(|(l, _, n)| (*l, *n)))
                     .chain(bound.iter().copied().zip(bound_slots))
                     .collect();
                 let total = kept.iter().map(|(_, n)| n).sum::<u16>();
@@ -868,8 +888,23 @@ fn forward_fn(m: &mut ModCx<'_>, id: FnId, arg: u16) -> R<u16> {
     push(m, f)
 }
 
-/// The locals the `match` arms around the blueprint being built bind.
-fn bound_locals(m: &ModCx<'_>) -> Vec<LocalId> {
+/// Whether `ty` is a handle to a module model (reached by its selector,
+/// never stored in a compose argument or capture slot).
+fn is_model_handle(m: &ModCx<'_>, ty: &Ty) -> bool {
+    let Ty::Ref(_, inner) = ty else {
+        return false;
+    };
+    let mut inner: &Ty = inner;
+    while let Ty::Ref(_, i) = inner {
+        inner = i;
+    }
+    matches!(inner, Ty::Adt(adt) if m.model_slots(*adt).is_some())
+}
+
+/// The non-model locals the `match` arms or `CreatePage` closures around
+/// the blueprint being built bind.
+fn bound_locals(m: &ModCx<'_>, id: FnId) -> Vec<LocalId> {
+    let locals = &m.program().func(id).body.locals;
     let mut out = Vec::new();
     for bind in &m.compose_binds {
         let miril::thir::ExprKind::Block(block) = &bind.kind else {
@@ -877,7 +912,11 @@ fn bound_locals(m: &ModCx<'_>) -> Vec<LocalId> {
         };
         for stmt in &block.stmts {
             if let miril::thir::Stmt::Let { pat, .. } = stmt {
-                out.extend(pat.bindings());
+                out.extend(
+                    pat.bindings()
+                        .into_iter()
+                        .filter(|l| !is_model_handle(m, &locals[l.0 as usize].ty)),
+                );
             }
         }
     }
@@ -996,6 +1035,7 @@ fn inline_record_fn(
     total: u16,
 ) -> R<u16> {
     let binds = std::mem::take(&mut m.compose_binds);
+    let animated = std::mem::take(&mut m.compose_animated);
     let f = (|| {
         let name = format!("{}#on", m.program().func(id).name);
         let mut cx = FnCx::compose_frame(m, id, total)?;
@@ -1012,6 +1052,7 @@ fn inline_record_fn(
         cx.finish(name, id, FunctionFlags::EVENT.0 | SCOPED_STRINGS, total)
     })();
     m.compose_binds = binds;
+    m.compose_animated = animated;
     push(m, f?)
 }
 

@@ -315,9 +315,7 @@ impl<'a> Cx<'a> {
                     || described_widget(w))
                     && w.events.iter().all(|e| match create_page(e) {
                         Some(c) => page && !self.in_page.get() && self.pages(c),
-                        // A page has no event handlers yet: an inline one
-                        // would not keep the route.
-                        None => !self.in_page.get() && self.event(e, &name),
+                        None => self.event(e, &name),
                     })
                     && (!page || page_route(w).is_some())
                     && w.enchants.iter().all(|e| self.component(e))
@@ -396,17 +394,20 @@ impl<'a> Cx<'a> {
 
 impl Cx<'_> {
     /// `on CreatePage(|ev| ui!(..))`: a closure of at most one parameter
-    /// whose body is one `ui!` tree typed code builds, reading the
-    /// parameter only as `ev.route()`.
+    /// whose body is optional `let` statements and one `ui!` tree typed code
+    /// builds, reading the parameter only as `ev.route()`.
     fn pages(&self, c: &syn::ExprClosure) -> bool {
-        let Some((param, tokens)) = page_closure(c) else {
+        let Some((param, lets, tokens)) = page_closure(c) else {
             return false;
         };
         let Ok(tree) = crate::ui::parse_ui(tokens.clone()) else {
             return false;
         };
         if let Some((param, _)) = &param
-            && !reads_only_route(&tokens, param)
+            && (!lets
+                .iter()
+                .all(|s| reads_only_route(&quote::quote!(#s), param))
+                || !reads_only_route(&tokens, param))
         {
             return false;
         }
@@ -486,9 +487,11 @@ pub fn create_page(e: &EventHandlerIr) -> Option<&syn::ExprClosure> {
 }
 
 /// The parameter of a `CreatePage` closure, with the route type its
-/// `event!(CreatePage<R>)` annotation names, and the tokens of the one
-/// `ui!` its body is.
-pub fn page_closure(c: &syn::ExprClosure) -> Option<(Option<PageParam>, proc_macro2::TokenStream)> {
+/// `event!(CreatePage<R>)` annotation names, its optional leading `let`
+/// statements, and the tokens of the one `ui!` its body ends in.
+pub fn page_closure(
+    c: &syn::ExprClosure,
+) -> Option<(Option<PageParam>, Vec<syn::Stmt>, proc_macro2::TokenStream)> {
     if c.asyncness.is_some()
         || c.constness.is_some()
         || c.movability.is_some()
@@ -510,18 +513,15 @@ pub fn page_closure(c: &syn::ExprClosure) -> Option<(Option<PageParam>, proc_mac
         }
         _ => return None,
     };
-    let body = match c.body.as_ref() {
-        syn::Expr::Block(b) if b.attrs.is_empty() => match b.block.stmts.as_slice() {
-            [syn::Stmt::Expr(e, None)] => e,
-            [syn::Stmt::Macro(m)] if m.mac.path.is_ident("ui") => {
-                return Some((param, m.mac.tokens.clone()));
-            }
-            _ => return None,
-        },
-        other => other,
-    };
-    match body {
-        syn::Expr::Macro(m) if m.mac.path.is_ident("ui") => Some((param, m.mac.tokens.clone())),
+    match c.body.as_ref() {
+        syn::Expr::Block(b) if b.attrs.is_empty() => {
+            let tokens = ui_body(&b.block)?;
+            let lets = b.block.stmts[..b.block.stmts.len() - 1].to_vec();
+            Some((param, lets, tokens))
+        }
+        syn::Expr::Macro(m) if m.mac.path.is_ident("ui") => {
+            Some((param, Vec::new(), m.mac.tokens.clone()))
+        }
         _ => None,
     }
 }
@@ -561,7 +561,7 @@ pub fn page_route(w: &WidgetNodeIr) -> Option<PageRoute<'_>> {
         .events
         .iter()
         .filter_map(create_page)
-        .find_map(|c| page_closure(c).and_then(|(param, _)| param?.1));
+        .find_map(|c| page_closure(c).and_then(|(param, _, _)| param?.1));
     if let Some(ty) = annotated {
         return Some(PageRoute::Annotated(Box::new(ty)));
     }
@@ -578,11 +578,28 @@ pub enum PageRoute<'a> {
     Page(&'a syn::Expr),
 }
 
+/// Whether `tokens` start with a single-parameter closure `|param|` (or
+/// `|mut param|`) that shadows `param` for the rest of the group.
+pub fn shadows_closure_param(tokens: &[proc_macro2::TokenTree], param: &syn::Ident) -> bool {
+    use proc_macro2::TokenTree;
+    let bar = |t: &TokenTree| matches!(t, TokenTree::Punct(p) if p.as_char() == '|');
+    match tokens {
+        [a, TokenTree::Ident(id), b, ..] if bar(a) && bar(b) => id == param,
+        [a, TokenTree::Ident(m), TokenTree::Ident(id), b, ..] if bar(a) && bar(b) && m == "mut" => {
+            id == param
+        }
+        _ => false,
+    }
+}
+
 /// Whether `tokens` read closure parameter `param` only as
 /// `param.route()`.
 pub fn reads_only_route(tokens: &proc_macro2::TokenStream, param: &syn::Ident) -> bool {
     use proc_macro2::TokenTree;
     let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    if shadows_closure_param(&tokens, param) {
+        return true;
+    }
     tokens.iter().enumerate().all(|(i, t)| match t {
         TokenTree::Ident(id) if id == param => route_call(&tokens[i + 1..]),
         TokenTree::Group(g) => reads_only_route(&g.stream(), param),

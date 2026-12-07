@@ -397,11 +397,12 @@ pub enum PropApply {
 }
 
 /// The pages a page widget builds on `CreatePage`: `nodes`, built with
-/// local `route` holding the route of the page, under the page root the
-/// widget asks for.
+/// local `route` holding the route of the page and optional leading `let`
+/// bindings `binds`, under the page root the widget asks for.
 #[derive(Clone, Debug)]
 pub struct PageBuild {
     pub route: LocalId,
+    pub binds: Option<Expr>,
     pub nodes: Vec<UiNode>,
 }
 
@@ -514,6 +515,7 @@ impl UiTree {
                                 .flat_map(|e| e.handler.exprs().chain(&e.options)),
                         );
                         if let Some(pages) = &w.pages {
+                            out.extend(pages.binds.as_ref());
                             go(&pages.nodes, out);
                         }
                         go(&w.children, out);
@@ -555,6 +557,7 @@ impl UiTree {
                                 .flat_map(|e| e.handler.exprs_mut().chain(&mut e.options)),
                         );
                         if let Some(pages) = &mut w.pages {
+                            out.extend(pages.binds.as_mut());
                             go(&mut pages.nodes, out);
                         }
                         go(&mut w.children, out);
