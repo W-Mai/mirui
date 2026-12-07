@@ -181,6 +181,13 @@ impl<'frame> PaintCtx<'frame> {
         self.view_data
     }
 
+    /// Record whether a dynamic view's paint read outside the painted entity,
+    /// matching [`super::generated::report_query_reads`].
+    #[doc(hidden)]
+    pub fn report_query_reads_global(&mut self, global: bool) {
+        self.query_reads_global = global;
+    }
+
     /// The inherited clip in the current render target's logical coordinates.
     pub fn clip(&self) -> Rect {
         *self.clip

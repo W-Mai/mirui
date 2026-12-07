@@ -690,8 +690,13 @@ impl World {
     }
 
     /// Track type-level writes without recording entities or creating storage.
-    pub(crate) fn watch_query_dependency_type(&mut self, type_id: TypeId) {
-        self.watch_component_type_entry(type_id).query_tracking = true;
+    pub(crate) fn watch_query_dependency_type(&mut self, key: impl Into<ComponentKey>) {
+        match key.into() {
+            ComponentKey::Type(type_id) => {
+                self.watch_component_type_entry(type_id).query_tracking = true;
+            }
+            ComponentKey::Dynamic(id) => self.watch_dynamic_query_dependency(id),
+        }
     }
 
     pub(crate) fn watch_component_revision<T: 'static>(&mut self) {
@@ -853,7 +858,7 @@ impl World {
     /// Freeze all pending type changes before visiting this batch once. Writes made by callbacks remain pending for the next drain. An interrupted snapshot is retained until its callbacks complete successfully.
     pub(crate) fn drain_query_dependency_changes(
         &mut self,
-        mut visit: impl FnMut(&mut Self, TypeId, QueryDependencyCause),
+        mut visit: impl FnMut(&mut Self, ComponentKey, QueryDependencyCause),
     ) {
         let count = self.watched_component_types.len();
         for watched in &mut self.watched_component_types {
@@ -861,13 +866,27 @@ impl World {
                 watched.query_snapshot = Some(pending.merge(watched.query_snapshot));
             }
         }
+        let (dyn_slots, dyn_released) = self.dynamic.freeze_query_snapshots();
         for index in 0..count {
             let watched = &self.watched_component_types[index];
             if let Some(cause) = watched.query_snapshot {
-                visit(self, watched.type_id, cause);
+                visit(self, ComponentKey::Type(watched.type_id), cause);
                 self.watched_component_types[index].query_snapshot = None;
             }
         }
+        for index in 0..dyn_slots {
+            if let Some((id, cause)) = self.dynamic.slot_query_snapshot(index) {
+                visit(self, ComponentKey::Dynamic(id), cause);
+                self.dynamic.clear_slot_query_snapshot(index);
+            }
+        }
+        for index in 0..dyn_released {
+            if let Some((id, cause)) = self.dynamic.released_query_snapshot(index) {
+                visit(self, ComponentKey::Dynamic(id), cause);
+                self.dynamic.clear_released_query_snapshot(index);
+            }
+        }
+        self.dynamic.finish_released_query_snapshots();
     }
 
     /// Invalidates references whose backing data changed without replacing their component values.

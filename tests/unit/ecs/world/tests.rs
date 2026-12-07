@@ -207,7 +207,7 @@ fn query_change_causes_coalesce_without_entity_records_or_allocations() {
             }
             let mut calls = 0;
             world.drain_query_dependency_changes(|_, kind, cause| {
-                assert_eq!(kind, TypeId::of::<u16>());
+                assert_eq!(kind, ComponentKey::of::<u16>());
                 assert_eq!(cause, expected);
                 calls += 1;
             });
@@ -245,7 +245,7 @@ fn query_source_changes_during_drain_wait_for_the_next_snapshot() {
     assert_eq!(calls, 2);
     calls = 0;
     world.drain_query_dependency_changes(|_, kind, cause| {
-        assert_eq!(kind, TypeId::of::<u16>());
+        assert_eq!(kind, ComponentKey::of::<u16>());
         assert_eq!(cause, QueryDependencyCause::Component);
         calls += 1;
     });
@@ -293,7 +293,7 @@ fn query_dependencies_share_registration_with_late_entity_tracking() {
     assert!(world.component_changes.is_empty());
     let mut notifications = 0;
     world.drain_query_dependency_changes(|_, changed, _| {
-        assert_eq!(changed, kind);
+        assert_eq!(changed, kind.into());
         notifications += 1;
     });
     assert_eq!(notifications, 1);
@@ -363,7 +363,7 @@ fn get_mut_records_only_successful_watched_component_access() {
                 assert_eq!(world.get::<u16>(change.entity), Some(&(value + 1)));
             });
             world.drain_query_dependency_changes(|_, changed, _| {
-                assert_eq!(changed, kind);
+                assert_eq!(changed, kind.into());
                 notifications += 1;
             });
         }
@@ -391,7 +391,7 @@ fn structural_query_dependencies_coalesce_without_extra_entity_records() {
     world.insert(entity, true);
     let mut changed = alloc::vec::Vec::new();
     world.drain_query_dependency_changes(|_, kind, _| changed.push(kind));
-    assert_eq!(changed, [query_only, both]);
+    assert_eq!(changed, [query_only.into(), both.into()]);
     assert_eq!(world.component_changes.len(), 2);
     world.drain_component_changes(|_, _| {});
 
@@ -399,7 +399,7 @@ fn structural_query_dependencies_coalesce_without_extra_entity_records() {
     assert!(world.remove::<u16>(entity).is_none());
     changed.clear();
     world.drain_query_dependency_changes(|_, kind, _| changed.push(kind));
-    assert_eq!(changed, [query_only]);
+    assert_eq!(changed, [query_only.into()]);
     assert!(world.component_changes.is_empty());
 
     world.insert(entity, 4u16);
@@ -408,7 +408,7 @@ fn structural_query_dependencies_coalesce_without_extra_entity_records() {
     assert!(!world.despawn(entity));
     changed.clear();
     world.drain_query_dependency_changes(|_, kind, _| changed.push(kind));
-    assert_eq!(changed, [query_only, both]);
+    assert_eq!(changed, [query_only.into(), both.into()]);
     assert_eq!(world.component_changes.len(), 2);
     assert!(
         world
@@ -439,17 +439,17 @@ fn query_dependency_drain_freezes_all_types_before_callbacks() {
     let mut changed = alloc::vec::Vec::new();
     world.drain_query_dependency_changes(|world, kind, _| {
         changed.push(kind);
-        if kind == first {
+        if kind == first.into() {
             *world.get_mut::<u16>(entity).unwrap() += 1;
             *world.get_mut::<u32>(entity).unwrap() += 1;
             world.watch_query_dependency_type(added);
             world.insert(entity, true);
         }
     });
-    assert_eq!(changed, [first, second]);
+    assert_eq!(changed, [first.into(), second.into()]);
     changed.clear();
     world.drain_query_dependency_changes(|_, kind, _| changed.push(kind));
-    assert_eq!(changed, [first, second, added]);
+    assert_eq!(changed, [first.into(), second.into(), added.into()]);
     world.drain_query_dependency_changes(|_, _, _| panic!("snapshot was already consumed"));
 }
 
@@ -465,7 +465,7 @@ fn query_dependency_drain_retains_unfinished_snapshot_after_unwind() {
     world.insert(entity, 2u32);
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         world.drain_query_dependency_changes(|world, kind, _| {
-            assert_eq!(kind, first);
+            assert_eq!(kind, first.into());
             *world.get_mut::<u16>(entity).unwrap() += 1;
             panic!("dependency callback failed");
         });
@@ -473,7 +473,7 @@ fn query_dependency_drain_retains_unfinished_snapshot_after_unwind() {
     assert!(failed.is_err());
     let mut changed = alloc::vec::Vec::new();
     world.drain_query_dependency_changes(|_, kind, _| changed.push(kind));
-    assert_eq!(changed, [first, second]);
+    assert_eq!(changed, [first.into(), second.into()]);
     world.drain_query_dependency_changes(|_, _, _| panic!("snapshot was already consumed"));
 }
 
@@ -526,7 +526,7 @@ fn prepared_query_dependency_writes_and_first_drain_do_not_allocate() {
             *world.get_mut::<u16>(entity).unwrap() += 1;
         }
         world.drain_query_dependency_changes(|world, kind, _| {
-            assert_eq!(kind, TypeId::of::<u16>());
+            assert_eq!(kind, ComponentKey::of::<u16>());
             world.for_each_stable_type(kind, |world, entity| {
                 assert_eq!(world.get::<u16>(entity), Some(&65));
             });
@@ -943,4 +943,41 @@ fn releasing_a_dynamic_type_removes_its_rows_as_despawn_does() {
     assert!(c != a && c != b);
     world.release_dynamic_component(a);
     assert!(world.despawn(second));
+}
+
+#[test]
+fn dynamic_query_dependencies_track_changes_without_allocating_and_survive_release() {
+    let mut world = World::new();
+    let watched = world.register_dynamic_component::<Row>(None);
+    let other = world.register_dynamic_component::<Row>(None);
+    let entity = world.spawn_empty();
+    world.insert_dynamic(entity, watched, Row(1));
+    world.insert_dynamic(entity, other, Row(1));
+    world.watch_query_dependency_type(watched);
+    world.drain_query_dependency_changes(|_, _, _| panic!("registration is not a write"));
+
+    let allocations = tracked_allocations(|| {
+        for value in 2..10 {
+            world.get_dynamic_mut::<Row>(entity, other).unwrap().0 = value;
+            world.drain_query_dependency_changes(|_, _, _| panic!("unrelated type"));
+            world.get_dynamic_mut::<Row>(entity, watched).unwrap().0 = value;
+            let mut seen = 0;
+            world.drain_query_dependency_changes(|_, key, cause| {
+                assert_eq!(key, ComponentKey::Dynamic(watched));
+                assert_eq!(cause, QueryDependencyCause::Component);
+                seen += 1;
+            });
+            assert_eq!(seen, 1);
+        }
+    });
+    assert_eq!(allocations, 0);
+
+    world.release_dynamic_component(watched);
+    let mut seen = 0;
+    world.drain_query_dependency_changes(|_, key, _| {
+        assert_eq!(key, ComponentKey::Dynamic(watched));
+        seen += 1;
+    });
+    assert_eq!(seen, 1);
+    world.drain_query_dependency_changes(|_, _, _| panic!("already drained"));
 }

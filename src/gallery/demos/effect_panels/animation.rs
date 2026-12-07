@@ -85,7 +85,7 @@ mod tests {
             );
             let mut changes = 0;
             world.drain_query_dependency_changes(|_, kind, _| {
-                assert_eq!(kind, style_type);
+                assert_eq!(kind, style_type.into());
                 changes += 1;
             });
             assert_eq!(changes, usize::from(frame == 1 || frame % 60 == 0));
@@ -100,7 +100,7 @@ mod tests {
             );
             let mut changes = 0;
             world.drain_query_dependency_changes(|_, kind, _| {
-                assert_eq!(kind, style_type);
+                assert_eq!(kind, style_type.into());
                 changes += 1;
             });
             assert_eq!(changes, usize::from(frame <= 1));

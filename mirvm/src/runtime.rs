@@ -2695,6 +2695,23 @@ impl VmRuntime {
                 }
             }
         }
+        for entry in view.iter_views() {
+            let Some(entry) = entry else {
+                continue;
+            };
+            for dep in entry.query_deps() {
+                if dep & BUILTIN_COMP_BIT != 0 || dep & NATIVE_COMP_BIT == 0 {
+                    continue;
+                }
+                let import = dep & !NATIVE_COMP_BIT;
+                let named = links
+                    .get(usize::from(import))
+                    .and_then(|&l| natives.component_type(l));
+                if named.is_none() {
+                    return Err(VmError::ImportNotLinked { index: import });
+                }
+            }
+        }
         Ok(())
     }
 
@@ -2752,6 +2769,17 @@ impl VmRuntime {
         let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
         let link = *links.get(usize::from(index))?;
         (link & crate::lang::LINK_BIT != 0).then_some(link & !crate::lang::LINK_BIT)
+    }
+
+    /// Whether native import `index` of `module_id` reads a component on `args[0]`.
+    pub(crate) fn native_reads_entity_arg(&self, module_id: ModuleId, index: u16) -> bool {
+        let Some((_, links)) = self.native_links.iter().find(|(id, _)| *id == module_id) else {
+            return false;
+        };
+        let Some(&link) = links.get(usize::from(index)) else {
+            return false;
+        };
+        link & crate::lang::LINK_BIT == 0 && self.registry.natives().reads_entity_arg(link)
     }
 
     /// What the native import `index` of `module_id` needs from the World.
@@ -3480,9 +3508,10 @@ impl VmRuntime {
             self.unload_inner(world, id);
             return Err(error);
         }
+        let natives = crate::ecs_bridge::module_natives(&self.component_types, id);
         if let Some(loaded) = self.modules.iter_mut().find(|m| m.id == id) {
             let view = loaded.module.view().expect("verified module");
-            loaded.views = views::register_module_views(world, id, view);
+            loaded.views = views::register_module_views(world, id, view, natives);
         }
         #[cfg(feature = "persistence")]
         self.sync_persistence(world, id);
@@ -4142,10 +4171,11 @@ impl VmRuntime {
 
         // 9. Commit: release removed model slots, snapshot-only dropped field handles, and replaced assets.
         commit_local_migration(world, old_local_components_snapshot);
+        let natives = crate::ecs_bridge::module_natives(&self.component_types, module_id);
         let loaded = &mut self.modules[mod_pos];
         views::remove_module_views(world, &mut loaded.views);
         let view = loaded.module.view().expect("verified module");
-        loaded.views = views::register_module_views(world, module_id, view);
+        loaded.views = views::register_module_views(world, module_id, view, natives);
         for (i, &sid) in existing_slots.iter().enumerate() {
             if !claimed[i] {
                 self.release_model_slot(sid);

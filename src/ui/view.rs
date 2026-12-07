@@ -2,6 +2,7 @@
 //!
 //! Each [`View`] combines independent paint, attach, input, observation, and system capabilities. Paint priority affects only the paint traversal; per-entity hooks retain registration order, and systems keep their scheduling slots.
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::any::TypeId;
@@ -87,9 +88,17 @@ pub(crate) mod generated {
         pub(super) subscriptions: Vec<Option<crate::core::reactive::ViewSubscription>>,
         invalidation: crate::core::model::ModelInvalidation,
         subscription_count: usize,
+        view_data: u64,
     }
 
     impl ViewObservationBindings {
+        /// The word the observed view was made with by [`super::dynamic_view`]
+        /// (0 for any other view).
+        #[doc(hidden)]
+        pub fn view_data(&self) -> u64 {
+            self.view_data
+        }
+
         pub fn watch(
             &mut self,
             subscribe: impl FnOnce(
@@ -110,6 +119,27 @@ pub(crate) mod generated {
             owner: crate::ecs::world::WorldId,
             entity: Entity,
         ) {
+            self.watch_signal_for_owner(signal, owner, entity);
+        }
+
+        /// Subscribe to any reactive [`Signal`] as one declared observation
+        /// slot, or push an inert slot when `signal` is `None`.
+        #[doc(hidden)]
+        pub fn watch_signal_value<T: Clone + 'static>(
+            &mut self,
+            world: &World,
+            entity: Entity,
+            signal: Option<&crate::core::reactive::Signal<T>>,
+        ) {
+            self.watch_signal_for_owner(signal, world.id(), entity);
+        }
+
+        fn watch_signal_for_owner<T: Clone + 'static>(
+            &mut self,
+            signal: Option<&crate::core::reactive::Signal<T>>,
+            owner: crate::ecs::world::WorldId,
+            entity: Entity,
+        ) {
             assert!(
                 self.subscriptions.len() < self.subscription_count,
                 "View observer exceeded its declared subscription count"
@@ -122,7 +152,12 @@ pub(crate) mod generated {
                 .push(signal.map(|signal| signal.observe_view(owner, entity, visual)));
         }
 
-        pub(super) fn reset(&mut self, invalidation: ViewInvalidation, subscription_count: usize) {
+        pub(super) fn reset(
+            &mut self,
+            invalidation: ViewInvalidation,
+            subscription_count: usize,
+            view_data: u64,
+        ) {
             self.subscriptions.clear();
             if self.subscriptions.capacity() < subscription_count {
                 self.subscriptions
@@ -134,6 +169,13 @@ pub(crate) mod generated {
                 ViewInvalidation::Layout => crate::core::model::ModelInvalidation::Layout,
             };
             self.subscription_count = subscription_count;
+            self.view_data = view_data;
+        }
+
+        pub(super) fn clear(&mut self) {
+            self.subscriptions.clear();
+            self.subscription_count = 0;
+            self.view_data = 0;
         }
 
         pub(super) fn assert_complete(&self) {
@@ -151,6 +193,7 @@ pub(crate) mod generated {
                 subscriptions: Vec::new(),
                 invalidation: crate::core::model::ModelInvalidation::Visual,
                 subscription_count: 0,
+                view_data: 0,
             }
         }
     }
@@ -174,8 +217,44 @@ struct ViewPaint {
     priority: u8,
     render: ViewRender,
     measurement: Option<PaintMeasure>,
-    /// Given to `render` as [`PaintCtx::view_data`].
-    data: u64,
+}
+
+enum QueryDependencies {
+    Static(&'static [fn() -> TypeId]),
+    Dynamic(Box<[ComponentKey]>),
+}
+
+impl QueryDependencies {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Static(deps) => deps.is_empty(),
+            Self::Dynamic(deps) => deps.is_empty(),
+        }
+    }
+
+    fn contains(&self, key: ComponentKey) -> bool {
+        match self {
+            Self::Static(deps) => deps
+                .iter()
+                .any(|dependency| ComponentKey::Type(dependency()) == key),
+            Self::Dynamic(deps) => deps.contains(&key),
+        }
+    }
+
+    fn for_each(&self, mut visit: impl FnMut(ComponentKey)) {
+        match self {
+            Self::Static(deps) => {
+                for dependency in *deps {
+                    visit(ComponentKey::Type(dependency()));
+                }
+            }
+            Self::Dynamic(deps) => {
+                for &dependency in deps.iter() {
+                    visit(dependency);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,13 +290,16 @@ struct ViewDefinition {
     /// own a component of this type. `None` runs on every entity
     /// (e.g. the generic Style stage).
     component_filter: Option<ComponentKey>,
-    query_dependencies: &'static [fn() -> TypeId],
+    query_dependencies: QueryDependencies,
     query_scope: Cell<QueryScope>,
     output_dependencies: &'static [OutputDependency],
     input: Option<crate::input::event::view_input::SharedInputs>,
     observe: Option<ViewObserve>,
     observation_count: usize,
     invalidation: ViewInvalidation,
+    /// Given to `render` as [`PaintCtx::view_data`] and to `observe` as
+    /// [`generated::ViewObservationBindings::view_data`].
+    data: u64,
     registration_id: Option<u64>,
     component_tracking_ready: bool,
 }
@@ -239,7 +321,6 @@ impl View {
             priority,
             render,
             measurement: None,
-            data: 0,
         });
         let (observe, observation_count) = match descriptor.observation {
             Some((observe, count)) => (Some(observe), count),
@@ -254,7 +335,7 @@ impl View {
                 prepared_layout: None,
                 retire: None,
                 component_filter,
-                query_dependencies: descriptor.query_dependencies,
+                query_dependencies: QueryDependencies::Static(descriptor.query_dependencies),
                 query_scope: Cell::new(QueryScope::Unobserved),
                 output_dependencies,
                 input: descriptor.input.map(|factory| {
@@ -265,6 +346,7 @@ impl View {
                 observe,
                 observation_count,
                 invalidation: descriptor.invalidation,
+                data: 0,
                 registration_id: None,
                 component_tracking_ready: false,
             },
@@ -279,7 +361,6 @@ impl View {
             priority,
             render,
             measurement: None,
-            data: 0,
         });
         view
     }
@@ -303,14 +384,20 @@ impl View {
     }
 }
 
+/// Observation hook for [`dynamic_view`].
+#[doc(hidden)]
+pub type DynamicViewObserveFn = fn(&World, Entity, &mut generated::ViewObservationBindings);
+
 /// A view a program defines at run time over the dynamic component type
 /// `component`: it paints each entity that has a row of that type at
 /// `priority`, through `render`, which reads `data` back from
 /// [`PaintCtx::view_data`] to tell the views it serves apart. A change of
-/// `component` invalidates the entity as `invalidation` says, as for a
-/// native view over its component. It has no systems, attachment, input
-/// or model observation.
+/// `component`, any type in `query_dependencies`, or any model subscription
+/// installed by `observation` invalidates the entity as `invalidation` says,
+/// as for a native view over its component. It has no systems, attachment,
+/// input, reconcile, retire, prepared layout or output dependencies.
 #[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
 pub fn dynamic_view(
     name: &'static str,
     component: crate::ecs::DynComponentId,
@@ -318,6 +405,8 @@ pub fn dynamic_view(
     render: fn(&World, Entity, &mut PaintCtx<'_>),
     data: u64,
     invalidation: ViewInvalidation,
+    query_dependencies: Box<[ComponentKey]>,
+    observation: Option<(DynamicViewObserveFn, usize)>,
 ) -> View {
     let mut view = View::from_descriptor(
         generated::ViewDescriptor {
@@ -327,17 +416,18 @@ pub fn dynamic_view(
             systems: &[],
             query_dependencies: &[],
             input: None,
-            observation: None,
+            observation,
             invalidation,
         },
         Some(ComponentKey::Dynamic(component)),
         &[],
     );
+    view.definition.data = data;
+    view.definition.query_dependencies = QueryDependencies::Dynamic(query_dependencies);
     view.definition.paint = Some(ViewPaint {
         priority,
         render,
         measurement: None,
-        data,
     });
     view
 }
@@ -419,11 +509,11 @@ impl<Systems> View<Systems> {
     }
 
     #[cfg(test)]
-    pub(crate) const fn with_query_dependencies(
+    pub(crate) fn with_query_dependencies(
         mut self,
         dependencies: &'static [fn() -> TypeId],
     ) -> Self {
-        self.definition.query_dependencies = dependencies;
+        self.definition.query_dependencies = QueryDependencies::Static(dependencies);
         self
     }
 
@@ -487,7 +577,7 @@ impl<Systems> View<Systems> {
             .paint
             .expect("paint order contains a non-paint View");
         let render = paint.render;
-        ctx.view_data = paint.data;
+        ctx.view_data = self.definition.data;
         // Generated and raw callbacks share this model write boundary.
         crate::core::model::with_model_read_only(|| render(world, entity, ctx));
         if previous != QueryScope::Global && !ctx.query_reads_global && ctx.error().is_none() {

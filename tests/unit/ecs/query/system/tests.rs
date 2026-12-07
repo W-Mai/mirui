@@ -162,7 +162,7 @@ fn query_only_dependencies_do_not_reserve_entity_change_records() {
     world.drain_component_changes(|_, _| panic!("query-only tracking has no entity records"));
     let mut notifications = 0;
     world.drain_query_dependency_changes(|_, kind, _| {
-        assert_eq!(kind, TypeId::of::<Velocity>());
+        assert_eq!(kind, TypeId::of::<Velocity>().into());
         notifications += 1;
     });
     assert_eq!(notifications, 1);
@@ -219,7 +219,7 @@ fn query_dependencies_preserve_yielded_entity_records_and_prepared_budget() {
     );
     let mut notifications = 0;
     world.drain_query_dependency_changes(|_, kind, _| {
-        assert_eq!(kind, TypeId::of::<Velocity>());
+        assert_eq!(kind, TypeId::of::<Velocity>().into());
         notifications += 1;
     });
     assert_eq!(notifications, 1);

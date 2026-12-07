@@ -829,9 +829,14 @@ impl NativeAbi for VmAbi {
         f: impl FnOnce(&T) -> R,
     ) -> Result<R, Trap> {
         let recv = match slot.as_entity() {
-            Some(entity) => NativeCx::world(cx)?
-                .get::<T>(entity)
-                .ok_or(Trap::MissingComponent)?,
+            Some(entity) => {
+                if let Some(world) = cx.world.as_ref() {
+                    world.record_query_entity(entity);
+                }
+                NativeCx::world(cx)?
+                    .get::<T>(entity)
+                    .ok_or(Trap::MissingComponent)?
+            }
             None => cx
                 .handles()?
                 .get(slot)?
@@ -849,6 +854,9 @@ impl NativeAbi for VmAbi {
             let recv = Self::share_handle::<T>(cx, slot)?;
             return Ok(f(&recv, cx));
         };
+        if let Some(world) = cx.world.as_ref() {
+            world.record_query_entity(entity);
+        }
         cx.check(Caps::READ_WORLD)?;
         let NativeCx {
             world,
@@ -1025,7 +1033,12 @@ impl NativeAbi for VmAbi {
             return Err(Trap::InvalidHandle);
         }
         let world: &World = world;
-        let (at, handle) = (loan.at, loan.ctx_ref());
+        let (at, handle, painted_entity, query_reads_global) = (
+            loan.at,
+            loan.ctx_ref(),
+            loan.painted_entity,
+            loan.query_reads_global,
+        );
         let mut trap = None;
         let mut body = |inner: &mut mirui::ui::view::PaintCtx<'_>| {
             if trap.is_some() {
@@ -1036,7 +1049,7 @@ impl NativeAbi for VmAbi {
             let mut lent = NativeCx {
                 world: Some(crate::WorldAccess::Paint(
                     world,
-                    crate::PaintLoan::new(id, at, inner),
+                    crate::PaintLoan::new(id, at, painted_entity, query_reads_global, inner),
                 )),
                 granted: *granted,
                 entity: *entity,
@@ -1165,6 +1178,9 @@ pub struct NativeRegistry {
     thunks: Vec<NativeThunk>,
     /// What each callable needs from the World, by thunk index.
     accesses: Vec<crate::Access>,
+    /// Whether `args[0]` is an `Entity` whose component the callable reads
+    /// (`ComponentGet` or a read-only `ComponentField`).
+    reads_entity_arg: Vec<bool>,
     /// Native type of every `ComponentQuery` callable, by thunk index.
     component_types: Vec<(u32, core::any::TypeId)>,
 }
@@ -1229,6 +1245,14 @@ impl NativeRegistry {
         self.thunks.extend(thunks);
         self.accesses
             .extend(desc.callables().map(|(_, callable)| access(callable)));
+        self.reads_entity_arg
+            .extend(desc.callables().map(|(_, callable)| {
+                matches!(
+                    callable,
+                    mirui_schema::api::CallableRef::ComponentGet(_)
+                        | mirui_schema::api::CallableRef::ComponentField { write: false, .. }
+                )
+            }));
         self.registered.push(Registered { desc, base });
         self.descriptions.push(desc);
         Ok(())
@@ -1308,6 +1332,14 @@ impl NativeRegistry {
             .get(index as usize)
             .copied()
             .unwrap_or(crate::Access::World)
+    }
+
+    /// Whether the callable at `index` reads a component on `args[0]`.
+    pub(crate) fn reads_entity_arg(&self, index: u32) -> bool {
+        self.reads_entity_arg
+            .get(index as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {

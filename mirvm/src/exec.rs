@@ -1753,6 +1753,7 @@ fn exec_data(
     }
     match inst.op {
         Op::QueryOpen => {
+            world.record_query_global();
             let index = cursor_base + usize::from(inst.aux);
             if index >= rt.query_cursors.len() {
                 rt.query_cursors.resize(index + 1, None);
@@ -2079,8 +2080,11 @@ fn op_query_test(
         };
     }
     let value = pop!()?;
-    let world = world.get()?;
     let matches = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
+        world.record_query_entity(entity);
+        let Ok(world) = world.get() else {
+            return false;
+        };
         let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
         query_matches(
             world,
@@ -2091,6 +2095,7 @@ fn op_query_test(
             entity,
         )
     });
+    let _ = world.get()?;
     push!(Val::bool(matches))?;
     Ok(())
 }
@@ -2117,11 +2122,15 @@ fn op_has_component(
         };
     }
     let value = pop!()?;
-    let world = world.get()?;
     let has = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
+        world.record_query_entity(entity);
+        let Ok(world) = world.get() else {
+            return false;
+        };
         let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
         crate::ecs_bridge::has_component(world, module_id, entity, inst.imm, natives)
     });
+    let _ = world.get()?;
     push!(Val::bool(has))?;
     Ok(())
 }
@@ -2168,6 +2177,7 @@ fn op_builtin_comp_field(
         )?;
     } else {
         let entity = decode_entity_with_ctx(pop!()?, ctx)?;
+        world.record_query_entity(entity);
         if !in_query_scope(world.get()?, module_id, entity) {
             return Err(VmError::PermissionDenied);
         }
@@ -2563,6 +2573,7 @@ fn op_local_comp_field(
         }
         *field = value;
     } else {
+        world.record_query_entity(entity);
         let value = local_component(world.get()?, entity, module_id, inst.imm)
             .and_then(|instance| instance.fields.as_slice().get(field_idx))
             .copied()
@@ -3048,6 +3059,11 @@ fn op_native_call(
     let mut slots = [Val::UNIT; crate::format::MAX_NATIVE_CALL_SLOTS];
     slots[..params].copy_from_slice(&rt.vstack[start..start + params]);
     let (args, rest) = slots.split_at_mut(params);
+    if rt.native_reads_entity_arg(module_id, inst.imm)
+        && let Some(entity) = args.first().and_then(|slot| slot.as_entity())
+    {
+        world.record_query_entity(entity);
+    }
     let out = &mut rest[..rets];
     let granted = native_caps(view.capabilities);
     // SAFETY: `current_event` is set only while the event handler that owns

@@ -866,13 +866,41 @@ impl ModuleEventSchema {
     pub const NATIVE_BIND_BASE: u16 = 0x6000;
 }
 
+/// One model field (or named watch revision slot) a view observes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewModelWatch {
+    /// Watch flags: [`Self::OPTIONAL`] when the component field is an
+    /// `Option<ModelHandle>` (two slots: tag then handle); [`Self::MODULE_MODEL`]
+    /// when `source` names a module model directly rather than a component
+    /// field slot.
+    pub flags: u8,
+    /// Slot index in the view's component row (or module model index when
+    /// [`Self::MODULE_MODEL`] is set).
+    pub source: u16,
+    /// Model index in the module's Models section.
+    pub model: u16,
+    /// Observed field (or watch revision) slot index in `model`.
+    pub field: u16,
+}
+
+impl ViewModelWatch {
+    /// The component field is `Option<ModelHandle>` (two slots: tag, handle).
+    pub const OPTIONAL: u8 = 1 << 0;
+    /// `source` is a module model index rather than a component field slot.
+    pub const MODULE_MODEL: u8 = 1 << 1;
+    const KNOWN_FLAGS: u8 = Self::OPTIONAL | Self::MODULE_MODEL;
+    /// Bytes of one encoded watch entry.
+    const LEN: usize = 8;
+}
+
 /// A view the module declares over one of its component types: each entity
 /// with a row of `component` is painted at `priority` by the function
 /// `fn_idx`, called as `fn(ctx: &mut PaintCtx, entity: Entity)`. A change of
-/// the entity's row invalidates it as `invalidation` says
+/// the entity's row, any component type in `query_deps`, or any observed
+/// model slot in `watches` invalidates the entity as `invalidation` says
 /// ([`Self::VISUAL`] or [`Self::LAYOUT`]), as for a native view over its
 /// component.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewSchema {
     pub name_str_idx: u16,
     /// A component type of the module, by index.
@@ -880,6 +908,12 @@ pub struct ViewSchema {
     pub fn_idx: u16,
     pub priority: u8,
     pub invalidation: u8,
+    /// Component types queried by the paint function, using the same wire
+    /// encoding as `QueryOpen` / `HasComponent` (local index, native import
+    /// with `NATIVE_COMP_BIT`, or `BuiltinCompId`).
+    pub query_deps: Vec<u16>,
+    /// Model field subscriptions installed per entity carrying `component`.
+    pub watches: Vec<ViewModelWatch>,
 }
 
 impl ViewSchema {
@@ -887,8 +921,51 @@ impl ViewSchema {
     pub const VISUAL: u8 = 0;
     /// A change lays the entity out again.
     pub const LAYOUT: u8 = 1;
-    /// Bytes of an entry.
-    const LEN: usize = 8;
+    /// Fixed header bytes of an entry before its `query_deps` and `watches`.
+    const HEADER_LEN: usize = 12;
+}
+
+/// A zero-allocation view of one entry in [`SectionKind::Views`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewEntry<'a> {
+    pub name_str_idx: u16,
+    pub component: u16,
+    pub fn_idx: u16,
+    pub priority: u8,
+    pub invalidation: u8,
+    query_deps: &'a [u8],
+    watches: &'a [u8],
+}
+
+impl<'a> ViewEntry<'a> {
+    pub fn query_deps(self) -> impl ExactSizeIterator<Item = u16> + 'a {
+        self.query_deps
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+    }
+
+    pub fn watches(self) -> impl ExactSizeIterator<Item = ViewModelWatch> + 'a {
+        self.watches
+            .chunks_exact(ViewModelWatch::LEN)
+            .map(|c| ViewModelWatch {
+                flags: c[0],
+                source: u16::from_le_bytes([c[2], c[3]]),
+                model: u16::from_le_bytes([c[4], c[5]]),
+                field: u16::from_le_bytes([c[6], c[7]]),
+            })
+    }
+
+    pub fn to_schema(self) -> ViewSchema {
+        ViewSchema {
+            name_str_idx: self.name_str_idx,
+            component: self.component,
+            fn_idx: self.fn_idx,
+            priority: self.priority,
+            invalidation: self.invalidation,
+            query_deps: self.query_deps().collect(),
+            watches: self.watches().collect(),
+        }
+    }
 }
 
 /// A verified [`ModelWatchSchema`].
@@ -1936,19 +2013,19 @@ impl<'a> ModuleView<'a> {
 
     /// The views the module declares; an entry that does not parse is
     /// `None`.
-    pub fn iter_views(&self) -> impl Iterator<Item = Option<ViewSchema>> + 'a {
+    pub fn iter_views(&self) -> impl Iterator<Item = Option<ViewEntry<'a>>> + 'a {
         let bytes = self.views;
-        let count = read_u16(bytes, 0).unwrap_or(0);
-        (0..usize::from(count)).map(move |i| {
-            let at = 2 + i * ViewSchema::LEN;
-            Some(ViewSchema {
-                name_str_idx: read_u16(bytes, at)?,
-                component: read_u16(bytes, at + 2)?,
-                fn_idx: read_u16(bytes, at + 4)?,
-                priority: *bytes.get(at + 6)?,
-                invalidation: *bytes.get(at + 7)?,
-            })
+        let count = usize::from(read_u16(bytes, 0).unwrap_or(0));
+        let mut cursor = 2usize;
+        (0..count).map(move |_| {
+            let entry = parse_view_entry(bytes, &mut cursor)?;
+            Some(entry)
         })
+    }
+
+    /// The `index`th view the module declares.
+    pub fn view_at(&self, index: u16) -> Option<ViewEntry<'a>> {
+        self.iter_views().nth(usize::from(index)).flatten()
     }
 
     /// The `index`th event type the module declares.
@@ -2976,31 +3053,113 @@ fn verify_module_events(view: &ModuleView<'_>) -> Result<(), VerifyError> {
     Ok(())
 }
 
-/// Each declared view has a unique name, names a component type of the
-/// module and a function taking the paint context and the entity, and says
-/// how a change invalidates.
-fn verify_views(view: &ModuleView<'_>) -> Result<(), VerifyError> {
-    let mut names: Vec<&str> = Vec::new();
-    let count = read_u16(view.views, 0).unwrap_or(0);
-    if !view.views.is_empty() && view.views.len() != 2 + usize::from(count) * ViewSchema::LEN {
-        return Err(VerifyError::InvalidView { index: 0 });
+fn parse_view_entry<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<ViewEntry<'a>> {
+    let at = *cursor;
+    let name_str_idx = read_u16(bytes, at)?;
+    let component = read_u16(bytes, at + 2)?;
+    let fn_idx = read_u16(bytes, at + 4)?;
+    let priority = *bytes.get(at + 6)?;
+    let invalidation = *bytes.get(at + 7)?;
+    let dep_count = usize::from(read_u16(bytes, at + 8)?);
+    let watch_count = usize::from(read_u16(bytes, at + 10)?);
+    let deps_start = at.checked_add(ViewSchema::HEADER_LEN)?;
+    let deps_len = dep_count.checked_mul(2)?;
+    let deps_end = deps_start.checked_add(deps_len)?;
+    let watches_len = watch_count.checked_mul(ViewModelWatch::LEN)?;
+    let watches_end = deps_end.checked_add(watches_len)?;
+    let query_deps = bytes.get(deps_start..deps_end)?;
+    let watches = bytes.get(deps_end..watches_end)?;
+    for chunk in watches.chunks_exact(ViewModelWatch::LEN) {
+        if chunk[1] != 0 {
+            return None;
+        }
     }
-    for (index, entry) in view.iter_views().enumerate() {
+    *cursor = watches_end;
+    Some(ViewEntry {
+        name_str_idx,
+        component,
+        fn_idx,
+        priority,
+        invalidation,
+        query_deps,
+        watches,
+    })
+}
+
+/// Each declared view has a unique name, names a component type of the
+/// module and a function taking the paint context and the entity, validates
+/// its query dependencies and model watches, and says how a change
+/// invalidates.
+fn verify_views(view: &ModuleView<'_>) -> Result<(), VerifyError> {
+    if view.views.is_empty() {
+        return Ok(());
+    }
+    let Some(count) = read_u16(view.views, 0) else {
+        return Err(VerifyError::InvalidView { index: 0 });
+    };
+    let mut names: Vec<&str> = Vec::new();
+    let mut cursor = 2usize;
+    let component_count = view.component_count();
+    let model_count = view.model_count();
+    let native_import_count = view.native_import_count();
+    let valid_comp = |id: u16| {
+        id < component_count
+            || mirui_schema::ecs::BuiltinCompId::from_wire(id).is_some()
+            || (id & mirui_schema::ecs::BUILTIN_COMP_BIT == 0
+                && id & mirui_schema::ecs::NATIVE_COMP_BIT != 0
+                && id & !mirui_schema::ecs::NATIVE_COMP_BIT < native_import_count)
+    };
+    for index in 0..usize::from(count) {
         let invalid = VerifyError::InvalidView {
             index: index as u16,
         };
-        let entry = entry.ok_or(invalid)?;
+        let entry = parse_view_entry(view.views, &mut cursor).ok_or(invalid)?;
         let name = view.get_str(entry.name_str_idx).ok_or(invalid)?;
         let function = view.get_function(entry.fn_idx).ok_or(invalid)?;
+        let component = view.get_component(entry.component).ok_or(invalid)?;
         if names.contains(&name)
-            || entry.component >= view.component_count()
             || function.param_slots != 2
             || function.ret_slots > 1
             || entry.invalidation > ViewSchema::LAYOUT
         {
             return Err(invalid);
         }
+        for dep in entry.query_deps() {
+            if !valid_comp(dep) {
+                return Err(invalid);
+            }
+        }
+        for watch in entry.watches() {
+            if watch.flags & !ViewModelWatch::KNOWN_FLAGS != 0 || watch.model >= model_count {
+                return Err(invalid);
+            }
+            let model = view
+                .iter_models()
+                .nth(usize::from(watch.model))
+                .and_then(|item| item)
+                .ok_or(invalid)?;
+            if watch.field >= model.field_count {
+                return Err(invalid);
+            }
+            if watch.flags & ViewModelWatch::MODULE_MODEL != 0 {
+                if watch.flags & ViewModelWatch::OPTIONAL != 0 || watch.source != watch.model {
+                    return Err(invalid);
+                }
+            } else {
+                let width = if watch.flags & ViewModelWatch::OPTIONAL != 0 {
+                    2usize
+                } else {
+                    1usize
+                };
+                if usize::from(watch.source) + width > usize::from(component.field_count) {
+                    return Err(invalid);
+                }
+            }
+        }
         names.push(name);
+    }
+    if cursor != view.views.len() {
+        return Err(VerifyError::InvalidView { index: count });
     }
     Ok(())
 }
@@ -6014,6 +6173,18 @@ impl ModuleBuilder {
             out.extend_from_slice(&view.fn_idx.to_le_bytes());
             out.push(view.priority);
             out.push(view.invalidation);
+            out.extend_from_slice(&(view.query_deps.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(view.watches.len() as u16).to_le_bytes());
+            for &dep in &view.query_deps {
+                out.extend_from_slice(&dep.to_le_bytes());
+            }
+            for watch in &view.watches {
+                out.push(watch.flags);
+                out.push(0);
+                out.extend_from_slice(&watch.source.to_le_bytes());
+                out.extend_from_slice(&watch.model.to_le_bytes());
+                out.extend_from_slice(&watch.field.to_le_bytes());
+            }
         }
         out
     }
@@ -7966,9 +8137,26 @@ mod module_event_format_tests {
             ..VerifyLimits::default()
         };
         let encode = |edit: &dyn Fn(&mut ViewSchema), params: u16| {
-            let mut builder = ModuleBuilder::new()
-                .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::ECS_SYSTEMS));
-            let component = builder.add_component("Mark", Vec::new());
+            let mut builder = ModuleBuilder::new().with_capabilities(
+                CapabilityMask::UI_TREE
+                    .union(CapabilityMask::MODELS)
+                    .union(CapabilityMask::ECS_SYSTEMS),
+            );
+            let m = builder.add_model(
+                "Counter",
+                true,
+                &[("value", ModelFieldSchema::FLAG_OBSERVED, Val::i32(0))],
+            );
+            let field_name = builder.add_str("counter");
+            let component = builder.add_component(
+                "Mark",
+                vec![ComponentFieldSchema {
+                    name_str_idx: field_name,
+                    ty_tag: PLAIN_COMPONENT_FIELD,
+                    default_val: Val::UNIT,
+                    enum_hash: 0,
+                }],
+            );
             let slots = FunctionSlots {
                 param_slots: params,
                 ret_slots: 0,
@@ -7988,6 +8176,13 @@ mod module_event_format_tests {
                 fn_idx: paint,
                 priority: 70,
                 invalidation: ViewSchema::LAYOUT,
+                query_deps: vec![component],
+                watches: vec![ViewModelWatch {
+                    flags: 0,
+                    source: 0,
+                    model: m,
+                    field: 0,
+                }],
             };
             edit(&mut view);
             builder.add_view(view);
@@ -8002,13 +8197,24 @@ mod module_event_format_tests {
             (views[0].priority, views[0].invalidation),
             (70, ViewSchema::LAYOUT)
         );
+        assert_eq!(views[0].query_deps().collect::<Vec<_>>(), vec![0]);
+        assert_eq!(
+            views[0].watches().collect::<Vec<_>>(),
+            vec![ViewModelWatch {
+                flags: 0,
+                source: 0,
+                model: 0,
+                field: 0,
+            }]
+        );
         // Replacing them keeps the rest.
         let none = replace_views(&bytes, &[]).unwrap();
         assert_eq!(
             verify_module(&none, &limits).unwrap().iter_views().count(),
             0
         );
-        assert_eq!(replace_views(&none, &views).unwrap(), bytes);
+        let schemas: Vec<_> = views.iter().map(|entry| entry.to_schema()).collect();
+        assert_eq!(replace_views(&none, &schemas).unwrap(), bytes);
 
         let invalid = Some(VerifyError::InvalidView { index: 0 });
         // The function takes the context and the entity.
@@ -8018,6 +8224,15 @@ mod module_event_format_tests {
             &|view| view.fn_idx = 1,
             &|view| view.invalidation = 2,
             &|view| view.name_str_idx = 900,
+            &|view| view.query_deps.push(1),
+            &|view| view.watches[0].flags = 1 << 7,
+            &|view| view.watches[0].source = 1,
+            &|view| view.watches[0].flags = ViewModelWatch::OPTIONAL,
+            &|view| view.watches[0].model = 1,
+            &|view| view.watches[0].field = 1,
+            &|view| {
+                view.watches[0].flags = ViewModelWatch::MODULE_MODEL | ViewModelWatch::OPTIONAL;
+            },
         ] {
             assert_eq!(verify_module(&encode(bad, 2), &limits).err(), invalid);
         }

@@ -6,7 +6,7 @@
 //! it, keeping its allocation, and [`VmRuntime::call_slots_read`] runs a
 //! function against the World read-only meanwhile.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use alloc::boxed::Box;
 use mirui::ecs::{Entity, World};
@@ -124,6 +124,7 @@ fn run_read(
     };
     let mut with_handle = [Val::UNIT; MAX_PAINT_ARGS + 1];
     let saved_top = rt.vstack_top;
+    let query_reads_global = Cell::new(false);
     let (args, mut access) = match paint {
         Some((entity, paint)) => {
             if args.len() > MAX_PAINT_ARGS {
@@ -142,7 +143,7 @@ fn run_read(
                 .ok_or(VmError::StackOverflow)?;
             lent.copy_from_slice(&[Val::from_entity(entity), Val::u32(id)]);
             rt.vstack_top = saved_top + 2;
-            let loan = PaintLoan::new(id, at, paint);
+            let loan = PaintLoan::new(id, at, entity, &query_reads_global, paint);
             with_handle[0] = loan.ctx_ref();
             with_handle[1..=args.len()].copy_from_slice(args);
             (&with_handle[..=args.len()], WorldAccess::Paint(world, loan))
@@ -168,5 +169,11 @@ fn run_read(
     });
     rt.read_only = false;
     rt.vstack_top = saved_top;
+    if result.is_ok()
+        && let WorldAccess::Paint(_, ref mut loan) = access
+    {
+        let global = query_reads_global.get();
+        loan.with(|ctx| ctx.report_query_reads_global(global));
+    }
     result
 }

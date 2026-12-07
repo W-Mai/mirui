@@ -2,7 +2,9 @@
 //! and mounts, shared during paint and under a query row's borrow, absent
 //! under a row's `&mut` borrow.
 
-use mirui::ecs::World;
+use core::cell::Cell;
+
+use mirui::ecs::{Entity, World};
 use mirui::ui::view::PaintCtx;
 
 use crate::error::{ReadOnlyWrite, VmError};
@@ -55,6 +57,8 @@ pub struct PaintLoan<'a> {
     /// The first of the two value-stack slots under the paint call's frame
     /// that hold the painted entity's row and the handle `id`.
     pub(crate) at: u32,
+    pub(crate) painted_entity: Entity,
+    pub(crate) query_reads_global: &'a Cell<bool>,
     ctx: &'a mut (dyn LendPaint + 'a),
 }
 
@@ -70,8 +74,20 @@ impl LendPaint for PaintCtx<'_> {
 }
 
 impl<'a> PaintLoan<'a> {
-    pub(crate) fn new(id: u32, at: u32, ctx: &'a mut PaintCtx<'_>) -> Self {
-        Self { id, at, ctx }
+    pub(crate) fn new(
+        id: u32,
+        at: u32,
+        painted_entity: Entity,
+        query_reads_global: &'a Cell<bool>,
+        ctx: &'a mut PaintCtx<'_>,
+    ) -> Self {
+        Self {
+            id,
+            at,
+            painted_entity,
+            query_reads_global,
+            ctx,
+        }
     }
 
     /// `PaintCtx::style`'s result: a `&Style`, the reference to the slot
@@ -102,6 +118,8 @@ impl<'a> PaintLoan<'a> {
         PaintLoan {
             id: self.id,
             at: self.at,
+            painted_entity: self.painted_entity,
+            query_reads_global: self.query_reads_global,
             ctx: &mut *self.ctx,
         }
     }
@@ -167,6 +185,26 @@ impl<'a> WorldAccess<'a> {
         match self {
             Self::Paint(_, loan) if loan.id == id => Some(loan),
             _ => None,
+        }
+    }
+
+    /// Mark a paint call as reading outside the painted entity (e.g. query
+    /// iteration).
+    #[inline]
+    pub(crate) fn record_query_global(&self) {
+        if let Self::Paint(_, loan) = self {
+            loan.query_reads_global.set(true);
+        }
+    }
+
+    /// Mark a paint call as reading `entity`: reads of another entity widen
+    /// the view's query scope from local to global.
+    #[inline]
+    pub(crate) fn record_query_entity(&self, entity: Entity) {
+        if let Self::Paint(_, loan) = self
+            && entity != loan.painted_entity
+        {
+            loan.query_reads_global.set(true);
         }
     }
 

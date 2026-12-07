@@ -12,7 +12,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::any::TypeId;
 
-use super::{ComponentChangeKind, ComponentStorage, World};
+use super::{ComponentChangeKind, ComponentStorage, QueryDependencyCause, World};
 use crate::ecs::Entity;
 use crate::ecs::sparse_set::SparseSet;
 
@@ -66,6 +66,17 @@ struct DynWatch {
     revision: u64,
     membership_revision: u64,
     entity_tracking: bool,
+    query_tracking: bool,
+    query_pending: Option<QueryDependencyCause>,
+    query_snapshot: Option<QueryDependencyCause>,
+}
+
+impl DynWatch {
+    fn record_query_change(&mut self, cause: QueryDependencyCause) {
+        if self.query_tracking {
+            self.query_pending = Some(cause.merge(self.query_pending));
+        }
+    }
 }
 
 struct DynComponent {
@@ -87,6 +98,8 @@ pub(super) struct DynComponents {
     /// By id; `None` once released.
     slots: Vec<Option<Box<DynComponent>>>,
     pub(super) changes: Vec<DynChange>,
+    released_query_pending: Vec<(DynComponentId, QueryDependencyCause)>,
+    released_query_snapshot: Vec<Option<(DynComponentId, QueryDependencyCause)>>,
 }
 
 impl DynComponents {
@@ -116,6 +129,7 @@ impl DynComponents {
         else {
             return;
         };
+        watch.record_query_change(QueryDependencyCause::Component);
         watch.revision = watch.revision.wrapping_add(1);
         if !watch.entity_tracking {
             return;
@@ -139,6 +153,71 @@ impl DynComponents {
     fn record_membership(&mut self, id: DynComponentId) {
         if let Some(watch) = self.slot_mut(id).and_then(|slot| slot.watch.as_mut()) {
             watch.membership_revision = watch.membership_revision.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn freeze_query_snapshots(&mut self) -> (usize, usize) {
+        for slot in self.slots.iter_mut().flatten() {
+            if let Some(watch) = slot.watch.as_mut()
+                && let Some(pending) = watch.query_pending.take()
+            {
+                watch.query_snapshot = Some(pending.merge(watch.query_snapshot));
+            }
+        }
+        for (id, cause) in self.released_query_pending.drain(..) {
+            if let Some(Some((_, existing))) = self
+                .released_query_snapshot
+                .iter_mut()
+                .find(|entry| entry.is_some_and(|(eid, _)| eid == id))
+            {
+                *existing = cause.merge(Some(*existing));
+            } else {
+                self.released_query_snapshot.push(Some((id, cause)));
+            }
+        }
+        (self.slots.len(), self.released_query_snapshot.len())
+    }
+
+    pub(super) fn slot_query_snapshot(
+        &self,
+        index: usize,
+    ) -> Option<(DynComponentId, QueryDependencyCause)> {
+        let cause = self
+            .slots
+            .get(index)?
+            .as_deref()?
+            .watch
+            .as_ref()?
+            .query_snapshot?;
+        Some((DynComponentId(index as u32), cause))
+    }
+
+    pub(super) fn clear_slot_query_snapshot(&mut self, index: usize) {
+        if let Some(watch) = self
+            .slots
+            .get_mut(index)
+            .and_then(|slot| slot.as_deref_mut()?.watch.as_mut())
+        {
+            watch.query_snapshot = None;
+        }
+    }
+
+    pub(super) fn released_query_snapshot(
+        &self,
+        index: usize,
+    ) -> Option<(DynComponentId, QueryDependencyCause)> {
+        self.released_query_snapshot.get(index).copied().flatten()
+    }
+
+    pub(super) fn clear_released_query_snapshot(&mut self, index: usize) {
+        if let Some(entry) = self.released_query_snapshot.get_mut(index) {
+            *entry = None;
+        }
+    }
+
+    pub(super) fn finish_released_query_snapshots(&mut self) {
+        if self.released_query_snapshot.iter().all(Option::is_none) {
+            self.released_query_snapshot.clear();
         }
     }
 }
@@ -186,7 +265,15 @@ impl World {
             }
         }
         if let Some(slot) = self.dynamic.slots.get_mut(id.0 as usize) {
-            *slot = None;
+            if let Some(removed) = slot.take()
+                && let Some(watch) = removed.watch
+                && let Some(cause) = watch
+                    .query_pending
+                    .map(|pending| pending.merge(watch.query_snapshot))
+                    .or(watch.query_snapshot)
+            {
+                self.dynamic.released_query_pending.push((id, cause));
+            }
         }
     }
 
@@ -260,6 +347,16 @@ impl World {
                 .downcast_mut::<SparseSet<S>>()
                 .expect("dynamic component storage type"),
         )
+    }
+
+    /// Track type-level writes of a dynamic component without entity records.
+    pub(super) fn watch_dynamic_query_dependency(&mut self, id: DynComponentId) {
+        let Some(slot) = self.dynamic.slot_mut(id) else {
+            return;
+        };
+        slot.watch
+            .get_or_insert_with(DynWatch::default)
+            .query_tracking = true;
     }
 
     /// Begin recording changes of the dynamic type `id` per entity; its

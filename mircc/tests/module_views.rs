@@ -126,6 +126,8 @@ fn module(painters: &[&str]) -> Module {
                 fn_idx,
                 priority: 70,
                 invalidation: ViewSchema::VISUAL,
+                query_deps: Vec::new(),
+                watches: Vec::new(),
             }
         })
         .collect();

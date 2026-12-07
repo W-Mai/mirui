@@ -2986,7 +2986,18 @@ fn dynamic_views_follow_their_type_and_can_be_removed() {
     let entity = app.compose(root, |tree| tree.spawn(style));
     assert!(app.world.insert_dynamic(entity, shape, 1_u32));
     assert!(app.world.insert_dynamic(entity, other, 1_u32));
-    let view = |data| dynamic_view("Shape", shape, 70, render, data, ViewInvalidation::Visual);
+    let view = |data| {
+        dynamic_view(
+            "Shape",
+            shape,
+            70,
+            render,
+            data,
+            ViewInvalidation::Visual,
+            alloc::boxed::Box::new([]),
+            None,
+        )
+    };
     let first = app
         .world
         .resource_mut::<ViewRegistry>()
@@ -3039,7 +3050,142 @@ fn dynamic_views_follow_their_type_and_can_be_removed() {
             render,
             11,
             ViewInvalidation::Visual,
+            alloc::boxed::Box::new([]),
+            None,
         ));
     app.render_dirty().unwrap();
     assert_eq!(painted(), [(entity, 11)]);
+}
+
+#[test]
+fn dynamic_views_observe_queries_and_models_and_tear_down_on_remove() {
+    use crate::core::reactive::Signal;
+    use crate::ui::dirty::VisualDirty;
+    use core::cell::RefCell;
+
+    std::thread_local! {
+        static PAINTED: RefCell<Vec<Entity>> = const { RefCell::new(Vec::new()) };
+        static READ_GLOBAL: Cell<bool> = const { Cell::new(false) };
+        static HOLDER_KEY: Cell<Option<crate::ecs::DynComponentId>> = const { Cell::new(None) };
+    }
+
+    #[derive(Clone)]
+    struct Holder {
+        signal: Signal<u32>,
+    }
+
+    fn render(_: &World, entity: Entity, ctx: &mut PaintCtx<'_>) {
+        PAINTED.with(|p| p.borrow_mut().push(entity));
+        ctx.report_query_reads_global(READ_GLOBAL.with(Cell::get));
+    }
+
+    fn observe(world: &World, entity: Entity, bindings: &mut ViewObservationBindings) {
+        assert_eq!(bindings.view_data(), 42);
+        let key = HOLDER_KEY.with(Cell::get).expect("holder key");
+        let signal = world.get_dynamic::<Holder>(entity, key).map(|h| &h.signal);
+        bindings.watch_signal_value(world, entity, signal);
+    }
+
+    fn painted() -> Vec<Entity> {
+        PAINTED.with(|p| core::mem::take(&mut *p.borrow_mut()))
+    }
+
+    let mut app = crate::app::App::headless(32, 32);
+    app.with_default_widgets();
+    let root = app
+        .spawn_root()
+        .direction(crate::prelude::FlexDirection::Row)
+        .id();
+    let holder = app.world.register_dynamic_component::<Holder>(None);
+    let target = app.world.register_dynamic_component::<u32>(None);
+    let other = app.world.register_dynamic_component::<u32>(None);
+    HOLDER_KEY.with(|k| k.set(Some(holder)));
+
+    let sig_a = Signal::new(0u32);
+    let sig_b = Signal::new(0u32);
+    let mut style = Style::default();
+    style.layout.width = crate::types::Dimension::px(8);
+    style.layout.height = crate::types::Dimension::px(8);
+    let (a, b) = app.compose(root, |tree| (tree.spawn(style.clone()), tree.spawn(style)));
+    assert!(app.world.insert_dynamic(
+        a,
+        holder,
+        Holder {
+            signal: sig_a.clone()
+        }
+    ));
+    assert!(app.world.insert_dynamic(
+        b,
+        holder,
+        Holder {
+            signal: sig_b.clone()
+        }
+    ));
+    assert!(app.world.insert_dynamic(a, target, 1u32));
+    assert!(app.world.insert_dynamic(b, target, 1u32));
+    assert!(app.world.insert_dynamic(a, other, 1u32));
+
+    let reg = app
+        .world
+        .resource_mut::<ViewRegistry>()
+        .unwrap()
+        .insert(dynamic_view(
+            "Observed",
+            holder,
+            70,
+            render,
+            42,
+            ViewInvalidation::Visual,
+            alloc::boxed::Box::new([ComponentKey::Dynamic(target)]),
+            Some((observe, 1)),
+        ));
+
+    // Initial paint with local query scope.
+    READ_GLOBAL.with(|g| g.set(false));
+    app.render_dirty().unwrap();
+    assert_eq!(painted().len(), 2);
+
+    // Signal change on `sig_a` repaints only `a`.
+    sig_a.set(1);
+    crate::ui::flush_bindings(&mut app.world);
+    assert!(app.world.has::<VisualDirty>(a));
+    assert!(!app.world.has::<VisualDirty>(b));
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), [a]);
+
+    // Unrelated dynamic component repaints neither.
+    *app.world.get_dynamic_mut::<u32>(a, other).unwrap() = 2;
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), []);
+
+    // Local query dependency change on `a` repaints only `a`.
+    *app.world.get_dynamic_mut::<u32>(a, target).unwrap() = 2;
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), [a]);
+
+    // Switching paint to global widens the view's query scope; a change on `b`
+    // now invalidates both `a` and `b`.
+    READ_GLOBAL.with(|g| g.set(true));
+    *app.world.get_dynamic_mut::<u32>(a, target).unwrap() = 3;
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), [a]);
+    *app.world.get_dynamic_mut::<u32>(b, target).unwrap() = 2;
+    app.render_dirty().unwrap();
+    let mut got = painted();
+    got.sort_by_key(|e| e.id);
+    let mut expected = alloc::vec![a, b];
+    expected.sort_by_key(|e| e.id);
+    assert_eq!(got, expected);
+
+    // Removing the dynamic view tears down its observation bindings.
+    assert!(ViewRegistry::remove(&mut app.world, reg).is_some());
+    assert!(app.world.has::<VisualDirty>(a));
+    app.render_dirty().unwrap();
+    assert_eq!(painted(), []);
+    sig_a.set(2);
+    sig_b.set(2);
+    crate::ui::flush_bindings(&mut app.world);
+    assert!(!app.world.has::<VisualDirty>(a));
+    assert!(!app.world.has::<VisualDirty>(b));
+    HOLDER_KEY.with(|k| k.set(None));
 }

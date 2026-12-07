@@ -122,12 +122,12 @@ impl ViewRegistry {
             if let Some(type_id) = view.component_filter() {
                 world.watch_component_type(type_id);
             }
-            for dependency in view.definition.query_dependencies {
-                world.watch_query_dependency_type(dependency());
-                if view.component_filter() != Some(ComponentKey::Type(dependency())) {
-                    world.watch_component_type(dependency());
+            view.definition.query_dependencies.for_each(|dependency| {
+                world.watch_query_dependency_type(dependency);
+                if view.component_filter() != Some(dependency) {
+                    world.watch_component_type(dependency);
                 }
-            }
+            });
             if !view.definition.query_dependencies.is_empty() {
                 Self::invalidate_instances(world, view);
             }
@@ -142,13 +142,7 @@ impl ViewRegistry {
         world.with_resource_box::<Self, _>(|registry, world| {
             for view in &registry.views {
                 let owns_component = view.component_filter() == Some(changed);
-                if !owns_component
-                    && !view
-                        .definition
-                        .query_dependencies
-                        .iter()
-                        .any(|kind| ComponentKey::Type(kind()) == changed)
-                {
+                if !owns_component && !view.definition.query_dependencies.contains(changed) {
                     continue;
                 }
                 if !owns_component && view.definition.query_scope.get() != QueryScope::Local {
@@ -179,11 +173,7 @@ impl ViewRegistry {
             for view in &self.views {
                 if (cause == crate::ecs::world::QueryDependencyCause::Source
                     || view.definition.query_scope.get() != QueryScope::Local)
-                    && view
-                        .definition
-                        .query_dependencies
-                        .iter()
-                        .any(|dependency| dependency() == changed)
+                    && view.definition.query_dependencies.contains(changed)
                 {
                     Self::invalidate_instances(world, view);
                 }
@@ -222,15 +212,11 @@ impl ViewRegistry {
         for view in &self.views {
             if view.component_filter() != Some(change.key) {
                 if view.definition.query_scope.get() == QueryScope::Local
-                    && view
-                        .definition
-                        .query_dependencies
-                        .iter()
-                        .any(|kind| ComponentKey::Type(kind()) == change.key)
+                    && view.definition.query_dependencies.contains(change.key)
                     && world.is_alive(change.entity)
                     && view
-                        .component_filter()
-                        .is_some_and(|kind| world.has_type(change.entity, kind))
+                        .component_filter_ref()
+                        .is_some_and(|kind| world.has_type_ref(change.entity, kind))
                 {
                     match view.invalidation() {
                         ViewInvalidation::Visual => world.invalidate_visual(change.entity),
@@ -279,9 +265,11 @@ impl ViewRegistry {
                     self.bindings.len() - 1
                 });
                 let binding = &mut self.bindings[index];
-                binding
-                    .subscriptions
-                    .reset(invalidation, view.definition.observation_count);
+                binding.subscriptions.reset(
+                    invalidation,
+                    view.definition.observation_count,
+                    view.definition.data,
+                );
                 binding.entity = change.entity;
                 binding.registration_id = registration_id;
                 binding.active =
@@ -409,10 +397,10 @@ impl ViewRegistry {
         self.views[index].registration_id()
     }
 
-    /// Take out the View registered as `registration`. Only a View that
-    /// paints and observes nothing else can be removed, as [`super::dynamic_view`]
-    /// makes: it has no attachment, input, reconcile, retire, prepared
-    /// layout, output dependency or model observation to tear down. Each
+    /// Take out the View registered as `registration`. Only a View without
+    /// attachment, input, reconcile, retire, prepared layout or output
+    /// dependencies can be removed, as [`super::dynamic_view`] makes. Any
+    /// model observation bindings owned by the View are torn down, each
     /// entity it painted is invalidated as its invalidation says, and the
     /// paint measurements are dropped. `None` when no View is registered
     /// as `registration`.
@@ -430,11 +418,16 @@ impl ViewRegistry {
                         && definition.reconcile.is_none()
                         && definition.retire.is_none()
                         && definition.prepared_layout.is_none()
-                        && definition.output_dependencies.is_empty()
-                        && definition.observe.is_none(),
-                    "only a View that paints alone can be removed"
+                        && definition.output_dependencies.is_empty(),
+                    "only a View without attach, input, reconcile, retire, layout or outputs can be removed"
                 );
                 let view = registry.views.remove(index);
+                for binding in &mut registry.bindings {
+                    if binding.registration_id == registration {
+                        binding.active = false;
+                        binding.subscriptions.clear();
+                    }
+                }
                 let painted = registry.paint_order.len();
                 registry.paint_order.retain(|&at| at != index);
                 for at in &mut registry.paint_order {
