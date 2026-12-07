@@ -501,6 +501,7 @@ fn gesture_binding_takes_options_like_native() {
         name: "test",
         capacity: None,
         run: Rc::new(|_, _, _, _| true),
+        construct: None,
     };
     let all = Caps::READ_WORLD.union(Caps::WRITE_WORLD);
     let mut app = App::headless(16, 16);
@@ -1606,6 +1607,20 @@ fn mirui_events_carry_routes_and_unique_names() {
     assert_eq!(event("SliderValueChanged").route, RouteKind::Notification);
     assert!(event("SliderValueChanged").emittable);
     assert!(event("SwitchToggled").emittable);
+    assert_eq!(event("CreateCell").route, RouteKind::WidgetConstruction);
+    assert!(!event("CreateCell").emittable);
+    assert_eq!(
+        event("CreateCell").source,
+        mirui::api::EventSourceDesc::Widget("LazyList")
+    );
+    let list_item = desc
+        .models
+        .iter()
+        .find(|m| m.name == "ListItem")
+        .expect("ListItem model");
+    assert!(!list_item.adoptable());
+    let methods: Vec<&str> = list_item.methods.iter().map(|m| m.name).collect();
+    assert_eq!(methods, vec!["index", "id"]);
 }
 
 #[test]
@@ -3119,6 +3134,7 @@ fn event_binding_installs_the_supplied_handler() {
                 seen.borrow_mut().push((tag, event.count));
                 true
             }),
+            construct: None,
         }
     };
 

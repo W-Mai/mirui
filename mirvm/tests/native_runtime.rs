@@ -1223,3 +1223,255 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
     assert_eq!(texts(&native), ["Levels", "en", "Hello"]);
     assert_eq!(texts(&vm), texts(&native));
 }
+
+/// `LazyList` `on CreateCell` bound via its described `EventBind` callable
+/// delivers a live reactive `ListItem` handle: scrolling reuses the retained
+/// cell pool and updates cell bindings reading `item.index()` / `item.id()`,
+/// matching native `LazyList` cell counts and text contents.
+#[test]
+fn described_create_cell_rebinds_live_list_item_across_scroll() {
+    use mirui::api::ApiType;
+    use mirui::core::model::ModelItemId;
+    use mirui::input::event::scroll::ScrollOffset;
+    use mirui::ui;
+    use mirui::ui::Children;
+    use mirui::ui::widgets::{LazyList, Text};
+    use mirui_schema::prop::PropId;
+    use mirvm::format::{FormatPart, ModuleEventSchema};
+
+    let mirui_desc = mirui::api::Mirui::description();
+    let create_cell_payload_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::EventPayload(e) if e.name == "CreateCell" => Some(id),
+            _ => None,
+        })
+        .expect("CreateCell EventPayload");
+    let create_cell_bind_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::EventBind(e) if e.name == "CreateCell" => Some(id),
+            _ => None,
+        })
+        .expect("CreateCell EventBind");
+    let item_index_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::ModelMethod { model, item }
+                if model.name == "ListItem" && item.name == "index" =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .expect("ListItem::index");
+    let item_id_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::ModelMethod { model, item }
+                if model.name == "ListItem" && item.name == "id" =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .expect("ListItem::id");
+
+    // --- Native reference app ---
+    let mut native = App::headless(120, 60);
+    native.with_default_widgets();
+    let nroot = native.spawn_root().id();
+    native.compose(nroot, |cx| {
+        mirui::ui! {
+            LazyList (
+                id: "list",
+                width: 120,
+                height: 60,
+                items: 10_u32,
+                item_extent: 20,
+            ) on CreateCell(|ev| {
+                let item = ev.item.clone();
+                ui! {
+                    Text (width: 120, height: 20, ${ format!("row {}", item.index()) })
+                }
+            })
+        };
+    });
+
+    // --- VM app ---
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let m_dep = b.add_native_dependency(
+        mirui_desc.namespace,
+        mirui_desc.version,
+        mirui_desc.fingerprint,
+    );
+    let payload_imp = b.add_native_import(m_dep, create_cell_payload_id, 0, 1);
+    let bind_imp = b.add_native_import(m_dep, create_cell_bind_id, 1, 0);
+    let index_imp = b.add_native_import(m_dep, item_index_id, 1, 1);
+    let opt_id_slots = <Option<ModelItemId> as ApiType>::SLOTS as u16;
+    let id_imp = b.add_native_import(m_dep, item_id_id, 1, opt_id_slots);
+
+    let s_prefix = b.add_str("row ");
+    let fmt_row = b.add_format_spec(vec![
+        FormatPart::Literal { str_idx: s_prefix },
+        FormatPart::arg_padded(0, 0),
+    ]);
+    let w120 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(120)));
+    let h60 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(60)));
+    let h20 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(20)));
+    let c_items = b.add_const(Val::u32(10));
+    let c_extent = b.add_const(Val::fixed(Fixed::from_int(20)));
+
+    let c_zero = b.add_const(Val::u32(0));
+    let bind_cell_text = b.add_function_slots(
+        "bind_cell_text",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, opt_id_slots + 1, 8),
+        vec![
+            Inst::new(Op::LoadComposeArg, 0, 0),  // 0: item handle
+            Inst::new(Op::NativeCall, 0, id_imp), // 1: Option<ModelItemId>
+            Inst::new(Op::StoreSlots, opt_id_slots as u8, 0), // 2: local[0] = tag
+            Inst::new(Op::LoadLocal, 0, 0),       // 3: tag
+            Inst::new(Op::PushConst, 0, c_zero),  // 4: u32(0)
+            Inst::op(Op::Eq),                     // 5: tag == 0 (None)
+            Inst::new(Op::JumpIfFalse, 0, 11),    // 6 -> trap
+            Inst::new(Op::LoadComposeArg, 0, 0),  // 7: item handle
+            Inst::new(Op::NativeCall, 0, index_imp), // 8: index: u32
+            Inst::new(Op::FormatToScratch, 1, fmt_row), // 9: ScratchStr("row N")
+            Inst::op(Op::Ret),                    // 10
+            Inst::new(Op::Trap, 0, 99),           // 11: unexpected Some(id)
+        ],
+    );
+
+    let cell_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w120,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h20,
+        },
+        BlueprintOp::BindReactiveProp {
+            prop_id: PropId::TextContent as u16,
+            fn_idx: bind_cell_text,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    let create_cell_fn = b.add_function_slots(
+        "create_cell",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(1, 1, 2, 4),
+        vec![
+            Inst::new(Op::NativeCall, 0, payload_imp), // 0: ListItem handle
+            Inst::new(Op::StoreLocal, 1, 0),           // 1: local[1] = item handle
+            Inst::new(Op::LoadLocal, 0, 0),            // 2: parent entity
+            Inst::new(Op::MountBlueprint, 1, cell_bp), // 3: forward local[1] as compose_arg[0]
+            Inst::op(Op::Ret),                         // 4: return cell entity
+        ],
+    );
+
+    let id_list = b.add_str("list");
+    let root_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::LazyList as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_list },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w120,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h60,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::LazyListItems as u16,
+            const_idx: c_items,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::LazyListExtent as u16,
+            const_idx: c_extent,
+        },
+        BlueprintOp::BindEvent {
+            event_id: ModuleEventSchema::NATIVE_BIND_BASE + bind_imp,
+            fn_idx: create_cell_fn,
+            captures: None,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    let mount_fn = b.add_function(
+        "mount",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, root_bp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
+
+    let mut vm = App::headless(120, 60);
+    vm.with_default_widgets();
+    vm.world.insert_resource(VmRuntime::new());
+    let vroot = vm.spawn_root().id();
+    let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
+    VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+
+    let cell_texts = |app: &App<_>| -> Vec<String> {
+        let list = app.world.resource::<IdMap>().unwrap().get("list").unwrap();
+        let mut out: Vec<String> = app
+            .world
+            .get::<Children>(list)
+            .map_or(&[][..], |c| &c.0)
+            .iter()
+            .filter_map(|&e| {
+                (!app.world.has::<mirui::ui::Hidden>(e))
+                    .then(|| {
+                        app.world
+                            .get::<Text>(e)
+                            .map(|t| t.resolve(None).into_owned())
+                    })
+                    .flatten()
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let pool_len = |app: &App<_>| -> usize {
+        let list = app.world.resource::<IdMap>().unwrap().get("list").unwrap();
+        app.world.get::<Children>(list).map_or(0, |c| c.0.len())
+    };
+
+    native.render_dirty().unwrap();
+    vm.render_dirty().unwrap();
+    let initial_pool = pool_len(&native);
+    assert!(initial_pool > 0 && initial_pool < 10, "pool={initial_pool}");
+    assert_eq!(pool_len(&vm), initial_pool);
+    assert_eq!(cell_texts(&vm), cell_texts(&native));
+    assert!(cell_texts(&vm).contains(&"row 0".to_string()));
+
+    // Scroll down by 100px (rows 5..8): physical pool is reused (not rebuilt),
+    // and live `ListItem` handles rebind so cell texts update identically.
+    for app in [&mut native, &mut vm] {
+        let list = app.world.resource::<IdMap>().unwrap().get("list").unwrap();
+        app.world.get_mut::<ScrollOffset>(list).unwrap().y = Fixed::from_int(100);
+        app.world.invalidate(list);
+        app.render_dirty().unwrap();
+    }
+    assert_eq!(pool_len(&vm), pool_len(&native));
+    assert!(pool_len(&vm) < 10, "retained cells reused across scroll");
+    assert_eq!(cell_texts(&vm), cell_texts(&native));
+    assert!(cell_texts(&vm).contains(&"row 5".to_string()));
+    assert!(!cell_texts(&vm).contains(&"row 0".to_string()));
+}

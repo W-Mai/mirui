@@ -253,7 +253,23 @@ impl EventSource<InputFallback> for InputSource {}
 impl EventSource<InputNotification> for InputSource {}
 impl EventSource<InputFallback> for AppSource {}
 impl EventSource<AppNotification> for AppSource {}
-impl<W: Component> EventSource<WidgetConstruction> for WidgetSource<W> {}
+impl<W: Component> EventSource<WidgetConstruction> for WidgetSource<W> {
+    fn __install_handler<E: Event<Route = WidgetConstruction, Source = Self>>(
+        world: &mut World,
+        entity: Entity,
+        key: EventKey<E>,
+        handler: crate::api::EventHandler,
+    ) -> bool {
+        let Some(construct) = handler.construct else {
+            return false;
+        };
+        let callback = key.__bind_world_decision::<super::callback::NodeContext>(
+            handler.name,
+            move |world, event, target| construct(world, target, event),
+        );
+        super::runtime::install_provider(world, entity, callback).is_ok()
+    }
+}
 impl<W: Component, D: 'static> EventSource<EntityRequest<D>> for WidgetSource<W> {}
 
 /// A source checked against an entity's installed components.

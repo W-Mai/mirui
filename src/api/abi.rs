@@ -46,6 +46,10 @@ pub struct EventHandler {
     #[allow(clippy::type_complexity)]
     pub run:
         alloc::rc::Rc<dyn Fn(&mut World, Entity, &dyn Any, Option<DeferredCommands<'_>>) -> bool>,
+    /// Handler for `WidgetConstruction` events (`CreateCell`, etc.), returning
+    /// the newly constructed child entity.
+    #[allow(clippy::type_complexity)]
+    pub construct: Option<alloc::rc::Rc<dyn Fn(&mut World, Entity, &dyn Any) -> Option<Entity>>>,
 }
 
 /// Concrete slot, context and trap types supplied by a VM.

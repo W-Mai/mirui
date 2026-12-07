@@ -11,7 +11,7 @@ use crate::ui::dirty::Dirty;
 use crate::ui::{ComputedRect, Hidden, Style};
 
 mod geometry;
-mod item;
+pub(crate) mod item;
 pub(crate) mod items;
 use geometry::ItemGeometry;
 pub use item::ListItem;
@@ -58,9 +58,15 @@ impl LazyList {
     }
 }
 
+impl crate::api::ApiEventHost for LazyList {
+    const NAME: &'static str = "LazyList";
+}
+
 /// Construct one retained cell and return its new root entity.
 ///
 /// Called only when the physical pool grows. Clone `item` into reactive properties and input callbacks; scrolling updates its observed index without repeating construction.
+#[mirui::native(event(no_emit))]
+#[derive(Clone)]
 pub struct CreateCell {
     pub item: ItemHandle,
 }

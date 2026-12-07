@@ -3,9 +3,11 @@ use crate::core::model::{BindType, ModelItemId, RegisteredModel};
 /// The current index and optional Model identity of one retained list cell.
 ///
 /// LazyList owns the instance. Read `index()` and `id()` inside property bindings and event callbacks so reused cells follow their current item. Generated rows have no Model ID.
-#[crate::model]
+#[crate::model(export)]
 pub struct ListItem {
+    #[export(skip)]
     index: u32,
+    #[export(skip)]
     id: Option<ModelItemId>,
 }
 
@@ -21,6 +23,7 @@ impl ListItem {
         self.id
     }
 
+    #[native(skip)]
     pub(crate) fn rebind(&mut self, index: u32, id: Option<ModelItemId>) {
         self.index = index;
         self.id = id;

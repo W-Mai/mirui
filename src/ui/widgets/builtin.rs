@@ -235,7 +235,7 @@ pub fn spawn_text_input(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `LazyList` widget.
-#[mirui::native(widget(spawn = spawn_lazy_list, direction = "row", children = "many", greedy, props(items = prop::LazyListItems, item_extent = prop::LazyListExtent)))]
+#[mirui::native(widget(spawn = spawn_lazy_list, direction = "row", children = "many", greedy, props(items = prop::LazyListItems, item_extent = prop::LazyListExtent), events(CreateCell)))]
 #[derive(Clone, Copy, Debug)]
 pub struct LazyList;
 

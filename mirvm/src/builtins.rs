@@ -706,6 +706,65 @@ pub(crate) fn bind_module_event(
     Ok(())
 }
 
+/// Run a `WidgetConstruction` event handler (such as `LazyList::CreateCell`),
+/// exposing the event for `CallableRef::EventPayload` and returning the newly
+/// constructed child entity.
+fn invoke_construction_fn(
+    world: &mut World,
+    target: Entity,
+    bind: EventBindTarget,
+    event: &dyn core::any::Any,
+    record: Option<&CaptureRecord>,
+) -> Option<Entity> {
+    let ctx = ExecContext {
+        compose_args: bind.compose_args,
+        self_entity: Some(target),
+        default_model_slot: bind.default_model_slot,
+        ..ExecContext::default()
+    };
+    let parent = Val::from_entity(target);
+    let cell = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+        rt.current_event = Some(event as *const dyn core::any::Any);
+        let result = match record {
+            Some(record) => record.with_args(rt, bind.module_id, ctx, |rt, captured, ctx| {
+                rt.call_inner(world, bind.module_id, bind.fn_id, captured, ctx)
+            }),
+            None => {
+                let param_slots = rt
+                    .get_module(bind.module_id)
+                    .and_then(|loaded| loaded.module.view())
+                    .and_then(|view| view.get_function(bind.fn_id.0))
+                    .map_or(1, |f| f.param_slots);
+                let args: &[Val] = if param_slots == 0 { &[] } else { &[parent] };
+                rt.call_inner(world, bind.module_id, bind.fn_id, args, ctx)
+            }
+        };
+        rt.current_event = None;
+        match result {
+            Ok(val) => Ok(val.as_entity().filter(|&cell| {
+                cell != target
+                    && world.is_alive(cell)
+                    && crate::runtime::is_entity_owned_by_module(world, cell, bind.module_id)
+            })),
+            Err(error) => {
+                rt.discard_staged_commands();
+                mirui::warn!(
+                    target: "mirvm::event",
+                    "module {} construction callback {} faulted: {}",
+                    bind.module_id.0,
+                    bind.fn_id.0,
+                    error
+                );
+                Ok(None)
+            }
+        }
+    })
+    .ok()
+    .flatten();
+    install_pending_effects(world);
+    cell
+}
+
 /// The handler a described event's binding callable installs: it runs
 /// `bind` like any other event callback, with the capture `record` as its
 /// arguments; the payload is read through the event's payload callable.
@@ -713,6 +772,7 @@ pub(crate) fn event_handler(
     bind: EventBindTarget,
     record: Option<alloc::rc::Rc<CaptureRecord>>,
 ) -> mirui::api::EventHandler {
+    let construct_record = record.clone();
     mirui::api::EventHandler {
         name: "mirvm::DescribedEvent",
         capacity: event_command_capacity(bind),
@@ -728,6 +788,9 @@ pub(crate) fn event_handler(
                 record.as_deref(),
             )
         }),
+        construct: Some(alloc::rc::Rc::new(move |world, target, event| {
+            invoke_construction_fn(world, target, bind, event, construct_record.as_deref())
+        })),
     }
 }
 
@@ -1033,19 +1096,14 @@ fn bind_create_cell(
                     default_model_slot: bind.default_model_slot,
                 };
                 let parent_val = Val::from_entity(target);
-                Ok(rt
-                    .call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
-                    .ok()
-                    .and_then(Val::as_entity)
-                    .filter(|&cell| {
-                        cell != target
-                            && world.is_alive(cell)
-                            && crate::runtime::is_entity_owned_by_module(
-                                world,
-                                cell,
-                                bind.module_id,
-                            )
-                    }))
+                rt.current_event = Some(event as *const dyn core::any::Any);
+                let result = rt.call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx);
+                rt.current_event = None;
+                Ok(result.ok().and_then(Val::as_entity).filter(|&cell| {
+                    cell != target
+                        && world.is_alive(cell)
+                        && crate::runtime::is_entity_owned_by_module(world, cell, bind.module_id)
+                }))
             })
             .ok()
             .flatten();

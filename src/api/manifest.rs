@@ -156,6 +156,7 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::Changed,
         crate::ui::widgets::text_editing::SelectionChanged,
         crate::ui::widgets::text_editing::Submitted,
+        crate::ui::widgets::lazy_list::CreateCell,
         crate::ui::layout::node::FlexDirection,
         crate::ui::layout::node::Padding,
         crate::ui::style::typography::FontSize,
@@ -599,6 +600,7 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::Changed,
         crate::ui::widgets::text_editing::SelectionChanged,
         crate::ui::widgets::text_editing::Submitted,
+        crate::ui::widgets::lazy_list::CreateCell,
     ];
     widgets: [
         crate::ui::widgets::builtin::View,
@@ -675,6 +677,7 @@ crate::native_manifest! {
     ];
     models: [
         crate::ui::widgets::text_document::TextDocument,
+        crate::ui::widgets::lazy_list::item::ListItem,
     ];
 }
 
