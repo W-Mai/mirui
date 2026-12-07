@@ -4822,3 +4822,116 @@ fn mirx_re_exports_alias_into_the_mirx_description() {
     assert_eq!(alias("render::Paint").namespace, Some("mirx"));
     assert_eq!(alias("prelude::SMOOTH").namespace, None);
 }
+
+/// Every built-in `ICON_*` constant in `mirui::ui::icons` is described from
+/// `mirui_schema::icon::IconId` and converts into borrowed `Path` and
+/// `ImageSource` values matching native `IconAsset`.
+#[test]
+fn builtin_icons_constants_and_conversions_match_native() {
+    use mirui::api::ApiType;
+    use mirui::render::path::Path;
+    use mirui::ui::icons::IconAsset;
+    use mirui::ui::widgets::{Icon, ImageSource};
+    use mirui_schema::icon::IconId;
+    use mirvm::native::NativeHandles;
+
+    let r = registry();
+    let mut handles = HandleTable::new();
+    let call_h =
+        |handles: &mut HandleTable, thunk: u32, args: &[Val], out_len: usize| -> Vec<Val> {
+            let mut out = vec![Val::UNIT; out_len];
+            let mut cx = NativeCx::pure().with_handles(handles);
+            r.call(thunk, &mut cx, args, &mut out).unwrap();
+            out
+        };
+
+    let viewbox = r
+        .find_const("mirui", "IconAsset", "VIEWBOX")
+        .expect("IconAsset::VIEWBOX");
+    let viewbox_thunk = link(&r, viewbox.namespace, viewbox.id.unwrap());
+    assert_eq!(
+        call_h(&mut handles, viewbox_thunk, &[], 1)[0].as_i32(),
+        Ok(IconAsset::VIEWBOX)
+    );
+
+    let asset_ty = <IconAsset as ApiType>::TY;
+    let path_ty = <Path as ApiType>::TY;
+    let image_src_ty = <ImageSource as ApiType>::TY;
+
+    let from_asset_path = method_of(&r, path_ty, "from", Some(asset_ty));
+    let from_asset_image = method_of(&r, image_src_ty, "from", Some(asset_ty));
+    let asset_path = method(&r, "mirui", "IconAsset", "path");
+    let icon_new = method(&r, "mirui", "Icon", "new");
+
+    assert!(r.has_module("mirui", "ui::icons"));
+    for &id in IconId::ALL {
+        let full_path = format!("ui::icons::{}", id.const_name());
+        let entry = r
+            .find_module_const("mirui", &full_path)
+            .unwrap_or_else(|| panic!("missing {full_path}"));
+        let CallableRef::ModuleConst { item, .. } = entry.item else {
+            panic!("expected ModuleConst for {full_path}");
+        };
+        assert_eq!(item.ty, asset_ty);
+        assert!(!item.is_static);
+
+        let thunk = link(&r, entry.namespace, entry.id.unwrap());
+        let slot = call_h(&mut handles, thunk, &[], 1)[0];
+        assert_eq!(slot.as_u32(), Ok(u32::from(id as u8)));
+
+        let expected_path = Path::from(IconAsset::from(id));
+        let path_slot = call_h(&mut handles, from_asset_path, &[slot], 1)[0];
+        let got_path = handles
+            .get(path_slot)
+            .unwrap()
+            .downcast_ref::<Path>()
+            .unwrap();
+        assert_eq!(
+            *got_path,
+            expected_path,
+            "From Path for {}",
+            id.const_name()
+        );
+        assert!(
+            got_path.is_borrowed(),
+            "borrowed path for {}",
+            id.const_name()
+        );
+
+        let method_path_slot = call_h(&mut handles, asset_path, &[slot], 1)[0];
+        let got_method_path = handles
+            .get(method_path_slot)
+            .unwrap()
+            .downcast_ref::<Path>()
+            .unwrap();
+        assert_eq!(*got_method_path, expected_path);
+        assert!(got_method_path.is_borrowed());
+
+        let img_slot = call_h(&mut handles, from_asset_image, &[slot], 1)[0];
+        let got_img = handles
+            .get(img_slot)
+            .unwrap()
+            .downcast_ref::<ImageSource>()
+            .unwrap();
+        assert_eq!(*got_img, ImageSource::from(IconAsset::from(id)));
+    }
+
+    // `Icon::new(Path::from(ICON_HOME))` produces a valid Icon value.
+    let home = r
+        .find_module_const("mirui", "ui::icons::ICON_HOME")
+        .unwrap();
+    let home_slot = call_h(
+        &mut handles,
+        link(&r, home.namespace, home.id.unwrap()),
+        &[],
+        1,
+    )[0];
+    let home_path = call_h(&mut handles, from_asset_path, &[home_slot], 1)[0];
+    let icon_slots = <Icon as ApiType>::SLOTS;
+    let out = call_h(&mut handles, icon_new, &[home_path], icon_slots);
+    assert_eq!(out.len(), icon_slots);
+    assert_eq!(
+        *handles.get(out[0]).unwrap().downcast_ref::<Path>().unwrap(),
+        Path::from(mirui::ui::icons::ICON_HOME)
+    );
+}

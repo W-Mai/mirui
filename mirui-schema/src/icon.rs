@@ -11,6 +11,15 @@ macro_rules! icon_table {
         impl IconId {
             pub const ALL: &'static [Self] = &[$(Self::$id),+];
 
+            /// Decode a wire discriminant into an [`IconId`].
+            pub const fn from_u8(raw: u8) -> Option<Self> {
+                if (raw as usize) < Self::ALL.len() {
+                    Some(Self::ALL[raw as usize])
+                } else {
+                    None
+                }
+            }
+
             /// Name of the `mirui::ui::icons` constant.
             pub const fn const_name(self) -> &'static str {
                 match self {
@@ -24,6 +33,25 @@ macro_rules! icon_table {
                     $(Self::$id => $short_name),+
                 }
             }
+        }
+
+        const _: () = {
+            let mut i = 0;
+            while i < IconId::ALL.len() {
+                assert!(IconId::ALL[i] as u8 == i as u8);
+                i += 1;
+            }
+        };
+
+        /// Invokes `$consumer!` with one `Variant => ("ICON_NAME", "short_name");`
+        /// row per built-in icon, in `IconId` declaration order.
+        #[macro_export]
+        macro_rules! for_each_icon {
+            ($consumer:ident) => {
+                $consumer! {
+                    $($id => ($const_name, $short_name);)+
+                }
+            };
         }
     };
 }

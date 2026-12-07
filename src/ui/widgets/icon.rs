@@ -23,6 +23,7 @@ impl Default for Icon {
     }
 }
 
+#[mirui::native]
 impl Icon {
     pub fn new(path: impl Into<Path>) -> Self {
         Self {

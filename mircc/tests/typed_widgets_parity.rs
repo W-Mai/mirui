@@ -317,3 +317,106 @@ fn tabbar_canvas_image_mirror_and_lazy_list_match_native_state_and_pixels() {
         "pixels after vector Image switch"
     );
 }
+
+crate::dual_module!(icon_module {
+    use mirui::ui::icons::*;
+    use mirui::ui::icons::IconAsset;
+    use mirui::ui::widgets::{Icon, Image};
+
+    const HOME_ASSET: IconAsset = ICON_HOME;
+
+    #[model(export)]
+    pub struct IconDemo {
+        #[observe]
+        pub starred: bool,
+    }
+
+    #[model]
+    impl IconDemo {
+        pub fn new() -> Self {
+            Self { starred: true }
+        }
+
+        pub fn toggle(&mut self) {
+            self.starred = !self.starred;
+        }
+    }
+
+    #[compose(export)]
+    pub fn icons_panel(state: model!(IconDemo)) -> Entity {
+        ui! {
+            Row (width: 120, height: 32, gap: 6, padding: 4) {
+                Icon (id: "home", path: HOME_ASSET, color: Color::rgb(40, 140, 240), width: 20, height: 20)
+                Icon (
+                    id: "toggle",
+                    path: $ if state.starred() { ICON_STAR } else { ICON_HEART },
+                    color: Color::rgb(240, 180, 30),
+                    width: 20,
+                    height: 20,
+                )
+                Icon (id: "play", path: ICON_PLAY, color: Color::rgb(60, 200, 90), width: 20, height: 20)
+                Image (
+                    id: "check_img",
+                    src: ICON_CHECK,
+                    color: Color::rgb(220, 70, 90),
+                    width: 20,
+                    height: 20,
+                )
+            }
+        }
+    }
+});
+
+#[test]
+fn builtin_icons_and_icon_widget_match_native_pixels() {
+    let module = compile_with(&Compiler::new().with_new_pipeline(), icon_module::SOURCE)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        module
+            .view()
+            .unwrap()
+            .find_function("icons_panel#spawn")
+            .is_some(),
+        "the typed pipeline owns `icons_panel`"
+    );
+
+    let mut native: Headless = App::headless(120, 32);
+    native.with_default_widgets().with_default_systems();
+    let native_root = native.spawn_root().id();
+    let state = native.add_model(icon_module::IconDemo::new()).finish();
+    native.compose(native_root, icon_module::icons_panel(state.clone()));
+
+    let mut vm: Headless = App::headless(120, 32);
+    vm.with_default_widgets().with_default_systems();
+    let vm_root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).unwrap();
+    let mod_id = handle.id();
+    let slot = vm.module_model_slot(mod_id, "IconDemo").unwrap();
+    VmRuntime::mount(&mut vm.world, vm_root, mod_id, "icons_panel", &[]).unwrap();
+
+    native.step();
+    vm.step();
+    let initial_native_px = pixels(&mut native);
+    let initial_vm_px = pixels(&mut vm);
+    assert_eq!(initial_native_px, initial_vm_px, "initial icon pixels");
+    assert_eq!(
+        dump_tree(&native.world, native_root),
+        dump_tree(&vm.world, vm_root)
+    );
+
+    state.toggle();
+    vm.call_model_method(mod_id, slot, "toggle", &[]).unwrap();
+    native.step();
+    vm.step();
+    let toggled_native_px = pixels(&mut native);
+    let toggled_vm_px = pixels(&mut vm);
+    assert_ne!(
+        initial_native_px, toggled_native_px,
+        "toggling reactive icon changes pixels"
+    );
+    assert_eq!(toggled_native_px, toggled_vm_px, "toggled icon pixels");
+    assert_eq!(
+        dump_tree(&native.world, native_root),
+        dump_tree(&vm.world, vm_root)
+    );
+}

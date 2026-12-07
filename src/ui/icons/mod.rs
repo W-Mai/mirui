@@ -4,14 +4,17 @@ use crate::render::path::Path;
 use mirui_macros::path;
 use mirui_schema::icon::IconId;
 
+#[mirui::native(scalar)]
 #[derive(Clone, Copy, Debug)]
 pub struct IconAsset {
     path: &'static Path,
 }
 
+#[mirui::native]
 impl IconAsset {
     pub const VIEWBOX: i32 = 24;
 
+    #[native(skip)]
     pub const fn new(path: &'static Path) -> Self {
         Self { path }
     }
@@ -21,6 +24,7 @@ impl IconAsset {
     }
 }
 
+#[mirui::native(name = "From_IconAsset_for_Path")]
 impl From<IconAsset> for Path {
     fn from(asset: IconAsset) -> Self {
         asset.path.clone()
@@ -113,6 +117,93 @@ impl From<IconId> for IconAsset {
         }
     }
 }
+
+impl crate::api::ApiType for IconAsset {
+    const TY: crate::api::TyRef =
+        crate::api::TyRef::Named(crate::api::TypePath::new("mirui", "IconAsset"));
+    const SLOTS: usize = 1;
+}
+
+impl crate::api::ApiValue for IconAsset {
+    fn read<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        _base: usize,
+    ) -> Result<Self, A::Trap> {
+        if let Some(id) = A::get_u32(slots[0])
+            .and_then(|raw| u8::try_from(raw).ok())
+            .and_then(IconId::from_u8)
+        {
+            return Ok(Self::from(id));
+        }
+        A::get_handle::<Self>(cx, slots[0])
+    }
+
+    fn write<A: crate::api::NativeAbi>(
+        self,
+        cx: &mut A::Cx<'_>,
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        let builtin = IconId::ALL
+            .iter()
+            .copied()
+            .find(|&id| core::ptr::eq(Self::from(id).path(), self.path));
+        out[0] = match builtin {
+            Some(id) => A::put_u32(u32::from(id as u8)),
+            None => A::put_handle::<Self>(cx, self)?,
+        };
+        Ok(())
+    }
+}
+
+/// Module-level `ICON_*` constants for `mirui::ui::icons`, generated from
+/// `mirui_schema::for_each_icon!` so the icon list has one source of truth.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_const_BUILTIN_ICONS(());
+
+fn read_builtin_icon<A: crate::api::NativeAbi, const ID: u8>(
+    cx: &mut A::Cx<'_>,
+    args: &[A::Slot],
+    out: &mut [A::Slot],
+) -> Result<(), A::Trap> {
+    crate::api::__check_slots::<A>(0, args.len())?;
+    crate::api::__check_slots::<A>(<IconAsset as crate::api::ApiType>::SLOTS, out.len())?;
+    let id = IconId::from_u8(ID).ok_or_else(|| A::trap(crate::api::NativeTrap::BadSlot(0)))?;
+    <IconAsset as crate::api::ApiValue>::write::<A>(IconAsset::from(id), cx, out)
+}
+
+macro_rules! builtin_icon_fragment {
+    ($($id:ident => ($const_name:literal, $_short:literal);)+) => {
+        impl crate::api::NativeFragment for __native_const_BUILTIN_ICONS {
+            type Desc = crate::api::ModuleDesc;
+            const DESC: crate::api::ModuleDesc = crate::api::ModuleDesc {
+                path: "ui::icons",
+                consts: &[
+                    $(
+                        crate::api::ConstDesc {
+                            name: $const_name,
+                            ty: <IconAsset as crate::api::ApiType>::TY,
+                            is_static: false,
+                        },
+                    )+
+                ],
+                fns: &[],
+            };
+            fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+                const {
+                    &[
+                        $(
+                            read_builtin_icon::<A, { IconId::$id as u8 }> as crate::api::Thunk<A>,
+                        )+
+                    ]
+                }
+            }
+        }
+    };
+}
+
+mirui_schema::for_each_icon!(builtin_icon_fragment);
 
 #[cfg(test)]
 mod tests {

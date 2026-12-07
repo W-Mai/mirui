@@ -98,6 +98,7 @@ impl From<Path> for ImageSource {
     }
 }
 
+#[mirui::native(name = "From_IconAsset_for_ImageSource")]
 impl From<crate::ui::icons::IconAsset> for ImageSource {
     fn from(value: crate::ui::icons::IconAsset) -> Self {
         Self::Vector(value.into())
