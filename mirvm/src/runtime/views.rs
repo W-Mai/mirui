@@ -1,6 +1,6 @@
 //! A module's views ([`ViewSchema`]) in the World's [`ViewRegistry`].
 //!
-//! Each is a [`View::dynamic`] over the World key of its component type, so
+//! Each is a [`dynamic_view`] over the World key of its component type, so
 //! it paints and is invalidated as a native view over a native component
 //! is. They share one render function: the view's word names the module and
 //! the paint function, which runs through [`VmRuntime::call_paint`].
@@ -8,8 +8,8 @@
 use alloc::vec::Vec;
 
 use mirui::ecs::{Entity, World};
-use mirui::ui::view::PaintCtx;
-use mirui::ui::{View, ViewInvalidation, ViewRegistry};
+use mirui::ui::view::{PaintCtx, dynamic_view};
+use mirui::ui::{ViewInvalidation, ViewRegistry};
 
 use super::local_components::key_of;
 use super::{FnId, ModuleId, VmRuntime};
@@ -70,7 +70,7 @@ pub(super) fn register_module_views(
         } else {
             ViewInvalidation::Visual
         };
-        views.push(registry.insert(View::dynamic(
+        views.push(registry.insert(dynamic_view(
             NAME,
             key,
             schema.priority,

@@ -71,7 +71,7 @@ impl InputAttach {
 
     pub(crate) fn for_view(view: &crate::ui::view::View) -> Option<Self> {
         // A view over a dynamic type has no attach, input, reconcile or
-        // retire hook (`View::dynamic` takes none).
+        // retire hook (`dynamic_view` takes none).
         let component_filter = match view.component_filter() {
             None => None,
             Some(crate::ecs::ComponentKey::Type(type_id)) => Some(type_id),

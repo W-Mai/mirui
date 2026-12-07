@@ -171,11 +171,11 @@ impl<'frame> PaintCtx<'frame> {
         *self.rect
     }
 
-    /// The word the painting view was made with by [`View::dynamic`]
+    /// The word the painting view was made with by [`dynamic_view`]
     /// (0 for any other view): it tells one shared render function which
     /// view it is painting.
     ///
-    /// [`View::dynamic`]: super::View::dynamic
+    /// [`dynamic_view`]: super::dynamic_view
     #[doc(hidden)]
     pub fn view_data(&self) -> u64 {
         self.view_data

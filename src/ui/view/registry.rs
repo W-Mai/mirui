@@ -410,7 +410,7 @@ impl ViewRegistry {
     }
 
     /// Take out the View registered as `registration`. Only a View that
-    /// paints and observes nothing else can be removed, as [`View::dynamic`]
+    /// paints and observes nothing else can be removed, as [`super::dynamic_view`]
     /// makes: it has no attachment, input, reconcile, retire, prepared
     /// layout, output dependency or model observation to tear down. Each
     /// entity it painted is invalidated as its invalidation says, and the

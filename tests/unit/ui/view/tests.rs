@@ -2986,7 +2986,7 @@ fn dynamic_views_follow_their_type_and_can_be_removed() {
     let entity = app.compose(root, |tree| tree.spawn(style));
     assert!(app.world.insert_dynamic(entity, shape, 1_u32));
     assert!(app.world.insert_dynamic(entity, other, 1_u32));
-    let view = |data| View::dynamic("Shape", shape, 70, render, data, ViewInvalidation::Visual);
+    let view = |data| dynamic_view("Shape", shape, 70, render, data, ViewInvalidation::Visual);
     let first = app
         .world
         .resource_mut::<ViewRegistry>()
@@ -3032,7 +3032,7 @@ fn dynamic_views_follow_their_type_and_can_be_removed() {
     app.world
         .resource_mut::<ViewRegistry>()
         .unwrap()
-        .insert(View::dynamic(
+        .insert(dynamic_view(
             "Under",
             shape,
             10,

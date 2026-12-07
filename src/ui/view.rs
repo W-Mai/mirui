@@ -272,45 +272,6 @@ impl View {
         }
     }
 
-    /// A view a program defines at run time over the dynamic component type
-    /// `component`: it paints each entity that has a row of that type at
-    /// `priority`, through `render`, which reads `data` back from
-    /// [`PaintCtx::view_data`] to tell the views it serves apart. A change of
-    /// `component` invalidates the entity as `invalidation` says, as for a
-    /// native view over its component. It has no systems, attachment, input
-    /// or model observation.
-    #[doc(hidden)]
-    pub fn dynamic(
-        name: &'static str,
-        component: crate::ecs::DynComponentId,
-        priority: u8,
-        render: fn(&World, Entity, &mut PaintCtx<'_>),
-        data: u64,
-        invalidation: ViewInvalidation,
-    ) -> Self {
-        let mut view = Self::from_descriptor(
-            generated::ViewDescriptor {
-                name,
-                paint: None,
-                attach: None,
-                systems: &[],
-                query_dependencies: &[],
-                input: None,
-                observation: None,
-                invalidation,
-            },
-            Some(ComponentKey::Dynamic(component)),
-            &[],
-        );
-        view.definition.paint = Some(ViewPaint {
-            priority,
-            render,
-            measurement: None,
-            data,
-        });
-        view
-    }
-
     #[cfg(test)]
     pub(crate) fn new(name: &'static str, priority: u8, render: ViewRender) -> Self {
         let mut view = Self::systems_only(name, &[]);
@@ -340,6 +301,45 @@ impl View {
             &[],
         )
     }
+}
+
+/// A view a program defines at run time over the dynamic component type
+/// `component`: it paints each entity that has a row of that type at
+/// `priority`, through `render`, which reads `data` back from
+/// [`PaintCtx::view_data`] to tell the views it serves apart. A change of
+/// `component` invalidates the entity as `invalidation` says, as for a
+/// native view over its component. It has no systems, attachment, input
+/// or model observation.
+#[doc(hidden)]
+pub fn dynamic_view(
+    name: &'static str,
+    component: crate::ecs::DynComponentId,
+    priority: u8,
+    render: fn(&World, Entity, &mut PaintCtx<'_>),
+    data: u64,
+    invalidation: ViewInvalidation,
+) -> View {
+    let mut view = View::from_descriptor(
+        generated::ViewDescriptor {
+            name,
+            paint: None,
+            attach: None,
+            systems: &[],
+            query_dependencies: &[],
+            input: None,
+            observation: None,
+            invalidation,
+        },
+        Some(ComponentKey::Dynamic(component)),
+        &[],
+    );
+    view.definition.paint = Some(ViewPaint {
+        priority,
+        render,
+        measurement: None,
+        data,
+    });
+    view
 }
 
 impl<Systems> View<Systems> {
