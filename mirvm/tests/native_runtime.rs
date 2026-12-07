@@ -2100,3 +2100,368 @@ fn static_str_and_slice_interners_dedup_across_runtimes() {
         );
     });
 }
+
+/// `Key` and `TextCommitted` bound through their described `EventBind`
+/// callables match native `ui!` for consumable vs fallback propagation across
+/// focused child -> parent -> App fallback listener, and `SizeChanged`
+/// (`LayoutNotification`) delivers initial and resized dimensions like native.
+#[test]
+fn described_key_text_committed_and_size_changed_match_native() {
+    use mirui::api::ApiType;
+    use mirui::input::event::contract::Event;
+    use mirui::input::event::dispatch_input;
+    use mirui::input::event::focus::FocusState;
+    use mirui::input::event::input::{InputEvent, Key, TextCommitted};
+    use mirui::input::event::layout::SizeChanged;
+    use mirui::types::{Dimension, Fixed};
+    use mirui::ui::{IdMap, Style, WidgetRoot};
+    use mirui_schema::prop::PropId;
+    use mirvm::format::{ModuleEventSchema, Op};
+    use mirvm::num::{CmpOp, NumKind};
+
+    let mirui_desc = mirui::api::Mirui::description();
+    let find_callable = |pred: &dyn Fn(CallableRef) -> bool| {
+        mirui_desc
+            .callables()
+            .find_map(|(id, c)| pred(c).then_some(id))
+            .expect("callable")
+    };
+    let key_payload_id =
+        find_callable(&|c| matches!(c, CallableRef::EventPayload(e) if e.name == "Key"));
+    let key_bind_id = find_callable(&|c| matches!(c, CallableRef::EventBind(e) if e.name == "Key"));
+    let tc_payload_id =
+        find_callable(&|c| matches!(c, CallableRef::EventPayload(e) if e.name == "TextCommitted"));
+    let tc_bind_id =
+        find_callable(&|c| matches!(c, CallableRef::EventBind(e) if e.name == "TextCommitted"));
+    let tc_text_id = find_callable(&|c| {
+        matches!(
+            c,
+            CallableRef::Method { owner, item }
+                if matches!(owner.self_ty, mirui::api::TyRef::Named(p) if p.name == "TextCommitted")
+                    && item.name == "text"
+        )
+    });
+    let size_payload_id =
+        find_callable(&|c| matches!(c, CallableRef::EventPayload(e) if e.name == "SizeChanged"));
+    let size_bind_id =
+        find_callable(&|c| matches!(c, CallableRef::EventBind(e) if e.name == "SizeChanged"));
+
+    mod trace_ext {
+        use std::cell::RefCell;
+
+        thread_local! {
+            pub static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        }
+
+        pub fn clear() {
+            LOG.with(|l| l.borrow_mut().clear());
+        }
+
+        pub fn push(entry: String) {
+            LOG.with(|l| l.borrow_mut().push(entry));
+        }
+
+        pub fn take() -> Vec<String> {
+            LOG.with(|l| core::mem::take(&mut *l.borrow_mut()))
+        }
+
+        #[mirui::native(namespace = "ev_trace", path = "")]
+        pub fn note_key(tag: u32, code: u32) {
+            push(format!("k:{tag}:{code}"));
+        }
+
+        #[mirui::native(namespace = "ev_trace", path = "")]
+        pub fn note_text(text: &str) {
+            push(format!("t:{text}"));
+        }
+
+        #[mirui::native(namespace = "ev_trace", path = "")]
+        pub fn note_size(w: mirui::types::Fixed, h: mirui::types::Fixed) {
+            push(format!("s:{}x{}", w.to_int(), h.to_int()));
+        }
+
+        #[mirui::event]
+        pub fn app_key(ev: event!(mirui::input::event::input::Key)) {
+            push(format!("app:{}", ev.code));
+        }
+
+        mirui::native_manifest! {
+            pub EvTrace;
+            namespace = "ev_trace";
+            version = 1;
+            fns: [note_key, note_text, note_size];
+        }
+    }
+
+    // Native reference app:
+    // - `outer` consumes Key(2) (returns true), propagates Key(3) (returns false)
+    // - `inner` consumes Key(1) (returns true), propagates Key(2) and Key(3) (returns false)
+    // - `inner` records TextCommitted via `ev.text()` and SizeChanged via `ev.new`
+    // - App-level `on_event(Key::EVENT, ...)` catches Key(3)
+    let run_native = || -> Vec<String> {
+        trace_ext::clear();
+        let mut app = App::headless(200, 100);
+        app.with_default_widgets();
+        app.on_event(Key::EVENT, trace_ext::app_key::callback());
+        let root = app.spawn_root().id();
+        app.compose(root, |cx| {
+            mirui::ui! {
+                Column (id: "outer", width: 200, height: 100) {
+                    View (id: "inner", width: 80, height: 40)
+                        on Key(|ev| {
+                            trace_ext::note_key(1, ev.code);
+                            ev.code == 1
+                        })
+                        on TextCommitted(|ev| {
+                            trace_ext::note_text(ev.text());
+                        })
+                        on SizeChanged(|ev| {
+                            trace_ext::note_size(ev.new.width, ev.new.height);
+                        })
+                } on Key(|ev| {
+                    trace_ext::note_key(2, ev.code);
+                    ev.code == 2
+                })
+            };
+        });
+        app.step();
+
+        let inner = app.world.resource::<IdMap>().unwrap().get("inner").unwrap();
+        app.world.insert_resource(FocusState {
+            focused: Some(inner),
+        });
+        let root = app.world.resource::<WidgetRoot>().map(|r| r.0);
+        for code in [1u32, 2, 3] {
+            dispatch_input(
+                &mut app.world,
+                root,
+                &InputEvent::Key {
+                    code,
+                    physical: None,
+                    pressed: true,
+                    modifiers: None,
+                    repeat: None,
+                },
+                code,
+                200,
+                100,
+            );
+        }
+        dispatch_input(
+            &mut app.world,
+            root,
+            &InputEvent::TextCommitted(TextCommitted::new("abc")),
+            4,
+            200,
+            100,
+        );
+        app.world.get_mut::<Style>(inner).unwrap().layout.width =
+            Dimension::Px(Fixed::from_int(140));
+        app.world.insert(inner, mirui::ui::dirty::Dirty);
+        app.step();
+        trace_ext::take()
+    };
+
+    let expected = run_native();
+    assert_eq!(
+        expected,
+        vec![
+            "s:80x40", "k:1:1", "k:1:2", "k:2:2", "k:1:3", "k:2:3", "app:3", "t:abc", "s:140x40",
+        ]
+    );
+
+    // VM module using `EventBind` for Key, TextCommitted, and SizeChanged.
+    let key_slots = <Key as ApiType>::SLOTS as u16;
+    let size_slots = <SizeChanged as ApiType>::SLOTS as u16;
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let m_dep = b.add_native_dependency(
+        mirui_desc.namespace,
+        mirui_desc.version,
+        mirui_desc.fingerprint,
+    );
+    let t_desc = trace_ext::EvTrace::description();
+    let t_dep = b.add_native_dependency(t_desc.namespace, t_desc.version, t_desc.fingerprint);
+
+    let key_payload_imp = b.add_native_import(m_dep, key_payload_id, 0, key_slots);
+    let key_bind_imp = b.add_native_import(m_dep, key_bind_id, 1, 0);
+    let tc_payload_imp = b.add_native_import(m_dep, tc_payload_id, 0, 1);
+    let tc_bind_imp = b.add_native_import(m_dep, tc_bind_id, 1, 0);
+    let tc_text_imp = b.add_native_import(m_dep, tc_text_id, 1, 1);
+    let size_payload_imp = b.add_native_import(m_dep, size_payload_id, 0, size_slots);
+    let size_bind_imp = b.add_native_import(m_dep, size_bind_id, 1, 0);
+    let note_key_imp = b.add_native_import(t_dep, 0, 2, 0);
+    let note_text_imp = b.add_native_import(t_dep, 1, 1, 0);
+    let note_size_imp = b.add_native_import(t_dep, 2, 2, 0);
+
+    let c1 = b.add_const(Val::u32(1));
+    let c2 = b.add_const(Val::u32(2));
+    let cmp_eq_u32 = ((CmpOp::Eq as u8) << 4) | (NumKind::U32 as u8);
+
+    // `on_key(tag, consume_code)`: loads `Key`, calls `note_key(tag, key.code)`, returns `key.code == consume_code`.
+    let make_key_handler = |b: &mut ModuleBuilder, name: &str, tag_const: u16| {
+        b.add_function_slots(
+            name,
+            FunctionFlags::SCOPED_STRINGS,
+            slots(0, 1, key_slots, key_slots + 4),
+            vec![
+                Inst::new(Op::NativeCall, 0, key_payload_imp),
+                Inst::new(Op::StoreSlots, key_slots as u8, 0),
+                Inst::new(Op::PushConst, 0, tag_const),
+                Inst::new(Op::LoadLocal, 0, 0), // Key.code is slot 0
+                Inst::new(Op::NativeCall, 0, note_key_imp),
+                Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::PushConst, 0, tag_const),
+                Inst::new(Op::Cmp, cmp_eq_u32, 0),
+                Inst::op(Op::Ret),
+            ],
+        )
+    };
+    let inner_key_fn = make_key_handler(&mut b, "inner_key", c1);
+    let outer_key_fn = make_key_handler(&mut b, "outer_key", c2);
+
+    let on_text_fn = b.add_function_slots(
+        "on_text",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, 0, 4),
+        vec![
+            Inst::new(Op::NativeCall, 0, tc_payload_imp),
+            Inst::new(Op::NativeCall, 0, tc_text_imp),
+            Inst::new(Op::NativeCall, 0, note_text_imp),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let on_size_fn = b.add_function_slots(
+        "on_size",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, size_slots, size_slots + 4),
+        vec![
+            Inst::new(Op::NativeCall, 0, size_payload_imp),
+            Inst::new(Op::StoreSlots, size_slots as u8, 0),
+            Inst::new(Op::LoadLocal, 3, 0), // SizeChanged.new.width
+            Inst::new(Op::LoadLocal, 4, 0), // SizeChanged.new.height
+            Inst::new(Op::NativeCall, 0, note_size_imp),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let w200 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(200)));
+    let w80 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(80)));
+    let h100 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(100)));
+    let h40 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(40)));
+    let id_outer = b.add_str("outer");
+    let id_inner = b.add_str("inner");
+    let root_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Column as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_outer },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w200,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h100,
+        },
+        BlueprintOp::BindEvent {
+            event_id: ModuleEventSchema::NATIVE_BIND_BASE + key_bind_imp,
+            fn_idx: outer_key_fn,
+            captures: None,
+        },
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::View as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: id_inner },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w80,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h40,
+        },
+        BlueprintOp::BindEvent {
+            event_id: ModuleEventSchema::NATIVE_BIND_BASE + key_bind_imp,
+            fn_idx: inner_key_fn,
+            captures: None,
+        },
+        BlueprintOp::BindEvent {
+            event_id: ModuleEventSchema::NATIVE_BIND_BASE + tc_bind_imp,
+            fn_idx: on_text_fn,
+            captures: None,
+        },
+        BlueprintOp::BindEvent {
+            event_id: ModuleEventSchema::NATIVE_BIND_BASE + size_bind_imp,
+            fn_idx: on_size_fn,
+            captures: None,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    let mount_fn = b.add_function(
+        "mount",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, root_bp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
+
+    trace_ext::clear();
+    let mut vm = App::headless(200, 100);
+    vm.with_default_widgets();
+    vm.on_event(Key::EVENT, trace_ext::app_key::callback());
+    vm.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<trace_ext::EvTrace>()
+            .unwrap(),
+    );
+    let vroot = vm.spawn_root().id();
+    let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
+    VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+    vm.step();
+
+    let inner = vm.world.resource::<IdMap>().unwrap().get("inner").unwrap();
+    vm.world.insert_resource(FocusState {
+        focused: Some(inner),
+    });
+    let root = vm.world.resource::<WidgetRoot>().map(|r| r.0);
+    for code in [1u32, 2, 3] {
+        dispatch_input(
+            &mut vm.world,
+            root,
+            &InputEvent::Key {
+                code,
+                physical: None,
+                pressed: true,
+                modifiers: None,
+                repeat: None,
+            },
+            code,
+            200,
+            100,
+        );
+    }
+    dispatch_input(
+        &mut vm.world,
+        root,
+        &InputEvent::TextCommitted(TextCommitted::new("abc")),
+        4,
+        200,
+        100,
+    );
+    vm.world.get_mut::<Style>(inner).unwrap().layout.width = Dimension::Px(Fixed::from_int(140));
+    vm.world.insert(inner, mirui::ui::dirty::Dirty);
+    vm.step();
+
+    assert_eq!(vm.world.resource::<VmRuntime>().unwrap().last_trap(), None);
+    let actual = trace_ext::take();
+    assert_eq!(actual, expected);
+}

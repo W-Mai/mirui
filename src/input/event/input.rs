@@ -80,6 +80,7 @@ pub struct TextCommitted {
     text: Cow<'static, str>,
 }
 
+#[mirui::native]
 impl TextCommitted {
     /// Move owned text or borrow a static string without copying it.
     pub fn new(text: impl Into<Cow<'static, str>>) -> Self {

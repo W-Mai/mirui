@@ -144,8 +144,9 @@ pub trait EventSource<R: EventRoute>: sealed::Source + 'static {
     }
 }
 
-/// Native `on E` installs a user-declared event only on a notification
-/// route without options (see `EntityInstallRoute`).
+/// Native `on E` installs a unit-option notification listener (see
+/// `EntityInstallRoute` for `EntityNotification`, `LayoutNotification`, and
+/// `InputNotification`).
 fn install_notification_handler<E>(
     world: &mut World,
     entity: Entity,
@@ -153,7 +154,9 @@ fn install_notification_handler<E>(
     handler: crate::api::EventHandler,
 ) -> bool
 where
-    E: Event<Route = EntityNotification>,
+    E: Event,
+    E::Route: EntityRoute<Decision = ()>,
+    (): EventResult<E::Route>,
     E::Source: EntityEventSource,
 {
     if core::any::TypeId::of::<E::Options>() != core::any::TypeId::of::<()>() {
@@ -166,6 +169,38 @@ where
         move |world, event, target, commands| {
             run(world, target, event, commands);
         },
+    );
+    super::runtime::install_listener(
+        world,
+        entity,
+        super::listeners::ListenerSelector::new(key, |_, _| true),
+        callback,
+    )
+    .is_ok()
+}
+
+/// Native `on E` installs a unit-option consumable input listener (see
+/// `EntityInstallRoute` for `InputFallback`, e.g. `Key` and `TextCommitted`).
+/// The handler's `bool` becomes the [`BubbleControl`] decision (`true`
+/// prevents fallback propagation; `false` allows it).
+fn install_input_fallback_handler<E>(
+    world: &mut World,
+    entity: Entity,
+    key: EventKey<E>,
+    handler: crate::api::EventHandler,
+) -> bool
+where
+    E: Event<Route = InputFallback>,
+    E::Source: EntityEventSource,
+{
+    if core::any::TypeId::of::<E::Options>() != core::any::TypeId::of::<()>() {
+        return false;
+    }
+    let run = handler.run;
+    let callback = key.__bind_world_commands::<super::callback::NodeContext, _>(
+        handler.name,
+        handler.capacity,
+        move |world, event, target, commands| run(world, target, event, commands),
     );
     super::runtime::install_listener(
         world,
@@ -248,9 +283,36 @@ notification_sources! {
 }
 impl EventSource<Initialization> for EntitySource {}
 impl<D: 'static> EventSource<EntityRequest<D>> for EntitySource {}
-impl EventSource<LayoutNotification> for LayoutSource {}
-impl EventSource<InputFallback> for InputSource {}
-impl EventSource<InputNotification> for InputSource {}
+impl EventSource<LayoutNotification> for LayoutSource {
+    fn __install_handler<E: Event<Route = LayoutNotification, Source = Self>>(
+        world: &mut World,
+        entity: Entity,
+        key: EventKey<E>,
+        handler: crate::api::EventHandler,
+    ) -> bool {
+        install_notification_handler::<E>(world, entity, key, handler)
+    }
+}
+impl EventSource<InputFallback> for InputSource {
+    fn __install_handler<E: Event<Route = InputFallback, Source = Self>>(
+        world: &mut World,
+        entity: Entity,
+        key: EventKey<E>,
+        handler: crate::api::EventHandler,
+    ) -> bool {
+        install_input_fallback_handler::<E>(world, entity, key, handler)
+    }
+}
+impl EventSource<InputNotification> for InputSource {
+    fn __install_handler<E: Event<Route = InputNotification, Source = Self>>(
+        world: &mut World,
+        entity: Entity,
+        key: EventKey<E>,
+        handler: crate::api::EventHandler,
+    ) -> bool {
+        install_notification_handler::<E>(world, entity, key, handler)
+    }
+}
 impl EventSource<InputFallback> for AppSource {}
 impl EventSource<AppNotification> for AppSource {}
 impl<W: Component> EventSource<WidgetConstruction> for WidgetSource<W> {
@@ -597,5 +659,44 @@ mod tests {
         );
         <() as EventResult<EntityNotification>>::into_decision(());
         <() as EventResult<AppNotification>>::into_decision(());
+    }
+
+    #[test]
+    fn install_handler_supports_input_notification_events() {
+        use alloc::rc::Rc;
+        use core::cell::Cell;
+
+        struct InputPing(u32);
+        impl Event for InputPing {
+            type Route = InputNotification;
+            type Source = InputSource;
+            type Options = ();
+        }
+
+        let mut world = World::new();
+        let entity = world.spawn_empty();
+        let seen = Rc::new(Cell::new(0u32));
+        let seen_cb = Rc::clone(&seen);
+        let handler = crate::api::EventHandler {
+            name: "test::InputPing",
+            capacity: None,
+            run: Rc::new(move |_world, target, event, _commands| {
+                assert_eq!(target, entity);
+                let ping = event.downcast_ref::<InputPing>().expect("InputPing");
+                seen_cb.set(ping.0);
+                true
+            }),
+            construct: None,
+        };
+        assert!(
+            <InputSource as EventSource<InputNotification>>::__install_handler(
+                &mut world,
+                entity,
+                InputPing::EVENT,
+                handler,
+            )
+        );
+        super::super::runtime::input_notice(&mut world, entity, &InputPing(42)).unwrap();
+        assert_eq!(seen.get(), 42);
     }
 }

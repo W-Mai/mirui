@@ -5041,3 +5041,138 @@ fn text_layout_capacity_limits_and_command_builders_are_described() {
     assert_eq!(preedit_fn.params.len(), 3);
     assert!(matches!(preedit_fn.params[2].ty, TyRef::Option(_)));
 }
+
+/// Entity-installable `InputFallback` (`Key`, `TextCommitted`) and
+/// `LayoutNotification` (`SizeChanged`) events install via `EventBind`, while
+/// `AppSource`-only events (`Wheel`, `Rotary`) still trap `Unsupported`.
+#[test]
+fn input_fallback_and_layout_notification_events_bind_like_native() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use mirui::app::App;
+    use mirui::input::event::dispatch_input;
+    use mirui::input::event::focus::FocusState;
+    use mirui::input::event::input::{InputEvent, Key, TextCommitted};
+    use mirui::ui::{Widget, WidgetRoot};
+    use mirvm::native::NativeHandles;
+
+    let r = registry();
+    let all = Caps::READ_WORLD.union(Caps::WRITE_WORLD);
+    let bind_id = |name: &str| {
+        let ev = r
+            .find_event("mirui", name)
+            .unwrap_or_else(|| panic!("{name}"));
+        let id = ev.id.unwrap() + 1;
+        assert!(matches!(
+            r.callable("mirui", id),
+            Some(CallableRef::EventBind(_))
+        ));
+        link(&r, "mirui", id)
+    };
+
+    let mut app = App::headless(64, 48);
+    let target = app.world.spawn_empty();
+    app.world.insert(target, Widget);
+
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    let make_handler = |tag: &'static str, consume: bool| {
+        let log = Rc::clone(&log);
+        mirui::api::EventHandler {
+            name: tag,
+            capacity: None,
+            run: Rc::new(move |_, _, ev, _| {
+                if let Some(k) = ev.downcast_ref::<Key>() {
+                    log.borrow_mut().push(format!("{tag}:key:{}", k.code));
+                } else if let Some(t) = ev.downcast_ref::<TextCommitted>() {
+                    log.borrow_mut().push(format!("{tag}:text:{}", t.text()));
+                } else {
+                    log.borrow_mut().push(tag.to_string());
+                }
+                consume
+            }),
+            construct: None,
+        }
+    };
+
+    // Key, TextCommitted, and SizeChanged install cleanly on a Widget entity.
+    for (name, consume) in [
+        ("Key", true),
+        ("TextCommitted", true),
+        ("SizeChanged", true),
+    ] {
+        let mut cx = NativeCx::new(&mut app.world, all).with_handler(make_handler(name, consume));
+        r.call(bind_id(name), &mut cx, &[Val::from_entity(target)], &mut [])
+            .unwrap_or_else(|e| panic!("bind {name} failed: {e:?}"));
+    }
+
+    // AppSource-only input events cannot bind on an entity.
+    for name in ["Wheel", "Rotary"] {
+        let mut cx = NativeCx::new(&mut app.world, all).with_handler(make_handler(name, true));
+        assert_eq!(
+            r.call(bind_id(name), &mut cx, &[Val::from_entity(target)], &mut []),
+            Err(Trap::Unsupported),
+            "{name} is AppSource-only"
+        );
+    }
+
+    // Focus target and dispatch Key + TextCommitted.
+    app.world.insert_resource(FocusState {
+        focused: Some(target),
+    });
+    let root = app.world.resource::<WidgetRoot>().map(|r| r.0);
+    dispatch_input(
+        &mut app.world,
+        root,
+        &InputEvent::Key {
+            code: 65,
+            physical: None,
+            pressed: true,
+            modifiers: None,
+            repeat: None,
+        },
+        1,
+        64,
+        48,
+    );
+    dispatch_input(
+        &mut app.world,
+        root,
+        &InputEvent::TextCommitted(TextCommitted::new("hi")),
+        2,
+        64,
+        48,
+    );
+    assert_eq!(*log.borrow(), vec!["Key:key:65", "TextCommitted:text:hi"]);
+
+    // TextCommitted::new and TextCommitted::text work through the native API.
+    let mut handles = HandleTable::new();
+    let mut strings = Strings::default();
+    let s = strings.alloc("hello").unwrap();
+    let new_tc = method(&r, "mirui", "TextCommitted", "new");
+    let text_tc = method(&r, "mirui", "TextCommitted", "text");
+    let mut tc_out = [Val::UNIT];
+    {
+        let mut cx = NativeCx::pure()
+            .with_handles(&mut handles)
+            .with_strings(&mut strings);
+        r.call(new_tc, &mut cx, &[s], &mut tc_out).unwrap();
+    }
+    assert_eq!(
+        handles
+            .get(tc_out[0])
+            .unwrap()
+            .downcast_ref::<TextCommitted>()
+            .unwrap()
+            .text(),
+        "hello"
+    );
+    let mut txt_out = [Val::UNIT];
+    {
+        let mut cx = NativeCx::pure()
+            .with_handles(&mut handles)
+            .with_strings(&mut strings);
+        r.call(text_tc, &mut cx, &tc_out, &mut txt_out).unwrap();
+    }
+    assert_eq!(strings.read(txt_out[0]), Ok("hello"));
+}

@@ -446,6 +446,7 @@ crate::native_manifest! {
         crate::input::event::scroll::components::Default_for_ScrollConfig,
         crate::input::event::scroll::commands::From_ScrollOffset_for_ScrollPosition,
         crate::render::font::Default_for_FontStack,
+        crate::input::event::input::TextCommitted,
     ];
     fns: [
         crate::ui::widget_steps::spawn,
