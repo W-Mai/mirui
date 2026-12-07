@@ -586,11 +586,10 @@ pub fn inline_closure(callback: &syn::Expr) -> Option<&syn::ExprClosure> {
     }
 }
 
-/// Whether widget `name` shows pages it builds on `CreatePage`.
-/// `NavigationStack`, whose route type the native expansion takes from
-/// elsewhere, keeps its compose on the role lowering.
+/// Whether widget `name` shows pages it builds on `CreatePage` (`PageView`,
+/// `NavigationStack`).
 pub fn page_widget(name: &str) -> bool {
-    name == "PageView"
+    matches!(name, "PageView" | "NavigationStack")
 }
 
 /// Whether widget `name` builds retained cells on `CreateCell`.
@@ -740,8 +739,8 @@ fn page_route_type(ty: &syn::Type) -> Option<syn::Type> {
     }
 }
 
-/// What gives the pages of page widget `w` their route type: its `page:`
-/// value, or the annotation of its `CreatePage` closure.
+/// What gives the pages of page widget `w` their route type: its `page:` /
+/// `path:` value, or the annotation of its `CreatePage` closure.
 pub fn page_route(w: &WidgetNodeIr) -> Option<PageRoute<'_>> {
     let annotated = w
         .events
@@ -750,6 +749,13 @@ pub fn page_route(w: &WidgetNodeIr) -> Option<PageRoute<'_>> {
         .find_map(|c| page_closure(c).and_then(|(param, _, _)| param?.1));
     if let Some(ty) = annotated {
         return Some(PageRoute::Annotated(Box::new(ty)));
+    }
+    if w.name == "NavigationStack" {
+        return w
+            .attrs
+            .iter()
+            .find(|a| a.name.as_ref().is_some_and(|n| n == "path"))
+            .map(|a| PageRoute::Path(&a.value));
     }
     w.attrs
         .iter()
@@ -760,8 +766,11 @@ pub fn page_route(w: &WidgetNodeIr) -> Option<PageRoute<'_>> {
 /// See [`page_route`].
 pub enum PageRoute<'a> {
     Annotated(Box<syn::Type>),
-    /// The `page:` value, a route or an `Option` of one.
+    /// The `page:` value of `PageView`, a route or an `Option` of one.
     Page(&'a syn::Expr),
+    /// The `path:` value of `NavigationStack`, a `NavigationPath<R>` handle or
+    /// an `Option` of one.
+    Path(&'a syn::Expr),
 }
 
 /// Whether `tokens` start with a single-parameter closure `|param|` (or
@@ -882,8 +891,9 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool
                 (Binding::Static, Class::Field) => {
                     has_label(w)
                         || component_widget(w)
-                        || (page_widget(&w.name.to_string())
-                            && (a.name == "page" || a.name == "transition"))
+                        || (w.name == "PageView" && (a.name == "page" || a.name == "transition"))
+                        || (w.name == "NavigationStack"
+                            && (a.name == "path" || a.name == "transition"))
                 }
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
                 // `id: "name"`, the widget's `NamedId`.
@@ -919,7 +929,10 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape) -> bool
                 {
                     page_widget(&w.name.to_string())
                 }
-                (Binding::Reactive, Class::BoundField) => shape.props.contains(&a.name),
+                (Binding::Reactive, Class::BoundField) => {
+                    shape.props.contains(&a.name)
+                        || (w.name == "NavigationStack" && a.name == "path")
+                }
                 (Binding::Reactive, Class::Bound(prop)) => {
                     shape.props.contains(&a.name)
                         && !["TextContent", "Page", "PageTransition"].contains(&prop.rust_name)

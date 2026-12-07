@@ -94,6 +94,10 @@ impl Vars {
                 *id,
                 ts.iter().map(|t| self.resolve(t, unresolved)).collect(),
             ),
+            Ty::Model(m) => Ty::Model(crate::thir::ModelTy {
+                args: m.args.iter().map(|t| self.resolve(t, unresolved)).collect(),
+                ..m.clone()
+            }),
             Ty::ArrayParam(t, n) => {
                 let elem = self.resolve(t, unresolved);
                 match self.resolve(n, unresolved) {
@@ -126,6 +130,7 @@ impl Vars {
         match self.shallow(ty) {
             Ty::Infer(w) => v == w,
             Ty::Tuple(ts) | Ty::Generic(_, ts) => ts.iter().any(|t| self.occurs(v, t)),
+            Ty::Model(m) => m.args.iter().any(|t| self.occurs(v, t)),
             Ty::ArrayParam(t, n) => self.occurs(v, &t) || self.occurs(v, &n),
             Ty::FnPtr(ps, r) => ps.iter().any(|t| self.occurs(v, t)) || self.occurs(v, &r),
             Ty::Array(t, _)
@@ -196,6 +201,13 @@ impl Vars {
                 d1 == d2
                     && x.len() == y.len()
                     && x.iter().zip(y.iter()).all(|(p, q)| self.unify(p, q))
+            }
+            (Ty::Model(a), Ty::Model(b)) => {
+                a.namespace == b.namespace
+                    && a.desc.name == b.desc.name
+                    && a.prepared == b.prepared
+                    && a.args.len() == b.args.len()
+                    && a.args.iter().zip(&b.args).all(|(p, q)| self.unify(p, q))
             }
             (Ty::ArrayParam(x, n), Ty::Array(y, m)) | (Ty::Array(y, m), Ty::ArrayParam(x, n)) => {
                 self.unify(n, &Ty::ConstArg(i128::from(*m))) && self.unify(x, y)

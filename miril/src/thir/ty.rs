@@ -49,15 +49,16 @@ impl std::hash::Hash for ExternTy {
     }
 }
 
-/// A framework model from an API description (`TextDocument`): the value
-/// its constructor returns, a prepared local that is not yet a model, or a
-/// handle to a registered instance (`model!(TextDocument)`). Both cross as
-/// one opaque handle slot.
-#[derive(Clone, Copy, Debug)]
+/// A framework model from an API description (`TextDocument`,
+/// `NavigationPath<R>`): the value its constructor returns, a prepared local
+/// that is not yet a model, or a handle to a registered instance
+/// (`model!(TextDocument)`). Both cross as one opaque handle slot.
+#[derive(Clone, Debug)]
 pub struct ModelTy {
     pub namespace: &'static str,
     pub desc: &'static ModelDesc,
     pub prepared: bool,
+    pub args: Vec<Ty>,
 }
 
 impl PartialEq for ModelTy {
@@ -65,6 +66,7 @@ impl PartialEq for ModelTy {
         self.namespace == other.namespace
             && self.desc.name == other.desc.name
             && self.prepared == other.prepared
+            && self.args == other.args
     }
 }
 impl Eq for ModelTy {}
@@ -73,6 +75,7 @@ impl std::hash::Hash for ModelTy {
         self.namespace.hash(state);
         self.desc.name.hash(state);
         self.prepared.hash(state);
+        self.args.hash(state);
     }
 }
 
@@ -265,8 +268,26 @@ impl fmt::Display for Ty {
                 Some(arg) => write!(f, "{}<{}>", e.desc.name, ty_ref_name(arg)),
                 None => write!(f, "{}", e.desc.name),
             },
-            Ty::Model(m) if m.prepared => write!(f, "{}", m.desc.name),
-            Ty::Model(m) => write!(f, "model!({})", m.desc.name),
+            Ty::Model(m) => {
+                if !m.prepared {
+                    write!(f, "model!(")?;
+                }
+                write!(f, "{}", m.desc.name)?;
+                if !m.args.is_empty() {
+                    write!(f, "<")?;
+                    for (i, a) in m.args.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{a}")?;
+                    }
+                    write!(f, ">")?;
+                }
+                if !m.prepared {
+                    write!(f, ")")?;
+                }
+                Ok(())
+            }
             Ty::Range(t, incl) => write!(f, "Range{}<{t}>", if *incl { "Inclusive" } else { "" }),
             Ty::Infer(_) => write!(f, "_"),
             Ty::Error => write!(f, "{{error}}"),

@@ -444,12 +444,16 @@ impl Lowerer {
 
             for field in &model.fields {
                 let fname = ident_name(&field.name);
-                // In typed code an owned document is a framework model handle,
-                // and a field may have any type with a slot layout.
+                // In typed code an owned described framework model
+                // (`TextDocument`, `NavigationPath<R>`, ...) is a 1-slot
+                // handle, and any field may have any type with a slot layout.
                 if let Some(typed) = &typed_fields
-                    && (is_document_field(program, field)
-                        || field.owned_child_ty.is_none()
-                            && self.resolve_syn_ty(&field.ty) == ExprTy::Unknown)
+                    && (is_framework_model_field(
+                        program,
+                        self.typed.as_ref().map(|(_, apis)| apis.as_slice()),
+                        field,
+                    ) || field.owned_child_ty.is_none()
+                        && self.resolve_syn_ty(&field.ty) == ExprTy::Unknown)
                 {
                     let Some(&slots) = typed.get(&(mname.clone(), fname.clone())) else {
                         return Err(CompileError::Unsupported {
@@ -1355,6 +1359,24 @@ fn is_document_field(program: &ProgramIr, field: &miril::model::ModelFieldIr) ->
         .as_ref()
         .is_some_and(|ty| type_short_name(ty) == "TextDocument")
         && !program.models.iter().any(|m| m.name == "TextDocument")
+}
+
+/// A `model!(owned FrameworkModel)` field (`TextDocument`, `NavigationPath<R>`,
+/// ...) in the typed pipeline; a module model of that name wins.
+fn is_framework_model_field(
+    program: &ProgramIr,
+    apis: Option<&[&'static mirui_schema::api::ApiDescription]>,
+    field: &miril::model::ModelFieldIr,
+) -> bool {
+    let Some(ty) = field.owned_child_ty.as_ref() else {
+        return false;
+    };
+    let name = type_short_name(ty);
+    if program.models.iter().any(|m| m.name == name) {
+        return false;
+    }
+    name == "TextDocument"
+        || apis.is_some_and(|apis| apis.iter().any(|d| d.models.iter().any(|m| m.name == name)))
 }
 
 fn const_error(name: &syn::Ident, err: CompileError) -> CompileError {

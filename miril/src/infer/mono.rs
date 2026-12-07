@@ -85,6 +85,10 @@ pub(crate) fn subst(ty: &Ty, args: &[Ty]) -> Ty {
         Ty::Param(i) => args.get(*i as usize).cloned().unwrap_or(Ty::Error),
         Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(s).collect()),
         Ty::Generic(id, ts) => Ty::Generic(*id, ts.iter().map(s).collect()),
+        Ty::Model(m) => Ty::Model(crate::thir::ModelTy {
+            args: m.args.iter().map(s).collect(),
+            ..m.clone()
+        }),
         Ty::Array(t, n) => Ty::Array(Box::new(s(t)), *n),
         Ty::ArrayParam(t, n) => match s(n) {
             Ty::ConstArg(n) => match u32::try_from(n) {
@@ -113,6 +117,13 @@ pub(crate) fn impl_matches(pattern: &Ty, ty: &Ty) -> bool {
             (_, Ty::Infer(_)) => inner,
             (Ty::Generic(a, xs), Ty::Generic(b, ys)) => {
                 a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| go(x, y, true))
+            }
+            (Ty::Model(a), Ty::Model(b)) => {
+                a.namespace == b.namespace
+                    && a.desc.name == b.desc.name
+                    && a.prepared == b.prepared
+                    && a.args.len() == b.args.len()
+                    && a.args.iter().zip(&b.args).all(|(x, y)| go(x, y, true))
             }
             (Ty::Tuple(xs), Ty::Tuple(ys)) => {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| go(x, y, inner))
@@ -518,6 +529,7 @@ fn rename_ty(
             *ty = Ty::Adt(inst);
         }
         Ty::Tuple(ts) => ts.iter_mut().for_each(go),
+        Ty::Model(m) => m.args.iter_mut().for_each(go),
         Ty::FnPtr(ps, r) => {
             ps.iter_mut().for_each(&mut go);
             go(r);

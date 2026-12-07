@@ -1145,18 +1145,22 @@ impl FnCx<'_, '_> {
         let mut props = Vec::new();
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
-            // `page:` and `transition:` of a `PageView`, through the
-            // setters of its route type.
+            // `page:` / `path:` and `transition:` of a page widget
+            // (`PageView` / `NavigationStack`), through the setters of its
+            // route type.
             if let Some((route, page_value)) = &route {
-                let setter = match authored.name.as_str() {
-                    "page" => Some("set_page"),
-                    "transition" => Some("set_page_transition"),
+                let is_stack = name == "NavigationStack";
+                let setter = match (is_stack, authored.name.as_str()) {
+                    (false, "page") => Some("set_page"),
+                    (false, "transition") => Some("set_page_transition"),
+                    (true, "path") => Some("set_stack_path"),
+                    (true, "transition") => Some("set_stack_transition"),
                     _ => None,
                 };
                 if let Some(setter) = setter {
                     let reactive = authored.binding == Binding::Reactive;
                     let value = match (setter, page_value) {
-                        ("set_page", Some(value)) => value.clone(),
+                        ("set_page" | "set_stack_path", Some(value)) => value.clone(),
                         _ => {
                             let expr = if reactive {
                                 self.reactive_expr(authored.value)
@@ -1306,29 +1310,74 @@ impl FnCx<'_, '_> {
     }
 
     /// The route type of page widget `w`, from the annotation of its
-    /// `CreatePage` closure or its `page:` value (a route or an `Option` of
-    /// one), with that value lowered as an `Option` of the route.
+    /// `CreatePage` closure or its `page:` / `path:` value, with that value
+    /// lowered as an `Option` (`Option<R>` for `PageView`,
+    /// `Option<model!(NavigationPath<R>)>` for `NavigationStack`).
     fn page_route(
         &mut self,
         w: &WidgetNodeIr,
         plan: &WidgetPlan<'_>,
         span: Span,
     ) -> Option<(Ty, Option<Expr>)> {
-        let page = plan.authored().map(|(a, _)| a).find(|a| a.name == "page");
+        let is_stack = w.name == "NavigationStack";
+        let attr_name = if is_stack { "path" } else { "page" };
+        let attr = plan
+            .authored()
+            .map(|(a, _)| a)
+            .find(|a| a.name == attr_name);
         let annotated = match page_route(w)? {
             PageRoute::Annotated(ty) => Some(self.lower_ty(&ty)),
-            PageRoute::Page(_) => None,
+            PageRoute::Page(_) | PageRoute::Path(_) => None,
         };
-        let Some(page) = page else {
+        let Some(attr) = attr else {
             return annotated.map(|ty| (ty, None));
         };
-        let page_expr = if page.binding == Binding::Reactive {
-            self.reactive_expr(page.value)
+        let attr_expr = if attr.binding == Binding::Reactive {
+            self.reactive_expr(attr.value)
         } else {
-            page.value.clone()
+            attr.value.clone()
         };
-        let value = self.expr(&page_expr, None);
+        let value = self.expr(&attr_expr, None);
         let found = self.shallow(&value.ty);
+        if is_stack {
+            let (model_ty, value) = match found {
+                Ty::Option(inner) => ((*inner).clone(), value),
+                other => {
+                    let v = self.fresh_ident("path");
+                    let some: syn::Expr = syn::parse_quote!(Some(#v));
+                    let ty = Ty::Option(Box::new(other.clone()));
+                    let at = value.span;
+                    (
+                        other,
+                        self.with_bindings(vec![(v, value, false)], &some, Some(&ty), at),
+                    )
+                }
+            };
+            let route = match self.shallow(&model_ty) {
+                Ty::Model(m)
+                    if !m.prepared && m.desc.name == "NavigationPath" && m.args.len() == 1 =>
+                {
+                    m.args[0].clone()
+                }
+                Ty::Error => return annotated.map(|ty| (ty, None)),
+                other => {
+                    let shown = self.show(&other);
+                    self.error(
+                        codes::TYPE_MISMATCH,
+                        value.span,
+                        format!(
+                            "`NavigationStack` `path:` expects a `NavigationPath<R>` handle or `Option`, found `{shown}`"
+                        ),
+                    );
+                    return None;
+                }
+            };
+            if let Some(ty) = annotated {
+                self.vars.unify(&route, &ty);
+                return Some((ty, Some(value)));
+            }
+            return Some((route, Some(value)));
+        }
         let (route, value) = match found {
             Ty::Option(inner) => ((*inner).clone(), value),
             route => {
@@ -1744,9 +1793,14 @@ impl FnCx<'_, '_> {
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
         out.extend(self.component_insert(w, plan, parent, entity, span));
-        // A `PageView`'s component, for its route type.
+        // A `PageView` / `NavigationStack` component, for its route type.
         if let Some(route) = route {
-            out.extend(self.erased_call("insert_page_view", entity, None, route, span));
+            let insert = if w.name == "NavigationStack" {
+                "insert_navigation_stack"
+            } else {
+                "insert_page_view"
+            };
+            out.extend(self.erased_call(insert, entity, None, route, span));
             out.extend(self.component_defaults(w, plan, &[parent, entity], span));
         }
         for component in inserts {
@@ -3215,8 +3269,8 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
         (Binding::Static, Class::Field) => {
             has_label(w)
                 || component_widget(w)
-                || (page_widget(&w.name.to_string())
-                    && (a.name == "page" || a.name == "transition"))
+                || (w.name == "PageView" && (a.name == "page" || a.name == "transition"))
+                || (w.name == "NavigationStack" && (a.name == "path" || a.name == "transition"))
         }
         (
             Binding::Static,

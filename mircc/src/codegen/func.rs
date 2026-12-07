@@ -1767,6 +1767,12 @@ impl FnCx<'_, '_> {
         {
             self.model_effects(recv)?;
         }
+        // An erased callable's arguments and result cross padded to the
+        // erased width of each type parameter.
+        let erased = match callee {
+            Callee::Native { item, .. } => erased_fn(item),
+            _ => None,
+        };
         if let Callee::Native {
             namespace,
             id,
@@ -1774,17 +1780,11 @@ impl FnCx<'_, '_> {
             ..
         } = callee
             && let Some((recv, rest)) = args.split_first()
-            && let Some(write_back) = native_by_ref(item)
+            && native_by_ref(item).is_some()
         {
-            return self.native_ref_call(namespace, *id, write_back, recv, rest, rets);
+            return self.native_ref_call(namespace, *id, item, recv, rest, ret);
         }
         let native = matches!(callee, Callee::Native { .. });
-        // An erased callable's arguments and result cross padded to the
-        // erased width of each type parameter.
-        let erased = match callee {
-            Callee::Native { item, .. } => erased_fn(item),
-            _ => None,
-        };
         let mut params = 0u32;
         // The places of `&mut T` arguments of a native callee, with the
         // local holding the reference of a place behind one.
@@ -1981,11 +1981,14 @@ impl FnCx<'_, '_> {
         &mut self,
         namespace: &str,
         id: u16,
-        write_back: bool,
+        item: &mirui_schema::api::CallableRef,
         recv: &Expr,
         rest: &[Expr],
-        rets: u16,
+        ret: &Ty,
     ) -> R {
+        let write_back = native_by_ref(item).unwrap_or(false);
+        let erased = erased_fn(item);
+        let rets = self.slots(ret)?;
         let inner_ty = match &recv.ty {
             Ty::Ref(_, t) => (**t).clone(),
             t => return Err(format!("native receiver of type `{t}` is not a reference")),
@@ -1994,6 +1997,10 @@ impl FnCx<'_, '_> {
             return Err("a native method with a `&self` or `&mut self` receiver and a `&mut` parameter is not supported yet".into());
         }
         let n = self.slots(&inner_ty)?;
+        let ret_pad = match erased {
+            Some(desc) => self.erased_pad(&desc.ret, ret)?,
+            None => 0,
+        };
         let p = match &recv.kind {
             ExprKind::Ref(mutable, inner) => self.place_in(inner, *mutable)?,
             ExprKind::ComponentRow { .. } | ExprKind::ResourceRow { .. } => self.place(recv)?,
@@ -2023,15 +2030,31 @@ impl FnCx<'_, '_> {
                 p => self.load(p, n, 0)?,
             }
             let mut params = u32::from(n);
-            for a in rest {
+            for (i, a) in rest.iter().enumerate() {
                 let k = self.native_arg_slots(&a.ty)?;
                 self.native_arg(a, k)?;
                 params += u32::from(k);
+                if let Some(desc) = erased
+                    && let Some(param) = desc.params.get(i)
+                {
+                    let pad = self.erased_pad(&param.ty, &a.ty)?;
+                    for _ in 0..pad {
+                        self.emit(Inst::op(Op::PushUnit), 0, 1)?;
+                    }
+                    params += u32::from(pad);
+                }
             }
             let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
-            let outs = if write_back { n + rets } else { rets };
+            let outs = if write_back {
+                n + rets + ret_pad
+            } else {
+                rets + ret_pad
+            };
             let i = self.m.import(namespace, id, p16, outs)?;
             self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(outs))?;
+            for _ in 0..ret_pad {
+                self.emit(Inst::op(Op::Pop), 1, 0)?;
+            }
             if write_back {
                 let t = self.alloc_temp(rets)?;
                 self.store_local(t, rets)?;
@@ -2045,15 +2068,31 @@ impl FnCx<'_, '_> {
         }
         self.load(p, n, 0)?;
         let mut params = u32::from(n);
-        for a in rest {
+        for (i, a) in rest.iter().enumerate() {
             let k = self.native_arg_slots(&a.ty)?;
             self.native_arg(a, k)?;
             params += u32::from(k);
+            if let Some(desc) = erased
+                && let Some(param) = desc.params.get(i)
+            {
+                let pad = self.erased_pad(&param.ty, &a.ty)?;
+                for _ in 0..pad {
+                    self.emit(Inst::op(Op::PushUnit), 0, 1)?;
+                }
+                params += u32::from(pad);
+            }
         }
         let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
-        let outs = if write_back { n + rets } else { rets };
+        let outs = if write_back {
+            n + rets + ret_pad
+        } else {
+            rets + ret_pad
+        };
         let i = self.m.import(namespace, id, p16, outs)?;
         self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(outs))?;
+        for _ in 0..ret_pad {
+            self.emit(Inst::op(Op::Pop), 1, 0)?;
+        }
         if write_back {
             let t = self.alloc_temp(rets)?;
             self.store_local(t, rets)?;
@@ -2587,7 +2626,11 @@ fn opaque(t: &Ty) -> bool {
 fn erased_fn(item: &mirui_schema::api::CallableRef) -> Option<&'static mirui_schema::api::FnDesc> {
     use mirui_schema::api::CallableRef;
     match item {
-        CallableRef::Fn { item, .. } | CallableRef::Method { item, .. }
+        CallableRef::Fn { item, .. }
+        | CallableRef::Method { item, .. }
+        | CallableRef::ModelNew { item, .. }
+        | CallableRef::ModelMethod { item, .. }
+        | CallableRef::ModelPrepared { item, .. }
             if !item.erased.is_empty() =>
         {
             Some(*item)

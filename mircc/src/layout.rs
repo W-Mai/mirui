@@ -267,6 +267,11 @@ impl<'a> Layout<'a> {
                         namespace: p.namespace,
                         desc,
                         prepared: false,
+                        args: p
+                            .args
+                            .iter()
+                            .map(|a| self.ty_of_ref(a))
+                            .collect::<Result<_, _>>()?,
                     })
                 } else {
                     let desc = self

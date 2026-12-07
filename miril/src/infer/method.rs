@@ -441,8 +441,24 @@ impl FnCx<'_, '_> {
                 prepared: false,
                 ..m
             }),
-            CallableRef::ModelGet { field, .. } => self.cx.ty_from_ref(&field.ty, span),
-            item => return self.native_call(namespace, id, item, Some(recv), args, span),
+            CallableRef::ModelGet { field, .. } => {
+                let prev = std::mem::replace(&mut self.cx.erased_args, m.args);
+                let ty = self.cx.ty_from_ref(&field.ty, span);
+                self.cx.erased_args = prev;
+                ty
+            }
+            item => {
+                let turbofish = (!m.args.is_empty()).then_some(m.args);
+                return self.native_call_with(
+                    namespace,
+                    id,
+                    item,
+                    Some(recv),
+                    args,
+                    turbofish,
+                    span,
+                );
+            }
         };
         if !args.is_empty() {
             self.error(

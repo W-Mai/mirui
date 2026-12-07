@@ -2823,6 +2823,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             Ty::Infer(_) | Ty::Error | Ty::ArrayParam(..) | Ty::Param(_) | Ty::Opaque(_) => false,
             Ty::FnPtr(ps, r) => ps.iter().all(|t| self.settled(t)) && self.settled(&r),
             Ty::Tuple(ts) | Ty::Generic(_, ts) => ts.iter().all(|t| self.settled(t)),
+            Ty::Model(m) => m.args.iter().all(|t| self.settled(t)),
             Ty::Array(t, _)
             | Ty::Slice(t)
             | Ty::Vec(t)
@@ -3966,11 +3967,41 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 }
             },
             Res::Extern(ExternRes::Type(ns, desc)) => self.cx.extern_ty(ns, desc),
-            Res::Extern(ExternRes::Model(namespace, desc)) => Ty::Model(crate::thir::ModelTy {
-                namespace,
-                desc,
-                prepared: true,
-            }),
+            Res::Extern(ExternRes::Model(namespace, desc)) => {
+                let given = self.segment_generic_args(&path.segments[pr.consumed - 1]);
+                let expected = desc.generics.len();
+                let args = if expected == 0 {
+                    if !given.is_empty() {
+                        self.error(
+                            codes::GENERICS,
+                            span,
+                            format!("`{}` takes 0 generic arguments", desc.name),
+                        );
+                    }
+                    Vec::new()
+                } else if given.is_empty() {
+                    (0..expected).map(|_| self.vars.general()).collect()
+                } else if given.len() == expected {
+                    given
+                } else {
+                    self.error(
+                        codes::GENERICS,
+                        span,
+                        format!(
+                            "`{}` takes {expected} generic argument{}",
+                            desc.name,
+                            if expected == 1 { "" } else { "s" }
+                        ),
+                    );
+                    vec![Ty::Error; expected]
+                };
+                Ty::Model(crate::thir::ModelTy {
+                    namespace,
+                    desc,
+                    prepared: true,
+                    args,
+                })
+            }
             _ => {
                 self.cx.res.report_unresolved(
                     &mut self.cx.diags,
@@ -4970,6 +5001,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     if !candidates.is_empty() {
                         return self.instantiated_call(x, candidates, args, expected, span);
                     }
+                }
+                if let Ty::Model(m) = owner
+                    && !m.args.is_empty()
+                {
+                    return self.native_call_with(ns, id, item, None, args, Some(m.args), span);
                 }
                 self.native_call(ns, id, item, None, args, span)
             }

@@ -747,7 +747,7 @@ impl<'a> Cx<'a> {
         self_ty: Option<&Ty>,
         path: &syn::Path,
         file: FileId,
-        vars: Option<&mut Vars>,
+        mut vars: Option<&mut Vars>,
     ) -> Ty {
         let span = Span::of_node(file, path);
         let segs = path_segments(path);
@@ -787,7 +787,7 @@ impl<'a> Cx<'a> {
         {
             return self.generic_adt_ty(id, last, module, self_ty, file, vars, span);
         }
-        let args = self.generic_args(module, self_ty, last, file, vars);
+        let args = self.generic_args(module, self_ty, last, file, vars.as_deref_mut());
         if pr.consumed != segs.len() {
             if pr.res != Res::Err {
                 self.error(
@@ -922,11 +922,32 @@ impl<'a> Cx<'a> {
                     .first()
                     .and_then(|a| self.described_arg(ns, desc, a, span)),
             }),
-            Res::Extern(ExternRes::Model(namespace, desc)) => Ty::Model(ModelTy {
-                namespace,
-                desc,
-                prepared: true,
-            }),
+            Res::Extern(ExternRes::Model(namespace, desc)) => {
+                let expected = desc.generics.len();
+                let args = if expected == 0 {
+                    if !args.is_empty() {
+                        want(0, self, &args);
+                    }
+                    Vec::new()
+                } else if args.is_empty() {
+                    if let Some(vars) = vars {
+                        (0..expected).map(|_| vars.general()).collect()
+                    } else {
+                        want(expected, self, &args);
+                        vec![Ty::Error; expected]
+                    }
+                } else if want(expected, self, &args) {
+                    args
+                } else {
+                    vec![Ty::Error; expected]
+                };
+                Ty::Model(ModelTy {
+                    namespace,
+                    desc,
+                    prepared: true,
+                    args,
+                })
+            }
             Res::Extern(_) => {
                 self.error(
                     codes::NOT_A_TYPE,
@@ -992,10 +1013,12 @@ impl<'a> Cx<'a> {
                     // In catalog type references (fields, event payloads,
                     // parameters), a framework model names its handle;
                     // `CallableRef::ModelNew` marks its return `prepared: true`.
+                    let args = p.args.iter().map(|a| self.ty_from_ref(a, span)).collect();
                     Ty::Model(ModelTy {
                         namespace: p.namespace,
                         desc,
                         prepared: false,
+                        args,
                     })
                 } else {
                     self.error(
@@ -1468,7 +1491,13 @@ impl<'a> Cx<'a> {
                         // reference to the handle it captured.
                         Ok(ComposeParamKind::ModelRead(ty)) => {
                             let t = self.lower_ty(def.module, None, &ty, def.file, None);
-                            let handle = Ty::Ref(false, Box::new(t));
+                            let handle = match t {
+                                Ty::Model(m) => Ty::Model(ModelTy {
+                                    prepared: false,
+                                    ..m
+                                }),
+                                other => Ty::Ref(false, Box::new(other)),
+                            };
                             params.push(if def.attrs.system {
                                 Ty::Ref(false, Box::new(handle))
                             } else {
