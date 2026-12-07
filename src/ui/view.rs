@@ -500,6 +500,10 @@ impl<Systems> View<Systems> {
     pub(crate) fn component_filter(&self) -> Option<ComponentKey> {
         self.definition.component_filter
     }
+    #[inline]
+    pub(crate) fn component_filter_ref(&self) -> Option<&ComponentKey> {
+        self.definition.component_filter.as_ref()
+    }
     pub(crate) fn inputs(&self) -> Option<&crate::input::event::view_input::SharedInputs> {
         self.definition.input.as_ref()
     }

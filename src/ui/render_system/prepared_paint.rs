@@ -160,13 +160,12 @@ impl PreparedPaint {
         for (index, view) in registry.paint_iter().enumerate() {
             let previous = self.view_revisions[index].get();
             let (watch_index, revision) =
-                view.component_filter()
+                view.component_filter_ref()
                     .map_or((usize::MAX, 0), |key| match key {
-                        ComponentKey::Type(type_id) => {
-                            world.component_membership_revision_by_id(type_id, previous.watch_index)
-                        }
+                        ComponentKey::Type(type_id) => world
+                            .component_membership_revision_by_id(*type_id, previous.watch_index),
                         ComponentKey::Dynamic(id) => {
-                            (usize::MAX, world.dynamic_membership_revision(id))
+                            (usize::MAX, world.dynamic_membership_revision(*id))
                         }
                     });
             self.view_revisions[index].set(ViewMembership {
@@ -216,8 +215,8 @@ impl PreparedPaint {
         if present[0].get() == 0 {
             for (index, view) in registry.paint_iter().enumerate() {
                 if view
-                    .component_filter()
-                    .is_none_or(|kind| world.has_any_by_id(kind))
+                    .component_filter_ref()
+                    .is_none_or(|kind| world.has_any_by_key_ref(kind))
                 {
                     let word = &present[1 + index / usize::BITS as usize];
                     word.set(word.get() | (1 << (index % usize::BITS as usize)));
@@ -233,8 +232,8 @@ impl PreparedPaint {
             while let Some(index) = next {
                 let view = registry.paint_at(index)?;
                 if view
-                    .component_filter()
-                    .is_none_or(|kind| world.has_type(entity, kind))
+                    .component_filter_ref()
+                    .is_none_or(|kind| world.has_type_ref(entity, kind))
                 {
                     let word = &row[1 + index / usize::BITS as usize];
                     word.set(word.get() | (1 << (index % usize::BITS as usize)));

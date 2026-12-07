@@ -196,8 +196,8 @@ pub(super) fn visible_paint_coverage(
         index += 1;
         if matching.is_none()
             && !view
-                .component_filter()
-                .is_none_or(|ty| world.has_type(entity, ty))
+                .component_filter_ref()
+                .is_none_or(|ty| world.has_type_ref(entity, ty))
         {
             continue;
         }

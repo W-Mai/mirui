@@ -485,8 +485,8 @@ impl TexturePlan {
                 view.measurement().is_none()
                     || view.measurement_reusable()
                     || view
-                        .component_filter()
-                        .is_some_and(|ty| !world.has_type(entity, ty))
+                        .component_filter_ref()
+                        .is_some_and(|ty| !world.has_type_ref(entity, ty))
             })
         {
             self.include_workspace(position, owner);
@@ -501,8 +501,8 @@ impl TexturePlan {
                 continue;
             };
             if view
-                .component_filter()
-                .is_some_and(|ty| !world.has_type(entity, ty))
+                .component_filter_ref()
+                .is_some_and(|ty| !world.has_type_ref(entity, ty))
             {
                 continue;
             }

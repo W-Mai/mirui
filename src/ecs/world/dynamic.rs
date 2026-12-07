@@ -285,6 +285,8 @@ impl World {
 
     /// The membership revision of a watched dynamic type: it moves each
     /// time an entity gains or loses a row.
+    #[cold]
+    #[inline(never)]
     pub fn dynamic_membership_revision(&self, id: DynComponentId) -> u64 {
         self.dynamic
             .slots

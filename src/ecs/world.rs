@@ -21,11 +21,11 @@ type ResourceMap = HashMap<TypeId, ResourceSlot, FxBuildHasher>;
 
 // Share table probes across typed accessors instead of inlining one per type.
 #[inline(never)]
-fn component_storage(
-    storages: &HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>,
-    type_id: TypeId,
-) -> Option<&dyn ComponentStorage> {
-    storages.get(&type_id).map(Box::as_ref)
+fn component_storage<'a>(
+    storages: &'a HashMap<TypeId, Box<dyn ComponentStorage>, FxBuildHasher>,
+    type_id: &TypeId,
+) -> Option<&'a dyn ComponentStorage> {
+    storages.get(type_id).map(Box::as_ref)
 }
 
 #[inline(never)]
@@ -107,7 +107,7 @@ impl<'world> SystemWorldCell<'world> {
         // references. SparseSet's value cells provide the controlled interior
         // mutability needed by validated Write<T> elements.
         let storages = unsafe { &*self.storages.as_ptr() };
-        component_storage(storages, TypeId::of::<T>()).map(|storage| {
+        component_storage(storages, &TypeId::of::<T>()).map(|storage| {
             let storage = storage
                 .as_any()
                 .downcast_ref::<SparseSet<T>>()
@@ -586,7 +586,7 @@ impl World {
     #[inline]
     fn storage_by_key(&self, key: ComponentKey) -> Option<&dyn ComponentStorage> {
         match key {
-            ComponentKey::Type(type_id) => component_storage(&self.storages, type_id),
+            ComponentKey::Type(type_id) => component_storage(&self.storages, &type_id),
             ComponentKey::Dynamic(id) => self.dynamic.storage(id),
         }
     }
@@ -912,7 +912,28 @@ impl World {
 
     #[inline]
     pub fn has_type(&self, entity: Entity, key: impl Into<ComponentKey>) -> bool {
-        self.storage_by_key(key.into())
+        match key.into() {
+            ComponentKey::Type(type_id) => component_storage(&self.storages, &type_id)
+                .is_some_and(|s| s.contains_entity(entity)),
+            ComponentKey::Dynamic(id) => self.has_dynamic(entity, id),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_type_ref(&self, entity: Entity, key: &ComponentKey) -> bool {
+        match key {
+            ComponentKey::Type(type_id) => component_storage(&self.storages, type_id)
+                .is_some_and(|s| s.contains_entity(entity)),
+            ComponentKey::Dynamic(id) => self.has_dynamic(entity, *id),
+        }
+    }
+
+    /// [`Self::has_type`] of a dynamic type, kept out of the native path.
+    #[cold]
+    #[inline(never)]
+    fn has_dynamic(&self, entity: Entity, id: DynComponentId) -> bool {
+        self.dynamic
+            .storage(id)
             .is_some_and(|s| s.contains_entity(entity))
     }
 
@@ -920,8 +941,29 @@ impl World {
     /// Pairs with [`Self::has_type`] for per-entity checks.
     #[inline]
     pub fn has_any_by_id(&self, key: impl Into<ComponentKey>) -> bool {
-        self.storage_by_key(key.into())
-            .is_some_and(|s| !s.is_empty())
+        match key.into() {
+            ComponentKey::Type(type_id) => {
+                component_storage(&self.storages, &type_id).is_some_and(|s| !s.is_empty())
+            }
+            ComponentKey::Dynamic(id) => self.has_any_dynamic(id),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_any_by_key_ref(&self, key: &ComponentKey) -> bool {
+        match key {
+            ComponentKey::Type(type_id) => {
+                component_storage(&self.storages, type_id).is_some_and(|s| !s.is_empty())
+            }
+            ComponentKey::Dynamic(id) => self.has_any_dynamic(*id),
+        }
+    }
+
+    /// [`Self::has_any_by_id`] of a dynamic type, kept out of the native path.
+    #[cold]
+    #[inline(never)]
+    fn has_any_dynamic(&self, id: DynComponentId) -> bool {
+        self.dynamic.storage(id).is_some_and(|s| !s.is_empty())
     }
 
     pub fn query<T: 'static>(&self) -> super::query::QueryBuilder<'_, T> {
@@ -965,7 +1007,7 @@ impl World {
     }
 
     pub(crate) fn storage<T: 'static>(&self) -> Option<&SparseSet<T>> {
-        component_storage(&self.storages, TypeId::of::<T>())
+        component_storage(&self.storages, &TypeId::of::<T>())
             .map(|s| s.as_any().downcast_ref::<SparseSet<T>>().unwrap())
     }
 
