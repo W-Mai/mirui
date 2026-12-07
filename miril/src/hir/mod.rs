@@ -15,6 +15,7 @@ pub mod install;
 pub mod macros;
 pub mod prelude;
 pub mod system;
+pub mod view;
 pub mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -129,6 +130,8 @@ pub struct DefAttrs {
     pub event: bool,
     /// A `#[compose]` the typed pipeline compiles (see [`compose::typed`]).
     pub compose: bool,
+    /// A `#[view]` the typed pipeline compiles into Section 20.
+    pub view: bool,
 }
 
 #[derive(Clone)]
@@ -226,6 +229,8 @@ pub struct Crate {
     pub includes: include::Includes,
     /// The `ui!(compose Name ..)` declarations.
     pub niches: Vec<NicheDef>,
+    /// Parsed `#[view]` declarations keyed by their function [`DefId`].
+    pub views: BTreeMap<DefId, view::ParsedView>,
 }
 
 /// A `ui!(compose Name ..)` declaration and the module that wrote it.
@@ -282,6 +287,7 @@ impl Crate {
             includes: include::Includes::new(),
             niches: compose::Niches::default(),
             niche_defs: Vec::new(),
+            views: BTreeMap::new(),
             deferred: Vec::new(),
             scan: animate::Scan::default(),
         };
@@ -356,6 +362,7 @@ impl Crate {
             blocks,
             includes: builder.includes,
             niches: builder.niche_defs,
+            views: builder.views,
         }
     }
 }
@@ -377,6 +384,7 @@ struct Builder<'a> {
     /// The declarations and registrations of `ui!(compose ..)` seen so far.
     niches: compose::Niches,
     niche_defs: Vec<NicheDef>,
+    views: BTreeMap<DefId, view::ParsedView>,
     /// The `#[compose]` functions left to the role lowering while not
     /// every declaration was seen, with the declarations of their file:
     /// decided again once the crate is collected.
@@ -385,7 +393,7 @@ struct Builder<'a> {
     scan: animate::Scan,
 }
 
-fn has_attr(attrs: &[Attribute], name: &str) -> bool {
+pub(crate) fn has_attr(attrs: &[Attribute], name: &str) -> bool {
     // `#[event]` and `#[mirui::event]` alike.
     attrs
         .iter()
@@ -771,6 +779,30 @@ impl Builder<'_> {
                 }
             }
             Item::Fn(f) => {
+                if has_attr(&f.attrs, "view") {
+                    if let Some(parsed) = view::parse(&f, file, self.diags) {
+                        let attrs = DefAttrs {
+                            view: true,
+                            ..fn_attrs(&f.attrs, &f.sig)
+                        };
+                        let id = self.add(
+                            module,
+                            module,
+                            file,
+                            DefKind::Fn,
+                            f.sig.ident.unraw().to_string(),
+                            span,
+                            is_public(&f.vis),
+                            attrs,
+                            ItemNode::Fn {
+                                sig: Box::new(f.sig),
+                                body: Some(f.block),
+                            },
+                        );
+                        self.views.insert(id, parsed);
+                    }
+                    return;
+                }
                 if has_attr(&f.attrs, "install") {
                     compose::registered_niches(&f.block, &mut self.niches.installed);
                 }

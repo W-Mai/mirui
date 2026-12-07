@@ -417,7 +417,8 @@ impl Interp<'_, '_> {
             | ExprKind::HasComponent { .. }
             | ExprKind::ResourceRow { .. }
             | ExprKind::Command { .. }
-            | ExprKind::ModuleEvent(_) => {
+            | ExprKind::ModuleEvent(_)
+            | ExprKind::ModelHandle(_) => {
                 return fail(sp, "queries and commands cannot run in constants");
             }
             ExprKind::Ui(_) => return fail(sp, "`ui!` cannot run in constants"),

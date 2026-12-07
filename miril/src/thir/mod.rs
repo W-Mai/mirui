@@ -277,6 +277,8 @@ pub enum ExprKind {
     /// The payload of the `#[event]` struct an `#[event]` handler is
     /// running for.
     ModuleEvent(DefId),
+    /// Handle to the module's registered `#[model]` instance (`&M`).
+    ModelHandle(DefId),
     /// A `commands!` call of a `#[system]`, staged until the system ends;
     /// `args` starts with the target entity.
     Command {
@@ -824,12 +826,46 @@ pub struct ConstDef {
     pub is_static: bool,
 }
 
+/// Which observed slot on a `#[model]` a `#[view]` watches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewWatchField {
+    /// Index of an `#[observe]` declared field on the model struct.
+    Field(u32),
+    /// Index into `AdtDef::watches` (corresponding to `{name}_revision`).
+    WatchRevision(u32),
+}
+
+/// One model field subscription declared by a `#[view]` parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewWatch {
+    /// `Some(field_idx)` for `model!([optional] component.field, watch(..))`,
+    /// `None` for a module-level `model!(M, watch(..))`.
+    pub component_field: Option<u32>,
+    pub optional: bool,
+    pub model: DefId,
+    pub field: ViewWatchField,
+}
+
+/// Lowered `#[view]` registration metadata for MRVM Section 20.
+#[derive(Clone, Debug)]
+pub struct ViewDef {
+    pub def: DefId,
+    pub func: FnId,
+    pub name: String,
+    pub component: DefId,
+    pub priority: u8,
+    pub layout_invalidation: bool,
+    pub query_deps: Vec<CompRef>,
+    pub watches: Vec<ViewWatch>,
+}
+
 /// Output of the front end: everything the code generator needs.
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub adts: Vec<AdtDef>,
     pub fns: Vec<FnDef>,
     pub consts: Vec<ConstDef>,
+    pub views: Vec<ViewDef>,
 }
 
 impl Program {

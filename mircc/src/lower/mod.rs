@@ -1619,6 +1619,12 @@ impl Lowerer {
         {
             self.capabilities = self.capabilities.union(CapabilityMask::ECS_SYSTEMS);
         }
+        if !module.views.is_empty() {
+            self.capabilities = self
+                .capabilities
+                .union(CapabilityMask::UI_TREE)
+                .union(CapabilityMask::ECS_SYSTEMS);
+        }
         // Native callees get World access within the module's capabilities.
         self.capabilities = self.capabilities.union(module.row_access);
         let catalog = mirui_schema::api::SliceCatalog(apis);

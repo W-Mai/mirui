@@ -766,6 +766,7 @@ fn each_child(e: &Expr, f: &mut impl FnMut(&Expr)) {
         | ExprKind::HasComponent { .. }
         | ExprKind::ResourceRow { .. }
         | ExprKind::ModuleEvent(_)
+        | ExprKind::ModelHandle(_)
         | ExprKind::Error => {}
     }
 }
@@ -952,6 +953,7 @@ fn each_child_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         | ExprKind::HasComponent { .. }
         | ExprKind::ResourceRow { .. }
         | ExprKind::ModuleEvent(_)
+        | ExprKind::ModelHandle(_)
         | ExprKind::Error => {}
     }
 }

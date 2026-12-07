@@ -19,8 +19,8 @@ use crate::thir::*;
 pub(crate) struct QueryBinding {
     /// Per item, the component and whether it is borrowed mutably; `None`
     /// for `Entity`.
-    items: Vec<Option<(CompRef, bool)>>,
-    filter: QueryFilter,
+    pub(crate) items: Vec<Option<(CompRef, bool)>>,
+    pub(crate) filter: QueryFilter,
 }
 
 /// A name bound to a component of the current query row.
@@ -164,7 +164,7 @@ impl FnCx<'_, '_> {
     /// resource in place through a `&T`, and nothing changes it while a
     /// system runs. With `optional` (`res!(optional T)`), an `Option<&T>`
     /// that is `None` when the world has no such resource.
-    fn read_resource(
+    pub(crate) fn read_resource(
         &mut self,
         pat: &syn::Pat,
         ty: &syn::Type,
@@ -540,7 +540,7 @@ impl FnCx<'_, '_> {
 
     /// The component `ty` names: a `#[component]` struct of the module or a
     /// component a native API describes.
-    fn component(&mut self, ty: &syn::Type) -> Option<CompRef> {
+    pub(crate) fn component(&mut self, ty: &syn::Type) -> Option<CompRef> {
         let span = self.span(ty);
         let t = self.lower_ty(ty);
         match t {

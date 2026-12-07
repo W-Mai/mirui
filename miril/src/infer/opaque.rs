@@ -135,7 +135,7 @@ impl Cx<'_> {
         let resolved_self = self.self_ty_of(item, instance);
         self.opaque.active.push(item);
         self.opaque.seed = Some(seed);
-        let body = super::expr::lower_fn_body(self, item, resolved_self, &sig);
+        let (body, _) = super::expr::lower_fn_body(self, item, resolved_self, &sig);
         self.opaque.active.pop();
         self.opaque.seed = None;
         let ty = self.opaque.resolved.take().unwrap_or(Ty::Error);

@@ -518,6 +518,8 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                         params: function.params,
                         body: function.body,
                     });
+                } else if item_fn.attrs.iter().any(|attr| attr_is(attr, "view")) {
+                    // Compiled through the typed pipeline into Section 20 `ViewSchema`.
                 } else {
                     module.helper_fns.push(item_fn.clone());
                 }

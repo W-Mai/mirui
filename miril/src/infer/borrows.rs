@@ -256,6 +256,7 @@ impl<'h> Liveness<'h> {
             | ExprKind::ResourceRow { .. }
             | ExprKind::HasComponent { .. }
             | ExprKind::ModuleEvent(_)
+            | ExprKind::ModelHandle(_)
             | ExprKind::Error => after,
         }
     }

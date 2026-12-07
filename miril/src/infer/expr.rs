@@ -175,13 +175,14 @@ pub(crate) fn err_expr(span: Span) -> Expr {
     mk(ExprKind::Error, Ty::Error, span)
 }
 
-/// Lower the body of a function.
+/// Lower the body of a function, returning Section 20 view metadata when
+/// `item` is a `#[view]`.
 pub(crate) fn lower_fn_body(
     cx: &mut Cx<'_>,
     item: DefId,
     self_ty: Option<Ty>,
     sig: &FnSig,
-) -> Body {
+) -> (Body, Option<super::view::LoweredViewMeta>) {
     let def = cx.def(item);
     let (sig_syn, block) = match &def.node {
         ItemNode::Fn { sig, body } => (sig.as_ref(), body.as_deref()),
@@ -193,47 +194,89 @@ pub(crate) fn lower_fn_body(
     f.scopes.push(Vec::new());
     let mut params = Vec::new();
     let mut prologue = Vec::new();
-    if def.attrs.system {
-        prologue = f.bind_system_params(&sig_syn.inputs);
-    }
-    let inputs = sig_syn
-        .inputs
-        .iter()
-        .filter(|input| !(def.attrs.system && crate::hir::system::is_scheduled(input)));
-    for (input, ty) in inputs.zip(sig.params.iter()) {
-        match input {
-            syn::FnArg::Receiver(r) => {
-                let id = f.new_local(
-                    "self",
-                    ty.clone(),
-                    r.mutability.is_some() && r.reference.is_none(),
-                    Span::of_node(def.file, r),
-                );
-                f.bind_name("self", id);
-                params.push(id);
-            }
-            syn::FnArg::Typed(pt) => {
-                let span = Span::of_node(def.file, &pt.pat);
-                if let syn::Pat::Ident(pi) = pt.pat.as_ref()
-                    && pi.subpat.is_none()
-                    && pi.by_ref.is_none()
-                {
-                    let name = pi.ident.unraw().to_string();
-                    let id = f.new_local(&name, ty.clone(), pi.mutability.is_some(), span);
-                    f.bind_name(&name, id);
+    let mut view_meta = None;
+    if def.attrs.view {
+        let parsed = f.cx.krate.views.get(&item).cloned();
+        let paint_param = parsed.as_ref().and_then(|v| {
+            v.params
+                .iter()
+                .find(|p| matches!(p.kind, crate::hir::view::ViewParamKind::Paint))
+        });
+        let entity_param = parsed.as_ref().and_then(|v| {
+            v.params
+                .iter()
+                .find(|p| matches!(p.kind, crate::hir::view::ViewParamKind::Entity))
+        });
+        let paint_ty = sig.params.first().cloned().unwrap_or(Ty::Error);
+        let entity_ty = sig.params.get(1).cloned().unwrap_or(Ty::Error);
+        let (paint_name, paint_span) = match paint_param {
+            Some(p) => (p.name.unraw().to_string(), Span::of(def.file, p.span)),
+            None => ("<paint>".to_string(), def.span),
+        };
+        let paint_local = f.new_local(&paint_name, paint_ty, false, paint_span);
+        if paint_param.is_some() {
+            f.bind_name(&paint_name, paint_local);
+        }
+        params.push(paint_local);
+
+        let (entity_name, entity_span) = match entity_param {
+            Some(p) => (p.name.unraw().to_string(), Span::of(def.file, p.span)),
+            None => ("<entity>".to_string(), def.span),
+        };
+        let entity_local = f.new_local(&entity_name, entity_ty, false, entity_span);
+        if entity_param.is_some() {
+            f.bind_name(&entity_name, entity_local);
+        }
+        params.push(entity_local);
+
+        if let Some(parsed) = parsed {
+            let (view_prologue, meta) = f.bind_view_params(&parsed, entity_local);
+            prologue = view_prologue;
+            view_meta = meta;
+        }
+    } else {
+        if def.attrs.system {
+            prologue = f.bind_system_params(&sig_syn.inputs);
+        }
+        let inputs = sig_syn
+            .inputs
+            .iter()
+            .filter(|input| !(def.attrs.system && crate::hir::system::is_scheduled(input)));
+        for (input, ty) in inputs.zip(sig.params.iter()) {
+            match input {
+                syn::FnArg::Receiver(r) => {
+                    let id = f.new_local(
+                        "self",
+                        ty.clone(),
+                        r.mutability.is_some() && r.reference.is_none(),
+                        Span::of_node(def.file, r),
+                    );
+                    f.bind_name("self", id);
                     params.push(id);
-                } else {
-                    let id = f.new_local("<param>", ty.clone(), false, span);
-                    params.push(id);
-                    let init = mk(ExprKind::Local(id), ty.clone(), span);
-                    let pat = f.pat(&pt.pat, ty);
-                    f.check_irrefutable(&pat);
-                    prologue.push(Stmt::Let {
-                        pat,
-                        init: Some(init),
-                        otherwise: None,
-                        span,
-                    });
+                }
+                syn::FnArg::Typed(pt) => {
+                    let span = Span::of_node(def.file, &pt.pat);
+                    if let syn::Pat::Ident(pi) = pt.pat.as_ref()
+                        && pi.subpat.is_none()
+                        && pi.by_ref.is_none()
+                    {
+                        let name = pi.ident.unraw().to_string();
+                        let id = f.new_local(&name, ty.clone(), pi.mutability.is_some(), span);
+                        f.bind_name(&name, id);
+                        params.push(id);
+                    } else {
+                        let id = f.new_local("<param>", ty.clone(), false, span);
+                        params.push(id);
+                        let init = mk(ExprKind::Local(id), ty.clone(), span);
+                        let pat = f.pat(&pt.pat, ty);
+                        f.check_irrefutable(&pat);
+                        prologue.push(Stmt::Let {
+                            pat,
+                            init: Some(init),
+                            otherwise: None,
+                            span,
+                        });
+                    }
                 }
             }
         }
@@ -297,7 +340,7 @@ pub(crate) fn lower_fn_body(
         _ => mk(ExprKind::Error, Ty::Never, def.span),
     };
     f.record_opaque_return(def.span);
-    f.finish(params, value)
+    (f.finish(params, value), view_meta)
 }
 
 /// Lower a constant expression; `None` when it had errors.
@@ -925,6 +968,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             | ExprKind::HasComponent { .. }
             | ExprKind::ResourceRow { .. }
             | ExprKind::ModuleEvent(_)
+            | ExprKind::ModelHandle(_)
             | ExprKind::Error => {}
             ExprKind::Trap(_, Some(m)) => self.zonk_expr(m, reported),
         }

@@ -89,7 +89,8 @@ impl<'a> SubsetVisitor<'a> {
                 .last()
                 .is_some_and(|seg| seg.ident == "view")
             {
-                self.deny(attr.span(),
+                self.deny_number(
+                    attr.span(),
                     "#[view]",
                     "custom pixel renderers must stay in native Rust and be registered as host widgets",
                 );

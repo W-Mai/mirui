@@ -607,16 +607,7 @@ impl FnCx<'_, '_> {
     /// The laid-out model a reference type points at, through any number
     /// of references.
     fn handle_model(&self, ty: &Ty) -> Option<miril::hir::DefId> {
-        let Ty::Ref(_, mut inner) = ty.clone() else {
-            return None;
-        };
-        while let Ty::Ref(_, i) = *inner {
-            inner = i;
-        }
-        match *inner {
-            Ty::Adt(adt) if self.m.model_slots(adt).is_some() => Some(adt),
-            _ => None,
-        }
+        self.m.handle_model(ty)
     }
 
     /// Evaluate, for its effects only, an expression that denotes a model
@@ -624,7 +615,10 @@ impl FnCx<'_, '_> {
     /// call computing the handle still runs.
     pub(super) fn model_effects(&mut self, e: &Expr) -> R {
         match &e.kind {
-            ExprKind::Local(_) | ExprKind::ComponentRow { .. } | ExprKind::Static(_) => Ok(()),
+            ExprKind::Local(_)
+            | ExprKind::ComponentRow { .. }
+            | ExprKind::Static(_)
+            | ExprKind::ModelHandle(_) => Ok(()),
             ExprKind::Deref(x) | ExprKind::Ref(_, x) | ExprKind::Field(x, _) => {
                 self.model_effects(x)
             }
@@ -938,14 +932,16 @@ impl FnCx<'_, '_> {
         if let ExprKind::Field(base, i) = &e.kind
             && let Some((entity, adt)) = self.component_of(base)
         {
-            if matches!(self.m.repr(&e.ty), Ok(r) if r != super::boundary::Repr::Direct) {
+            if !self.m.is_plain_component_field(&e.ty)
+                && matches!(self.m.repr(&e.ty), Ok(r) if r != super::boundary::Repr::Direct)
+            {
                 return Err(format!(
                     "field #{i} of component `{}` is held in a form typed code does not read yet",
                     self.m.adt_name(adt)
                 ));
             }
             let comp = self.m.component_id(adt)?;
-            let field = self.component_field_offset(adt, *i)?;
+            let field = self.m.component_field_offset(adt, *i)?;
             let entity = self.local(entity)?.0;
             return Ok(Place::Component {
                 entity,
@@ -1201,14 +1197,26 @@ impl FnCx<'_, '_> {
     }
 
     fn expr_kind(&mut self, e: &Expr) -> R {
-        // A model handle carries no value: typed code reaches the model's
-        // one registered instance through its selector whichever handle it
-        // holds (a handler's installation argument is the instance's
-        // binding, see `capture_fn`).
-        if self.handle_model(&e.ty).is_some() {
+        // A model handle is the `ModelSlot` handle of the module's registered
+        // instance: storing it in a component field or `Option<&M>` lets
+        // Section 20 views resolve watched slots at runtime.
+        if let Some(adt) = self.handle_model(&e.ty) {
             self.model_effects(e)?;
-            let n = self.slots(&e.ty)?;
-            return self.push_slots(vec![ConstSlot::Unit; usize::from(n)]);
+            let selector = self
+                .m
+                .model_slots(adt)
+                .ok_or("model without a schema")?
+                .selector;
+            self.m.module.row_access = self
+                .m
+                .module
+                .row_access
+                .union(mirvm::format::CapabilityMask::ECS_SYSTEMS);
+            return self.emit(
+                Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+                0,
+                1,
+            );
         }
         self.expr_body(e)
     }
@@ -1400,6 +1408,23 @@ impl FnCx<'_, '_> {
                     self.emit(Inst::new(Op::LoadEventSlot, 0, i), 0, 1)?;
                 }
                 Ok(())
+            }
+            ExprKind::ModelHandle(adt) => {
+                let selector = self
+                    .m
+                    .model_slots(*adt)
+                    .ok_or("model without a schema")?
+                    .selector;
+                self.m.module.row_access = self
+                    .m
+                    .module
+                    .row_access
+                    .union(mirvm::format::CapabilityMask::ECS_SYSTEMS);
+                self.emit(
+                    Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+                    0,
+                    1,
+                )
             }
             ExprKind::Break { label, value } => {
                 let i = self.loop_index(*label)?;
@@ -2365,9 +2390,12 @@ impl FnCx<'_, '_> {
         let mut count = 0u16;
         for i in 0..fields {
             let ty = self.m.adt_field_ty(adt, i as u32).ok_or("struct field")?;
+            if what == "component" && self.m.is_plain_component_field(&ty) {
+                count += self.slots(&ty)?;
+                continue;
+            }
             count += match self.m.repr(&ty) {
                 Ok(super::boundary::Repr::Direct) => 1,
-                Err(_) if what == "component" => self.slots(&ty)?,
                 _ => {
                     return Err(format!(
                         "field #{i} of {what} `{}` is held in a form typed code does not handle yet",
@@ -2379,30 +2407,17 @@ impl FnCx<'_, '_> {
         u8::try_from(count).map_err(|_| format!("too many {what} fields"))
     }
 
-    /// The schema index of field `i` of a module-local component: a field
-    /// with a one-value form takes one schema field, a multi-slot plain
-    /// value one per slot.
-    fn component_field_offset(&mut self, adt: miril::hir::DefId, i: u32) -> R<u8> {
-        let mut offset = 0u16;
-        for j in 0..i {
-            let ty = self.m.adt_field_ty(adt, j).ok_or("struct field")?;
-            offset += match self.m.repr(&ty) {
-                Ok(_) => 1,
-                Err(_) => self.slots(&ty)?,
-            };
-        }
-        u8::try_from(offset).map_err(|_| "component field index".into())
-    }
-
     /// A shared borrow of a whole module component row: a reference to a
     /// copy of its fields, as a shared borrow of a boxed model field reads
     /// an unpacked copy.
     fn row_copy_ref(&mut self, entity: LocalId, adt: miril::hir::DefId) -> R {
         for i in 0..self.m.adt_field_count(adt) {
             let ty = self.m.adt_field_ty(adt, i as u32).ok_or("struct field")?;
+            if self.m.is_plain_component_field(&ty) {
+                continue;
+            }
             match self.m.repr(&ty) {
                 Ok(super::boundary::Repr::Direct) if self.slots(&ty)? == 1 => {}
-                Err(_) => {}
                 _ => {
                     return Err(format!(
                         "field #{i} of component `{}` is held in a form typed code does not read yet",
@@ -2440,18 +2455,7 @@ impl FnCx<'_, '_> {
     /// or `NATIVE_COMP_BIT` with the native import of a described
     /// component's `ComponentQuery`.
     fn query_operand(&mut self, comp: CompRef) -> R<u16> {
-        match comp {
-            CompRef::Local(adt) => self.m.component_id(adt),
-            CompRef::Native(c) => {
-                let i = self
-                    .m
-                    .import(c.namespace, c.id + c.desc.query_offset(), 0, 0)?;
-                if i >= mirui_schema::ecs::NATIVE_COMP_BIT {
-                    return Err("too many native imports for a query operand".into());
-                }
-                Ok(mirui_schema::ecs::NATIVE_COMP_BIT | i)
-            }
-        }
+        self.m.query_comp_operand(comp)
     }
 
     /// `for row in query`: open a cursor, then run `body` with each

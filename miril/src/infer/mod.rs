@@ -38,6 +38,7 @@ mod system;
 mod traits;
 mod ui;
 mod unify;
+mod view;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use syn::ext::IdentExt;
@@ -51,7 +52,7 @@ use crate::hir::{Crate, DefId, DefKind, ItemNode};
 use crate::resolve_names::{ExternRes, Lang, Ns, Res, Resolver, path_segments};
 use crate::thir::ty::{ExternTy, ModelTy};
 use crate::thir::{
-    AdtDef, AdtKind, ConstDef, ConstValue, FieldDef, FnDef, FnId, Program, Ty, VariantDef,
+    AdtDef, AdtKind, ConstDef, ConstValue, FieldDef, FnDef, FnId, Program, Ty, VariantDef, ViewDef,
 };
 use unify::Vars;
 
@@ -202,6 +203,7 @@ pub fn check_crate(
         queue: VecDeque::new(),
         consts: HashMap::new(),
         const_defs: Vec::new(),
+        views: Vec::new(),
         next_promoted: krate.defs.len() as u32,
         macros: krate.macro_table(),
         opaque: Default::default(),
@@ -226,6 +228,7 @@ pub fn check_crate(
             .map(|f| f.expect("lowered"))
             .collect(),
         consts: std::mem::take(&mut cx.const_defs),
+        views: std::mem::take(&mut cx.views),
     };
     cx.finish_generics(&mut program);
     Some(program)
@@ -251,6 +254,7 @@ pub(crate) struct Cx<'a> {
     mono: mono::MonoState,
     consts: HashMap<DefId, ConstState>,
     const_defs: Vec<ConstDef>,
+    views: Vec<ViewDef>,
     /// The id the next promoted borrow takes as a constant of its own,
     /// past every item of the crate.
     next_promoted: u32,
@@ -631,12 +635,13 @@ impl<'a> Cx<'a> {
             syn::Type::Macro(m) if m.mac.path.is_ident("model") => {
                 // `model!(owned Child)`: the model type itself, which its
                 // owner holds; `model!(Name)`: a handle to a registered
-                // instance, `&Name` (the model is changed through its
-                // methods, whatever the handle's place).
+                // instance, `&Name`; `model!(optional Name)`: `Option<&Name>`.
                 let mut tokens: Vec<proc_macro2::TokenTree> =
                     m.mac.tokens.clone().into_iter().collect();
                 let owned = matches!(tokens.first(), Some(proc_macro2::TokenTree::Ident(i)) if i == "owned");
-                if owned {
+                let optional = !owned
+                    && matches!(tokens.first(), Some(proc_macro2::TokenTree::Ident(i)) if i == "optional");
+                if owned || optional {
                     tokens.remove(0);
                 }
                 let stream: proc_macro2::TokenStream = tokens.into_iter().collect();
@@ -644,10 +649,15 @@ impl<'a> Cx<'a> {
                     Ok(path) => {
                         let ty = self.lower_path_ty(module, self_ty, &path, file, vars);
                         if let Ty::Model(m) = ty {
-                            return Ty::Model(ModelTy {
+                            let inner = Ty::Model(ModelTy {
                                 prepared: false,
                                 ..m
                             });
+                            return if optional {
+                                Ty::Option(Box::new(inner))
+                            } else {
+                                inner
+                            };
                         }
                         if !matches!(&ty, Ty::Adt(a) if self.krate.def(*a).attrs.model)
                             && ty != Ty::Error
@@ -661,12 +671,18 @@ impl<'a> Cx<'a> {
                         }
                         if owned || ty == Ty::Error {
                             ty
+                        } else if optional {
+                            Ty::Option(Box::new(Ty::Ref(false, Box::new(ty))))
                         } else {
                             Ty::Ref(false, Box::new(ty))
                         }
                     }
                     Err(_) => {
-                        self.error(codes::UNKNOWN_TYPE, span, "expected `model!(Name)`");
+                        self.error(
+                            codes::UNKNOWN_TYPE,
+                            span,
+                            "expected `model!(Name)` or `model!(optional Name)`",
+                        );
                         Ty::Error
                     }
                 }
@@ -1370,6 +1386,23 @@ impl<'a> Cx<'a> {
             };
         };
         let self_ty = self.self_ty_of(item, instance);
+        if def.attrs.view {
+            let paint = self
+                .catalog
+                .find_type("mirui", "PaintCtx")
+                .map_or(Ty::Error, |d| {
+                    Ty::Ref(true, Box::new(self.extern_ty("mirui", d)))
+                });
+            let entity = self
+                .catalog
+                .find_type("mirui", "Entity")
+                .map_or(Ty::Error, |d| self.extern_ty("mirui", d));
+            return FnSig {
+                receiver: None,
+                params: vec![paint, entity],
+                ret: Ty::Unit,
+            };
+        }
         let mut receiver = None;
         let mut params = Vec::new();
         for input in &sig.inputs {
@@ -1569,10 +1602,33 @@ impl<'a> Cx<'a> {
         let sig = self.fn_sig_inner(item, self_ty.as_ref());
         let def = self.krate.def(item);
         let resolved_self = self.self_ty_of(item, self_ty.as_ref());
-        let body = match self.take_opaque_body(item, self_ty.as_ref()) {
-            Some(b) => b,
+        let (body, view_meta) = match self.take_opaque_body(item, self_ty.as_ref()) {
+            Some(b) => (b, None),
             None => expr::lower_fn_body(self, item, resolved_self.clone(), &sig),
         };
+        if let Some(meta) = view_meta {
+            if self.views.iter().any(|v| v.name == meta.name) {
+                self.diags.push(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_ITEM,
+                        def.span,
+                        format!("duplicate `#[view]` name `{}`", meta.name),
+                    )
+                    .help("give each `#[view]` in a module a distinct `name = \"...\"`"),
+                );
+            } else {
+                self.views.push(ViewDef {
+                    def: item,
+                    func: id,
+                    name: meta.name,
+                    component: meta.component,
+                    priority: meta.priority,
+                    layout_invalidation: meta.layout_invalidation,
+                    query_deps: meta.query_deps,
+                    watches: meta.watches,
+                });
+            }
+        }
         let model = resolved_self.as_ref().and_then(|t| match t {
             Ty::Adt(a) if self.krate.def(*a).attrs.model => Some(*a),
             _ => None,

@@ -88,6 +88,20 @@ pub struct CodegenFn {
     pub code: Vec<Inst>,
 }
 
+/// A generated `#[view]` ready for MRVM Section 20.
+#[derive(Clone, Debug)]
+pub struct CodegenView {
+    pub name: String,
+    pub component: u16,
+    /// Index into [`CodegenModule::functions`].
+    pub fn_idx: u16,
+    pub priority: u8,
+    pub invalidation: u8,
+    /// Wire component ids (native ids index [`CodegenModule::native_imports`]).
+    pub query_deps: Vec<u16>,
+    pub watches: Vec<mirvm::format::ViewModelWatch>,
+}
+
 /// Generated functions and the tables their code refers to.
 ///
 /// Operand spaces: `PushConst` indexes [`Self::consts`]; `ConstLoad` /
@@ -110,6 +124,8 @@ pub struct CodegenModule {
     /// Blueprints of typed `#[compose]` functions; their ops index
     /// [`Self::functions`] and `MountBlueprint` indexes this table.
     pub blueprints: Vec<Vec<mirvm::format::BlueprintOp>>,
+    /// Views of typed `#[view]` functions for Section 20.
+    pub views: Vec<CodegenView>,
     /// World access native calls need beyond their imports' own: a query
     /// row passed as a `&self` / `&mut self` receiver is read or changed
     /// in the World.
@@ -318,10 +334,114 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         }
     }
     if errors.is_empty() {
+        for v in &program.views {
+            match compile_view(&mut cx, v) {
+                Ok(view) => cx.module.views.push(view),
+                Err(e) => errors.push(format!("view `{}`: {e}", v.name)),
+            }
+        }
+    }
+    if errors.is_empty() {
         Ok(cx.module)
     } else {
         Err(errors)
     }
+}
+
+fn compile_view(cx: &mut ModCx<'_>, v: &miril::thir::ViewDef) -> Result<CodegenView, String> {
+    use miril::thir::ViewWatchField;
+    use mirvm::format::{ViewModelWatch, ViewSchema};
+
+    let component = cx.component_id(v.component)?;
+    let fn_idx = cx.fn_index(v.func)?;
+    let invalidation = if v.layout_invalidation {
+        ViewSchema::LAYOUT
+    } else {
+        ViewSchema::VISUAL
+    };
+    let mut query_deps = Vec::with_capacity(v.query_deps.len());
+    for &dep in &v.query_deps {
+        let wire = cx.query_comp_operand(dep)?;
+        if !query_deps.contains(&wire) {
+            query_deps.push(wire);
+        }
+    }
+    let mut watches = Vec::with_capacity(v.watches.len());
+    for w in &v.watches {
+        let ms = cx
+            .model_slots(w.model)
+            .ok_or_else(|| format!("model `{}` has no schema", cx.adt_name(w.model)))?
+            .clone();
+        let model_id = u16::from(ms.selector);
+        let (flags, source) = match w.component_field {
+            Some(cf) => (
+                if w.optional {
+                    ViewModelWatch::OPTIONAL
+                } else {
+                    0
+                },
+                u16::from(cx.component_field_offset(v.component, cf)?),
+            ),
+            None => (ViewModelWatch::MODULE_MODEL, model_id),
+        };
+        let adt = cx
+            .program()
+            .adt(w.model)
+            .ok_or_else(|| format!("unknown model `{}`", cx.adt_name(w.model)))?;
+        match w.field {
+            ViewWatchField::Field(fi) => {
+                let base = ms
+                    .fields
+                    .get(fi as usize)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| {
+                        format!(
+                            "watched field #{fi} of `{}` has no schema slot",
+                            cx.adt_name(w.model)
+                        )
+                    })?;
+                let fty = &adt.variants[0].fields[fi as usize].ty;
+                let width = if cx.repr(fty).is_ok() {
+                    1
+                } else {
+                    cx.slots(fty)?
+                };
+                for j in 0..width {
+                    watches.push(ViewModelWatch {
+                        flags,
+                        source,
+                        model: model_id,
+                        field: base + j,
+                    });
+                }
+            }
+            ViewWatchField::WatchRevision(wi) => {
+                let idx = adt.variants[0].fields.len() + wi as usize;
+                let base = ms.fields.get(idx).copied().flatten().ok_or_else(|| {
+                    format!(
+                        "watch revision #{wi} of `{}` has no schema slot",
+                        cx.adt_name(w.model)
+                    )
+                })?;
+                watches.push(ViewModelWatch {
+                    flags,
+                    source,
+                    model: model_id,
+                    field: base,
+                });
+            }
+        }
+    }
+    Ok(CodegenView {
+        name: v.name.clone(),
+        component,
+        fn_idx,
+        priority: v.priority,
+        invalidation,
+        query_deps,
+        watches,
+    })
 }
 
 /// Give `id` an entry with one `Val` per argument and result when role
@@ -331,7 +451,12 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
 fn add_role_entry(cx: &mut ModCx<'_>, id: FnId) -> Result<(), String> {
     let def = cx.program().func(id);
     let method = cx.model_receiver(def).is_some();
-    if def.prelude || def.compose || !(method || def.model.is_none() && def.self_ty.is_none()) {
+    let is_view = cx.program().views.iter().any(|v| v.func == id);
+    if def.prelude
+        || def.compose
+        || is_view
+        || !(method || def.model.is_none() && def.self_ty.is_none())
+    {
         return Ok(());
     }
     let skip = usize::from(method);
@@ -432,6 +557,59 @@ impl<'p> ModCx<'p> {
             .get(&adt)
             .copied()
             .ok_or_else(|| format!("`{}` is not a component of this module", self.adt_name(adt)))
+    }
+
+    /// The laid-out model a reference type points at, through any number of
+    /// references.
+    pub fn handle_model(&self, ty: &Ty) -> Option<DefId> {
+        let Ty::Ref(_, mut inner) = ty.clone() else {
+            return None;
+        };
+        while let Ty::Ref(_, i) = *inner {
+            inner = i;
+        }
+        match *inner {
+            Ty::Adt(adt) if self.model_slots(adt).is_some() => Some(adt),
+            _ => None,
+        }
+    }
+
+    /// Whether a module-local component stores a field of type `ty` as plain
+    /// consecutive slots (`PLAIN_COMPONENT_FIELD`) rather than one boxed `Val`.
+    pub fn is_plain_component_field(&self, ty: &Ty) -> bool {
+        self.repr(ty).is_err()
+            || matches!(ty, Ty::Option(inner) if self.handle_model(inner).is_some())
+    }
+
+    /// The schema index of field `i` of a module-local component: a field
+    /// with a one-value form takes one schema field, a plain value one per
+    /// slot.
+    pub fn component_field_offset(&self, adt: DefId, i: u32) -> Result<u8, String> {
+        let mut offset = 0u16;
+        for j in 0..i {
+            let ty = self.adt_field_ty(adt, j).ok_or("struct field")?;
+            offset += if self.is_plain_component_field(&ty) {
+                self.slots(&ty)?
+            } else {
+                1
+            };
+        }
+        u8::try_from(offset).map_err(|_| "component field index".into())
+    }
+
+    /// Wire operand for a local or described component in queries and Section
+    /// 20 `query_deps`.
+    pub fn query_comp_operand(&mut self, comp: miril::thir::CompRef) -> Result<u16, String> {
+        match comp {
+            miril::thir::CompRef::Local(adt) => self.component_id(adt),
+            miril::thir::CompRef::Native(c) => {
+                let i = self.import(c.namespace, c.id + c.desc.query_offset(), 0, 0)?;
+                if i >= mirui_schema::ecs::NATIVE_COMP_BIT {
+                    return Err("too many native imports for a query operand".into());
+                }
+                Ok(mirui_schema::ecs::NATIVE_COMP_BIT | i)
+            }
+        }
     }
 
     /// `(model, selector, &mut self)` of a method of a laid-out model.
@@ -777,6 +955,7 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::HasComponent { .. }
         | ExprKind::ResourceRow { .. }
         | ExprKind::ModuleEvent(_)
+        | ExprKind::ModelHandle(_)
         | ExprKind::Error => {}
         ExprKind::Trap(_, Some(m)) => go(m),
         ExprKind::Query { body, .. } => go(body),
@@ -1191,6 +1370,13 @@ impl CodegenModule {
                     Op::CallN | Op::PushFn => inst.imm = fn_of(inst.imm)?,
                     Op::NativeCall => inst.imm = imports[usize::from(inst.imm)],
                     Op::MountBlueprint => inst.imm = blueprints[usize::from(inst.imm)],
+                    Op::QueryOpen | Op::QueryWith | Op::QueryWithout | Op::HasComponent
+                        if inst.imm & mirui_schema::ecs::NATIVE_COMP_BIT != 0
+                            && inst.imm & mirui_schema::ecs::BUILTIN_COMP_BIT == 0 =>
+                    {
+                        let idx = usize::from(inst.imm & !mirui_schema::ecs::NATIVE_COMP_BIT);
+                        inst.imm = mirui_schema::ecs::NATIVE_COMP_BIT | imports[idx];
+                    }
                     _ => {}
                 }
             }
@@ -1213,6 +1399,33 @@ impl CodegenModule {
                 flags: f.flags,
                 slots,
                 code,
+            });
+        }
+        for v in &self.views {
+            let name_str_idx = builder.add_str(&v.name);
+            let fn_idx = fn_of(v.fn_idx)?;
+            let query_deps = v
+                .query_deps
+                .iter()
+                .map(|&dep| {
+                    if dep & mirui_schema::ecs::NATIVE_COMP_BIT != 0
+                        && dep & mirui_schema::ecs::BUILTIN_COMP_BIT == 0
+                    {
+                        let idx = usize::from(dep & !mirui_schema::ecs::NATIVE_COMP_BIT);
+                        mirui_schema::ecs::NATIVE_COMP_BIT | imports[idx]
+                    } else {
+                        dep
+                    }
+                })
+                .collect();
+            builder.add_view(mirvm::format::ViewSchema {
+                name_str_idx,
+                component: v.component,
+                fn_idx,
+                priority: v.priority,
+                invalidation: v.invalidation,
+                query_deps,
+                watches: v.watches.clone(),
             });
         }
         Ok(emitted)

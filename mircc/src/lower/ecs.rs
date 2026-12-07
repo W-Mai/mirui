@@ -2006,9 +2006,23 @@ impl FnCompiler<'_> {
                     .filter(|_| call.args.len() == 1)
                     .and_then(super::registered_view)
                     .is_some_and(|name| self.lowerer.is_niche(&name));
-                if !declared {
+                let is_typed_view = self.lowerer.typed.is_some()
+                    && call.args.len() == 1
+                    && is_view_factory_call(&call.args[0]);
+                if !declared && !is_typed_view {
                     return Err(invalid(
-                        "VM installers register only a module's `ui!(compose Name)` with with_widget",
+                        "VM installers register only a module's `ui!(compose Name)` or `#[view]` with with_widget",
+                    ));
+                }
+                return Ok(true);
+            }
+            "add_view" | "with_view" if self.lowerer.typed.is_some() => {
+                let valid = call.args.len() == 1
+                    && (is_view_factory_call(&call.args[0])
+                        || matches!(&call.args[0], Expr::Path(_)));
+                if !valid {
+                    return Err(invalid(
+                        "VM installers register views with `my_view::view()` or `my_view`",
                     ));
                 }
                 return Ok(true);
@@ -2097,4 +2111,22 @@ impl FnCompiler<'_> {
             }
         }
     }
+}
+
+fn is_view_factory_call(expr: &Expr) -> bool {
+    let Expr::Call(call) = expr else {
+        return false;
+    };
+    if !call.args.is_empty() {
+        return false;
+    }
+    let Expr::Path(path) = call.func.as_ref() else {
+        return false;
+    };
+    path.path.segments.len() >= 2
+        && path
+            .path
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "view")
 }

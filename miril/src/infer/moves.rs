@@ -449,6 +449,7 @@ impl Checker<'_, '_> {
             | ExprKind::ResourceRow { .. }
             | ExprKind::HasComponent { .. }
             | ExprKind::ModuleEvent(_)
+            | ExprKind::ModelHandle(_)
             | ExprKind::Error => {}
         }
         if matches!(e.ty, Ty::Never) {

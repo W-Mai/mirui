@@ -112,6 +112,7 @@ fn program(fns: Vec<FnDef>) -> Program {
         adts: vec![point_adt(), shape_adt()],
         fns,
         consts: Vec::new(),
+        views: Vec::new(),
     }
 }
 
@@ -754,6 +755,7 @@ fn consts_and_statics() {
                 is_static: true,
             },
         ],
+        views: Vec::new(),
     };
     let m = gen_verified(&program);
     assert_eq!(listing(&m, "k"), ["PushConst i32 100000", "Ret"]);

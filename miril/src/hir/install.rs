@@ -149,10 +149,22 @@ impl Registrations<'_> {
                 }
             }
             "with_widget" => {
-                let registered = m.args.len() == 1
+                // `ui!(compose Name)` registers niches at load time;
+                // `path::view()` registers module `#[view]`s from Section 20
+                // when the module loads.
+                let is_niche = m.args.len() == 1
                     && matches!(&m.args[0], Expr::Macro(mac)
                         if mac.mac.path.segments.last().is_some_and(|s| s.ident == "ui"));
-                if !registered {
+                let is_view = factory("view").is_some_and(|(_, args)| args.is_empty());
+                if !is_niche && !is_view {
+                    self.ok = false;
+                }
+                syn::parse_quote_spanned!(sp=> ())
+            }
+            "add_view" | "with_view" => {
+                let is_view_call = factory("view").is_some_and(|(_, args)| args.is_empty());
+                let is_view_path = m.args.len() == 1 && matches!(&m.args[0], Expr::Path(_));
+                if !is_view_call && !is_view_path {
                     self.ok = false;
                 }
                 syn::parse_quote_spanned!(sp=> ())
