@@ -156,6 +156,9 @@ pub fn check_source(
 fn described_widgets(
     catalog: &dyn ApiCatalog,
 ) -> BTreeMap<String, crate::hir::compose::WidgetShape> {
+    let framework_common = catalog
+        .description("mirui")
+        .map_or(&[][..], |d| d.common_props);
     let mut out = BTreeMap::new();
     for d in catalog.descriptions() {
         for w in d.widgets {
@@ -165,6 +168,7 @@ fn described_widgets(
                         .props
                         .iter()
                         .chain(d.common_props)
+                        .chain(framework_common)
                         .map(|p| p.name.to_string())
                         .collect(),
                 });

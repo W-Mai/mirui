@@ -465,6 +465,7 @@ crate::native_manifest! {
         crate::ui::style::classes::replace_classes,
         crate::ui::style::classes::replace_class_str,
         crate::ui::style::transitions::install_ui_transitions,
+        crate::ui::style::transitions::install_field_transition,
         crate::ui::style::transitions::install_ui_presence,
         crate::ui::property::set_bounded_text,
         crate::ui::widgets::page_view::insert_page_view,

@@ -226,6 +226,78 @@ impl<C: crate::ecs::Component, V: crate::anim::Animatable> DirectFieldProperty<C
     }
 }
 
+/// Apply a described `#[property]` field update with a component-field
+/// `animate:` transition when `V: Animatable` (preferred over
+/// [`ApplyPlainField`] via autoref specialization on `(&property)`).
+#[doc(hidden)]
+pub trait ApplyAnimatedField<V> {
+    fn __mirui_apply_with_transition(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        field: &str,
+        value: V,
+        animate: bool,
+    );
+}
+
+impl<C: crate::ecs::Component, V: crate::anim::Animatable> ApplyAnimatedField<V>
+    for DirectFieldProperty<C, V>
+{
+    fn __mirui_apply_with_transition(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        field: &str,
+        value: V,
+        animate: bool,
+    ) {
+        if animate
+            && let Some(transition) = crate::ui::style::field_transition(world, entity, field)
+        {
+            crate::anim::PropertyAnimationPool::animate_field(
+                world,
+                entity,
+                self.slot_id,
+                (self.read, self.write),
+                value,
+                transition,
+                self.change,
+            );
+        } else {
+            crate::anim::write_field(world, entity, (self.read, self.write), value, self.change);
+        }
+    }
+}
+
+/// Fallback for non-`Animatable` `#[property]` fields.
+#[doc(hidden)]
+pub trait ApplyPlainField<V> {
+    fn __mirui_apply_with_transition(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        field: &str,
+        value: V,
+        animate: bool,
+    );
+}
+
+impl<C: crate::ecs::Component, V: PartialEq + 'static> ApplyPlainField<V>
+    for &DirectFieldProperty<C, V>
+{
+    fn __mirui_apply_with_transition(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        _field: &str,
+        value: V,
+        _animate: bool,
+    ) {
+        crate::anim::write_field(world, entity, (self.read, self.write), value, self.change);
+    }
+}
+
 #[doc(hidden)]
 pub struct AnimatedFieldProperty<C, V> {
     field: DirectFieldProperty<C, V>,

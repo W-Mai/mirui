@@ -319,9 +319,6 @@ impl<'a> Cx<'a> {
                     })
                     && (!page || page_route(w).is_some())
                     && w.enchants.iter().all(|e| self.component(e))
-                    // A transition keyed by a component field goes with
-                    // that field's `$` binding.
-                    && w.transitions.iter().all(|t| !t.slots.is_empty())
                     && lowered(w, &w.resolve(), shape)
                     && self.nodes(&w.children)
             }

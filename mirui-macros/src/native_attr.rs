@@ -3579,7 +3579,23 @@ fn widget_fragment(
                             #apply
                         }
                     },
-                    None => apply,
+                    None => quote! {
+                        #[allow(unused_imports)]
+                        use ::mirui::__macro_support::{
+                            ApplyAnimatedField as _, ApplyPlainField as _,
+                        };
+                        let __property = __world
+                            .get::<#ident>(__e)
+                            .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
+                            .#marker();
+                        (&__property).__mirui_apply_with_transition(
+                            __world,
+                            __e,
+                            #fname,
+                            __v,
+                            __mode == #p::PropMode::BindUpdate,
+                        );
+                    },
                 }
             }
             Some(FieldForm::Forward(value)) => {

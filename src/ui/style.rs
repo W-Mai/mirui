@@ -23,8 +23,12 @@ use crate::ui::widgets::TransformOrigin;
 use alloc::borrow::Cow;
 
 pub(crate) mod transitions;
+pub(crate) use transitions::field_transition;
 #[doc(hidden)]
-pub use transitions::{PresenceList, TransitionList, install_ui_presence, install_ui_transitions};
+pub use transitions::{
+    PresenceList, TransitionList, install_field_transition, install_ui_presence,
+    install_ui_transitions,
+};
 use transitions::{
     Presences, Transitions, install_inline_presence, install_inline_transitions, merge_presence,
     merge_transitions,

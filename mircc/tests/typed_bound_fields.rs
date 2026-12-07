@@ -10,8 +10,9 @@ mod support;
 
 use mircc::Compiler;
 use mirui::app::App;
-use mirui::ecs::World;
-use mirui::ui::IdMap;
+use mirui::ecs::{MonoClock, World};
+use mirui::types::Fixed;
+use mirui::ui::{IdMap, Style};
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use mirvm::{Module, Val};
 use support::Headless;
@@ -19,6 +20,7 @@ use support::Headless;
 /// A widget a native extension describes.
 mod ext_bound {
     use mirui::ecs::{Entity, World};
+    use mirui::types::Fixed;
     use mirui::ui::Prop;
     use mirui::ui::property::{Property, PropertyChange};
 
@@ -28,6 +30,10 @@ mod ext_bound {
     pub struct Meter {
         #[property]
         pub level: i32,
+        #[property]
+        pub fill: Fixed,
+        #[property]
+        pub tag: String,
         #[property(Tint)]
         pub tint: i32,
         pub label: Prop<i32>,
@@ -41,6 +47,8 @@ mod ext_bound {
         fn default() -> Self {
             Self {
                 level: 0,
+                fill: Fixed::ZERO,
+                tag: String::new(),
                 tint: 0,
                 label: Prop::from(0),
                 plain: 0,
@@ -95,6 +103,7 @@ macro_rules! fixture {
 
 fixture! {
     use ext_bound::Meter;
+    use mirui::anim::ease;
 
     #[model(export)]
     pub struct Gauge {
@@ -127,6 +136,27 @@ fixture! {
                     line_height: 9,
                     width: 40,
                     height: 10,
+                )
+            }
+        }
+    }
+
+    #[compose(export)]
+    pub fn animated_panel(gauge: model!(Gauge)) -> Entity {
+        ui! {
+            Column {
+                Meter (
+                    id: "anim_meter",
+                    level: $ gauge.level(),
+                    fill: $ Fixed::from_int(gauge.level() * 10),
+                    tag: $ if gauge.level() > 5 { String::from("hi") } else { String::from("lo") },
+                    width: $ 40 + gauge.level() * 4,
+                    height: 10,
+                    animate: (
+                        level = Transition::tween(120, &ease::LINEAR),
+                        fill = SNAPPY,
+                        width = SMOOTH,
+                    ),
                 )
             }
         }
@@ -210,16 +240,133 @@ fn bound_fields_follow_their_values_like_native() {
     }
 }
 
+#[test]
+fn animated_component_fields_match_native() {
+    let module = typed_module();
+    assert!(
+        module
+            .view()
+            .unwrap()
+            .find_function("animated_panel#spawn")
+            .is_some(),
+        "the typed pipeline owns `animated_panel`"
+    );
+
+    let mut native: Headless = App::headless(160, 60);
+    native.with_default_widgets().with_default_systems();
+    native.world.insert_resource(MonoClock::manual(0));
+    let native_root = native.spawn_root().id();
+    let gauge = native.add_model(module::Gauge::new()).finish();
+    native.compose(native_root, module::animated_panel(gauge.clone()));
+
+    let mut vm: Headless = App::headless(160, 60);
+    vm.with_default_widgets().with_default_systems();
+    vm.world.insert_resource(MonoClock::manual(0));
+    match vm.world.resource_mut::<VmRuntime>() {
+        Some(rt) => rt
+            .registry
+            .register_native::<ext_bound::ExtBound>()
+            .unwrap(),
+        None => vm.world.insert_resource(
+            VmRuntime::new()
+                .with_native_api::<ext_bound::ExtBound>()
+                .unwrap(),
+        ),
+    }
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    let slot = vm.module_model_slot(id, "Gauge").unwrap();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "animated_panel", &[]).unwrap();
+
+    let snapshot = |world: &World| {
+        let entity = world
+            .resource::<IdMap>()
+            .unwrap()
+            .get("anim_meter")
+            .unwrap();
+        let m = world.get::<ext_bound::Meter>(entity).unwrap();
+        let width = world.get::<Style>(entity).unwrap().layout.width;
+        (m.level, m.fill, m.tag.clone(), width)
+    };
+
+    native.step();
+    vm.step();
+    // Initial mount snaps immediately rather than animating from Default.
+    let initial = snapshot(&native.world);
+    assert_eq!(initial.0, 3);
+    assert_eq!(initial.1, Fixed::from_int(30));
+    assert_eq!(initial.2, "lo");
+    assert_eq!(initial, snapshot(&vm.world), "initial mount");
+
+    // Raise to 15 and step through the linear + spring transitions.
+    mirui::__macro_support::with_world_scope(&mut native.world, || gauge.raise(15));
+    vm.call_model_method(id, slot, "raise", &[Val::i32(15)])
+        .unwrap();
+
+    let mut saw_mid_level = false;
+    let mut saw_mid_fill = false;
+    for step in 0..8 {
+        for app in [&mut native, &mut vm] {
+            app.world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .advance_ms(30);
+            app.step();
+        }
+        let n = snapshot(&native.world);
+        let v = snapshot(&vm.world);
+        assert_eq!(n, v, "raise(15) step {step}");
+        if n.0 > 3 && n.0 < 15 {
+            saw_mid_level = true;
+        }
+        if n.1 > Fixed::from_int(30) && n.1 < Fixed::from_int(150) {
+            saw_mid_fill = true;
+        }
+        // Retarget mid-flight on step 2.
+        if step == 2 {
+            mirui::__macro_support::with_world_scope(&mut native.world, || gauge.raise(6));
+            vm.call_model_method(id, slot, "raise", &[Val::i32(6)])
+                .unwrap();
+        }
+    }
+    assert!(saw_mid_level, "expected interpolated `level` frame");
+    assert!(saw_mid_fill, "expected interpolated `fill` frame");
+
+    // Advance until both transitions settle at target 6.
+    for _ in 0..20 {
+        for app in [&mut native, &mut vm] {
+            app.world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .advance_ms(40);
+            app.step();
+        }
+    }
+    let settled = snapshot(&native.world);
+    assert_eq!(settled.0, 6);
+    assert_eq!(settled.1, Fixed::from_int(60));
+    assert_eq!(settled.2, "hi");
+    assert_eq!(settled, snapshot(&vm.world), "settled");
+}
+
 /// A described widget has the fields its component declares, written as
 /// native code writes them (`field = value.into()`): `rotate` is no field
-/// of `Meter`, and an integer literal does not convert into a `u32`.
+/// of `Meter`, an integer literal does not convert into a `u32`, and
+/// `animate:` on a static component field is rejected as in native `ui!`.
 #[test]
 fn field_writes_native_code_rejects_are_rejected() {
     use mirui::api::NativeApi;
     let compiler = Compiler::new()
         .with_new_pipeline()
         .with_api(ext_bound::ExtBound::description());
-    for (attr, expected) in [("rotate: 3", "`rotate`"), ("count: 3", "u32")] {
+    for (attr, expected) in [
+        ("rotate: 3", "`rotate`"),
+        ("count: 3", "u32"),
+        (
+            "level: 5, animate: (level = SNAPPY)",
+            "requires a reactive field binding",
+        ),
+    ] {
         let source = format!(
             "use ext_bound::Meter;
             #[compose(export)] pub fn panel() -> Entity {{ ui! {{ Meter ({attr}) }} }}"

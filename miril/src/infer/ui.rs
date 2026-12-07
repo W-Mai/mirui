@@ -1198,6 +1198,23 @@ impl FnCx<'_, '_> {
                 .descriptions()
                 .iter()
                 .find_map(|d| catalog.find_prop(d.namespace, &name, prop))
+                .or_else(|| {
+                    catalog
+                        .find_callable(
+                            FRAMEWORK,
+                            &mut |c| matches!(c, CallableRef::CommonPropApply(p) if p.name == prop),
+                        )
+                        .and_then(|e| match e.item {
+                            CallableRef::CommonPropApply(p) => {
+                                Some(mirui_schema::api::CatalogEntry {
+                                    namespace: e.namespace,
+                                    id: e.id,
+                                    item: p,
+                                })
+                            }
+                            _ => None,
+                        })
+                })
                 .and_then(|e| Some((e, catalog.callable(e.namespace, e.id?)?)))
             else {
                 self.error(
@@ -1660,17 +1677,52 @@ impl FnCx<'_, '_> {
             ));
         }
         if !w.transitions.is_empty() {
-            let transitions = crate::style_expand::transition_array(&w.transitions)
-                .expect("the typed `#[compose]` predicate admits built-in animation slots");
-            out.extend(self.native_step(
-                "ui::style::install_ui_transitions",
-                vec![
-                    StepArg::Widget,
-                    StepArg::Value(Box::new(syn::parse_quote!(&#transitions))),
-                ],
-                &[parent, entity],
-                span,
-            ));
+            let (builtin, custom): (Vec<_>, Vec<_>) = w
+                .transitions
+                .iter()
+                .cloned()
+                .partition(|t| !t.slots.is_empty());
+            if !builtin.is_empty() {
+                let transitions = crate::style_expand::transition_array(&builtin)
+                    .expect("built-in animation slots");
+                out.extend(self.native_step(
+                    "ui::style::install_ui_transitions",
+                    vec![
+                        StepArg::Widget,
+                        StepArg::Value(Box::new(syn::parse_quote!(&#transitions))),
+                    ],
+                    &[parent, entity],
+                    span,
+                ));
+            }
+            for entry in &custom {
+                let key = entry.key.to_string();
+                let has_bound = plan
+                    .authored()
+                    .any(|(a, _)| a.name == key && matches!(a.class, Class::BoundField));
+                if !has_bound {
+                    let at = self.span(&entry.key);
+                    self.error(
+                        codes::MACRO_EXPANSION,
+                        at,
+                        format!(
+                            "animation key `{key}` requires a reactive field binding `{key}: ${{ ... }}` on this component"
+                        ),
+                    );
+                    continue;
+                }
+                let key_lit = syn::LitStr::new(&key, entry.key.span());
+                out.extend(self.native_step(
+                    "ui::style::install_field_transition",
+                    vec![
+                        StepArg::Widget,
+                        StepArg::Value(Box::new(syn::parse_quote!(#key_lit))),
+                        StepArg::Into(&entry.value),
+                    ],
+                    &[parent, entity],
+                    span,
+                ));
+            }
         }
         // Its `[..]` list, which the native expansion inserts before
         // applying its style: a described component through its attach

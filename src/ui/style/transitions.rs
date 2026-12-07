@@ -135,6 +135,48 @@ pub fn install_ui_transitions(
     });
 }
 
+/// Custom component-field transitions declared by `animate: (field = transition)`
+/// on a described component widget.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FieldTransitions {
+    entries: Vec<(alloc::string::String, Transition)>,
+}
+
+/// Look up the transition declared for component field `field` on `entity`.
+pub(crate) fn field_transition(world: &World, entity: Entity, field: &str) -> Option<Transition> {
+    world.get::<FieldTransitions>(entity).and_then(|ft| {
+        ft.entries
+            .iter()
+            .find_map(|(name, transition)| (name == field).then_some(*transition))
+    })
+}
+
+/// Install a component-field `animate: (field = transition)` declaration on `entity`.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style", no_panic = "World::insert skips a dead entity")]
+pub fn install_field_transition(
+    world: &mut World,
+    entity: Entity,
+    field: &str,
+    transition: Transition,
+) {
+    if let Some(ft) = world.get_mut::<FieldTransitions>(entity) {
+        if let Some((_, existing)) = ft.entries.iter_mut().find(|(name, _)| name == field) {
+            *existing = transition;
+        } else {
+            ft.entries
+                .push((alloc::string::String::from(field), transition));
+        }
+    } else {
+        world.insert(
+            entity,
+            FieldTransitions {
+                entries: alloc::vec![(alloc::string::String::from(field), transition)],
+            },
+        );
+    }
+}
+
 pub(super) type Presences = Cow<'static, [(PresencePhase, Presence)]>;
 
 /// Stack scratch for composing rules in descending precedence order.
