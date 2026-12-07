@@ -1600,3 +1600,91 @@ fn erased_page_inserts_run_like_native() {
     assert!(w.get::<NavigationStack<Route>>(a).is_none());
     assert!(w.get::<PageView<Route>>(b).is_none());
 }
+
+/// Typed code can call `Theme::id().as_str()`, `Theme::name()`,
+/// `Theme::description()`, `Theme::info()`, `ThemeId::new()`, construct
+/// `ParagraphStyle` with struct-update fields, and use `Fixed64` `+`/`-`.
+#[test]
+fn theme_id_as_str_paragraph_fields_and_fixed64_match_native() {
+    use mirui::types::Fixed64;
+    use mirui::ui::theme::Theme;
+    use mirui::ui::widgets::{Text, TextAlign, TextVerticalAlign, TextWrap};
+
+    const SRC: &str = r#"
+        use mirui::prelude::*;
+        use mirui::types::Fixed64;
+        use mirui::ui::theme::{Theme, ThemeId};
+        use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextVerticalAlign, TextWrap};
+
+        fn compact_label() -> ParagraphStyle {
+            ParagraphStyle {
+                wrap: TextWrap::NoWrap,
+                align: TextAlign::Center,
+                vertical_align: TextVerticalAlign::Center,
+                max_lines: Some(1),
+                ..ParagraphStyle::default()
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            ui! {
+                Column {
+                    Text ("init", id: "out", paragraph: compact_label())
+                }
+            }
+        }
+
+        #[system(export)]
+        pub fn report(theme: res!(Theme), q: query!(Entity, mut Text)) {
+            let is_light = theme.id().as_str() == "light";
+            let same_const = theme.id().as_str() == ThemeId::new("light").as_str();
+            let info = theme.info();
+            let delta = (Fixed64::from_int(10) + Fixed64::from_int(5) - Fixed64::from_int(3)).to_int();
+            let msg = format!(
+                "{}|{}|{}|{}|{}|{}|{}",
+                theme.id().as_str(),
+                theme.name(),
+                theme.description(),
+                info.id.as_str(),
+                is_light,
+                same_const,
+                delta,
+            );
+            for (_e, mut text) in q {
+                let _ = text.try_set_str(&msg);
+            }
+        }
+    "#;
+
+    let out = compiler()
+        .compile_str(SRC)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut vm: Headless = App::headless(64, 48);
+    vm.with_default_widgets();
+    vm.world.insert_resource(Theme::light());
+    let root = vm.spawn_root().id();
+    let handle = vm.load_module(&module).expect("load");
+    VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
+    vm.add_system(handle.system("report").unwrap());
+    vm.step();
+
+    let out_e = entity(&vm.world, "out");
+    let text = vm.world.get::<Text>(out_e).unwrap();
+    let light = Theme::light();
+    let delta = (Fixed64::from_int(10) + Fixed64::from_int(5) - Fixed64::from_int(3)).to_int();
+    let expected = format!(
+        "{}|{}|{}|{}|true|true|{}",
+        light.id().as_str(),
+        light.name(),
+        light.description(),
+        light.info().id.as_str(),
+        delta
+    );
+    assert_eq!(text.resolve(None).as_ref(), expected);
+    assert_eq!(text.paragraph().wrap, TextWrap::NoWrap);
+    assert_eq!(text.paragraph().align, TextAlign::Center);
+    assert_eq!(text.paragraph().vertical_align, TextVerticalAlign::Center);
+    assert_eq!(text.paragraph().max_lines, Some(1));
+}

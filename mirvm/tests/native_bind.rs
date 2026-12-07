@@ -1463,6 +1463,14 @@ fn fixed64_api_through_thunks() {
         slots,
     );
     let sum = call(&r, add, &[sum, zero].concat(), slots);
+    let diff = call(
+        &r,
+        method(&r, "mirui", "Fixed64", "sub"),
+        &[sum.clone(), from_fixed.clone()].concat(),
+        slots,
+    );
+    let diff_fixed = call(&r, method(&r, "mirui", "Fixed64", "to_fixed"), &diff, 1);
+    assert_eq!(diff_fixed[0].as_fixed().unwrap().to_int(), 3);
     let fixed = call(&r, method(&r, "mirui", "Fixed64", "to_fixed"), &sum, 1);
     let native = Fixed64::from_fixed(Fixed::from_int(2)) + Fixed64::from_int(3) + Fixed64::ZERO;
     assert_eq!(fixed[0].as_fixed().unwrap(), native.to_fixed());
@@ -3442,6 +3450,238 @@ fn paragraph_style_builds_through_its_described_builders() {
             .with_overflow(TextOverflow::Ellipsis)
             .with_max_lines(2)
             .with_line_height(18)
+    );
+}
+
+#[test]
+fn paragraph_style_fields_get_and_set_through_thunks() {
+    use mirui::ui::widgets::text::{
+        ParagraphStyle, ShapingPolicy, TextAlign, TextDirection, TextOverflow, TextVerticalAlign,
+        TextWrap,
+    };
+    use mirvm::native::NativeHandles;
+
+    let r = registry();
+    let mut handles = HandleTable::new();
+    let mut call_h = |index: u32, args: &[Val], out_len: usize| {
+        let mut out = vec![Val::UNIT; out_len];
+        let mut cx = NativeCx::pure().with_handles(&mut handles);
+        r.call(index, &mut cx, args, &mut out).unwrap();
+        out
+    };
+    let ps = |name: &str| method(&r, "mirui", "ParagraphStyle", name);
+    let style = call_h(ps("new"), &[], 1)[0];
+
+    let style = call_h(
+        ps("set_wrap"),
+        &[style, Val::u32(TextWrap::NoWrap as u32)],
+        1,
+    )[0];
+    let style = call_h(
+        ps("set_align"),
+        &[style, Val::u32(TextAlign::End as u32)],
+        1,
+    )[0];
+    let style = call_h(
+        ps("set_vertical_align"),
+        &[style, Val::u32(TextVerticalAlign::Center as u32)],
+        1,
+    )[0];
+    let style = call_h(
+        ps("set_overflow"),
+        &[style, Val::u32(TextOverflow::Ellipsis as u32)],
+        1,
+    )[0];
+    let style = call_h(ps("set_max_lines"), &[style, Val::u32(1), Val::u32(3)], 1)[0];
+    let style = call_h(
+        ps("set_line_height"),
+        &[style, Val::u32(1), Val::fixed(Fixed::from_int(22))],
+        1,
+    )[0];
+    let style = call_h(
+        ps("set_letter_spacing"),
+        &[style, Val::fixed(Fixed::HALF)],
+        1,
+    )[0];
+    let style = call_h(
+        ps("set_word_spacing"),
+        &[style, Val::fixed(Fixed::from_int(2))],
+        1,
+    )[0];
+    let style = call_h(
+        ps("set_direction"),
+        &[style, Val::u32(TextDirection::RightToLeft as u32)],
+        1,
+    )[0];
+    let style = call_h(
+        ps("set_shaping"),
+        &[style, Val::u32(ShapingPolicy::Required as u32)],
+        1,
+    )[0];
+
+    assert_eq!(
+        call_h(ps("wrap"), &[style], 1),
+        [Val::u32(TextWrap::NoWrap as u32)]
+    );
+    assert_eq!(
+        call_h(ps("align"), &[style], 1),
+        [Val::u32(TextAlign::End as u32)]
+    );
+    assert_eq!(
+        call_h(ps("vertical_align"), &[style], 1),
+        [Val::u32(TextVerticalAlign::Center as u32)]
+    );
+    assert_eq!(
+        call_h(ps("overflow"), &[style], 1),
+        [Val::u32(TextOverflow::Ellipsis as u32)]
+    );
+    assert_eq!(
+        call_h(ps("max_lines"), &[style], 2),
+        [Val::u32(1), Val::u32(3)]
+    );
+    assert_eq!(
+        call_h(ps("line_height"), &[style], 2),
+        [Val::u32(1), Val::fixed(Fixed::from_int(22))]
+    );
+    assert_eq!(
+        call_h(ps("letter_spacing"), &[style], 1),
+        [Val::fixed(Fixed::HALF)]
+    );
+    assert_eq!(
+        call_h(ps("word_spacing"), &[style], 1),
+        [Val::fixed(Fixed::from_int(2))]
+    );
+    assert_eq!(
+        call_h(ps("direction"), &[style], 1),
+        [Val::u32(TextDirection::RightToLeft as u32)]
+    );
+    assert_eq!(
+        call_h(ps("shaping"), &[style], 1),
+        [Val::u32(ShapingPolicy::Required as u32)]
+    );
+
+    let got = handles
+        .get(style)
+        .unwrap()
+        .downcast_ref::<ParagraphStyle>()
+        .unwrap()
+        .clone();
+    assert_eq!(got.wrap, TextWrap::NoWrap);
+    assert_eq!(got.align, TextAlign::End);
+    assert_eq!(got.vertical_align, TextVerticalAlign::Center);
+    assert_eq!(got.overflow, TextOverflow::Ellipsis);
+    assert_eq!(got.max_lines, Some(3));
+    assert_eq!(got.line_height, Some(Fixed::from_int(22)));
+    assert_eq!(got.letter_spacing, Fixed::HALF);
+    assert_eq!(got.word_spacing, Fixed::from_int(2));
+    assert_eq!(got.direction, TextDirection::RightToLeft);
+    assert_eq!(got.shaping, ShapingPolicy::Required);
+}
+
+#[test]
+fn theme_identity_and_metadata_accessors_run_through_thunks() {
+    use mirui::ui::theme::{Theme, ThemeId, ThemeInfo};
+    use mirvm::native::NativeHandles;
+
+    let r = registry();
+    let mut handles = HandleTable::new();
+    let mut strings = Strings(Vec::new());
+
+    let dark_id = method(&r, "mirui", "Theme", "dark");
+    let light_id = method(&r, "mirui", "Theme", "light");
+    let theme_id = method(&r, "mirui", "Theme", "id");
+    let theme_info = method(&r, "mirui", "Theme", "info");
+    let theme_name = method(&r, "mirui", "Theme", "name");
+    let theme_desc = method(&r, "mirui", "Theme", "description");
+    let with_info = method(&r, "mirui", "Theme", "with_info");
+    let id_as_str = method(&r, "mirui", "ThemeId", "as_str");
+    let id_from_owned = method(&r, "mirui", "ThemeId", "from_owned");
+    let info_from_owned = method(&r, "mirui", "ThemeInfo", "from_owned");
+    assert!(
+        r.find_method("mirui", "ThemeId", "new").is_some(),
+        "ThemeId::new should be described"
+    );
+
+    let run = |handles: &mut HandleTable,
+               strings: &mut Strings,
+               idx: u32,
+               args: &[Val],
+               out_len: usize| {
+        let mut out = vec![Val::UNIT; out_len];
+        let mut cx = NativeCx::pure().with_handles(handles).with_strings(strings);
+        r.call(idx, &mut cx, args, &mut out).unwrap();
+        out
+    };
+
+    for (ctor, expected) in [(dark_id, Theme::dark()), (light_id, Theme::light())] {
+        let theme = run(&mut handles, &mut strings, ctor, &[], 1)[0];
+        let id = run(&mut handles, &mut strings, theme_id, &[theme], 1)[0];
+        let id_str = run(&mut handles, &mut strings, id_as_str, &[id], 1)[0];
+        let name_str = run(&mut handles, &mut strings, theme_name, &[theme], 1)[0];
+        let desc_str = run(&mut handles, &mut strings, theme_desc, &[theme], 1)[0];
+        let info = run(&mut handles, &mut strings, theme_info, &[theme], 3);
+        let info_id_str = run(&mut handles, &mut strings, id_as_str, &[info[0]], 1)[0];
+
+        assert_eq!(strings.read(id_str).unwrap(), expected.id().as_str());
+        assert_eq!(strings.read(name_str).unwrap(), expected.name());
+        assert_eq!(strings.read(desc_str).unwrap(), expected.description());
+        assert_eq!(
+            strings.read(info_id_str).unwrap(),
+            expected.info().id.as_str()
+        );
+        assert_eq!(
+            strings.read(info[1]).unwrap(),
+            expected.info().name.as_ref()
+        );
+        assert_eq!(
+            strings.read(info[2]).unwrap(),
+            expected.info().description.as_ref()
+        );
+    }
+
+    // Custom owned ThemeInfo round-trip through Theme::with_info -> id/name/description.
+    let s_id = strings.alloc("glass").unwrap();
+    let s_name = strings.alloc("Glass").unwrap();
+    let s_desc = strings.alloc("Frosted surface palette").unwrap();
+    let custom_id = run(&mut handles, &mut strings, id_from_owned, &[s_id], 1)[0];
+    let custom_info = run(
+        &mut handles,
+        &mut strings,
+        info_from_owned,
+        &[custom_id, s_name, s_desc],
+        3,
+    );
+    let dark = run(&mut handles, &mut strings, dark_id, &[], 1)[0];
+    let custom_theme = run(
+        &mut handles,
+        &mut strings,
+        with_info,
+        &[dark, custom_info[0], custom_info[1], custom_info[2]],
+        1,
+    )[0];
+    let got_id = run(&mut handles, &mut strings, theme_id, &[custom_theme], 1)[0];
+    let got_id_str = run(&mut handles, &mut strings, id_as_str, &[got_id], 1)[0];
+    let got_name = run(&mut handles, &mut strings, theme_name, &[custom_theme], 1)[0];
+    let got_desc = run(&mut handles, &mut strings, theme_desc, &[custom_theme], 1)[0];
+    assert_eq!(strings.read(got_id_str).unwrap(), "glass");
+    assert_eq!(strings.read(got_name).unwrap(), "Glass");
+    assert_eq!(strings.read(got_desc).unwrap(), "Frosted surface palette");
+    assert_eq!(
+        *handles
+            .get(got_id)
+            .unwrap()
+            .downcast_ref::<ThemeId>()
+            .unwrap(),
+        ThemeId::from_owned("glass")
+    );
+    let got_theme = handles
+        .get(custom_theme)
+        .unwrap()
+        .downcast_ref::<Theme>()
+        .unwrap();
+    assert_eq!(
+        *got_theme.info(),
+        ThemeInfo::from_owned("glass", "Glass", "Frosted surface palette")
     );
 }
 

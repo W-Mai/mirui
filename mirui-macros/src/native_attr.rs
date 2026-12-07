@@ -761,6 +761,16 @@ enum Target {
     PreparedNew(Box<Type>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetMode {
+    /// Owned value `T` or `&'static str` encoded via `<Ret as ApiValue>::write`.
+    Owned,
+    /// Borrowed `&str` written directly into a string slot via `NativeAbi::put_str`.
+    CopyStr,
+    /// Shared reference `&T` cloned into owned `T` inside the receiver borrow.
+    CloneRef,
+}
+
 struct Callable {
     name: String,
     recv: Recv,
@@ -779,6 +789,7 @@ struct Callable {
     /// Associated const of the fragment that fails when the thunk is used.
     panic_gate: Option<Ident>,
     ret: Type,
+    ret_mode: RetMode,
     caps: u8,
     is_const: bool,
     /// The method's one type parameter: the return type of its closure
@@ -902,18 +913,38 @@ fn analyze_sig(
             "a described function takes at most one closure and no `World` parameter beside it",
         ));
     }
-    let ret = match &sig.output {
+    let raw_ret = match &sig.output {
         ReturnType::Default => syn::parse_quote!(()),
         ReturnType::Type(_, t) => (**t).clone(),
     };
-    if matches!(ret, Type::ImplTrait(_))
-        || (matches!(ret, Type::Reference(_)) && !is_static_str(&ret))
-    {
-        return Err(Error::new(
-            ret.span(),
-            "native thunks return owned values; mark this item `#[native(skip)]`",
-        ));
-    }
+    let (ret, ret_mode) = match &raw_ret {
+        Type::ImplTrait(_) => {
+            return Err(Error::new(
+                raw_ret.span(),
+                "native thunks return owned values; mark this item `#[native(skip)]`",
+            ));
+        }
+        Type::Reference(_) if is_static_str(&raw_ret) => (raw_ret, RetMode::Owned),
+        Type::Reference(r) if r.mutability.is_none() && is_str_ref(&raw_ret) => {
+            if closures > 0 {
+                return Err(Error::new(
+                    raw_ret.span(),
+                    "a described function with a closure argument cannot return a borrowed `&str`",
+                ));
+            }
+            (raw_ret, RetMode::CopyStr)
+        }
+        Type::Reference(r) if r.mutability.is_none() && !matches!(&*r.elem, Type::Slice(_)) => {
+            ((*r.elem).clone(), RetMode::CloneRef)
+        }
+        Type::Reference(_) => {
+            return Err(Error::new(
+                raw_ret.span(),
+                "native thunks return owned values; mark this item `#[native(skip)]`",
+            ));
+        }
+        _ => (raw_ret, RetMode::Owned),
+    };
     Ok(Callable {
         name: sig.ident.to_string(),
         recv,
@@ -925,6 +956,7 @@ fn analyze_sig(
         deferred: false,
         panic_gate: None,
         ret,
+        ret_mode,
         caps,
         is_const: sig.constness.is_some(),
         generic,
@@ -1372,39 +1404,73 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     let checks = precheck_tokens(c, target)?;
     let name = format_ident!("{}", c.name);
     let ret = &c.ret;
+    let wrap_ret = |expr: TokenStream| -> TokenStream {
+        match c.ret_mode {
+            RetMode::Owned => expr,
+            RetMode::CopyStr => quote!(__A::put_str(__cx, #expr)?),
+            RetMode::CloneRef => {
+                if d {
+                    let cd = codec(ret, d);
+                    quote!(#cd::clone_value(#expr))
+                } else {
+                    quote!(::core::clone::Clone::clone(#expr))
+                }
+            }
+        }
+    };
     let call = match target {
         Target::Path(path) if borrowed => {
             let st = recv_ty.as_ref().expect("receiver type");
             let (cd, sl) = (codec(st, d), slots_of(st, d));
             let all = core::iter::once(quote!(__recv)).chain(call_args);
+            let raw = quote!(#path::#name(#(#all),*));
             let args = quote!(&__args[__recv_at..__recv_at + #sl]);
             if has_closure && c.recv == Recv::RefMut {
                 // A generic result's closure writes past the receiver slots,
                 // which `__with_mut_cx` holds.
+                let inner = wrap_ret(raw);
                 quote! {
                     {
                         let (__recv_out, __out) = __out.split_at_mut(#sl);
                         #cd::__with_mut_cx::<__A, _>(__cx, #args, __recv_at, __recv_out, |__recv, __cx| {
-                            #path::#name(#(#all),*)
+                            #inner
                         })?
                     }
                 }
             } else if has_closure {
+                let inner = wrap_ret(raw);
                 quote! {
                     #cd::__with_ref_cx::<__A, _>(__cx, #args, __recv_at, |__recv, __cx| {
-                        #path::#name(#(#all),*)
+                        #inner
                     })?
                 }
+            } else if c.ret_mode == RetMode::CopyStr && c.recv == Recv::RefMut {
+                quote! {
+                    {
+                        let (__recv_out, _) = __out.split_at_mut(#sl);
+                        #cd::__with_mut_cx::<__A, _>(__cx, #args, __recv_at, __recv_out, |__recv, __cx| {
+                            __A::put_str(__cx, #raw)
+                        })??
+                    }
+                }
+            } else if c.ret_mode == RetMode::CopyStr {
+                quote! {
+                    #cd::__with_ref_cx::<__A, _>(__cx, #args, __recv_at, |__recv, __cx| {
+                        __A::put_str(__cx, #raw)
+                    })??
+                }
             } else if c.recv == Recv::RefMut {
+                let inner = wrap_ret(raw);
                 quote! {
                     #cd::__with_mut::<__A, _>(__cx, #args, __recv_at, &mut __out[..#sl], |__recv| {
-                        #path::#name(#(#all),*)
+                        #inner
                     })?
                 }
             } else {
+                let inner = wrap_ret(raw);
                 quote! {
                     #cd::__with_ref::<__A, _>(__cx, #args, __recv_at, |__recv| {
-                        #path::#name(#(#all),*)
+                        #inner
                     })?
                 }
             }
@@ -1419,17 +1485,17 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 Recv::RefMut => Some(quote!(&mut __recv)),
             };
             let all = recv.into_iter().chain(call_args);
-            quote!(#path::#name(#(#all),*))
+            wrap_ret(quote!(#path::#name(#(#all),*)))
         }
-        Target::Handle(_) | Target::Prepared(_) => quote!(__recv.#name(#(#call_args),*)),
+        Target::Handle(_) | Target::Prepared(_) => wrap_ret(quote!(__recv.#name(#(#call_args),*))),
         Target::PreparedNew(raw) => quote!(<#raw>::#name(#(#call_args),*)),
         Target::Free => {
             let turbofish = c.turbofish.as_ref().map(|args| quote!(::<#args>));
-            quote!(#name #turbofish(#(#call_args),*))
+            wrap_ret(quote!(#name #turbofish(#(#call_args),*)))
         }
-        Target::Commands(None) => quote!(__A::commands(__cx)?.#name(#(#call_args),*)),
+        Target::Commands(None) => wrap_ret(quote!(__A::commands(__cx)?.#name(#(#call_args),*))),
         Target::Commands(Some(accessor)) => {
-            quote!(__A::commands(__cx)?.#accessor().#name(#(#call_args),*))
+            wrap_ret(quote!(__A::commands(__cx)?.#accessor().#name(#(#call_args),*)))
         }
     };
     let write_back = if write_recv && borrowed {
@@ -1508,6 +1574,35 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             #[allow(unused_mut, unused_assignments)]
             let mut __o = 0usize;
             #write_back
+            Ok(())
+        });
+    }
+    if c.ret_mode == RetMode::CopyStr {
+        let in_out = if in_out_writes.is_empty() {
+            quote!()
+        } else {
+            quote! {
+                __o += 1usize;
+                #(#in_out_writes)*
+            }
+        };
+        return Ok(quote! {
+            #gate
+            #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
+            #p::__check_slots::<__A>(#out_recv + 1usize #(+ #in_out_slots)*, __out.len())?;
+            #[allow(unused_mut, unused_variables, unused_assignments)]
+            let mut __at = 0usize;
+            #(#decode)*
+            #checks
+            #trap_slot
+            let __r: __A::Slot = #call;
+            #give_back
+            #trap_check
+            #[allow(unused_mut, unused_assignments)]
+            let mut __o = 0usize;
+            #write_back
+            __out[__o] = __r;
+            #in_out
             Ok(())
         });
     }

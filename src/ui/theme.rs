@@ -195,7 +195,6 @@ pub struct ThemeId(Cow<'static, str>);
 
 #[mirui::native]
 impl ThemeId {
-    #[native(skip)]
     pub const fn new(value: &'static str) -> Self {
         Self(Cow::Borrowed(value))
     }
@@ -204,7 +203,6 @@ impl ThemeId {
         Self(Cow::Owned(value.into()))
     }
 
-    #[native(skip)]
     pub fn as_str(&self) -> &str {
         self.0.as_ref()
     }
@@ -390,22 +388,18 @@ impl Theme {
         }
     }
 
-    #[native(skip)]
     pub fn info(&self) -> &ThemeInfo {
         &self.info
     }
 
-    #[native(skip)]
     pub fn id(&self) -> &ThemeId {
         &self.info.id
     }
 
-    #[native(skip)]
     pub fn name(&self) -> &str {
         self.info.name.as_ref()
     }
 
-    #[native(skip)]
     pub fn description(&self) -> &str {
         self.info.description.as_ref()
     }
@@ -612,6 +606,7 @@ impl From<&ThemeId> for ThemeSource {
     }
 }
 
+#[mirui::native]
 impl From<&'static str> for ThemeSource {
     fn from(id: &'static str) -> Self {
         Self::Id(id.into())
