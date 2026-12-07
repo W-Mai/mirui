@@ -12,10 +12,10 @@ The dynamic module stack shares one parser and one ABI table with statically com
 
 | Crate | Role | Target Profile |
 | --- | --- | --- |
-| **`mirui-schema`** | Canonical widget, style, property, event, easing, color-token, and extension IDs plus a deterministic 64-bit `schema_abi_fingerprint()` | `#![no_std]` |
-| **`miril`** | Shared `syn` + `xrune` frontend parsing `#[model]`, `#[compose]`, `style!`, and `ui!` into one normalized IR | Host / build / proc-macro |
-| **`mircc`** | Safe-subset Rust compiler (`mircc::Compiler` + `mircc` CLI) lowering `miril` IR into verified `MRVM` bytecode and typed `.bind.rs` host bindings | `std` & `wasm32` |
-| **`mirvm`** | `#![no_std]` bytecode verifier, `ModulePackage` `.mirx` packager, `ModuleResourcesPlugin`, `mirvm::mount` / `try_mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` (optional `std`) |
+| **`mirui-schema`** | Canonical widget, style, property, event, easing, color-token, and icon IDs, deterministic `schema_abi_fingerprint()`, and the `ApiDescription` / `ApiCatalog` native API contract (`.mrapi` wire format & per-namespace fingerprints) | `#![no_std]` |
+| **`miril`** | Shared `syn` + `xrune` frontend, HIR/name resolution, type inference against `ApiCatalog`, and THIR lowering for `#[model]`, `#[compose]`, `#[view]`, `style!`, and `ui!` | Host / build / proc-macro |
+| **`mircc`** | Typed safe-subset Rust compiler (`mircc::Compiler` + `mircc` CLI) lowering THIR into verified `MRVM` bytecode and typed `.bind.rs` host bindings | `std` & `wasm32` |
+| **`mirvm`** | `#![no_std]` single-pass bytecode verifier, native API linker, `ModulePackage` `.mirx` packager, `ModuleResourcesPlugin`, `mirvm::mount` / `try_mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` (optional `std`) |
 | **`mirx`** | Checked binary container holding the `MODULE` chunk alongside co-packaged `FONT`, `IMAGE`, `FRAMES`, `VECTOR`, and `META` i18n overlays | `#![no_std]` |
 
 ## Dual-mode authoring {#dual-mode-authoring}
@@ -72,7 +72,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
-A model `new()` is not run in a dynamic module: it ends with a struct literal whose fields are compile-time constants, and the only statements before it prepare owned `TextDocument` values.
+A model's `new()` initializer runs when the module instantiates (and initializes newly added or retyped fields on hot reload). Models support `#[observe]` fields, `#[model(persistence(key = "..."))]` with `#[persist]` fields, `#[model(change = C, watch(...))]` named change revisions, `#[effects]` methods, owned sub-models (`model!(owned Child)`), `ModelList<Item>`, `TextDocument`, and generic framework models such as `NavigationPath<R>`.
 
 ### Responsive layout, presence, and navigation {#responsive-motion}
 
@@ -154,7 +154,6 @@ Each instance is expanded at compile time. A declaration is visible to the modul
 
 - A slot declared twice, or under `if` with a runtime condition, `match`, or `walk`.
 - A fill under `match`, a runtime `if`, or a runtime `walk`.
-- Parameter types other than `i32`, `u32`, `bool`, `Fixed`, `Dimension`, `String`, and `&'static str`.
 - A parameter value read once from a model. Pass a constant or a composition parameter, or declare the parameter `prop!(T)` and pass `${ ... }`.
 - A declaration that instantiates itself.
 - `query!` or `com!` access to the declaration type.
@@ -202,34 +201,76 @@ pub fn panel(state: model!(Notes)) -> Entity {
 }
 ```
 
-Documents offer `read`, `len`, `is_empty`, `revision`, `capacity`, `set_text`, `set_capacity`, and `replace`. Only `revision` and `capacity` subscribe the running effect. `set_capacity` is bounded by `VerifyLimits::max_text_capacity`, and the error of a failed edit carries no fields: test it with `is_err()`. An event reaches an editor through `query!(TextEditing)`, with `read`, `len`, `is_empty`, `capacity`, and `set_text` through `query!(mut TextEditing)`.
+Documents offer `read`, `len`, `is_empty`, `revision`, `capacity`, `set_text`, `set_capacity`, and `replace`. Only `revision` and `capacity` subscribe the running effect. `set_capacity` is bounded by `VerifyLimits::max_text_capacity`, and failed edits return `Result<_, TextEditError>`. An event reaches an editor through `query!(TextEditing)`, with `read`, `len`, `is_empty`, `capacity`, and `set_text` through `query!(mut TextEditing)`.
 
 `TextEditing::Changed` carries `len`; `TextEditing::Submitted` carries nothing. `TextInput` has no `text` or `value` attribute. A document keeps its content across a hot reload when the model field keeps its name. Documents are not part of the host bindings of an exported model.
 
-### Supported Rust subset and fail-fast denylist {#subset-denylist}
+### Supported Rust language & UI surface {#subset-denylist}
 
-`mircc` enforces a deterministic safe subset before emitting any bytecode:
+`mircc` type-checks dynamic modules against `mirui`'s `ApiCatalog` and enforces a deterministic safe subset before emitting bytecode:
 
-- **Supported**: `#[model(export)]` structs and `impl` blocks, `#[compose(export)]`, `#[timer]`, `const style! { ... }` presets, `ui!` trees (`Column`, `Row`, `Stack`, `Text`, `Button`, `Image`, `Slider`, `Switch`, `Checkbox`, `ProgressBar`, `LazyList`, etc.), `${ ... }` reactive expressions, `@width` / `@(width, height)` responsive layout queries, `walk range with idx`, `if` / `match` / loops, `i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / enums / `Option` / `Result`, `format_args!`, `t!("key")`, multi-file `mod sub;` graphs, and host `ExtensionSchema` widgets/events.
-- **Rejected at compile time**: `unsafe` blocks/functions/traits, raw pointers, `extern` / FFI items, `async` / `await`, `std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`, arbitrary trait impls, and non-subset macros. Compilation fails immediately with a clear diagnostic and never writes untrusted bytecode.
-- **Reactive `walk`**: the range is `0..count` or `0..=last`, rows are identified by index, and `by` accepts only the loop variable. As in native builds, a reactive `walk` needs a widget parent inside a reactive `walk` body, a cached `if` branch, or a reactive `match` arm.
-- **Native spellings only**: attribute, event, field, and method names are the ones the native macros accept. `Image` and `Icon` have no reactive `color`; select between widgets with `if`. A spelling the native macros reject is reported with its line and column.
-- **Types**: operators, assignments, arguments, conditions, `if` / `match` branches, and patterns are type-checked against the module's declarations, with the error's line and column. Values the module does not declare, such as host model results, resources, and event payloads, are left unchecked.
+- **Rust language**: full value model (`bool`, `char`, `i8`–`i64`, `u8`–`u64`, `isize`/`usize`, `f32`/`f64`, `Fixed`, `Fixed64`, `Color`, `ColorToken`, `String`/`&str`, tuples, fixed arrays `[T; N]`, slices `&[T]`/`&mut [T]`, `BoundedVec<T, N>`, module-heap `Vec<T>` bounded by `VmLimits::heap_bytes`, structs, enums with payloads, `Option`, `Result`), generics, traits, inherent and trait `impl` blocks, non-escaping closures, zero-allocation iterator pipelines (`iter`, `iter_mut`, `enumerate`, `map`, `filter`, `zip`, `chain`, `flatten`, `Option` iteration, returned `impl Iterator`), `const` / `static` / `include_bytes!`, `format!` / `format_args!` / `t!` / `tr!` (including reactive `Phrase::get()` and `locale()`), `#[cfg(test)]` stripping, and multi-file `mod sub;` module graphs.
+- **UI & widgets**: `#[compose(export)]`, `const style! { ... }` presets, `ui!` trees across built-in widgets (`View`, `Row`, `Column`, `Scroll`, `Stack`, `Spacer`, `Text`, `Button`, `Image`, `Icon` with `mirui::ui::icons::ICON_*` assets, `ProgressBar`, `Slider`, `Switch`, `Checkbox`, `TextInput`, `TabBar`, `Canvas`, `MirrorOf`, `LazyList` with `on CreateCell` + `ListItem`, `PageView` and `NavigationStack` with `on CreatePage`), `id("...")`, `style:`, `class:`, `animate:`, `enter:`/`exit:`, `${ ... }` / `$ sig` reactive bindings, `@width` / `@height` responsive layout queries, `if` / `match` with pattern bindings, `walk`, and `ui!(compose Name)` slot declarations.
+- **Models, views, systems, and events**: `#[model(export)]` (with `#[observe]`, `#[model(persistence(key = "..."))]` / `#[persist]`, `#[model(change = C, watch(...))]`, `#[effects]`, owned sub-models, `ModelList<Item>`, `TextDocument`, and generic host models such as `NavigationPath<R>`), `#[view(component = C, ...)]` custom views (`paint!()`, `component!()`, `entity!()`, `res!()`, read-only `query!()`, model/watch invalidation, and zero-allocation helper functions taking `&Style`, `&Component`, or `&mut Component` rows), `#[system]`, `#[timer]`, `#[animate(component = ...)]`, `#[component]`, `#[install]`, `#[event]` handlers (named, inline closures, module-declared `#[event] struct` notifications, `LayoutNotification` such as `on SizeChanged`, and consumable `InputFallback` events such as `on Key` and `on TextCommitted`), and host extensions via `NativeApi`.
+- **Rejected at compile time / boundaries**: `unsafe` blocks/functions/traits, raw pointers, `extern` / FFI items, `async` / `await`, `std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`, `dyn Trait` objects, storing references inside structs or returning local references, direct `World` access, unsupported proc-macros, and undescribed collections (`ModelMap`, `ModelSet`). Compilation fails immediately with span diagnostics and actionable `help` notes without emitting bytecode.
+- **Native spellings & full type-checking**: every attribute, event, field, method, resource, and host model signature is statically type-checked against the registered `ApiCatalog` descriptions, matching native `mirui-macros` spellings.
 - **Host models**: as in native code, a `model!(Name)` that the module does not declare is imported with `use`.
 
 ### Enchants {#enchants}
 
-Use the bracket list on a UI node to attach built-in or host-registered components. Built-in enchants share a schema across native and dynamic modules.
+Use the bracket list on a UI node to attach built-in, module-local, or extension components. Built-in enchants share a schema across native and dynamic modules.
 
 | Area | Built-in enchants |
 | --- | --- |
 | Input, focus, and state | `IgnoreHitTest`, `HitTarget`, `Focusable`, `PointerFocus`, `UserState`, `TouchAction`, `InteractionFeedback`, `Hidden`, `InputBlocked` |
 | Layout and navigation | `RespectSafeArea`, `LayoutContainer`, `TabContent`, `ScrollConfig`, `ScrollOffset` |
-| Text | `Text`, `Placeholder` |
+| Text | `Text`, `Placeholder`, `TextEditing` |
 | Compositing and effects | `OffscreenRender`, `DropShadow`, `DropGlow`, `BackgroundBlur`, `FollowBounds`, `MirrorOf`, `TemporalMix` |
 | Transforms | `TransformOrigin`, `WidgetTransform`, `WidgetTransform3D` |
 
-The target fields on `DropShadow`, `DropGlow`, `FollowBounds`, `MirrorOf`, `TemporalMix`, and `TabContent` accept `id("name")` for a widget declared later in the tree. The runtime resolves those fields once the tree has registered its IDs. For custom enchants, declare the argument schema in `ExtensionSchema::enchants` for the compiler and register the same ID with `ModuleResourcesPlugin::with_enchant` in the host.
+The target fields on `DropShadow`, `DropGlow`, `FollowBounds`, `MirrorOf`, `TemporalMix`, and `TabContent` accept `id("name")` for a widget declared later in the tree. The runtime resolves those fields once the tree has registered its IDs.
+
+### Native API extensions {#native-extensions}
+
+Extend dynamic modules with custom value types, functions, components, widgets, events, resources, or commands using the same `NativeApi` contract `mirui` itself uses:
+
+1. Annotate extension items with `#[mirui::native(...)]` and collect them in `mirui::native_manifest!`:
+
+```rust,ignore
+use mirui::component;
+
+#[mirui::native(namespace = "my_ext", component)]
+#[component]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub level: u32,
+}
+
+#[mirui::native(namespace = "my_ext", path = "")]
+pub fn boost(x: u32) -> u32 {
+    x.saturating_mul(2)
+}
+
+mirui::native_manifest! {
+    pub MyExt;
+    namespace = "my_ext";
+    version = 1;
+    types: [Badge];
+    fns: [boost];
+    components: [Badge];
+}
+```
+
+2. Export a `.mrapi` description file for CLI builds (or pass `MyExt::description()` directly to `mircc::Compiler`):
+
+```rust,ignore
+mirui::api::write_description_file::<MyExt>("dist/my_ext.mrapi")?;
+```
+
+3. Compile modules against the extension (`Compiler::new().with_api(MyExt::description())`, `Compiler::new().with_api_file("dist/my_ext.mrapi")?`, or `mircc compile ... --extension dist/my_ext.mrapi`).
+4. Register the extension in the host via `ModuleResourcesPlugin::new().with_native_api::<MyExt>()` (or `VmRuntime::new().with_native_api::<MyExt>()?`).
+
+Every compiled module embeds `(namespace, version, fingerprint)` for each native API it depends on; loading fails before execution if the host omits an extension or registers an incompatible version.
 
 ### Module-local ECS {#module-ecs}
 
@@ -298,10 +339,11 @@ Configure a reusable `Compiler` once and call `compile_str`, `compile_file`, `co
 
 ```rust,ignore
 use mircc::Compiler;
+use mirui::api::NativeApi;
 
 let cc = Compiler::new()
     .with_module_name("hud");
-    // .with_extension(&MY_HOST_EXTENSION) // optional custom widgets/events
+    // .with_api(MyExt::description()) // or .with_api_file("dist/my_ext.mrapi")?
 
 let out = cc.compile_file("modules/hud.rs")?;
 println!(
@@ -322,9 +364,10 @@ cargo run -p mircc -- compile modules/hud.rs \
   --name hud \
   --out-mirx dist/hud.mirx \
   --out-bind src/generated/hud.bind.rs
+  # --extension dist/my_ext.mrapi
 
-# Fast subset & syntax check without emitting files
-cargo run -p mircc -- check modules/hud.rs
+# Fast type & subset check without emitting files
+cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
 
 # Inspect ABI fingerprint, capabilities, sections, and exports
 cargo run -p mircc -- inspect dist/hud.mirx
@@ -429,6 +472,8 @@ use mirvm::{MirvmAppExt, ModuleResourcesPlugin, mount};
 
 app.add_plugin(
     ModuleResourcesPlugin::new()
+        // Optional host extension APIs registered before modules link:
+        // .with_native_api::<MyExt>()
         // Static flash-resident or embedded .mirx (zero-copy borrow on &'static [u8])
         .with_mirx("hud", include_bytes!("../dist/hud.mirx").as_slice())
         // Or one-line desktop disk load + live hot-reload (std, non-wasm32):
@@ -481,13 +526,13 @@ Triggering a reload (via `.with_watched_file(...)`, `.watch_file(...)`, or `app.
 
 | Boundary | Guarantee |
 | --- | --- |
-| **Schema ABI fingerprint** | Every `MRVM` header embeds `mirui_schema::schema_abi_fingerprint()`; mismatched host/module tables fail verification immediately. |
+| **Schema & Native API fingerprints** | Every `MRVM` header embeds `mirui_schema::schema_abi_fingerprint()` and every native API dependency records `(namespace, version, fingerprint)`; mismatched host/module tables fail verification before execution. |
 | **Single-pass verifier & CRC32** | Validates header alignment, non-overlapping sections, duplicate sections, stack/local bounds, blueprint tree depth/cycles, and rejects forged `Entity` or handle constants. |
-| **Derived `CapabilityMask`** | Permissions (`UI_TREE`, `MODELS`, `HOST_READ`, `HOST_WRITE`, `BUNDLE_ASSETS`) are derived from actual opcodes and checked against `VerifyLimits::allowed_capabilities`—header claims are never trusted. |
+| **Derived `CapabilityMask`** | Permissions (`UI_TREE`, `MODELS`, `HOST_READ`, `HOST_WRITE`, `BUNDLE_ASSETS`, `ECS_SYSTEMS`) are derived from actual opcodes and checked against `VerifyLimits::allowed_capabilities`—header claims are never trusted. |
 | **Cross-module isolation** | Every module runs in its own namespace; reading or mutating another module's model slot returns `VmError::CrossModuleAccessDenied`. |
-| **Deterministic execution budgets** | Fixed-point arithmetic wraps without panicking; instruction fuel (`FuelExhausted`) and nested host-callback depth limits halt runaway scripts. |
-| **Zero-copy & zero-hot-alloc** | Static `.mirx` slices (`&'static [u8]`) are borrowed directly from flash without copying; steady-state reactive updates, formatting into bounded `Text` capacity, and enum/signal ops perform zero heap allocations. |
-| **Per-`World` isolation** | `VmRuntime` lives inside `App`'s `World` with zero global static state, so multiple headless or window `App` instances run safely in parallel. |
+| **Deterministic execution budgets & traps** | `VmLimits` bounds instruction fuel (`fuel_per_callback`), call depth (`max_call_depth`), value stack slots, `string_bytes`, `heap_bytes`, and `model_slots`. Out-of-bounds indexing, division by zero, `unwrap(None)`, and overflowing `Fixed` methods trap cleanly and discard staged commands without panicking the host. |
+| **Zero-copy & zero-hot-alloc** | Static `.mirx` slices (`&'static [u8]`) are borrowed directly from flash without copying; steady-state reactive updates, bounded `Text` formatting, iterator pipelines, and `&Component`/`&Style` view helpers perform zero heap allocations. |
+| **Per-`World` isolation** | `VmRuntime` lives inside `App`'s `World` with zero mutable shared runtime state, so multiple headless or window `App` instances run safely in parallel. |
 
 ### Native desktop hot-reload example {#native-example}
 

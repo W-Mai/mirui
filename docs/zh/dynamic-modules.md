@@ -12,10 +12,10 @@
 
 | Crate | 职责 | 目标环境 |
 | --- | --- | --- |
-| **`mirui-schema`** | 定义内置控件、样式、属性、事件、缓动、色板 Token 与扩展 Schema 的稳定数值 ID，以及确定性 64 位 `schema_abi_fingerprint()` | `#![no_std]` |
-| **`miril`** | 共享 `syn` + `xrune` 解析前端，将 `#[model]`、`#[compose]`、`style!`、`ui!` 规范化为统一中间表示 | 宿主 / 构建期 / proc-macro |
-| **`mircc`** | 安全 Rust 子集编译器（`mircc::Compiler` 与 `mircc` CLI），将 `miril` IR 降级为通过校验的 `MRVM` 字节码，并生成强类型 `.bind.rs` 宿主胶水 | `std` 与 `wasm32` |
-| **`mirvm`** | `#![no_std]` 单遍字节码 Verifier、`ModulePackage` `.mirx` 打包器、`ModuleResourcesPlugin`、`mirvm::mount` / `try_mount` 与每 `World` 独立的 `VmRuntime` | `#![no_std]` + `alloc`（可选 `std`） |
+| **`mirui-schema`** | 定义内置控件、样式、属性、事件、缓动、色板 Token 与图标的稳定数值 ID、确定性 64 位 `schema_abi_fingerprint()`，以及原生 API 描述契约 `ApiDescription` / `ApiCatalog`（`.mrapi` 线格式与按命名空间指纹） | `#![no_std]` |
+| **`miril`** | 共享 `syn` + `xrune` 解析前端，以及面向 `#[model]`、`#[compose]`、`#[view]`、`style!`、`ui!` 的 HIR/名称解析、基于 `ApiCatalog` 的类型推断与 THIR 降级 | 宿主 / 构建期 / proc-macro |
+| **`mircc`** | 强类型安全 Rust 子集编译器（`mircc::Compiler` 与 `mircc` CLI），将 THIR 降级为通过校验的 `MRVM` 字节码，并生成强类型 `.bind.rs` 宿主胶水 | `std` 与 `wasm32` |
+| **`mirvm`** | `#![no_std]` 单遍字节码 Verifier、原生 API 链接器、`ModulePackage` `.mirx` 打包器、`ModuleResourcesPlugin`、`mirvm::mount` / `try_mount` 与每 `World` 独立的 `VmRuntime` | `#![no_std]` + `alloc`（可选 `std`） |
 | **`mirx`** | 受检二进制容器，在单个文件内封装 `MODULE` 块以及同包的 `FONT`、`IMAGE`、`FRAMES`、`VECTOR` 与 `META` 多语言词表 | `#![no_std]` |
 
 ## 同源双模编写方式 {#dual-mode-authoring}
@@ -72,7 +72,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
-动态模块不执行模型的 `new()`：它以字段均为编译期常量的结构体字面量结尾，之前的语句只能用于准备所持有的 `TextDocument`。
+模块的 Model `new()` 初始化函数会在模块实例化时执行（热重载时也会为新增或改类型的字段重新初始化）。Model 支持 `#[observe]` 字段、`#[model(persistence(key = "..."))]` 与 `#[persist]` 持久化、`#[model(change = C, watch(...))]` 具名变更修订号、`#[effects]` 方法、拥有型子模型（`model!(owned Child)`）、`ModelList<Item>`、`TextDocument` 以及泛型框架模型（如 `NavigationPath<R>`）。
 
 ### 响应式布局、进退场与导航 {#responsive-motion}
 
@@ -154,7 +154,6 @@ pub fn panel(state: model!(State)) -> Entity {
 
 - 同一插槽声明两次，或声明在运行时条件的 `if`、`match`、`walk` 之下。
 - 填充写在 `match`、运行时 `if` 或运行时 `walk` 之下。
-- 参数类型超出 `i32`、`u32`、`bool`、`Fixed`、`Dimension`、`String`、`&'static str`。
 - 参数值从 Model 一次性读取。传常量或组合参数，或把参数声明为 `prop!(T)` 并传 `${ ... }`。
 - 声明实例化自身。
 - 以声明类型做 `query!` 或 `com!` 访问。
@@ -202,34 +201,76 @@ pub fn panel(state: model!(Notes)) -> Entity {
 }
 ```
 
-文档提供 `read`、`len`、`is_empty`、`revision`、`capacity`、`set_text`、`set_capacity` 和 `replace`。只有 `revision` 与 `capacity` 会让当前 effect 订阅。`set_capacity` 受 `VerifyLimits::max_text_capacity` 限制；编辑失败时的错误值不带字段，用 `is_err()` 判断。事件通过 `query!(TextEditing)` 访问编辑器，支持 `read`、`len`、`is_empty`、`capacity`，`set_text` 需要 `query!(mut TextEditing)`。
+文档提供 `read`、`len`、`is_empty`、`revision`、`capacity`、`set_text`、`set_capacity` 和 `replace`。只有 `revision` 与 `capacity` 会让当前 effect 订阅。`set_capacity` 受 `VerifyLimits::max_text_capacity` 限制；编辑失败返回 `Result<_, TextEditError>`。事件通过 `query!(TextEditing)` 访问编辑器，支持 `read`、`len`、`is_empty`、`capacity`，`set_text` 需要 `query!(mut TextEditing)`。
 
 `TextEditing::Changed` 携带 `len`，`TextEditing::Submitted` 不带数据。`TextInput` 没有 `text` 或 `value` 属性。热重载时，字段名不变的文档保留内容。导出模型的宿主绑定不包含文档字段。
 
-### 支持的 Rust 子集与编译期拦截清单 {#subset-denylist}
+### 支持的 Rust 语言与 UI 能力边界 {#subset-denylist}
 
-`mircc` 在生成字节码前执行严格的安全子集检查：
+`mircc` 依据 `mirui` 的 `ApiCatalog` 对动态模块执行完整静态类型检查，并在产出字节码前落实确定性安全边界：
 
-- **支持能力**：`#[model(export)]` 结构体与 `impl` 方法、`#[compose(export)]`、`#[timer]`、`const style! { ... }` 预设、完整 `ui!` 控件树（`Column`、`Row`、`Stack`、`Text`、`Button`、`Image`、`Slider`、`Switch`、`Checkbox`、`ProgressBar`、`LazyList` 等）、`${ ... }` 响应式绑定、`@width` / `@(width, height)` 响应式布局查询、`walk range with idx`、`if` / `match` / 循环、`i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / 枚举 / `Option` / `Result`、`format_args!`、`t!("key")`、多文件 `mod sub;` 模块图，以及宿主注册的 `ExtensionSchema` 自定义控件与事件。
-- **编译期直接拒绝**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、任意 Trait 实现及非子集宏。一旦命中立即报错中止，绝不产出不受信任的字节码。
-- **响应式 `walk`**：区间只能是 `0..count` 或 `0..=last`，行按下标识别，`by` 只接受循环变量本身。与原生构建一致，响应式 `walk` 体、缓存的 `if` 分支、响应式 `match` 分支内的响应式 `walk` 必须放在控件父节点之下。
-- **只接受原生写法**：属性、事件、字段和方法名与原生宏一致。`Image` 和 `Icon` 没有响应式 `color`，用 `if` 在控件间选择。原生宏不接受的写法会报出行号和列号。
-- **类型**：运算、赋值、实参、条件、`if` / `match` 分支类型与模式按模块内的声明做类型检查，错误带行号和列号。模块没有声明类型的值，例如宿主模型的返回值、资源和事件数据，不做检查。
+- **Rust 语言能力**：完整值模型（`bool`、`char`、`i8`–`i64`、`u8`–`u64`、`isize`/`usize`、`f32`/`f64`、`Fixed`、`Fixed64`、`Color`、`ColorToken`、`String`/`&str`、元组、定长数组 `[T; N]`、切片 `&[T]`/`&mut [T]`、`BoundedVec<T, N>`、受 `VmLimits::heap_bytes` 约束的模块堆 `Vec<T>`、结构体、带载荷枚举、`Option`、`Result`）、泛型、Trait、固有与 Trait `impl` 块、非逃逸闭包、零分配迭代器管道（`iter`、`iter_mut`、`enumerate`、`map`、`filter`、`zip`、`chain`、`flatten`、`Option` 遍历以及返回 `impl Iterator`）、`const` / `static` / `include_bytes!`、`format!` / `format_args!` / `t!` / `tr!`（含响应式 `Phrase::get()` 与 `locale()`）、自动剥离 `#[cfg(test)]` 以及多文件 `mod sub;` 模块图。
+- **UI 与内置控件**：`#[compose(export)]`、`const style! { ... }` 预设、覆盖全部内置控件的 `ui!` 树（`View`、`Row`、`Column`、`Scroll`、`Stack`、`Spacer`、`Text`、`Button`、`Image`、`Icon` 与 `mirui::ui::icons::ICON_*` 矢量图标、`ProgressBar`、`Slider`、`Switch`、`Checkbox`、`TextInput`、`TabBar`、`Canvas`、`MirrorOf`、带 `on CreateCell` + `ListItem` 的 `LazyList`、带 `on CreatePage` 的 `PageView` 与 `NavigationStack`）、`id("...")`、`style:`、`class:`、`animate:`、`enter:`/`exit:`、`${ ... }` / `$ sig` 响应式绑定、`@width` / `@height` 响应式布局查询、带模式绑定的 `if` / `match`、`walk` 以及 `ui!(compose Name)` 插槽声明。
+- **Model、自定义视图、系统与事件**：`#[model(export)]`（含 `#[observe]`、`#[model(persistence(key = "..."))]` / `#[persist]`、`#[model(change = C, watch(...))]`、`#[effects]`、拥有型子模型、`ModelList<Item>`、`TextDocument` 与泛型框架模型如 `NavigationPath<R>`）、`#[view(component = C, ...)]` 自定义视图（`paint!()`、`component!()`、`entity!()`、`res!()`、只读 `query!()`、模型/watch 订阅与接收 `&Style` / `&Component` / `&mut Component` 行的零分配辅助函数）、`#[system]`、`#[timer]`、`#[animate(component = ...)]`、`#[component]`、`#[install]`、`#[event]` 处理器（具名函数、内联闭包、模块声明的 `#[event] struct` 通知、`LayoutNotification` 如 `on SizeChanged`，以及可消费的 `InputFallback` 事件如 `on Key` 与 `on TextCommitted`），以及基于 `NativeApi` 的宿主扩展。
+- **编译期直接拒绝与边界**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、`dyn Trait` 特征对象、在结构体中存放引用或返回局部引用、直接访问 `World`、未支持的过程宏以及尚未描述的集合类型（`ModelMap`、`ModelSet`）。命中后立即报出带行列号与可操作 `help` 建议的诊断，绝不产出字节码。
+- **原生一致的拼写与完整类型检查**：所有属性、事件、字段、方法、资源与宿主模型签名均对照已注册的 `ApiCatalog` 静态类型检查，与原生 `mirui-macros` 保持完全一致。
 - **宿主模型**：与原生代码一样，模块没有声明的 `model!(Name)` 要用 `use` 引入。
 
 ### 附加组件 {#enchants}
 
-在 UI 节点的方括号列表中挂载内置组件或宿主注册的组件。原生和动态模块共用内置附加组件的 schema。
+在 UI 节点的方括号列表中挂载内置、模块局部或扩展注册的组件。原生和动态模块共用内置附加组件的 schema。
 
 | 类别 | 内置附加组件 |
 | --- | --- |
 | 输入、焦点和状态 | `IgnoreHitTest`、`HitTarget`、`Focusable`、`PointerFocus`、`UserState`、`TouchAction`、`InteractionFeedback`、`Hidden`、`InputBlocked` |
 | 布局和导航 | `RespectSafeArea`、`LayoutContainer`、`TabContent`、`ScrollConfig`、`ScrollOffset` |
-| 文本 | `Text`、`Placeholder` |
+| 文本 | `Text`、`Placeholder`、`TextEditing` |
 | 合成和特效 | `OffscreenRender`、`DropShadow`、`DropGlow`、`BackgroundBlur`、`FollowBounds`、`MirrorOf`、`TemporalMix` |
 | 变换 | `TransformOrigin`、`WidgetTransform`、`WidgetTransform3D` |
 
-`DropShadow`、`DropGlow`、`FollowBounds`、`MirrorOf`、`TemporalMix` 和 `TabContent` 的目标字段可用 `id("name")` 引用树中稍后声明的控件。运行时在树完成 ID 注册后解析目标。自定义附加组件需在 `ExtensionSchema::enchants` 中向编译器声明参数 schema，并在宿主中用 `ModuleResourcesPlugin::with_enchant` 注册同一个 ID。
+`DropShadow`、`DropGlow`、`FollowBounds`、`MirrorOf`、`TemporalMix` 和 `TabContent` 的目标字段可用 `id("name")` 引用树中稍后声明的控件。运行时在树完成 ID 注册后解析目标。
+
+### 原生 API 扩展 {#native-extensions}
+
+使用与 `mirui` 自身相同的 `NativeApi` 契约，即可向动态模块暴露自定义值类型、函数、组件、控件、事件、资源或命令：
+
+1. 用 `#[mirui::native(...)]` 标注扩展项，并在 `mirui::native_manifest!` 中汇总：
+
+```rust,ignore
+use mirui::component;
+
+#[mirui::native(namespace = "my_ext", component)]
+#[component]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub level: u32,
+}
+
+#[mirui::native(namespace = "my_ext", path = "")]
+pub fn boost(x: u32) -> u32 {
+    x.saturating_mul(2)
+}
+
+mirui::native_manifest! {
+    pub MyExt;
+    namespace = "my_ext";
+    version = 1;
+    types: [Badge];
+    fns: [boost];
+    components: [Badge];
+}
+```
+
+2. 为命令行编译导出 `.mrapi` 描述文件（或在 Rust 代码中直接把 `MyExt::description()` 交给 `mircc::Compiler`）：
+
+```rust,ignore
+mirui::api::write_description_file::<MyExt>("dist/my_ext.mrapi")?;
+```
+
+3. 携带该扩展描述编译动态模块（`Compiler::new().with_api(MyExt::description())`、`Compiler::new().with_api_file("dist/my_ext.mrapi")?` 或 `mircc compile ... --extension dist/my_ext.mrapi`）。
+4. 在宿主中通过 `ModuleResourcesPlugin::new().with_native_api::<MyExt>()`（或 `VmRuntime::new().with_native_api::<MyExt>()?`）注册该扩展。
+
+每个编译产物都会记录所依赖原生 API 的 `(namespace, version, fingerprint)`；若宿主漏注册扩展或版本指纹不匹配，加载前即拒绝执行。
 
 ### 模块局部 ECS {#module-ecs}
 
@@ -298,10 +339,11 @@ app.install_module(&hud)?;
 
 ```rust,ignore
 use mircc::Compiler;
+use mirui::api::NativeApi;
 
 let cc = Compiler::new()
     .with_module_name("hud");
-    // .with_extension(&MY_HOST_EXTENSION) // 可选：注册宿主扩展控件与事件
+    // .with_api(MyExt::description()) // 或 .with_api_file("dist/my_ext.mrapi")?
 
 let out = cc.compile_file("modules/hud.rs")?;
 println!(
@@ -322,9 +364,10 @@ cargo run -p mircc -- compile modules/hud.rs \
   --name hud \
   --out-mirx dist/hud.mirx \
   --out-bind src/generated/hud.bind.rs
+  # --extension dist/my_ext.mrapi
 
-# 仅执行语法与安全子集校验，不写出产物
-cargo run -p mircc -- check modules/hud.rs
+# 仅执行类型与安全子集校验，不写出产物
+cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
 
 # 检视 ABI 指纹、推导权限掩码、段表与导出符号
 cargo run -p mircc -- inspect dist/hud.mirx
@@ -427,6 +470,8 @@ use mirvm::{MirvmAppExt, ModuleResourcesPlugin, mount};
 
 app.add_plugin(
     ModuleResourcesPlugin::new()
+        // 可选：在模块链接前注册宿主扩展 API
+        // .with_native_api::<MyExt>()
         // 静态 Flash 或内嵌 .mirx（传入 &'static [u8] 时零拷贝借用）
         .with_mirx("hud", include_bytes!("../dist/hud.mirx").as_slice())
         // 桌面开发期一行接入磁盘加载与自动热重载（std 且非 wasm32）：
@@ -479,13 +524,13 @@ fn host_shell() -> Entity {
 
 | 边界 | 工程保证 |
 | --- | --- |
-| **Schema ABI 指纹** | 每个 `MRVM` 头部均携带 `mirui_schema::schema_abi_fingerprint()`；宿主与模块表不一致时加载前即拒绝。 |
+| **Schema 与原生 API 指纹** | 每个 `MRVM` 头部均携带 `mirui_schema::schema_abi_fingerprint()`，且每条原生 API 依赖均记录 `(namespace, version, fingerprint)`；宿主与模块表不一致时加载前即拒绝。 |
 | **单遍 Verifier 与 CRC32** | 校验头部对齐、段区间不重叠不重复、操作数栈与局部变量深度、蓝图树深度与无环性，并拒绝伪造的 `Entity` 或句柄常量。 |
-| **指令推导 `CapabilityMask`** | 权限掩码（`UI_TREE`、`MODELS`、`HOST_READ`、`HOST_WRITE`、`BUNDLE_ASSETS`）由真实指令流独立推导，并与 `VerifyLimits::allowed_capabilities` 核对，绝不轻信头部声明。 |
+| **指令推导 `CapabilityMask`** | 权限掩码（`UI_TREE`、`MODELS`、`HOST_READ`、`HOST_WRITE`、`BUNDLE_ASSETS`、`ECS_SYSTEMS`）由真实指令流独立推导，并与 `VerifyLimits::allowed_capabilities` 核对，绝不轻信头部声明。 |
 | **跨模块强隔离** | 每个模块运行于独立命名空间；越权读写其他模块 Model 槽位立即返回 `VmError::CrossModuleAccessDenied`。 |
-| **确定性执行预算** | 定点算术采用包裹语义绝不 panic；指令燃料上限（`FuelExhausted`）与嵌套宿主回调深度上限防止死循环或栈溢出。 |
-| **零拷贝与零稳态堆分配** | `&'static [u8]` 静态 `.mirx` 直接从 Flash 零拷贝借用；稳态响应式更新、有界 `capacity` 文本格式化以及枚举/信号操作零堆分配。 |
-| **每 `World` 独立隔离** | `VmRuntime` 全部状态归属各自 `App` 的 `World`，零全局静态可变状态，支持多窗口与并发无头测试。 |
+| **确定性执行预算与 Trap 隔离** | `VmLimits` 约束单次回调燃料（`fuel_per_callback`）、调用深度（`max_call_depth`）、值栈槽数、`string_bytes`、`heap_bytes` 与 `model_slots`。越界下标、除零、`unwrap(None)` 与溢出的 `Fixed` 方法均以干净的 Trap 中止当前回调并丢弃暂存命令，绝不导致宿主 panic。 |
+| **零拷贝与零稳态堆分配** | `&'static [u8]` 静态 `.mirx` 直接从 Flash 零拷贝借用；稳态响应式更新、有界 `capacity` 文本格式化、迭代器管道以及 `&Component`/`&Style` 视图辅助函数零堆分配。 |
+| **每 `World` 独立隔离** | `VmRuntime` 全部状态归属各自 `App` 的 `World`，零全局可变运行时状态，支持多窗口与并发无头测试。 |
 
 ### 桌面端本地热重载完整示例 {#native-example}
 
