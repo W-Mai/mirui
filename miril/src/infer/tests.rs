@@ -547,3 +547,64 @@ fn derive_errors_point_at_the_derive() {
     assert_eq!(codes, [codes::BAD_OPERANDS], "{text}");
     assert!(text.contains(":2:10:"), "{text}");
 }
+
+#[test]
+fn cfg_test_modules_and_items_are_skipped_by_front_end() {
+    ok(r#"
+        pub struct Data {
+            pub value: i32,
+            #[cfg(test)]
+            pub host_only: mirui::ecs::World,
+        }
+
+        pub enum Mode {
+            Run,
+            #[cfg(test)]
+            Debug(mirui::app::App),
+        }
+
+        pub fn compute(d: Data, m: Mode) -> i32 {
+            #[cfg(test)]
+            let _ = mirui::app::App::headless(8, 8);
+            #[cfg(test)]
+            host_only_macro!(1, 2, 3);
+            #[cfg(test)]
+            {
+                let _ = mirui::ecs::World::new();
+            }
+            match m {
+                Mode::Run => d.value + 1,
+                #[cfg(test)]
+                Mode::Debug(_) => 0,
+            }
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use mirui::app::App;
+            use mirui::ecs::World;
+
+            #[test]
+            fn uses_host_types() {
+                let mut app = App::headless(16, 16);
+                let _w: &World = &app.world;
+                app.step();
+            }
+        }
+
+        mod inner_cfg {
+            #![cfg(test)]
+            fn host_only() {
+                let _ = mirui::app::App::headless(4, 4);
+            }
+        }
+    "#);
+
+    ok(r#"
+        #![cfg(test)]
+        use mirui::app::App;
+        fn whole_test_file() {
+            let _ = App::headless(10, 10);
+        }
+    "#);
+}

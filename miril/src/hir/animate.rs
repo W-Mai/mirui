@@ -281,8 +281,9 @@ fn modules_of(
             Some((_, inner)) => modules_of(inner.clone(), path, loader, out, depth + 1),
             None => {
                 if let Some((sub, text)) = loader.load_submodule(path, &m.ident.to_string())
-                    && let Ok(parsed) = syn::parse_file(&text)
+                    && let Ok(mut parsed) = syn::parse_file(&text)
                 {
+                    super::cfg::strip(&mut parsed);
                     modules_of(parsed.items, &sub, loader, out, depth + 1);
                 }
             }

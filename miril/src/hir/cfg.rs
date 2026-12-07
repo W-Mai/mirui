@@ -4,19 +4,42 @@
 //! predicate (`feature = ..`, `target_os = ..`) is unknown, and an item is
 //! kept unless its predicate is false whatever the unknowns are.
 
+use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
-use syn::{Attribute, ImplItem, Item, Meta, Stmt, TraitItem};
+use syn::{Attribute, Expr, Fields, ImplItem, Item, Meta, Stmt, TraitItem};
 
-/// Remove the items, impl items, trait items and statement items of `file`
-/// that a build without `--test` does not compile.
+/// Remove the items, impl items, trait items, fields, variants, match arms
+/// and statements of `file` that a build without `--test` does not compile.
 pub fn strip(file: &mut syn::File) {
     Strip.visit_file_mut(file);
 }
 
 struct Strip;
 
+fn retain_punctuated<T, P: Default>(list: &mut Punctuated<T, P>, mut keep: impl FnMut(&T) -> bool) {
+    let items: Vec<T> = core::mem::take(list)
+        .into_iter()
+        .filter(|item| keep(item))
+        .collect();
+    for item in items {
+        list.push(item);
+    }
+}
+
+fn strip_fields(fields: &mut Fields) {
+    match fields {
+        Fields::Named(named) => retain_punctuated(&mut named.named, |f| enabled(&f.attrs)),
+        Fields::Unnamed(unnamed) => retain_punctuated(&mut unnamed.unnamed, |f| enabled(&f.attrs)),
+        Fields::Unit => {}
+    }
+}
+
 impl VisitMut for Strip {
     fn visit_file_mut(&mut self, file: &mut syn::File) {
+        if !enabled(&file.attrs) {
+            file.items.clear();
+            return;
+        }
         file.items.retain(|item| enabled(item_attrs(item)));
         visit_mut::visit_file_mut(self, file);
     }
@@ -38,11 +61,30 @@ impl VisitMut for Strip {
         visit_mut::visit_item_trait_mut(self, item);
     }
 
+    fn visit_item_struct_mut(&mut self, item: &mut syn::ItemStruct) {
+        strip_fields(&mut item.fields);
+        visit_mut::visit_item_struct_mut(self, item);
+    }
+
+    fn visit_item_enum_mut(&mut self, item: &mut syn::ItemEnum) {
+        retain_punctuated(&mut item.variants, |v| enabled(&v.attrs));
+        for variant in &mut item.variants {
+            strip_fields(&mut variant.fields);
+        }
+        visit_mut::visit_item_enum_mut(self, item);
+    }
+
+    fn visit_expr_match_mut(&mut self, expr: &mut syn::ExprMatch) {
+        expr.arms.retain(|arm| enabled(&arm.attrs));
+        visit_mut::visit_expr_match_mut(self, expr);
+    }
+
     fn visit_block_mut(&mut self, block: &mut syn::Block) {
         block.stmts.retain(|stmt| match stmt {
             Stmt::Item(item) => enabled(item_attrs(item)),
             Stmt::Local(local) => enabled(&local.attrs),
-            _ => true,
+            Stmt::Macro(mac) => enabled(&mac.attrs),
+            Stmt::Expr(expr, _) => enabled(expr_attrs(expr)),
         });
         visit_mut::visit_block_mut(self, block);
     }
@@ -142,6 +184,51 @@ fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
     }
 }
 
+fn expr_attrs(expr: &Expr) -> &[Attribute] {
+    match expr {
+        Expr::Array(e) => &e.attrs,
+        Expr::Assign(e) => &e.attrs,
+        Expr::Async(e) => &e.attrs,
+        Expr::Await(e) => &e.attrs,
+        Expr::Binary(e) => &e.attrs,
+        Expr::Block(e) => &e.attrs,
+        Expr::Break(e) => &e.attrs,
+        Expr::Call(e) => &e.attrs,
+        Expr::Cast(e) => &e.attrs,
+        Expr::Closure(e) => &e.attrs,
+        Expr::Const(e) => &e.attrs,
+        Expr::Continue(e) => &e.attrs,
+        Expr::Field(e) => &e.attrs,
+        Expr::ForLoop(e) => &e.attrs,
+        Expr::Group(e) => &e.attrs,
+        Expr::If(e) => &e.attrs,
+        Expr::Index(e) => &e.attrs,
+        Expr::Infer(e) => &e.attrs,
+        Expr::Let(e) => &e.attrs,
+        Expr::Lit(e) => &e.attrs,
+        Expr::Loop(e) => &e.attrs,
+        Expr::Macro(e) => &e.attrs,
+        Expr::Match(e) => &e.attrs,
+        Expr::MethodCall(e) => &e.attrs,
+        Expr::Paren(e) => &e.attrs,
+        Expr::Path(e) => &e.attrs,
+        Expr::Range(e) => &e.attrs,
+        Expr::RawAddr(e) => &e.attrs,
+        Expr::Reference(e) => &e.attrs,
+        Expr::Repeat(e) => &e.attrs,
+        Expr::Return(e) => &e.attrs,
+        Expr::Struct(e) => &e.attrs,
+        Expr::Try(e) => &e.attrs,
+        Expr::TryBlock(e) => &e.attrs,
+        Expr::Tuple(e) => &e.attrs,
+        Expr::Unary(e) => &e.attrs,
+        Expr::Unsafe(e) => &e.attrs,
+        Expr::While(e) => &e.attrs,
+        Expr::Yield(e) => &e.attrs,
+        _ => &[],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +274,37 @@ mod tests {
         let text = quote::quote!(#file).to_string();
         assert!(!text.contains("fn t") && !text.contains("fn v"), "{text}");
         assert!(text.contains("fn u"), "{text}");
+    }
+
+    #[test]
+    fn inner_file_attr_statements_fields_variants_and_arms_are_removed() {
+        let mut whole = syn::parse_file("#![cfg(test)]\nfn only_in_tests() {}").expect("parses");
+        strip(&mut whole);
+        assert!(whole.items.is_empty());
+
+        let mut file = syn::parse_file(
+            "struct S { a: i32, #[cfg(test)] b: App }
+             enum E { A, #[cfg(test)] B(World) }
+             fn f(e: E) -> i32 {
+                 #[cfg(test)]
+                 assert_eq!(1, 2);
+                 #[cfg(test)]
+                 { host_only(); }
+                 match e {
+                     E::A => 1,
+                     #[cfg(test)]
+                     E::B(_) => 2,
+                 }
+             }",
+        )
+        .expect("parses");
+        strip(&mut file);
+        let text = quote::quote!(#file).to_string();
+        assert!(!text.contains("App"), "{text}");
+        assert!(!text.contains("World"), "{text}");
+        assert!(!text.contains("assert_eq"), "{text}");
+        assert!(!text.contains("host_only"), "{text}");
+        assert!(!text.contains("E :: B"), "{text}");
+        assert!(text.contains("E :: A => 1"), "{text}");
     }
 }
