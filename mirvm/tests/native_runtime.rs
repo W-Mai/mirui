@@ -2465,3 +2465,107 @@ fn described_key_text_committed_and_size_changed_match_native() {
     let actual = trace_ext::take();
     assert_eq!(actual, expected);
 }
+
+/// `ModuleResourcesPlugin::with_native_api` registers an extension's
+/// `NativeApi` before pre-seeded modules link, so a managed module can call
+/// described functions and attach described components immediately.
+#[test]
+fn module_resources_plugin_with_native_api_registers_and_links_extension() {
+    use mirui::api::ApiType;
+    use mirvm::{Module, ModuleResourcesPlugin};
+
+    mod plugin_ext {
+        use mirui::component;
+
+        #[mirui::native(namespace = "plugin_ext", component)]
+        #[component]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Badge {
+            pub level: u32,
+        }
+
+        #[mirui::native(namespace = "plugin_ext", path = "")]
+        pub fn boost(x: u32) -> u32 {
+            x.saturating_mul(3).saturating_add(1)
+        }
+
+        mirui::native_manifest! {
+            pub PluginExt;
+            namespace = "plugin_ext";
+            version = 1;
+            types: [Badge];
+            fns: [boost];
+            components: [Badge];
+        }
+    }
+
+    let desc = plugin_ext::PluginExt::description();
+    let boost_id = desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::Fn { item, .. } if item.name == "boost" => Some(id),
+            _ => None,
+        })
+        .expect("boost callable");
+    let badge_attach_id = desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::ComponentAttach(comp) if comp.name == "Badge" => Some(id),
+            _ => None,
+        })
+        .expect("Badge attach callable");
+
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let dep = b.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+    let boost_imp = b.add_native_import(dep, boost_id, 1, 1);
+    let attach_imp = b.add_native_import(
+        dep,
+        badge_attach_id,
+        1 + <plugin_ext::Badge as ApiType>::SLOTS as u16,
+        0,
+    );
+
+    // `apply(entity, x) -> u32`: computes `boost(x)`, attaches `Badge { level }`, returns `level`.
+    let apply_fn = b.add_function_slots(
+        "apply",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(2, 1, 3, 6),
+        vec![
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::new(Op::NativeCall, 0, boost_imp),
+            Inst::new(Op::StoreLocal, 2, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::new(Op::NativeCall, 0, attach_imp),
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let module = Module::from_mrvm(b.encode()).expect("valid mrvm");
+
+    let mut app = App::headless(32, 32);
+    app.add_plugin(
+        ModuleResourcesPlugin::new()
+            .with_native_api::<plugin_ext::PluginExt>()
+            .with_static("ext_mod", module),
+    );
+    let mod_id = ModuleResourcesPlugin::resolve_module_id(&mut app.world, "ext_mod")
+        .expect("pre-seeded module linked against plugin_ext");
+
+    let target = app.world.spawn_empty();
+    let mut out = [Val::UNIT];
+    VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(apply_fn),
+        &[Val::from_entity(target), Val::u32(7)],
+        &mut out,
+    )
+    .expect("call apply");
+
+    assert_eq!(out[0].as_u32(), Ok(22));
+    assert_eq!(
+        app.world.get::<plugin_ext::Badge>(target),
+        Some(&plugin_ext::Badge { level: 22 })
+    );
+}

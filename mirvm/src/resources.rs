@@ -1038,6 +1038,23 @@ impl ModuleResourcesPlugin {
         self
     }
 
+    /// Register a [`mirui::api::NativeApi`] description and thunk table in
+    /// `VmRuntime`'s [`ModuleRegistry`].
+    ///
+    /// Panics during plugin setup if the description is malformed or another
+    /// description with the same namespace is already registered.
+    pub fn with_native_api<N: mirui::api::NativeApi>(mut self) -> Self {
+        self.registry_configs.push(Box::new(|reg| {
+            reg.register_native::<N>().unwrap_or_else(|err| {
+                panic!(
+                    "ModuleResourcesPlugin: failed to register native API `{}`: {err:?}",
+                    N::description().namespace
+                )
+            });
+        }));
+        self
+    }
+
     /// Register an [`ExtensionSchema`] in `VmRuntime`'s [`ModuleRegistry`].
     pub fn with_extension(mut self, schema: &'static ExtensionSchema) -> Self {
         self.registry_configs
