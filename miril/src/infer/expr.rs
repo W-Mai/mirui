@@ -48,6 +48,9 @@ pub(crate) struct FnCx<'c, 'a> {
     /// The `ui!(compose ..)` instances whose templates are being expanded,
     /// innermost last.
     pub niche_frames: Vec<super::ui::NicheFrame>,
+    /// Whether `ui_nodes` is currently lowering the template body of a
+    /// `ui!(compose ..)` declaration (where `@@slot` declarations are valid).
+    pub in_niche_template: bool,
     /// The `#[compose]` calls expanded in place, innermost last, with the
     /// `prop!` parameters each was given a live value for.
     pub inlined_composes: Vec<(DefId, std::collections::BTreeSet<String>)>,
@@ -443,6 +446,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             pending_arg: None,
             update_receiver: None,
             niche_frames: Vec::new(),
+            in_niche_template: false,
             inlined_composes: Vec::new(),
             compose_props: std::collections::BTreeSet::new(),
             or_binds: Vec::new(),

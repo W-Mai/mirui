@@ -199,7 +199,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 Ok(ComposeParamKind::Query(q)) => {
                     q.items.iter().all(|item| match item {
                         QueryItemIr::Entity(_) => true,
-                        QueryItemIr::Component { ty, optional, .. } => !optional && queried(ty),
+                        QueryItemIr::Component { ty, .. } => queried(ty),
                     }) && q.filters.iter().all(|f| queried(&f.ty))
                 }
                 Ok(ComposeParamKind::ModelRead(ty)) => named(&ty, &locals.models),
@@ -230,7 +230,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                         &f.block,
                         &name.ident,
                         &queried,
-                        &|ty| named(ty, &locals.events),
+                        &|ty| named(ty, &locals.events) || last(ty, &described.events),
                         &described.commands,
                     ),
                     _ => false,

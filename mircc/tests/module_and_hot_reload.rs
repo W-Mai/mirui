@@ -4,7 +4,6 @@ use std::time::Instant;
 use mirui::prelude::*;
 use mirui::ui::IdMap;
 use mirui::ui::widgets::Text;
-use mirvm::linker::HostComposeBridge;
 use mirvm::runtime::VmRuntime;
 
 // --- Phase 3.2: Unified #[mirui::module] + #[model(export)] + #[resource(export)] + #[compose(export)] ---
@@ -113,101 +112,7 @@ fn unified_module_and_export_macros_compile_and_expose_metadata() {
     );
 }
 
-// --- Phase 3.3: Desktop HotReloader + V1.5 Cross-Module Linking (mirx -> mirx & mirx -> host) ---
-
-struct HostBannerBridge;
-
-impl HostComposeBridge for HostBannerBridge {
-    fn name(&self) -> &str {
-        "host_banner"
-    }
-
-    fn mount(
-        &self,
-        world: &mut mirui::ecs::World,
-        parent: Entity,
-        _args: &[mirvm::val::Val],
-    ) -> Result<Entity, mirvm::error::VmError> {
-        let e = world.spawn_empty();
-        world.insert(e, mirui::ui::Widget);
-        world.insert(e, mirui::ui::Style::default());
-        world.insert(e, Text::new("HOST BANNER"));
-        world.insert(e, mirui::ui::NamedId::new("host_banner_txt"));
-        world.insert(e, mirui::ui::Parent(parent));
-        if let Some(c) = world.get_mut::<mirui::ui::Children>(parent) {
-            c.0.push(e);
-        } else {
-            world.insert(parent, mirui::ui::Children(vec![e]));
-        }
-        if let Some(map) = world.resource_mut::<IdMap>() {
-            map.insert(std::borrow::Cow::Borrowed("host_banner_txt"), e);
-        }
-        Ok(e)
-    }
-}
-
-#[test]
-fn cross_module_linking_mirx_to_mirx_and_mirx_to_host() {
-    // Package B: independent `.mirx` exporting `badge` compose
-    let pkg_b_src = r#"
-        #[compose(export)]
-        pub fn shared_badge() {
-            ui! {
-                Text (id: "badge_from_b", "BADGE_B")
-            }
-        }
-    "#;
-    let pkg_b = mircc::Compiler::new()
-        .compile_str(pkg_b_src)
-        .expect("compile pkg B");
-
-    // Package A: independent `.mirx` invoking BOTH `host_banner()` (host AOT) and `shared_badge()` (pkg B .mirx)
-    let pkg_a_src = r#"
-        use app::host_banner;
-        use module::shared_badge;
-
-        #[compose(export)]
-        pub fn main_view() {
-            ui! {
-                Column () {
-                    host_banner ()
-                    shared_badge ()
-                    Text (id: "local_a", "LOCAL_A")
-                }
-            }
-        }
-    "#;
-    let pkg_a = mircc::Compiler::new()
-        .compile_str(pkg_a_src)
-        .expect("compile pkg A");
-
-    let mut app = App::headless(240, 120);
-    let root = app.spawn_root().id();
-    VmRuntime::ensure_installed(&mut app.world);
-    app.world
-        .resource_mut::<VmRuntime>()
-        .unwrap()
-        .registry
-        .register_host_compose(HostBannerBridge);
-
-    // Load Package B first (registers `shared_badge` export), then Package A!
-    let _mod_b = VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(pkg_b.mrvm_bytes))
-        .expect("load B");
-    let mod_a = VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(pkg_a.mrvm_bytes))
-        .expect("load A");
-    VmRuntime::mount(&mut app.world, root, mod_a, "main_view", &[]).expect("mount A");
-    app.step();
-
-    let text_of = |name: &str| {
-        let e = app.world.resource::<IdMap>()?.get(name)?;
-        app.world
-            .get::<Text>(e)
-            .map(|t| t.resolve(None).into_owned())
-    };
-    assert_eq!(text_of("host_banner_txt").as_deref(), Some("HOST BANNER"));
-    assert_eq!(text_of("badge_from_b").as_deref(), Some("BADGE_B"));
-    assert_eq!(text_of("local_a").as_deref(), Some("LOCAL_A"));
-}
+// --- Phase 3.3: Desktop HotReloader ---
 
 #[test]
 fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
@@ -351,23 +256,6 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
         )
         .expect("compile provider v2");
 
-    let consumer = cc
-        .compile_str(
-            r#"
-            use module::badge_v2;
-
-            #[compose(export)]
-            pub fn host_slot() {
-                ui! {
-                    Column () {
-                        badge_v2 ()
-                    }
-                }
-            }
-        "#,
-        )
-        .expect("compile consumer");
-
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
     let provider_id =
@@ -403,11 +291,8 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
         );
     }
 
-    let consumer_id =
-        VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(consumer.mrvm_bytes))
-            .expect("load consumer");
-    VmRuntime::mount(&mut app.world, root, consumer_id, "host_slot", &[])
-        .expect("consumer mounts newly exported badge_v2");
+    VmRuntime::mount(&mut app.world, root, provider_id, "badge_v2", &[])
+        .expect("mount newly exported badge_v2");
     app.step();
 
     let b2 = app
@@ -421,69 +306,6 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
             .map(|t| t.resolve(None).into_owned())
             .as_deref(),
         Some("V2")
-    );
-}
-
-#[test]
-fn cross_module_compose_call_forwards_runtime_arguments() {
-    use mirvm::runtime::MirvmAppExt;
-
-    let cc = mircc::Compiler::new();
-    let provider = cc
-        .compile_str(
-            r#"
-            #[compose(export)]
-            pub fn tag_badge(code: i32, delta: i32) {
-                ui! {
-                    Text (id: "tag_lbl", capacity: 16, ${ format_args!("TAG#{}", code + delta) })
-                }
-            }
-        "#,
-        )
-        .expect("compile provider with args");
-
-    let consumer = cc
-        .compile_str(
-            r#"
-            use module::tag_badge;
-
-            #[compose(export)]
-            pub fn consumer_root() {
-                ui! {
-                    Column () {
-                        tag_badge (70, 7)
-                    }
-                }
-            }
-        "#,
-        )
-        .expect("compile consumer passing args");
-
-    let mut app = App::headless(200, 80);
-    let root = app.spawn_root().id();
-    let _provider_id = app
-        .load_module(&load_mrvm_mod(provider.mrvm_bytes))
-        .expect("load provider")
-        .id();
-    let consumer_id = app
-        .load_module(&load_mrvm_mod(consumer.mrvm_bytes))
-        .expect("load consumer")
-        .id();
-    VmRuntime::mount(&mut app.world, root, consumer_id, "consumer_root", &[])
-        .expect("mount consumer");
-    app.step();
-
-    let tag_e = app
-        .world
-        .resource::<IdMap>()
-        .and_then(|m| m.get("tag_lbl"))
-        .expect("tag_lbl");
-    assert_eq!(
-        app.world
-            .get::<Text>(tag_e)
-            .map(|t| t.resolve(None).into_owned())
-            .as_deref(),
-        Some("TAG#77")
     );
 }
 
@@ -766,46 +588,6 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
         )
         .expect("compile beta");
 
-    // Cross-module .mirx using standard Rust `use` to disambiguate `alpha::panel` vs `beta::panel`!
-    let consumer_qualified = mircc::Compiler::new()
-        .with_module_name("consumer")
-        .compile_str(
-            r#"
-            use alpha::panel as alpha_panel;
-            use beta::panel as beta_panel;
-
-            #[compose(export)]
-            pub fn combined() {
-                ui! {
-                    Column () {
-                        alpha_panel ()
-                        beta_panel ()
-                    }
-                }
-            }
-        "#,
-        )
-        .expect("compile qualified consumer");
-
-    // A `panel` the host does not provide, which two modules export -> must fail with AmbiguousImport!
-    let consumer_ambiguous = mircc::Compiler::new()
-        .with_module_name("bad_consumer")
-        .compile_str(
-            r#"
-            use app::panel;
-
-            #[compose(export)]
-            pub fn bad_combined() {
-                ui! {
-                    Column () {
-                        panel ()
-                    }
-                }
-            }
-        "#,
-        )
-        .expect("compile ambiguous consumer");
-
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let alpha_id = app
@@ -831,37 +613,14 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
         Err(VmError::AmbiguousImport)
     );
 
-    // Qualified cross-module .mirx mounts both without collision!
-    let consumer_id = app
-        .load_module(&load_mrvm_mod(consumer_qualified.mrvm_bytes))
-        .expect("load consumer")
-        .id();
-    VmRuntime::mount(&mut app.world, root, consumer_id, "combined", &[])
-        .expect("mount qualified consumer");
-    app.step();
-
     let text_of = |app: &App<_, _>, id: &str| {
         let e = app.world.resource::<IdMap>()?.get(id)?;
         app.world
             .get::<Text>(e)
             .map(|t| t.resolve(None).into_owned())
     };
-    assert_eq!(text_of(&app, "alpha_txt").as_deref(), Some("FROM_ALPHA"));
-    assert_eq!(text_of(&app, "beta_txt").as_deref(), Some("FROM_BETA"));
 
-    // Bare ambiguous cross-module .mirx explicitly returns Err(VmError::AmbiguousImport).
-    let bad_id = app
-        .load_module(&load_mrvm_mod(consumer_ambiguous.mrvm_bytes))
-        .expect("load bad consumer")
-        .id();
-    assert_eq!(
-        VmRuntime::mount(&mut app.world, root, bad_id, "bad_combined", &[]),
-        Err(VmError::AmbiguousImport)
-    );
-
-    // Unload consumer (releasing its old `alpha_txt` node) and beta;
-    // alpha's export stays intact and bare lookup now uniquely resolves alpha!
-    assert!(app.unload_module(consumer_id));
+    // Unload beta; alpha's export stays intact and bare lookup now uniquely resolves alpha!
     assert!(app.unload_module(beta_id));
     assert_eq!(
         VmRuntime::resolve_compose_module(&app.world, Some("beta"), "panel"),

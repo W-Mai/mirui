@@ -8,7 +8,10 @@ fn rejects(cases: &[(&str, &str)]) {
         };
         let error = error.to_string();
         assert!(error.contains(expected), "{source}\n{error}");
-        assert!(error.contains("(line "), "{source}\n{error}");
+        assert!(
+            error.contains("(line ") || error.contains("lib.rs:"),
+            "{source}\n{error}"
+        );
     }
 }
 

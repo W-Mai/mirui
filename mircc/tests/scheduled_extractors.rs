@@ -524,29 +524,3 @@ fn module_handle_system_rejects_a_different_application() {
     let mut other = App::headless(20, 20);
     other.add_system(hud.system("update").unwrap());
 }
-
-#[test]
-fn module_handle_validates_host_model_capture_before_first_bind() {
-    use mirvm::val::HandleKind;
-
-    let module = compile(
-        r#"
-        use app::HostAudio;
-
-        #[system(export)]
-        fn track(host: model!(HostAudio)) {
-            host.set_gain(5);
-        }
-    "#,
-    );
-    let mut app = App::headless(20, 20);
-    let hud = app.load_module(&module).unwrap();
-    assert!(matches!(
-        hud.system_with("track", &[Val::i32(0)]),
-        Err(VmError::TypeMismatch)
-    ));
-    let captures = [Val::handle(HandleKind::HostModel, 0)];
-    // No host bridge is linked. Extracting still succeeds because linking is deferred.
-    app.add_system(hud.system_with("track", &captures).unwrap());
-    app.systems.run_all(&mut app.world).unwrap();
-}

@@ -358,7 +358,8 @@ impl<'a> Cx<'a> {
             Some(q)
                 if e.name == "EVENT"
                     && e.options.is_empty()
-                    && self.locals.is_event(&q.to_string()) =>
+                    && (self.locals.is_event(&q.to_string())
+                        || self.bindable.contains(&q.to_string())) =>
             {
                 q.to_string()
             }
@@ -494,9 +495,7 @@ impl Cx<'_> {
                         Ok(ComposeParamKind::Query(q)) => {
                             q.items.iter().all(|item| match item {
                                 crate::compose::QueryItemIr::Entity(_) => true,
-                                crate::compose::QueryItemIr::Component { ty, optional, .. } => {
-                                    !optional && queried(ty)
-                                }
+                                crate::compose::QueryItemIr::Component { ty, .. } => queried(ty),
                             }) && q.filters.iter().all(|f| queried(&f.ty))
                         }
                         Ok(ComposeParamKind::Commands) => match pt.pat.as_ref() {
@@ -711,6 +710,11 @@ pub fn cell_closure(
     {
         return None;
     }
+    if let Some(block) = desugared_event_block(c) {
+        let tokens = ui_body(block)?;
+        let lets = block.stmts[..block.stmts.len() - 1].to_vec();
+        return Some((None, lets, tokens));
+    }
     let param = match c.inputs.iter().collect::<Vec<_>>()[..] {
         [] | [syn::Pat::Wild(_)] => None,
         [syn::Pat::Ident(pi)] if pi.by_ref.is_none() && pi.subpat.is_none() => {
@@ -778,6 +782,11 @@ pub fn page_closure(
     {
         return None;
     }
+    if let Some(block) = desugared_event_block(c) {
+        let tokens = ui_body(block)?;
+        let lets = block.stmts[..block.stmts.len() - 1].to_vec();
+        return Some((None, lets, tokens));
+    }
     let param = match c.inputs.iter().collect::<Vec<_>>()[..] {
         [] | [syn::Pat::Wild(_)] => None,
         [syn::Pat::Ident(pi)] if pi.by_ref.is_none() && pi.subpat.is_none() => {
@@ -800,6 +809,37 @@ pub fn page_closure(
         syn::Expr::Macro(m) if m.mac.path.is_ident("ui") => {
             Some((param, Vec::new(), m.mac.tokens.clone()))
         }
+        _ => None,
+    }
+}
+
+/// Unwrap the synthetic `move |event| { let _ = event; { .. } }` closure that
+/// [`crate::ui::event_handler`] produces for block-form `on CreatePage { .. }`
+/// and `on CreateCell { .. }`.
+fn desugared_event_block(c: &syn::ExprClosure) -> Option<&syn::Block> {
+    if c.capture.is_none() || c.inputs.len() != 1 {
+        return None;
+    }
+    let syn::Pat::Ident(pi) = c.inputs.first()? else {
+        return None;
+    };
+    if pi.ident != "event" {
+        return None;
+    }
+    let syn::Expr::Block(outer) = c.body.as_ref() else {
+        return None;
+    };
+    if outer.block.stmts.len() != 2 {
+        return None;
+    }
+    let syn::Stmt::Local(discard) = &outer.block.stmts[0] else {
+        return None;
+    };
+    if !matches!(discard.pat, syn::Pat::Wild(_)) {
+        return None;
+    }
+    match &outer.block.stmts[1] {
+        syn::Stmt::Expr(syn::Expr::Block(inner), None) => Some(&inner.block),
         _ => None,
     }
 }

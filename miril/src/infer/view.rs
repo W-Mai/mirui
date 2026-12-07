@@ -4,7 +4,7 @@ use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 
 use super::expr::{FnCx, mk};
-use super::system::{QueryBinding, RowAlias};
+use super::system::{QueryBinding, QueryRowItem, RowAlias};
 use crate::compose::QueryItemIr;
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::view::{ParsedView, ViewParamKind};
@@ -140,18 +140,26 @@ impl FnCx<'_, '_> {
                     for item in &q.items {
                         match item {
                             QueryItemIr::Entity(_) => items.push(None),
-                            QueryItemIr::Component { ty, mutable, .. } => {
+                            QueryItemIr::Component {
+                                ty,
+                                mutable,
+                                optional,
+                            } => {
                                 let Some(comp) = self.component(ty) else {
                                     ok = false;
                                     continue;
                                 };
-                                if !required.contains(&comp) {
+                                if !*optional && !required.contains(&comp) {
                                     required.push(comp);
                                 }
                                 if !query_deps.contains(&comp) {
                                     query_deps.push(comp);
                                 }
-                                items.push(Some((comp, *mutable)));
+                                items.push(Some(QueryRowItem {
+                                    comp,
+                                    mutable: *mutable,
+                                    optional: *optional,
+                                }));
                             }
                         }
                     }

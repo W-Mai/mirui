@@ -141,8 +141,10 @@ pub fn check_source(
             .filter(|e| {
                 use mirui_schema::api::RouteKind;
                 matches!(e.route, RouteKind::Bubble)
-                    || (matches!(e.route, RouteKind::Notification | RouteKind::InputFallback)
-                        && e.options.is_empty())
+                    || (matches!(
+                        e.route,
+                        RouteKind::Notification | RouteKind::App | RouteKind::InputFallback
+                    ) && e.options.is_empty())
             })
             .map(|e| e.name.to_string())
             .collect(),
@@ -1514,8 +1516,25 @@ impl<'a> Cx<'a> {
                             | ComposeParamKind::ResourceMut(_)
                             | ComposeParamKind::Commands
                             | ComposeParamKind::Event(_),
-                        ) => {}
+                        ) => {
+                            if def.attrs.compose {
+                                let at = Span::of_node(def.file, &pt.ty);
+                                self.error(
+                                    codes::UNSUPPORTED_ITEM,
+                                    at,
+                                    "`#[compose]` accepts only `model!`, `prop!`, or plain value parameters",
+                                );
+                            }
+                        }
                         Ok(ComposeParamKind::Entity) => {
+                            if def.attrs.compose {
+                                let at = Span::of_node(def.file, &pt.ty);
+                                self.error(
+                                    codes::UNSUPPORTED_ITEM,
+                                    at,
+                                    "`#[compose]` accepts only `model!`, `prop!`, or plain value parameters",
+                                );
+                            }
                             let entity = self.catalog.find_type("mirui", "Entity");
                             params.push(entity.map_or(Ty::Error, |d| self.extern_ty("mirui", d)));
                         }
@@ -1523,6 +1542,17 @@ impl<'a> Cx<'a> {
                         // reference to the handle it captured.
                         Ok(ComposeParamKind::ModelRead(ty)) => {
                             let t = self.lower_ty(def.module, None, &ty, def.file, None);
+                            if let Ty::Adt(adt_id) = t
+                                && !self.def(adt_id).attrs.model
+                            {
+                                let at = Span::of_node(def.file, &ty);
+                                let name = &self.def(adt_id).name;
+                                self.error(
+                                    codes::TYPE_MISMATCH,
+                                    at,
+                                    format!("`{name}` is not a `#[model]`"),
+                                );
+                            }
                             let handle = match t {
                                 Ty::Model(m) => Ty::Model(ModelTy {
                                     prepared: false,
@@ -1535,6 +1565,15 @@ impl<'a> Cx<'a> {
                             } else {
                                 handle
                             });
+                        }
+                        Ok(ComposeParamKind::ModelOptional(_)) => {
+                            let at = Span::of_node(def.file, &pt.ty);
+                            self.error(
+                                codes::UNSUPPORTED_ITEM,
+                                at,
+                                "`model!(optional ..)` is not supported in dynamic modules",
+                            );
+                            params.push(Ty::Error);
                         }
                         // A `prop!` value typed code holds as given.
                         Ok(ComposeParamKind::Prop(ty)) => {

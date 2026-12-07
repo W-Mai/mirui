@@ -14,12 +14,20 @@ use crate::compose::{ComposeParamKind, QueryItemIr, parse_role_type};
 use crate::diag::{Span, codes};
 use crate::thir::*;
 
+/// One component item of a `query!` parameter.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct QueryRowItem {
+    pub(crate) comp: CompRef,
+    pub(crate) mutable: bool,
+    pub(crate) optional: bool,
+}
+
 /// One `query!` parameter.
 #[derive(Clone, Debug)]
 pub(crate) struct QueryBinding {
-    /// Per item, the component and whether it is borrowed mutably; `None`
-    /// for `Entity`.
-    pub(crate) items: Vec<Option<(CompRef, bool)>>,
+    /// Per item, the component and whether it is borrowed mutably or optional;
+    /// `None` for `Entity`.
+    pub(crate) items: Vec<Option<QueryRowItem>>,
     pub(crate) filter: QueryFilter,
 }
 
@@ -29,6 +37,7 @@ pub(crate) struct RowAlias {
     entity: LocalId,
     comp: CompRef,
     mutable: bool,
+    optional: bool,
 }
 
 impl RowAlias {
@@ -38,6 +47,7 @@ impl RowAlias {
             entity,
             comp,
             mutable,
+            optional: false,
         }
     }
 
@@ -104,15 +114,23 @@ impl FnCx<'_, '_> {
             for item in &q.items {
                 match item {
                     QueryItemIr::Entity(_) => items.push(None),
-                    QueryItemIr::Component { ty, mutable, .. } => {
+                    QueryItemIr::Component {
+                        ty,
+                        mutable,
+                        optional,
+                    } => {
                         let Some(comp) = self.component(ty) else {
                             continue;
                         };
-                        if !required.contains(&comp) {
+                        if !*optional && !required.contains(&comp) {
                             required.push(comp);
                         }
                         accesses.push((comp, *mutable, span));
-                        items.push(Some((comp, *mutable)));
+                        items.push(Some(QueryRowItem {
+                            comp,
+                            mutable: *mutable,
+                            optional: *optional,
+                        }));
                     }
                 }
             }
@@ -520,6 +538,40 @@ impl FnCx<'_, '_> {
                 let comp = match vty {
                     Ty::Adt(id) if emit && self.cx.def(id).attrs.event => id,
                     Ty::Adt(id) if !emit && self.cx.def(id).attrs.component => id,
+                    // A described event: its own staged emit.
+                    Ty::Extern(x)
+                        if emit
+                            && let Some(entry) =
+                                self.cx.catalog.find_event(x.namespace, x.desc.name) =>
+                    {
+                        if !entry.item.emittable
+                            || entry.item.route != mirui_schema::api::RouteKind::Notification
+                        {
+                            self.error(
+                                codes::UNSUPPORTED_ITEM,
+                                value.span,
+                                format!(
+                                    "event `{}` cannot be emitted; native code emits only notification events declared emittable",
+                                    entry.item.name
+                                ),
+                            );
+                            return Some(err_expr(span));
+                        }
+                        let entity = self.expr(args[0], Some(&entity_ty));
+                        let entity = self.coerce(entity, &entity_ty);
+                        return Some(mk(
+                            ExprKind::Call {
+                                callee: Callee::Native {
+                                    namespace: entry.namespace,
+                                    id: entry.id.unwrap_or(0) + 1,
+                                    item: mirui_schema::api::CallableRef::EventEmit(entry.item),
+                                },
+                                args: vec![entity, value],
+                            },
+                            Ty::Unit,
+                            span,
+                        ));
+                    }
                     // A described component: its own staged insert.
                     Ty::Extern(x)
                         if !emit
@@ -642,19 +694,51 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `q.get(entity)` on a `query!` parameter, if `e` is one: the query and
-    /// the entity argument.
-    fn query_get(&mut self, e: &syn::Expr) -> Option<(QueryBinding, syn::Expr)> {
+    /// Source entity for `query_get`: either an expression evaluated to an
+    /// `Entity`, or an already-bound entity local from an optional query item.
+    fn optional_row(&self, e: &syn::Expr) -> Option<RowAlias> {
+        let syn::Expr::Path(p) = e else {
+            return None;
+        };
+        let name = p.path.get_ident()?.unraw().to_string();
+        let id = self.lookup_local(&name)?;
+        self.rows.get(&id).copied().filter(|r| r.optional)
+    }
+
+    /// `q.get(entity)`, `com!(entity, T)`, or an `optional` query row local,
+    /// if `e` is one: the query binding and either the entity expression or
+    /// the already-bound entity local.
+    fn query_get(&mut self, e: &syn::Expr) -> Option<(QueryBinding, Result<LocalId, syn::Expr>)> {
+        if let Some(row) = self.optional_row(e) {
+            return Some((
+                QueryBinding {
+                    items: vec![Some(QueryRowItem {
+                        comp: row.comp,
+                        mutable: row.mutable,
+                        optional: false,
+                    })],
+                    filter: QueryFilter {
+                        required: vec![row.comp],
+                        excluded: Vec::new(),
+                    },
+                },
+                Ok(row.entity),
+            ));
+        }
         if let Some((comp, entity)) = self.component_read(e) {
             return Some((
                 QueryBinding {
-                    items: vec![Some((comp, false))],
+                    items: vec![Some(QueryRowItem {
+                        comp,
+                        mutable: false,
+                        optional: false,
+                    })],
                     filter: QueryFilter {
                         required: vec![comp],
                         excluded: Vec::new(),
                     },
                 },
-                entity,
+                Err(entity),
             ));
         }
         let syn::Expr::MethodCall(m) = e else {
@@ -677,7 +761,7 @@ impl FnCx<'_, '_> {
             .find(|(n, _)| *n == name)?
             .1
             .clone();
-        Some((binding, m.args[0].clone()))
+        Some((binding, Err(m.args[0].clone())))
     }
 
     /// `com!(entity, T)` in the `let` statements of a `#[compose]`: the
@@ -701,8 +785,9 @@ impl FnCx<'_, '_> {
         Some((comp, read.entity))
     }
 
-    /// `com!(entity, T).is_some()` / `.is_none()` in the `let` statements
-    /// of a `#[compose]`: whether the entity has the component.
+    /// `com!(entity, T).is_some()` / `.is_none()` or `opt.is_some()` /
+    /// `opt.is_none()` on an `optional` query row item: whether the entity has
+    /// the component.
     pub(crate) fn component_read_test(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
         let negate = match m.method.to_string().as_str() {
             "is_some" => false,
@@ -712,26 +797,44 @@ impl FnCx<'_, '_> {
         if !m.args.is_empty() {
             return None;
         }
-        let (comp, arg) = self.component_read(&m.receiver)?;
         let span = self.span(m);
+        if let Some(row) = self.optional_row(&m.receiver) {
+            let has = mk(
+                ExprKind::HasComponent {
+                    entity: row.entity,
+                    comp: row.comp,
+                },
+                Ty::Bool,
+                span,
+            );
+            return Some(if negate {
+                mk(ExprKind::Unary(UnOp::Not, Box::new(has)), Ty::Bool, span)
+            } else {
+                has
+            });
+        }
+        let (comp, arg) = self.component_read(&m.receiver)?;
         let filter = QueryFilter {
             required: vec![comp],
             excluded: Vec::new(),
         };
-        let (stmt, _, cond) = self.query_get_test(&filter, &arg, span)?;
+        let (stmt, _, cond) = self.query_get_test(&filter, Err(&arg), span)?;
         let cond = if negate {
             mk(ExprKind::Unary(UnOp::Not, Box::new(cond)), Ty::Bool, span)
         } else {
             cond
         };
-        Some(mk(
-            ExprKind::Block(Block {
-                stmts: vec![stmt],
-                tail: Some(Box::new(cond)),
-            }),
-            Ty::Bool,
-            span,
-        ))
+        Some(match stmt {
+            Some(stmt) => mk(
+                ExprKind::Block(Block {
+                    stmts: vec![stmt],
+                    tail: Some(Box::new(cond)),
+                }),
+                Ty::Bool,
+                span,
+            ),
+            None => cond,
+        })
     }
 
     /// The row pattern `p` of `Some(p)` matched against `q.get(entity)`.
@@ -752,19 +855,25 @@ impl FnCx<'_, '_> {
         None
     }
 
-    /// `let <entity> = arg;` and whether that entity matches the query's
-    /// filter (`bool`).
+    /// Optional `let <entity> = arg;` and whether that entity matches the
+    /// query's filter (`bool`).
     fn query_get_test(
         &mut self,
         filter: &QueryFilter,
-        arg: &syn::Expr,
+        source: Result<LocalId, &syn::Expr>,
         span: Span,
-    ) -> Option<(Stmt, LocalId, Expr)> {
-        let entity_ty = self.entity_ty(span)?;
-        let value = self.expr(arg, Some(&entity_ty));
-        let value = self.coerce(value, &entity_ty);
-        let name = self.fresh_ident("entity");
-        let (stmt, entity) = self.temp_stmt(&name, value, false);
+    ) -> Option<(Option<Stmt>, LocalId, Expr)> {
+        let (stmt, entity) = match source {
+            Ok(entity) => (None, entity),
+            Err(arg) => {
+                let entity_ty = self.entity_ty(span)?;
+                let value = self.expr(arg, Some(&entity_ty));
+                let value = self.coerce(value, &entity_ty);
+                let name = self.fresh_ident("entity");
+                let (stmt, entity) = self.temp_stmt(&name, value, false);
+                (Some(stmt), entity)
+            }
+        };
         let has = |comp: &CompRef| {
             mk(
                 ExprKind::HasComponent {
@@ -804,12 +913,14 @@ impl FnCx<'_, '_> {
         expected: Option<&Ty>,
         span: Span,
     ) -> Option<Expr> {
-        let (binding, arg) = self.query_get(&l.expr)?;
+        let (binding, source) = self.query_get(&l.expr)?;
         let Some(row) = self.query_get_row(&l.pat) else {
             return Some(err_expr(span));
         };
         self.scopes.push(Vec::new());
-        let Some((stmt, entity, cond)) = self.query_get_test(&binding.filter, &arg, span) else {
+        let Some((stmt, entity, cond)) =
+            self.query_get_test(&binding.filter, source.as_ref().copied(), span)
+        else {
             self.scopes.pop();
             return Some(err_expr(span));
         };
@@ -847,14 +958,17 @@ impl FnCx<'_, '_> {
             ty.clone(),
             span,
         );
-        Some(mk(
-            ExprKind::Block(Block {
-                stmts: vec![stmt],
-                tail: Some(Box::new(test)),
-            }),
-            ty,
-            span,
-        ))
+        Some(match stmt {
+            Some(stmt) => mk(
+                ExprKind::Block(Block {
+                    stmts: vec![stmt],
+                    tail: Some(Box::new(test)),
+                }),
+                ty,
+                span,
+            ),
+            None => test,
+        })
     }
 
     /// `let Some(row) = q.get(entity) else { .. };`, if `local` matches a
@@ -864,7 +978,7 @@ impl FnCx<'_, '_> {
         local: &syn::LocalInit,
         pat: &syn::Pat,
     ) -> Option<Vec<Stmt>> {
-        let (binding, arg) = self.query_get(&local.expr)?;
+        let (binding, source) = self.query_get(&local.expr)?;
         let span = self.span(&local.expr);
         let Some((_, diverge)) = &local.diverge else {
             self.error(
@@ -875,7 +989,8 @@ impl FnCx<'_, '_> {
             return Some(vec![Stmt::Expr(err_expr(span))]);
         };
         let row = self.query_get_row(pat)?;
-        let (stmt, entity, cond) = self.query_get_test(&binding.filter, &arg, span)?;
+        let (stmt, entity, cond) =
+            self.query_get_test(&binding.filter, source.as_ref().copied(), span)?;
         let otherwise = self.expr(diverge, None);
         if !matches!(self.shallow(&otherwise.ty), Ty::Never | Ty::Error) {
             self.error(
@@ -899,7 +1014,12 @@ impl FnCx<'_, '_> {
             span,
         );
         self.bind_row(row, &binding.items, entity);
-        Some(vec![stmt, Stmt::Expr(test)])
+        let mut out = Vec::new();
+        if let Some(stmt) = stmt {
+            out.push(stmt);
+        }
+        out.push(Stmt::Expr(test));
+        Some(out)
     }
 
     /// `for pat in query` over a `query!` parameter, if `f` is one.
@@ -959,21 +1079,21 @@ impl FnCx<'_, '_> {
 
     /// Bind the names of a query row pattern: `Entity` items to the
     /// entity, component items to the component on it.
-    fn bind_row(&mut self, pat: &syn::Pat, items: &[Option<(CompRef, bool)>], entity: LocalId) {
+    fn bind_row(&mut self, pat: &syn::Pat, items: &[Option<QueryRowItem>], entity: LocalId) {
         let span = self.span(pat);
         match (pat, items) {
             (syn::Pat::Wild(_), _) => {}
             // `&_` / `&mut _` on a component the row borrows that way.
-            (syn::Pat::Reference(r), [Some((comp, mutable))])
-                if matches!(r.pat.as_ref(), syn::Pat::Wild(_)) =>
+            (syn::Pat::Reference(r), [Some(item)])
+                if !item.optional && matches!(r.pat.as_ref(), syn::Pat::Wild(_)) =>
             {
-                if r.mutability.is_some() != *mutable {
+                if r.mutability.is_some() != item.mutable {
                     let found = if r.mutability.is_some() {
                         "&mut _"
                     } else {
                         "&_"
                     };
-                    let want = Ty::Ref(*mutable, Box::new(self.component_ty(*comp)));
+                    let want = Ty::Ref(item.mutable, Box::new(self.component_ty(item.comp)));
                     let want = self.show(&want);
                     self.error(
                         codes::TYPE_MISMATCH,
@@ -991,15 +1111,21 @@ impl FnCx<'_, '_> {
                 let name = pi.ident.unraw().to_string();
                 match item {
                     None => self.bind_name(&name, entity),
-                    Some((comp, mutable)) => {
-                        let ty = Ty::Ref(*mutable, Box::new(self.component_ty(*comp)));
+                    Some(item) => {
+                        let ref_ty = Ty::Ref(item.mutable, Box::new(self.component_ty(item.comp)));
+                        let ty = if item.optional {
+                            Ty::Option(Box::new(ref_ty))
+                        } else {
+                            ref_ty
+                        };
                         let id = self.new_local(&name, ty, false, span);
                         self.rows.insert(
                             id,
                             RowAlias {
                                 entity,
-                                comp: *comp,
-                                mutable: *mutable,
+                                comp: item.comp,
+                                mutable: item.mutable,
+                                optional: item.optional,
                             },
                         );
                         self.bind_name(&name, id);
@@ -1024,6 +1150,9 @@ impl FnCx<'_, '_> {
             ));
         }
         let row = self.rows.get(&id)?;
+        if row.optional {
+            return None;
+        }
         Some(mk(
             ExprKind::ComponentRow {
                 entity: row.entity,

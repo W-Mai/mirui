@@ -11,7 +11,7 @@
 //! function naming the component, in any module, must be typed code too.
 
 use quote::{format_ident, quote};
-use syn::visit::Visit;
+use syn::visit_mut::VisitMut;
 use syn::{ItemFn, ItemStruct};
 
 use crate::animate::{AnimateArgs, reject_motion_component_alias};
@@ -44,10 +44,7 @@ pub fn desugar(f: &ItemFn) -> Option<Desugared> {
     };
     let bindings = BindingSpec::parse_animate_parameters(&f.sig.inputs).ok()?;
     reject_motion_component_alias(&args.component, &bindings).ok()?;
-    if !f.sig.generics.params.is_empty()
-        || !matches!(f.sig.output, syn::ReturnType::Default)
-        || leaves(&f.block)
-    {
+    if !f.sig.generics.params.is_empty() || !matches!(f.sig.output, syn::ReturnType::Default) {
         return None;
     }
     let vis = &f.vis;
@@ -86,7 +83,23 @@ pub fn desugar(f: &ItemFn) -> Option<Desugared> {
             _ => return None,
         }
     }
-    let body = &f.block;
+    let (body, has_return) = rewrite_returns(&f.block)?;
+    let body_step = if has_return {
+        quote! {
+            '__mirui_anim: loop {
+                #(#lets)*
+                #body
+                break;
+            }
+        }
+    } else {
+        quote! {
+            {
+                #(#lets)*
+                #body
+            }
+        }
+    };
     let system = format_ident!("{}", system_name(&f.sig.ident.to_string()));
     let system: ItemFn = syn::parse_quote! {
         #[system]
@@ -105,10 +118,7 @@ pub fn desugar(f: &ItemFn) -> Option<Desugared> {
                 let __mirui_frame =
                     ::mirui::__macro_support::step_motion(&mut __mirui_stepped, __mirui_delta_ms);
                 __mirui_motion.0 = __mirui_stepped;
-                {
-                    #(#lets)*
-                    #body
-                }
+                #body_step
                 if __mirui_frame.done {
                     #commands.remove::<#motion_component>(__mirui_entity);
                 }
@@ -118,23 +128,41 @@ pub fn desugar(f: &ItemFn) -> Option<Desugared> {
     Some(Desugared { component, system })
 }
 
-/// Whether `body` leaves the function other than by its end: a `return` or
-/// a `?` outside a closure.
-fn leaves(body: &syn::Block) -> bool {
-    struct Leaves(bool);
-    impl<'ast> Visit<'ast> for Leaves {
-        fn visit_expr_return(&mut self, _: &'ast syn::ExprReturn) {
-            self.0 = true;
-        }
-        fn visit_expr_try(&mut self, _: &'ast syn::ExprTry) {
-            self.0 = true;
-        }
-        fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
-        fn visit_item(&mut self, _: &'ast syn::Item) {}
+/// Rewrite top-level `return;` statements in `body` to `break '__mirui_anim;`
+/// so the animation body can run inline inside the stepping loop; returns
+/// `None` if `?` appears outside a closure.
+fn rewrite_returns(body: &syn::Block) -> Option<(syn::Block, bool)> {
+    struct Rewriter {
+        has_return: bool,
+        has_try: bool,
     }
-    let mut v = Leaves(false);
-    v.visit_block(body);
-    v.0
+    impl VisitMut for Rewriter {
+        fn visit_expr_mut(&mut self, expr: &mut syn::Expr) {
+            match expr {
+                syn::Expr::Return(ret) => {
+                    self.has_return = true;
+                    let value = &ret.expr;
+                    *expr = syn::parse_quote!(break '__mirui_anim #value);
+                    return;
+                }
+                syn::Expr::Try(_) => {
+                    self.has_try = true;
+                    return;
+                }
+                syn::Expr::Closure(_) => return,
+                _ => {}
+            }
+            syn::visit_mut::visit_expr_mut(self, expr);
+        }
+        fn visit_item_mut(&mut self, _: &mut syn::Item) {}
+    }
+    let mut cloned = body.clone();
+    let mut r = Rewriter {
+        has_return: false,
+        has_try: false,
+    };
+    r.visit_block_mut(&mut cloned);
+    (!r.has_try).then_some((cloned, r.has_return))
 }
 
 /// Whether `f` names `ident` anywhere in its tokens.

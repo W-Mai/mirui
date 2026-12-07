@@ -110,11 +110,7 @@ struct Outcome {
     /// Diagnostics in host code (a `lib.rs` / `main.rs` root, `web.rs`);
     /// listed, but not held against the module files.
     host: Vec<String>,
-    /// `#[compose]` functions the role lowering compiled, per file, when
-    /// the crate compiled.
-    role_lowered: BTreeMap<PathBuf, Vec<String>>,
-    /// The crate compiled through code generation, so `role_lowered` is
-    /// known.
+    /// The crate compiled through code generation and verification.
     generated: bool,
 }
 
@@ -123,10 +119,9 @@ impl Outcome {
         self.other.is_empty() && !self.by_file.contains_key(file)
     }
 
-    /// The crate compiles and the typed pipeline owns all of the file's
-    /// composes. Unknown, so false, while the crate does not compile.
+    /// The crate compiles and generates verified bytecode for the file.
     fn typed_owned(&self, file: &Path) -> bool {
-        self.generated && self.passes(file) && !self.role_lowered.contains_key(file)
+        self.generated && self.passes(file)
     }
 
     fn crate_passes(&self) -> bool {
@@ -248,7 +243,7 @@ pub fn run(args: &[String]) -> Result {
         };
         let mut shown = Vec::new();
         let mut listed = Vec::new();
-        let (mut in_files, mut in_pass, mut in_owned, mut in_fallbacks) = (0, 0, 0, 0);
+        let (mut in_files, mut in_pass, mut in_owned) = (0, 0, 0);
         let (mut demos, mut demos_pass, mut demos_owned) = (0, 0, 0);
         for krate in &crates {
             let mut outcome = check_crate(&apis, &extra, krate);
@@ -259,7 +254,6 @@ pub fn run(args: &[String]) -> Result {
                         in_files += 1;
                         in_pass += usize::from(outcome.passes(file));
                         in_owned += usize::from(outcome.typed_owned(file));
-                        in_fallbacks += outcome.role_lowered.get(file).map_or(0, Vec::len);
                     } else {
                         out_of_scope.push(format!("{}: {}", group.name, rel));
                     }
@@ -267,17 +261,13 @@ pub fn run(args: &[String]) -> Result {
                 if krate.demo {
                     demos += 1;
                     demos_pass += usize::from(outcome.crate_passes());
-                    demos_owned +=
-                        usize::from(outcome.generated && outcome.role_lowered.is_empty());
+                    demos_owned += usize::from(outcome.generated);
                 }
             }
             tally.pass_files += krate.files.iter().filter(|f| outcome.passes(f)).count();
             tally.pass_crates += usize::from(outcome.crate_passes());
             if scoped {
                 outcome.by_file.retain(|file, _| in_scope(group.name, file));
-                outcome
-                    .role_lowered
-                    .retain(|file, _| in_scope(group.name, file));
                 outcome.host.clear();
             }
             let all = outcome.by_file.values().flatten();
@@ -292,12 +282,6 @@ pub fn run(args: &[String]) -> Result {
                     let name = paths.show(file);
                     for error in errors {
                         listed.push(format!("{}: {error}", name));
-                    }
-                }
-                for (file, composes) in &outcome.role_lowered {
-                    let name = paths.show(file);
-                    for compose in composes {
-                        listed.push(format!("{}: role-lowered compose `{compose}`", name));
                     }
                 }
                 let name = paths.show(&krate.root);
@@ -321,8 +305,7 @@ pub fn run(args: &[String]) -> Result {
         }
         if scoped {
             scope_lines.push(format!(
-                "{:<12} in scope {in_files:>4}  compiles {in_pass:>4}  typed-owned {in_owned:>4}  \
-                 role-lowered composes {in_fallbacks:>4}",
+                "{:<12} in scope {in_files:>4}  compiles {in_pass:>4}  typed-owned {in_owned:>4}",
                 group.name
             ));
             if group.gallery.is_some() {
@@ -948,24 +931,10 @@ fn check_crate(
             return Ok::<_, mircc::CompileError>(Some(out));
         }
         let compiler = with_apis(mircc::Compiler::new(), extra);
-        let summary = match &text {
+        let _summary = match &text {
             Some(text) => compiler.check_root_text(&krate.root, text),
             None => compiler.check_file(&krate.root),
         }?;
-        // Each compose the role lowering compiled, at the file of its body.
-        let program = out.program.as_ref();
-        for compose in summary.composes.iter().filter(|c| c.role_lowered) {
-            let file = program
-                .and_then(|p| p.fns.iter().find(|f| f.compose && f.name == compose.name))
-                .map(|f| canonical(Path::new(out.sources.path(f.body.value.span.file))));
-            if let Some(file) = file.filter(|f| units.contains(&f)) {
-                outcome
-                    .role_lowered
-                    .entry(file)
-                    .or_default()
-                    .push(compose.name.clone());
-            }
-        }
         Ok(None)
     }));
     match result {

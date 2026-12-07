@@ -419,6 +419,8 @@ mod described_native {
 
 /// The same module for the VM: `Beep` comes from the `ext_ev` description.
 const DESCRIBED: &str = r#"
+    use ext_ev::Beep;
+
     #[model(export)]
     pub struct P {
         #[observe]

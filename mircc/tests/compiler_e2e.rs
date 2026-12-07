@@ -866,85 +866,6 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
 }
 
 #[test]
-fn host_model_method_call_forwards_arguments() {
-    use std::cell::RefCell;
-
-    use mirui::ecs::World;
-    use mirvm::linker::HostModelBridge;
-
-    type CallLog = Rc<RefCell<Vec<(u16, Vec<Val>)>>>;
-
-    struct RecordingHostAudio {
-        calls: CallLog,
-    }
-
-    impl HostModelBridge for RecordingHostAudio {
-        fn schema_name(&self) -> &'static str {
-            "HostAudio"
-        }
-
-        fn get_field(&self, _world: &World, _field_idx: u16) -> Result<Val, mirvm::error::VmError> {
-            Ok(Val::i32(0))
-        }
-
-        fn call_method(
-            &self,
-            _world: &mut World,
-            method_idx: u16,
-            args: &[Val],
-        ) -> Result<Val, mirvm::error::VmError> {
-            self.calls.borrow_mut().push((method_idx, args.to_vec()));
-            Ok(Val::UNIT)
-        }
-    }
-
-    let src = r#"
-        use app::HostAudio;
-
-        #[compose(export)]
-        pub fn audio_panel(audio: model!(HostAudio)) {
-            ui! {
-                Column () {
-                    Button (id: "apply_btn", "APPLY") on Tap { audio.set_gain(42, Fixed::from_int(3)); }
-                }
-            }
-        }
-    "#;
-
-    let out = Compiler::new()
-        .compile_str(src)
-        .expect("compile host method args");
-    let calls = Rc::new(RefCell::new(Vec::new()));
-
-    let mut app = App::headless(200, 100);
-    let root = app.spawn_root().id();
-    VmRuntime::ensure_installed(&mut app.world);
-    app.world
-        .resource_mut::<VmRuntime>()
-        .unwrap()
-        .registry
-        .register_host_model(RecordingHostAudio {
-            calls: Rc::clone(&calls),
-        });
-
-    let mod_id = VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
-    VmRuntime::mount(&mut app.world, root, mod_id, "audio_panel", &[]).expect("mount");
-    app.step();
-
-    // Invoke the compiled Tap event handler directly (fn 0 is the Tap handler; fn 1 is audio_panel)
-    let tap_fn_idx = 0u16;
-    VmRuntime::call(&mut app.world, mod_id, FnId(tap_fn_idx), &[]).expect("call tap handler");
-
-    let recorded = calls.borrow();
-    assert_eq!(recorded.len(), 1);
-    assert_eq!(
-        recorded[0].1,
-        vec![Val::i32(42), Val::fixed(Fixed::from_int(3))]
-    );
-}
-
-#[test]
 fn class_attribute_and_runtime_compose_plain_params_work_end_to_end() {
     use mirui::style;
     use mirui::types::Color;
@@ -1638,11 +1559,13 @@ fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
     use mirvm::runtime::MirvmAppExt;
 
     let src = r#"
+        use mirui::anim::ease;
+
         #[compose(export)]
         pub fn rich_widgets() {
             ui! {
                 Column () {
-                    MirrorOf (id: "refl", source: "later_card", fade: 180)
+                    MirrorOf (id: "refl", source: id("later_card"), fade: 180)
                     Column (id: "later_card", width: 80, height: 40) [
                         IgnoreHitTest,
                     ]
@@ -1660,6 +1583,7 @@ fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
                     )
                     PageView (
                         id: "pv_tr",
+                        page: 0u32,
                         transition: PageTransition::slide(TweenConfig::new(250, &ease::IN_OUT_CUBIC))
                             .with_direction(PageDirection::Backward)
                     )

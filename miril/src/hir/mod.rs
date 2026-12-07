@@ -229,6 +229,8 @@ pub struct Crate {
     pub includes: include::Includes,
     /// The `ui!(compose Name ..)` declarations.
     pub niches: Vec<NicheDef>,
+    /// Names of `ui!(compose Name)` declarations registered via `with_widget`.
+    pub installed_niches: std::collections::BTreeSet<String>,
     /// Parsed `#[view]` declarations keyed by their function [`DefId`].
     pub views: BTreeMap<DefId, view::ParsedView>,
 }
@@ -362,6 +364,7 @@ impl Crate {
             blocks,
             includes: builder.includes,
             niches: builder.niche_defs,
+            installed_niches: builder.niches.installed,
             views: builder.views,
         }
     }
@@ -811,21 +814,19 @@ impl Builder<'_> {
                         Some(g) => (g, true),
                         None => (f, false),
                     };
-                let system = self
-                    .components
-                    .last()
-                    .is_some_and(|c| system::typed(&f, c, &self.described));
-                let compose = self
-                    .components
-                    .last()
-                    .is_some_and(|c| compose::typed(&f, c, &self.described, &self.niches));
+                let has_catalog = !self.described.widgets.is_empty();
+                let is_compose = has_attr(&f.attrs, "compose");
+                let is_scheduled_role = has_attr(&f.attrs, "system")
+                    || has_attr(&f.attrs, "timer")
+                    || has_attr(&f.attrs, "event");
+                let system = install
+                    || (has_catalog && is_scheduled_role)
+                    || self
+                        .components
+                        .last()
+                        .is_some_and(|c| system::typed(&f, c, &self.described));
+                let compose = is_compose;
                 if !system && !compose && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
-                    if has_attr(&f.attrs, "compose")
-                        && let Some(locals) = self.components.last()
-                    {
-                        let id = DefId(self.defs.len() as u32);
-                        self.deferred.push((id, f.clone(), locals.clone()));
-                    }
                     self.add(
                         module,
                         module,

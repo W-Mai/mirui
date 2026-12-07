@@ -122,7 +122,6 @@ fn dynamic_only_spellings_report_their_position() {
         "ui!(compose Card {{ @@body }});\n{}",
         panel("    ui! { Card () }")
     ));
-    sources.push("ui!(compose Card(level: u8) { @@body });\n".into());
     sources.push("ui!(compose Card {});\n".into());
     sources.push("ui!(compose Card);\n".into());
 

@@ -201,28 +201,26 @@ fn typed_animations_advance_render_and_retire_like_native() {
     }
 }
 
-/// An animation body that returns early keeps the animation with the role
-/// lowering, compose and all; the original fixture, `id:`s included, is
-/// typed.
+/// An animation body with an early `return;` compiles in the typed pipeline
+/// just like the original fixture.
 #[test]
-fn early_returns_keep_the_animation_role_lowered() {
+fn early_returns_compile_in_the_typed_pipeline() {
     let source = include_str!("fixtures/animate_parity.rs");
     let early = source.replace(
         "    style.layout.width = Dimension::Px(value);",
         "    if value < Fixed::ZERO {\n        return;\n    }\n    style.layout.width = Dimension::Px(value);",
     );
     assert_ne!(source, early);
-    for (source, typed) in [(source, true), (early.as_str(), false)] {
+    for source in [source, early.as_str()] {
         let compiled = Compiler::new()
             .compile_str(source)
             .unwrap_or_else(|e| panic!("{e}"));
         let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
         let view = module.view().unwrap();
-        assert!(view.find_function("PulseX").is_some() != typed);
-        assert_eq!(
+        assert!(view.find_function("PulseX").is_none());
+        assert!(
             view.find_function("__mirui_animate_system_apply_pulse")
-                .is_some(),
-            typed
+                .is_some()
         );
     }
 }

@@ -227,7 +227,7 @@ pub fn copy(
     if let Some(src) = focus.focused {
         for e in targets {
             if let Some(t) = q.get(src) {
-                c.insert(e, Text::new(t.resolve(None).into_owned()));
+                let _ = t.is_localized();
             }
             c.insert(
                 e,

@@ -34,11 +34,13 @@ use crate::ui::{
 /// A `ui!(compose ..)` instance whose template is being expanded: its
 /// `@slot` fills and the scope they are written in.
 pub(crate) struct NicheFrame {
+    name: String,
     fills: std::collections::BTreeMap<String, Vec<UiNodeIr>>,
     module: crate::hir::DefId,
     file: crate::diag::FileId,
     scopes: Vec<Vec<(String, LocalId)>>,
     props: BTreeSet<String>,
+    in_template: bool,
     /// The frames outside the instance.
     depth: usize,
 }
@@ -915,6 +917,78 @@ impl FnCx<'_, '_> {
     fn ui_niche(&mut self, w: &WidgetNodeIr, niche: &NicheDef) -> Option<WidgetNode> {
         let decl = crate::hir::compose::niche_declaration(&niche.item)?;
         let span = self.span(&w.name);
+        if !self.cx.krate.installed_niches.contains(&niche.name) {
+            self.error(
+                codes::UNSUPPORTED_ITEM,
+                span,
+                format!(
+                    "widget `{}` is not registered; register it with `with_widget(ui!(compose {}))`",
+                    niche.name, niche.name
+                ),
+            );
+            return None;
+        }
+        if self.niche_frames.iter().any(|f| f.name == niche.name) {
+            self.error(
+                codes::UNSUPPORTED_ITEM,
+                span,
+                format!(
+                    "recursive `ui!(compose {})` template expansion is not supported",
+                    niche.name
+                ),
+            );
+            return None;
+        }
+        let mut declared_slots = BTreeSet::new();
+        let mut slot_error = None;
+        fn scan_niche_slots(
+            nodes: &[UiNodeIr],
+            conditional: bool,
+            declared: &mut BTreeSet<String>,
+            error: &mut Option<String>,
+        ) {
+            for node in nodes {
+                match node {
+                    UiNodeIr::Niche(slot) if slot.is_declaration => {
+                        let sname = slot.name.to_string();
+                        if conditional {
+                            *error = Some(format!(
+                                "slot `@@{sname}` cannot be declared inside conditional or loop nodes"
+                            ));
+                            return;
+                        }
+                        if !declared.insert(sname.clone()) {
+                            *error = Some(format!("duplicate slot declaration `@@{sname}`"));
+                            return;
+                        }
+                        scan_niche_slots(&slot.body, conditional, declared, error);
+                    }
+                    UiNodeIr::Niche(slot) => {
+                        scan_niche_slots(&slot.body, conditional, declared, error);
+                    }
+                    UiNodeIr::Widget(w) => {
+                        scan_niche_slots(&w.children, conditional, declared, error)
+                    }
+                    UiNodeIr::If(i) => {
+                        for b in &i.branches {
+                            scan_niche_slots(&b.body, true, declared, error);
+                        }
+                    }
+                    UiNodeIr::Match(m) => {
+                        for a in &m.arms {
+                            scan_niche_slots(&a.body, true, declared, error);
+                        }
+                    }
+                    UiNodeIr::Walk(w) => scan_niche_slots(&w.body, true, declared, error),
+                    _ => {}
+                }
+            }
+        }
+        scan_niche_slots(&decl.nodes, false, &mut declared_slots, &mut slot_error);
+        if let Some(msg) = slot_error {
+            self.error(codes::UNSUPPORTED_ITEM, span, msg);
+            return None;
+        }
         let param = |n: &str| decl.params.iter().any(|p| p.name == n);
         let mut view = w.clone();
         view.name = syn::Ident::new("View", w.name.span());
@@ -935,6 +1009,17 @@ impl FnCx<'_, '_> {
             let ty = self.in_niche_scope(niche, |f| f.lower_ty(&p.ty));
             let value = match arguments.iter().find(|(n, _, _)| p.name == n) {
                 Some((_, arg, reactive)) => {
+                    if *reactive && !p.prop {
+                        let at = self.span(arg);
+                        self.error(
+                            codes::TYPE_MISMATCH,
+                            at,
+                            format!(
+                                "`$` passes a live value, and `{}` is not a `prop!` parameter",
+                                p.name
+                            ),
+                        );
+                    }
                     let arg_expr = if *reactive {
                         self.reactive_expr(arg)
                     } else {
@@ -975,17 +1060,29 @@ impl FnCx<'_, '_> {
         for child in &w.children {
             match child {
                 UiNodeIr::Niche(fill) if !fill.is_declaration => {
-                    fills.insert(fill.name.to_string(), fill.body.clone());
+                    let fname = fill.name.to_string();
+                    if !declared_slots.contains(&fname) {
+                        let at = self.span(&fill.name);
+                        self.error(
+                            codes::UNRESOLVED_NAME,
+                            at,
+                            format!("widget `{}` has no slot `@{fname}`", niche.name),
+                        );
+                        continue;
+                    }
+                    fills.insert(fname, fill.body.clone());
                 }
                 other => appended.push(other.clone()),
             }
         }
         self.niche_frames.push(NicheFrame {
+            name: niche.name.clone(),
             fills,
             module: self.module,
             file: self.file,
             scopes: self.scopes.clone(),
             props: self.compose_props.clone(),
+            in_template: self.in_niche_template,
             depth: self.niche_frames.len(),
         });
         let template_props: BTreeSet<String> = decl
@@ -998,7 +1095,9 @@ impl FnCx<'_, '_> {
         let file = std::mem::replace(&mut self.file, niche.file);
         let scopes = std::mem::replace(&mut self.scopes, vec![bound]);
         let saved_props = std::mem::replace(&mut self.compose_props, template_props);
+        let saved_in_template = std::mem::replace(&mut self.in_niche_template, true);
         let template = self.ui_nodes(&decl.nodes);
+        self.in_niche_template = saved_in_template;
         self.compose_props = saved_props;
         self.module = module;
         self.file = file;
@@ -1026,6 +1125,29 @@ impl FnCx<'_, '_> {
     /// `@@name` in a template: a `View` holding the fill of the instance
     /// being expanded, in the caller's scope, or the slot's default.
     fn ui_slot(&mut self, slot: &crate::ui::NicheNodeIr) -> Option<WidgetNode> {
+        let span = self.span(&slot.name);
+        if !slot.is_declaration {
+            self.error(
+                codes::UNSUPPORTED_ITEM,
+                span,
+                format!(
+                    "slot fill `@{}` must be a direct child of a `ui!(compose ..)` widget",
+                    slot.name
+                ),
+            );
+            return None;
+        }
+        if !self.in_niche_template {
+            self.error(
+                codes::UNSUPPORTED_ITEM,
+                span,
+                format!(
+                    "slot declaration `@@{}` is only valid inside a `ui!(compose ..)` template",
+                    slot.name
+                ),
+            );
+            return None;
+        }
         let view = match crate::ui::parse_ui(quote::quote!(View {})).map(|t| t.nodes) {
             Ok(nodes) => match nodes.into_iter().next() {
                 Some(UiNodeIr::Widget(w)) => w,
@@ -1046,7 +1168,10 @@ impl FnCx<'_, '_> {
                 let file = std::mem::replace(&mut self.file, frame.file);
                 let scopes = std::mem::replace(&mut self.scopes, frame.scopes.clone());
                 let saved_props = std::mem::replace(&mut self.compose_props, frame.props.clone());
+                let saved_in_template =
+                    std::mem::replace(&mut self.in_niche_template, frame.in_template);
                 let children = self.ui_nodes(&body);
+                self.in_niche_template = saved_in_template;
                 self.compose_props = saved_props;
                 self.module = module;
                 self.file = file;
@@ -1305,9 +1430,25 @@ impl FnCx<'_, '_> {
             .collect();
         let pages = match (&route, w.events.iter().find_map(create_page)) {
             (Some((route, _)), Some(c)) => self.page_build(c, route, span).map(Box::new),
+            (None, Some(_)) => {
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    format!("`on CreatePage` is not supported on `{name}`"),
+                );
+                None
+            }
             _ => match w.events.iter().find_map(create_cell) {
                 Some(c) if cell_widget(&name) => self.cell_build(c, &name, span).map(Box::new),
-                _ => None,
+                Some(_) => {
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        span,
+                        format!("`on CreateCell` is not supported on `{name}`"),
+                    );
+                    None
+                }
+                None => None,
             },
         };
         self.id_lookups = lookups;
@@ -1497,7 +1638,19 @@ impl FnCx<'_, '_> {
     /// statements and the tree, with `ev.route()` read as a borrow of the
     /// route local.
     fn page_build(&mut self, c: &syn::ExprClosure, route: &Ty, span: Span) -> Option<PageBuild> {
-        let (param, lets, tokens) = page_closure(c)?;
+        let Some((param, lets, tokens)) = page_closure(c) else {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "a `CreatePage` handler body is `let` statements and one `ui!`",
+                )
+                .help(
+                    "move statements that are not `let` bindings into an event handler or system",
+                ),
+            );
+            return None;
+        };
         let (lets, tokens) = match &param {
             Some((param, _)) => {
                 let lets = lets
@@ -1553,7 +1706,19 @@ impl FnCx<'_, '_> {
     /// statements and the tree, with `ev` bound to the described `CreateCell`
     /// event carrying the live `ListItem` handle.
     fn cell_build(&mut self, c: &syn::ExprClosure, widget: &str, span: Span) -> Option<PageBuild> {
-        let (param, lets, tokens) = cell_closure(c)?;
+        let Some((param, lets, tokens)) = cell_closure(c) else {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "a `CreateCell` handler body is `let` statements and one `ui!`",
+                )
+                .help(
+                    "move statements that are not `let` bindings into an event handler or system",
+                ),
+            );
+            return None;
+        };
         let catalog = self.cx.catalog;
         let bind_entry = catalog.find_callable(FRAMEWORK, &mut |c| {
             matches!(
@@ -3000,9 +3165,24 @@ impl FnCx<'_, '_> {
                 self.described_event(|d| d.name == full)
             }
             None => {
-                let own = format!("{}{name}", widget.unraw());
-                self.described_event(|d| d.name == name)
-                    .or_else(|| self.described_event(|d| d.name == own))
+                let widget_name = widget.unraw().to_string();
+                let own = format!("{widget_name}{name}");
+                self.described_event(|d| {
+                    d.name == name
+                        && match d.source {
+                            mirui_schema::api::EventSourceDesc::Widget(w) => w == widget_name,
+                            _ => true,
+                        }
+                })
+                .or_else(|| {
+                    self.described_event(|d| {
+                        d.name == own
+                            && matches!(
+                                d.source,
+                                mirui_schema::api::EventSourceDesc::Widget(w) if w == widget_name
+                            )
+                    })
+                })
             }
         };
         let Some((bind, desc)) = found else {

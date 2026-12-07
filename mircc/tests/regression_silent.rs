@@ -111,12 +111,12 @@ fn persisted_fields_without_an_archive_codec_are_rejected() {
 }
 
 #[test]
-fn explicit_discriminants_other_than_the_index_are_rejected() {
-    assert_rejected(
-        "pub enum Code { A = 10, B = 20 }",
+fn explicit_discriminants_compile_with_typed_pipeline() {
+    compile(&probe(
+        "#[derive(Clone, Copy)]\npub enum Code { A = 10, B = 20 }",
         "Code::B as i32",
-        &["match"],
-    );
+    ))
+    .expect("explicit discriminants");
     compile(&probe(
         "#[derive(Clone, Copy)]\npub enum Code { A = 0, B = 1 }",
         "Code::B as i32",
@@ -167,7 +167,10 @@ pub fn panel(s: model!(S)) -> Entity {
 }
 "#,
     );
-    assert!(message.contains("would not run"), "{message}");
+    assert!(
+        message.contains("`let` statements and one `ui!`"),
+        "{message}"
+    );
     assert!(message.contains("help:"), "{message}");
 }
 
@@ -189,7 +192,10 @@ pub fn panel(s: model!(S)) -> Entity {
 }
 "#,
     );
-    assert!(message.contains("would not run"), "{message}");
+    assert!(
+        message.contains("`let` statements and one `ui!`"),
+        "{message}"
+    );
 }
 
 // --- runtime parity -------------------------------------------------------

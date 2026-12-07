@@ -30,41 +30,7 @@ type Entries = &'static [(&'static str, &'static str, &'static [&'static str])];
 /// `(file, function, names)` that share a spelling with a widget or attribute
 /// without being a `ui!` rule: enchant, constructor, method and declaration
 /// names in value expressions.
-const UNRELATED: Entries = &[
-    (
-        "mircc/src/lower/const_eval.rs",
-        "eval_enchant_transform",
-        &["rotate_deg"],
-    ),
-    (
-        "mircc/src/lower/const_eval.rs",
-        "eval_presence_expr",
-        &["fade", "opacity", "rotate_deg"],
-    ),
-    (
-        "mircc/src/lower/const_eval.rs",
-        "transform_3d_constructor",
-        &["rotate_deg"],
-    ),
-    ("mircc/src/lower/ecs.rs", "compile_style_sheet", &["class"]),
-    ("mircc/src/lower/enchant.rs", "default_args", &["MirrorOf"]),
-    (
-        "mircc/src/lower/enchant.rs",
-        "normalize_fields",
-        &["MirrorOf", "Text"],
-    ),
-    ("mircc/src/lower/expr.rs", "compile_call", &["rotate_deg"]),
-    (
-        "mircc/src/lower/expr.rs",
-        "compile_method_call",
-        &["max", "min", "text"],
-    ),
-    (
-        "mircc/src/lower/typeck/expr.rs",
-        "method_call",
-        &["max", "min"],
-    ),
-];
+const UNRELATED: Entries = &[];
 
 fn names() -> BTreeSet<&'static str> {
     BUILTIN_WIDGETS

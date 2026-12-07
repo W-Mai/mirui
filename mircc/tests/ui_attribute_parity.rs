@@ -161,12 +161,18 @@ fn unsupported_attributes_are_positioned_errors() {
         ("View (gap: missing)", "cannot find value `missing`"),
         ("View (border: (missing, 1))", "cannot find value `missing`"),
         ("View (class: missing)", "cannot find value `missing`"),
-        ("View (max_lines: 2)", "has no attribute `max_lines`"),
+        (
+            "View (max_lines: 2)",
+            "`max_lines` on `View` is not supported",
+        ),
         (
             "Text (\"a\", normal_color: ColorToken::Primary)",
             "has no attribute `normal_color`",
         ),
-        ("View (capacity: 4)", "has no attribute `capacity`"),
+        (
+            "View (capacity: 4)",
+            "`capacity` on `View` is not supported",
+        ),
         (
             "Text (\"a\", preedit_capacity: 4)",
             "has no attribute `preedit_capacity`",
@@ -226,7 +232,7 @@ fn compose_calls_and_presets_reject_what_they_cannot_apply() {
     rejected(
         "#[compose] fn Card() { ui! { View } }\n\
          #[compose(export)] fn panel() { ui! { Column { Card (width: 4) } } }",
-        "unknown widget `Card`",
+        "no widget `Card`",
     );
 }
 
@@ -235,11 +241,11 @@ fn compose_parameters_accept_only_model_and_prop_roles() {
     for (parameter, diagnostic) in [
         ("value: res!(Clock)", "binding role"),
         ("value: commands!()", "binding role"),
-        ("value: stat!(Counter)", "unknown binding role `stat!`"),
         (
-            "value: model!(optional Counter)",
-            "not supported in dynamic modules",
+            "value: stat!(Counter)",
+            "type macro `stat!` is not supported",
         ),
+        ("value: model!(optional Counter)", "not supported"),
     ] {
         rejected(
             &format!("#[compose(export)] fn panel({parameter}) {{ ui! {{ View }} }}"),
