@@ -416,22 +416,81 @@ pub mod __private {
         }
     }
 
+    /// Unparented anchor entity owning forwarded `prop!(T)` signals and reactive
+    /// effects for a `()`-returning described `#[compose(export)]` that spawned
+    /// zero UI children under its surviving parent.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct ComposeAnchor {
+        pub(crate) parent: Entity,
+    }
+
+    impl crate::ecs::Component for ComposeAnchor {}
+
+    /// Back-references on a parent entity to unparented [`ComposeAnchor`]s so
+    /// despawning the parent directly also cleans up its 0-child compose anchors.
+    #[derive(Default)]
+    pub(crate) struct ComposeAnchors(pub(crate) alloc::vec::Vec<Entity>);
+
+    impl crate::ecs::Component for ComposeAnchors {}
+
+    /// Spawn an unparented [`ComposeAnchor`] associated with `parent` without
+    /// adding a fake child to `parent`'s `Children` list.
+    pub fn spawn_compose_anchor(world: &mut World, parent: Entity) -> Entity {
+        let anchor = world.spawn_empty();
+        world.insert(anchor, ComposeAnchor { parent });
+        if world.get::<ComposeAnchors>(parent).is_none() {
+            world.insert(parent, ComposeAnchors::default());
+        }
+        if let Some(anchors) = world.get_mut::<ComposeAnchors>(parent) {
+            anchors.0.push(anchor);
+        }
+        anchor
+    }
+
+    /// Whether `entity` is an unparented anchor spawned for a 0-child
+    /// `()`-returning described native compose.
+    #[inline]
+    pub fn is_compose_anchor(world: &World, entity: Entity) -> bool {
+        world.get::<ComposeAnchor>(entity).is_some()
+    }
+
+    /// Number of active unparented 0-child compose anchors associated with `parent`.
+    #[inline]
+    pub fn compose_anchor_count(world: &World, parent: Entity) -> usize {
+        world
+            .get::<ComposeAnchors>(parent)
+            .map_or(0, |anchors| anchors.0.len())
+    }
+
+    /// Number of forwarded `prop!(T)` signal slots currently attached to `entity`.
+    pub fn forwarded_compose_prop_count(world: &World, entity: Entity) -> usize {
+        world
+            .get::<ForwardedComposeProps>(entity)
+            .map_or(0, |props| props.0.len())
+    }
+
     /// The root entity a mounted compose reports: its returned entity, the
-    /// first child spawned under `parent` for a compose returning `()`, or
-    /// `parent` when it spawned no child.
+    /// first child spawned under `parent` for a compose returning `()`, or an
+    /// owned unparented [`ComposeAnchor`] when it spawned no child.
     pub trait ComposeOutput {
-        fn entity(self, parent: Entity, first_spawned: Option<Entity>) -> Entity;
+        fn entity(self, world: &mut World, parent: Entity, first_spawned: Option<Entity>)
+        -> Entity;
     }
 
     impl ComposeOutput for Entity {
-        fn entity(self, _: Entity, _: Option<Entity>) -> Entity {
+        fn entity(self, _: &mut World, _: Entity, _: Option<Entity>) -> Entity {
             self
         }
     }
 
     impl ComposeOutput for () {
-        fn entity(self, parent: Entity, first_spawned: Option<Entity>) -> Entity {
-            first_spawned.unwrap_or(parent)
+        fn entity(
+            self,
+            world: &mut World,
+            parent: Entity,
+            first_spawned: Option<Entity>,
+        ) -> Entity {
+            first_spawned.unwrap_or_else(|| spawn_compose_anchor(world, parent))
         }
     }
 

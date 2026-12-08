@@ -1315,6 +1315,21 @@ impl<T: 'static> Signal<T> {
         f(&self.inner.borrow().value)
     }
 
+    #[native(skip)]
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        f(&self.inner.borrow().value)
+    }
+
+    #[native(skip)]
+    pub fn with_mut_untracked<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        f(&mut self.inner.borrow_mut().value)
+    }
+
+    #[native(skip)]
+    pub fn strong_count(&self) -> usize {
+        Rc::strong_count(&self.inner)
+    }
+
     pub fn set(&self, value: T) {
         {
             let mut inner = self.inner.borrow_mut();

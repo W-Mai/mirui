@@ -159,6 +159,24 @@ pub fn despawn_subtree(world: &mut World, entity: Entity) {
         }
 
         let parent = world.get::<Parent>(current).map(|parent| parent.0);
+        if let Some(anchor_meta) = world
+            .get::<crate::api::__private::ComposeAnchor>(current)
+            .copied()
+            && let Some(anchors) =
+                world.get_mut::<crate::api::__private::ComposeAnchors>(anchor_meta.parent)
+        {
+            anchors.0.retain(|&e| e != current);
+            if anchors.0.is_empty() {
+                world.remove::<crate::api::__private::ComposeAnchors>(anchor_meta.parent);
+            }
+        }
+        if let Some(anchors) = world.remove::<crate::api::__private::ComposeAnchors>(current) {
+            for anchor in anchors.0 {
+                if world.is_alive(anchor) {
+                    despawn_subtree(world, anchor);
+                }
+            }
+        }
         world.invalidate_painted_coverage(current);
         remove_named_id(world, current);
         crate::core::reactive::cleanup_effects_for(world, current);

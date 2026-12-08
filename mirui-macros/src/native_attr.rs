@@ -5005,7 +5005,12 @@ pub(crate) fn compose_export(
                     __parent,
                     __before,
                 );
-                let __root = #p::__private::ComposeOutput::entity(__r, __parent, __first);
+                let __root = #p::__private::ComposeOutput::entity(
+                    __r,
+                    ::mirui::__macro_support::ScopeWorldAccess::__mirui_world(&mut __scope),
+                    __parent,
+                    __first,
+                );
                 __scope.__finish_composed_root(__root);
                 __root
             };
