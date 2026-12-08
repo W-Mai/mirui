@@ -2352,3 +2352,263 @@ fn hot_reload_preserves_map_entries_child_models_and_set_keys() {
     // Keep TrapCode import used for completeness
     let _ = TrapCode::ModelNotWritable;
 }
+
+/// Replacing an existing `ModelMap` key validates the complete recursive item
+/// tree and all payloads BEFORE mutating any parent fields or releasing old
+/// values: a trap on a nested child leaves the existing parent & child fields
+/// completely untouched (no partial commit, no dangling slot, no leaked
+/// temporary values), and a succeeding replace reclaims overwritten opaque
+/// native handles (such as `Signal<String>`) as well as strings and vectors.
+#[test]
+fn map_existing_key_replace_is_atomic_on_nested_child_trap_and_reclaims_handles() {
+    let mut b = ModuleBuilder::new()
+        .with_capabilities(CapabilityMask::MODELS.union(CapabilityMask::ECS_SYSTEMS));
+    let root = b.add_model("Root", false, &[("dummy", OBSERVED, Val::i32(0))]);
+    let child = b.add_model("Child", false, &[("note", OBSERVED, Val::const_str(0))]);
+    let parent = b.add_model(
+        "Parent",
+        false,
+        &[
+            ("label", OBSERVED, Val::const_str(0)),
+            ("sig", OBSERVED, Val::UNIT),
+        ],
+    );
+    b.set_model_children(root, vec![ModelSchema::CHILD_MAP | parent]);
+    b.set_model_collection_key(root, 0, vec![KeyPart::I32]);
+    b.set_model_children(parent, vec![child]);
+
+    let mut add_str_const = |s: &str| {
+        let idx = b.add_str(s);
+        b.add_const(Val::const_str(idx))
+    };
+    let c_init_label = add_str_const("initial_label");
+    let c_init_sig = add_str_const("initial_sig");
+    let c_init_note = add_str_const("initial_note");
+    let c_bad_label = add_str_const("SHOULD_NOT_COMMIT");
+    let c_bad_sig = add_str_const("SHOULD_NOT_COMMIT_SIG");
+    let c_upd_label = add_str_const("updated_label");
+    let c_upd_sig = add_str_const("updated_sig");
+    let c_upd_note = add_str_const("updated_note");
+
+    let dep = b.add_native_dependency(NAMESPACE, 0, 0);
+    // Args: (owner, map_idx, key, item_model, parent.label, parent.sig, child.note) = 7 slots
+    let m_ins = b.add_native_import(dep, id("ModelMap::insert"), 7, 2);
+    let m_get = b.add_native_import(dep, id("ModelMap::get"), 3, 2);
+    let m_child = b.add_native_import(dep, id("Model::child"), 2, 1);
+    let sig_new = b.add_native_import(dep, id("Signal::new_any"), 1, 1);
+    let sig_get = b.add_native_import(dep, id("Signal::get_untracked_any"), 1, 1);
+    let owner = Inst::new(Op::ReadModelBinding, 0, root);
+
+    // 0: insert_valid(key, label_const, sig_const, note_const) -> Result<item, CollectionError>
+    b.add_function_slots(
+        "insert_valid",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(4, 2, 4, 12),
+        vec![
+            owner,
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::PushSmallI32, 0, parent),
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::NativeCall, 0, sig_new),
+            Inst::new(Op::LoadLocal, 3, 0),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::NativeCall, 0, m_ins),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 1: insert_trapping_child(key, label_const, sig_const, bad_child_val) -> Result<item, CollectionError>
+    b.add_function_slots(
+        "insert_trapping_child",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(4, 2, 4, 12),
+        vec![
+            owner,
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::PushSmallI32, 0, parent),
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::NativeCall, 0, sig_new),
+            Inst::new(Op::LoadLocal, 3, 0), // invalid/dangling string slot passed as child.note!
+            Inst::new(Op::NativeCall, 0, m_ins),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 2: map_get(key) -> Option<item>
+    b.add_function_slots(
+        "map_get",
+        FunctionFlags::NONE,
+        slots(1, 2, 1, 4),
+        vec![
+            owner,
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, m_get),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 3: read_parent_label(item) -> String
+    b.add_function_slots(
+        "read_parent_label",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 2),
+        vec![Inst::new(Op::ModelLoadField, 0x80, 0), Inst::op(Op::Ret)],
+    );
+
+    // 4: read_parent_sig_str(item) -> String (cloned out of Signal<String>)
+    b.add_function_slots(
+        "read_parent_sig_str",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 2),
+        vec![
+            Inst::new(Op::ModelLoadField, 0x80, 1),
+            Inst::new(Op::NativeCall, 0, sig_get),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // 5: read_child_note(item) -> String
+    b.add_function_slots(
+        "read_child_note",
+        FunctionFlags::NONE,
+        slots(1, 1, 2, 4),
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::new(Op::NativeCall, 0, m_child),
+            Inst::new(Op::StoreLocal, 1, 0),
+            Inst::new(Op::ModelLoadField, 0x81, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let module = Module::from_mrvm(b.encode()).expect("verify atomic replace module");
+    let mut app: Headless = App::headless(16, 16);
+    app.world.insert_resource(VmRuntime::new());
+    let mod_id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
+
+    let view = module.view().unwrap();
+    let v_init_label = view.get_const(c_init_label).unwrap();
+    let v_init_sig = view.get_const(c_init_sig).unwrap();
+    let v_init_note = view.get_const(c_init_note).unwrap();
+    let v_bad_label = view.get_const(c_bad_label).unwrap();
+    let v_bad_sig = view.get_const(c_bad_sig).unwrap();
+    let v_upd_label = view.get_const(c_upd_label).unwrap();
+    let v_upd_sig = view.get_const(c_upd_sig).unwrap();
+    let v_upd_note = view.get_const(c_upd_note).unwrap();
+
+    // 1. Insert initial item at key 1.
+    let mut o2 = [Val::UNIT; 2];
+    VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(0),
+        &[Val::i32(1), v_init_label, v_init_sig, v_init_note],
+        &mut o2,
+    )
+    .unwrap();
+    assert_eq!(o2[0], Val::u32(0));
+
+    let (handles_after_init, strings_after_init) = {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        (rt.native_handle_counts().0, rt.string_slots_used(mod_id))
+    };
+    assert_eq!(handles_after_init, 1);
+    assert_eq!(strings_after_init, 3);
+
+    // 2. Existing-key replace that traps on nested child field (dangling string slot 9999):
+    //    must fail atomically without modifying parent fields or leaking newly allocated values.
+    let bad_child_slot = Val::string_slot(9999);
+    let err = VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(1),
+        &[Val::i32(1), v_bad_label, v_bad_sig, bad_child_slot],
+        &mut o2,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, VmError::Trap(_)),
+        "expected trap on bad nested child payload, got {err:?}"
+    );
+
+    // Existing item MUST remain 100% intact with zero leaked strings or handles!
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(rt.native_handle_counts().0, handles_after_init);
+        assert_eq!(rt.string_slots_used(mod_id), strings_after_init);
+    }
+    VmRuntime::call_slots(&mut app.world, mod_id, FnId(2), &[Val::i32(1)], &mut o2).unwrap();
+    assert_eq!(o2[0], Val::u32(1));
+    let item = o2[1];
+
+    let mut o1 = [Val::UNIT];
+    VmRuntime::call_slots(&mut app.world, mod_id, FnId(3), &[item], &mut o1).unwrap();
+    assert_eq!(
+        read_str(app.world.resource::<VmRuntime>().unwrap(), o1[0]),
+        "initial_label"
+    );
+    VmRuntime::call_slots(&mut app.world, mod_id, FnId(5), &[item], &mut o1).unwrap();
+    assert_eq!(
+        read_str(app.world.resource::<VmRuntime>().unwrap(), o1[0]),
+        "initial_note"
+    );
+    VmRuntime::call_slots(&mut app.world, mod_id, FnId(4), &[item], &mut o1).unwrap();
+    let cloned_sig_str = o1[0];
+    assert_eq!(
+        read_str(app.world.resource::<VmRuntime>().unwrap(), cloned_sig_str),
+        "initial_sig"
+    );
+
+    // 3. Replace existing key 50 times with valid new values: overwritten Signal<String> handles
+    //    and their inner string payloads MUST be reclaimed on every overwrite!
+    for _ in 0..50 {
+        VmRuntime::call_slots(
+            &mut app.world,
+            mod_id,
+            FnId(0),
+            &[Val::i32(1), v_upd_label, v_upd_sig, v_upd_note],
+            &mut o2,
+        )
+        .unwrap();
+        assert_eq!(o2[0], Val::u32(0));
+    }
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(
+            rt.native_handle_counts().0,
+            handles_after_init,
+            "overwritten Signal<String> handles must be reclaimed"
+        );
+        // 3 live item strings + 1 unscoped clone from read_parent_sig_str above = 4
+        assert_eq!(
+            rt.string_slots_used(mod_id),
+            strings_after_init + 1,
+            "overwritten strings and Signal<String> inner strings must be reclaimed"
+        );
+    }
+    VmRuntime::call_slots(&mut app.world, mod_id, FnId(3), &[item], &mut o1).unwrap();
+    assert_eq!(
+        read_str(app.world.resource::<VmRuntime>().unwrap(), o1[0]),
+        "updated_label"
+    );
+    VmRuntime::call_slots(&mut app.world, mod_id, FnId(5), &[item], &mut o1).unwrap();
+    assert_eq!(
+        read_str(app.world.resource::<VmRuntime>().unwrap(), o1[0]),
+        "updated_note"
+    );
+    VmRuntime::call_slots(&mut app.world, mod_id, FnId(4), &[item], &mut o1).unwrap();
+    assert_eq!(
+        read_str(app.world.resource::<VmRuntime>().unwrap(), o1[0]),
+        "updated_sig"
+    );
+}

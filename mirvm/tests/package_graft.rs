@@ -773,3 +773,117 @@ fn bundle_asset_from_mirx_grafts_zero_reencode_and_rejects_mismatched_chunks() {
         Err(PackageError::InvalidAsset(_))
     ));
 }
+
+#[test]
+fn indexed_color_images_enforce_per_image_and_cumulative_rgba_budgets() {
+    use mirvm::VmError;
+    use mirvm::runtime::{MAX_BUNDLED_IMAGE_DECODED_BYTES, MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES};
+
+    // 1. Raw I1 image: 192x192 packed is only 4,608 B, but expands 32x to 147,456 B RGBA8888
+    //    which exceeds `MAX_BUNDLED_IMAGE_DECODED_BYTES` (128 KiB).
+    let i1_palette: [u8; 8] = [0, 0, 0, 255, 255, 255, 255, 255];
+    let oversized_w: u16 = 192;
+    let oversized_h: u16 = 192;
+    assert!(
+        usize::from(oversized_w) * usize::from(oversized_h) * 4 > MAX_BUNDLED_IMAGE_DECODED_BYTES
+    );
+    let oversized_i1_pixels = vec![0xAAu8; usize::from(oversized_w / 8) * usize::from(oversized_h)];
+    let oversized_i1 = ImageAsset::new(
+        u32::from(oversized_w),
+        u32::from(oversized_h),
+        ColorFormat::I1,
+        u32::from(oversized_w / 8),
+        Cow::Borrowed(&oversized_i1_pixels),
+    )
+    .with_extra(Cow::Borrowed(&i1_palette));
+
+    let raw_i1_bundle = ModulePackage::new(minimal_mrvm("oversized_raw_i1"))
+        .with_image("big_i1", oversized_i1)
+        .encode_mirx()
+        .expect("package oversized raw I1");
+    let raw_i1_module = Module::from_mirx(Rc::from(raw_i1_bundle)).expect("open raw I1 mirx");
+    let mut app = App::headless(32, 32);
+    assert!(matches!(
+        VmRuntime::instantiate_module(&mut app.world, &raw_i1_module),
+        Err(VmError::AssetLoadFailed)
+    ));
+
+    // 2. Encoded RLE I8 image: 192x192 packed is 36,864 B (<= 128 KiB) and compresses to a tiny
+    //    RLE stream, yet decoded RGBA8888 is 147,456 B (> 128 KiB) and must be rejected BEFORE
+    //    decode/RGBA allocation.
+    let i8_palette = vec![255u8; 256 * 4];
+    let i8_samples = vec![7u8; usize::from(oversized_w) * usize::from(oversized_h)];
+    let rle = Rle::new().with_element_size(1).unwrap();
+    let mut rle_stream = vec![0u8; i8_samples.len() * 2];
+    let rle_len = rle.encode_into(&i8_samples, &mut rle_stream).unwrap();
+    let i8_surface = SurfaceDescriptor::new(
+        u32::from(oversized_w),
+        u32::from(oversized_h),
+        SampleLayout::I8,
+        ColorDescription::SRGB,
+    )
+    .unwrap();
+    let mut i8_doc = Document::new();
+    let i8_id = i8_doc
+        .push_encoded_image_with_flags(
+            &EncodedImageAsset::new(i8_surface, rle.record(), &rle_stream[..rle_len])
+                .with_color_table(&i8_palette),
+            ChunkFlags::CRITICAL,
+        )
+        .unwrap();
+    i8_doc.set_primary(i8_id).unwrap();
+    let i8_mirx = i8_doc.encode(&EncodeOptions::default()).unwrap();
+
+    let encoded_i8_bundle = ModulePackage::new(minimal_mrvm("oversized_rle_i8"))
+        .with_image("big_rle_i8", BundleImage::from_mirx(&i8_mirx).unwrap())
+        .encode_mirx()
+        .expect("package oversized RLE I8");
+    let encoded_i8_module =
+        Module::from_mirx(Rc::from(encoded_i8_bundle)).expect("open RLE I8 mirx");
+    assert!(matches!(
+        VmRuntime::instantiate_module(&mut app.world, &encoded_i8_module),
+        Err(VmError::AssetLoadFailed)
+    ));
+
+    // 3. Cumulative bundle budget: each 160x160 I1 image is 3,200 B packed and 102,400 B RGBA
+    //    (fits per-image 128 KiB limit). Five images total 512,000 B (<= 512 KiB) and succeed;
+    //    a sixth pushes cumulative RGBA bytes to 614,400 B (> 512 KiB) and is rejected atomically.
+    let tile_w: u16 = 160;
+    let tile_h: u16 = 160;
+    let tile_rgba = usize::from(tile_w) * usize::from(tile_h) * 4;
+    assert!(tile_rgba <= MAX_BUNDLED_IMAGE_DECODED_BYTES);
+    assert!(tile_rgba * 5 <= MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES);
+    assert!(tile_rgba * 6 > MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES);
+    let tile_pixels = vec![0x55u8; usize::from(tile_w / 8) * usize::from(tile_h)];
+    let make_tile = || {
+        ImageAsset::new(
+            u32::from(tile_w),
+            u32::from(tile_h),
+            ColorFormat::I1,
+            u32::from(tile_w / 8),
+            Cow::Borrowed(&tile_pixels),
+        )
+        .with_extra(Cow::Borrowed(&i1_palette))
+    };
+
+    let mut pkg_ok = ModulePackage::new(minimal_mrvm("cum_ok"));
+    for i in 0..5 {
+        pkg_ok = pkg_ok.with_image(format!("tile_{i}"), make_tile());
+    }
+    let ok_bundle = pkg_ok.encode_mirx().expect("package 5 tiles");
+    let ok_mod = Module::from_mirx(Rc::from(ok_bundle)).expect("open 5-tile mirx");
+    let ok_id = VmRuntime::instantiate_module(&mut app.world, &ok_mod)
+        .expect("5 tiles within cumulative budget must load");
+    assert!(VmRuntime::unload(&mut app.world, ok_id));
+
+    let mut pkg_over = ModulePackage::new(minimal_mrvm("cum_over"));
+    for i in 0..6 {
+        pkg_over = pkg_over.with_image(format!("tile_{i}"), make_tile());
+    }
+    let over_bundle = pkg_over.encode_mirx().expect("package 6 tiles");
+    let over_mod = Module::from_mirx(Rc::from(over_bundle)).expect("open 6-tile mirx");
+    assert!(matches!(
+        VmRuntime::instantiate_module(&mut app.world, &over_mod),
+        Err(VmError::AssetLoadFailed)
+    ));
+}
