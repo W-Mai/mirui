@@ -157,6 +157,15 @@ impl mirui::core::model::ErasedModelHost for DynPublish {
     }
 }
 
+/// One owned child slot of a dynamic model item, matching its schema entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotChild {
+    Model(ModelSlotId),
+    List,
+    Map,
+    Set,
+}
+
 #[derive(Clone)]
 pub struct DynamicModelSlot {
     pub owner_module: Option<ModuleId>,
@@ -170,18 +179,16 @@ pub struct DynamicModelSlot {
     /// The storage key of a persistent root instance.
     #[cfg(feature = "persistence")]
     pub(crate) persistence: Option<crate::persist::SlotPersistence>,
-    /// Whether this is an item of an owned model list (or an instance an
-    /// item owns), created by `ModelList::new_item` rather than one per
-    /// model declaration.
+    /// Whether this is an item of an owned model list or map (or an instance an
+    /// item owns), created dynamically rather than one per model declaration.
     pub(crate) item: bool,
     /// Bumped when an item slot is released; an item's handle carries it,
     /// so a handle to a removed item never names the item that reuses the
     /// slot. A slot whose generation reaches its limit is never reused,
     /// so it never wraps.
     pub(crate) generation: u32,
-    /// For an item, the slot of each owned instance of its schema (none
-    /// for an owned list), in schema order.
-    pub(crate) children: Vec<Option<ModelSlotId>>,
+    /// For an item, each owned child in schema order.
+    pub(crate) children: Vec<SlotChild>,
 }
 
 impl DynamicModelSlot {

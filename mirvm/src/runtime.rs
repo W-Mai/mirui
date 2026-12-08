@@ -299,23 +299,42 @@ pub(crate) struct CommitSite {
 /// [`LoadedModule::commit_selectors`] of `view`. A function's commits all
 /// address its own instance, so the first one tells.
 /// What each owner among `slots` (a module's instances by model index)
-/// owns, by slot: its owned instances, and the item models of its lists
-/// (flagged `true`).
+/// owns, by slot: its owned instances, lists, maps (with item model & key
+/// schema), and sets (with key schema).
+#[allow(clippy::type_complexity)]
 fn model_tree_shape(
     view: ModuleView<'_>,
     slots: &[ModelSlotId],
-) -> Vec<(ModelSlotId, Vec<(bool, ModelSlotId)>)> {
+) -> Vec<(
+    ModelSlotId,
+    Vec<(crate::format::ModelChildKind, Option<ModelSlotId>, Vec<u8>)>,
+)> {
+    use crate::format::ModelChildKind;
     let mut shape: Vec<_> = view
         .iter_models()
         .flatten()
+        .enumerate()
         .zip(slots)
-        .filter(|(model, _)| model.child_count != 0)
-        .map(|(model, &slot)| {
-            let children = model
-                .children()
-                .filter_map(|entry| {
-                    let (list, child) = ModelSchema::child_entry(entry);
-                    Some((list, *slots.get(usize::from(child))?))
+        .filter(|((_, model), _)| model.child_count != 0)
+        .map(|((model_idx, model), &slot)| {
+            let children = (0u16..)
+                .zip(model.children())
+                .filter_map(|(child_idx, entry)| {
+                    let (kind, child) = ModelSchema::child_kind(entry);
+                    let child_slot = match kind {
+                        ModelChildKind::Set => None,
+                        ModelChildKind::Model | ModelChildKind::List | ModelChildKind::Map => {
+                            Some(*slots.get(usize::from(child))?)
+                        }
+                    };
+                    let key_parts = match kind {
+                        ModelChildKind::Map | ModelChildKind::Set => view
+                            .model_collection(model_idx as u16, child_idx)
+                            .map(|c| c.key_parts.to_vec())
+                            .unwrap_or_default(),
+                        ModelChildKind::Model | ModelChildKind::List => Vec::new(),
+                    };
+                    Some((kind, child_slot, key_parts))
                 })
                 .collect();
             (slot, children)
@@ -1224,14 +1243,17 @@ impl VmRuntime {
         view: ModuleView<'_>,
         slots: &[ModelSlotId],
         roots: &[ModelSlotId],
-        items: &dyn Fn(ModelSlotId, u16) -> Vec<ModelSlotId>,
+        seed: &crate::lang::model_list::CollectionSeed<'_>,
     ) {
+        use crate::format::ModelChildKind;
         let models: Vec<_> = view.iter_models().flatten().collect();
         let mut owned = alloc::vec![false; slots.len()];
         for model in &models {
             for entry in model.children() {
-                let (_, child) = ModelSchema::child_entry(entry);
-                if let Some(owned) = owned.get_mut(usize::from(child)) {
+                let (kind, child) = ModelSchema::child_kind(entry);
+                if kind != ModelChildKind::Set
+                    && let Some(owned) = owned.get_mut(usize::from(child))
+                {
                     *owned = true;
                 }
             }
@@ -1240,7 +1262,7 @@ impl VmRuntime {
             if owned[index] || !roots.contains(&slot) {
                 continue;
             }
-            let Some(node) = self.model_node(&models, slots, index, items) else {
+            let Some(node) = self.model_node(&models, slots, index, seed) else {
                 continue;
             };
             let root = DynModel::register(world, node);
@@ -1262,8 +1284,9 @@ impl VmRuntime {
         models: &[crate::format::ModelView<'_>],
         slots: &[ModelSlotId],
         index: usize,
-        items: &dyn Fn(ModelSlotId, u16) -> Vec<ModelSlotId>,
+        seed: &crate::lang::model_list::CollectionSeed<'_>,
     ) -> Option<mirui::core::model::DynNode> {
+        use crate::format::ModelChildKind;
         let slot = *slots.get(index)?;
         let host = self.get_model_slot(slot)?.host();
         let mut children = Vec::new();
@@ -1273,19 +1296,27 @@ impl VmRuntime {
                 .into_iter()
                 .flat_map(|model| model.children()),
         ) {
-            children.push(match ModelSchema::child_entry(entry) {
-                (true, _) => mirui::core::model::DynChildInit::List(
-                    items(slot, j)
+            children.push(match ModelSchema::child_kind(entry) {
+                (ModelChildKind::List, _) => mirui::core::model::DynChildInit::List(
+                    (seed.list_items)(slot, j)
                         .into_iter()
-                        .map(|item| crate::lang::model_list::item_node(self, item, items))
+                        .map(|item| crate::lang::model_list::item_node(self, item, seed))
                         .collect::<Option<_>>()?,
                 ),
-                (false, child) => mirui::core::model::DynChildInit::Model(self.model_node(
-                    models,
-                    slots,
-                    usize::from(child),
-                    items,
-                )?),
+                (ModelChildKind::Map, _) => mirui::core::model::DynChildInit::Map(
+                    (seed.map_entries)(slot, j)
+                        .into_iter()
+                        .map(|(key, item)| {
+                            Some((key, crate::lang::model_list::item_node(self, item, seed)?))
+                        })
+                        .collect::<Option<_>>()?,
+                ),
+                (ModelChildKind::Set, _) => {
+                    mirui::core::model::DynChildInit::Set((seed.set_keys)(slot, j))
+                }
+                (ModelChildKind::Model, child) => mirui::core::model::DynChildInit::Model(
+                    self.model_node(models, slots, usize::from(child), seed)?,
+                ),
             });
         }
         Some(mirui::core::model::DynNode { host, children })
@@ -1300,26 +1331,44 @@ impl VmRuntime {
         index: usize,
         node: DynModel,
     ) {
-        let mut items = Vec::new();
+        use crate::format::ModelChildKind;
+        let mut list_items = Vec::new();
+        let mut map_items = Vec::new();
         if let Some(model) = models.get(index) {
             for (i, entry) in (0u16..).zip(model.children()) {
-                let (list, child) = ModelSchema::child_entry(entry);
-                if !list && slots.get(usize::from(child)).is_some() {
-                    self.assign_model_nodes(models, slots, usize::from(child), node.child(i));
-                } else if list && node.ready(false) {
-                    node.read(|root| {
-                        let entries = node.locate(root).and_then(|value| value.list(i));
-                        for (id, item) in entries.into_iter().flat_map(|list| list.entries()) {
-                            if let Some(item) = crate::lang::model_list::slot_of_value(item) {
-                                items.push((i, id, item));
+                match ModelSchema::child_kind(entry) {
+                    (ModelChildKind::Model, child) if slots.get(usize::from(child)).is_some() => {
+                        self.assign_model_nodes(models, slots, usize::from(child), node.child(i));
+                    }
+                    (ModelChildKind::List, _) if node.ready(false) => {
+                        node.read(|root| {
+                            let entries = node.locate(root).and_then(|value| value.list(i));
+                            for (id, item) in entries.into_iter().flat_map(|list| list.entries()) {
+                                if let Some(item) = crate::lang::model_list::slot_of_value(item) {
+                                    list_items.push((i, id, item));
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
+                    (ModelChildKind::Map, _) if node.ready(false) => {
+                        node.read(|root| {
+                            let entries = node.locate(root).and_then(|value| value.map(i));
+                            for (id, item) in entries.into_iter().flat_map(|map| map.entries()) {
+                                if let Some(item) = crate::lang::model_list::slot_of_value(item) {
+                                    map_items.push((i, id, item));
+                                }
+                            }
+                        });
+                    }
+                    _ => {}
                 }
             }
         }
-        for (list, id, item) in items {
+        for (list, id, item) in list_items {
             crate::lang::model_list::assign_item(self, item, node.item(list, id));
+        }
+        for (map, id, item) in map_items {
+            crate::lang::model_list::assign_item(self, item, node.map_item(map, id));
         }
         if let Some(&slot) = slots.get(index) {
             self.model_slots[slot.0 as usize].model = Some(Rc::new(node));
@@ -1402,15 +1451,20 @@ impl VmRuntime {
             .collect()
     }
 
-    /// The lists of a module's instances (`slots`, by model index, then its
-    /// `items`) under the schema of `view`: each owner, its list index,
-    /// the list's item model name and its items in order.
-    fn owned_lists(
+    /// Snapshot of all owned lists, maps, and sets of a module's instances
+    /// under `view`, for hot-reload preservation when model tree shapes change.
+    #[allow(clippy::type_complexity)]
+    fn owned_collections(
         &self,
         view: ModuleView<'_>,
         slots: &[ModelSlotId],
         items: &[ModelSlotId],
-    ) -> Vec<(ModelSlotId, String, Vec<ModelSlotId>)> {
+    ) -> (
+        Vec<(ModelSlotId, String, Vec<ModelSlotId>)>,
+        Vec<(ModelSlotId, String, Vec<u8>, Vec<(Vec<u8>, ModelSlotId)>)>,
+        Vec<(ModelSlotId, Vec<u8>, Vec<Vec<u8>>)>,
+    ) {
+        use crate::format::ModelChildKind;
         let models: Vec<_> = view.iter_models().flatten().collect();
         let name = |index: u16| {
             models
@@ -1418,29 +1472,61 @@ impl VmRuntime {
                 .and_then(|model| view.get_str(model.name_str_idx))
         };
         let mut lists = Vec::new();
+        let mut maps = Vec::new();
+        let mut sets = Vec::new();
         let owners = slots
             .iter()
             .copied()
             .enumerate()
             .map(|(i, slot)| (Some(i), slot));
         for (index, owner) in owners.chain(items.iter().map(|&slot| (None, slot))) {
-            let model = match index {
-                Some(i) => models.get(i),
-                None => models.iter().find(|model| {
+            let model_pos = match index {
+                Some(i) => (i < models.len()).then_some(i),
+                None => models.iter().position(|model| {
                     view.get_str(model.name_str_idx)
                         == Some(self.model_slots[owner.0 as usize].name.as_str())
                 }),
             };
-            for (j, entry) in (0u16..).zip(model.into_iter().flat_map(|model| model.children())) {
-                let (list, child) = ModelSchema::child_entry(entry);
-                if let (true, Some(child)) = (list, name(child))
-                    && let Some(members) = crate::lang::model_list::list_items(self, owner, j)
-                {
-                    lists.push((owner, String::from(child), members));
+            let Some(mpos) = model_pos else {
+                continue;
+            };
+            for (j, entry) in (0u16..).zip(models[mpos].children()) {
+                match ModelSchema::child_kind(entry) {
+                    (ModelChildKind::List, child) => {
+                        if let Some(child_name) = name(child)
+                            && let Some(members) =
+                                crate::lang::model_list::list_items(self, owner, j)
+                        {
+                            lists.push((owner, String::from(child_name), members));
+                        }
+                    }
+                    (ModelChildKind::Map, child) => {
+                        if let Some(child_name) = name(child)
+                            && let Some(col) = view.model_collection(mpos as u16, j)
+                            && let Some(entries) =
+                                crate::lang::model_collection::map_entries_of(self, owner, j)
+                        {
+                            maps.push((
+                                owner,
+                                String::from(child_name),
+                                col.key_parts.to_vec(),
+                                entries,
+                            ));
+                        }
+                    }
+                    (ModelChildKind::Set, _) => {
+                        if let Some(col) = view.model_collection(mpos as u16, j)
+                            && let Some(keys) =
+                                crate::lang::model_collection::set_keys_of(self, owner, j)
+                        {
+                            sets.push((owner, col.key_parts.to_vec(), keys));
+                        }
+                    }
+                    (ModelChildKind::Model, _) => {}
                 }
             }
         }
-        lists
+        (lists, maps, sets)
     }
 
     /// Give each of `items` not in `dropped` the owned instances of its
@@ -1455,6 +1541,8 @@ impl VmRuntime {
         dropped: &[ModelSlotId],
         made: &mut Vec<ModelSlotId>,
     ) -> bool {
+        use crate::format::ModelChildKind;
+        use crate::model::SlotChild;
         let models: Vec<_> = view.iter_models().flatten().collect();
         let name = |index: u16| {
             models
@@ -1471,87 +1559,143 @@ impl VmRuntime {
             let mut old = self.model_slots[item.0 as usize].children.clone();
             let mut children = Vec::with_capacity(usize::from(model.child_count));
             for entry in model.children() {
-                let (list, child) = ModelSchema::child_entry(entry);
-                if list {
-                    children.push(None);
-                    continue;
-                }
-                let kept = old.iter().position(|slot| {
-                    slot.is_some_and(|slot| {
-                        Some(self.model_slots[slot.0 as usize].name.as_str()) == name(child)
-                    })
-                });
-                let slot = match kept {
-                    Some(position) => old[position].take(),
-                    None => {
-                        if !self.can_alloc_item_slots(
-                            crate::lang::model_list::slots_needed(&view, child, 0)
-                                .unwrap_or(usize::MAX),
-                        ) {
-                            return false;
-                        }
-                        crate::lang::model_list::alloc_item(
-                            self, module, &view, child, &mut None, made,
-                        )
-                        .ok()
+                match ModelSchema::child_kind(entry) {
+                    (ModelChildKind::List, _) => {
+                        children.push(SlotChild::List);
+                        continue;
                     }
-                };
-                children.push(Some(match slot {
-                    Some(slot) => slot,
-                    None => return false,
-                }));
+                    (ModelChildKind::Map, _) => {
+                        children.push(SlotChild::Map);
+                        continue;
+                    }
+                    (ModelChildKind::Set, _) => {
+                        children.push(SlotChild::Set);
+                        continue;
+                    }
+                    (ModelChildKind::Model, child) => {
+                        let kept = old.iter().position(|slot| {
+                            matches!(*slot, SlotChild::Model(s) if Some(self.model_slots[s.0 as usize].name.as_str()) == name(child))
+                        });
+                        let slot = match kept {
+                            Some(position) => {
+                                match core::mem::replace(&mut old[position], SlotChild::Set) {
+                                    SlotChild::Model(s) => Some(s),
+                                    _ => None,
+                                }
+                            }
+                            None => {
+                                if !self.can_alloc_item_slots(
+                                    crate::lang::model_list::slots_needed(&view, child, 0)
+                                        .unwrap_or(usize::MAX),
+                                ) {
+                                    return false;
+                                }
+                                crate::lang::model_list::alloc_item(
+                                    self, module, &view, child, &mut None, made,
+                                )
+                                .ok()
+                            }
+                        };
+                        children.push(SlotChild::Model(match slot {
+                            Some(slot) => slot,
+                            None => return false,
+                        }));
+                    }
+                }
             }
             self.model_slots[item.0 as usize].children = children;
         }
         true
     }
 
-    /// The items each list of the module's new instances (`slots` by model
-    /// index in `view`, then `items`) takes from `old`: those of the same
-    /// owner's old list of the same item model.
-    fn carried_lists(
+    /// Match each list, map, and set of the module's new instances against
+    /// snapshots from the old module.
+    #[allow(clippy::type_complexity)]
+    fn carried_collections(
         &self,
         view: ModuleView<'_>,
         slots: &[ModelSlotId],
         items: &[ModelSlotId],
-        mut old: Vec<(ModelSlotId, String, Vec<ModelSlotId>)>,
-    ) -> Vec<(ModelSlotId, u16, Vec<ModelSlotId>)> {
+        mut old_lists: Vec<(ModelSlotId, String, Vec<ModelSlotId>)>,
+        mut old_maps: Vec<(ModelSlotId, String, Vec<u8>, Vec<(Vec<u8>, ModelSlotId)>)>,
+        mut old_sets: Vec<(ModelSlotId, Vec<u8>, Vec<Vec<u8>>)>,
+    ) -> (
+        Vec<(ModelSlotId, u16, Vec<ModelSlotId>)>,
+        Vec<(ModelSlotId, u16, Vec<(Vec<u8>, ModelSlotId)>)>,
+        Vec<(ModelSlotId, u16, Vec<Vec<u8>>)>,
+    ) {
+        use crate::format::ModelChildKind;
         let models: Vec<_> = view.iter_models().flatten().collect();
         let mut lists = Vec::new();
+        let mut maps = Vec::new();
+        let mut sets = Vec::new();
         let owners = slots
             .iter()
             .copied()
             .enumerate()
             .map(|(i, slot)| (Some(i), slot));
         for (index, owner) in owners.chain(items.iter().map(|&slot| (None, slot))) {
-            let model = match index {
-                Some(i) => models.get(i),
-                None => models.iter().find(|model| {
+            let model_pos = match index {
+                Some(i) => (i < models.len()).then_some(i),
+                None => models.iter().position(|model| {
                     view.get_str(model.name_str_idx)
                         == Some(self.model_slots[owner.0 as usize].name.as_str())
                 }),
             };
-            for (j, entry) in (0u16..).zip(model.into_iter().flat_map(|model| model.children())) {
-                let (list, child) = ModelSchema::child_entry(entry);
-                let Some(child) = models
-                    .get(usize::from(child))
-                    .and_then(|model| view.get_str(model.name_str_idx))
-                else {
-                    continue;
-                };
-                if !list {
-                    continue;
-                }
-                if let Some(position) = old
-                    .iter()
-                    .position(|(o, name, _)| *o == owner && name == child)
-                {
-                    let (_, _, members) = old.remove(position);
-                    lists.push((owner, j, members));
+            let Some(mpos) = model_pos else {
+                continue;
+            };
+            for (j, entry) in (0u16..).zip(models[mpos].children()) {
+                match ModelSchema::child_kind(entry) {
+                    (ModelChildKind::List, child) => {
+                        let Some(child_name) = models
+                            .get(usize::from(child))
+                            .and_then(|m| view.get_str(m.name_str_idx))
+                        else {
+                            continue;
+                        };
+                        if let Some(pos) = old_lists
+                            .iter()
+                            .position(|(o, name, _)| *o == owner && name == child_name)
+                        {
+                            let (_, _, members) = old_lists.remove(pos);
+                            lists.push((owner, j, members));
+                        }
+                    }
+                    (ModelChildKind::Map, child) => {
+                        let Some(child_name) = models
+                            .get(usize::from(child))
+                            .and_then(|m| view.get_str(m.name_str_idx))
+                        else {
+                            continue;
+                        };
+                        let Some(col) = view.model_collection(mpos as u16, j) else {
+                            continue;
+                        };
+                        if let Some(pos) = old_maps.iter().position(|(o, name, kp, _)| {
+                            *o == owner && name == child_name && kp.as_slice() == col.key_parts
+                        }) {
+                            let (_, _, _, entries) = old_maps.remove(pos);
+                            maps.push((owner, j, entries));
+                        }
+                    }
+                    (ModelChildKind::Set, _) => {
+                        let Some(col) = view.model_collection(mpos as u16, j) else {
+                            continue;
+                        };
+                        if let Some(pos) = old_sets
+                            .iter()
+                            .position(|(o, kp, _)| *o == owner && kp.as_slice() == col.key_parts)
+                        {
+                            let (_, _, keys) = old_sets.remove(pos);
+                            sets.push((owner, j, keys));
+                        }
+                    }
+                    (ModelChildKind::Model, _) => {}
                 }
             }
         }
-        lists
+        (lists, maps, sets)
     }
 
     /// A cleared buffer of a freed string slot, or a new one.
@@ -2908,7 +3052,13 @@ impl VmRuntime {
             let slot_id = self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields));
             model_slots.push(slot_id);
         }
-        self.register_model_trees(world, view, &model_slots, &model_slots, &|_, _| Vec::new());
+        self.register_model_trees(
+            world,
+            view,
+            &model_slots,
+            &model_slots,
+            &crate::lang::model_list::CollectionSeed::empty(),
+        );
 
         let mut assets = ScopedAssets::new();
         install_decoded_bundle_assets(
@@ -3267,10 +3417,11 @@ impl VmRuntime {
                 new_view,
                 &updated_slots,
                 &newly_allocated_slots,
-                &|_, _| Vec::new(),
+                &crate::lang::model_list::CollectionSeed::empty(),
             );
         } else {
-            let old_lists = self.owned_lists(old_view, &existing_slots, &existing_items);
+            let (old_lists, old_maps, old_sets) =
+                self.owned_collections(old_view, &existing_slots, &existing_items);
             let carried = self.reshape_items(
                 module_id,
                 new_view,
@@ -3278,22 +3429,46 @@ impl VmRuntime {
                 &dropped_items,
                 &mut made_items,
             );
-            let lists = if carried {
-                self.carried_lists(new_view, &updated_slots, &existing_items, old_lists)
+            let (lists, maps, sets) = if carried {
+                self.carried_collections(
+                    new_view,
+                    &updated_slots,
+                    &existing_items,
+                    old_lists,
+                    old_maps,
+                    old_sets,
+                )
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new(), Vec::new())
             };
             for &sid in &existing_items {
                 self.model_slots[sid.0 as usize].model = None;
             }
-            let items = |owner: ModelSlotId, list: u16| {
+            let list_items = |owner: ModelSlotId, list: u16| {
                 lists
                     .iter()
                     .find(|(o, l, _)| *o == owner && *l == list)
                     .map(|(_, _, items)| items.clone())
                     .unwrap_or_default()
             };
-            self.register_model_trees(world, new_view, &updated_slots, &updated_slots, &items);
+            let map_entries = |owner: ModelSlotId, map: u16| {
+                maps.iter()
+                    .find(|(o, m, _)| *o == owner && *m == map)
+                    .map(|(_, _, entries)| entries.clone())
+                    .unwrap_or_default()
+            };
+            let set_keys = |owner: ModelSlotId, set: u16| {
+                sets.iter()
+                    .find(|(o, s, _)| *o == owner && *s == set)
+                    .map(|(_, _, keys)| keys.clone())
+                    .unwrap_or_default()
+            };
+            let seed = crate::lang::model_list::CollectionSeed {
+                list_items: &list_items,
+                map_entries: &map_entries,
+                set_keys: &set_keys,
+            };
+            self.register_model_trees(world, new_view, &updated_slots, &updated_slots, &seed);
             dropped_items = existing_items
                 .iter()
                 .chain(&made_items)

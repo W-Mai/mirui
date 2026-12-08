@@ -126,6 +126,9 @@ pub enum SectionKind {
     ModuleEvents = 19,
     /// Views over the module's component types, see [`ViewSchema`].
     Views = 20,
+    /// Key ordering schemas for owned `ModelMap` and `ModelSet` children, see
+    /// [`ModelCollectionSchema`].
+    ModelCollections = 21,
 }
 
 impl SectionKind {
@@ -152,6 +155,7 @@ impl SectionKind {
             18 => Self::ModelWatch,
             19 => Self::ModuleEvents,
             20 => Self::Views,
+            21 => Self::ModelCollections,
             _ => return None,
         })
     }
@@ -530,15 +534,155 @@ pub struct ModelSchema {
     pub children: Vec<u16>,
 }
 
+/// Kind of an owned child entry in [`ModelSchema::children`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ModelChildKind {
+    /// Owned single child model (`model!(owned Child)`): payload is child model index.
+    Model,
+    /// Owned `ModelList<Child>`: payload is item model index.
+    List,
+    /// Owned `ModelMap<K, Child>`: payload is item model index.
+    Map,
+    /// Owned `ModelSet<K>`: payload is 0 (keys only, no child models).
+    Set,
+}
+
+/// Ordering and slot-encoding tag for one component of a `ModelMap` / `ModelSet` key.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyPart {
+    Bool = 1,
+    I8 = 2,
+    I16 = 3,
+    I32 = 4,
+    I64 = 5,
+    Isize = 6,
+    U8 = 7,
+    U16 = 8,
+    U32 = 9,
+    U64 = 10,
+    Usize = 11,
+    Char = 12,
+    Fixed = 13,
+    String = 14,
+    Enum = 15,
+}
+
+impl KeyPart {
+    /// Maximum number of components in a composite key.
+    pub const MAX_PARTS: usize = 16;
+
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        Some(match raw {
+            1 => Self::Bool,
+            2 => Self::I8,
+            3 => Self::I16,
+            4 => Self::I32,
+            5 => Self::I64,
+            6 => Self::Isize,
+            7 => Self::U8,
+            8 => Self::U16,
+            9 => Self::U32,
+            10 => Self::U64,
+            11 => Self::Usize,
+            12 => Self::Char,
+            13 => Self::Fixed,
+            14 => Self::String,
+            15 => Self::Enum,
+            _ => return None,
+        })
+    }
+
+    /// Number of VM `Val` slots this key component occupies.
+    pub const fn slots(self) -> usize {
+        match self {
+            Self::I64 | Self::U64 => 2,
+            _ => 1,
+        }
+    }
+
+    /// Matching `persist_ty` scalar tag when this key type supports persistence.
+    pub const fn persist_tag(self) -> Option<u8> {
+        Some(match self {
+            Self::Bool => persist_ty::BOOL,
+            Self::I8 => persist_ty::I8,
+            Self::I16 => persist_ty::I16,
+            Self::I32 => persist_ty::I32,
+            Self::I64 => persist_ty::I64,
+            Self::Isize => persist_ty::ISIZE,
+            Self::U8 => persist_ty::U8,
+            Self::U16 => persist_ty::U16,
+            Self::U32 => persist_ty::U32,
+            Self::U64 => persist_ty::U64,
+            Self::Usize => persist_ty::USIZE,
+            Self::Char => persist_ty::CHAR,
+            Self::String => persist_ty::STRING,
+            Self::Fixed | Self::Enum => return None,
+        })
+    }
+}
+
+/// Key ordering schema for one owned `ModelMap` or `ModelSet` child of a model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelCollectionSchema {
+    pub model: u16,
+    pub child: u16,
+    pub key_parts: Vec<KeyPart>,
+}
+
+/// Zero-copy view of one entry in [`SectionKind::ModelCollections`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelCollectionView<'a> {
+    pub model: u16,
+    pub child: u16,
+    pub key_parts: &'a [u8],
+}
+
+impl ModelCollectionView<'_> {
+    /// Total number of VM `Val` slots occupied by one key of this collection.
+    pub fn key_slots(&self) -> usize {
+        self.key_parts
+            .iter()
+            .filter_map(|&b| KeyPart::from_u8(b))
+            .map(KeyPart::slots)
+            .sum()
+    }
+
+    /// Whether any component of this key is a `String` (owning heap string slots when materialized).
+    pub fn has_string(&self) -> bool {
+        self.key_parts.contains(&(KeyPart::String as u8))
+    }
+}
+
 impl ModelSchema {
     pub const NO_INIT: u16 = u16::MAX;
     /// Flag of a [`children`](Self::children) entry that owns a
     /// `ModelList` of the model it names rather than one instance.
     pub const CHILD_LIST: u16 = 1 << 15;
+    /// Flag of a [`children`](Self::children) entry that owns a
+    /// `ModelMap<K, Item>` of the model it names.
+    pub const CHILD_MAP: u16 = 1 << 14;
+    /// Entry of [`children`](Self::children) that owns a `ModelSet<K>`.
+    pub const CHILD_SET: u16 = Self::CHILD_LIST | Self::CHILD_MAP;
+    const CHILD_KIND_MASK: u16 = Self::CHILD_SET;
+    const CHILD_INDEX_MASK: u16 = !Self::CHILD_KIND_MASK;
+
+    /// Decode a [`children`](Self::children) entry into its child kind and payload index.
+    pub const fn child_kind(entry: u16) -> (ModelChildKind, u16) {
+        let idx = entry & Self::CHILD_INDEX_MASK;
+        let kind = match entry & Self::CHILD_KIND_MASK {
+            0 => ModelChildKind::Model,
+            Self::CHILD_LIST => ModelChildKind::List,
+            Self::CHILD_MAP => ModelChildKind::Map,
+            _ => ModelChildKind::Set,
+        };
+        (kind, idx)
+    }
 
     /// Whether `entry` owns a list, and the model it names.
     pub const fn child_entry(entry: u16) -> (bool, u16) {
-        (entry & Self::CHILD_LIST != 0, entry & !Self::CHILD_LIST)
+        let (kind, idx) = Self::child_kind(entry);
+        (matches!(kind, ModelChildKind::List), idx)
     }
 }
 
@@ -570,6 +714,14 @@ pub mod persist_ty {
     /// its items' records; the field's `slot` is the list's index among
     /// the model's children. Only a whole field has this type.
     pub const MODEL_LIST: u8 = 36;
+    /// `[MODEL_MAP, item_lo, item_hi, key_scalar_tag]`: an owned `ModelMap`
+    /// saved as an archive map of `(key, item_record)`; `field.slot` is the
+    /// map's index among the model's children. Only a whole field has this type.
+    pub const MODEL_MAP: u8 = 37;
+    /// `[MODEL_SET, key_scalar_tag]`: an owned `ModelSet` saved as an archive
+    /// set of `key`; `field.slot` is the set's index among the model's children.
+    /// Only a whole field has this type.
+    pub const MODEL_SET: u8 = 38;
     pub const BOOL: u8 = 1;
     pub const U8: u8 = 2;
     pub const U16: u8 = 3;
@@ -588,6 +740,14 @@ pub mod persist_ty {
     /// Deepest nesting of compound codes.
     pub const MAX_DEPTH: usize = 16;
 
+    /// Whether `tag` is a persisted scalar key type usable in `MODEL_MAP` / `MODEL_SET`.
+    pub const fn is_valid_key_scalar(tag: u8) -> bool {
+        matches!(
+            tag,
+            BOOL | U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | USIZE | ISIZE | CHAR | STRING
+        )
+    }
+
     /// Slots a value takes in slot layout, and the code's byte length; `None`
     /// for an invalid code.
     pub fn slots(ty: &[u8]) -> Option<(u32, usize)> {
@@ -603,6 +763,20 @@ pub mod persist_ty {
             U64 | I64 | F64 => (2, 1),
             1..=17 if !matches!(ty[0], 6 | 11) => (1, 1),
             RECORD | MODEL_LIST => (0, 3),
+            MODEL_MAP => {
+                let key = *ty.get(3)?;
+                if !is_valid_key_scalar(key) {
+                    return None;
+                }
+                (0, 4)
+            }
+            MODEL_SET => {
+                let key = *ty.get(1)?;
+                if !is_valid_key_scalar(key) {
+                    return None;
+                }
+                (0, 2)
+            }
             OPTION => {
                 let (slots, len) = item(ty.get(1..)?, depth)?;
                 (slots.checked_add(1)?, len + 1)
@@ -621,7 +795,10 @@ pub mod persist_ty {
     }
 
     fn item(ty: &[u8], depth: usize) -> Option<(u32, usize)> {
-        let nested = matches!(ty.first(), Some(&(RECORD | MODEL_LIST)));
+        let nested = matches!(
+            ty.first(),
+            Some(&(RECORD | MODEL_LIST | MODEL_MAP | MODEL_SET))
+        );
         (!nested).then(|| walk(ty, depth + 1)).flatten()
     }
 }
@@ -1338,6 +1515,7 @@ pub struct ModuleView<'a> {
     model_watch: &'a [u8],
     module_events: &'a [u8],
     views: &'a [u8],
+    model_collections: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1637,6 +1815,31 @@ impl<'a> ModuleView<'a> {
     /// Whether any Model has watches.
     pub fn has_model_watch(&self) -> bool {
         read_u16(self.model_watch, 0).unwrap_or(0) != 0
+    }
+
+    /// Key ordering schemas for owned `ModelMap` and `ModelSet` children.
+    pub fn iter_model_collections(&self) -> impl Iterator<Item = Option<ModelCollectionView<'a>>> {
+        let count = read_u16(self.model_collections, 0).unwrap_or(0);
+        let mut rest = self.model_collections.get(2..).unwrap_or(&[]);
+        (0..count).map(move |_| {
+            let model = read_u16(rest, 0)?;
+            let child = read_u16(rest, 2)?;
+            let len = usize::from(*rest.get(4)?);
+            let key_parts = rest.get(5..5 + len)?;
+            rest = &rest[5 + len..];
+            Some(ModelCollectionView {
+                model,
+                child,
+                key_parts,
+            })
+        })
+    }
+
+    /// Look up the key schema for owned `ModelMap` / `ModelSet` child `(model, child)`.
+    pub fn model_collection(&self, model: u16, child: u16) -> Option<ModelCollectionView<'a>> {
+        self.iter_model_collections()
+            .flatten()
+            .find(|entry| entry.model == model && entry.child == child)
     }
 
     /// Persistent Models; an entry that does not parse is `None`.
@@ -2246,6 +2449,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut model_watch: &[u8] = &[];
     let mut module_events: &[u8] = &[];
     let mut views: &[u8] = &[];
+    let mut model_collections: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2274,6 +2478,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             18 => model_watch = slice,
             19 => module_events = slice,
             20 => views = slice,
+            21 => model_collections = slice,
             _ => {}
         }
     }
@@ -2304,6 +2509,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         model_watch,
         module_events,
         views,
+        model_collections,
     }
 }
 
@@ -2482,24 +2688,86 @@ fn verify_model_watch(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(),
 }
 
 /// Each model is an owned instance of at most one model (any number of
-/// models may own lists of it), and the chains of owned instances and list
-/// items below any model are acyclic and at most
+/// models may own lists or maps of it), and the chains of owned instances
+/// and list/map items below any model are acyclic and at most
 /// [`DYN_MAX_DEPTH`](mirui::core::model::DYN_MAX_DEPTH) long, so ownership
-/// trees are finite and shallow enough to register.
+/// trees are finite and shallow enough to register. Every `ModelMap` and
+/// `ModelSet` child must also have a valid key schema in `ModelCollections`.
 fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
     let count = usize::from(view.model_count());
     let models: Vec<_> = view.iter_models().flatten().collect();
     let mut owned = alloc::vec![false; count];
+    let mut expected_collections: Vec<(u16, u16)> = Vec::new();
     for (model_idx, model) in models.iter().enumerate() {
         let model_index = model_idx as u16;
-        for entry in model.children() {
-            let (list, child) = ModelSchema::child_entry(entry);
-            let seen = owned
-                .get_mut(usize::from(child))
-                .ok_or(VerifyError::InvalidModelChild { model_index })?;
-            if !list && core::mem::replace(seen, true) {
-                return Err(VerifyError::InvalidModelChild { model_index });
+        for (child_idx, entry) in (0u16..).zip(model.children()) {
+            let (kind, payload) = ModelSchema::child_kind(entry);
+            match kind {
+                ModelChildKind::Model => {
+                    let seen = owned
+                        .get_mut(usize::from(payload))
+                        .ok_or(VerifyError::InvalidModelChild { model_index })?;
+                    if core::mem::replace(seen, true) {
+                        return Err(VerifyError::InvalidModelChild { model_index });
+                    }
+                }
+                ModelChildKind::List => {
+                    if usize::from(payload) >= count {
+                        return Err(VerifyError::InvalidModelChild { model_index });
+                    }
+                }
+                ModelChildKind::Map => {
+                    if usize::from(payload) >= count {
+                        return Err(VerifyError::InvalidModelChild { model_index });
+                    }
+                    expected_collections.push((model_index, child_idx));
+                }
+                ModelChildKind::Set => {
+                    if payload != 0 {
+                        return Err(VerifyError::InvalidModelChild { model_index });
+                    }
+                    expected_collections.push((model_index, child_idx));
+                }
             }
+        }
+    }
+    // Validate `SectionKind::ModelCollections` against all Map/Set children.
+    if !view.model_collections.is_empty() && view.model_collections.len() < 2 {
+        return Err(VerifyError::InvalidModelChild { model_index: 0 });
+    }
+    let mut seen_collections: Vec<(u16, u16)> = Vec::new();
+    let mut prev: Option<(u16, u16)> = None;
+    let mut consumed = if view.model_collections.is_empty() {
+        0
+    } else {
+        2
+    };
+    for entry in view.iter_model_collections() {
+        let entry = entry.ok_or(VerifyError::InvalidModelChild { model_index: 0 })?;
+        consumed += 5 + entry.key_parts.len();
+        let key = (entry.model, entry.child);
+        if prev.is_some_and(|p| p >= key)
+            || entry.key_parts.is_empty()
+            || entry.key_parts.len() > KeyPart::MAX_PARTS
+            || entry
+                .key_parts
+                .iter()
+                .any(|&b| KeyPart::from_u8(b).is_none())
+            || !expected_collections.contains(&key)
+        {
+            return Err(VerifyError::InvalidModelChild {
+                model_index: entry.model,
+            });
+        }
+        prev = Some(key);
+        seen_collections.push(key);
+    }
+    if consumed != view.model_collections.len() {
+        return Err(VerifyError::InvalidModelChild { model_index: 0 });
+    }
+    for (model_index, child_idx) in expected_collections {
+        if !seen_collections.contains(&(model_index, child_idx)) {
+            return Err(VerifyError::InvalidModelChild { model_index });
         }
     }
     // The longest chain below each model, relaxed until it settles; one
@@ -2509,7 +2777,10 @@ fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
         let mut changed = false;
         for (model_idx, model) in models.iter().enumerate() {
             for entry in model.children() {
-                let (_, child) = ModelSchema::child_entry(entry);
+                let (kind, child) = ModelSchema::child_kind(entry);
+                if kind == ModelChildKind::Set {
+                    continue;
+                }
                 let depth = below[usize::from(child)] + 1;
                 if depth > below[model_idx] {
                     below[model_idx] = depth;
@@ -2559,9 +2830,11 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
                 (PersistForm::Value, _) => 1,
                 (PersistForm::Slots, _) => slots,
             };
-            // A list's slot names a child of the model, checked below.
-            let fits = field.ty[0] == persist_ty::MODEL_LIST
-                || u32::from(field.slot) + slots <= u32::from(count);
+            // A list/map/set's slot names a child of the model, checked below.
+            let fits = matches!(
+                field.ty[0],
+                persist_ty::MODEL_LIST | persist_ty::MODEL_MAP | persist_ty::MODEL_SET
+            ) || u32::from(field.slot) + slots <= u32::from(count);
             if previous.is_some_and(|previous| previous.as_bytes() >= name.as_bytes())
                 || len != field.ty.len()
                 || !fits
@@ -2571,8 +2844,8 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
             previous = Some(name);
         }
     }
-    // Nested records name listed Models the record's Model owns; a list
-    // names the record's Model's list of a listed item Model.
+    // Nested records name listed Models the record's Model owns; a list/map/set
+    // names the record's Model's matching child (and key scalar for map/set).
     for entry in view.iter_model_persist().flatten() {
         for field in entry.fields().flatten() {
             if field.ty[0] == persist_ty::MODEL_LIST {
@@ -2587,6 +2860,45 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
                     return Err(VerifyError::InvalidModelPersist { index: entry.model });
                 }
             }
+            if field.ty[0] == persist_ty::MODEL_MAP {
+                let item = u16::from_le_bytes([field.ty[1], field.ty[2]]);
+                let key_tag = field.ty[3];
+                let owns = view
+                    .iter_models()
+                    .nth(usize::from(entry.model))
+                    .flatten()
+                    .and_then(|model| model.get_child(field.slot))
+                    == Some(ModelSchema::CHILD_MAP | item);
+                let key_ok = view
+                    .model_collection(entry.model, field.slot)
+                    .is_some_and(|col| {
+                        col.key_parts.len() == 1
+                            && KeyPart::from_u8(col.key_parts[0]).and_then(KeyPart::persist_tag)
+                                == Some(key_tag)
+                    });
+                if !listed.contains(&item) || !owns || !key_ok {
+                    return Err(VerifyError::InvalidModelPersist { index: entry.model });
+                }
+            }
+            if field.ty[0] == persist_ty::MODEL_SET {
+                let key_tag = field.ty[1];
+                let owns = view
+                    .iter_models()
+                    .nth(usize::from(entry.model))
+                    .flatten()
+                    .and_then(|model| model.get_child(field.slot))
+                    == Some(ModelSchema::CHILD_SET);
+                let key_ok = view
+                    .model_collection(entry.model, field.slot)
+                    .is_some_and(|col| {
+                        col.key_parts.len() == 1
+                            && KeyPart::from_u8(col.key_parts[0]).and_then(KeyPart::persist_tag)
+                                == Some(key_tag)
+                    });
+                if !owns || !key_ok {
+                    return Err(VerifyError::InvalidModelPersist { index: entry.model });
+                }
+            }
             if field.ty[0] == persist_ty::RECORD {
                 let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
                 let owned = view
@@ -2594,7 +2906,7 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
                     .nth(usize::from(entry.model))
                     .flatten()
                     .is_some_and(|model| model.children().any(|c| c == child));
-                // A record nests an owned instance, never a list entry.
+                // A record nests an owned instance, never a collection entry.
                 if !listed.contains(&child) || !owned {
                     return Err(VerifyError::InvalidModelPersist { index: entry.model });
                 }
@@ -3102,6 +3414,7 @@ pub fn verify_module<'a>(
     let mut model_watch: &'a [u8] = &[];
     let mut module_events: &'a [u8] = &[];
     let mut views: &'a [u8] = &[];
+    let mut model_collections: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -3152,6 +3465,7 @@ pub fn verify_module<'a>(
             18 => model_watch = slice,
             19 => module_events = slice,
             20 => views = slice,
+            21 => model_collections = slice,
             _ => unreachable!(),
         }
     }
@@ -3224,6 +3538,7 @@ pub fn verify_module<'a>(
         model_watch,
         module_events,
         views,
+        model_collections,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -4407,6 +4722,7 @@ pub struct ModuleBuilder {
     model_watch: Vec<ModelWatchSchema>,
     module_events: Vec<ModuleEventSchema>,
     views: Vec<ViewSchema>,
+    model_collections: Vec<ModelCollectionSchema>,
 }
 
 impl Default for ModuleBuilder {
@@ -4432,6 +4748,7 @@ impl Default for ModuleBuilder {
             model_watch: Vec::new(),
             module_events: Vec::new(),
             views: Vec::new(),
+            model_collections: Vec::new(),
         }
     }
 }
@@ -4661,6 +4978,48 @@ impl ModuleBuilder {
         self.models[usize::from(model_idx)].children = children;
     }
 
+    /// Declare the key ordering schema for an owned `ModelMap` or `ModelSet`
+    /// child `(model_idx, child_idx)`.
+    pub fn set_model_collection_key(
+        &mut self,
+        model_idx: u16,
+        child_idx: u16,
+        key_parts: Vec<KeyPart>,
+    ) {
+        if let Some(existing) = self
+            .model_collections
+            .iter_mut()
+            .find(|c| c.model == model_idx && c.child == child_idx)
+        {
+            existing.key_parts = key_parts;
+        } else {
+            self.model_collections.push(ModelCollectionSchema {
+                model: model_idx,
+                child: child_idx,
+                key_parts,
+            });
+        }
+    }
+
+    fn encode_model_collections(&self) -> Vec<u8> {
+        if self.model_collections.is_empty() {
+            return Vec::new();
+        }
+        let mut sorted = self.model_collections.clone();
+        sorted.sort_by_key(|c| (c.model, c.child));
+        let mut out = Vec::new();
+        out.extend_from_slice(&(sorted.len() as u16).to_le_bytes());
+        for col in &sorted {
+            out.extend_from_slice(&col.model.to_le_bytes());
+            out.extend_from_slice(&col.child.to_le_bytes());
+            out.push(u8::try_from(col.key_parts.len()).expect("key part count fits u8"));
+            for &part in &col.key_parts {
+                out.push(part as u8);
+            }
+        }
+        out
+    }
+
     /// Add a function whose parameters and locals are one slot each and
     /// which returns one slot.
     pub fn add_function(
@@ -4887,6 +5246,10 @@ impl ModuleBuilder {
             (SectionKind::ModelWatch, &self.encode_model_watch()),
             (SectionKind::ModuleEvents, &self.encode_module_events()),
             (SectionKind::Views, &self.encode_views()),
+            (
+                SectionKind::ModelCollections,
+                &self.encode_model_collections(),
+            ),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -5379,6 +5742,7 @@ fn reencode_module_sections(
         (SectionKind::ModelWatch, view.model_watch),
         (SectionKind::ModuleEvents, view.module_events),
         (SectionKind::Views, views),
+        (SectionKind::ModelCollections, view.model_collections),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;

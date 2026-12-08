@@ -13,8 +13,9 @@ use core::cell::{OnceCell, RefCell};
 
 use super::{
     BindingOwner, ChildNode, Model, ModelAccess, ModelChildren, ModelHandle, ModelItemId,
-    ModelList, ModelListHandle, ModelListOwned, ModelMetadata, ModelMethods, ModelPath, ModelRef,
-    ModelRoot, ModelUpdate, ModelWatch, OwnedModel, OwnedStorage, RegisteredModel,
+    ModelList, ModelListHandle, ModelListOwned, ModelMap, ModelMapHandle, ModelMapOwned,
+    ModelMetadata, ModelMethods, ModelPath, ModelRef, ModelRoot, ModelSet, ModelSetHandle,
+    ModelSetOwned, ModelUpdate, ModelWatch, OwnedModel, OwnedStorage, RegisteredModel,
     projection::RootPath,
 };
 use crate::core::reactive::ModelSource;
@@ -43,11 +44,13 @@ pub struct DynNode {
     pub children: Vec<DynChildInit>,
 }
 
-/// An owned child of a dynamic instance: one instance, or a list of them.
+/// An owned child of a dynamic instance: one instance, a list, a map, or a set.
 #[doc(hidden)]
 pub enum DynChildInit {
     Model(DynNode),
     List(Vec<DynNode>),
+    Map(Vec<(Vec<u8>, DynNode)>),
+    Set(Vec<Vec<u8>>),
 }
 
 /// The value a dynamic instance holds: only its host, as the fields live
@@ -61,6 +64,8 @@ pub struct DynRoot {
 enum DynChild {
     Model(DynOwned),
     List(ModelListOwned<DynRoot>),
+    Map(ModelMapOwned<Vec<u8>, DynRoot>),
+    Set(ModelSetOwned<Vec<u8>>),
 }
 
 impl DynRoot {
@@ -76,6 +81,14 @@ impl DynRoot {
                     DynChildInit::List(items) => {
                         DynChild::List(items.into_iter().map(Self::new).collect())
                     }
+                    DynChildInit::Map(entries) => {
+                        let mut map = ModelMap::with_capacity(entries.len());
+                        for (key, item) in entries {
+                            let _ = map.try_insert(key, Self::new(item));
+                        }
+                        DynChild::Map(map.into())
+                    }
+                    DynChildInit::Set(keys) => DynChild::Set(keys.into_iter().collect()),
                 })
                 .collect(),
         }
@@ -90,7 +103,7 @@ impl DynRoot {
     pub fn list_mut(&mut self, index: u16) -> Option<&mut ModelList<DynRoot>> {
         match self.children.get_mut(usize::from(index))? {
             DynChild::List(list) => Some(&mut list.storage_mut().value),
-            DynChild::Model(_) => None,
+            DynChild::Model(_) | DynChild::Map(_) | DynChild::Set(_) => None,
         }
     }
 
@@ -98,21 +111,53 @@ impl DynRoot {
     pub fn list(&self, index: u16) -> Option<&ModelList<DynRoot>> {
         match self.children.get(usize::from(index))? {
             DynChild::List(list) => Some(&list.storage().value),
-            DynChild::Model(_) => None,
+            DynChild::Model(_) | DynChild::Map(_) | DynChild::Set(_) => None,
+        }
+    }
+
+    /// Owned map `index` of the schema.
+    pub fn map_mut(&mut self, index: u16) -> Option<&mut ModelMap<Vec<u8>, DynRoot>> {
+        match self.children.get_mut(usize::from(index))? {
+            DynChild::Map(map) => Some(&mut map.storage_mut().value),
+            DynChild::Model(_) | DynChild::List(_) | DynChild::Set(_) => None,
+        }
+    }
+
+    /// Owned map `index` of the schema.
+    pub fn map(&self, index: u16) -> Option<&ModelMap<Vec<u8>, DynRoot>> {
+        match self.children.get(usize::from(index))? {
+            DynChild::Map(map) => Some(&map.storage().value),
+            DynChild::Model(_) | DynChild::List(_) | DynChild::Set(_) => None,
+        }
+    }
+
+    /// Owned set `index` of the schema.
+    pub fn set_mut(&mut self, index: u16) -> Option<&mut ModelSet<Vec<u8>>> {
+        match self.children.get_mut(usize::from(index))? {
+            DynChild::Set(set) => Some(&mut set.storage_mut().value),
+            DynChild::Model(_) | DynChild::List(_) | DynChild::Map(_) => None,
+        }
+    }
+
+    /// Owned set `index` of the schema.
+    pub fn set(&self, index: u16) -> Option<&ModelSet<Vec<u8>>> {
+        match self.children.get(usize::from(index))? {
+            DynChild::Set(set) => Some(&set.storage().value),
+            DynChild::Model(_) | DynChild::List(_) | DynChild::Map(_) => None,
         }
     }
 
     fn child(&self, index: u16) -> Option<&DynRoot> {
         match self.children.get(usize::from(index))? {
             DynChild::Model(child) => Some(&child.0.value),
-            DynChild::List(_) => None,
+            DynChild::List(_) | DynChild::Map(_) | DynChild::Set(_) => None,
         }
     }
 
     fn child_mut(&mut self, index: u16) -> Option<&mut DynRoot> {
         match self.children.get_mut(usize::from(index))? {
             DynChild::Model(child) => Some(&mut child.0.value),
-            DynChild::List(_) => None,
+            DynChild::List(_) | DynChild::Map(_) | DynChild::Set(_) => None,
         }
     }
 
@@ -127,6 +172,12 @@ impl DynRoot {
                         item.0.value.for_each_host(visit);
                     }
                 }
+                DynChild::Map(map) => {
+                    for item in map.storage().value.values() {
+                        item.0.value.for_each_host(visit);
+                    }
+                }
+                DynChild::Set(_) => {}
             }
         }
     }
@@ -268,7 +319,9 @@ impl<R: Model> ModelPath<R> for DynPath<R> {
             let metadata = self.steps().iter().fold(metadata, |metadata, &i| {
                 match &metadata.children().nodes()[usize::from(i)] {
                     DynChildNode::Model(node) => node.metadata(),
-                    DynChildNode::List(_) => panic!("a dynamic path names an owned instance"),
+                    DynChildNode::List(_) | DynChildNode::Map(_) | DynChildNode::Set(_) => {
+                        panic!("a dynamic path names an owned instance")
+                    }
                 }
             });
             out = read.take().map(|read| read(metadata));
@@ -332,7 +385,9 @@ impl<R: Model> ModelPath<R> for DynListPath<R> {
         self.owner.metadata(root, |metadata| {
             match &metadata.children().nodes()[usize::from(self.index)] {
                 DynChildNode::List(node) => read(node.metadata()),
-                DynChildNode::Model(_) => panic!("a dynamic list path names an owned list"),
+                DynChildNode::Model(_) | DynChildNode::Map(_) | DynChildNode::Set(_) => {
+                    panic!("a dynamic list path names an owned list")
+                }
             }
         })
     }
@@ -356,9 +411,145 @@ impl<R: Model> ModelPath<R> for DynListPath<R> {
     }
 }
 
+/// The path of an owned map of a dynamic instance.
+#[doc(hidden)]
+pub struct DynMapPath<R: Model> {
+    owner: DynPath<R>,
+    index: u16,
+}
+
+impl<R: Model> Clone for DynMapPath<R> {
+    fn clone(&self) -> Self {
+        Self {
+            owner: self.owner.clone(),
+            index: self.index,
+        }
+    }
+}
+
+impl<R: Model> ModelPath<R> for DynMapPath<R> {
+    type Target = ModelMap<Vec<u8>, DynRoot>;
+
+    fn read<'a>(&self, value: &'a R) -> &'a ModelMap<Vec<u8>, DynRoot> {
+        self.owner
+            .read(value)
+            .map(self.index)
+            .expect("a dynamic map path names an owned map")
+    }
+
+    fn write<'a>(&self, value: &'a mut R) -> &'a mut ModelMap<Vec<u8>, DynRoot> {
+        self.owner
+            .write(value)
+            .map_mut(self.index)
+            .expect("a dynamic map path names an owned map")
+    }
+
+    fn metadata<O>(
+        &self,
+        root: &ModelMetadata<R>,
+        read: impl FnOnce(&ModelMetadata<ModelMap<Vec<u8>, DynRoot>>) -> O,
+    ) -> O {
+        self.owner.metadata(root, |metadata| {
+            match &metadata.children().nodes()[usize::from(self.index)] {
+                DynChildNode::Map(node) => read(node.metadata()),
+                DynChildNode::Model(_) | DynChildNode::List(_) | DynChildNode::Set(_) => {
+                    panic!("a dynamic map path names an owned map")
+                }
+            }
+        })
+    }
+
+    fn update(
+        &self,
+        value: &mut R,
+        _: &mut R::PendingWatches,
+        update: &mut ModelUpdate<'_, ModelMap<Vec<u8>, DynRoot>>,
+    ) -> bool {
+        let DynChild::Map(map) = &mut self.owner.write(value).children[usize::from(self.index)]
+        else {
+            panic!("a dynamic map path names an owned map");
+        };
+        let storage = map.storage_mut();
+        let Some(change) = update(&mut storage.value) else {
+            return false;
+        };
+        ModelMap::<Vec<u8>, DynRoot>::record_change(&mut storage.pending, change);
+        true
+    }
+}
+
+/// The path of an owned set of a dynamic instance.
+#[doc(hidden)]
+pub struct DynSetPath<R: Model> {
+    owner: DynPath<R>,
+    index: u16,
+}
+
+impl<R: Model> Clone for DynSetPath<R> {
+    fn clone(&self) -> Self {
+        Self {
+            owner: self.owner.clone(),
+            index: self.index,
+        }
+    }
+}
+
+impl<R: Model> ModelPath<R> for DynSetPath<R> {
+    type Target = ModelSet<Vec<u8>>;
+
+    fn read<'a>(&self, value: &'a R) -> &'a ModelSet<Vec<u8>> {
+        self.owner
+            .read(value)
+            .set(self.index)
+            .expect("a dynamic set path names an owned set")
+    }
+
+    fn write<'a>(&self, value: &'a mut R) -> &'a mut ModelSet<Vec<u8>> {
+        self.owner
+            .write(value)
+            .set_mut(self.index)
+            .expect("a dynamic set path names an owned set")
+    }
+
+    fn metadata<O>(
+        &self,
+        root: &ModelMetadata<R>,
+        read: impl FnOnce(&ModelMetadata<ModelSet<Vec<u8>>>) -> O,
+    ) -> O {
+        self.owner.metadata(root, |metadata| {
+            match &metadata.children().nodes()[usize::from(self.index)] {
+                DynChildNode::Set(node) => read(node.metadata()),
+                DynChildNode::Model(_) | DynChildNode::List(_) | DynChildNode::Map(_) => {
+                    panic!("a dynamic set path names an owned set")
+                }
+            }
+        })
+    }
+
+    fn update(
+        &self,
+        value: &mut R,
+        _: &mut R::PendingWatches,
+        update: &mut ModelUpdate<'_, ModelSet<Vec<u8>>>,
+    ) -> bool {
+        let DynChild::Set(set) = &mut self.owner.write(value).children[usize::from(self.index)]
+        else {
+            panic!("a dynamic set path names an owned set");
+        };
+        let storage = set.storage_mut();
+        let Some(change) = update(&mut storage.value) else {
+            return false;
+        };
+        ModelSet::<Vec<u8>>::record_change(&mut storage.pending, change);
+        true
+    }
+}
+
 enum DynChildNode {
     Model(ChildNode<DynRoot>),
     List(ChildNode<ModelList<DynRoot>>),
+    Map(ChildNode<ModelMap<Vec<u8>, DynRoot>>),
+    Set(ChildNode<ModelSet<Vec<u8>>>),
 }
 
 /// Registers the child nodes of an item that arrives in a prepared slot.
@@ -400,6 +591,24 @@ fn register_children<R: Model>(
                 },
                 Some(list.storage_mut()),
             )),
+            DynChild::Map(map) => DynChildNode::Map(ChildNode::new::<R, DynMapPath<R>>(
+                root,
+                owner,
+                DynMapPath {
+                    owner: path.clone(),
+                    index: i,
+                },
+                Some(map.storage_mut()),
+            )),
+            DynChild::Set(set) => DynChildNode::Set(ChildNode::new::<R, DynSetPath<R>>(
+                root,
+                owner,
+                DynSetPath {
+                    owner: path.clone(),
+                    index: i,
+                },
+                Some(set.storage_mut()),
+            )),
         })
         .collect()
 }
@@ -413,11 +622,15 @@ impl DynChildren {
         &self,
         model: impl Fn(&ChildNode<DynRoot>),
         list: impl Fn(&ChildNode<ModelList<DynRoot>>),
+        map: impl Fn(&ChildNode<ModelMap<Vec<u8>, DynRoot>>),
+        set: impl Fn(&ChildNode<ModelSet<Vec<u8>>>),
     ) {
         for node in self.nodes() {
             match node {
                 DynChildNode::Model(node) => model(node),
                 DynChildNode::List(node) => list(node),
+                DynChildNode::Map(node) => map(node),
+                DynChildNode::Set(node) => set(node),
             }
         }
     }
@@ -455,6 +668,8 @@ impl ModelChildren<DynRoot> for DynChildren {
             match (node, child) {
                 (DynChildNode::Model(node), DynChild::Model(child)) => node.begin(&child.0),
                 (DynChildNode::List(node), DynChild::List(list)) => node.begin(list.storage()),
+                (DynChildNode::Map(node), DynChild::Map(map)) => node.begin(map.storage()),
+                (DynChildNode::Set(node), DynChild::Set(set)) => node.begin(set.storage()),
                 _ => {}
             }
         }
@@ -464,6 +679,8 @@ impl ModelChildren<DynRoot> for DynChildren {
         self.nodes().iter().all(|node| match node {
             DynChildNode::Model(node) => node.is_writable(),
             DynChildNode::List(node) => node.is_writable(),
+            DynChildNode::Map(node) => node.is_writable(),
+            DynChildNode::Set(node) => node.is_writable(),
         })
     }
 
@@ -483,6 +700,12 @@ impl ModelChildren<DynRoot> for DynChildren {
                     (DynChildNode::List(node), DynChild::List(list)) => {
                         node.accepts(&list.storage().value)
                     }
+                    (DynChildNode::Map(node), DynChild::Map(map)) => {
+                        node.accepts(&map.storage().value)
+                    }
+                    (DynChildNode::Set(node), DynChild::Set(set)) => {
+                        node.accepts(&set.storage().value)
+                    }
                     _ => false,
                 })
     }
@@ -498,6 +721,12 @@ impl ModelChildren<DynRoot> for DynChildren {
                 (DynChildNode::List(node), DynChild::List(list)) => {
                     node.can_rebind(&list.storage().value, owner)
                 }
+                (DynChildNode::Map(node), DynChild::Map(map)) => {
+                    node.can_rebind(&map.storage().value, owner)
+                }
+                (DynChildNode::Set(node), DynChild::Set(set)) => {
+                    node.can_rebind(&set.storage().value, owner)
+                }
                 _ => false,
             })
     }
@@ -512,6 +741,12 @@ impl ModelChildren<DynRoot> for DynChildren {
                 }
                 (DynChildNode::List(node), DynChild::List(list)) => {
                     node.can_activate(list.storage(), owner)
+                }
+                (DynChildNode::Map(node), DynChild::Map(map)) => {
+                    node.can_activate(map.storage(), owner)
+                }
+                (DynChildNode::Set(node), DynChild::Set(set)) => {
+                    node.can_activate(set.storage(), owner)
                 }
                 _ => false,
             })
@@ -536,6 +771,12 @@ impl ModelChildren<DynRoot> for DynChildren {
                 (DynChildNode::List(node), DynChild::List(list)) => {
                     node.activate_prepared(list.storage_mut(), owner);
                 }
+                (DynChildNode::Map(node), DynChild::Map(map)) => {
+                    node.activate_prepared(map.storage_mut(), owner);
+                }
+                (DynChildNode::Set(node), DynChild::Set(set)) => {
+                    node.activate_prepared(set.storage_mut(), owner);
+                }
                 _ => {}
             }
         }
@@ -547,6 +788,12 @@ impl ModelChildren<DynRoot> for DynChildren {
                 (DynChildNode::Model(node), DynChild::Model(child)) => node.extract(&mut child.0),
                 (DynChildNode::List(node), DynChild::List(list)) => {
                     node.extract(list.storage_mut());
+                }
+                (DynChildNode::Map(node), DynChild::Map(map)) => {
+                    node.extract(map.storage_mut());
+                }
+                (DynChildNode::Set(node), DynChild::Set(set)) => {
+                    node.extract(set.storage_mut());
                 }
                 _ => {}
             }
@@ -562,6 +809,12 @@ impl ModelChildren<DynRoot> for DynChildren {
                 (DynChildNode::List(node), DynChild::List(list)) => {
                     node.finish(list.storage_mut(), reset);
                 }
+                (DynChildNode::Map(node), DynChild::Map(map)) => {
+                    node.finish(map.storage_mut(), reset);
+                }
+                (DynChildNode::Set(node), DynChild::Set(set)) => {
+                    node.finish(set.storage_mut(), reset);
+                }
                 _ => {}
             }
         }
@@ -576,6 +829,12 @@ impl ModelChildren<DynRoot> for DynChildren {
                 (DynChildNode::List(node), DynChild::List(list)) => {
                     node.capture_after(list.storage());
                 }
+                (DynChildNode::Map(node), DynChild::Map(map)) => {
+                    node.capture_after(map.storage());
+                }
+                (DynChildNode::Set(node), DynChild::Set(set)) => {
+                    node.capture_after(set.storage());
+                }
                 _ => {}
             }
         }
@@ -585,19 +844,39 @@ impl ModelChildren<DynRoot> for DynChildren {
         if let Some(host) = self.host.borrow().as_ref() {
             host.publish();
         }
-        self.each(ChildNode::publish, ChildNode::publish);
+        self.each(
+            ChildNode::publish,
+            ChildNode::publish,
+            ChildNode::publish,
+            ChildNode::publish,
+        );
     }
 
     fn deliver(&self) {
-        self.each(ChildNode::deliver, ChildNode::deliver);
+        self.each(
+            ChildNode::deliver,
+            ChildNode::deliver,
+            ChildNode::deliver,
+            ChildNode::deliver,
+        );
     }
 
     fn discard(&self) {
-        self.each(ChildNode::discard, ChildNode::discard);
+        self.each(
+            ChildNode::discard,
+            ChildNode::discard,
+            ChildNode::discard,
+            ChildNode::discard,
+        );
     }
 
     fn retire(&self) {
-        self.each(ChildNode::retire, ChildNode::retire);
+        self.each(
+            ChildNode::retire,
+            ChildNode::retire,
+            ChildNode::retire,
+            ChildNode::retire,
+        );
     }
 }
 
@@ -632,6 +911,12 @@ impl core::ops::Deref for DynOwned {
 
     fn deref(&self) -> &DynRoot {
         &self.0.value
+    }
+}
+
+impl core::ops::DerefMut for DynOwned {
+    fn deref_mut(&mut self) -> &mut DynRoot {
+        &mut self.0.value
     }
 }
 
@@ -740,12 +1025,13 @@ impl Model for DynRoot {
 }
 
 /// Where a dynamic instance sits in its tree: owned-instance indices and,
-/// for a list item, the list's index and the item's identity.
+/// for a list or map item, the collection's index and the item's identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum DynStep {
     Child(u16),
     Item(u16, ModelItemId),
+    MapItem(u16, ModelItemId),
 }
 
 /// A registered dynamic instance: a root, an owned child of one, or an item
@@ -792,6 +1078,11 @@ impl DynModel {
         self.then(DynStep::Item(list, id))
     }
 
+    /// Item `id` of owned map `map` of this instance's schema.
+    pub fn map_item(&self, map: u16, id: ModelItemId) -> Self {
+        self.then(DynStep::MapItem(map, id))
+    }
+
     /// Whether this instance is the root of its tree.
     pub fn is_root(&self) -> bool {
         self.steps.is_empty()
@@ -828,11 +1119,12 @@ impl DynModel {
     }
 
     /// This instance's value inside `root`, its tree's root value; none for
-    /// a removed list item.
+    /// a removed list or map item.
     pub fn locate<'a>(&self, root: &'a DynRoot) -> Option<&'a DynRoot> {
         self.steps.iter().try_fold(root, |value, step| match *step {
             DynStep::Child(i) => value.child(i),
             DynStep::Item(list, id) => value.list(list)?.get_by_id(id).map(|item| &item.0.value),
+            DynStep::MapItem(map, id) => value.map(map)?.get_by_id(id).map(|item| &item.0.value),
         })
     }
 
@@ -843,6 +1135,7 @@ impl DynModel {
             value = match *step {
                 DynStep::Child(i) => value.child_mut(i)?,
                 DynStep::Item(list, id) => &mut value.list_mut(list)?.get_by_id_mut(id)?.0.value,
+                DynStep::MapItem(map, id) => &mut value.map_mut(map)?.get_by_id_mut(id)?.0.value,
             };
         }
         Some(value)
@@ -855,6 +1148,20 @@ impl DynModel {
         match *last {
             DynStep::Item(index, id)
                 if index == list && self.same_tree(owner) && parent == owner.steps.as_slice() =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
+    /// Item `id` of this instance's owned map `map`, when this instance
+    /// is that item of `owner`.
+    pub fn map_item_of(&self, owner: &Self, map: u16) -> Option<ModelItemId> {
+        let (last, parent) = self.steps.split_last()?;
+        match *last {
+            DynStep::MapItem(index, id)
+                if index == map && self.same_tree(owner) && parent == owner.steps.as_slice() =>
             {
                 Some(id)
             }
@@ -888,6 +1195,19 @@ impl DynModel {
                         }
                     }
                 }
+                (DynStep::MapItem(map, id), nodes) => {
+                    if let Some(DynChildNode::Map(node)) = nodes.get(usize::from(map)) {
+                        let members = node.handle().members_handle();
+                        if let Some(access) = members.access().upgrade() {
+                            access.metadata(&mut |list_meta| {
+                                let state = &list_meta.children().0;
+                                if state.generation(id.slot) == Some(id.generation) {
+                                    walk(state.node(id.slot).metadata(), rest, read);
+                                }
+                            });
+                        }
+                    }
+                }
             }
         }
         ModelAccess::metadata(self.root(), &mut |metadata| {
@@ -911,6 +1231,37 @@ impl DynModel {
         out
     }
 
+    /// The registered handle of this instance's owned map `index`.
+    pub fn map(&self, index: u16) -> Option<ModelMapHandle<Vec<u8>, DynRoot>> {
+        let mut out = None;
+        self.with_metadata(&mut |metadata| {
+            if let Some(DynChildNode::Map(node)) =
+                metadata.children().nodes().get(usize::from(index))
+            {
+                out = Some(node.handle());
+            }
+        });
+        out
+    }
+
+    /// The member list handle backing this instance's owned map `index`.
+    pub fn map_members(&self, index: u16) -> Option<ModelListHandle<DynRoot>> {
+        self.map(index).map(|handle| handle.members_handle())
+    }
+
+    /// The registered handle of this instance's owned set `index`.
+    pub fn set(&self, index: u16) -> Option<ModelSetHandle<Vec<u8>>> {
+        let mut out = None;
+        self.with_metadata(&mut |metadata| {
+            if let Some(DynChildNode::Set(node)) =
+                metadata.children().nodes().get(usize::from(index))
+            {
+                out = Some(node.handle());
+            }
+        });
+        out
+    }
+
     /// Read this instance's owned list `index` outside an update, tracking
     /// its structure as a declared model's list handle's reads do; none for
     /// a removed item or a list the schema does not have.
@@ -924,6 +1275,36 @@ impl DynModel {
         read: impl FnOnce(&ModelList<DynRoot>) -> O,
     ) -> Option<O> {
         let handle = self.list(index)?;
+        Some(super::read_model(&handle, |value, metadata| {
+            metadata.sources[0].track();
+            read(value)
+        }))
+    }
+
+    /// Read this instance's owned map `index` outside an update, tracking
+    /// its structure as a declared model's map handle's reads do.
+    ///
+    /// # Panics
+    ///
+    /// When [`ready(false)`](Self::ready) is false.
+    pub fn read_map<O>(
+        &self,
+        index: u16,
+        read: impl FnOnce(&ModelMap<Vec<u8>, DynRoot>) -> O,
+    ) -> Option<O> {
+        let handle = self.map(index)?;
+        handle.members_handle().observe_structure();
+        Some(super::read_model(&handle, |value, _| read(value)))
+    }
+
+    /// Read this instance's owned set `index` outside an update, tracking
+    /// its membership version as a declared model's set handle's reads do.
+    ///
+    /// # Panics
+    ///
+    /// When [`ready(false)`](Self::ready) is false.
+    pub fn read_set<O>(&self, index: u16, read: impl FnOnce(&ModelSet<Vec<u8>>) -> O) -> Option<O> {
+        let handle = self.set(index)?;
         Some(super::read_model(&handle, |value, metadata| {
             metadata.sources[0].track();
             read(value)
@@ -1179,5 +1560,58 @@ mod tests {
         assert!(!crate::core::model::with_model_read_only(
             || root.can_update()
         ));
+    }
+
+    #[test]
+    fn map_and_set_children_track_reactivity_and_share_root_transactions() {
+        use crate::core::reactive::{Computed, with_world_scope};
+        let mut app = crate::app::App::headless(32, 32);
+        let root_host = Rc::new(Host::default());
+        let a_host = Rc::new(Host::default());
+        let b_host = Rc::new(Host::default());
+        let root = Rc::new(DynModel::register(
+            &mut app.world,
+            DynNode {
+                host: root_host.clone(),
+                children: alloc::vec![
+                    DynChildInit::Map(alloc::vec![(b"b".to_vec(), leaf(&b_host))]),
+                    DynChildInit::Set(alloc::vec![b"x".to_vec()]),
+                ],
+            },
+        ));
+        let watched_map = root.clone();
+        let watched_set = root.clone();
+        let map_len = with_world_scope(&mut app.world, || {
+            Computed::new(move || watched_map.read_map(0, super::ModelMap::len).unwrap())
+        });
+        let set_has_y = with_world_scope(&mut app.world, || {
+            Computed::new(move || {
+                watched_set
+                    .read_set(1, |set| set.contains(b"y".as_slice()))
+                    .unwrap()
+            })
+        });
+        assert_eq!(map_len.get(), 1);
+        assert!(!set_has_y.get());
+
+        let map = root.map(0).unwrap();
+        map.reserve(1).unwrap();
+        let (a_id, replaced) = map
+            .try_insert(b"a".to_vec(), DynRoot::new(leaf(&a_host)))
+            .unwrap_or_else(|_| panic!("insert"));
+        assert!(replaced.is_none());
+        assert_eq!(map_len.get(), 2);
+        let a_item = root.map_item(0, a_id);
+        assert_eq!(a_item.map_item_of(&root, 0), Some(a_id));
+        assert_eq!(a_item.map_item_of(&root, 1), None);
+        assert!(root.read(|value| a_item.locate(value).is_some()));
+        assert_eq!(a_host.published.get(), 1);
+
+        let set = root.set(1).unwrap();
+        set.reserve(1).unwrap();
+        assert_eq!(set.try_insert(b"y".to_vec()), Ok(true));
+        assert!(set_has_y.get());
+        assert!(set.remove(b"y".as_slice()));
+        assert!(!set_has_y.get());
     }
 }

@@ -23,7 +23,8 @@ use mirui::core::persistence::{DynamicModel, PersistenceError, register_dynamic_
 use mirui::ecs::World;
 
 use crate::format::{ModelPersistSchema, ModelPersistView, ModuleView, PersistForm, persist_ty};
-use crate::model::{DynamicModelSlot, ModelSlotId};
+use crate::lang::model_list::CollectionSeed;
+use crate::model::{DynamicModelSlot, ModelSlotId, SlotChild};
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{Val, ValTag};
 
@@ -31,6 +32,8 @@ type Result<T> = core::result::Result<T, PersistenceError>;
 
 /// Archive tags of the compound types, as `mirui` writes them.
 const RECORD: u8 = 32;
+const MAP: u8 = 36;
+const SET: u8 = 37;
 
 /// The storage key of a persistent root instance. Its save candidate is
 /// held by the instance's native root, whose updates mark it.
@@ -93,6 +96,22 @@ fn field_schema(view: &ModuleView<'_>, ty: &[u8], depth: usize) -> Result<Vec<u8
         sized(&mut out, &item);
         return Ok(out);
     }
+    if ty[0] == persist_ty::MODEL_MAP {
+        let item = record_schema(view, u16::from_le_bytes([ty[1], ty[2]]), depth + 1)?;
+        let mut key = Vec::new();
+        type_schema(&ty[3..4], &mut key);
+        let mut out = alloc::vec![MAP];
+        sized(&mut out, &key);
+        sized(&mut out, &item);
+        return Ok(out);
+    }
+    if ty[0] == persist_ty::MODEL_SET {
+        let mut key = Vec::new();
+        type_schema(&ty[1..2], &mut key);
+        let mut out = alloc::vec![SET];
+        sized(&mut out, &key);
+        return Ok(out);
+    }
     let mut out = Vec::new();
     type_schema(ty, &mut out);
     Ok(out)
@@ -150,6 +169,144 @@ fn word(val: Val) -> Result<u32> {
     .ok_or(PersistenceError::Encoding)
 }
 
+fn encode_encoded_key(writer: &mut Writer<'_>, key_tag: u8, bytes: &[u8]) -> Result<()> {
+    let err = PersistenceError::Encoding;
+    match key_tag {
+        persist_ty::BOOL => {
+            if bytes.len() != 1 || bytes[0] > 1 {
+                return Err(err);
+            }
+            writer.bytes(bytes)
+        }
+        persist_ty::U8 => {
+            if bytes.len() != 1 {
+                return Err(err);
+            }
+            writer.bytes(bytes)
+        }
+        persist_ty::U16 => {
+            let raw: [u8; 2] = bytes.try_into().map_err(|_| err)?;
+            writer.bytes(&u16::from_be_bytes(raw).to_le_bytes())
+        }
+        persist_ty::U32 | persist_ty::CHAR => {
+            let raw: [u8; 4] = bytes.try_into().map_err(|_| err)?;
+            let v = u32::from_be_bytes(raw);
+            if key_tag == persist_ty::CHAR && char::from_u32(v).is_none() {
+                return Err(err);
+            }
+            writer.bytes(&v.to_le_bytes())
+        }
+        persist_ty::USIZE => {
+            let raw: [u8; 4] = bytes.try_into().map_err(|_| err)?;
+            writer.bytes(&u64::from(u32::from_be_bytes(raw)).to_le_bytes())
+        }
+        persist_ty::U64 => {
+            let raw: [u8; 8] = bytes.try_into().map_err(|_| err)?;
+            writer.bytes(&u64::from_be_bytes(raw).to_le_bytes())
+        }
+        persist_ty::I8 => {
+            if bytes.len() != 1 {
+                return Err(err);
+            }
+            writer.bytes(&[bytes[0] ^ 0x80])
+        }
+        persist_ty::I16 => {
+            let raw: [u8; 2] = bytes.try_into().map_err(|_| err)?;
+            writer.bytes(&(u16::from_be_bytes(raw) ^ 0x8000).to_le_bytes())
+        }
+        persist_ty::I32 => {
+            let raw: [u8; 4] = bytes.try_into().map_err(|_| err)?;
+            writer.bytes(&(u32::from_be_bytes(raw) ^ 0x8000_0000).to_le_bytes())
+        }
+        persist_ty::ISIZE => {
+            let raw: [u8; 4] = bytes.try_into().map_err(|_| err)?;
+            let v = (u32::from_be_bytes(raw) ^ 0x8000_0000) as i32;
+            writer.bytes(&i64::from(v).to_le_bytes())
+        }
+        persist_ty::I64 => {
+            let raw: [u8; 8] = bytes.try_into().map_err(|_| err)?;
+            writer.bytes(&(u64::from_be_bytes(raw) ^ 0x8000_0000_0000_0000).to_le_bytes())
+        }
+        persist_ty::STRING => {
+            core::str::from_utf8(bytes).map_err(|_| err)?;
+            writer.bytes(bytes)
+        }
+        _ => Err(err),
+    }
+}
+
+fn decode_encoded_key(key_tag: u8, value: Value<'_>) -> Result<Vec<u8>> {
+    let invalid = PersistenceError::InvalidArchive;
+    let bytes = value.bytes();
+    match key_tag {
+        persist_ty::BOOL => {
+            if bytes.len() != 1 || bytes[0] > 1 {
+                return Err(invalid);
+            }
+            Ok(bytes.to_vec())
+        }
+        persist_ty::U8 => {
+            if bytes.len() != 1 {
+                return Err(invalid);
+            }
+            Ok(bytes.to_vec())
+        }
+        persist_ty::U16 => {
+            let raw: [u8; 2] = bytes.try_into().map_err(|_| invalid)?;
+            Ok(u16::from_le_bytes(raw).to_be_bytes().to_vec())
+        }
+        persist_ty::U32 | persist_ty::CHAR => {
+            let raw: [u8; 4] = bytes.try_into().map_err(|_| invalid)?;
+            let v = u32::from_le_bytes(raw);
+            if key_tag == persist_ty::CHAR && char::from_u32(v).is_none() {
+                return Err(invalid);
+            }
+            Ok(v.to_be_bytes().to_vec())
+        }
+        persist_ty::USIZE => {
+            let raw: [u8; 8] = bytes.try_into().map_err(|_| invalid)?;
+            let v = u32::try_from(u64::from_le_bytes(raw)).map_err(|_| invalid)?;
+            Ok(v.to_be_bytes().to_vec())
+        }
+        persist_ty::U64 => {
+            let raw: [u8; 8] = bytes.try_into().map_err(|_| invalid)?;
+            Ok(u64::from_le_bytes(raw).to_be_bytes().to_vec())
+        }
+        persist_ty::I8 => {
+            if bytes.len() != 1 {
+                return Err(invalid);
+            }
+            Ok(alloc::vec![bytes[0] ^ 0x80])
+        }
+        persist_ty::I16 => {
+            let raw: [u8; 2] = bytes.try_into().map_err(|_| invalid)?;
+            Ok((u16::from_le_bytes(raw) ^ 0x8000).to_be_bytes().to_vec())
+        }
+        persist_ty::I32 => {
+            let raw: [u8; 4] = bytes.try_into().map_err(|_| invalid)?;
+            Ok((u32::from_le_bytes(raw) ^ 0x8000_0000)
+                .to_be_bytes()
+                .to_vec())
+        }
+        persist_ty::ISIZE => {
+            let raw: [u8; 8] = bytes.try_into().map_err(|_| invalid)?;
+            let v = i32::try_from(i64::from_le_bytes(raw)).map_err(|_| invalid)?;
+            Ok(((v as u32) ^ 0x8000_0000).to_be_bytes().to_vec())
+        }
+        persist_ty::I64 => {
+            let raw: [u8; 8] = bytes.try_into().map_err(|_| invalid)?;
+            Ok((u64::from_le_bytes(raw) ^ 0x8000_0000_0000_0000)
+                .to_be_bytes()
+                .to_vec())
+        }
+        persist_ty::STRING => {
+            core::str::from_utf8(bytes).map_err(|_| invalid)?;
+            Ok(bytes.to_vec())
+        }
+        _ => Err(invalid),
+    }
+}
+
 /// Reads the live values of one module for encoding.
 struct Encoder<'a> {
     rt: &'a VmRuntime,
@@ -190,6 +347,26 @@ impl Encoder<'_> {
                     writer.count(items.len())?;
                     for item_slot in items {
                         writer.sized(|writer| self.record(writer, item, item_slot, depth + 1))?;
+                    }
+                    return Ok(());
+                }
+                if field.ty[0] == persist_ty::MODEL_MAP {
+                    let item = u16::from_le_bytes([field.ty[1], field.ty[2]]);
+                    let key_tag = field.ty[3];
+                    let entries = self.rt.map_entries(instance, field.slot)?;
+                    writer.count(entries.len())?;
+                    for (key_bytes, item_slot) in entries {
+                        writer.sized(|writer| encode_encoded_key(writer, key_tag, &key_bytes))?;
+                        writer.sized(|writer| self.record(writer, item, item_slot, depth + 1))?;
+                    }
+                    return Ok(());
+                }
+                if field.ty[0] == persist_ty::MODEL_SET {
+                    let key_tag = field.ty[1];
+                    let keys = self.rt.set_keys(instance, field.slot)?;
+                    writer.count(keys.len())?;
+                    for key_bytes in keys {
+                        writer.sized(|writer| encode_encoded_key(writer, key_tag, &key_bytes))?;
                     }
                     return Ok(());
                 }
@@ -337,12 +514,28 @@ struct PreparedList {
     items: Vec<ModelSlotId>,
 }
 
+/// The entries prepared for one owned map, waiting to replace its entries.
+struct PreparedMap {
+    owner: ModelSlotId,
+    map: u16,
+    entries: Vec<(Vec<u8>, ModelSlotId)>,
+}
+
+/// The keys prepared for one owned set, waiting to replace its membership.
+struct PreparedSet {
+    owner: ModelSlotId,
+    set: u16,
+    keys: Vec<Vec<u8>>,
+}
+
 /// What restoring one record prepares before anything changes.
 #[derive(Default)]
 struct Restore {
     fields: Vec<Prepared>,
     lists: Vec<PreparedList>,
-    /// Item slots made for the restored lists.
+    maps: Vec<PreparedMap>,
+    sets: Vec<PreparedSet>,
+    /// Item slots made for the restored lists and maps.
     made: Vec<ModelSlotId>,
 }
 
@@ -366,7 +559,10 @@ fn child_slot(
         .flatten()?
         .children()
         .position(|entry| entry == child)?;
-    slot.children.get(position).copied().flatten()
+    match slot.children.get(position).copied()? {
+        SlotChild::Model(child_slot) => Some(child_slot),
+        SlotChild::List | SlotChild::Map | SlotChild::Set => None,
+    }
 }
 
 impl VmRuntime {
@@ -380,6 +576,32 @@ impl VmRuntime {
             return Err(PersistenceError::ModelBusy);
         }
         crate::lang::model_list::list_items(self, instance, list).ok_or(PersistenceError::Encoding)
+    }
+
+    /// The `(encoded_key, item_slot)` entries of `instance`'s owned map `map`, in key order.
+    fn map_entries(&self, instance: ModelSlotId, map: u16) -> Result<Vec<(Vec<u8>, ModelSlotId)>> {
+        let model = self
+            .get_model_slot(instance)
+            .and_then(|slot| slot.model.as_ref())
+            .ok_or(PersistenceError::Encoding)?;
+        if !model.ready(false) {
+            return Err(PersistenceError::ModelBusy);
+        }
+        crate::lang::model_collection::map_entries_of(self, instance, map)
+            .ok_or(PersistenceError::Encoding)
+    }
+
+    /// The encoded keys of `instance`'s owned set `set`, in key order.
+    fn set_keys(&self, instance: ModelSlotId, set: u16) -> Result<Vec<Vec<u8>>> {
+        let model = self
+            .get_model_slot(instance)
+            .and_then(|slot| slot.model.as_ref())
+            .ok_or(PersistenceError::Encoding)?;
+        if !model.ready(false) {
+            return Err(PersistenceError::ModelBusy);
+        }
+        crate::lang::model_collection::set_keys_of(self, instance, set)
+            .ok_or(PersistenceError::Encoding)
     }
 
     fn module_parts(
@@ -537,9 +759,11 @@ impl VmRuntime {
                 trees.push(model);
             }
         }
-        // Only lists whose owner is in a tree are loaded; the others belong
-        // to restored items and are part of their values.
+        // Only collections whose owner is in a tree are loaded directly; the
+        // others belong to restored items and are installed as part of their values.
         let lists = core::mem::take(&mut restore.lists);
+        let maps = core::mem::take(&mut restore.maps);
+        let sets = core::mem::take(&mut restore.sets);
         let item_lists = |owner: ModelSlotId, list: u16| {
             lists
                 .iter()
@@ -547,7 +771,24 @@ impl VmRuntime {
                 .map(|prepared| prepared.items.clone())
                 .unwrap_or_default()
         };
-        let mut loads = Vec::new();
+        let item_maps = |owner: ModelSlotId, map: u16| {
+            maps.iter()
+                .find(|prepared| prepared.owner == owner && prepared.map == map)
+                .map(|prepared| prepared.entries.clone())
+                .unwrap_or_default()
+        };
+        let item_sets = |owner: ModelSlotId, set: u16| {
+            sets.iter()
+                .find(|prepared| prepared.owner == owner && prepared.set == set)
+                .map(|prepared| prepared.keys.clone())
+                .unwrap_or_default()
+        };
+        let seed = CollectionSeed {
+            list_items: &item_lists,
+            map_entries: &item_maps,
+            set_keys: &item_sets,
+        };
+        let mut list_loads = Vec::new();
         for prepared in &lists {
             let Some(owner) = self
                 .get_model_slot(prepared.owner)
@@ -559,14 +800,52 @@ impl VmRuntime {
                 .items
                 .iter()
                 .map(|&item| {
-                    crate::lang::model_list::item_node(self, item, &item_lists)
+                    crate::lang::model_list::item_node(self, item, &seed)
                         .map(mirui::core::model::DynRoot::new)
                 })
                 .collect();
             if !trees.iter().any(|tree| tree.same_tree(&owner)) {
                 trees.push(Rc::clone(&owner));
             }
-            loads.push((owner, prepared.list, values.unwrap_or_default()));
+            list_loads.push((owner, prepared.list, values.unwrap_or_default()));
+        }
+        let mut map_loads = Vec::new();
+        for prepared in &maps {
+            let Some(owner) = self
+                .get_model_slot(prepared.owner)
+                .and_then(|slot| slot.model.clone())
+            else {
+                continue;
+            };
+            let entries: Option<Vec<_>> = prepared
+                .entries
+                .iter()
+                .map(|(key, item)| {
+                    Some((
+                        key.clone(),
+                        mirui::core::model::DynRoot::new(crate::lang::model_list::item_node(
+                            self, *item, &seed,
+                        )?),
+                    ))
+                })
+                .collect();
+            if !trees.iter().any(|tree| tree.same_tree(&owner)) {
+                trees.push(Rc::clone(&owner));
+            }
+            map_loads.push((owner, prepared.map, entries.unwrap_or_default()));
+        }
+        let mut set_loads = Vec::new();
+        for prepared in &sets {
+            let Some(owner) = self
+                .get_model_slot(prepared.owner)
+                .and_then(|slot| slot.model.clone())
+            else {
+                continue;
+            };
+            if !trees.iter().any(|tree| tree.same_tree(&owner)) {
+                trees.push(Rc::clone(&owner));
+            }
+            set_loads.push((owner, prepared.set, prepared.keys.clone()));
         }
         // The restored values reach their observers through each tree's
         // root, as an accepted update's do, which marks the candidate.
@@ -577,7 +856,7 @@ impl VmRuntime {
                 continue;
             }
             tree.update(|root| {
-                for (owner, list, values) in &mut loads {
+                for (owner, list, values) in &mut list_loads {
                     if !owner.same_tree(&tree) {
                         continue;
                     }
@@ -594,6 +873,33 @@ impl VmRuntime {
                             }
                         }
                     }
+                }
+                for (owner, map_idx, entries) in &mut map_loads {
+                    if !owner.same_tree(&tree) {
+                        continue;
+                    }
+                    let Some(map) = owner.locate_mut(root).and_then(|v| v.map_mut(*map_idx)) else {
+                        continue;
+                    };
+                    let mut old = Vec::new();
+                    crate::lang::model_collection::note_all_map(map, &mut old);
+                    if map.load(core::mem::take(entries)).is_ok() {
+                        dropped.extend(old);
+                        for (id, item) in map.entries() {
+                            if let Some(slot) = crate::lang::model_list::slot_of_value(item) {
+                                loaded.push((owner.map_item(*map_idx, id), slot));
+                            }
+                        }
+                    }
+                }
+                for (owner, set_idx, keys) in &mut set_loads {
+                    if !owner.same_tree(&tree) {
+                        continue;
+                    }
+                    let Some(set) = owner.locate_mut(root).and_then(|v| v.set_mut(*set_idx)) else {
+                        continue;
+                    };
+                    let _ = set.load(core::mem::take(keys));
                 }
                 true
             });
@@ -693,6 +999,68 @@ impl VmRuntime {
                     owner: slot,
                     list: field.slot,
                     items,
+                });
+                continue;
+            }
+            if field.ty[0] == persist_ty::MODEL_MAP {
+                let item = u16::from_le_bytes([field.ty[1], field.ty[2]]);
+                let key_tag = field.ty[3];
+                let pairs = value.pairs()?;
+                let needed = crate::lang::model_list::slots_needed(view, item, 0)
+                    .map_err(|_| PersistenceError::InvalidArchive)?;
+                if !self.can_alloc_item_slots(needed.saturating_mul(pairs.len())) {
+                    return Err(PersistenceError::Capacity);
+                }
+                let mut entries = Vec::with_capacity(pairs.len());
+                for (key_val, item_record) in pairs {
+                    let key_bytes = decode_encoded_key(key_tag, key_val)?;
+                    let item_slot = crate::lang::model_list::alloc_item(
+                        self,
+                        module,
+                        view,
+                        item,
+                        &mut None,
+                        &mut restore.made,
+                    )
+                    .map_err(|_| PersistenceError::InvalidArchive)?;
+                    self.prepare_record(
+                        module,
+                        view,
+                        slots,
+                        item,
+                        item_slot,
+                        item_record,
+                        restore,
+                        depth + 1,
+                    )?;
+                    entries.push((key_bytes, item_slot));
+                }
+                entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err(PersistenceError::InvalidArchive);
+                }
+                restore.maps.push(PreparedMap {
+                    owner: slot,
+                    map: field.slot,
+                    entries,
+                });
+                continue;
+            }
+            if field.ty[0] == persist_ty::MODEL_SET {
+                let key_tag = field.ty[1];
+                let items = value.items()?;
+                let mut keys = Vec::with_capacity(items.len());
+                for key_val in items {
+                    keys.push(decode_encoded_key(key_tag, key_val)?);
+                }
+                keys.sort_unstable();
+                if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(PersistenceError::InvalidArchive);
+                }
+                restore.sets.push(PreparedSet {
+                    owner: slot,
+                    set: field.slot,
+                    keys,
                 });
                 continue;
             }
