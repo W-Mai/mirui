@@ -186,6 +186,73 @@ pub mod __private {
         const SLOTS: usize = 0;
     }
 
+    /// Zero-sized handle payload representing a read-only borrow of a World
+    /// resource `T` that does not implement `Clone`.
+    ///
+    /// `ResourceGet` / `ResourceTryGet` verifies that `T` is installed in the
+    /// World and returns a handle carrying this marker instead of cloning `T`.
+    /// Read-only methods on `T` resolve the receiver directly against
+    /// `A::world(cx)?.resource::<T>()` (requiring `Caps::READ_WORLD`), or fall
+    /// back to an owned opaque handle of `T` when constructed locally. Moving
+    /// or mutably borrowing a borrowed resource handle traps `InvalidHandle`.
+    pub struct BorrowedResource<T: 'static>(core::marker::PhantomData<fn() -> *const T>);
+
+    impl<T: 'static> BorrowedResource<T> {
+        pub const fn new() -> Self {
+            Self(core::marker::PhantomData)
+        }
+    }
+
+    impl<T: 'static> Default for BorrowedResource<T> {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    /// `ResourceGet` thunk helper for a non-`Clone` read-only World resource.
+    pub fn get_borrowed_resource<A: super::NativeAbi, T: 'static>(
+        cx: &mut A::Cx<'_>,
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        if A::world(cx)?.resource::<T>().is_none() {
+            return Err(A::trap(super::NativeTrap::MissingResource));
+        }
+        out[0] = A::put_handle(cx, BorrowedResource::<T>::new())?;
+        Ok(())
+    }
+
+    /// `ResourceTryGet` thunk helper for a non-`Clone` read-only World resource.
+    pub fn try_get_borrowed_resource<A: super::NativeAbi, T: 'static>(
+        cx: &mut A::Cx<'_>,
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        if A::world(cx)?.resource::<T>().is_some() {
+            out[0] = A::put_u32(1);
+            out[1] = A::put_handle(cx, BorrowedResource::<T>::new())?;
+        } else {
+            out[0] = A::put_u32(0);
+            out[1] = A::Slot::default();
+        }
+        Ok(())
+    }
+
+    /// Run `f` on `&T` for a receiver slot holding either a
+    /// [`BorrowedResource<T>`] handle (borrowing `T` directly from the World)
+    /// or an owned opaque handle `T`.
+    pub fn with_borrowed_resource<A: super::NativeAbi, T: 'static, R>(
+        cx: &mut A::Cx<'_>,
+        slot: A::Slot,
+        f: impl FnOnce(&T) -> R,
+    ) -> Result<R, A::Trap> {
+        if A::with_receiver::<BorrowedResource<T>, ()>(cx, slot, |_| ()).is_ok() {
+            let resource = A::world(cx)?
+                .resource::<T>()
+                .ok_or_else(|| A::trap(super::NativeTrap::MissingResource))?;
+            return Ok(f(resource));
+        }
+        A::with_receiver::<T, R>(cx, slot, f)
+    }
+
     /// Methods, framework constructors and prepared-local methods of an
     /// exported model, from its `#[model]` impl.
     #[derive(Clone, Copy)]

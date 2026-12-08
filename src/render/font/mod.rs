@@ -1215,6 +1215,450 @@ impl From<&FontToken> for Cow<'static, str> {
 /// font.
 pub type FontManager = ResourceManager<Font>;
 
+/// Native API description for [`FontManager`] (`ResourceManager<Font>`) as a
+/// read-only borrowed World resource.
+#[doc(hidden)]
+#[mirui::native(opaque(ty_only), name = "FontManager", path = "render::font")]
+pub struct FontManagerMirror(());
+
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_resource_FontManagerMirror(());
+
+impl __native_resource_FontManagerMirror {
+    fn get<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        crate::api::__check_slots::<A>(0, args.len())?;
+        crate::api::__check_slots::<A>(1, out.len())?;
+        crate::api::__private::get_borrowed_resource::<A, FontManager>(cx, out)
+    }
+
+    fn try_get<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        crate::api::__check_slots::<A>(0, args.len())?;
+        crate::api::__check_slots::<A>(2, out.len())?;
+        crate::api::__private::try_get_borrowed_resource::<A, FontManager>(cx, out)
+    }
+}
+
+impl crate::api::NativeFragment for __native_resource_FontManagerMirror {
+    type Desc = crate::api::ResourceDesc;
+    const DESC: crate::api::ResourceDesc = crate::api::ResourceDesc {
+        ty: <FontManagerMirror as crate::api::ApiType>::TY,
+        writable: false,
+        notify: false,
+    };
+
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        const { &[Self::get::<A> as crate::api::Thunk<A>, Self::try_get::<A>] }
+    }
+}
+
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_impl_FontManagerMirror(());
+
+impl __native_impl_FontManagerMirror {
+    fn resolve<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue};
+        crate::api::__check_slots::<A>(2, args.len())?;
+        crate::api::__check_slots::<A>(
+            <crate::core::cache::Handle<Font> as ApiType>::SLOTS,
+            out.len(),
+        )?;
+        let token = A::lend_str(cx, args[1])?;
+        let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
+            cx,
+            args[0],
+            |manager| manager.resolve(&token),
+        );
+        A::recycle_str(cx, token);
+        res?.write::<A>(cx, out)
+    }
+
+    fn resident<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue};
+        crate::api::__check_slots::<A>(2, args.len())?;
+        crate::api::__check_slots::<A>(
+            <Option<crate::core::cache::Handle<Font>> as ApiType>::SLOTS,
+            out.len(),
+        )?;
+        let token = A::lend_str(cx, args[1])?;
+        let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
+            cx,
+            args[0],
+            |manager| manager.resident(&token),
+        );
+        A::recycle_str(cx, token);
+        res?.write::<A>(cx, out)
+    }
+
+    fn prefetch<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        crate::api::__check_slots::<A>(2, args.len())?;
+        crate::api::__check_slots::<A>(0, out.len())?;
+        let token = A::lend_str(cx, args[1])?;
+        let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
+            cx,
+            args[0],
+            |manager| manager.prefetch(&token),
+        );
+        A::recycle_str(cx, token);
+        res
+    }
+
+    fn is_failed<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::ApiValue;
+        crate::api::__check_slots::<A>(2, args.len())?;
+        crate::api::__check_slots::<A>(1, out.len())?;
+        let token = A::lend_str(cx, args[1])?;
+        let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
+            cx,
+            args[0],
+            |manager| manager.is_failed(&token),
+        );
+        A::recycle_str(cx, token);
+        res?.write::<A>(cx, out)
+    }
+
+    fn clear_failed<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        crate::api::__check_slots::<A>(2, args.len())?;
+        crate::api::__check_slots::<A>(0, out.len())?;
+        let token = A::lend_str(cx, args[1])?;
+        let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
+            cx,
+            args[0],
+            |manager| manager.clear_failed(&token),
+        );
+        A::recycle_str(cx, token);
+        res
+    }
+
+    fn clear_all_failed<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        crate::api::__check_slots::<A>(1, args.len())?;
+        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
+            manager.clear_all_failed();
+        })
+    }
+
+    fn add_static<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue};
+        crate::api::__check_slots::<A>(2 + <Font as ApiType>::SLOTS, args.len())?;
+        crate::api::__check_slots::<A>(0, out.len())?;
+        let token = <Cow<'static, str> as ApiValue>::read::<A>(cx, &args[1..2], 1)?;
+        let font = <Font as ApiValue>::read::<A>(cx, &args[2..2 + <Font as ApiType>::SLOTS], 2)?;
+        crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
+            manager.add_static(token, font);
+        })
+    }
+
+    fn add_resident<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue};
+        crate::api::__check_slots::<A>(2 + <Font as ApiType>::SLOTS, args.len())?;
+        crate::api::__check_slots::<A>(0, out.len())?;
+        let token = <Cow<'static, str> as ApiValue>::read::<A>(cx, &args[1..2], 1)?;
+        let font = <Font as ApiValue>::read::<A>(cx, &args[2..2 + <Font as ApiType>::SLOTS], 2)?;
+        crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
+            manager.add_resident(token, font);
+        })
+    }
+
+    fn set_fallback<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue};
+        crate::api::__check_slots::<A>(1 + <Font as ApiType>::SLOTS, args.len())?;
+        crate::api::__check_slots::<A>(0, out.len())?;
+        let font = <Font as ApiValue>::read::<A>(cx, &args[1..1 + <Font as ApiType>::SLOTS], 1)?;
+        crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
+            manager.set_fallback(font);
+        })
+    }
+
+    fn remove_token<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        crate::api::__check_slots::<A>(2, args.len())?;
+        crate::api::__check_slots::<A>(0, out.len())?;
+        let token = A::lend_str(cx, args[1])?;
+        let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
+            cx,
+            args[0],
+            |manager| manager.remove_token(&token),
+        );
+        A::recycle_str(cx, token);
+        res
+    }
+}
+
+impl crate::api::NativeFragment for __native_impl_FontManagerMirror {
+    type Desc = crate::api::ImplDesc;
+    const DESC: crate::api::ImplDesc = crate::api::ImplDesc {
+        self_ty: <FontManagerMirror as crate::api::ApiType>::TY,
+        trait_name: None,
+        consts: &[],
+        fns: &[
+            crate::api::FnDesc {
+                name: "resolve",
+                receiver: crate::api::Receiver::Ref,
+                params: &[crate::api::ParamDesc {
+                    name: "token",
+                    ty: crate::api::TyRef::Str,
+                }],
+                ret: <crate::core::cache::Handle<Font> as crate::api::ApiType>::TY,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "resident",
+                receiver: crate::api::Receiver::Ref,
+                params: &[crate::api::ParamDesc {
+                    name: "token",
+                    ty: crate::api::TyRef::Str,
+                }],
+                ret: <Option<crate::core::cache::Handle<Font>> as crate::api::ApiType>::TY,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "prefetch",
+                receiver: crate::api::Receiver::Ref,
+                params: &[crate::api::ParamDesc {
+                    name: "token",
+                    ty: crate::api::TyRef::Str,
+                }],
+                ret: crate::api::TyRef::Unit,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "is_failed",
+                receiver: crate::api::Receiver::Ref,
+                params: &[crate::api::ParamDesc {
+                    name: "token",
+                    ty: crate::api::TyRef::Str,
+                }],
+                ret: crate::api::TyRef::Bool,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "clear_failed",
+                receiver: crate::api::Receiver::Ref,
+                params: &[crate::api::ParamDesc {
+                    name: "token",
+                    ty: crate::api::TyRef::Str,
+                }],
+                ret: crate::api::TyRef::Unit,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "clear_all_failed",
+                receiver: crate::api::Receiver::Ref,
+                params: &[],
+                ret: crate::api::TyRef::Unit,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "add_static",
+                receiver: crate::api::Receiver::Ref,
+                params: &[
+                    crate::api::ParamDesc {
+                        name: "token",
+                        ty: crate::api::TyRef::Into(&crate::api::TyRef::String),
+                    },
+                    crate::api::ParamDesc {
+                        name: "value",
+                        ty: <Font as crate::api::ApiType>::TY,
+                    },
+                ],
+                ret: crate::api::TyRef::Unit,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "add_resident",
+                receiver: crate::api::Receiver::Ref,
+                params: &[
+                    crate::api::ParamDesc {
+                        name: "token",
+                        ty: crate::api::TyRef::Into(&crate::api::TyRef::String),
+                    },
+                    crate::api::ParamDesc {
+                        name: "value",
+                        ty: <Font as crate::api::ApiType>::TY,
+                    },
+                ],
+                ret: crate::api::TyRef::Unit,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "set_fallback",
+                receiver: crate::api::Receiver::Ref,
+                params: &[crate::api::ParamDesc {
+                    name: "value",
+                    ty: <Font as crate::api::ApiType>::TY,
+                }],
+                ret: crate::api::TyRef::Unit,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+            crate::api::FnDesc {
+                name: "remove_token",
+                receiver: crate::api::Receiver::Ref,
+                params: &[crate::api::ParamDesc {
+                    name: "token",
+                    ty: crate::api::TyRef::Str,
+                }],
+                ret: crate::api::TyRef::Unit,
+                caps: crate::api::Caps::READ_WORLD,
+                is_const: false,
+                erased: &[],
+            },
+        ],
+    };
+
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        const {
+            &[
+                Self::resolve::<A> as crate::api::Thunk<A>,
+                Self::resident::<A>,
+                Self::prefetch::<A>,
+                Self::is_failed::<A>,
+                Self::clear_failed::<A>,
+                Self::clear_all_failed::<A>,
+                Self::add_static::<A>,
+                Self::add_resident::<A>,
+                Self::set_fallback::<A>,
+                Self::remove_token::<A>,
+            ]
+        }
+    }
+}
+
+/// Native description for `Handle<Font>::get` and `AsRef<Font>::as_ref`.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_impl_Handle_Font_get(());
+
+impl __native_impl_Handle_Font_get {
+    fn get<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue};
+        crate::api::__check_slots::<A>(1, args.len())?;
+        crate::api::__check_slots::<A>(<Font as ApiType>::SLOTS, out.len())?;
+        let font = A::with_receiver::<crate::core::cache::Handle<Font>, _>(cx, args[0], |h| {
+            h.get().clone()
+        })?;
+        font.write::<A>(cx, out)
+    }
+}
+
+impl crate::api::NativeFragment for __native_impl_Handle_Font_get {
+    type Desc = crate::api::ImplDesc;
+    const DESC: crate::api::ImplDesc = crate::api::ImplDesc {
+        self_ty: <crate::core::cache::Handle<Font> as crate::api::ApiType>::TY,
+        trait_name: None,
+        consts: &[],
+        fns: &[crate::api::FnDesc {
+            name: "get",
+            receiver: crate::api::Receiver::Ref,
+            params: &[],
+            ret: <Font as crate::api::ApiType>::TY,
+            caps: crate::api::Caps::PURE,
+            is_const: false,
+            erased: &[],
+        }],
+    };
+
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        const { &[Self::get::<A> as crate::api::Thunk<A>] }
+    }
+}
+
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_impl_AsRef_for_Handle_Font(());
+
+impl crate::api::NativeFragment for __native_impl_AsRef_for_Handle_Font {
+    type Desc = crate::api::ImplDesc;
+    const DESC: crate::api::ImplDesc = crate::api::ImplDesc {
+        self_ty: <crate::core::cache::Handle<Font> as crate::api::ApiType>::TY,
+        trait_name: Some("AsRef"),
+        consts: &[],
+        fns: &[crate::api::FnDesc {
+            name: "as_ref",
+            receiver: crate::api::Receiver::Ref,
+            params: &[],
+            ret: <Font as crate::api::ApiType>::TY,
+            caps: crate::api::Caps::PURE,
+            is_const: false,
+            erased: &[],
+        }],
+    };
+
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        const { &[__native_impl_Handle_Font_get::get::<A> as crate::api::Thunk<A>] }
+    }
+}
+
 /// Build the default font manager: an unbounded-budget
 /// [`ResourceManager`] whose fallback is the embedded 8 px MIRX font.
 pub(crate) fn default_font_manager() -> FontManager {

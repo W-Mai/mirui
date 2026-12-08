@@ -54,6 +54,7 @@ pub struct Handle<V> {
     pub(crate) inner: EntryRc<V>,
 }
 
+#[mirui::native]
 impl<V> Handle<V> {
     /// Retain an owned value independently of a cache index.
     pub fn new(payload: V) -> Self {
@@ -62,6 +63,7 @@ impl<V> Handle<V> {
         }
     }
 
+    #[native(skip)]
     pub fn get(&self) -> &V {
         &self.inner.payload
     }
@@ -106,6 +108,7 @@ impl<V> AsRef<V> for Handle<V> {
     }
 }
 
+#[mirui::native(name = "Clone_for_Handle")]
 impl<V> Clone for Handle<V> {
     fn clone(&self) -> Self {
         Self {

@@ -15,9 +15,11 @@ pub struct PathId {
     generation: u32,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct PathRevision(u32);
 
+#[mirui::native]
 impl PathRevision {
     pub const fn get(self) -> u32 {
         self.0
@@ -73,6 +75,7 @@ impl PathSlot {
     }
 }
 
+#[mirui::native(opaque(owned), resource(borrowed))]
 pub struct PathStore {
     slots: Vec<PathSlot>,
     free: u32,
@@ -84,6 +87,7 @@ pub(crate) struct PathSubscription {
     _inner: SignalSubscription<PathRevision>,
 }
 
+#[mirui::native(read_world)]
 impl PathStore {
     pub const EMBEDDED_CAPACITY: usize = 32;
     pub const HOST_CAPACITY: usize = 4_096;
@@ -151,10 +155,12 @@ impl PathStore {
         })
     }
 
+    #[native(skip)]
     pub fn get(&self, id: PathId) -> Result<&Path, PathStoreError> {
         self.resolve(id)?.path().ok_or(PathStoreError::Missing(id))
     }
 
+    #[native(skip)]
     pub fn with<R>(
         &self,
         id: PathId,
@@ -171,6 +177,7 @@ impl PathStore {
         }
     }
 
+    #[native(skip)]
     pub fn edit<R>(
         &mut self,
         id: PathId,
@@ -233,6 +240,7 @@ impl PathStore {
             .flatten()
     }
 
+    #[native(no_panic = "resolve verifies id.slot is in bounds and occupied before indexing")]
     pub fn remove(&mut self, id: PathId) -> Result<Path, PathStoreError> {
         self.resolve(id)?;
         let generation = id.generation.wrapping_add(1);
@@ -321,7 +329,9 @@ impl PathStore {
     }
 }
 
+#[mirui::native]
 impl Default for PathStore {
+    #[native(no_panic = "default path capacity is representable")]
     fn default() -> Self {
         let capacity = if cfg!(feature = "std") {
             Self::HOST_CAPACITY
@@ -329,6 +339,73 @@ impl Default for PathStore {
             Self::EMBEDDED_CAPACITY
         };
         Self::new(capacity).expect("default path capacity is representable")
+    }
+}
+
+/// Native description for [`PathStore::get`], returning `Result<&Path, PathStoreError>`
+/// via [`NativeAbi::put_ref`] while borrowing the World's [`PathStore`] in place.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_impl_PathStore_get(());
+
+impl __native_impl_PathStore_get {
+    fn get<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue};
+
+        const ERR_SLOTS: usize = <PathStoreError as ApiType>::SLOTS;
+        const RET_SLOTS: usize = 1 + if ERR_SLOTS > 1 { ERR_SLOTS } else { 1 };
+        crate::api::__check_slots::<A>(1 + <PathId as ApiType>::SLOTS, args.len())?;
+        crate::api::__check_slots::<A>(RET_SLOTS, out.len())?;
+        let id = <PathId as ApiValue>::read::<A>(cx, &args[1..1 + <PathId as ApiType>::SLOTS], 1)?;
+        let res = crate::api::__private::with_borrowed_resource::<A, PathStore, _>(
+            cx,
+            args[0],
+            |store| store.get(id).cloned(),
+        )?;
+        out[1..].fill(A::Slot::default());
+        match res {
+            Ok(path) => {
+                out[0] = A::put_u32(0);
+                out[1] = A::put_ref::<Path>(cx, path)?;
+                Ok(())
+            }
+            Err(err) => {
+                out[0] = A::put_u32(1);
+                err.write::<A>(cx, &mut out[1..1 + ERR_SLOTS])
+            }
+        }
+    }
+}
+
+impl crate::api::NativeFragment for __native_impl_PathStore_get {
+    type Desc = crate::api::ImplDesc;
+    const DESC: crate::api::ImplDesc = crate::api::ImplDesc {
+        self_ty: <PathStore as crate::api::ApiType>::TY,
+        trait_name: None,
+        consts: &[],
+        fns: &[crate::api::FnDesc {
+            name: "get",
+            receiver: crate::api::Receiver::Ref,
+            params: &[crate::api::ParamDesc {
+                name: "id",
+                ty: <PathId as crate::api::ApiType>::TY,
+            }],
+            ret: crate::api::TyRef::Result(
+                &crate::api::TyRef::Ref(&<Path as crate::api::ApiType>::TY),
+                &<PathStoreError as crate::api::ApiType>::TY,
+            ),
+            caps: crate::api::Caps::READ_WORLD,
+            is_const: false,
+            erased: &[],
+        }],
+    };
+
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        const { &[Self::get::<A> as crate::api::Thunk<A>] }
     }
 }
 

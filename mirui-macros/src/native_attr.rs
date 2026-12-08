@@ -34,6 +34,11 @@ pub(crate) struct Args {
     owned: bool,
     resource: bool,
     writable: bool,
+    /// `resource(borrowed)`: read-only non-`Clone` resource borrowed directly
+    /// from the World on method calls via `BorrowedResource<Self>`.
+    borrowed: bool,
+    /// Impl / method reads the World (e.g. `&self` methods on a borrowed resource).
+    read_world: bool,
     event: bool,
     widget: bool,
     component: bool,
@@ -102,7 +107,7 @@ fn owners_of(key: &str) -> &'static [&'static str] {
         "spawn" | "direction" | "children" | "primary" | "greedy" | "events" => &["widget"],
         "props" | "apply_first" | "responsive" | "static_props" => &["widget", "common_props"],
         "no_emit" => &["event"],
-        "writable" => &["resource"],
+        "writable" | "borrowed" => &["resource"],
         "id_ref" | "before_props" => &["enchant"],
         "fields" | "ty_only" | "owned" => &["opaque"],
         _ => &[],
@@ -158,6 +163,7 @@ fn owned_option(args: &mut Args, owner: &str, meta: syn::meta::ParseNestedMeta) 
         "ty_only" => args.ty_only = true,
         "owned" => args.owned = true,
         "writable" => args.writable = true,
+        "borrowed" => args.borrowed = true,
         "no_emit" => args.no_emit = true,
         "id_ref" => args.id_ref = true,
         "before_props" => args.before_props = true,
@@ -259,6 +265,7 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
                 ));
             }
             "io" => args.io = true,
+            "read_world" => args.read_world = true,
             "skip" => args.skip = true,
             "erased" => args.erased = true,
             "builders" => args.impl_builders = Some(meta.path.span()),
@@ -286,6 +293,18 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
         return Err(Error::new(
             tokens.span(),
             "`opaque(ty_only)` has no value to read fields from; drop `fields` or `ty_only`",
+        ));
+    }
+    if args.borrowed && args.writable {
+        return Err(Error::new(
+            tokens.span(),
+            "`resource(borrowed)` is read-only; drop `writable` or `borrowed`",
+        ));
+    }
+    if args.borrowed && !args.opaque {
+        return Err(Error::new(
+            tokens.span(),
+            "`resource(borrowed)` requires `opaque` representation",
         ));
     }
     match (check, trap) {
@@ -1906,6 +1925,7 @@ fn strip_native_attrs(attrs: &mut Vec<Attribute>) -> Result<Args> {
             let parsed = parse_args(tokens)?;
             args.skip |= parsed.skip;
             args.io |= parsed.io;
+            args.read_world |= parsed.read_world;
             args.name = parsed.name.or(args.name);
             args.no_panic = parsed.no_panic.or(args.no_panic);
             args.checks.extend(parsed.checks);
@@ -2048,6 +2068,9 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
                 extra |= COMMANDS;
             }
             let mut c = analyze_sig(&f.sig, Some(&self_ty), &assoc, extra)?;
+            if a.read_world || (args.read_world && c.recv == Recv::Ref) {
+                c.caps |= READ;
+            }
             if let Err(e) = crate::native_panic::require_panic_free(
                 &f.sig.ident,
                 &f.block,
@@ -2535,6 +2558,11 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
             if args.fields {
                 accessors = handle_accessors(&input)?;
             }
+            let with_ref_body = if args.borrowed {
+                quote!(#p::__private::with_borrowed_resource::<__A, Self, __R>(__cx, __slots[0], __f))
+            } else {
+                quote!(__A::with_receiver::<Self, __R>(__cx, __slots[0], __f))
+            };
             codec = if args.ty_only {
                 quote!()
             } else if args.owned {
@@ -2561,7 +2589,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                             _base: usize,
                             __f: impl FnOnce(&Self) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
-                            __A::with_receiver::<Self, __R>(__cx, __slots[0], __f)
+                            #with_ref_body
                         }
                         fn __with_ref_cx<__A: #p::NativeAbi, __R>(
                             __cx: &mut __A::Cx<'_>,
@@ -2632,7 +2660,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                             _base: usize,
                             __f: impl FnOnce(&Self) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
-                            __A::with_receiver::<Self, __R>(__cx, __slots[0], __f)
+                            #with_ref_body
                         }
                         fn __with_ref_cx<__A: #p::NativeAbi, __R>(
                             __cx: &mut __A::Cx<'_>,
@@ -3294,40 +3322,62 @@ fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Re
 fn resource_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
     let p = p();
     let writable = args.writable;
-    let mut thunks = vec![(
-        format_ident!("__get"),
-        quote! {
-            #p::__check_slots::<__A>(0, __args.len())?;
-            #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
-            let __v: #ident = __A::world(__cx)?
-                .resource::<#ident>()
-                .cloned()
-                .ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?;
-            <#ident as #p::ApiValue>::write::<__A>(__v, __cx, __out)
-        },
-    )];
-    if writable {
-        thunks.push((
-            format_ident!("__set"),
+    let thunks = if args.borrowed {
+        vec![
+            (
+                format_ident!("__get"),
+                quote! {
+                    #p::__check_slots::<__A>(0, __args.len())?;
+                    #p::__check_slots::<__A>(1, __out.len())?;
+                    #p::__private::get_borrowed_resource::<__A, #ident>(__cx, __out)
+                },
+            ),
+            (
+                format_ident!("__try_get"),
+                quote! {
+                    #p::__check_slots::<__A>(0, __args.len())?;
+                    #p::__check_slots::<__A>(2, __out.len())?;
+                    #p::__private::try_get_borrowed_resource::<__A, #ident>(__cx, __out)
+                },
+            ),
+        ]
+    } else {
+        let mut thunks = vec![(
+            format_ident!("__get"),
             quote! {
-                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
-                let __v: #ident = <#ident as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
-                __A::world_mut(__cx)?.insert_resource(__v);
-                Ok(())
+                #p::__check_slots::<__A>(0, __args.len())?;
+                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+                let __v: #ident = __A::world(__cx)?
+                    .resource::<#ident>()
+                    .cloned()
+                    .ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?;
+                <#ident as #p::ApiValue>::write::<__A>(__v, __cx, __out)
+            },
+        )];
+        if writable {
+            thunks.push((
+                format_ident!("__set"),
+                quote! {
+                    #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __args.len())?;
+                    #p::__check_slots::<__A>(0, __out.len())?;
+                    let __v: #ident = <#ident as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+                    __A::world_mut(__cx)?.insert_resource(__v);
+                    Ok(())
+                },
+            ));
+        }
+        thunks.push((
+            format_ident!("__try_get"),
+            quote! {
+                #p::__check_slots::<__A>(0, __args.len())?;
+                #p::__check_slots::<__A>(<::core::option::Option<#ident> as #p::ApiType>::SLOTS, __out.len())?;
+                let __v: ::core::option::Option<#ident> =
+                    __A::world(__cx)?.resource::<#ident>().cloned();
+                <::core::option::Option<#ident> as #p::ApiValue>::write::<__A>(__v, __cx, __out)
             },
         ));
-    }
-    thunks.push((
-        format_ident!("__try_get"),
-        quote! {
-            #p::__check_slots::<__A>(0, __args.len())?;
-            #p::__check_slots::<__A>(<::core::option::Option<#ident> as #p::ApiType>::SLOTS, __out.len())?;
-            let __v: ::core::option::Option<#ident> =
-                __A::world(__cx)?.resource::<#ident>().cloned();
-            <::core::option::Option<#ident> as #p::ApiValue>::write::<__A>(__v, __cx, __out)
-        },
-    ));
+        thunks
+    };
     let marker = format_ident!("__native_resource_{}", ident);
     Ok(fragment(
         &marker,

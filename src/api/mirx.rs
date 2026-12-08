@@ -2279,13 +2279,16 @@ mod tests {
         Handle(usize),
         Vec(usize),
         SliceRef(usize),
+        Ref(usize),
     }
 
     struct Cx {
         strings: Vec<String>,
         handles: Vec<Rc<dyn Any>>,
         vecs: Vec<Vec<Slot>>,
+        refs: Vec<Vec<Slot>>,
         static_bytes: Vec<&'static [u8]>,
+        world: Option<World>,
     }
 
     impl Cx {
@@ -2294,7 +2297,9 @@ mod tests {
                 strings: Vec::new(),
                 handles: Vec::new(),
                 vecs: Vec::new(),
+                refs: Vec::new(),
                 static_bytes: Vec::new(),
+                world: None,
             }
         }
     }
@@ -2447,6 +2452,13 @@ mod tests {
             cx.vecs.push(raw);
             Ok(Slot::Vec(idx))
         }
+        fn put_ref<T: ApiValue>(cx: &mut Cx, value: T) -> Result<Slot, NativeTrap> {
+            let mut raw = vec![Slot::Empty; T::SLOTS];
+            value.write::<Self>(cx, &mut raw)?;
+            let idx = cx.refs.len();
+            cx.refs.push(raw);
+            Ok(Slot::Ref(idx))
+        }
         fn get_handle<T: Clone + 'static>(cx: &mut Cx, slot: Slot) -> Result<T, NativeTrap> {
             let Slot::Handle(idx) = slot else {
                 return Err(NativeTrap::InvalidHandle);
@@ -2490,14 +2502,23 @@ mod tests {
             Ok(f(value))
         }
         fn ref_read(cx: &mut Cx, reference: Slot, extra: u32) -> Result<Slot, NativeTrap> {
-            let Slot::SliceRef(idx) = reference else {
-                return Err(NativeTrap::BadSlot(0));
-            };
-            let bytes = cx.static_bytes.get(idx).ok_or(NativeTrap::InvalidHandle)?;
-            bytes
-                .get(extra as usize)
-                .map(|&b| Slot::U32(u32::from(b)))
-                .ok_or(NativeTrap::OutOfBounds)
+            match reference {
+                Slot::SliceRef(idx) => {
+                    let bytes = cx.static_bytes.get(idx).ok_or(NativeTrap::InvalidHandle)?;
+                    bytes
+                        .get(extra as usize)
+                        .map(|&b| Slot::U32(u32::from(b)))
+                        .ok_or(NativeTrap::OutOfBounds)
+                }
+                Slot::Ref(idx) => cx
+                    .refs
+                    .get(idx)
+                    .ok_or(NativeTrap::InvalidHandle)?
+                    .get(extra as usize)
+                    .copied()
+                    .ok_or(NativeTrap::OutOfBounds),
+                _ => Err(NativeTrap::BadSlot(0)),
+            }
         }
         fn ref_write(_: &mut Cx, _: Slot, _: u32, _: Slot) -> Result<(), NativeTrap> {
             Err(NativeTrap::Unsupported)
@@ -2516,11 +2537,11 @@ mod tests {
                 .clone();
             Rc::downcast::<T>(handle).map_err(|_| NativeTrap::InvalidHandle)
         }
-        fn world(_: &mut Cx) -> Result<&World, NativeTrap> {
-            Err(NativeTrap::Unsupported)
+        fn world(cx: &mut Cx) -> Result<&World, NativeTrap> {
+            cx.world.as_ref().ok_or(NativeTrap::Unsupported)
         }
-        fn world_mut(_: &mut Cx) -> Result<&mut World, NativeTrap> {
-            Err(NativeTrap::Unsupported)
+        fn world_mut(cx: &mut Cx) -> Result<&mut World, NativeTrap> {
+            cx.world.as_mut().ok_or(NativeTrap::Unsupported)
         }
         fn commands(
             _: &mut Cx,
@@ -2818,5 +2839,144 @@ mod tests {
             );
             assert!(audio_desc.find_type("AudioStateSignal").is_some());
         }
+    }
+
+    #[test]
+    fn borrowed_resources_font_manager_and_path_store_run_without_clone() {
+        let desc = Mirui::description();
+        let thunks = Mirui::thunks::<TestAbi>();
+
+        let find_res_get = |name: &str| {
+            desc.callables()
+                .find_map(|(id, c)| match c {
+                    CallableRef::ResourceGet(r)
+                        if matches!(r.ty, crate::api::TyRef::Named(p) if p.name == name) =>
+                    {
+                        assert!(!r.writable, "{name} must be read-only");
+                        Some(id as usize)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing ResourceGet for {name}"))
+        };
+        let find_res_try_get = |name: &str| {
+            desc.callables()
+                .find_map(|(id, c)| match c {
+                    CallableRef::ResourceTryGet(r)
+                        if matches!(r.ty, crate::api::TyRef::Named(p) if p.name == name) =>
+                    {
+                        Some(id as usize)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing ResourceTryGet for {name}"))
+        };
+
+        let mut cx = Cx::new();
+        cx.world = Some(World::new());
+
+        // Missing resources trap on ResourceGet and return None on ResourceTryGet.
+        let mut res_slot = [Slot::Empty; 1];
+        assert_eq!(
+            thunks[find_res_get("FontManager")](&mut cx, &[], &mut res_slot),
+            Err(NativeTrap::MissingResource)
+        );
+        let mut opt_slot = [Slot::Empty; 2];
+        thunks[find_res_try_get("PathStore")](&mut cx, &[], &mut opt_slot)
+            .expect("PathStore try_get");
+        assert_eq!(opt_slot[0], Slot::U32(0));
+
+        // Install FontManager and PathStore into World.
+        let mut store = crate::render::path::PathStore::new(8).expect("path store");
+        let path_id = store
+            .insert(crate::render::path::Path::rect(
+                Fixed::ZERO,
+                Fixed::ZERO,
+                Fixed::from_int(10),
+                Fixed::from_int(10),
+            ))
+            .expect("insert path");
+        cx.world.as_mut().unwrap().insert_resource(store);
+        cx.world
+            .as_mut()
+            .unwrap()
+            .insert_resource(crate::render::font::default_font_manager());
+
+        // Borrow FontManager, resolve default token, unwrap via Handle<Font>::as_ref, check size.
+        let mut fm_slot = [Slot::Empty; 1];
+        thunks[find_res_get("FontManager")](&mut cx, &[], &mut fm_slot)
+            .expect("FontManager ResourceGet");
+        let key_slot =
+            TestAbi::put_str(&mut cx, crate::render::font::FontToken::Default.cache_key()).unwrap();
+        let mut handle_slot = [Slot::Empty; 1];
+        thunks[find_method(desc, "FontManager", "resolve")](
+            &mut cx,
+            &[fm_slot[0], key_slot],
+            &mut handle_slot,
+        )
+        .expect("FontManager::resolve");
+        let mut font_slot = [Slot::Empty; 1];
+        thunks[find_method(desc, "Handle", "as_ref")](&mut cx, &handle_slot, &mut font_slot)
+            .expect("Handle<Font>::as_ref");
+        let mut size_slot = [Slot::Empty; 1];
+        thunks[find_method(desc, "Font", "size")](&mut cx, &font_slot, &mut size_slot)
+            .expect("Font::size");
+        assert_eq!(size_slot[0], Slot::U32(8));
+
+        // Borrow PathStore via ResourceTryGet, query capacity/len/revision/get.
+        thunks[find_res_try_get("PathStore")](&mut cx, &[], &mut opt_slot)
+            .expect("PathStore ResourceTryGet");
+        assert_eq!(opt_slot[0], Slot::U32(1));
+        let ps_slot = opt_slot[1];
+
+        let mut cap_slot = [Slot::Empty; 1];
+        thunks[find_method(desc, "PathStore", "capacity")](&mut cx, &[ps_slot], &mut cap_slot)
+            .expect("PathStore::capacity");
+        assert_eq!(cap_slot[0], Slot::U32(8));
+
+        let mut len_slot = [Slot::Empty; 1];
+        thunks[find_method(desc, "PathStore", "len")](&mut cx, &[ps_slot], &mut len_slot)
+            .expect("PathStore::len");
+        assert_eq!(len_slot[0], Slot::U32(1));
+
+        let mut id_slot = [Slot::Empty; 1];
+        path_id.write::<TestAbi>(&mut cx, &mut id_slot).unwrap();
+        let mut get_out = [Slot::Empty; 3];
+        thunks[find_method(desc, "PathStore", "get")](
+            &mut cx,
+            &[ps_slot, id_slot[0]],
+            &mut get_out,
+        )
+        .expect("PathStore::get");
+        assert_eq!(get_out[0], Slot::U32(0)); // Ok(&Path)
+        let path_handle = TestAbi::ref_read(&mut cx, get_out[1], 0).expect("deref &Path");
+        let mut bbox_slot = [Slot::Empty; 5];
+        thunks[find_method(desc, "Path", "bbox")](&mut cx, &[path_handle], &mut bbox_slot)
+            .expect("Path::bbox");
+        assert_eq!(bbox_slot[0], Slot::U32(1)); // Some(Rect)
+
+        // Attempting to mutate the borrowed world PathStore traps InvalidHandle.
+        let mut rm_out = [Slot::Empty; 4];
+        assert_eq!(
+            thunks[find_method(desc, "PathStore", "remove")](
+                &mut cx,
+                &[ps_slot, id_slot[0]],
+                &mut rm_out,
+            ),
+            Err(NativeTrap::InvalidHandle)
+        );
+
+        // A locally constructed owned PathStore works through the same &self methods.
+        let mut owned_store = [Slot::Empty; 3];
+        thunks[find_method(desc, "PathStore", "new")](&mut cx, &[Slot::U32(4)], &mut owned_store)
+            .expect("PathStore::new");
+        assert_eq!(owned_store[0], Slot::U32(0));
+        thunks[find_method(desc, "PathStore", "capacity")](
+            &mut cx,
+            &[owned_store[1]],
+            &mut cap_slot,
+        )
+        .expect("owned PathStore::capacity");
+        assert_eq!(cap_slot[0], Slot::U32(4));
     }
 }

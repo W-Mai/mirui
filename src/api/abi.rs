@@ -157,6 +157,13 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<Self::Slot, Self::Trap> {
         Err(Self::trap(NativeTrap::Unsupported))
     }
+    /// Store `value` in runtime-managed storage and return a `&T` reference
+    /// slot pointing to it, for native methods returning `&T` or `Result<&T, E>`.
+    /// Fails with `Unsupported` where the runtime does not allocate return
+    /// references.
+    fn put_ref<T: ApiValue>(_cx: &mut Self::Cx<'_>, _value: T) -> Result<Self::Slot, Self::Trap> {
+        Err(Self::trap(NativeTrap::Unsupported))
+    }
     /// A string slot for a `&'static str` result, which crosses back as a
     /// `&'static str` argument.
     fn put_static_str(
