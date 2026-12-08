@@ -1729,17 +1729,21 @@ fn op_local_comp_field(
         return Err(VmError::InvalidEntity);
     }
     let field_idx = usize::from(inst.aux);
-    if let Some(mut value) = value {
+    if let Some(orig_value) = value {
+        let mut value = orig_value;
         let schema = view
             .get_component(inst.imm)
             .and_then(|schema| schema.get_field(inst.aux))
             .ok_or(VmError::TypeMismatch)?;
-        if !schema.accepts(value) {
+        if !schema.accepts(value) || schema.ty_tag == ValTag::Handle as u8 {
             return Err(VmError::TypeMismatch);
         }
-        let field = local_component_mut(world.write()?, entity, module_id, inst.imm)
-            .and_then(|instance| instance.fields.as_mut_slice().get_mut(field_idx))
-            .ok_or(VmError::TypeMismatch)?;
+        if local_component(world.get()?, entity, module_id, inst.imm)
+            .and_then(|instance| instance.fields.as_slice().get(field_idx))
+            .is_none()
+        {
+            return Err(VmError::TypeMismatch);
+        }
         let string_value = if value.tag == ValTag::EnumPayload as u8 {
             value.enum_unwrap_payload()?
         } else {
@@ -1758,10 +1762,23 @@ fn op_local_comp_field(
         if value.tag == ValTag::ScratchStr as u8 {
             value = Val::string_slot(alloc_string_from(rt, module_id, view, value)?);
         }
-        if schema.ty_tag == ValTag::Handle as u8 {
-            return Err(VmError::TypeMismatch);
+        let (old, still_in_row) = {
+            let instance = local_component_mut(world.write()?, entity, module_id, inst.imm)
+                .ok_or(VmError::TypeMismatch)?;
+            let slice = instance.fields.as_mut_slice();
+            let field = slice.get_mut(field_idx).ok_or(VmError::TypeMismatch)?;
+            let old = core::mem::replace(field, value);
+            let still_in_row = slice.contains(&old);
+            (old, still_in_row)
+        };
+        note_string_moved(rt, orig_value);
+        if old != value
+            && VmRuntime::needs_drop(old)
+            && !still_in_row
+            && !rt.vstack[..frame.sp].contains(&old)
+        {
+            rt.drop_value(module_id, old);
         }
-        *field = value;
     } else {
         world.record_query_entity(entity);
         let value = local_component(world.get()?, entity, module_id, inst.imm)
@@ -3276,8 +3293,6 @@ fn moves_operands(op: Op) -> bool {
     matches!(
         op,
         Op::ModelStoreField
-            | Op::LocalCompStoreField
-            | Op::CmdInsertLocalComp
             | Op::SetupAddSystem
             | Op::SetupAddTimer
             | Op::MakeEnumPayload

@@ -270,7 +270,10 @@ impl Lowerer {
                 // are 1-slot handles, and any field may have any type with a slot layout.
                 if is_framework_model_field(program, &self.typed.1, field)
                     || (field.owned_child_ty.is_none()
-                        && self.resolve_syn_ty(&field.ty) == ExprTy::Unknown)
+                        && matches!(
+                            self.resolve_syn_ty(&field.ty),
+                            ExprTy::Unknown | ExprTy::Signal
+                        ))
                 {
                     let Some(&slots) = typed_fields.get(&(mname.clone(), fname.clone())) else {
                         return Err(CompileError::Unsupported {

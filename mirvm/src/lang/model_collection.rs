@@ -19,65 +19,120 @@ use mirui::types::Fixed;
 
 use super::model_list::{
     CollectionSeed, OpenRoot, alloc_item, assign_item, field_slots, item_id_at, item_node,
-    list_index, model_view, note_dropped, open_value, owner, put_native, put_result,
-    release_dropped, slot_of_handle, slot_of_value, slots_needed, stored_value,
+    list_index, model_view, note_dropped, open_value, put_native, put_result, release_dropped,
+    slot_of_handle, slot_of_value, slots_needed, stored_value,
 };
 use super::{BAD, LangCx, R, at, put, u32_at, usize_at, word};
 use crate::error::TrapCode;
-use crate::format::{KeyPart, ModelChildKind, ModelCollectionView, ModelSchema, ModuleView};
+use crate::format::{KeyPart, ModelChildKind, ModelSchema, ModuleView};
 use crate::model::{ModelSlotId, SlotChild};
-use crate::runtime::{ModuleId, VmRuntime};
+use crate::runtime::{ModelCollectionMeta, ModuleId, VmRuntime};
 use crate::val::{Val, ValTag};
 
 // --------------------------------------------------------------- key codec
 
-/// Resolve the module-local model schema index for a live model slot (root or item).
-fn model_index_of(
-    rt: &VmRuntime,
-    view: &ModuleView<'_>,
-    module: ModuleId,
-    slot_id: ModelSlotId,
-) -> Option<u16> {
-    let instance = rt.get_model_slot(slot_id)?;
-    if !instance.item {
-        let models = rt.module_model_slots(module)?;
-        let pos = models.iter().position(|&m| m == slot_id)?;
-        return u16::try_from(pos).ok();
-    }
-    let pos = view.iter_models().position(|model| {
-        model
-            .and_then(|m| view.get_str(m.name_str_idx))
-            .is_some_and(|name| name == instance.name.as_str())
-    })?;
-    u16::try_from(pos).ok()
+const INLINE_KEY_BYTES: usize = 32;
+
+/// Stack-backed buffer for encoded collection keys (up to 32 bytes inline,
+/// covering all scalar keys, multi-slot scalar tuples, and short strings with
+/// zero heap allocations on lookups, contains, removes, and replacements).
+enum KeyBuf {
+    Inline {
+        buf: [u8; INLINE_KEY_BYTES],
+        len: u8,
+    },
+    Heap(Vec<u8>),
 }
 
-/// Resolve the verified key schema for `(owner_handle, child_idx)` and verify
-/// that child `child_idx` has the expected `ModelChildKind` (`Map` or `Set`).
-fn collection_schema<'a>(
-    cx: &LangCx<'a>,
+impl KeyBuf {
+    #[inline]
+    fn new() -> Self {
+        Self::Inline {
+            buf: [0; INLINE_KEY_BYTES],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        match self {
+            Self::Inline { buf, len } if usize::from(*len) < INLINE_KEY_BYTES => {
+                buf[usize::from(*len)] = byte;
+                *len += 1;
+            }
+            Self::Inline { buf, len } => {
+                let mut vec = Vec::with_capacity(usize::from(*len) + 16);
+                vec.extend_from_slice(&buf[..usize::from(*len)]);
+                vec.push(byte);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.push(byte),
+        }
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Inline { buf, len } if usize::from(*len) + bytes.len() <= INLINE_KEY_BYTES => {
+                let start = usize::from(*len);
+                buf[start..start + bytes.len()].copy_from_slice(bytes);
+                *len = (start + bytes.len()) as u8;
+            }
+            Self::Inline { buf, len } => {
+                let start = usize::from(*len);
+                let mut vec = Vec::with_capacity(start + bytes.len());
+                vec.extend_from_slice(&buf[..start]);
+                vec.extend_from_slice(bytes);
+                *self = Self::Heap(vec);
+            }
+            Self::Heap(vec) => vec.extend_from_slice(bytes),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Inline { buf, len } => &buf[..usize::from(*len)],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn into_vec(self) -> Vec<u8> {
+        match self {
+            Self::Inline { buf, len } => buf[..usize::from(len)].to_vec(),
+            Self::Heap(vec) => vec,
+        }
+    }
+}
+
+/// Resolve the pre-indexed key schema for `(owner_handle, child_idx)` in O(log C)
+/// and verify that child `child_idx` has the expected `ModelChildKind` (`Map` or `Set`).
+fn collection_schema(
+    cx: &LangCx<'_>,
     owner_handle: Val,
     child_idx: u16,
     expected_kind: ModelChildKind,
-) -> R<(Rc<DynModel>, ModelCollectionView<'a>, u16)> {
+) -> R<(Rc<DynModel>, ModelCollectionMeta)> {
     let slot_id = slot_of_handle(cx.rt, cx.module, owner_handle).ok_or(BAD)?;
-    let owner_model = owner(cx, owner_handle)?;
-    let model_idx = model_index_of(cx.rt, &cx.view, cx.module, slot_id).ok_or(BAD)?;
-    let entry = model_view(&cx.view, model_idx)?
-        .get_child(child_idx)
-        .ok_or(BAD)?;
-    let (kind, item_model) = ModelSchema::child_kind(entry);
-    if kind != expected_kind {
+    let slot = cx.rt.get_model_slot(slot_id).ok_or(BAD)?;
+    let owner_model = slot.model.clone().ok_or(BAD)?;
+    let model_idx = slot.model_idx;
+    let loaded = cx.rt.get_module(cx.module).ok_or(BAD)?;
+    let pos = loaded
+        .model_collections
+        .binary_search_by_key(&(model_idx, child_idx), |meta| (meta.model, meta.child))
+        .map_err(|_| BAD)?;
+    let meta = loaded.model_collections[pos];
+    if meta.kind != expected_kind {
         return Err(BAD);
     }
-    let schema = cx.view.model_collection(model_idx, child_idx).ok_or(BAD)?;
-    Ok((owner_model, schema, item_model))
+    Ok((owner_model, meta))
 }
 
 /// Encode VM key slots into an order-preserving big-endian byte sequence whose
 /// lexicographic `Ord` matches Rust's `Ord` for `key_parts`.
-pub(crate) fn encode_key(cx: &LangCx<'_>, key_parts: &[u8], slots: &[Val], out: &mut Vec<u8>) -> R {
-    out.clear();
+fn encode_key_buf(cx: &LangCx<'_>, key_parts: &[u8], slots: &[Val], out: &mut KeyBuf) -> R {
     let single = key_parts.len() == 1;
     let mut cursor = 0usize;
     for &raw_part in key_parts {
@@ -452,47 +507,170 @@ fn map_item_id(cx: &LangCx<'_>, owner: &DynModel, map: u16, handle: Val) -> Opti
         .map_item_of(owner, map)
 }
 
-/// Overwrite an existing map item's fields (and its owned single-instance children's fields)
-/// in place while preserving its `ModelSlotId`, `ModelItemId`, and `Signal` subscriptions.
-fn overwrite_item_fields(
-    rt: &mut VmRuntime,
+const INLINE_ITEM_FIELDS: usize = 16;
+
+enum StoredFields {
+    Inline {
+        data: [Val; INLINE_ITEM_FIELDS],
+        len: usize,
+    },
+    Heap(Vec<Val>),
+}
+
+impl StoredFields {
+    fn as_slice(&self) -> &[Val] {
+        match self {
+            Self::Inline { data, len } => &data[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+/// Convert any `ScratchStr` slots in `fields` into module-owned `StringSlot`s.
+/// On failure partway through, drops only the newly allocated `StringSlot`s
+/// without touching any caller-owned values in `fields`.
+fn prepare_stored_fields(cx: &mut LangCx<'_>, fields: &[Val]) -> R<StoredFields> {
+    let mut stored = if fields.len() <= INLINE_ITEM_FIELDS {
+        StoredFields::Inline {
+            data: [Val::UNIT; INLINE_ITEM_FIELDS],
+            len: 0,
+        }
+    } else {
+        StoredFields::Heap(Vec::with_capacity(fields.len()))
+    };
+    for (i, &orig) in fields.iter().enumerate() {
+        match stored_value(cx, orig) {
+            Ok(val) => match &mut stored {
+                StoredFields::Inline { data, len } => {
+                    data[*len] = val;
+                    *len += 1;
+                }
+                StoredFields::Heap(vec) => vec.push(val),
+            },
+            Err(err) => {
+                let made = stored.as_slice();
+                for (&orig_prev, &made_prev) in fields[..i].iter().zip(made) {
+                    if orig_prev.tag == ValTag::ScratchStr as u8
+                        && made_prev.as_string_slot().is_ok()
+                    {
+                        cx.rt.drop_value(cx.module, made_prev);
+                    }
+                }
+                return Err(err);
+            }
+        }
+    }
+    Ok(stored)
+}
+
+/// Validate a single incoming field payload before mutating any model slot.
+fn validate_field_payload(rt: &VmRuntime, module: ModuleId, view: &ModuleView<'_>, val: Val) -> R {
+    if let Ok(slot) = val.as_string_slot() {
+        rt.string_get(module, slot).map_err(|_| BAD)?;
+    } else if val.tag == ValTag::EnumPayload as u8 && val.aux == ValTag::Handle as u8 {
+        rt.string_get(module, val.data).map_err(|_| BAD)?;
+    } else if val.tag == ValTag::ScratchStr as u8 {
+        val.as_transient_str(*view, &rt.scratch).map_err(|_| BAD)?;
+    } else if val.as_vec_handle().is_some() {
+        rt.heap.elements(module, val).ok_or(BAD)?;
+    } else if crate::handles::decode(val).is_some() {
+        rt.native_handles
+            .value_of(module, val)
+            .ok_or(TrapCode::BadReference)?;
+    }
+    Ok(())
+}
+
+/// Read-only preflight validation of the entire recursive item tree before
+/// mutating any parent or child field on an existing-key `ModelMap::insert`.
+fn validate_overwrite_item_fields(
+    rt: &VmRuntime,
     module: ModuleId,
     view: &ModuleView<'_>,
     slot_id: ModelSlotId,
     model_idx: u16,
     fields: &mut &[Val],
+    depth: usize,
 ) -> R {
+    if depth > mirui::core::model::DYN_MAX_DEPTH {
+        return Err(BAD);
+    }
     let model = model_view(view, model_idx)?;
     let count = usize::from(model.field_count);
     let (own, rest) = fields.split_at_checked(count).ok_or(BAD)?;
     *fields = rest;
-    let mut old_values = Vec::new();
+    let slot = rt.get_model_slot(slot_id).ok_or(BAD)?;
+    if slot.owner_module != Some(module)
+        || slot.fields.len() < count
+        || slot.children.len() != usize::from(model.child_count)
     {
-        let slot = rt.get_model_slot_mut(slot_id).ok_or(BAD)?;
+        return Err(BAD);
+    }
+    for (i, &val) in own.iter().enumerate() {
+        let idx = u16::try_from(i).map_err(|_| BAD)?;
+        slot.load_untracked(idx).map_err(|_| BAD)?;
+        validate_field_payload(rt, module, view, val)?;
+    }
+    for (entry, &child) in model.children().zip(&slot.children) {
+        match (ModelSchema::child_kind(entry), child) {
+            ((ModelChildKind::Model, child_model), SlotChild::Model(child_slot)) => {
+                validate_overwrite_item_fields(
+                    rt,
+                    module,
+                    view,
+                    child_slot,
+                    child_model,
+                    fields,
+                    depth + 1,
+                )?;
+            }
+            ((ModelChildKind::List, _), SlotChild::List)
+            | ((ModelChildKind::Map, _), SlotChild::Map)
+            | ((ModelChildKind::Set, _), SlotChild::Set) => {}
+            _ => return Err(BAD),
+        }
+    }
+    Ok(())
+}
+
+/// Infallible second phase after [`validate_overwrite_item_fields`]: overwrite
+/// an existing map item's fields (and its owned single-instance children's
+/// fields) in place while preserving its `ModelSlotId`, `ModelItemId`, and
+/// `Signal` subscriptions, collecting every overwritten owned `Val` (strings,
+/// enum-payload strings, vectors, and opaque handles) into `old_values`.
+fn commit_overwrite_item_fields(
+    rt: &mut VmRuntime,
+    view: &ModuleView<'_>,
+    slot_id: ModelSlotId,
+    model_idx: u16,
+    fields: &mut &[Val],
+    old_values: &mut Vec<Val>,
+) {
+    let model = model_view(view, model_idx).expect("validated model");
+    let count = usize::from(model.field_count);
+    let (own, rest) = fields.split_at(count);
+    *fields = rest;
+    {
+        let slot = rt.get_model_slot_mut(slot_id).expect("validated slot");
         for (i, &new_val) in own.iter().enumerate() {
-            let idx = u16::try_from(i).map_err(|_| BAD)?;
-            let old = slot.load_untracked(idx).map_err(|_| BAD)?;
-            let _ = slot.store(idx, new_val).map_err(|_| BAD)?;
-            if old != new_val && (old.as_string_slot().is_ok() || old.as_vec_handle().is_some()) {
+            let idx = i as u16;
+            let old = slot.load_untracked(idx).expect("validated field");
+            let _ = slot.store(idx, new_val).expect("validated store");
+            if old != new_val && VmRuntime::needs_drop(old) {
                 old_values.push(old);
             }
         }
     }
-    for old in old_values {
-        rt.drop_value(module, old);
-    }
-    let children = rt
-        .get_model_slot(slot_id)
-        .map(|s| s.children.clone())
-        .unwrap_or_default();
-    for (entry, child) in model.children().zip(children) {
+    let child_count = usize::from(model.child_count);
+    for child_pos in 0..child_count {
+        let entry = model.get_child(child_pos as u16).expect("validated child");
+        let child = rt.get_model_slot(slot_id).expect("validated slot").children[child_pos];
         if let ((ModelChildKind::Model, child_model), SlotChild::Model(child_slot)) =
             (ModelSchema::child_kind(entry), child)
         {
-            overwrite_item_fields(rt, module, view, child_slot, child_model, fields)?;
+            commit_overwrite_item_fields(rt, view, child_slot, child_model, fields, old_values);
         }
     }
-    Ok(())
 }
 
 /// Clear any nested collections inside a replaced item's `DynRoot`, noting
@@ -529,13 +707,12 @@ fn clear_nested_collections(
 fn map_insert_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], auto_reserve: bool) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, col, expected_item_model) =
-        collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let key_slots = col.key_slots();
     let key_vals = a.get(2..2 + key_slots).ok_or(BAD)?;
     let rest = a.get(2 + key_slots..).ok_or(BAD)?;
     let model = u16::try_from(u32_at(rest, 0)?).map_err(|_| BAD)?;
-    if model != expected_item_model {
+    if model != col.item_model {
         return Err(BAD);
     }
     let fields = rest.get(1..).ok_or(BAD)?;
@@ -543,8 +720,8 @@ fn map_insert_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], auto_reserve: 
         return Err(BAD);
     }
 
-    let mut key_bytes = Vec::new();
-    encode_key(cx, col.key_parts, key_vals, &mut key_bytes)?;
+    let mut key_bytes = KeyBuf::new();
+    encode_key_buf(cx, col.key_parts(), key_vals, &mut key_bytes)?;
 
     // Check if the key already exists so we can replace its data in place while
     // preserving its `ModelItemId`, `ModelSlotId`, and field `Signal` subscriptions.
@@ -565,14 +742,38 @@ fn map_insert_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], auto_reserve: 
                 return put_result(o, Err(err));
             }
         }
-        let given = fields;
-        let mut values = Vec::with_capacity(fields.len());
-        for &value in fields {
-            values.push(stored_value(cx, value)?);
+        // Phase 1: validate the complete item shape, recursive children, and
+        // incoming payloads BEFORE mutating any parent fields or releasing old values.
+        let mut check_slice = fields;
+        validate_overwrite_item_fields(
+            cx.rt,
+            cx.module,
+            &cx.view,
+            existing_slot,
+            model,
+            &mut check_slice,
+            0,
+        )?;
+        if !check_slice.is_empty() {
+            return Err(BAD);
         }
-        let mut slice = values.as_slice();
-        overwrite_item_fields(cx.rt, cx.module, &cx.view, existing_slot, model, &mut slice)?;
+        let given = fields;
+        let stored = prepare_stored_fields(cx, fields)?;
+        // Phase 2: infallible in-place commit, ownership transfer, and old-value reclaim.
+        let mut commit_slice = stored.as_slice();
+        let mut old_values = Vec::new();
+        commit_overwrite_item_fields(
+            cx.rt,
+            &cx.view,
+            existing_slot,
+            model,
+            &mut commit_slice,
+            &mut old_values,
+        );
         cx.moved(given);
+        for old in old_values {
+            cx.rt.drop_value(cx.module, old);
+        }
         let child_kinds = cx
             .rt
             .get_model_slot(existing_slot)
@@ -634,17 +835,14 @@ fn map_insert_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], auto_reserve: 
     }
 
     let given = fields;
-    let mut values = Vec::with_capacity(fields.len());
-    for &value in fields {
-        values.push(stored_value(cx, value)?);
-    }
+    let stored = prepare_stored_fields(cx, fields)?;
     let mut made = Vec::new();
     let slot = match alloc_item(
         cx.rt,
         cx.module,
         &cx.view,
         model,
-        &mut Some(&values),
+        &mut Some(stored.as_slice()),
         &mut made,
     ) {
         Ok(slot) => slot,
@@ -657,9 +855,10 @@ fn map_insert_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], auto_reserve: 
     };
     let node = item_node(cx.rt, slot, &CollectionSeed::empty()).ok_or(BAD)?;
     let value = DynRoot::new(node);
+    let key_vec = key_bytes.into_vec();
     let added = match map_target(&mut cx.rt.open_roots, &owner_model, map_idx)? {
-        MapTarget::Open(map) => map.try_insert(key_bytes, value),
-        MapTarget::Handle(map) => map.try_insert(key_bytes, value),
+        MapTarget::Open(map) => map.try_insert(key_vec, value),
+        MapTarget::Handle(map) => map.try_insert(key_vec, value),
     };
     match added {
         Ok((id, replaced)) => {
@@ -707,10 +906,10 @@ pub(super) fn map_insert(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_remove(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let key_vals = a.get(2..).ok_or(BAD)?;
-    let mut key_bytes = Vec::new();
-    encode_key(cx, col.key_parts, key_vals, &mut key_bytes)?;
+    let mut key_bytes = KeyBuf::new();
+    encode_key_buf(cx, col.key_parts(), key_vals, &mut key_bytes)?;
     let rt = &mut *cx.rt;
     let dropped = &mut rt.dropped_items;
     dropped.clear();
@@ -730,7 +929,7 @@ pub(super) fn map_remove(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_clear(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let rt = &mut *cx.rt;
     let dropped = &mut rt.dropped_items;
     dropped.clear();
@@ -761,7 +960,7 @@ pub(super) fn map_clear(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_retain(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let keep = cx.vec(at(a, 2)?)?;
     let len = read_map(cx, &owner_model, map_idx, false, ModelMap::len)?;
     let rt = &mut *cx.rt;
@@ -795,7 +994,7 @@ pub(super) fn map_retain(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_reserve(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let additional = usize_at(a, 2)?;
     let done = match map_target(&mut cx.rt.open_roots, &owner_model, map_idx)? {
         MapTarget::Open(map) => map.reserve(additional),
@@ -808,7 +1007,7 @@ pub(super) fn map_reserve(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_len(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let len = read_map(cx, &owner_model, map_idx, true, ModelMap::len)?;
     super::put_usize(o, 0, len)
 }
@@ -817,7 +1016,7 @@ pub(super) fn map_len(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_is_empty(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let empty = read_map(cx, &owner_model, map_idx, true, ModelMap::is_empty)?;
     put(o, 0, Val::bool(empty))
 }
@@ -826,7 +1025,7 @@ pub(super) fn map_is_empty(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_capacity(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let cap = read_map(cx, &owner_model, map_idx, false, ModelMap::capacity)?;
     super::put_usize(o, 0, cap)
 }
@@ -835,10 +1034,10 @@ pub(super) fn map_capacity(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_contains_key(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let key_vals = a.get(2..).ok_or(BAD)?;
-    let mut key_bytes = Vec::new();
-    encode_key(cx, col.key_parts, key_vals, &mut key_bytes)?;
+    let mut key_bytes = KeyBuf::new();
+    encode_key_buf(cx, col.key_parts(), key_vals, &mut key_bytes)?;
     let contains = read_map(cx, &owner_model, map_idx, true, |map| {
         map.contains_key(key_bytes.as_slice())
     })?;
@@ -849,10 +1048,10 @@ pub(super) fn map_contains_key(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) ->
 pub(super) fn map_get(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let key_vals = a.get(2..).ok_or(BAD)?;
-    let mut key_bytes = Vec::new();
-    encode_key(cx, col.key_parts, key_vals, &mut key_bytes)?;
+    let mut key_bytes = KeyBuf::new();
+    encode_key_buf(cx, col.key_parts(), key_vals, &mut key_bytes)?;
     let slot = read_map(cx, &owner_model, map_idx, true, |map| {
         map.get(key_bytes.as_slice())
             .map(|item| slot_of_value(item))
@@ -871,7 +1070,7 @@ pub(super) fn map_get(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_get_by_id(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let id = item_id_at(cx, at(a, 2)?)?;
     let slot = read_map(cx, &owner_model, map_idx, true, |map| {
         map.get_by_id(id).map(|item| slot_of_value(item))
@@ -890,7 +1089,7 @@ pub(super) fn map_get_by_id(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R 
 pub(super) fn map_id_of(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     match map_item_id(cx, &owner_model, map_idx, at(a, 2)?) {
         None => super::put_option(o, None),
         Some(id) => {
@@ -904,16 +1103,20 @@ pub(super) fn map_id_of(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_key_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let index = usize_at(a, 2)?;
     let key_bytes = read_map(cx, &owner_model, map_idx, true, |map| {
-        map.iter().nth(index).map(|(k, _)| k.clone())
+        map.iter().nth(index).map(|(k, _)| {
+            let mut buf = KeyBuf::new();
+            buf.extend_from_slice(k);
+            buf
+        })
     })?;
     let Some(bytes) = key_bytes else {
         return super::put_option(o, None);
     };
     let mut vals = Vec::with_capacity(col.key_slots());
-    decode_key(cx, col.key_parts, &bytes, &mut vals, cx.scoped)?;
+    decode_key(cx, col.key_parts(), bytes.as_slice(), &mut vals, cx.scoped)?;
     super::put_option(o, Some(&vals))
 }
 
@@ -921,7 +1124,7 @@ pub(super) fn map_key_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_value_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let index = usize_at(a, 2)?;
     let slot = read_map(cx, &owner_model, map_idx, true, |map| {
         map.values().nth(index).map(|item| slot_of_value(item))
@@ -940,8 +1143,8 @@ pub(super) fn map_value_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_keys(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
-    let key_parts = col.key_parts;
+    let (owner_model, col) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let key_parts = col.key_parts();
     let key_slots = col.key_slots();
     let owns = col.has_string();
     let raw_keys: Vec<Vec<u8>> = read_map(cx, &owner_model, map_idx, true, |map| {
@@ -969,7 +1172,7 @@ pub(super) fn map_keys(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_values(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let slots: Option<Vec<ModelSlotId>> = read_map(cx, &owner_model, map_idx, true, |map| {
         map.values().map(|item| slot_of_value(item)).collect()
     })?;
@@ -986,8 +1189,8 @@ pub(super) fn map_values(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_entries(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
-    let key_parts = col.key_parts;
+    let (owner_model, col) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let key_parts = col.key_parts();
     let key_slots = col.key_slots();
     let owns = col.has_string();
     let entries: Option<Vec<(Vec<u8>, ModelSlotId)>> =
@@ -1021,7 +1224,7 @@ pub(super) fn map_entries(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn map_items(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let map_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, map_idx, ModelChildKind::Map)?;
     let handle = owner_model.map_members(map_idx).ok_or(BAD)?;
     let items = mirui::ui::widgets::lazy_list::ListItems::from(handle);
     let value = put_native(cx, Rc::new(items))?;
@@ -1077,27 +1280,31 @@ fn read_set<T>(
 fn set_insert_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], auto_reserve: bool) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let key_vals = a.get(2..).ok_or(BAD)?;
-    let mut key_bytes = Vec::new();
-    encode_key(cx, col.key_parts, key_vals, &mut key_bytes)?;
-    if auto_reserve {
-        let needs_grow = read_set(cx, &owner_model, set_idx, false, |set| {
-            !set.contains(key_bytes.as_slice()) && set.len() == set.capacity()
-        })?;
-        if needs_grow {
-            let reserved = match set_target(&mut cx.rt.open_roots, &owner_model, set_idx)? {
-                SetTarget::Open(set) => set.reserve(1),
-                SetTarget::Handle(set) => set.reserve(1),
-            };
-            if let Err(err) = reserved {
-                return put_result(o, Err(err));
-            }
+    let mut key_bytes = KeyBuf::new();
+    encode_key_buf(cx, col.key_parts(), key_vals, &mut key_bytes)?;
+    // Fast path: if the key is already present, return Ok(false) with zero heap allocs
+    // (preserving non-iterating/writability checks).
+    let already = read_set(cx, &owner_model, set_idx, false, |set| {
+        (
+            set.contains(key_bytes.as_slice()),
+            set.len() == set.capacity(),
+        )
+    })?;
+    if auto_reserve && !already.0 && already.1 {
+        let reserved = match set_target(&mut cx.rt.open_roots, &owner_model, set_idx)? {
+            SetTarget::Open(set) => set.reserve(1),
+            SetTarget::Handle(set) => set.reserve(1),
+        };
+        if let Err(err) = reserved {
+            return put_result(o, Err(err));
         }
     }
+    let key_vec = key_bytes.into_vec();
     let inserted = match set_target(&mut cx.rt.open_roots, &owner_model, set_idx)? {
-        SetTarget::Open(set) => set.try_insert(key_bytes).map_err(|(err, _)| err),
-        SetTarget::Handle(set) => set.try_insert(key_bytes).map_err(|(err, _)| err),
+        SetTarget::Open(set) => set.try_insert(key_vec).map_err(|(err, _)| err),
+        SetTarget::Handle(set) => set.try_insert(key_vec).map_err(|(err, _)| err),
     };
     put_result(o, inserted.map(Val::bool))
 }
@@ -1116,10 +1323,10 @@ pub(super) fn set_insert(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_remove(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let key_vals = a.get(2..).ok_or(BAD)?;
-    let mut key_bytes = Vec::new();
-    encode_key(cx, col.key_parts, key_vals, &mut key_bytes)?;
+    let mut key_bytes = KeyBuf::new();
+    encode_key_buf(cx, col.key_parts(), key_vals, &mut key_bytes)?;
     let removed = match set_target(&mut cx.rt.open_roots, &owner_model, set_idx)? {
         SetTarget::Open(set) => set.remove(key_bytes.as_slice()),
         SetTarget::Handle(set) => set.remove(key_bytes.as_slice()),
@@ -1131,7 +1338,7 @@ pub(super) fn set_remove(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_clear(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     match set_target(&mut cx.rt.open_roots, &owner_model, set_idx)? {
         SetTarget::Open(set) => set.clear(),
         SetTarget::Handle(set) => set.clear(),
@@ -1143,7 +1350,7 @@ pub(super) fn set_clear(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_retain(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let keep = cx.vec(at(a, 2)?)?;
     let len = read_set(cx, &owner_model, set_idx, false, ModelSet::len)?;
     let rt = &mut *cx.rt;
@@ -1168,7 +1375,7 @@ pub(super) fn set_retain(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_reserve(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let additional = usize_at(a, 2)?;
     let done = match set_target(&mut cx.rt.open_roots, &owner_model, set_idx)? {
         SetTarget::Open(set) => set.reserve(additional),
@@ -1181,7 +1388,7 @@ pub(super) fn set_reserve(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_len(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let len = read_set(cx, &owner_model, set_idx, true, ModelSet::len)?;
     super::put_usize(o, 0, len)
 }
@@ -1190,7 +1397,7 @@ pub(super) fn set_len(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_is_empty(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let empty = read_set(cx, &owner_model, set_idx, true, ModelSet::is_empty)?;
     put(o, 0, Val::bool(empty))
 }
@@ -1199,7 +1406,7 @@ pub(super) fn set_is_empty(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_capacity(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, _, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let cap = read_set(cx, &owner_model, set_idx, false, ModelSet::capacity)?;
     super::put_usize(o, 0, cap)
 }
@@ -1208,10 +1415,10 @@ pub(super) fn set_capacity(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_contains(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let key_vals = a.get(2..).ok_or(BAD)?;
-    let mut key_bytes = Vec::new();
-    encode_key(cx, col.key_parts, key_vals, &mut key_bytes)?;
+    let mut key_bytes = KeyBuf::new();
+    encode_key_buf(cx, col.key_parts(), key_vals, &mut key_bytes)?;
     let contains = read_set(cx, &owner_model, set_idx, true, |set| {
         set.contains(key_bytes.as_slice())
     })?;
@@ -1222,14 +1429,16 @@ pub(super) fn set_contains(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_key_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let (owner_model, col) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
     let index = usize_at(a, 2)?;
     let key_bytes = read_set(cx, &owner_model, set_idx, true, |set| {
         let mut found = None;
         let mut i = 0;
         set.for_each(|k| {
             if i == index {
-                found = Some(k.clone());
+                let mut buf = KeyBuf::new();
+                buf.extend_from_slice(k);
+                found = Some(buf);
             }
             i += 1;
         });
@@ -1239,7 +1448,7 @@ pub(super) fn set_key_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
         return super::put_option(o, None);
     };
     let mut vals = Vec::with_capacity(col.key_slots());
-    decode_key(cx, col.key_parts, &bytes, &mut vals, cx.scoped)?;
+    decode_key(cx, col.key_parts(), bytes.as_slice(), &mut vals, cx.scoped)?;
     super::put_option(o, Some(&vals))
 }
 
@@ -1247,8 +1456,8 @@ pub(super) fn set_key_at(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 pub(super) fn set_keys(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner_handle = at(a, 0)?;
     let set_idx = list_index(a, 1)?;
-    let (owner_model, col, _) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
-    let key_parts = col.key_parts;
+    let (owner_model, col) = collection_schema(cx, owner_handle, set_idx, ModelChildKind::Set)?;
+    let key_parts = col.key_parts();
     let key_slots = col.key_slots();
     let owns = col.has_string();
     let raw_keys: Vec<Vec<u8>> = read_set(cx, &owner_model, set_idx, true, ModelSet::to_vec)?;

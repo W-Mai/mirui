@@ -42,6 +42,14 @@ pub(crate) struct Heap {
 }
 
 impl Heap {
+    /// Number of live heap objects owned by `owner`.
+    pub fn live_count(&self, owner: ModuleId) -> usize {
+        self.objects
+            .iter()
+            .filter(|object| object.owner == owner && object.live)
+            .count()
+    }
+
     /// Bytes the module's objects hold, freed buffers included.
     pub fn used_bytes(&self, owner: ModuleId) -> usize {
         self.objects
@@ -445,6 +453,20 @@ impl Heap {
         Some((idx, &self.objects[idx].data))
     }
 
+    /// Free object `idx` directly if `owner` still holds it live (used for reload snapshot cleanup).
+    pub fn free_by_idx(&mut self, owner: ModuleId, idx: usize) {
+        if let Some(object) = self.objects.get_mut(idx)
+            && object.owner == owner
+            && object.live
+        {
+            object.live = false;
+            object.generation = object.generation.wrapping_add(1);
+            object.len = 0;
+            object.data = Vec::new();
+            self.free.push(idx as u16);
+        }
+    }
+
     /// Free the live objects of `owner` that `keep` does not mark; their
     /// buffers are dropped too.
     pub fn retain_module(&mut self, owner: ModuleId, keep: impl Fn(usize) -> bool) {
@@ -472,20 +494,6 @@ impl Heap {
                 self.free.push(idx as u16);
             }
             object.data = Vec::new();
-        }
-    }
-
-    /// String slots held by the module's live objects.
-    pub fn strings_of(&self, owner: ModuleId, out: &mut Vec<u32>) {
-        for object in &self.objects {
-            if object.live && object.owner == owner {
-                out.extend(
-                    object
-                        .data
-                        .iter()
-                        .filter_map(|val| val.as_string_slot().ok()),
-                );
-            }
         }
     }
 

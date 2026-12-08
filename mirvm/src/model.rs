@@ -187,6 +187,8 @@ pub struct DynamicModelSlot {
     /// slot. A slot whose generation reaches its limit is never reused,
     /// so it never wraps.
     pub(crate) generation: u32,
+    /// Schema index of this instance's model in its owning module (`0..model_count`).
+    pub(crate) model_idx: u16,
     /// For an item, each owned child in schema order.
     pub(crate) children: Vec<SlotChild>,
 }
@@ -219,6 +221,7 @@ impl DynamicModelSlot {
             persistence: None,
             item: false,
             generation: 0,
+            model_idx: 0,
             children: Vec::new(),
         }
     }

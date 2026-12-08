@@ -764,14 +764,21 @@ impl NativeAbi for VmAbi {
             return Err(bad());
         }
         let mut items = Vec::with_capacity(len as usize);
-        let mut buf = alloc::vec![Val::UNIT; n];
+        let mut stack = [Val::UNIT; 16];
+        let mut spilled = Vec::new();
+        let buf: &mut [Val] = if n <= stack.len() {
+            &mut stack[..n]
+        } else {
+            spilled.resize(n, Val::UNIT);
+            &mut spilled
+        };
         let mut at = 0u32;
         for _ in 0..len {
             for slot_value in buf.iter_mut() {
                 *slot_value = cx.vec_slot(slot, at)?;
                 at = at.checked_add(1).ok_or_else(bad)?;
             }
-            items.push(T::read::<Self>(cx, &buf, base)?);
+            items.push(T::read::<Self>(cx, buf, base)?);
         }
         Ok(items)
     }
@@ -780,19 +787,33 @@ impl NativeAbi for VmAbi {
         let elem_slots = u16::try_from(n).map_err(|_| Trap::Unsupported)?;
         let len = u32::try_from(items.len()).map_err(|_| Trap::HeapBudget)?;
         let mut slots = Vec::with_capacity(items.len() * n);
-        let mut buf = alloc::vec![Val::UNIT; n];
+        let mut stack = [Val::UNIT; 16];
+        let mut spilled = Vec::new();
+        let buf: &mut [Val] = if n <= stack.len() {
+            &mut stack[..n]
+        } else {
+            spilled.resize(n, Val::UNIT);
+            &mut spilled
+        };
         for item in items {
-            item.write::<Self>(cx, &mut buf)?;
-            slots.extend_from_slice(&buf);
+            item.write::<Self>(cx, buf)?;
+            slots.extend_from_slice(buf);
         }
         cx.vec_new(elem_slots, len, &slots)
     }
     fn put_ref<T: mirui::api::ApiValue>(cx: &mut NativeCx<'_>, value: T) -> Result<Val, Trap> {
         let n = T::SLOTS;
         let elem_slots = u16::try_from(n).map_err(|_| Trap::Unsupported)?;
-        let mut buf = alloc::vec![Val::UNIT; n];
-        value.write::<Self>(cx, &mut buf)?;
-        let handle = cx.vec_new(elem_slots, 1, &buf)?;
+        let mut stack = [Val::UNIT; 16];
+        let mut spilled = Vec::new();
+        let buf: &mut [Val] = if n <= stack.len() {
+            &mut stack[..n]
+        } else {
+            spilled.resize(n, Val::UNIT);
+            &mut spilled
+        };
+        value.write::<Self>(cx, buf)?;
+        let handle = cx.vec_new(elem_slots, 1, buf)?;
         let (idx, _) = handle.as_vec_handle().ok_or(Trap::Unsupported)?;
         Ok(Val::reference(crate::val::RefRegion::Heap, idx, 0))
     }

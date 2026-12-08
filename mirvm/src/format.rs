@@ -1830,9 +1830,17 @@ impl<'a> ModuleView<'a> {
 
     /// Look up the key schema for owned `ModelMap` / `ModelSet` child `(model, child)`.
     pub fn model_collection(&self, model: u16, child: u16) -> Option<ModelCollectionView<'a>> {
-        self.iter_model_collections()
-            .flatten()
-            .find(|entry| entry.model == model && entry.child == child)
+        let target = (model, child);
+        for entry in self.iter_model_collections().flatten() {
+            let key = (entry.model, entry.child);
+            if key == target {
+                return Some(entry);
+            }
+            if key > target {
+                break;
+            }
+        }
+        None
     }
 
     /// Persistent Models; an entry that does not parse is `None`.
@@ -2726,10 +2734,12 @@ fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
         }
     }
     // Validate `SectionKind::ModelCollections` against all Map/Set children.
+    // Both `expected_collections` and Section 21 are strictly ascending by
+    // `(model, child)`, so a single lockstep pass verifies exact equality in O(N).
     if !view.model_collections.is_empty() && view.model_collections.len() < 2 {
         return Err(VerifyError::InvalidModelChild { model_index: 0 });
     }
-    let mut seen_collections: Vec<(u16, u16)> = Vec::new();
+    let mut exp_idx = 0usize;
     let mut prev: Option<(u16, u16)> = None;
     let mut consumed = if view.model_collections.is_empty() {
         0
@@ -2747,22 +2757,33 @@ fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
                 .key_parts
                 .iter()
                 .any(|&b| KeyPart::from_u8(b).is_none())
-            || !expected_collections.contains(&key)
         {
             return Err(VerifyError::InvalidModelChild {
                 model_index: entry.model,
             });
         }
+        match expected_collections.get(exp_idx) {
+            Some(&expected) if expected == key => {
+                exp_idx += 1;
+            }
+            Some(&expected) if expected < key => {
+                return Err(VerifyError::InvalidModelChild {
+                    model_index: expected.0,
+                });
+            }
+            _ => {
+                return Err(VerifyError::InvalidModelChild {
+                    model_index: entry.model,
+                });
+            }
+        }
         prev = Some(key);
-        seen_collections.push(key);
     }
     if consumed != view.model_collections.len() {
         return Err(VerifyError::InvalidModelChild { model_index: 0 });
     }
-    for (model_index, child_idx) in expected_collections {
-        if !seen_collections.contains(&(model_index, child_idx)) {
-            return Err(VerifyError::InvalidModelChild { model_index });
-        }
+    if let Some(&(model_index, _)) = expected_collections.get(exp_idx) {
+        return Err(VerifyError::InvalidModelChild { model_index });
     }
     // The longest chain below each model, relaxed until it settles; one
     // that still grows after `count` rounds runs through a cycle.

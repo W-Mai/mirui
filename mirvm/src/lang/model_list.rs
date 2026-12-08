@@ -326,6 +326,7 @@ pub(crate) fn alloc_item(
     }
     let mut slot = DynamicModelSlot::new(module, name, &initial);
     slot.item = true;
+    slot.model_idx = index;
     let id = rt.alloc_model_slot(slot);
     made.push(id);
     let mut children = Vec::with_capacity(usize::from(model.child_count));

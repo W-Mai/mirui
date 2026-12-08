@@ -518,6 +518,14 @@ impl<'a> LangCx<'a> {
                 .map_err(string_error)?;
             return Ok(Val::string_slot(id));
         }
+        if v.tag == ValTag::EnumPayload as u8 && v.aux == ValTag::Handle as u8 {
+            let text = self.text(Val::string_slot(v.data))?;
+            let id = self
+                .rt
+                .alloc_string_slot(self.module, &text)
+                .map_err(string_error)?;
+            return Ok(Val { data: id, ..v });
+        }
         if crate::handles::decode(v).is_some() {
             let rc = self
                 .rt
@@ -541,13 +549,31 @@ impl<'a> LangCx<'a> {
         for chunk in data.chunks(usize::from(elem_slots).max(1)) {
             elem.clear();
             for &slot in chunk {
-                elem.push(if owns {
-                    self.clone_slot(slot, depth + 1)?
+                let cloned = if owns {
+                    match self.clone_slot(slot, depth + 1) {
+                        Ok(c) => c,
+                        Err(err) => {
+                            for prev in elem.drain(..) {
+                                self.rt.drop_value(self.module, prev);
+                            }
+                            self.rt.drop_value(self.module, copy);
+                            return Err(err);
+                        }
+                    }
                 } else {
                     slot
-                });
+                };
+                elem.push(cloned);
             }
-            self.rt.heap.push(self.module, copy, &elem, budget)?;
+            if let Err(err) = self.rt.heap.push(self.module, copy, &elem, budget) {
+                if owns {
+                    for prev in elem.drain(..) {
+                        self.rt.drop_value(self.module, prev);
+                    }
+                }
+                self.rt.drop_value(self.module, copy);
+                return Err(err);
+            }
         }
         Ok(copy)
     }
@@ -1578,9 +1604,53 @@ fn vec_from_array(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 
 // ---------------------------------------------------------------- generic Signal<T>
 
-type ErasedSignal = mirui::core::reactive::Signal<Vec<Val>>;
+const INLINE_SIGNAL_SLOTS: usize = 8;
 
-fn read_erased_signal(cx: &LangCx<'_>, raw: Val) -> R<ErasedSignal> {
+/// Payload storage for type-erased `Signal<T>` values: inline for up to 8 slots
+/// (covering scalars, tuples, handles, strings, and small structs with zero heap
+/// allocations on `get`/`set`), spilling to `Vec<Val>` for larger payloads.
+pub(crate) enum SignalSlots {
+    Inline {
+        data: [Val; INLINE_SIGNAL_SLOTS],
+        len: u8,
+    },
+    Spilled(Vec<Val>),
+}
+
+impl Default for SignalSlots {
+    fn default() -> Self {
+        Self::Inline {
+            data: [Val::UNIT; INLINE_SIGNAL_SLOTS],
+            len: 0,
+        }
+    }
+}
+
+impl SignalSlots {
+    fn from_slice(vals: &[Val]) -> Self {
+        if vals.len() <= INLINE_SIGNAL_SLOTS {
+            let mut data = [Val::UNIT; INLINE_SIGNAL_SLOTS];
+            data[..vals.len()].copy_from_slice(vals);
+            Self::Inline {
+                data,
+                len: vals.len() as u8,
+            }
+        } else {
+            Self::Spilled(vals.to_vec())
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[Val] {
+        match self {
+            Self::Inline { data, len } => &data[..usize::from(*len)],
+            Self::Spilled(vec) => vec,
+        }
+    }
+}
+
+pub(crate) type ErasedSignal = mirui::core::reactive::Signal<SignalSlots>;
+
+fn read_erased_signal_rc(cx: &LangCx<'_>, raw: Val) -> R<alloc::rc::Rc<dyn core::any::Any>> {
     let handle = if raw.tag == ValTag::Ref as u8 {
         cx.read_ref(raw, 0)?
     } else {
@@ -1591,27 +1661,39 @@ fn read_erased_signal(cx: &LangCx<'_>, raw: Val) -> R<ErasedSignal> {
         .native_handles
         .value_of(cx.module, handle)
         .ok_or(TrapCode::BadReference)?;
+    if rc.is::<ErasedSignal>() {
+        Ok(rc)
+    } else {
+        Err(BAD)
+    }
+}
+
+fn read_erased_signal(cx: &LangCx<'_>, raw: Val) -> R<ErasedSignal> {
+    let rc = read_erased_signal_rc(cx, raw)?;
     rc.downcast_ref::<ErasedSignal>().cloned().ok_or(BAD)
 }
 
 fn signal_new_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
-    cx.moved(a);
-    let sig = ErasedSignal::new(a.to_vec());
+    if o.is_empty() {
+        return Err(BAD);
+    }
+    let sig = ErasedSignal::new(SignalSlots::from_slice(a));
     let handle = cx
         .rt
         .native_handles
         .lend(cx.module, alloc::rc::Rc::new(sig))
         .map_err(|_| TrapCode::HeapBudget)?;
+    cx.moved(a);
     cx.adopt(&[handle]);
     put(o, 0, handle)
 }
 
 fn signal_clone_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
-    let sig = read_erased_signal(cx, at(a, 0)?)?;
+    let rc = read_erased_signal_rc(cx, at(a, 0)?)?;
     let handle = cx
         .rt
         .native_handles
-        .lend(cx.module, alloc::rc::Rc::new(sig))
+        .lend(cx.module, rc)
         .map_err(|_| TrapCode::HeapBudget)?;
     cx.adopt(&[handle]);
     put(o, 0, handle)
@@ -1619,19 +1701,34 @@ fn signal_clone_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
 
 fn signal_get_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], tracked: bool) -> R {
     let sig = read_erased_signal(cx, at(a, 0)?)?;
-    let vals = if tracked {
-        sig.get()
-    } else {
-        sig.get_untracked()
+    let run = |slots: &SignalSlots| -> R {
+        let vals = slots.as_slice();
+        if vals.len() != o.len() {
+            return Err(BAD);
+        }
+        for (i, (dst, &src)) in o.iter_mut().zip(vals).enumerate() {
+            match cx.clone_slot(src, 0) {
+                Ok(cloned) => {
+                    *dst = cloned;
+                    cx.adopt(core::slice::from_ref(&cloned));
+                }
+                Err(err) => {
+                    if !cx.scoped {
+                        for &prev in &o[..i] {
+                            cx.rt.drop_value(cx.module, prev);
+                        }
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
     };
-    if vals.len() != o.len() {
-        return Err(BAD);
+    if tracked {
+        sig.with(run)
+    } else {
+        sig.with_untracked(run)
     }
-    for (dst, &src) in o.iter_mut().zip(&vals) {
-        *dst = cx.clone_slot(src, 0)?;
-    }
-    cx.adopt(o);
-    Ok(())
 }
 
 fn signal_get_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
@@ -1646,10 +1743,43 @@ fn signal_set_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let sig = read_erased_signal(cx, at(a, 0)?)?;
     let new_vals = &a[1..];
     cx.moved(new_vals);
-    let old = sig.get_untracked();
-    sig.set(new_vals.to_vec());
-    for old_val in old {
-        cx.rt.drop_value(cx.module, old_val);
+    let mut old_inline = [Val::UNIT; INLINE_SIGNAL_SLOTS];
+    let mut old_len = 0usize;
+    let mut old_spilled: Vec<Val> = Vec::new();
+    sig.update(|slots| match slots {
+        SignalSlots::Inline { data, len } if new_vals.len() <= INLINE_SIGNAL_SLOTS => {
+            old_len = usize::from(*len);
+            old_inline[..old_len].copy_from_slice(&data[..old_len]);
+            data[..new_vals.len()].copy_from_slice(new_vals);
+            *len = new_vals.len() as u8;
+        }
+        SignalSlots::Spilled(vec) if new_vals.len() > INLINE_SIGNAL_SLOTS => {
+            if vec.iter().any(|&v| VmRuntime::needs_drop(v)) {
+                old_spilled.extend_from_slice(vec);
+            }
+            vec.clear();
+            vec.extend_from_slice(new_vals);
+        }
+        slots => {
+            let prev = core::mem::replace(slots, SignalSlots::from_slice(new_vals));
+            match prev {
+                SignalSlots::Inline { data, len } => {
+                    old_len = usize::from(len);
+                    old_inline[..old_len].copy_from_slice(&data[..old_len]);
+                }
+                SignalSlots::Spilled(vec) => old_spilled = vec,
+            }
+        }
+    });
+    for &old_val in &old_inline[..old_len] {
+        if VmRuntime::needs_drop(old_val) {
+            cx.rt.drop_value(cx.module, old_val);
+        }
+    }
+    for old_val in old_spilled {
+        if VmRuntime::needs_drop(old_val) {
+            cx.rt.drop_value(cx.module, old_val);
+        }
     }
     o.fill(Val::UNIT);
     Ok(())

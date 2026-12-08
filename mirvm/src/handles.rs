@@ -129,26 +129,46 @@ impl VmHandles {
             .is_some_and(|entry| entry.held() && entry.generation == generation)
     }
 
-    fn free_index(&mut self, owner: ModuleId, id: u32) -> bool {
+    fn free_index_taking(&mut self, owner: ModuleId, id: u32) -> Option<Option<Rc<dyn Any>>> {
         match self.entries.get_mut(id as usize) {
             Some(entry) if entry.held() && entry.owner == owner => {
-                entry.value = None;
+                let value = entry.value.take();
                 entry.moved = false;
                 entry.generation = entry.generation.wrapping_add(1);
                 self.free.push(id);
                 self.live -= 1;
-                true
+                Some(value)
             }
-            _ => false,
+            _ => None,
         }
     }
 
+    fn free_index(&mut self, owner: ModuleId, id: u32) -> bool {
+        self.free_index_taking(owner, id).is_some()
+    }
+
     /// Free the entry `value` names, if `owner` holds it.
+    #[cfg(test)]
     pub fn free(&mut self, owner: ModuleId, value: Val) -> bool {
         match decode(value) {
             Some((id, generation)) if self.is_live(id, generation) => self.free_index(owner, id),
             _ => false,
         }
+    }
+
+    /// Free the entry `value` names, if `owner` holds it, returning the held object.
+    pub fn free_taking(&mut self, owner: ModuleId, value: Val) -> Option<Rc<dyn Any>> {
+        match decode(value) {
+            Some((id, generation)) if self.is_live(id, generation) => {
+                self.free_index_taking(owner, id).flatten()
+            }
+            _ => None,
+        }
+    }
+
+    /// Free entry `id` directly if `owner` still holds it (used for reload snapshot cleanup).
+    pub fn free_by_id(&mut self, owner: ModuleId, id: u32) -> bool {
+        self.free_index(owner, id)
     }
 
     /// Owner and current handle of a live entry.

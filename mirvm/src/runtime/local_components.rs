@@ -13,10 +13,18 @@ use alloc::vec::Vec;
 
 use mirui::ecs::{DynComponentId, Entity, World};
 
-use super::{ModuleId, VmComponentInstance, VmFieldStorage, remap_local_component_value};
+use super::{
+    ModuleId, VmComponentInstance, VmFieldStorage, VmRuntime, remap_local_component_value,
+};
 use crate::error::VmError;
 use crate::format::ModuleView;
 use crate::val::{Val, ValTag};
+
+/// Owned field values detached by a local component despawn hook while
+/// [`VmRuntime`] was checked out of the `World`. Drained by
+/// [`VmRuntime::drain_dropped_local_components`].
+#[derive(Default)]
+pub(super) struct DroppedLocalComponentValues(pub(super) Vec<(ModuleId, Val)>);
 
 /// The World key of each component type of each loaded module.
 #[derive(Default)]
@@ -135,8 +143,53 @@ pub(super) fn for_each_module_instance(
     }
 }
 
+fn on_local_component_despawn(world: &mut World, entity: Entity, id: DynComponentId) {
+    let (module_id, inline, inline_len, spilled) = {
+        let Some(instance) = world.get_dynamic::<VmComponentInstance>(entity, id) else {
+            return;
+        };
+        let mut inline = [Val::UNIT; 16];
+        let mut inline_len = 0usize;
+        let mut spilled = Vec::new();
+        for &val in instance.fields.as_slice() {
+            if VmRuntime::needs_drop(val) {
+                if inline_len < inline.len() {
+                    inline[inline_len] = val;
+                    inline_len += 1;
+                } else {
+                    spilled.push(val);
+                }
+            }
+        }
+        if inline_len == 0 && spilled.is_empty() {
+            return;
+        }
+        (instance.module_id, inline, inline_len, spilled)
+    };
+    if let Some(rt) = world.resource_mut::<VmRuntime>() {
+        for &val in &inline[..inline_len] {
+            rt.drop_value(module_id, val);
+        }
+        for val in spilled {
+            rt.drop_value(module_id, val);
+        }
+    } else {
+        if world.resource::<DroppedLocalComponentValues>().is_none() {
+            world.insert_resource(DroppedLocalComponentValues::default());
+        }
+        if let Some(queue) = world.resource_mut::<DroppedLocalComponentValues>() {
+            for &val in &inline[..inline_len] {
+                queue.0.push((module_id, val));
+            }
+            for val in spilled {
+                queue.0.push((module_id, val));
+            }
+        }
+    }
+}
+
 fn register(world: &mut World) -> DynComponentId {
-    world.register_dynamic_component::<VmComponentInstance>(None)
+    world.register_dynamic_component::<VmComponentInstance>(Some(on_local_component_despawn))
 }
 
 /// Give each component type of a newly loaded module its key.
@@ -155,14 +208,14 @@ pub(super) fn register_module_components(
 }
 
 /// Give `entity` the defaults of `module_id`'s component type `type_id`,
-/// replacing an instance it had.
+/// replacing an instance it had and returning the replaced instance if any.
 pub(super) fn attach_local_component(
     world: &mut World,
     entity: Entity,
     module_id: ModuleId,
     view: ModuleView<'_>,
     type_id: u16,
-) -> Result<(), VmError> {
+) -> Result<Option<VmComponentInstance>, VmError> {
     if !world.is_alive(entity) {
         return Err(VmError::InvalidEntity);
     }
@@ -173,8 +226,14 @@ pub(super) fn attach_local_component(
         type_id,
         fields: VmFieldStorage::defaults(schema),
     };
-    world.insert_dynamic(entity, key, instance);
-    Ok(())
+    let previous = if let Some(existing) = world.get_dynamic_mut::<VmComponentInstance>(entity, key)
+    {
+        Some(core::mem::replace(existing, instance))
+    } else {
+        world.insert_dynamic(entity, key, instance);
+        None
+    };
+    Ok(previous)
 }
 
 /// Take `entity`'s instance of `module_id`'s component type `type_id`.
