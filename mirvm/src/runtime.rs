@@ -2076,8 +2076,14 @@ impl VmRuntime {
                 }
             } else if let Some((id, _)) = crate::handles::decode(value)
                 && let Some(keep) = handle_keep.get_mut(id as usize)
+                && !*keep
             {
                 *keep = true;
+                if let Some(rc) = self.native_handles.value_of(module_id, value)
+                    && let Some(sig) = rc.downcast_ref::<mirui::core::reactive::Signal<Vec<Val>>>()
+                {
+                    work.extend_from_slice(&sig.get_untracked());
+                }
             }
         }
         self.heap.retain_module(module_id, |idx| heap_keep[idx]);

@@ -518,6 +518,18 @@ impl<'a> LangCx<'a> {
                 .map_err(string_error)?;
             return Ok(Val::string_slot(id));
         }
+        if crate::handles::decode(v).is_some() {
+            let rc = self
+                .rt
+                .native_handles
+                .value_of(self.module, v)
+                .ok_or(TrapCode::BadReference)?;
+            return self
+                .rt
+                .native_handles
+                .lend(self.module, rc)
+                .map_err(|_| TrapCode::HeapBudget);
+        }
         if v.as_vec_handle().is_none() {
             return Ok(v);
         }
@@ -1564,6 +1576,107 @@ fn vec_from_array(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     put(o, 0, v)
 }
 
+// ---------------------------------------------------------------- generic Signal<T>
+
+type ErasedSignal = mirui::core::reactive::Signal<Vec<Val>>;
+
+fn read_erased_signal(cx: &LangCx<'_>, raw: Val) -> R<ErasedSignal> {
+    let handle = if raw.tag == ValTag::Ref as u8 {
+        cx.read_ref(raw, 0)?
+    } else {
+        raw
+    };
+    let rc = cx
+        .rt
+        .native_handles
+        .value_of(cx.module, handle)
+        .ok_or(TrapCode::BadReference)?;
+    rc.downcast_ref::<ErasedSignal>().cloned().ok_or(BAD)
+}
+
+fn signal_new_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    cx.moved(a);
+    let sig = ErasedSignal::new(a.to_vec());
+    let handle = cx
+        .rt
+        .native_handles
+        .lend(cx.module, alloc::rc::Rc::new(sig))
+        .map_err(|_| TrapCode::HeapBudget)?;
+    cx.adopt(&[handle]);
+    put(o, 0, handle)
+}
+
+fn signal_clone_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let sig = read_erased_signal(cx, at(a, 0)?)?;
+    let handle = cx
+        .rt
+        .native_handles
+        .lend(cx.module, alloc::rc::Rc::new(sig))
+        .map_err(|_| TrapCode::HeapBudget)?;
+    cx.adopt(&[handle]);
+    put(o, 0, handle)
+}
+
+fn signal_get_impl(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val], tracked: bool) -> R {
+    let sig = read_erased_signal(cx, at(a, 0)?)?;
+    let vals = if tracked {
+        sig.get()
+    } else {
+        sig.get_untracked()
+    };
+    if vals.len() != o.len() {
+        return Err(BAD);
+    }
+    for (dst, &src) in o.iter_mut().zip(&vals) {
+        *dst = cx.clone_slot(src, 0)?;
+    }
+    cx.adopt(o);
+    Ok(())
+}
+
+fn signal_get_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    signal_get_impl(cx, a, o, true)
+}
+
+fn signal_get_untracked_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    signal_get_impl(cx, a, o, false)
+}
+
+fn signal_set_any(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let sig = read_erased_signal(cx, at(a, 0)?)?;
+    let new_vals = &a[1..];
+    cx.moved(new_vals);
+    let old = sig.get_untracked();
+    sig.set(new_vals.to_vec());
+    for old_val in old {
+        cx.rt.drop_value(cx.module, old_val);
+    }
+    o.fill(Val::UNIT);
+    Ok(())
+}
+
+/// `(slice_ref, slice_len, expected_len: u32) -> Result<[T; N], ()>`.
+fn slice_try_into_array(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let reference = at(a, 0)?;
+    let len = u32_at(a, 1)?;
+    let want_len = u32_at(a, 2)?;
+    if o.is_empty() {
+        return Err(BAD);
+    }
+    if len != want_len {
+        o.fill(Val::UNIT);
+        o[0] = Val::u32(1);
+        return Ok(());
+    }
+    o[0] = Val::u32(0);
+    for (i, dst) in o[1..].iter_mut().enumerate() {
+        let src = cx.read_ref(reference, i as u32)?;
+        *dst = cx.clone_slot(src, 0)?;
+    }
+    cx.adopt(&o[1..]);
+    Ok(())
+}
+
 /// `(elem.., count: usize, owns: bool) -> Vec<T>` for `vec![elem; count]`:
 /// `count - 1` clones and the element itself.
 fn vec_from_elem(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
@@ -1652,6 +1765,11 @@ const TABLE: &[(&str, Thunk)] = &[
     ("ModelSet::retain", model_collection::set_retain),
     ("ModelSet::try_insert", model_collection::set_try_insert),
     ("ModelSet::values", model_collection::set_keys),
+    ("Signal::clone_any", signal_clone_any),
+    ("Signal::get_any", signal_get_any),
+    ("Signal::get_untracked_any", signal_get_untracked_any),
+    ("Signal::new_any", signal_new_any),
+    ("Signal::set_any", signal_set_any),
     ("String::add", string_add),
     ("String::as_str", string_as_str),
     ("String::capacity", string_capacity),
@@ -1788,6 +1906,7 @@ const TABLE: &[(&str, Thunk)] = &[
     ("i64::to_string", i64_to_string),
     ("i8::to_string", i8_to_string),
     ("isize::to_string", i32_to_string),
+    ("slice::try_into_array", slice_try_into_array),
     ("str::__byte_at", s_byte_at),
     ("str::__compare", s_compare),
     ("str::__next_char", s_next_char),
