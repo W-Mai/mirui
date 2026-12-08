@@ -15,8 +15,8 @@ fn description_lists_widget_props_and_value_types() {
     assert_eq!(widget.name, "SpriteStack");
     let props: Vec<_> = widget.props.iter().map(|p| p.name).collect();
     assert_eq!(props, ["asset", "yaw", "pitch", "scale", "layer_spacing"]);
-    let TyRef::Option(TyRef::Named(handle)) = widget.props[0].ty else {
-        panic!("asset prop type");
+    let TyRef::Named(handle) = widget.props[0].ty else {
+        panic!("asset prop type: {:?}", widget.props[0].ty);
     };
     assert_eq!((handle.namespace, handle.name), ("mirui", "Handle"));
     assert!(desc.find_type("Pose").is_some());
