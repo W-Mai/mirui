@@ -948,6 +948,135 @@ pub mod prop {
     }
 }
 
+/// Described staged `commands.set::<prop::P>(entity, value)` callables.
+///
+/// Each entry stages through [`crate::ecs::commands::DeferredCommands::set`],
+/// which records the target entity for VM ownership verification and flushes
+/// at the exact same command barrier as native Rust.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_commands_prop_set;
+
+macro_rules! prop_set_commands {
+    ($($prop:ident),+ $(,)?) => {
+        impl crate::api::NativeFragment for __native_commands_prop_set {
+            type Desc = &'static [crate::api::FnDesc];
+
+            const DESC: Self::Desc = &[
+                $(
+                    crate::api::FnDesc {
+                        name: concat!("prop.", stringify!($prop)),
+                        receiver: crate::api::Receiver::None,
+                        params: &[
+                            crate::api::ParamDesc {
+                                name: "entity",
+                                ty: <Entity as crate::api::ApiType>::TY,
+                            },
+                            crate::api::ParamDesc {
+                                name: "value",
+                                ty: <<prop::$prop as Property>::Value as crate::api::ApiType>::TY,
+                            },
+                        ],
+                        ret: crate::api::TyRef::Unit,
+                        caps: crate::api::Caps::COMMANDS,
+                        is_const: false,
+                        erased: &[],
+                    },
+                )+
+            ];
+
+            fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+                fn set_thunk<P, A>(
+                    cx: &mut A::Cx<'_>,
+                    args: &[A::Slot],
+                    _out: &mut [A::Slot],
+                ) -> Result<(), A::Trap>
+                where
+                    P: Property,
+                    P::Value: crate::api::ApiType + crate::api::ApiValue + 'static,
+                    A: crate::api::NativeAbi,
+                {
+                    crate::api::__check_slots::<A>(
+                        1 + <P::Value as crate::api::ApiType>::SLOTS,
+                        args.len(),
+                    )?;
+                    let entity = <Entity as crate::api::ApiValue>::read::<A>(cx, &args[..1], 0)?;
+                    let value =
+                        <P::Value as crate::api::ApiValue>::read::<A>(cx, &args[1..], 1)?;
+                    let mut cmds = A::commands(cx)?;
+                    cmds.set::<P>(entity, value);
+                    Ok(())
+                }
+
+                &[$(set_thunk::<prop::$prop, A>),+]
+            }
+        }
+    };
+}
+
+prop_set_commands!(
+    Class,
+    TabBarCount,
+    TabBarSelected,
+    TabBarIndicatorColor,
+    TabBarIndicatorHeight,
+    ProgressTrackColor,
+    ProgressFillColor,
+    SliderTrackColor,
+    SliderFillColor,
+    SliderThumbColor,
+    CheckboxUncheckedColor,
+    CheckboxCheckedColor,
+    SwitchOffColor,
+    SwitchOnColor,
+    ImageCompositeMode,
+    SliderMin,
+    SliderMax,
+    IconPath,
+    LazyListItems,
+    LazyListExtent,
+    ImageSource,
+    TextContent,
+    Visible,
+    BackgroundColor,
+    TextColor,
+    BorderColor,
+    ButtonNormalColor,
+    BorderWidth,
+    BorderRadius,
+    TranslateX,
+    TranslateY,
+    ScaleX,
+    ScaleY,
+    RotateDeg,
+    Width,
+    Height,
+    MinWidth,
+    MaxWidth,
+    MinHeight,
+    MaxHeight,
+    Left,
+    Top,
+    RowGap,
+    ColumnGap,
+    FontSize,
+    Opacity,
+    Origin,
+    Translate,
+    Scale,
+    ProgressValue,
+    SliderValue,
+    SwitchOn,
+    CheckboxChecked,
+    RenderKey,
+    Transform,
+    ScrollOffset,
+    Paragraph,
+    Direction,
+    Padding,
+    TextPath,
+);
+
 /// Static `const` property dispatch table indexed by [`mirui_schema::prop::PropId`].
 ///
 /// Used by dynamic runtimes (`mirvm`) to apply property updates in O(1) without

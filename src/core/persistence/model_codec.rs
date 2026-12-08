@@ -89,3 +89,92 @@ impl<M: PersistModel + PersistValue> ModelCodec for FieldCodec<M> {
         model.apply(prepared);
     }
 }
+
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_trait_ModelCodec;
+
+impl crate::api::NativeFragment for __native_trait_ModelCodec {
+    type Desc = crate::api::TraitDesc;
+    const DESC: Self::Desc = {
+        use crate::api::{ApiType, Caps, FnDesc, ParamDesc, Receiver, TraitDesc, TyRef};
+
+        const MODEL_TY: TyRef = TyRef::Generic(0);
+        const PREPARED_TY: TyRef = TyRef::Generic(1);
+        const REF_MODEL: TyRef = TyRef::Ref(&MODEL_TY);
+        const REF_MUT_MODEL: TyRef = TyRef::RefMut(&MODEL_TY);
+        const VEC_U8: TyRef = TyRef::Vec(&TyRef::U8);
+        const REF_MUT_VEC_U8: TyRef = TyRef::RefMut(&VEC_U8);
+        const SLICE_U8: TyRef = TyRef::Slice(&TyRef::U8);
+        const REF_SLICE_U8: TyRef = TyRef::Ref(&SLICE_U8);
+        const OUTCOME_TY: TyRef = <EncodeOutcome as ApiType>::TY;
+        const ERR_TY: TyRef = <PersistenceError as ApiType>::TY;
+        const ENCODE_RET: TyRef = TyRef::Result(&OUTCOME_TY, &ERR_TY);
+        const PREPARE_RET: TyRef = TyRef::Result(&PREPARED_TY, &ERR_TY);
+
+        TraitDesc {
+            name: "ModelCodec",
+            assoc_types: &["Model", "Prepared"],
+            methods: &[
+                FnDesc {
+                    name: "encode",
+                    receiver: Receiver::Ref,
+                    params: &[
+                        ParamDesc {
+                            name: "model",
+                            ty: REF_MODEL,
+                        },
+                        ParamDesc {
+                            name: "output",
+                            ty: REF_MUT_VEC_U8,
+                        },
+                    ],
+                    ret: ENCODE_RET,
+                    caps: Caps::PURE,
+                    is_const: false,
+                    erased: &[],
+                },
+                FnDesc {
+                    name: "prepare",
+                    receiver: Receiver::Ref,
+                    params: &[
+                        ParamDesc {
+                            name: "model",
+                            ty: REF_MODEL,
+                        },
+                        ParamDesc {
+                            name: "bytes",
+                            ty: REF_SLICE_U8,
+                        },
+                    ],
+                    ret: PREPARE_RET,
+                    caps: Caps::PURE,
+                    is_const: false,
+                    erased: &[],
+                },
+                FnDesc {
+                    name: "apply",
+                    receiver: Receiver::Ref,
+                    params: &[
+                        ParamDesc {
+                            name: "model",
+                            ty: REF_MUT_MODEL,
+                        },
+                        ParamDesc {
+                            name: "prepared",
+                            ty: PREPARED_TY,
+                        },
+                    ],
+                    ret: TyRef::Unit,
+                    caps: Caps::PURE,
+                    is_const: false,
+                    erased: &[],
+                },
+            ],
+        }
+    };
+
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        &[]
+    }
+}

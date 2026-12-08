@@ -3,8 +3,8 @@
 use super::{
     API_FORMAT_VERSION, AliasDesc, ApiDescription, ComponentDesc, ComposeDesc, ConstDesc,
     EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc, ParamKind, PropDesc,
-    ResourceDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, TypeParamDesc, TypePath, VariantDesc,
-    WidgetDesc,
+    ResourceDesc, TraitDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, TypeParamDesc, TypePath,
+    VariantDesc, WidgetDesc,
 };
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -300,6 +300,16 @@ const fn compose(h: u64, c: &ComposeDesc) -> u64 {
     params(str_(h, c.name), c.params)
 }
 
+const fn trait_desc(h: u64, t: &TraitDesc) -> u64 {
+    let mut h = u32_(str_(h, t.name), t.assoc_types.len() as u32);
+    let mut i = 0;
+    while i < t.assoc_types.len() {
+        h = str_(h, t.assoc_types[i]);
+        i += 1;
+    }
+    fn_list(h, t.methods)
+}
+
 macro_rules! each {
     ($h:ident, $list:expr, $f:ident) => {{
         let list = $list;
@@ -334,5 +344,8 @@ pub const fn description_fingerprint(d: &ApiDescription) -> u64 {
     each!(h, d.components, component);
     each!(h, d.models, model);
     each!(h, d.composes, compose);
+    if !d.traits.is_empty() {
+        each!(h, d.traits, trait_desc);
+    }
     h
 }

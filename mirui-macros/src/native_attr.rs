@@ -4112,7 +4112,7 @@ impl Parse for Manifest {
                 }
                 "types" | "impls" | "fns" | "consts" | "resources" | "commands" | "events"
                 | "widgets" | "common_props" | "components" | "models" | "composes"
-                | "type_aliases" => {
+                | "type_aliases" | "traits" => {
                     input.parse::<Token![:]>()?;
                     let content;
                     syn::bracketed!(content in input);
@@ -4192,6 +4192,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let model_methods = markers("models", "model_methods")?;
         let composes = markers("composes", "compose")?;
         let type_aliases = markers("type_aliases", "type_alias")?;
+        let traits = markers("traits", "trait")?;
 
         let desc = |list: &[Type]| quote!(&[#(<#list as #p::NativeFragment>::DESC),*]);
         let types_d = desc(&types);
@@ -4226,6 +4227,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let components_d = desc(&components);
         let composes_d = desc(&composes);
         let type_aliases_d = desc(&type_aliases);
+        let traits_d = desc(&traits);
         let models_d = models.iter().zip(&model_methods).map(|(f, mm)| {
             quote!(#p::ModelDesc {
                 methods: <#mm as #p::NativeFragment>::DESC.methods,
@@ -4361,6 +4363,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     components: #components_d,
                     models: &[#(#models_d),*],
                     composes: #composes_d,
+                    traits: #traits_d,
                 }
                 .sealed();
 

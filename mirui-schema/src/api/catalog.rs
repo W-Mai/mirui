@@ -2,8 +2,8 @@
 
 use super::{
     ApiDescription, ComponentDesc, ComposeDesc, ConstDesc, EventDesc, FieldDesc, FnDesc, ImplDesc,
-    ModelDesc, ModuleDesc, ParamDesc, PropDesc, ResourceDesc, TyRef, TypeAliasDesc, TypeDesc,
-    WidgetDesc,
+    ModelDesc, ModuleDesc, ParamDesc, PropDesc, ResourceDesc, TraitDesc, TyRef, TypeAliasDesc,
+    TypeDesc, WidgetDesc,
 };
 
 /// One callable entry of a description. Its position in
@@ -371,6 +371,13 @@ pub trait ApiCatalog {
     fn find_type(&self, namespace: &str, name: &str) -> Option<&'static TypeDesc> {
         self.description(namespace)?
             .types
+            .iter()
+            .find(|t| t.name == name)
+    }
+
+    fn find_trait(&self, namespace: &str, name: &str) -> Option<&'static TraitDesc> {
+        self.description(namespace)?
+            .traits
             .iter()
             .find(|t| t.name == name)
     }

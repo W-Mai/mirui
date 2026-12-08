@@ -16,6 +16,7 @@ crate::native_manifest! {
         crate::types::Point,
         crate::types::Rect,
         crate::types::dimension::Dimension,
+        crate::types::dimension::DimPoint,
         crate::ecs::entity::Entity,
         crate::core::reactive::Signal,
         crate::core::cache::handle::Handle,
@@ -287,6 +288,8 @@ crate::native_manifest! {
         crate::types::Rect,
         crate::render::path::Path,
         crate::types::dimension::Dimension,
+        crate::types::dimension::DimPoint,
+        crate::types::dimension::From_Point_for_DimPoint,
         crate::ui::layout::node::Padding,
         crate::core::reactive::Signal<i32>,
         crate::core::reactive::Signal<u32>,
@@ -719,6 +722,7 @@ crate::native_manifest! {
         crate::ui::clipboard::ClipboardCommands,
         crate::ui::selection::SelectionCommands,
         crate::ui::text_input::TextInputCommands,
+        crate::ui::property::prop_set,
     ];
     events: [
         crate::input::event::press::Pressed,
@@ -994,5 +998,8 @@ crate::native_manifest! {
     ];
     commands: [
         crate::core::persistence::commands::PersistenceCommands,
+    ];
+    traits: [
+        crate::core::persistence::model_codec::ModelCodec,
     ];
 }

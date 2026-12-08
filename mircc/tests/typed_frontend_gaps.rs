@@ -221,6 +221,7 @@ fn const_rejects_static_reads_and_non_pure_framework_calls() {
                 components: &[],
                 models: &[],
                 composes: &[],
+                traits: &[],
             };
             &DESC
         }

@@ -612,6 +612,17 @@ pub struct ComposeDesc {
     pub params: &'static [ParamDesc],
 }
 
+/// A trait described by a native API so dynamic modules can `impl` it.
+///
+/// `TyRef::Generic(i)` inside `methods` names the `i`th associated type in
+/// `assoc_types` (e.g. `Self::Model`, `Self::Prepared`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TraitDesc {
+    pub name: &'static str,
+    pub assoc_types: &'static [&'static str],
+    pub methods: &'static [FnDesc],
+}
+
 /// Everything one crate exposes to dynamic modules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ApiDescription {
@@ -640,6 +651,7 @@ pub struct ApiDescription {
     pub components: &'static [ComponentDesc],
     pub models: &'static [ModelDesc],
     pub composes: &'static [ComposeDesc],
+    pub traits: &'static [TraitDesc],
 }
 
 impl ApiDescription {
@@ -661,6 +673,7 @@ impl ApiDescription {
         components: &[],
         models: &[],
         composes: &[],
+        traits: &[],
     };
 
     /// Returns `self` with `fingerprint` recomputed from the contents.

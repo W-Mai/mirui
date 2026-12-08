@@ -12,8 +12,9 @@ use alloc::vec::Vec;
 use super::{
     AliasDesc, ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc,
     ConstDesc, Derives, EventDesc, EventSourceDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc,
-    ModuleDesc, ParamDesc, ParamKind, PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef,
-    TypeAliasDesc, TypeDesc, TypeKind, TypeParamDesc, TypePath, VariantDesc, WidgetDesc,
+    ModuleDesc, ParamDesc, ParamKind, PropDesc, Receiver, ResourceDesc, RouteKind, Shape,
+    TraitDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, TypeParamDesc, TypePath, VariantDesc,
+    WidgetDesc,
 };
 use crate::widget::DefaultDirection;
 
@@ -348,6 +349,13 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
         w.str(c.name);
         w.params(c.params);
     });
+    if !d.traits.is_empty() {
+        w.list(d.traits, |w, t| {
+            w.str(t.name);
+            w.list(t.assoc_types, |w, a| w.str(a));
+            w.fns(t.methods);
+        });
+    }
     w.0
 }
 
@@ -778,6 +786,17 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
                 params: r.params()?,
             })
         })?,
+        traits: if r.at == bytes.len() {
+            &[]
+        } else {
+            r.list(|r| {
+                Ok(TraitDesc {
+                    name: r.str()?,
+                    assoc_types: r.list(|r| r.str())?,
+                    methods: r.fns()?,
+                })
+            })?
+        },
     };
     if r.at != bytes.len() {
         return Err(WireError::TrailingBytes);

@@ -153,12 +153,14 @@ impl core::ops::Div<Fixed> for Dimension {
 
 /// 2D point in `Dimension` space — px / percent / auto. Resolves to a
 /// concrete `(Fixed, Fixed)` pair against a parent size at use time.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DimPoint {
     pub x: Dimension,
     pub y: Dimension,
 }
 
+#[mirui::native]
 impl From<crate::types::Point> for DimPoint {
     fn from(p: crate::types::Point) -> Self {
         Self {
@@ -177,6 +179,7 @@ impl<X: Into<Dimension>, Y: Into<Dimension>> From<(X, Y)> for DimPoint {
     }
 }
 
+#[mirui::native]
 impl DimPoint {
     pub const ZERO: Self = Self {
         x: Dimension::Px(Fixed::ZERO),
