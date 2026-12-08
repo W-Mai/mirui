@@ -1,6 +1,6 @@
 [package]
 name = "mirui-macros"
-version = "0.59.0"
+version = "0.60.0"
 edition = "2024"
 authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
@@ -15,8 +15,8 @@ proc-macro = true
 contract-tests = ["animate_contracts", "component_contracts", "compose_contracts", "event_contracts", "model_cross_crate", "system_contracts", "timer_contracts", "trybuild", "view_contracts"]
 
 [dependencies]
-mirui-schema = { version = "0.59.0", path = "../mirui-schema" }
-miril = { version = "0.59.0", path = "../miril" }
+mirui-schema = { version = "0.60.0", path = "../mirui-schema" }
+miril = { version = "0.60.0", path = "../miril" }
 xrune = "1.10"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
 quote = "1"

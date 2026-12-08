@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.60.0] - 2026-12-09
 
 ### Added
 
@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `miril::ui::WidgetAttrIr` and `AttrExprIr` are removed, and `WidgetNodeIr` no longer has `id`, `style_preset` or `classes`.
 - **Breaking:** a widget that repeats `id` or `paragraph` is a compile error in native and dynamic builds.
 - **Breaking:** `View::dynamic` moved off inherent `impl View` to `mirui::ui::view::dynamic_view`.
+- **Breaking:** merged `mirui-sprite-stack-format` into `mirui-sprite-stack::format`; build scripts and tools depend on `mirui-sprite-stack` with `default-features = false` (`mirx` only).
 - Updated bilingual dynamic-module guides (`docs/dynamic-modules.md`, `docs/zh/dynamic-modules.md`) for the typed pipeline and `NativeApi` extensions.
 
 ### Fixed
@@ -82,10 +83,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
 - In dynamic modules, an authored `[IgnoreHitTest]` is kept on a widget that handles events, and a `Spacer` with an `on Key` handler takes part in hit testing as in native builds.
 - A `$` binding on a `TextInput` style field reports that the field does not support it.
+- Declare `CapabilityMask::ECS_SYSTEMS` when lowering `Op::ReadModelBinding` in model initializers and setup paths.
+- Reclaim owned payloads on last-handle drop for erased `Signal<T>`, on local component overwrite/removal/despawn and discarded command batches, and on 0-child `#[compose(export)]` anchors across mount, unmount and reload.
+- Enforce bounded decoded RGBA8888 budgets (128 KiB per image, 512 KiB per bundle) for raw and encoded MIRX images, and make `ModelMap` existing-key replacement and whole-model `ModelCodec` assignments atomic.
+- Enforce `macro_rules!` expansion depth, step and token budgets with zero-progress repetition detection, `Copy`/`Clone` lowering on `query.get(e).copied()` / `.cloned()`, `Handle` writes in `LocalCompStoreField`, and per-module macro scoping with logical directory resolution for inline `mod` blocks.
 
 ### Performance
 
 - Move dynamic component checks off the hot native paint walk (`PreparedPaint::matching_views`), eliminating per-entity copy overhead when no dynamic views are registered.
+- Store small erased `Signal<T>` payloads inline (`SignalSlots <= 8`) with zero-allocation `Signal::with` / `with_untracked` / `update` borrow paths, add stack-backed `[Val; 16]` `NativeAbi` buffers and `KeyBuf`, pre-index `ModelCollectionMeta` for O(log C) lookup, and verify Section 21 collection schemas in O(N).
 
 ## [0.59.0] - 2026-12-02
 
