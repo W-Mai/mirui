@@ -518,6 +518,34 @@ impl FnCx<'_, '_> {
         let entity_ty = self.entity_ty(span)?;
         let op = match (method.as_str(), args.as_slice(), turbofish.as_slice()) {
             ("despawn", [_], []) => CommandOp::Despawn,
+            ("set", [_, _], [prop_ty]) => {
+                let prop_name = match prop_ty {
+                    syn::Type::Path(tp) if tp.qself.is_none() => {
+                        let last = tp.path.segments.last().map(|s| s.ident.unraw().to_string());
+                        match last {
+                            Some(name) if tp.path.segments.len() == 1 => self
+                                .cx
+                                .res
+                                .foreign_import(&name)
+                                .and_then(|p| p.rsplit("::").next())
+                                .map(str::to_string)
+                                .unwrap_or(name),
+                            other => other.unwrap_or_default(),
+                        }
+                    }
+                    _ => String::new(),
+                };
+                let key = format!("prop.{prop_name}");
+                if let Some((namespace, id, item)) = self.find_described_command(&key) {
+                    return Some(self.native_call(namespace, id, item, None, &args, span));
+                }
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    format!("`commands.set::<{prop_name}>` is not supported in dynamic modules"),
+                );
+                return Some(err_expr(span));
+            }
             ("remove", [_], [ty]) => match self.component(ty) {
                 Some(CompRef::Local(comp)) => CommandOp::Remove(comp),
                 Some(CompRef::Native(c)) => {
@@ -836,6 +864,129 @@ impl FnCx<'_, '_> {
                 span,
             ),
             None => cond,
+        })
+    }
+
+    /// `q.get(entity).copied()`, `q.get(entity).cloned()`, `q.get(entity).is_some()`,
+    /// or `q.get(entity).is_none()` on a single-component query.
+    pub(crate) fn query_get_value(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
+        if !m.args.is_empty() || m.turbofish.is_some() {
+            return None;
+        }
+        let method = m.method.to_string();
+        let is_bool_check = matches!(method.as_str(), "is_some" | "is_none");
+        let is_copy_clone = matches!(method.as_str(), "copied" | "cloned");
+        if !is_bool_check && !is_copy_clone {
+            return None;
+        }
+        let (binding, source) = self.query_get(&m.receiver)?;
+        let span = self.span(m);
+        let src_ref = match &source {
+            Ok(id) => Ok(*id),
+            Err(expr) => Err(expr),
+        };
+        let (stmt, entity, cond) = self.query_get_test(&binding.filter, src_ref, span)?;
+        if is_bool_check {
+            let out = if method == "is_none" {
+                mk(ExprKind::Unary(UnOp::Not, Box::new(cond)), Ty::Bool, span)
+            } else {
+                cond
+            };
+            return Some(match stmt {
+                Some(stmt) => mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![stmt],
+                        tail: Some(Box::new(out)),
+                    }),
+                    Ty::Bool,
+                    span,
+                ),
+                None => out,
+            });
+        }
+        let [Some(item)] = binding.items.as_slice() else {
+            return None;
+        };
+        if item.optional {
+            return None;
+        }
+        let comp_ty = self.component_ty(item.comp);
+        let opt_ty = Ty::Option(Box::new(comp_ty.clone()));
+        let row_ty = Ty::Ref(false, Box::new(comp_ty.clone()));
+        let row_expr = mk(
+            ExprKind::ComponentRow {
+                entity,
+                comp: item.comp,
+            },
+            row_ty,
+            span,
+        );
+        let val = match item.comp {
+            CompRef::Local(adt) => {
+                let fields_info: Vec<Ty> = match self.cx.adt(adt) {
+                    Some(def) if def.kind == AdtKind::Struct => def.variants[0]
+                        .fields
+                        .iter()
+                        .map(|f| f.ty.clone())
+                        .collect(),
+                    _ => return None,
+                };
+                let mut fields = Vec::with_capacity(fields_info.len());
+                for (i, fty) in fields_info.into_iter().enumerate() {
+                    let fexpr = mk(
+                        ExprKind::Field(Box::new(row_expr.clone()), i as u32),
+                        fty,
+                        span,
+                    );
+                    fields.push(fexpr);
+                }
+                mk(
+                    ExprKind::Adt {
+                        ty: comp_ty,
+                        variant: 0,
+                        fields,
+                    },
+                    Ty::Adt(adt),
+                    span,
+                )
+            }
+            CompRef::Native(_) => mk(ExprKind::Deref(Box::new(row_expr)), comp_ty, span),
+        };
+        let some_expr = mk(
+            ExprKind::LangVariant {
+                variant: 1,
+                value: Some(Box::new(val)),
+            },
+            opt_ty.clone(),
+            span,
+        );
+        let none_expr = mk(
+            ExprKind::LangVariant {
+                variant: 0,
+                value: None,
+            },
+            opt_ty.clone(),
+            span,
+        );
+        let branch = mk(
+            ExprKind::If {
+                cond: Box::new(cond),
+                then: Box::new(some_expr),
+                otherwise: Some(Box::new(none_expr)),
+            },
+            opt_ty.clone(),
+            span,
+        );
+        Some(match stmt {
+            Some(stmt) => mk(
+                ExprKind::Block(Block {
+                    stmts: vec![stmt],
+                    tail: Some(Box::new(branch)),
+                }),
+                opt_ty,
+                span,
+            ),
+            None => branch,
         })
     }
 

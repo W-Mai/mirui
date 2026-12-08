@@ -2972,6 +2972,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             | Ty::Slice(t)
             | Ty::Vec(t)
             | Ty::Cow(t)
+            | Ty::Signal(t)
             | Ty::Option(t)
             | Ty::Ref(_, t)
             | Ty::Range(t, _) => self.settled(&t),
@@ -4079,7 +4080,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
             return None;
         }
         if pr.consumed == segs.len() {
-            return Some(ValueTarget::Res(pr.res));
+            return Some(match pr.res {
+                Res::Extern(ExternRes::Variant(ns, desc, idx)) => {
+                    ValueTarget::ExternVariant(self.cx.extern_ty(ns, desc), idx as u32)
+                }
+                Res::Extern(ExternRes::Type(ns, desc)) => {
+                    ValueTarget::SelfCtor(self.cx.extern_ty(ns, desc))
+                }
+                other => ValueTarget::Res(other),
+            });
         }
         // Remaining segment(s) name an associated item of a type.
         if pr.consumed + 1 != segs.len() {
@@ -4209,7 +4218,25 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     return None;
                 }
             },
-            Res::Extern(ExternRes::Type(ns, desc)) => self.cx.extern_ty(ns, desc),
+            Res::Extern(ExternRes::Type(ns, desc)) => {
+                if ns == "mirui" && desc.name == "Signal" {
+                    let given = self.segment_generic_args(&path.segments[pr.consumed - 1]);
+                    if let [arg] = given.as_slice() {
+                        match self.cx.described_arg(ns, desc, arg, span) {
+                            Some(r) => Ty::Extern(crate::thir::ty::ExternTy {
+                                namespace: ns,
+                                desc,
+                                arg: Some(r),
+                            }),
+                            None => Ty::Signal(Box::new(arg.clone())),
+                        }
+                    } else {
+                        self.cx.extern_ty(ns, desc)
+                    }
+                } else {
+                    self.cx.extern_ty(ns, desc)
+                }
+            }
             Res::Extern(ExternRes::Model(namespace, desc)) => {
                 let given = self.segment_generic_args(&path.segments[pr.consumed - 1]);
                 let expected = desc.generics.len();
@@ -4307,6 +4334,21 @@ impl<'c, 'a> FnCx<'c, 'a> {
         {
             return call(self, entry);
         }
+        if x.namespace == "mirui"
+            && x.desc.name == "Signal"
+            && let [first] = args
+            && let Some(Ty::Signal(elem)) = expected.map(|t| self.shallow(t))
+        {
+            let value = self.expr_coerce(first, &elem);
+            return mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("Signal::new_any".into()),
+                    args: vec![value],
+                },
+                Ty::Signal(elem),
+                span,
+            );
+        }
         let first_param = |entry: &mirui_schema::api::CatalogEntry<
             mirui_schema::api::CallableRef,
         >| match entry.item {
@@ -4366,6 +4408,23 @@ impl<'c, 'a> FnCx<'c, 'a> {
             if let [one] = matching.as_slice() {
                 chosen = Some(*one);
             }
+        }
+        if chosen.is_none() && x.namespace == "mirui" && x.desc.name == "Signal" && args.len() == 1
+        {
+            let elem = if let Some(d) = default {
+                self.vars.unify(&t, &d);
+                d
+            } else {
+                t
+            };
+            return mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("Signal::new_any".into()),
+                    args: vec![value],
+                },
+                Ty::Signal(Box::new(elem)),
+                span,
+            );
         }
         let entry = chosen.unwrap_or(candidates[0].0);
         self.pending_arg = Some(value);
@@ -4484,6 +4543,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             owner,
             Ty::Vec(_)
                 | Ty::Cow(_)
+                | Ty::Signal(_)
                 | Ty::Option(_)
                 | Ty::ModelList(..)
                 | Ty::ModelMap(..)
@@ -5648,6 +5708,40 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     fn tuple_ctor(&mut self, ty: Ty, variant: u32, args: &[&syn::Expr], span: Span) -> Expr {
+        if let Ty::Extern(x) = &ty
+            && let mirui_schema::api::TypeKind::Struct { fields, .. } = x.desc.kind
+        {
+            if fields.len() != args.len() {
+                self.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "`{}` takes {} field(s) but {} were supplied",
+                        x.desc.name,
+                        fields.len(),
+                        args.len()
+                    ),
+                );
+                return err_expr(span);
+            }
+            let vals = fields
+                .iter()
+                .zip(args.iter())
+                .map(|(f, a)| {
+                    let t = self.cx.ty_from_ref(&f.ty, span);
+                    self.expr_coerce(a, &t)
+                })
+                .collect();
+            return mk(
+                ExprKind::Adt {
+                    ty: ty.clone(),
+                    variant: 0,
+                    fields: vals,
+                },
+                ty,
+                span,
+            );
+        }
         let Some(adt) = self.cx.adt_of(&ty) else {
             return err_expr(span);
         };

@@ -278,6 +278,24 @@ pub fn parse_ui(input: TokenStream) -> syn::Result<UiTreeIr> {
     })
 }
 
+/// Parse one or more consecutive `ui! { ... }` token streams into a single
+/// [`UiTreeIr`] containing their sibling top-level nodes in order.
+pub fn parse_ui_parts(parts: &[TokenStream]) -> syn::Result<UiTreeIr> {
+    if parts.len() == 1 {
+        return parse_ui(parts[0].clone());
+    }
+    let mut root = None;
+    let mut nodes = Vec::new();
+    for part in parts {
+        let tree = parse_ui(part.clone())?;
+        if root.is_none() {
+            root = tree.root;
+        }
+        nodes.extend(tree.nodes);
+    }
+    Ok(UiTreeIr { root, nodes })
+}
+
 /// Normalize already parsed nodes, such as the body of a declaration.
 pub fn lower_nodes(trees: &[DsTreeRef]) -> syn::Result<Vec<UiNodeIr>> {
     let mut lowerer = UiLowerer {

@@ -176,7 +176,7 @@ impl Compiler {
             .sources
             .files()
             .iter()
-            .filter(|f| f.as_str() != "<prelude>")
+            .filter(|f| f.as_str() != "<prelude>" && f.as_str() != "<extern_traits>")
             .cloned()
             .collect();
         let lowered = lower::lower_program_typed(

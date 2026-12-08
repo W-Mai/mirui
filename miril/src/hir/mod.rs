@@ -46,6 +46,8 @@ pub enum DefKind {
     /// impl (its value).
     AssocTy,
     Macro,
+    /// A `ui!(compose Name ..)` declaration (resolvable in type namespace).
+    Niche,
     /// A role function (`#[compose]`, `#[system]`, ...) compiled by the DSL path.
     RoleFn,
 }
@@ -108,6 +110,7 @@ pub enum ItemNode {
     },
     TypeAlias(Box<syn::Type>),
     Macro(Box<syn::ItemMacro>),
+    Niche,
     RoleFn,
 }
 
@@ -233,6 +236,11 @@ pub struct Crate {
     pub installed_niches: std::collections::BTreeSet<String>,
     /// Parsed `#[view]` declarations keyed by their function [`DefId`].
     pub views: BTreeMap<DefId, view::ParsedView>,
+    /// Named `#[event]` `CreatePage<R>` handlers, keyed by their [`DefId`].
+    pub page_handlers: BTreeMap<DefId, Box<syn::ItemFn>>,
+    /// Described native traits synthesized into [`DefKind::Trait`] items, keyed
+    /// by `(namespace, trait_name)`.
+    pub extern_traits: BTreeMap<(&'static str, &'static str), DefId>,
     /// Structural module metadata extracted during the single parse pass.
     pub meta: crate::module::ProgramMeta,
 }
@@ -377,6 +385,7 @@ impl Crate {
             niches: compose::Niches::default(),
             niche_defs: Vec::new(),
             views: BTreeMap::new(),
+            page_handlers: BTreeMap::new(),
             deferred: Vec::new(),
             scan,
         };
@@ -421,6 +430,46 @@ impl Crate {
             .items;
         builder.collect_items(prelude, prelude_file, "<prelude>", prelude_items);
 
+        let mut extern_traits = BTreeMap::new();
+        if !builder.described.traits.is_empty() {
+            let ext_file = builder.sources.add("<extern_traits>");
+            let ext_mod = builder.new_def(Def {
+                kind: DefKind::Mod,
+                name: "<extern_traits>".into(),
+                parent: None,
+                module: DefId(0),
+                file: ext_file,
+                span: Span::default(),
+                public: true,
+                attrs: DefAttrs::default(),
+                node: ItemNode::Mod {
+                    items: Vec::new(),
+                    uses: Vec::new(),
+                },
+            });
+            builder.defs[ext_mod.0 as usize].module = ext_mod;
+            let trait_list = builder.described.traits.clone();
+            let type_paths = builder.described.type_paths.clone();
+            for (ns, tr) in trait_list {
+                let src = render_described_trait(tr, &type_paths);
+                let mut parsed = syn::parse_file(&src).expect("described trait syntax parses");
+                let before = builder.defs.len();
+                builder.collect_items(
+                    ext_mod,
+                    ext_file,
+                    "<extern_traits>",
+                    std::mem::take(&mut parsed.items),
+                );
+                if let Some((idx, _)) = builder.defs[before..]
+                    .iter()
+                    .enumerate()
+                    .find(|(_, d)| d.kind == DefKind::Trait && d.name == tr.name)
+                {
+                    extern_traits.insert((ns, tr.name), DefId((before + idx) as u32));
+                }
+            }
+        }
+
         Ok(Crate {
             sources: builder.sources,
             defs: builder.defs,
@@ -432,6 +481,8 @@ impl Crate {
             niches: builder.niche_defs,
             installed_niches: builder.niches.installed,
             views: builder.views,
+            page_handlers: builder.page_handlers,
+            extern_traits,
             meta,
         })
     }
@@ -775,6 +826,7 @@ struct Builder<'a> {
     niches: compose::Niches,
     niche_defs: Vec<NicheDef>,
     views: BTreeMap<DefId, view::ParsedView>,
+    page_handlers: BTreeMap<DefId, Box<syn::ItemFn>>,
     /// The `#[compose]` functions left to the role lowering while not
     /// every declaration was seen, with the declarations of their file:
     /// decided again once the crate is collected.
@@ -788,6 +840,28 @@ pub(crate) fn has_attr(attrs: &[Attribute], name: &str) -> bool {
     attrs
         .iter()
         .any(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
+}
+
+fn is_page_handler_fn(f: &syn::ItemFn) -> bool {
+    has_attr(&f.attrs, "event")
+        && f.sig.inputs.iter().any(|input| {
+            let syn::FnArg::Typed(pt) = input else {
+                return false;
+            };
+            let Ok(crate::compose::ComposeParamKind::Event(ty)) =
+                crate::compose::parse_role_type(&pt.ty)
+            else {
+                return false;
+            };
+            matches!(
+                ty,
+                syn::Type::Path(p)
+                    if p.path
+                        .segments
+                        .last()
+                        .is_some_and(|s| s.ident == "CreatePage")
+            )
+        })
 }
 
 /// The names the native `#[model]` expansion defines next to `Name` that
@@ -955,16 +1029,7 @@ impl Builder<'_> {
 
     fn collect_items(&mut self, module: DefId, file: FileId, prefix: &str, items: Vec<Item>) {
         let items = self.desugar_animations(items);
-        // The module's own structs and the crate's components it imports:
-        // `#[component]` structs and the animations typed code compiles.
-        let components: BTreeSet<String> = self
-            .scan
-            .components
-            .iter()
-            .filter(|c| !self.scan.animated.contains(*c) || self.scan.typed.contains(*c))
-            .cloned()
-            .collect();
-        let locals = animate::module_locals(&items, &components, &self.described);
+        let locals = animate::module_locals(&items, &self.scan.components, &self.described);
         self.components.push(locals);
         let mut derived = Vec::new();
         for item in items {
@@ -976,17 +1041,33 @@ impl Builder<'_> {
         self.components.pop();
     }
 
-    /// `items` with each `#[animate]` function typed code compiles (see
-    /// [`animate::scan`]) replaced by its system and motion component.
+    /// `items` with each `#[animate]` function replaced by its system and
+    /// motion component struct so cross-module imports always resolve the
+    /// component type.
     fn desugar_animations(&self, mut items: Vec<Item>) -> Vec<Item> {
         let mut extra = Vec::new();
         for item in &mut items {
-            if let Item::Fn(f) = item
-                && let Some(d) = animate::desugar(f)
-                && self.scan.typed.contains(&d.component.ident.to_string())
-            {
-                *item = Item::Fn(d.system);
-                extra.push(Item::Struct(d.component));
+            if let Item::Fn(f) = item {
+                if let Some(d) = animate::desugar(f) {
+                    *item = Item::Fn(d.system);
+                    extra.push(Item::Struct(d.component));
+                } else if let Some(attr) = f.attrs.iter().find(|a| {
+                    a.path()
+                        .segments
+                        .last()
+                        .is_some_and(|s| s.ident == "animate")
+                }) && let syn::Meta::List(list) = &attr.meta
+                    && let Ok(args) =
+                        syn::parse2::<crate::animate::AnimateArgs>(list.tokens.clone())
+                {
+                    let vis = &f.vis;
+                    let motion_component = &args.component;
+                    let component: syn::ItemStruct = syn::parse_quote! {
+                        #[component]
+                        #vis struct #motion_component(#vis ::mirui::anim::Motion);
+                    };
+                    extra.push(Item::Struct(component));
+                }
             }
         }
         items.extend(extra);
@@ -1159,6 +1240,36 @@ impl Builder<'_> {
             }
             Item::Fn(f) => {
                 if has_attr(&f.attrs, "view") {
+                    let fn_name = f.sig.ident.unraw().to_string();
+                    let pub_vis = is_public(&f.vis);
+                    // Native `#[view]` emits a companion module `<fn_name>` with
+                    // `pub fn view()`, allowing `pub use field_render::view as field_view;`.
+                    let companion = self.add(
+                        module,
+                        module,
+                        file,
+                        DefKind::Mod,
+                        fn_name.clone(),
+                        span,
+                        pub_vis,
+                        DefAttrs::default(),
+                        ItemNode::Mod {
+                            items: Vec::new(),
+                            uses: Vec::new(),
+                        },
+                    );
+                    self.defs[companion.0 as usize].module = companion;
+                    self.add(
+                        companion,
+                        companion,
+                        file,
+                        DefKind::RoleFn,
+                        "view".to_string(),
+                        span,
+                        true,
+                        DefAttrs::default(),
+                        ItemNode::RoleFn,
+                    );
                     if let Some(parsed) = view::parse(&f, file, self.diags) {
                         let attrs = DefAttrs {
                             view: true,
@@ -1169,9 +1280,9 @@ impl Builder<'_> {
                             module,
                             file,
                             DefKind::Fn,
-                            f.sig.ident.unraw().to_string(),
+                            fn_name,
                             span,
-                            is_public(&f.vis),
+                            pub_vis,
                             attrs,
                             ItemNode::Fn {
                                 sig: Box::new(f.sig),
@@ -1179,11 +1290,38 @@ impl Builder<'_> {
                             },
                         );
                         self.views.insert(id, parsed);
+                    } else {
+                        self.add(
+                            module,
+                            module,
+                            file,
+                            DefKind::RoleFn,
+                            fn_name,
+                            span,
+                            pub_vis,
+                            DefAttrs::default(),
+                            ItemNode::RoleFn,
+                        );
                     }
                     return;
                 }
                 if has_attr(&f.attrs, "install") {
                     compose::registered_niches(&f.block, &mut self.niches.installed);
+                }
+                if is_page_handler_fn(&f) {
+                    let id = self.add(
+                        module,
+                        module,
+                        file,
+                        DefKind::RoleFn,
+                        f.sig.ident.unraw().to_string(),
+                        span,
+                        is_public(&f.vis),
+                        DefAttrs::default(),
+                        ItemNode::RoleFn,
+                    );
+                    self.page_handlers.insert(id, Box::new(f));
+                    return;
                 }
                 let (f, install) =
                     match self.components.last().and_then(|c| install::desugar(&f, c)) {
@@ -1544,6 +1682,17 @@ impl Builder<'_> {
                         .entry(name.clone())
                         .or_default()
                         .push((decl, locals));
+                    self.add(
+                        module,
+                        module,
+                        file,
+                        DefKind::Niche,
+                        name.clone(),
+                        span,
+                        true,
+                        DefAttrs::default(),
+                        ItemNode::Niche,
+                    );
                     self.niche_defs.push(NicheDef {
                         name,
                         module,
@@ -1701,4 +1850,123 @@ fn gat_error(name: &syn::Ident, span: Span) -> Diagnostic {
     .help(format!(
         "declare `type {name};` without parameters, or move the parameter onto the trait (`trait Tr<T> {{ type {name}; }}`)"
     ))
+}
+
+fn render_described_trait(
+    tr: &mirui_schema::api::TraitDesc,
+    type_paths: &BTreeMap<&'static str, String>,
+) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "pub trait {} {{", tr.name);
+    for assoc in tr.assoc_types {
+        let _ = writeln!(out, "    type {assoc};");
+    }
+    for m in tr.methods {
+        let _ = write!(out, "    fn {}(", m.name);
+        let mut first = true;
+        match m.receiver {
+            mirui_schema::api::Receiver::None => {}
+            mirui_schema::api::Receiver::Value => {
+                out.push_str("self");
+                first = false;
+            }
+            mirui_schema::api::Receiver::Ref => {
+                out.push_str("&self");
+                first = false;
+            }
+            mirui_schema::api::Receiver::RefMut => {
+                out.push_str("&mut self");
+                first = false;
+            }
+        }
+        for param in m.params {
+            if !first {
+                out.push_str(", ");
+            }
+            first = false;
+            let ty = render_trait_ty(&param.ty, tr.assoc_types, type_paths);
+            let _ = write!(out, "{}: {ty}", param.name);
+        }
+        out.push(')');
+        if m.ret != mirui_schema::api::TyRef::Unit {
+            let ret = render_trait_ty(&m.ret, tr.assoc_types, type_paths);
+            let _ = write!(out, " -> {ret}");
+        }
+        out.push_str(";\n");
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn render_trait_ty(
+    ty: &mirui_schema::api::TyRef,
+    assoc_types: &[&str],
+    type_paths: &BTreeMap<&'static str, String>,
+) -> String {
+    use mirui_schema::api::TyRef;
+    match ty {
+        TyRef::Unit => "()".into(),
+        TyRef::Bool => "bool".into(),
+        TyRef::Char => "char".into(),
+        TyRef::I8 => "i8".into(),
+        TyRef::I16 => "i16".into(),
+        TyRef::I32 => "i32".into(),
+        TyRef::I64 => "i64".into(),
+        TyRef::Isize => "isize".into(),
+        TyRef::U8 => "u8".into(),
+        TyRef::U16 => "u16".into(),
+        TyRef::U32 => "u32".into(),
+        TyRef::U64 => "u64".into(),
+        TyRef::Usize => "usize".into(),
+        TyRef::F32 => "f32".into(),
+        TyRef::F64 => "f64".into(),
+        TyRef::Str => "&str".into(),
+        TyRef::String => "String".into(),
+        TyRef::Named(p) => {
+            let base = type_paths
+                .get(p.name)
+                .cloned()
+                .unwrap_or_else(|| format!("{}::{}", p.namespace, p.name));
+            if p.args.is_empty() {
+                base
+            } else {
+                let args: Vec<String> = p
+                    .args
+                    .iter()
+                    .map(|a| render_trait_ty(a, assoc_types, type_paths))
+                    .collect();
+                format!("{base}<{}>", args.join(", "))
+            }
+        }
+        TyRef::Option(t) => format!("Option<{}>", render_trait_ty(t, assoc_types, type_paths)),
+        TyRef::Result(a, b) => format!(
+            "Result<{}, {}>",
+            render_trait_ty(a, assoc_types, type_paths),
+            render_trait_ty(b, assoc_types, type_paths)
+        ),
+        TyRef::Tuple(ts) => {
+            if ts.is_empty() {
+                "()".into()
+            } else if ts.len() == 1 {
+                format!("({},)", render_trait_ty(&ts[0], assoc_types, type_paths))
+            } else {
+                let parts: Vec<String> = ts
+                    .iter()
+                    .map(|t| render_trait_ty(t, assoc_types, type_paths))
+                    .collect();
+                format!("({})", parts.join(", "))
+            }
+        }
+        TyRef::Array(t, n) => format!("[{}; {n}]", render_trait_ty(t, assoc_types, type_paths)),
+        TyRef::Slice(t) => format!("[{}]", render_trait_ty(t, assoc_types, type_paths)),
+        TyRef::Ref(t) => format!("&{}", render_trait_ty(t, assoc_types, type_paths)),
+        TyRef::RefMut(t) => format!("&mut {}", render_trait_ty(t, assoc_types, type_paths)),
+        TyRef::Vec(t) => format!("Vec<{}>", render_trait_ty(t, assoc_types, type_paths)),
+        TyRef::Generic(i) => assoc_types
+            .get(usize::from(*i))
+            .map(|name| format!("Self::{name}"))
+            .unwrap_or_else(|| "()".into()),
+        _ => "()".into(),
+    }
 }

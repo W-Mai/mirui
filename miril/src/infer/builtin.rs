@@ -1005,6 +1005,41 @@ impl FnCx<'_, '_> {
                     while i < n / 2 { let t = (*#v)[i]; (*#v)[i] = (*#v)[n - 1 - i]; (*#v)[n - 1 - i] = t; i += 1; }
                 })
             }
+            "rotate_left" if args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let k = a(0)?;
+                expand!(r, {
+                    let n = (*#v).len();
+                    let mid: usize = #k;
+                    assert!(mid <= n);
+                    if mid > 0 && mid < n {
+                        let mut a = 0usize; let mut b = mid - 1;
+                        while a < b { (*#v).swap(a, b); a += 1; b -= 1; }
+                        let mut a = mid; let mut b = n - 1;
+                        while a < b { (*#v).swap(a, b); a += 1; b -= 1; }
+                        let mut a = 0usize; let mut b = n - 1;
+                        while a < b { (*#v).swap(a, b); a += 1; b -= 1; }
+                    }
+                })
+            }
+            "rotate_right" if args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let k = a(0)?;
+                expand!(r, {
+                    let n = (*#v).len();
+                    let k: usize = #k;
+                    assert!(k <= n);
+                    let mid = n - k;
+                    if mid > 0 && mid < n {
+                        let mut a = 0usize; let mut b = mid - 1;
+                        while a < b { (*#v).swap(a, b); a += 1; b -= 1; }
+                        let mut a = mid; let mut b = n - 1;
+                        while a < b { (*#v).swap(a, b); a += 1; b -= 1; }
+                        let mut a = 0usize; let mut b = n - 1;
+                        while a < b { (*#v).swap(a, b); a += 1; b -= 1; }
+                    }
+                })
+            }
             "sort" | "sort_unstable" if args.is_empty() => {
                 let r = self.autoref(recv, true);
                 expand!(r, {

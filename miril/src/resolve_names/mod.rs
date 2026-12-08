@@ -171,6 +171,8 @@ pub enum ExternRes {
     Type(&'static str, &'static TypeDesc),
     /// A framework model (`TextDocument`).
     Model(&'static str, &'static ModelDesc),
+    /// A variant of a described native enum (`use TextAlign::Start`).
+    Variant(&'static str, &'static TypeDesc, usize),
     /// Module-level function, `const` or `static`, by catalog id.
     Callable(&'static str, u16),
 }
@@ -203,6 +205,7 @@ struct Scope {
     values: BTreeMap<String, Binding>,
     globs: Vec<(DefId, bool)>,
     extern_globs: Vec<(&'static str, u32)>,
+    extern_enum_globs: Vec<(&'static str, &'static TypeDesc)>,
 }
 
 /// Result of resolving a path: the item and how many leading segments it used.
@@ -294,9 +297,11 @@ impl<'a> Resolver<'a> {
             for &child in items {
                 let cdef = self.krate.def(child);
                 let ns: &[Ns] = match cdef.kind {
-                    DefKind::Mod | DefKind::Enum | DefKind::Trait | DefKind::TypeAlias => {
-                        &[Ns::Type]
-                    }
+                    DefKind::Mod
+                    | DefKind::Enum
+                    | DefKind::Trait
+                    | DefKind::TypeAlias
+                    | DefKind::Niche => &[Ns::Type],
                     DefKind::Struct => {
                         if let ItemNode::Struct(s) = &cdef.node
                             && !matches!(s.fields, syn::Fields::Named(_))
@@ -430,6 +435,17 @@ impl<'a> Resolver<'a> {
                 Res::Extern(ExternRes::Module(ns, path)) => {
                     if !scope.extern_globs.contains(&(ns, path)) {
                         scope.extern_globs.push((ns, path));
+                    }
+                }
+                Res::Extern(ExternRes::Type(ns, td))
+                    if matches!(td.kind, mirui_schema::api::TypeKind::Enum { .. }) =>
+                {
+                    if !scope
+                        .extern_enum_globs
+                        .iter()
+                        .any(|&(n, t)| n == ns && std::ptr::eq(t, td))
+                    {
+                        scope.extern_enum_globs.push((ns, td));
                     }
                 }
                 _ => return false,
@@ -584,6 +600,15 @@ impl<'a> Resolver<'a> {
                 return Some(res);
             }
         }
+        if ns == Ns::Value {
+            for &(ext, td) in &scope.extern_enum_globs {
+                if let mirui_schema::api::TypeKind::Enum { variants } = td.kind
+                    && let Some(idx) = variants.iter().position(|v| v.name == name)
+                {
+                    return Some(Res::Extern(ExternRes::Variant(ext, td, idx)));
+                }
+            }
+        }
         None
     }
 
@@ -613,10 +638,23 @@ impl<'a> Resolver<'a> {
                         return Some(res);
                     }
                 }
-                scope
+                if let Some(res) = scope
                     .extern_globs
                     .iter()
                     .find_map(|&(ext, path)| self.lookup_extern(ext, path, name, ns))
+                {
+                    return Some(res);
+                }
+                if ns == Ns::Value {
+                    for &(ext, td) in &scope.extern_enum_globs {
+                        if let mirui_schema::api::TypeKind::Enum { variants } = td.kind
+                            && let Some(idx) = variants.iter().position(|v| v.name == name)
+                        {
+                            return Some(Res::Extern(ExternRes::Variant(ext, td, idx)));
+                        }
+                    }
+                }
+                None
             }
             DefKind::Enum => (ns == Ns::Value)
                 .then(|| self.enum_variant(target, name))
@@ -669,6 +707,13 @@ impl<'a> Resolver<'a> {
                             .find_model(ns_name, name)
                             .map(|m| Res::Extern(ExternRes::Model(ns_name, m)))
                     })
+                    .or_else(|| {
+                        self.krate
+                            .extern_traits
+                            .get(&(ns_name, name))
+                            .copied()
+                            .map(Res::Def)
+                    })
                     .or_else(|| self.widget_event_type(ns_name, module, name))
             }
             Ns::Value => {
@@ -686,6 +731,18 @@ impl<'a> Resolver<'a> {
                         self.catalog.find_compose(ns_name, name).and_then(|e| {
                             Some(Res::Extern(ExternRes::Callable(e.namespace, e.id?)))
                         })
+                    })
+                    .or_else(|| {
+                        let t = self.catalog.find_type(ns_name, name)?;
+                        matches!(
+                            t.kind,
+                            mirui_schema::api::TypeKind::Struct {
+                                shape: mirui_schema::api::Shape::Unit
+                                    | mirui_schema::api::Shape::Tuple,
+                                ..
+                            }
+                        )
+                        .then_some(Res::Extern(ExternRes::Type(ns_name, t)))
                     })
             }
         }
@@ -810,6 +867,14 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 self.lookup_extern(ext, module, name, ns)
+            }
+            Res::Extern(ExternRes::Type(ext, td)) if ns == Ns::Value => {
+                if let mirui_schema::api::TypeKind::Enum { variants } = td.kind
+                    && let Some(idx) = variants.iter().position(|v| v.name == name)
+                {
+                    return Some(Res::Extern(ExternRes::Variant(ext, td, idx)));
+                }
+                None
             }
             Res::Err => Some(Res::Err),
             _ => None,

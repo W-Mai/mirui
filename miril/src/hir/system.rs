@@ -135,6 +135,8 @@ pub struct Described {
     pub models: BTreeSet<String>,
     pub commands: BTreeSet<String>,
     pub widgets: std::collections::BTreeMap<String, super::compose::WidgetShape>,
+    pub traits: Vec<(&'static str, &'static mirui_schema::api::TraitDesc)>,
+    pub type_paths: std::collections::BTreeMap<&'static str, String>,
 }
 
 /// Whether `f` is a `#[system]`, `#[timer]` or `#[event]` typed code
@@ -339,6 +341,11 @@ pub(crate) fn staged_commands(
                             path: path.clone(),
                         }))
                     }),
+                    ("set", 2, [syn::Type::Path(p)]) => p
+                        .path
+                        .segments
+                        .last()
+                        .is_some_and(|s| self.commands.contains(&format!("prop.{}", s.ident))),
                     (_, _, []) => self.commands.contains(&method),
                     _ => false,
                 };

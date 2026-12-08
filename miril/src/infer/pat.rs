@@ -408,6 +408,7 @@ impl FnCx<'_, '_> {
             .lookup_name(self.module, name, crate::resolve_names::Ns::Value)?;
         match res {
             Res::Lang(Lang::None) => {}
+            Res::Extern(crate::resolve_names::ExternRes::Variant(..)) => {}
             Res::Def(id) => match self.cx.def(id).kind {
                 DefKind::Const => {}
                 DefKind::Struct => {}

@@ -186,6 +186,25 @@ pub fn check_source_with_file_check<E>(
             .map(|c| c.name.to_string())
             .collect(),
         widgets: described_widgets(catalog),
+        traits: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| d.traits.iter().map(move |t| (d.namespace, t)))
+            .collect(),
+        type_paths: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| {
+                let root = if d.mount.is_empty() {
+                    d.namespace
+                } else {
+                    d.mount
+                };
+                d.types
+                    .iter()
+                    .map(move |t| (t.name, format!("{root}::{}", t.name)))
+            })
+            .collect(),
     };
     let krate = Crate::build_with_file_check(
         root_path,
@@ -372,6 +391,7 @@ impl<'a> Cx<'a> {
             Ty::Option(t) => format!("Option<{}>", self.ty_name(t)),
             Ty::Vec(t) => format!("Vec<{}>", self.ty_name(t)),
             Ty::Cow(t) => format!("Cow<'static, [{}]>", self.ty_name(t)),
+            Ty::Signal(t) => format!("Signal<{}>", self.ty_name(t)),
             Ty::ModelList(t, true) => format!("ModelListHandle<{}>", self.ty_name(t)),
             Ty::ModelList(t, false) => format!("ModelList<{}>", self.ty_name(t)),
             Ty::ModelMap(k, v, true) => {
@@ -1332,13 +1352,26 @@ impl<'a> Cx<'a> {
                     }
                 }
             }
-            Res::Extern(ExternRes::Type(ns, desc)) => Ty::Extern(ExternTy {
-                namespace: ns,
-                desc,
-                arg: args
-                    .first()
-                    .and_then(|a| self.described_arg(ns, desc, a, span)),
-            }),
+            Res::Extern(ExternRes::Type(ns, desc)) => {
+                if ns == "mirui" && desc.name == "Signal" && args.len() == 1 {
+                    match self.described_arg(ns, desc, &args[0], span) {
+                        Some(arg) => Ty::Extern(ExternTy {
+                            namespace: ns,
+                            desc,
+                            arg: Some(arg),
+                        }),
+                        None => Ty::Signal(Box::new(args[0].clone())),
+                    }
+                } else {
+                    Ty::Extern(ExternTy {
+                        namespace: ns,
+                        desc,
+                        arg: args
+                            .first()
+                            .and_then(|a| self.described_arg(ns, desc, a, span)),
+                    })
+                }
+            }
             Res::Extern(ExternRes::Model(namespace, desc)) => {
                 let expected = desc.generics.len();
                 let args = if expected == 0 {
@@ -1657,6 +1690,7 @@ impl<'a> Cx<'a> {
             | Ty::Option(t)
             | Ty::Vec(t)
             | Ty::Cow(t)
+            | Ty::Signal(t)
             | Ty::ModelList(t, _)
             | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => self.note_adts(t),

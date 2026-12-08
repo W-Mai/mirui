@@ -69,7 +69,13 @@ impl<'a> Layout<'a> {
         let d = depth + 1;
         Ok(match ty {
             Ty::Unit | Ty::Never => 0,
-            Ty::Bool | Ty::Char | Ty::String | Ty::Vec(_) | Ty::FnPtr(..) | Ty::Model(_) => 1,
+            Ty::Bool
+            | Ty::Char
+            | Ty::String
+            | Ty::Vec(_)
+            | Ty::Signal(_)
+            | Ty::FnPtr(..)
+            | Ty::Model(_) => 1,
             // Both staged (`(cap, Vec<..>)`) and registered handles (`(owner, child_idx)`)
             // for `ModelList`, `ModelMap`, and `ModelSet` occupy 2 slots.
             Ty::ModelList(..) | Ty::ModelMap(..) | Ty::ModelSet(..) => 2,

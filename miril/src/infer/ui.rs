@@ -69,7 +69,7 @@ impl FnCx<'_, '_> {
     /// any. Its `props` hold their values as they were given.
     pub fn compose_body(&mut self, block: &syn::Block, ret: &Ty, props: &BTreeSet<String>) -> Expr {
         let span = self.span(block);
-        let Some(tokens) = crate::hir::compose::ui_body(block) else {
+        let Some((ui_start, tokens)) = crate::hir::compose::ui_body_split(block) else {
             self.error(
                 codes::UNSUPPORTED_EXPR,
                 span,
@@ -81,7 +81,7 @@ impl FnCx<'_, '_> {
         if let Some(m) = self.cx.krate.block_module(span) {
             self.module = m;
         }
-        let prelude = &block.stmts[..block.stmts.len() - 1];
+        let prelude = &block.stmts[..ui_start];
         // Local items (`const`, `use`, `fn`, types) were collected into this
         // block's hidden module by `blocks.rs`; filter them before rewriting
         // runtime statements (rewriting changes spans).
@@ -100,8 +100,11 @@ impl FnCx<'_, '_> {
             .filter_map(|s| animated_let(s))
             .map(|(n, _)| n)
             .collect();
-        let tokens = self.animated_reads(prop_reads(tokens, props), &animated);
-        let tree = match crate::ui::parse_ui(tokens) {
+        let parts: Vec<proc_macro2::TokenStream> = tokens
+            .into_iter()
+            .map(|t| self.animated_reads(prop_reads(t, props), &animated))
+            .collect();
+        let tree = match crate::ui::parse_ui_parts(&parts) {
             Ok(tree) => tree,
             Err(e) => {
                 self.module = outer_module;
@@ -167,7 +170,9 @@ impl FnCx<'_, '_> {
             match node {
                 UiNodeIr::Widget(w) => {
                     let name = w.name.to_string();
-                    let niche = (!self.find_widget(&name))
+                    let is_known_widget =
+                        self.find_widget(&name) || self.find_local_component(&w.name).is_some();
+                    let niche = (!is_known_widget)
                         .then(|| self.cx.krate.niches.iter().find(|n| n.name == name))
                         .flatten()
                         .cloned();
@@ -232,7 +237,8 @@ impl FnCx<'_, '_> {
             return keys;
         }
         if let Some(UiNodeIr::Widget(w)) = nodes.first()
-            && self.find_widget(&w.name.to_string())
+            && (self.find_widget(&w.name.to_string())
+                || self.find_local_component(&w.name).is_some())
         {
             return keys;
         }
@@ -723,17 +729,32 @@ impl FnCx<'_, '_> {
         } else {
             syn::parse_quote_spanned!(base_syn.span()=> let __mirui_walk_src = #base_syn;)
         };
-        let var_stmt: syn::Stmt = match (yields_ref, enumerated) {
-            (true, true) => syn::parse_quote_spanned!(variable.span()=>
+        let elem_ty = match &inner {
+            Ty::Array(e, _) | Ty::Slice(e) | Ty::Vec(e) => Some(self.vars.resolve(e, &mut false)),
+            _ => None,
+        };
+        let needs_clone = !yields_ref
+            && elem_ty.as_ref().is_some_and(|e| {
+                !matches!(e, Ty::Str | Ty::Ref(false, _) | Ty::Error | Ty::Infer(_))
+                    && !self.cx.is_copy(e)
+            });
+        let var_stmt: syn::Stmt = match (yields_ref, enumerated, needs_clone) {
+            (true, true, _) => syn::parse_quote_spanned!(variable.span()=>
                 let #variable = (__mirui_walk_index as usize, &__mirui_walk_src[__mirui_walk_index as usize]);
             ),
-            (true, false) => syn::parse_quote_spanned!(variable.span()=>
+            (true, false, _) => syn::parse_quote_spanned!(variable.span()=>
                 let #variable = &__mirui_walk_src[__mirui_walk_index as usize];
             ),
-            (false, true) => syn::parse_quote_spanned!(variable.span()=>
+            (false, true, true) => syn::parse_quote_spanned!(variable.span()=>
+                let #variable = (__mirui_walk_index as usize, __mirui_walk_src[__mirui_walk_index as usize].clone());
+            ),
+            (false, false, true) => syn::parse_quote_spanned!(variable.span()=>
+                let #variable = __mirui_walk_src[__mirui_walk_index as usize].clone();
+            ),
+            (false, true, false) => syn::parse_quote_spanned!(variable.span()=>
                 let #variable = (__mirui_walk_index as usize, __mirui_walk_src[__mirui_walk_index as usize]);
             ),
-            (false, false) => syn::parse_quote_spanned!(variable.span()=>
+            (false, false, false) => syn::parse_quote_spanned!(variable.span()=>
                 let #variable = __mirui_walk_src[__mirui_walk_index as usize];
             ),
         };
@@ -1366,8 +1387,26 @@ impl FnCx<'_, '_> {
         if !lives.iter().any(|l| *l) {
             let mut args = Vec::new();
             for (((param, kind), ty), arg) in params.iter().zip(&tys).zip(&c.args) {
-                let value = self.expr(&arg.expr, Some(ty));
-                let value = self.coerce(value, ty);
+                let value = if matches!(kind, ComposeParamKind::Prop(_)) && *ty == Ty::String {
+                    let raw = self.expr(&arg.expr, None);
+                    if matches!(self.shallow(&raw.ty), Ty::Ref(false, ref inner) if matches!(**inner, Ty::Str))
+                    {
+                        let sp = raw.span;
+                        mk(
+                            ExprKind::Call {
+                                callee: Callee::Intrinsic("String::from".into()),
+                                args: vec![raw],
+                            },
+                            Ty::String,
+                            sp,
+                        )
+                    } else {
+                        self.coerce(raw, ty)
+                    }
+                } else {
+                    let value = self.expr(&arg.expr, Some(ty));
+                    self.coerce(value, ty)
+                };
                 let is_singleton_model = matches!(kind, ComposeParamKind::ModelRead(_))
                     && match ty {
                         Ty::Ref(_, inner) => match inner.as_ref() {
@@ -1427,10 +1466,10 @@ impl FnCx<'_, '_> {
             );
             return Vec::new();
         }
-        let Some(tokens) = crate::hir::compose::ui_body(&block) else {
+        let Some((ui_start, tokens)) = crate::hir::compose::ui_body_split(&block) else {
             return Vec::new();
         };
-        let has_runtime_prelude = block.stmts[..block.stmts.len() - 1]
+        let has_runtime_prelude = block.stmts[..ui_start]
             .iter()
             .any(|s| !matches!(s, syn::Stmt::Item(_)));
         if has_runtime_prelude {
@@ -1492,7 +1531,9 @@ impl FnCx<'_, '_> {
             });
         }
         let props = prop_params(&sig);
-        let tree = match crate::ui::parse_ui(prop_reads(tokens, &props)) {
+        let parts: Vec<proc_macro2::TokenStream> =
+            tokens.into_iter().map(|t| prop_reads(t, &props)).collect();
+        let tree = match crate::ui::parse_ui_parts(&parts) {
             Ok(tree) => tree,
             Err(e) => {
                 let at = Span::of(self.cx.def(def).file, e.span());
@@ -2065,10 +2106,31 @@ impl FnCx<'_, '_> {
             .any(|d| catalog.find_widget(d.namespace, name).is_some())
     }
 
+    /// A module-local `#[component]` struct resolved in the current module.
+    fn find_local_component(&self, name: &syn::Ident) -> Option<DefId> {
+        let seg = name.unraw().to_string();
+        match self
+            .cx
+            .res
+            .lookup_name(self.module, &seg, crate::resolve_names::Ns::Type)?
+        {
+            Res::Def(id)
+                if self.cx.def(id).kind == crate::hir::DefKind::Struct
+                    && self.cx.def(id).attrs.component =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
     fn ui_widget(&mut self, w: &WidgetNodeIr) -> Option<WidgetNode> {
         let name = w.name.to_string();
         let span = self.span(&w.name);
-        if !self.find_widget(&name) {
+        let local_comp = (!self.find_widget(&name))
+            .then(|| self.find_local_component(&w.name))
+            .flatten();
+        if !self.find_widget(&name) && local_comp.is_none() {
             self.error(
                 codes::UNRESOLVED_NAME,
                 span,
@@ -2102,7 +2164,7 @@ impl FnCx<'_, '_> {
                 );
                 continue;
             }
-            if !lowers(w, authored) {
+            if !lowers(w, authored, local_comp.is_some()) {
                 let at = Span::of(self.file, at);
                 let form = match authored.binding {
                     Binding::Static => "",
@@ -2142,6 +2204,7 @@ impl FnCx<'_, '_> {
             parent,
             entity,
             route.as_ref().map(|r| &r.0),
+            local_comp,
             &mut components,
             span,
         );
@@ -2187,6 +2250,34 @@ impl FnCx<'_, '_> {
                         });
                     }
                     continue;
+                }
+            }
+            // Fields of a module-local `#[component]` custom widget: static
+            // fields were already written into the attached struct; reactive
+            // fields update the component in place.
+            if let Some(comp_id) = local_comp {
+                match &authored.class {
+                    Class::Field => continue,
+                    Class::BoundField => {
+                        if let Some(update) = self.local_component_bound_field(
+                            comp_id,
+                            entity,
+                            &authored.name,
+                            authored.value,
+                            at,
+                        ) {
+                            props.push(UiProp {
+                                apply: PropApply::Call(
+                                    mirui_schema::prop::PropertyEffectRole::Display,
+                                ),
+                                value: update,
+                                reactive: true,
+                                layout: Vec::new(),
+                            });
+                        }
+                        continue;
+                    }
+                    _ => {}
                 }
             }
             let (reactive, prop) = match &authored.class {
@@ -2284,11 +2375,17 @@ impl FnCx<'_, '_> {
         let events = w
             .events
             .iter()
-            .filter(|e| create_page(e).is_none() && create_cell(e).is_none())
+            .filter(|e| !is_create_page_event(e) && create_cell(e).is_none())
             .filter_map(|e| self.ui_event(e, &w.name))
             .collect();
-        let pages = match (&route, w.events.iter().find_map(create_page)) {
-            (Some((route, _)), Some(c)) => self.page_build(c, route, span).map(Box::new),
+        let pages = match (&route, w.events.iter().find(|e| is_create_page_event(e))) {
+            (Some((route, _)), Some(e)) => {
+                if let Some(c) = create_page(e) {
+                    self.page_build(c, route, span).map(Box::new)
+                } else {
+                    self.page_build_named(e, route, span).map(Box::new)
+                }
+            }
             (None, Some(_)) => {
                 self.error(
                     codes::UNSUPPORTED_ITEM,
@@ -2361,10 +2458,14 @@ impl FnCx<'_, '_> {
             .authored()
             .map(|(a, _)| a)
             .find(|a| a.name == attr_name);
-        let annotated = match page_route(w)? {
-            PageRoute::Annotated(ty) => Some(self.lower_ty(&ty)),
-            PageRoute::Page(_) | PageRoute::Path(_) => None,
+        let annotated = match page_route(w) {
+            Some(PageRoute::Annotated(ty)) => Some(self.lower_ty(&ty)),
+            Some(PageRoute::Page(_) | PageRoute::Path(_)) => None,
+            None => self.named_create_page_route(w),
         };
+        if annotated.is_none() && attr.is_none() {
+            return None;
+        }
         let Some(attr) = attr else {
             return annotated.map(|ty| (ty, None));
         };
@@ -2510,7 +2611,7 @@ impl FnCx<'_, '_> {
             );
             return None;
         };
-        let (lets, tokens) = match &param {
+        let (lets, parts) = match &param {
             Some((param, _)) => {
                 let lets = lets
                     .into_iter()
@@ -2522,11 +2623,12 @@ impl FnCx<'_, '_> {
                             .unwrap_or(s)
                     })
                     .collect();
-                (lets, route_reads(tokens, param))
+                let parts = tokens.into_iter().map(|t| route_reads(t, param)).collect();
+                (lets, parts)
             }
             None => (lets, tokens),
         };
-        let tree = match crate::ui::parse_ui(tokens) {
+        let tree = match crate::ui::parse_ui_parts(&parts) {
             Ok(tree) => tree,
             Err(e) => {
                 self.error(codes::MACRO_EXPANSION, span, e.to_string());
@@ -2553,6 +2655,241 @@ impl FnCx<'_, '_> {
         };
         let nodes = self.ui_nodes(&tree.nodes);
         self.scopes.pop();
+        Some(PageBuild {
+            kind: ConstructionKind::CreatePage,
+            route: local,
+            binds,
+            nodes,
+        })
+    }
+
+    /// Resolve the route type `R` from a named `on CreatePage(handler::callback(..))`
+    /// whose `#[event]` handler takes `event!(CreatePage<R>)`.
+    fn named_create_page_route(&mut self, w: &WidgetNodeIr) -> Option<Ty> {
+        let e = w.events.iter().find(|e| is_create_page_event(e))?;
+        let path = handler_path(&e.callback)?;
+        let segs = crate::resolve_names::path_segments(&path);
+        let pr =
+            self.cx
+                .res
+                .resolve_segments(self.module, &segs, crate::resolve_names::Ns::Value)?;
+        if pr.consumed != segs.len() {
+            return None;
+        }
+        let Res::Def(def_id) = pr.res else {
+            return None;
+        };
+        let func = self.cx.krate.page_handlers.get(&def_id)?.clone();
+        let def = self.cx.def(def_id);
+        for input in &func.sig.inputs {
+            let syn::FnArg::Typed(pt) = input else {
+                continue;
+            };
+            let Ok(ComposeParamKind::Event(syn::Type::Path(tp))) = parse_role_type(&pt.ty) else {
+                continue;
+            };
+            let last = tp.path.segments.last()?;
+            if last.ident != "CreatePage" {
+                continue;
+            }
+            let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+                continue;
+            };
+            let Some(syn::GenericArgument::Type(route_ty)) = args.args.first() else {
+                continue;
+            };
+            return Some(self.cx.lower_ty(def.module, None, route_ty, def.file, None));
+        }
+        None
+    }
+
+    /// The pages of `on CreatePage(handler::callback(args..))`: resolves the
+    /// named `#[event]` handler, binds its call-site arguments, and lowers its
+    /// `ui!` body with `event.route()` rewritten to the route local.
+    fn page_build_named(
+        &mut self,
+        e: &EventHandlerIr,
+        route: &Ty,
+        span: Span,
+    ) -> Option<PageBuild> {
+        let (syn::Expr::Call(call), Some(path)) = (&e.callback, handler_path(&e.callback)) else {
+            let at = self.span(&e.callback);
+            self.error(
+                codes::UNSUPPORTED_EXPR,
+                at,
+                "a `CreatePage` handler must be an inline closure or `handler::callback(..)`",
+            );
+            return None;
+        };
+        let at = self.span(&call.func);
+        let segs = crate::resolve_names::path_segments(&path);
+        let Some(pr) = self
+            .cx
+            .res
+            .resolve_segments(self.module, &segs, crate::resolve_names::Ns::Value)
+            .filter(|pr| pr.consumed == segs.len())
+        else {
+            self.cx.res.report_unresolved(
+                &mut self.cx.diags,
+                at,
+                &segs.join("::"),
+                crate::resolve_names::Ns::Value,
+            );
+            return None;
+        };
+        let Res::Def(def_id) = pr.res else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                at,
+                format!("`{}` is not a `CreatePage` `#[event]` fn", segs.join("::")),
+            );
+            return None;
+        };
+        let Some(func) = self.cx.krate.page_handlers.get(&def_id).cloned() else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                at,
+                format!("`{}` is not a `CreatePage` `#[event]` fn", segs.join("::")),
+            );
+            return None;
+        };
+        let handler_def = self.cx.def(def_id);
+        let handler_module = handler_def.module;
+        let handler_file = handler_def.file;
+
+        let mut event_param: Option<syn::Ident> = None;
+        let mut extra_params: Vec<(String, Ty)> = Vec::new();
+        for input in &func.sig.inputs {
+            let syn::FnArg::Typed(pt) = input else {
+                continue;
+            };
+            let syn::Pat::Ident(pi) = pt.pat.as_ref() else {
+                continue;
+            };
+            let pname = pi.ident.unraw().to_string();
+            match parse_role_type(&pt.ty) {
+                Ok(ComposeParamKind::Event(_)) => {
+                    event_param = Some(pi.ident.clone());
+                }
+                Ok(ComposeParamKind::ModelRead(ty)) => {
+                    let mut lowered =
+                        self.cx
+                            .lower_ty(handler_module, None, &ty, handler_file, None);
+                    if let Ty::Model(ref mut m) = lowered {
+                        m.prepared = false;
+                    } else if self.cx.is_model_ty(&lowered) {
+                        lowered = Ty::Ref(false, Box::new(lowered));
+                    }
+                    extra_params.push((pname, lowered));
+                }
+                Ok(ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty)) => {
+                    let lowered = self
+                        .cx
+                        .lower_ty(handler_module, None, &ty, handler_file, None);
+                    extra_params.push((pname, lowered));
+                }
+                _ => {}
+            }
+        }
+        if call.args.len() != extra_params.len() {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                at,
+                format!(
+                    "`{}::callback` takes {} argument(s) but {} were supplied",
+                    segs.join("::"),
+                    extra_params.len(),
+                    call.args.len()
+                ),
+            );
+            return None;
+        }
+        // Evaluate call-site arguments in the caller's module & scope.
+        let mut arg_bindings: Vec<(String, LocalId, Stmt)> = Vec::new();
+        for (arg, (pname, pty)) in call.args.iter().zip(&extra_params) {
+            let value = match crate::hir::compose::model_arg(arg) {
+                Some(model) if matches!(pty, Ty::Ref(..)) => {
+                    let expr_str = match pty {
+                        Ty::Ref(_, inner) if matches!(**inner, Ty::Ref(..) | Ty::Model(_)) => {
+                            format!("&{model}")
+                        }
+                        _ => model,
+                    };
+                    let expr: syn::Expr = syn::parse_str(&expr_str).expect("identifier");
+                    self.expr(&expr, Some(pty))
+                }
+                _ => self.expr(arg, Some(pty)),
+            };
+            let value = self.coerce(value, pty);
+            let local = self.new_local(pname, pty.clone(), false, span);
+            let stmt = let_local(local, value, span);
+            arg_bindings.push((pname.clone(), local, stmt));
+        }
+
+        let Some((ui_start, tokens)) = crate::hir::compose::ui_body_split(&func.block) else {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "a `CreatePage` handler body is `let` statements and one `ui!`",
+                )
+                .help(
+                    "move statements that are not `let` bindings into an event handler or system",
+                ),
+            );
+            return None;
+        };
+        let lets: Vec<syn::Stmt> = func.block.stmts[..ui_start]
+            .iter()
+            .filter(|s| matches!(s, syn::Stmt::Local(_)))
+            .cloned()
+            .collect();
+        let (lets, parts) = match &event_param {
+            Some(param) => {
+                let lets = lets
+                    .into_iter()
+                    .map(|s| {
+                        let rewritten = route_reads(quote::quote!(#s), param);
+                        syn::parse2::<syn::Block>(quote::quote!({ #rewritten }))
+                            .ok()
+                            .and_then(|b| b.stmts.into_iter().next())
+                            .unwrap_or(s)
+                    })
+                    .collect();
+                let parts = tokens.into_iter().map(|t| route_reads(t, param)).collect();
+                (lets, parts)
+            }
+            None => (lets, tokens),
+        };
+        let tree = match crate::ui::parse_ui_parts(&parts) {
+            Ok(tree) => tree,
+            Err(e) => {
+                self.error(codes::MACRO_EXPANSION, span, e.to_string());
+                return None;
+            }
+        };
+
+        let outer_module = std::mem::replace(&mut self.module, handler_module);
+        let outer_file = std::mem::replace(&mut self.file, handler_file);
+        self.scopes.push(Vec::new());
+        let local = self.new_local("__mirui_route", route.clone(), false, span);
+        self.bind_name("__mirui_route", local);
+        let mut stmts = Vec::with_capacity(arg_bindings.len() + lets.len());
+        for (pname, arg_local, stmt) in arg_bindings {
+            stmts.push(stmt);
+            self.bind_name(&pname, arg_local);
+        }
+        for stmt in &lets {
+            if let syn::Stmt::Local(l) = stmt {
+                stmts.push(self.let_stmt(l));
+            }
+        }
+        let binds = (!stmts.is_empty())
+            .then(|| mk(ExprKind::Block(Block { stmts, tail: None }), Ty::Unit, span));
+        let nodes = self.ui_nodes(&tree.nodes);
+        self.scopes.pop();
+        self.module = outer_module;
+        self.file = outer_file;
         Some(PageBuild {
             kind: ConstructionKind::CreatePage,
             route: local,
@@ -2609,7 +2946,7 @@ impl FnCx<'_, '_> {
             unreachable!("EventPayload entry")
         };
         let payload_ty = self.cx.ty_from_ref(&event_desc.payload, span);
-        let tree = match crate::ui::parse_ui(tokens) {
+        let tree = match crate::ui::parse_ui_parts(&tokens) {
             Ok(tree) => tree,
             Err(e) => {
                 self.error(codes::MACRO_EXPANSION, span, e.to_string());
@@ -2667,6 +3004,7 @@ impl FnCx<'_, '_> {
     /// static `border_color` last, with the width it implies), the layout
     /// of the layout fields, the construction defaults, the component
     /// inserts, then attaching the widget to `parent`.
+    #[allow(clippy::too_many_arguments)]
     fn ui_build(
         &mut self,
         w: &WidgetNodeIr,
@@ -2674,6 +3012,7 @@ impl FnCx<'_, '_> {
         parent: LocalId,
         entity: LocalId,
         route: Option<&Ty>,
+        local_comp: Option<DefId>,
         components: &mut Vec<(DefId, Expr)>,
         span: Span,
     ) -> Vec<Expr> {
@@ -2852,7 +3191,13 @@ impl FnCx<'_, '_> {
             out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
-        out.extend(self.component_insert(w, plan, parent, entity, span));
+        if let Some(comp_id) = local_comp {
+            if let Some(val) = self.local_component_widget_value(w, plan, comp_id, span) {
+                components.push((comp_id, val));
+            }
+        } else {
+            out.extend(self.component_insert(w, plan, parent, entity, span));
+        }
         // A `PageView` / `NavigationStack` component, for its route type.
         if let Some(route) = route {
             let insert = if w.name == "NavigationStack" {
@@ -3170,6 +3515,102 @@ impl FnCx<'_, '_> {
             applied,
             initial,
         }))
+    }
+
+    /// Construct the initial struct value for a module-local `#[component]`
+    /// custom widget instantiated directly in `ui!`, using its named field
+    /// attributes and falling back to `Default::default()` for omitted fields.
+    fn local_component_widget_value(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        comp_id: DefId,
+        span: Span,
+    ) -> Option<Expr> {
+        let ident = &w.name;
+        let fields_shape = match &self.cx.def(comp_id).node {
+            ItemNode::Struct(s) => s.fields.clone(),
+            _ => return None,
+        };
+        let expr: syn::Expr = match &fields_shape {
+            syn::Fields::Unit => syn::parse_quote!(#ident),
+            syn::Fields::Unnamed(_) => {
+                syn::parse_quote!(<#ident as ::core::default::Default>::default())
+            }
+            syn::Fields::Named(named) => {
+                let mut given = BTreeSet::new();
+                let mut inits = Vec::new();
+                for (a, _) in plan.authored() {
+                    match &a.class {
+                        Class::Field => {
+                            let field_ident = quote::format_ident!("{}", a.name);
+                            let val = a.value;
+                            given.insert(a.name.clone());
+                            inits.push(quote::quote!(#field_ident: #val));
+                        }
+                        Class::BoundField => {
+                            let field_ident = quote::format_ident!("{}", a.name);
+                            let val = self.reactive_expr(a.value);
+                            given.insert(a.name.clone());
+                            inits.push(quote::quote!(#field_ident: #val));
+                        }
+                        _ => {}
+                    }
+                }
+                let all_given = named.named.iter().all(|f| {
+                    f.ident
+                        .as_ref()
+                        .is_some_and(|id| given.contains(&id.unraw().to_string()))
+                });
+                if all_given {
+                    syn::parse_quote!(#ident { #(#inits,)* })
+                } else {
+                    syn::parse_quote!(#ident { #(#inits,)* ..::core::default::Default::default() })
+                }
+            }
+        };
+        let ty = Ty::Adt(comp_id);
+        let value = self.expr(&expr, Some(&ty));
+        let _ = span;
+        Some(self.coerce(value, &ty))
+    }
+
+    /// Reactive field update for a `${ ... }` field on a module-local
+    /// `#[component]` custom widget: writes the field in place on `entity`.
+    fn local_component_bound_field(
+        &mut self,
+        comp_id: DefId,
+        entity: LocalId,
+        field_name: &str,
+        value: &syn::Expr,
+        span: Span,
+    ) -> Option<Expr> {
+        let (field_idx, field_ty) = {
+            let adt = self.cx.adt(comp_id)?;
+            let variant = adt.variants.first()?;
+            let (idx, field) = variant
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, f)| f.name == field_name)?;
+            (idx as u32, field.ty.clone())
+        };
+        let reactive = self.reactive_expr(value);
+        let rhs = self.expr_coerce(&reactive, &field_ty);
+        let row = mk(
+            ExprKind::ComponentRow {
+                entity,
+                comp: crate::thir::CompRef::Local(comp_id),
+            },
+            Ty::Ref(true, Box::new(Ty::Adt(comp_id))),
+            span,
+        );
+        let place = mk(ExprKind::Field(Box::new(row), field_idx), field_ty, span);
+        Some(mk(
+            ExprKind::Assign(Box::new(place), Box::new(rhs)),
+            Ty::Unit,
+            span,
+        ))
     }
 
     /// The component of a widget that is one (`ProgressBar`, `Slider`,
@@ -4531,7 +4972,7 @@ impl FnCx<'_, '_> {
 
 /// Whether the typed lowering applies attribute `a` of widget `w` as the
 /// native expansion does.
-fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
+fn lowers(w: &WidgetNodeIr, a: &Authored<'_>, is_local_comp: bool) -> bool {
     use mirui_schema::style::StyleTarget;
     match (&a.binding, &a.class) {
         (Binding::Static, Class::Style(spec)) => match spec.target {
@@ -4542,7 +4983,7 @@ fn lowers(w: &WidgetNodeIr, a: &Authored<'_>) -> bool {
         (Binding::Static, Class::ComponentSetter | Class::Capacity { preedit: true }) => {
             component_widget(w)
         }
-        (Binding::Static, Class::Field) if described_widget(w) => true,
+        (Binding::Static, Class::Field) if is_local_comp || described_widget(w) => true,
         (Binding::Static, Class::Field) => {
             has_label(w)
                 || component_widget(w)
@@ -4815,6 +5256,12 @@ fn rewrite_bubble_returns(expr: &mut Expr, bubble: crate::thir::ExternTy, preven
         }
         _ => {}
     }
+}
+
+/// Whether `e` is an `on CreatePage(...)` binding (inline closure or named
+/// `handler::callback(...)`).
+fn is_create_page_event(e: &EventHandlerIr) -> bool {
+    e.qualifier.is_none() && e.name == "CreatePage" && e.options.is_empty()
 }
 
 /// `handler` of `handler::callback(..)` (including module-qualified paths like

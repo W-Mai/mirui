@@ -102,6 +102,7 @@ pub(crate) fn subst(ty: &Ty, args: &[Ty]) -> Ty {
         Ty::Option(t) => Ty::Option(Box::new(s(t))),
         Ty::Vec(t) => Ty::Vec(Box::new(s(t))),
         Ty::Cow(t) => Ty::Cow(Box::new(s(t))),
+        Ty::Signal(t) => Ty::Signal(Box::new(s(t))),
         Ty::ModelList(t, h) => Ty::ModelList(Box::new(s(t)), *h),
         Ty::ModelMap(k, v, h) => Ty::ModelMap(Box::new(s(k)), Box::new(s(v)), *h),
         Ty::ModelSet(k, h) => Ty::ModelSet(Box::new(s(k)), *h),
@@ -138,7 +139,8 @@ pub(crate) fn impl_matches(pattern: &Ty, ty: &Ty) -> bool {
             (Ty::Slice(x), Ty::Slice(y))
             | (Ty::Option(x), Ty::Option(y))
             | (Ty::Vec(x), Ty::Vec(y))
-            | (Ty::Cow(x), Ty::Cow(y)) => go(x, y, inner),
+            | (Ty::Cow(x), Ty::Cow(y))
+            | (Ty::Signal(x), Ty::Signal(y)) => go(x, y, inner),
             (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && go(x, y, inner),
             (Ty::ModelMap(k1, v1, h1), Ty::ModelMap(k2, v2, h2)) => {
                 h1 == h2 && go(k1, k2, inner) && go(v1, v2, inner)
@@ -550,6 +552,7 @@ fn rename_ty(
         | Ty::Option(t)
         | Ty::Vec(t)
         | Ty::Cow(t)
+        | Ty::Signal(t)
         | Ty::ModelList(t, _)
         | Ty::ModelSet(t, _)
         | Ty::Range(t, _) => go(t),

@@ -148,6 +148,9 @@ pub(super) struct FnCx<'m, 'p> {
     ret_slots: u16,
     locals_ty: Vec<Ty>,
     model_self: Option<ModelSelf>,
+    /// Whether any function parameter is `&mut M` for a module `#[model]`
+    /// (e.g., `ModelCodec::apply(&self, model: &mut M, prepared: M)`).
+    has_mut_model_param: bool,
     /// Query cursors open at this point (cursor `i` is the `i`-th
     /// enclosing query loop).
     queries: u8,
@@ -178,6 +181,11 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
             dynamic,
             result: matches!(def.ret, Ty::Result(..)),
         });
+    let has_mut_model_param = body.params.iter().any(|l| {
+        body.locals
+            .get(l.0 as usize)
+            .is_some_and(|d| matches!(&d.ty, Ty::Ref(true, _)) && m.handle_model(&d.ty).is_some())
+    });
     let mut order: Vec<LocalId> = body.params.clone();
     let mut non_params: Vec<LocalId> = (0..body.locals.len() as u32)
         .map(LocalId)
@@ -235,6 +243,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         ret_slots,
         locals_ty: body.locals.iter().map(|l| l.ty.clone()).collect(),
         model_self,
+        has_mut_model_param,
         queries: 0,
         dyn_scratch,
         comp_writebacks: Vec::new(),
@@ -286,6 +295,7 @@ pub(super) fn compile_role_entry(
         ret_slots: outer_ret,
         locals_ty: Vec::new(),
         model_self: None,
+        has_mut_model_param: false,
         queries: 0,
         dyn_scratch: None,
         comp_writebacks: Vec::new(),
@@ -348,6 +358,7 @@ pub(super) fn compile_model_init(
         ret_slots: 0,
         locals_ty: Vec::new(),
         model_self: None,
+        has_mut_model_param: false,
         queries: 0,
         dyn_scratch: None,
         comp_writebacks: Vec::new(),
@@ -589,7 +600,14 @@ impl FnCx<'_, '_> {
     /// Turn a place into a reference value on the stack.
     pub fn place_ref(&mut self, p: Place) -> R {
         match p {
-            Place::Local(o) => self.emit(Inst::new(Op::LocalRef, 0, o), 0, 1),
+            Place::Local(o) => {
+                // Zero-sized locals/temps may sit at offset == next_local; ensure
+                // the frame includes slot `o` so `LocalRef(o)` passes verification.
+                if u32::from(o) >= self.next_local.get() {
+                    self.next_local.set(u32::from(o) + 1);
+                }
+                self.emit(Inst::new(Op::LocalRef, 0, o), 0, 1)
+            }
             Place::Const(o) => self.emit(Inst::new(Op::ConstRef, 0, o), 0, 1),
             Place::Ref(k) => self.ref_add(k),
             Place::Model { selector, field } => {
@@ -768,7 +786,7 @@ impl FnCx<'_, '_> {
             Place::Local(o) => self.store_local(o, n),
             Place::Const(_) => Err("assignment to a constant or static place".into()),
             Place::Model { .. } | Place::Boxed { .. }
-                if !self.model_self.is_some_and(|ms| ms.mutable) =>
+                if !self.model_self.is_some_and(|ms| ms.mutable) && !self.has_mut_model_param =>
             {
                 Err("a model changes through its methods".into())
             }
@@ -1383,6 +1401,11 @@ impl FnCx<'_, '_> {
             ExprKind::Binary(op, a, b) => self.binary(*op, a, b, &e.ty),
             ExprKind::Logic(op, a, b) => self.logic(*op, a, b),
             ExprKind::Assign(lhs, rhs) => {
+                if let Some(adt) = self.model_of(lhs)
+                    && matches!(rhs.ty, Ty::Adt(r) if r == adt)
+                {
+                    return self.assign_model_value(lhs, adt, rhs);
+                }
                 let n = self.slots(&lhs.ty)?;
                 let p = self.place_mut(lhs)?;
                 self.expr_n(rhs, n)?;
@@ -2011,6 +2034,19 @@ impl FnCx<'_, '_> {
                     self.emit(Inst::op(Op::Pop), 1, 0)?;
                 }
                 Ok(())
+            }
+            Callee::Intrinsic(name) if name == "slice::try_into_array" => {
+                let Ty::Result(ok, _) = ret else {
+                    return Err("`slice::try_into_array` expects a `Result<[T; N], _>`".into());
+                };
+                let Ty::Array(_, n) = ok.as_ref() else {
+                    return Err(
+                        "`[T]::try_into` currently only converts to fixed-size arrays `[T; N]`"
+                            .into(),
+                    );
+                };
+                self.push_u32(*n)?;
+                self.intrinsic(name, p16 + 1, rets)
             }
             Callee::Intrinsic(name) if name == "Vec::from_array" => {
                 let (elem, owns) = self.vec_elem(ret)?;
@@ -2661,6 +2697,49 @@ impl FnCx<'_, '_> {
     /// A shared borrow of a whole module component row: a reference to a
     /// copy of its fields, as a shared borrow of a boxed model field reads
     /// an unpacked copy.
+    fn assign_model_value(&mut self, lhs: &Expr, adt: miril::hir::DefId, rhs: &Expr) -> R {
+        let (dynamic, static_selector, field_slots) = {
+            let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
+            (slots.dynamic, slots.selector, slots.fields.clone())
+        };
+        let selector = if dynamic {
+            self.dynamic_selector(lhs)?
+        } else {
+            self.model_effects(lhs)?;
+            static_selector
+        };
+        let total = self.slots(&rhs.ty)?;
+        self.expr_n(rhs, total)?;
+        let temp = self.alloc_temp(total)?;
+        self.store_local(temp, total)?;
+        let declared = self.m.adt_field_count(adt);
+        for (i, slot) in field_slots.iter().enumerate().take(declared) {
+            let Some(field) = *slot else {
+                continue;
+            };
+            let fty = self.m.adt_field_ty(adt, i as u32).ok_or("model field")?;
+            let fn_slots = self.slots(&fty)?;
+            let foff = self.m.layout.field_offset(&rhs.ty, 0, i as u32)?;
+            self.load(Place::Local(temp + foff), fn_slots, 0)?;
+            let dst = match self.m.repr(&fty) {
+                Ok(super::boundary::Repr::Direct) | Err(_) => Place::Model { selector, field },
+                Ok(r) => {
+                    let repr =
+                        u16::try_from(self.m.reprs.len()).map_err(|_| "too many boxed fields")?;
+                    self.m.reprs.push(r);
+                    Place::Boxed {
+                        selector,
+                        field,
+                        repr,
+                        off: 0,
+                    }
+                }
+            };
+            self.store(dst, fn_slots)?;
+        }
+        Ok(())
+    }
+
     fn row_copy_ref(&mut self, entity: LocalId, adt: miril::hir::DefId) -> R {
         for i in 0..self.m.adt_field_count(adt) {
             let ty = self.m.adt_field_ty(adt, i as u32).ok_or("struct field")?;
@@ -2834,6 +2913,7 @@ fn by_value_ref(t: &Ty) -> Option<&Ty> {
 fn opaque(t: &Ty) -> bool {
     matches!(t, Ty::Extern(x) if matches!(x.desc.kind, mirui_schema::api::TypeKind::Opaque { .. }))
         || matches!(t, Ty::Model(m) if !m.prepared)
+        || matches!(t, Ty::Signal(_))
 }
 
 /// The description of an erased native callable: one with type

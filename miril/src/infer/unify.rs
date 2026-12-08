@@ -114,6 +114,7 @@ impl Vars {
             Ty::Option(t) => Ty::Option(Box::new(self.resolve(t, unresolved))),
             Ty::Vec(t) => Ty::Vec(Box::new(self.resolve(t, unresolved))),
             Ty::Cow(t) => Ty::Cow(Box::new(self.resolve(t, unresolved))),
+            Ty::Signal(t) => Ty::Signal(Box::new(self.resolve(t, unresolved))),
             Ty::ModelList(t, h) => Ty::ModelList(Box::new(self.resolve(t, unresolved)), *h),
             Ty::ModelMap(k, v, h) => Ty::ModelMap(
                 Box::new(self.resolve(k, unresolved)),
@@ -147,6 +148,7 @@ impl Vars {
             | Ty::Option(t)
             | Ty::Vec(t)
             | Ty::Cow(t)
+            | Ty::Signal(t)
             | Ty::ModelList(t, _)
             | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => self.occurs(v, &t),
@@ -227,7 +229,8 @@ impl Vars {
             (Ty::Slice(x), Ty::Slice(y))
             | (Ty::Option(x), Ty::Option(y))
             | (Ty::Vec(x), Ty::Vec(y))
-            | (Ty::Cow(x), Ty::Cow(y)) => self.unify(x, y),
+            | (Ty::Cow(x), Ty::Cow(y))
+            | (Ty::Signal(x), Ty::Signal(y)) => self.unify(x, y),
             (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && self.unify(x, y),
             (Ty::ModelMap(k1, v1, h1), Ty::ModelMap(k2, v2, h2)) => {
                 h1 == h2 && self.unify(k1, k2) && self.unify(v1, v2)

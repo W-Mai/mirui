@@ -18,6 +18,9 @@ impl FnCx<'_, '_> {
         if let Some(e) = self.component_read_test(m) {
             return e;
         }
+        if let Some(e) = self.query_get_value(m) {
+            return e;
+        }
         if let Some(e) = self.command_call(m) {
             return e;
         }
@@ -433,6 +436,28 @@ impl FnCx<'_, '_> {
                     _ => {}
                 }
             }
+            // `&[T]::try_into` -> `Result<[T; N], ()>`.
+            if name == "try_into"
+                && args.is_empty()
+                && let Ty::Ref(false, inner) = &t
+                && let inner_ty = self.shallow(inner)
+                && let Ty::Slice(elem) | Ty::Array(elem, _) = &inner_ty
+            {
+                let slice_ty = Ty::Ref(false, Box::new(Ty::Slice(elem.clone())));
+                let slice_val = self.coerce(cur, &slice_ty);
+                let ok_ty = match expected.map(|e| self.shallow(e)) {
+                    Some(Ty::Result(ok, _)) => *ok,
+                    _ => self.vars.general(),
+                };
+                return mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("slice::try_into_array".into()),
+                        args: vec![slice_val],
+                    },
+                    Ty::Result(Box::new(ok_ty), Box::new(Ty::Unit)),
+                    span,
+                );
+            }
             // `From<T> for T`: `x.into()` where the target is `x`'s own type.
             if name == "into"
                 && args.is_empty()
@@ -569,6 +594,56 @@ impl FnCx<'_, '_> {
                     && self.cx.extern_method(x, "get_untracked").is_some()
                 {
                     return self.signal_update(cur, f, span);
+                }
+                if let Ty::Signal(elem) = &t {
+                    match (name, args) {
+                        ("get" | "get_untracked", []) => {
+                            let r = self.autoref(cur, false);
+                            let intrinsic = if name == "get" {
+                                "Signal::get_any"
+                            } else {
+                                "Signal::get_untracked_any"
+                            };
+                            return mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic(intrinsic.into()),
+                                    args: vec![r],
+                                },
+                                (**elem).clone(),
+                                span,
+                            );
+                        }
+                        ("set", [val]) => {
+                            let r = self.autoref(cur, false);
+                            let v = self.expr_coerce(val, elem);
+                            return mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic("Signal::set_any".into()),
+                                    args: vec![r, v],
+                                },
+                                Ty::Unit,
+                                span,
+                            );
+                        }
+                        ("clone", []) => {
+                            let r = self.autoref(cur, false);
+                            return mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic("Signal::clone_any".into()),
+                                    args: vec![r],
+                                },
+                                t.clone(),
+                                span,
+                            );
+                        }
+                        ("update", [f]) => {
+                            return self.signal_update(cur, f, span);
+                        }
+                        ("with", [f]) => {
+                            return self.signal_with(cur, f, expected, span);
+                        }
+                        _ => {}
+                    }
                 }
             }
             // Auto-deref.
@@ -3105,6 +3180,33 @@ impl FnCx<'_, '_> {
         self.with_bindings(vec![(s, signal, false)], &body, Some(&Ty::Unit), span)
     }
 
+    /// `signal.with(f)` for type-erased `Signal<T>`: subscribes via `get()`,
+    /// passes `&T` to `f`, and returns its result.
+    fn signal_with(
+        &mut self,
+        signal: Expr,
+        f: &syn::Expr,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let sp = proc_macro2::Span::call_site();
+        let value = quote::quote_spanned!(sp=> &__mirui_value);
+        let inlined = match super::builtin::inline_call(f, &[value], sp) {
+            Ok(e) => e,
+            Err(message) => {
+                self.error(codes::TYPE_MISMATCH, span, message);
+                return err_expr(span);
+            }
+        };
+        let s = proc_macro2::Ident::new("__mirui_signal", sp);
+        let signal = self.autoref(signal, false);
+        let body: syn::Expr = syn::parse_quote_spanned!(sp=> {
+            let __mirui_value = #s.get();
+            #inlined
+        });
+        self.with_bindings(vec![(s, signal, false)], &body, expected, span)
+    }
+
     /// `Clone::clone(&x)` and friends on built-in Copy types.
     pub fn builtin_trait_call(
         &mut self,
@@ -3140,6 +3242,16 @@ impl FnCx<'_, '_> {
                 return Some(mk(
                     ExprKind::Call {
                         callee: Callee::Intrinsic("Vec::clone".into()),
+                        args: vec![r],
+                    },
+                    self_ty.clone(),
+                    span,
+                ));
+            }
+            if let Ty::Signal(_) = self_ty {
+                return Some(mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("Signal::clone_any".into()),
                         args: vec![r],
                     },
                     self_ty.clone(),
@@ -3773,9 +3885,20 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
-            // `Option::is_some(&x)` / `Vec::len(&v)` / `Cow::as_ref(&c)`: a method called by its
-            // path, the first argument its receiver.
-            (Ty::Option(_) | Ty::Vec(_) | Ty::Cow(_), _) if !args.is_empty() => {
+            (Ty::Signal(elem), "new") if args.len() == 1 => {
+                let v = self.expr_coerce(args[0], elem);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("Signal::new_any".into()),
+                        args: vec![v],
+                    },
+                    Ty::Signal(elem.clone()),
+                    span,
+                )
+            }
+            // `Option::is_some(&x)` / `Vec::len(&v)` / `Cow::as_ref(&c)` / `Signal::get(&s)`:
+            // a method called by its path, the first argument its receiver.
+            (Ty::Option(_) | Ty::Vec(_) | Ty::Cow(_) | Ty::Signal(_), _) if !args.is_empty() => {
                 let recv = args[0];
                 let rest = &args[1..];
                 let method = syn::Ident::new(name, syn::spanned::Spanned::span(recv));
@@ -3800,6 +3923,8 @@ pub(crate) const MUT_SLICE_METHODS: &[&str] = &[
     "swap",
     "fill",
     "reverse",
+    "rotate_left",
+    "rotate_right",
     "sort",
     "sort_unstable",
     "sort_by",

@@ -119,6 +119,8 @@ pub enum Ty {
     Vec(Box<Ty>),
     /// `Cow<'static, [T]>`: tag 0 = `Borrowed(&'static [T])`, tag 1 = `Owned(Vec<T>)`.
     Cow(Box<Ty>),
+    /// Type-erased `mirui::core::reactive::Signal<T>` for arbitrary module value types.
+    Signal(Box<Ty>),
     FnPtr(Vec<Ty>, Box<Ty>),
     Extern(ExternTy),
     Model(ModelTy),
@@ -181,6 +183,7 @@ impl Ty {
             | Ty::Option(t)
             | Ty::Vec(t)
             | Ty::Cow(t)
+            | Ty::Signal(t)
             | Ty::ModelList(t, _)
             | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => t.contains_infer(),
@@ -202,6 +205,7 @@ impl Ty {
             | Ty::Option(t)
             | Ty::Vec(t)
             | Ty::Cow(t)
+            | Ty::Signal(t)
             | Ty::ModelList(t, _)
             | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => t.contains_opaque(),
@@ -222,6 +226,7 @@ impl Ty {
             | Ty::Option(t)
             | Ty::Vec(t)
             | Ty::Cow(t)
+            | Ty::Signal(t)
             | Ty::ModelList(t, _)
             | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => t.contains_error(),
@@ -277,6 +282,7 @@ impl fmt::Display for Ty {
             Ty::Result(a, b) => write!(f, "Result<{a}, {b}>"),
             Ty::Vec(t) => write!(f, "Vec<{t}>"),
             Ty::Cow(t) => write!(f, "Cow<'static, [{t}]>"),
+            Ty::Signal(t) => write!(f, "Signal<{t}>"),
             Ty::FnPtr(ps, r) => {
                 write!(f, "fn(")?;
                 for (i, t) in ps.iter().enumerate() {

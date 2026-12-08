@@ -659,6 +659,36 @@ impl Ord for {ty} {{
             ty.to_string()
         },
     );
+    // Unsigned signed-delta arithmetic (`saturating_add_signed`, `checked_add_signed`, `wrapping_add_signed`).
+    if !signed {
+        let sty = ty.replacen('u', "i", 1);
+        let _ = write!(
+            out,
+            r#"
+impl {ty} {{
+    pub const fn checked_add_signed(self, rhs: {sty}) -> Option<{ty}> {{
+        if rhs >= 0 {{
+            self.checked_add(rhs as {ty})
+        }} else {{
+            let mag = if rhs == {sty}::MIN {{ (1 as {ty}) << ({bits} - 1) }} else {{ (-rhs) as {ty} }};
+            self.checked_sub(mag)
+        }}
+    }}
+    pub const fn saturating_add_signed(self, rhs: {sty}) -> {ty} {{
+        if rhs >= 0 {{
+            self.saturating_add(rhs as {ty})
+        }} else {{
+            let mag = if rhs == {sty}::MIN {{ (1 as {ty}) << ({bits} - 1) }} else {{ (-rhs) as {ty} }};
+            self.saturating_sub(mag)
+        }}
+    }}
+    pub const fn wrapping_add_signed(self, rhs: {sty}) -> {ty} {{
+        self.wrapping_add(rhs as {ty})
+    }}
+}}
+"#
+        );
+    }
     // Byte order conversions; `isize` / `usize` are 64 bits natively.
     if !ty.ends_with("size") {
         let n = bits / 8;

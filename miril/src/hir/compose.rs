@@ -95,9 +95,9 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches
                     _ => false,
                 }
         })
-        && ui_body(&f.block).is_some_and(|tokens| {
+        && ui_body(&f.block).is_some_and(|parts| {
             let cx = Cx::new(f, locals, described, niches);
-            crate::ui::parse_ui(tokens)
+            crate::ui::parse_ui_parts(&parts)
                 .is_ok_and(|tree| tree.root.is_none() && cx.nodes(&tree.nodes))
         })
 }
@@ -147,7 +147,7 @@ fn ui_tail_tokens(expr: &syn::Expr) -> Option<proc_macro2::TokenStream> {
                 _ => None,
             }
         }
-        syn::Expr::If(i) => {
+        syn::Expr::If(i) if !matches!(i.cond.as_ref(), syn::Expr::Let(_)) => {
             let cond = &i.cond;
             let then_tokens = ui_branch_tokens(&i.then_branch)?;
             let else_part = match &i.else_branch {
@@ -174,35 +174,92 @@ fn ui_tail_tokens(expr: &syn::Expr) -> Option<proc_macro2::TokenStream> {
     }
 }
 
-fn ui_branch_tokens(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
-    if block.stmts.len() != 1 {
-        return None;
-    }
-    match &block.stmts[0] {
+fn ui_stmt_tokens(stmt: &syn::Stmt) -> Option<proc_macro2::TokenStream> {
+    match stmt {
         syn::Stmt::Macro(m) => ui_macro_tokens(&m.mac),
         syn::Stmt::Expr(e, _) => ui_tail_tokens(e),
+        syn::Stmt::Local(l)
+            if matches!(l.pat, syn::Pat::Wild(_))
+                && l.init.as_ref().is_some_and(|i| i.diverge.is_none()) =>
+        {
+            ui_tail_tokens(&l.init.as_ref()?.expr)
+        }
         _ => None,
     }
 }
 
-/// The tokens of the `ui!` the block ends in (directly or via `if`/`match`),
-/// after prelude `let` bindings (with an initializer and no `else`) and local
-/// items (`const`/`use`/`fn`/types), which run once when the compose is
-/// mounted.
-pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
-    let (stmt, prelude) = block.stmts.split_last()?;
-    if !prelude.iter().all(|s| match s {
+fn ui_branch_tokens(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
+    if block.stmts.is_empty() {
+        return None;
+    }
+    let mut combined = proc_macro2::TokenStream::new();
+    for stmt in &block.stmts {
+        combined.extend(ui_stmt_tokens(stmt)?);
+    }
+    Some(combined)
+}
+
+/// Split a compose block into `(prelude_len, ui_parts)`: leading `let`
+/// bindings (with an initializer and no `else`) and local items, followed by
+/// one or more `ui!` statements (directly, via `if`/`match`, `let _ = ui!`,
+/// or `let e = ui! { .. }; e`).
+pub fn ui_body_split(block: &syn::Block) -> Option<(usize, Vec<proc_macro2::TokenStream>)> {
+    let stmts = &block.stmts;
+    if stmts.is_empty() {
+        return None;
+    }
+    // `...; let e = ui! { ... }; e`
+    if stmts.len() >= 2
+        && let syn::Stmt::Expr(syn::Expr::Path(p), None) = &stmts[stmts.len() - 1]
+        && let Some(ret_ident) = p.path.get_ident()
+        && let syn::Stmt::Local(l) = &stmts[stmts.len() - 2]
+        && let syn::Pat::Ident(pi) = &l.pat
+        && pi.subpat.is_none()
+        && pi.ident == *ret_ident
+        && let Some(init) = l.init.as_ref().filter(|i| i.diverge.is_none())
+        && let Some(tokens) = ui_tail_tokens(&init.expr)
+    {
+        let start = stmts.len() - 2;
+        let prelude_ok = stmts[..start].iter().all(|s| match s {
+            syn::Stmt::Local(l) => l.init.as_ref().is_some_and(|i| i.diverge.is_none()),
+            syn::Stmt::Item(_) => true,
+            _ => false,
+        });
+        if prelude_ok {
+            return Some((start, vec![tokens]));
+        }
+    }
+    // Trailing run of 1+ `ui!` statements after `let` / item prelude.
+    let mut ui_start = stmts.len();
+    let mut parts: Vec<proc_macro2::TokenStream> = Vec::new();
+    while ui_start > 0 {
+        if let Some(tokens) = ui_stmt_tokens(&stmts[ui_start - 1]) {
+            parts.push(tokens);
+            ui_start -= 1;
+        } else {
+            break;
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    if !stmts[..ui_start].iter().all(|s| match s {
         syn::Stmt::Local(l) => l.init.as_ref().is_some_and(|i| i.diverge.is_none()),
         syn::Stmt::Item(_) => true,
         _ => false,
     }) {
         return None;
     }
-    match stmt {
-        syn::Stmt::Macro(m) => ui_macro_tokens(&m.mac),
-        syn::Stmt::Expr(e, _) => ui_tail_tokens(e),
-        _ => None,
-    }
+    parts.reverse();
+    Some((ui_start, parts))
+}
+
+/// The token streams of the `ui!` statements the block ends in (directly or
+/// via `if`/`match`), after prelude `let` bindings (with an initializer and no
+/// `else`) and local items (`const`/`use`/`fn`/types), which run once when the
+/// compose is mounted.
+pub fn ui_body(block: &syn::Block) -> Option<Vec<proc_macro2::TokenStream>> {
+    ui_body_split(block).map(|(_, parts)| parts)
 }
 
 impl<'a> Cx<'a> {
@@ -480,17 +537,17 @@ impl Cx<'_> {
     /// whose body is optional `let` statements and one `ui!` tree typed code
     /// builds, reading the parameter only as `ev.route()`.
     fn pages(&self, c: &syn::ExprClosure) -> bool {
-        let Some((param, lets, tokens)) = page_closure(c) else {
+        let Some((param, lets, parts)) = page_closure(c) else {
             return false;
         };
-        let Ok(tree) = crate::ui::parse_ui(tokens.clone()) else {
+        let Ok(tree) = crate::ui::parse_ui_parts(&parts) else {
             return false;
         };
         if let Some((param, _)) = &param
             && (!lets
                 .iter()
                 .all(|s| reads_only_route(&quote::quote!(#s), param))
-                || !reads_only_route(&tokens, param))
+                || !parts.iter().all(|tokens| reads_only_route(tokens, param)))
         {
             return false;
         }
@@ -504,10 +561,10 @@ impl Cx<'_> {
     /// whose body is optional `let` statements and one `ui!` tree typed code
     /// builds.
     fn cells(&self, c: &syn::ExprClosure) -> bool {
-        let Some((_, _, tokens)) = cell_closure(c) else {
+        let Some((_, _, parts)) = cell_closure(c) else {
             return false;
         };
-        let Ok(tree) = crate::ui::parse_ui(tokens) else {
+        let Ok(tree) = crate::ui::parse_ui_parts(&parts) else {
             return false;
         };
         self.in_page.set(true);
@@ -780,7 +837,11 @@ pub fn create_cell(e: &EventHandlerIr) -> Option<&syn::ExprClosure> {
 /// statements, and the tokens of the one `ui!` its body ends in.
 pub fn cell_closure(
     c: &syn::ExprClosure,
-) -> Option<(Option<syn::Ident>, Vec<syn::Stmt>, proc_macro2::TokenStream)> {
+) -> Option<(
+    Option<syn::Ident>,
+    Vec<syn::Stmt>,
+    Vec<proc_macro2::TokenStream>,
+)> {
     if c.asyncness.is_some()
         || c.constness.is_some()
         || c.movability.is_some()
@@ -790,9 +851,9 @@ pub fn cell_closure(
         return None;
     }
     if let Some(block) = desugared_event_block(c) {
-        let tokens = ui_body(block)?;
-        let lets = block.stmts[..block.stmts.len() - 1].to_vec();
-        return Some((None, lets, tokens));
+        let (ui_start, parts) = ui_body_split(block)?;
+        let lets = block.stmts[..ui_start].to_vec();
+        return Some((None, lets, parts));
     }
     let param = match c.inputs.iter().collect::<Vec<_>>()[..] {
         [] | [syn::Pat::Wild(_)] => None,
@@ -812,12 +873,12 @@ pub fn cell_closure(
     };
     match c.body.as_ref() {
         syn::Expr::Block(b) if b.attrs.is_empty() => {
-            let tokens = ui_body(&b.block)?;
-            let lets = b.block.stmts[..b.block.stmts.len() - 1].to_vec();
-            Some((param, lets, tokens))
+            let (ui_start, parts) = ui_body_split(&b.block)?;
+            let lets = b.block.stmts[..ui_start].to_vec();
+            Some((param, lets, parts))
         }
         syn::Expr::Macro(m) if m.mac.path.is_ident("ui") => {
-            Some((param, Vec::new(), m.mac.tokens.clone()))
+            Some((param, Vec::new(), vec![m.mac.tokens.clone()]))
         }
         _ => None,
     }
@@ -852,7 +913,11 @@ pub fn create_page(e: &EventHandlerIr) -> Option<&syn::ExprClosure> {
 /// statements, and the tokens of the one `ui!` its body ends in.
 pub fn page_closure(
     c: &syn::ExprClosure,
-) -> Option<(Option<PageParam>, Vec<syn::Stmt>, proc_macro2::TokenStream)> {
+) -> Option<(
+    Option<PageParam>,
+    Vec<syn::Stmt>,
+    Vec<proc_macro2::TokenStream>,
+)> {
     if c.asyncness.is_some()
         || c.constness.is_some()
         || c.movability.is_some()
@@ -862,9 +927,9 @@ pub fn page_closure(
         return None;
     }
     if let Some(block) = desugared_event_block(c) {
-        let tokens = ui_body(block)?;
-        let lets = block.stmts[..block.stmts.len() - 1].to_vec();
-        return Some((None, lets, tokens));
+        let (ui_start, parts) = ui_body_split(block)?;
+        let lets = block.stmts[..ui_start].to_vec();
+        return Some((None, lets, parts));
     }
     let param = match c.inputs.iter().collect::<Vec<_>>()[..] {
         [] | [syn::Pat::Wild(_)] => None,
@@ -881,12 +946,12 @@ pub fn page_closure(
     };
     match c.body.as_ref() {
         syn::Expr::Block(b) if b.attrs.is_empty() => {
-            let tokens = ui_body(&b.block)?;
-            let lets = b.block.stmts[..b.block.stmts.len() - 1].to_vec();
-            Some((param, lets, tokens))
+            let (ui_start, parts) = ui_body_split(&b.block)?;
+            let lets = b.block.stmts[..ui_start].to_vec();
+            Some((param, lets, parts))
         }
         syn::Expr::Macro(m) if m.mac.path.is_ident("ui") => {
-            Some((param, Vec::new(), m.mac.tokens.clone()))
+            Some((param, Vec::new(), vec![m.mac.tokens.clone()]))
         }
         _ => None,
     }

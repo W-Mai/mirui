@@ -97,15 +97,30 @@ impl FnCx<'_, '_> {
     /// else through the `From` impls of `T` the catalog describes.
     pub(crate) fn native_into_arg(&mut self, a: &syn::Expr, target: &TyRef, span: Span) -> Expr {
         let t = self.cx.ty_from_ref(target, span);
-        if t == Ty::String
-            && let syn::Expr::Lit(syn::ExprLit {
+        if t == Ty::String {
+            if let syn::Expr::Lit(syn::ExprLit {
                 lit: syn::Lit::Str(text),
                 ..
             }) = a
-        {
-            // `impl Into<String>` and `impl Into<Cow<'static, str>>` take a
-            // string literal as rustc does; it crosses as module text.
-            return mk(ExprKind::Lit(Lit::Str(text.value())), Ty::String, span);
+            {
+                // `impl Into<String>` and `impl Into<Cow<'static, str>>` take a
+                // string literal as rustc does; it crosses as module text.
+                return mk(ExprKind::Lit(Lit::Str(text.value())), Ty::String, span);
+            }
+            let value = self.expr(a, None);
+            if matches!(self.shallow(&value.ty), Ty::Ref(false, ref inner) if matches!(**inner, Ty::Str))
+            {
+                let sp = value.span;
+                return mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("String::from".into()),
+                        args: vec![value],
+                    },
+                    Ty::String,
+                    sp,
+                );
+            }
+            return self.coerce(value, &t);
         }
         let Ty::Extern(x) = &t else {
             return self.expr_coerce(a, &t);

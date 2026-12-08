@@ -168,7 +168,8 @@ fn match_ty(pattern: &Ty, ty: &Ty, binds: &mut [Option<Ty>]) -> bool {
         (Ty::Slice(x), Ty::Slice(y))
         | (Ty::Option(x), Ty::Option(y))
         | (Ty::Vec(x), Ty::Vec(y))
-        | (Ty::Cow(x), Ty::Cow(y)) => match_ty(x, y, binds),
+        | (Ty::Cow(x), Ty::Cow(y))
+        | (Ty::Signal(x), Ty::Signal(y)) => match_ty(x, y, binds),
         (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && match_ty(x, y, binds),
         (Ty::ModelMap(k1, v1, h1), Ty::ModelMap(k2, v2, h2)) => {
             h1 == h2 && match_ty(k1, k2, binds) && match_ty(v1, v2, binds)
@@ -665,11 +666,14 @@ impl Cx<'_> {
                 Ty::Tuple(ts) => all(self, ts),
                 Ty::Array(t, _) | Ty::Option(t) => all(self, &[(**t).clone()]),
                 Ty::Result(a, b) => all(self, &[(**a).clone(), (**b).clone()]),
-                Ty::String | Ty::Vec(_) | Ty::Cow(_) | Ty::Range(..) if lang == "Clone" => match ty
+                Ty::String | Ty::Vec(_) | Ty::Cow(_) | Ty::Signal(_) | Ty::Range(..)
+                    if lang == "Clone" =>
                 {
-                    Ty::Vec(t) | Ty::Cow(t) => all(self, &[(**t).clone()]),
-                    _ => true,
-                },
+                    match ty {
+                        Ty::Vec(t) | Ty::Cow(t) => all(self, &[(**t).clone()]),
+                        _ => true,
+                    }
+                }
                 Ty::Extern(_) => self.is_copy(ty),
                 Ty::ModelList(_, handle) | Ty::ModelMap(_, _, handle) | Ty::ModelSet(_, handle) => {
                     *handle
