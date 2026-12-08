@@ -2393,7 +2393,7 @@ mod tests {
         fn put_raw(_: u64) -> Slot {
             Slot::Empty
         }
-        fn get_str<'c>(cx: &'c mut Cx, slot: Slot) -> Result<&'c str, NativeTrap> {
+        fn get_str(cx: &mut Cx, slot: Slot) -> Result<&str, NativeTrap> {
             match slot {
                 Slot::Str(i) => cx
                     .strings
