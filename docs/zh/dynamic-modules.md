@@ -72,7 +72,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
-模块的 Model `new()` 初始化函数会在模块实例化时执行（热重载时也会为新增或改类型的字段重新初始化）。Model 支持 `#[observe]` 字段、`#[model(persistence(key = "..."))]` 与 `#[persist]` 持久化、`#[model(change = C, watch(...))]` 具名变更修订号、`#[effects]` 方法、拥有型子模型（`model!(owned Child)`）、`ModelList<Item>`、`TextDocument` 以及泛型框架模型（如 `NavigationPath<R>`）。
+模块的 Model `new()` 初始化函数会在模块实例化时执行（热重载时也会为新增或改类型的字段重新初始化）。Model 支持 `#[observe]` 字段、`#[model(persistence(key = "..."))]` 与 `#[persist]` 持久化、`#[model(change = C, watch(...))]` 具名变更修订号、`#[effects]` 方法、拥有型子模型（`model!(owned Child)`）、`ModelList<M>`、`ModelMap<K, M>` 与 `ModelSet<K>`（集合操作、响应式 `walk`、逐字节兼容的 `#[persist]` 持久化与热重载保状态）、`TextDocument` 以及泛型框架模型（如 `NavigationPath<R>`）。
 
 ### 响应式布局、进退场与导航 {#responsive-motion}
 
@@ -119,7 +119,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 嵌套的 `#[compose]` 若要在根节点上声明进退场或挂载 `animated!` 投影，请写出明确的控件根节点。带局部变量声明或运行时值参数的嵌套组合会作为独立蓝图挂载，最多接受四个值参数。组合调用不带子节点块；需要由调用方提供子节点时使用插槽声明。
 
-与原生代码一致，`prop!(T)` 参数用 `.get()` 或 `${ name }` 读取，带 `$` 的实参持续跟随调用方状态。动态模块拒绝向声明了 `let` 绑定的组合、以及从其他模块或宿主导入的组合传递 `$` 实参。
+与原生代码一致，`prop!(T)` 参数用 `.get()` 或 `${ name }` 读取，带 `$` 的实参持续跟随调用方状态。通过 `NativeApi` 暴露的已描述原生 `#[compose(export)]` 函数可直接在 `ui!` 中调用，支持按值、引用、`Into`、`model!` 与响应式 `prop!(T)` 参数转发，并在调用前强制检查 `Caps::IO` 权限。动态模块拒绝向声明了 `let` 绑定的本地组合传递 `$` 实参，也显式拒绝跨动态模块的组合调用并给出可操作 `help` 建议。
 
 ### 插槽声明 {#slot-declarations}
 
@@ -209,10 +209,10 @@ pub fn panel(state: model!(Notes)) -> Entity {
 
 `mircc` 依据 `mirui` 的 `ApiCatalog` 对动态模块执行完整静态类型检查，并在产出字节码前落实确定性安全边界：
 
-- **Rust 语言能力**：完整值模型（`bool`、`char`、`i8`–`i64`、`u8`–`u64`、`isize`/`usize`、`f32`/`f64`、`Fixed`、`Fixed64`、`Color`、`ColorToken`、`String`/`&str`、元组、定长数组 `[T; N]`、切片 `&[T]`/`&mut [T]`、`BoundedVec<T, N>`、受 `VmLimits::heap_bytes` 约束的模块堆 `Vec<T>`、结构体、带载荷枚举、`Option`、`Result`）、泛型、Trait、固有与 Trait `impl` 块、非逃逸闭包、零分配迭代器管道（`iter`、`iter_mut`、`enumerate`、`map`、`filter`、`zip`、`chain`、`flatten`、`Option` 遍历以及返回 `impl Iterator`）、`const` / `static` / `include_bytes!`、`format!` / `format_args!` / `t!` / `tr!`（含响应式 `Phrase::get()` 与 `locale()`）、自动剥离 `#[cfg(test)]` 以及多文件 `mod sub;` 模块图。
-- **UI 与内置控件**：`#[compose(export)]`、`const style! { ... }` 预设、覆盖全部内置控件的 `ui!` 树（`View`、`Row`、`Column`、`Scroll`、`Stack`、`Spacer`、`Text`、`Button`、`Image`、`Icon` 与 `mirui::ui::icons::ICON_*` 矢量图标、`ProgressBar`、`Slider`、`Switch`、`Checkbox`、`TextInput`、`TabBar`、`Canvas`、`MirrorOf`、带 `on CreateCell` + `ListItem` 的 `LazyList`、带 `on CreatePage` 的 `PageView` 与 `NavigationStack`）、`id("...")`、`style:`、`class:`、`animate:`、`enter:`/`exit:`、`${ ... }` / `$ sig` 响应式绑定、`@width` / `@height` 响应式布局查询、带模式绑定的 `if` / `match`、`walk` 以及 `ui!(compose Name)` 插槽声明。
-- **Model、自定义视图、系统与事件**：`#[model(export)]`（含 `#[observe]`、`#[model(persistence(key = "..."))]` / `#[persist]`、`#[model(change = C, watch(...))]`、`#[effects]`、拥有型子模型、`ModelList<Item>`、`TextDocument` 与泛型框架模型如 `NavigationPath<R>`）、`#[view(component = C, ...)]` 自定义视图（`paint!()`、`component!()`、`entity!()`、`res!()`、只读 `query!()`、模型/watch 订阅与接收 `&Style` / `&Component` / `&mut Component` 行的零分配辅助函数）、`#[system]`、`#[timer]`、`#[animate(component = ...)]`、`#[component]`、`#[install]`、`#[event]` 处理器（具名函数、内联闭包、模块声明的 `#[event] struct` 通知、`LayoutNotification` 如 `on SizeChanged`，以及可消费的 `InputFallback` 事件如 `on Key` 与 `on TextCommitted`），以及基于 `NativeApi` 的宿主扩展。
-- **编译期直接拒绝与边界**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、`dyn Trait` 特征对象、在结构体中存放引用或返回局部引用、直接访问 `World`、未支持的过程宏以及尚未描述的集合类型（`ModelMap`、`ModelSet`）。命中后立即报出带行列号与可操作 `help` 建议的诊断，绝不产出字节码。
+- **Rust 语言能力**：完整值模型（`bool`、`char`、`i8`–`i64`、`u8`–`u64`、`isize`/`usize`、`f32`/`f64`、`Fixed`、`Fixed64`、`Color`、`ColorToken`、`String`/`&str`、`Cow<'static, [T]>`、元组、定长数组 `[T; N]`、切片 `&[T]`/`&mut [T]`、`BoundedVec<T, N>`、受 `VmLimits::heap_bytes` 约束的模块堆 `Vec<T>`、结构体、带载荷枚举、`Option`、`Result`）、泛型、Trait、固有与已描述 Trait 的 `impl` 块（如 `ModelCodec`）、参数与返回值 `impl Trait`、面向任意用户值类型的类型擦除泛型 `Signal<T>`、非逃逸闭包、零分配迭代器管道（`iter`、`iter_mut`、`enumerate`、`map`、`filter`、`zip`、`chain`、`flatten`、`Option` 遍历以及返回 `impl Iterator`）、`const` 项、`macro_rules!` 展开、`include_bytes!`、`format!` / `format_args!` / `t!` / `tr!`（含响应式 `Phrase::get()` 与 `locale()`）、自动剥离 `#[cfg(test)]` 以及多文件 `mod sub;` 模块图。
+- **UI 与内置控件**：`#[compose(export)]`（含经由 `NativeApi` 暴露的已描述原生 `#[compose(export)]` 调用）、`const style! { ... }` 预设、覆盖全部内置控件的 `ui!` 树（`View`、`Row`、`Column`、`Scroll`、`Stack`、`Spacer`、`Text`、`Button`、`Image`、`Icon` 与 `mirui::ui::icons::ICON_*` 矢量图标、`ProgressBar`、`Slider`、`Switch`、`Checkbox`、`TextInput`、`TabBar`、`Canvas`、`MirrorOf`、带 `on CreateCell` + `ListItem` 的 `LazyList`、带 `on CreatePage` 的 `PageView` 与 `NavigationStack`）、直接在 `ui!` 中使用的模块局部 `#[component]` + `#[view]` 自定义控件、`id("...")`、`style:`、`class:`、`animate:`、`enter:`/`exit:`、`${ ... }` / `$ sig` 响应式绑定、`@width` / `@height` 响应式布局查询、带模式绑定的 `if` / `match`、`walk` 以及 `ui!(compose Name)` 插槽声明。
+- **Model、自定义视图、系统、资源与事件**：`#[model(export)]`（含 `#[observe]`、`#[model(persistence(key = "..."))]` / `#[persist]`、`#[model(change = C, watch(...))]`、`#[effects]`、拥有型子模型、`ModelList<M>`、`ModelMap<K, M>`、`ModelSet<K>`、`TextDocument` 与泛型框架模型如 `NavigationPath<R>`）、`#[view(component = C, ...)]` 自定义视图（`paint!()`、`component!()`、`entity!()`、`res!()`、只读 `query!()`、模型/watch 订阅与接收 `&Style` / `&Component` / `&mut Component` 行的零分配辅助函数）、`#[system]`、`#[timer]`、`#[animate(component = ...)]`、`#[component]`、`#[install]`、暂存式 `commands.set::<prop::P>(entity, val)`、带参数命令链、借用型非 `Clone` 资源（`FontManager`、`PathStore`）、`mirx` 字体 API、`ModulePackage` 中的索引色（`I1`/`I2`/`I4`/`I8`）MIRX 图像、`#[event]` 处理器（具名函数、内联闭包、模块声明的 `#[event] struct` 通知、`LayoutNotification` 如 `on SizeChanged`，以及可消费的 `InputFallback` 事件如 `on Key` 与 `on TextCommitted`），以及基于 `NativeApi` 的宿主扩展。
+- **编译期直接拒绝与边界**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`static` 项、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、`dyn Trait` 特征对象、在结构体中存放引用或返回局部引用、直接访问 `World`、跨动态模块组合调用以及未支持的过程宏。命中后立即报出带行列号与可操作 `help` 建议的诊断，绝不产出字节码。
 - **原生一致的拼写与完整类型检查**：所有属性、事件、字段、方法、资源与宿主模型签名均对照已注册的 `ApiCatalog` 静态类型检查，与原生 `mirui-macros` 保持完全一致。
 - **宿主模型**：与原生代码一样，模块没有声明的 `model!(Name)` 要用 `use` 引入。
 
@@ -232,7 +232,7 @@ pub fn panel(state: model!(Notes)) -> Entity {
 
 ### 原生 API 扩展 {#native-extensions}
 
-使用与 `mirui` 自身相同的 `NativeApi` 契约，即可向动态模块暴露自定义值类型、函数、组件、控件、事件、资源或命令：
+使用与 `mirui` 自身相同的 `NativeApi` 契约，即可向动态模块暴露自定义值类型、函数、Trait、组件、控件、原生 `#[compose(export)]` 函数、事件、资源或命令：
 
 1. 用 `#[mirui::native(...)]` 标注扩展项，并在 `mirui::native_manifest!` 中汇总：
 
@@ -375,7 +375,7 @@ cargo run -p mircc -- inspect dist/hud.mirx
 
 ## 使用 `ModulePackage` 同包封装资产 {#packaging}
 
-`mirvm::ModulePackage` 与 `mircc` 解耦，可在 `#![no_std] + alloc` 环境中独立运行。它将通过校验的 `MRVM` 字节码与模块专属字体、RGBA 图像、动画帧序列、矢量路径/场景以及 `I18n` 多语言词表打包进单个 `.mirx` 文件，并自动维护 `BundleAssets` 索引表与容器块的对应关系：
+`mirvm::ModulePackage` 与 `mircc` 解耦，可在 `#![no_std] + alloc` 环境中独立运行。它将通过校验的 `MRVM` 字节码与模块专属字体、RGBA 与索引色（`I1`/`I2`/`I4`/`I8`）MIRX 图像、动画帧序列、矢量路径/场景以及 `I18n` 多语言词表打包进单个 `.mirx` 文件，并自动维护 `BundleAssets` 索引表与容器块的对应关系：
 
 ```rust,ignore
 use mirui::core::i18n::Locale;
