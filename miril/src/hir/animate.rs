@@ -3,12 +3,10 @@
 //! `Motion`, and an `Animation`-order system stepping each one in place,
 //! running the body with the frame's value and removing `C` when the
 //! motion is done, as the native expansion does. The body runs inline, its
-//! bindings named as the function's parameters; a body that `return`s or
-//! uses `?` keeps the role lowering.
+//! bindings named as the function's parameters; early `return` is rewritten
+//! to break out of the stepped frame, while `?` is rejected.
 //!
-//! Whether typed code compiles an animation is decided for the whole crate
-//! ([`scan`]): role code cannot hold the plain `Motion`, so every role
-//! function naming the component, in any module, must be typed code too.
+//! Animation eligibility is decided for the whole crate ([`scan`]).
 
 use quote::{format_ident, quote};
 use syn::visit_mut::VisitMut;

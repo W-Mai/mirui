@@ -827,9 +827,9 @@ struct Builder<'a> {
     niche_defs: Vec<NicheDef>,
     views: BTreeMap<DefId, view::ParsedView>,
     page_handlers: BTreeMap<DefId, Box<syn::ItemFn>>,
-    /// The `#[compose]` functions left to the role lowering while not
-    /// every declaration was seen, with the declarations of their file:
-    /// decided again once the crate is collected.
+    /// `#[compose]` functions deferred while declarations are still being
+    /// collected, with the declarations of their file: resolved once the crate
+    /// is collected.
     deferred: Vec<(DefId, syn::ItemFn, system::Locals)>,
     /// The crate's components and the animations typed code compiles.
     scan: animate::Scan,
@@ -1529,7 +1529,7 @@ impl Builder<'_> {
                 }
             }
             Item::Impl(i) => {
-                // A module event's `impl Event` is read by the role lowering;
+                // A module event's `impl Event` is registered in `ProgramMeta`;
                 // the type itself stays a plain struct here.
                 match crate::module::event_impl_target(&i) {
                     Ok(Some(_)) => return,

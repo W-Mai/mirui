@@ -1,10 +1,5 @@
-//! Which `#[compose]` functions the typed pipeline owns: those whose
-//! parameters are models declared in the same file, scalars and `prop!`
-//! scalars, and whose body is one `ui!` tree of layout widgets the API
-//! catalog describes, `if`s, `match`es and instances of registered
-//! `ui!(compose ..)` declarations whose templates are such trees, where
-//! every entry the shared resolver gives a widget lowers to a described
-//! native call. The role lowering keeps the others.
+//! Analysis of `#[compose]` functions and `ui!(compose ..)` slot declarations
+//! for the typed pipeline.
 
 use std::collections::{BTreeMap, BTreeSet};
 

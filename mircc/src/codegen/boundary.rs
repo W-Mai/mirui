@@ -1,11 +1,11 @@
-//! Values crossing into code the role lowering compiles.
+//! Values crossing the single-`Val` wire boundary (model fields, host-callable
+//! model methods, and event/system entry points).
 //!
-//! The role lowering keeps a value in one `Val`: `Option` as the inner value
-//! or `Val::NONE`, `Result` as the value with the error bit for `Err`, and
+//! The single-`Val` wire ABI keeps a value in one `Val`: `Option` as the inner
+//! value or `Val::NONE`, `Result` as the value with the error bit for `Err`, and
 //! an enum as `Val::enum_val(type_id, discriminant)` or, with a payload,
-//! `Val::enum_payload`. Model fields it declares and the arguments and
-//! results of functions it calls use that form; generated code converts
-//! at those points to and from the slot layout ([`crate::layout`]).
+//! `Val::enum_payload`. Generated code converts at those boundaries to and from
+//! the multi-slot layout ([`crate::layout`]).
 
 use miril::thir::{AdtKind, Ty};
 
@@ -13,7 +13,7 @@ use super::func::{FnCx, R};
 use super::ops::{self, CmpOp, Inst, NumKind, Op};
 use super::{ConstSlot, ModCx};
 
-/// How a value of one type is held in a single role-lowering `Val`.
+/// How a value of one type is held in a single wire-ABI `Val`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Repr {
     /// The same one slot.
@@ -22,7 +22,7 @@ pub(crate) enum Repr {
     Option(Box<Repr>, u16),
     /// `Result<T, E>`: `Ok` and `Err` representations and slot counts.
     Result(Box<(Repr, u16, Repr, u16)>),
-    /// A user enum: the role lowering's type id, per variant its payload
+    /// A user enum: its wire-schema type id, per variant its payload
     /// (at most one field), and the payload area in slots.
     Enum {
         type_id: u16,
@@ -32,7 +32,7 @@ pub(crate) enum Repr {
 }
 
 impl ModCx<'_> {
-    /// The role-lowering representation of `ty`, if it has one.
+    /// The single-`Val` wire representation of `ty`, if it has one.
     pub(crate) fn repr(&self, ty: &Ty) -> R<Repr> {
         Ok(match ty {
             Ty::Option(t) => Repr::Option(Box::new(self.repr(t)?), self.slots(t)?),
@@ -94,7 +94,7 @@ impl FnCx<'_, '_> {
         self.emit(ops::cmp(CmpOp::Eq, NumKind::U32), 2, 1)
     }
 
-    /// `[val] -> [slots]`: unpack a role-lowering value.
+    /// `[val] -> [slots]`: unpack a single-`Val` wire value.
     pub(crate) fn unbox(&mut self, r: &Repr) -> R {
         match r {
             Repr::Direct => Ok(()),
@@ -176,7 +176,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `[slots] -> [val]`: pack into a role-lowering value.
+    /// `[slots] -> [val]`: pack into a single-`Val` wire value.
     pub(crate) fn boxed(&mut self, r: &Repr) -> R {
         match r {
             Repr::Direct => Ok(()),

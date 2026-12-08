@@ -11,8 +11,8 @@
 //! - `app.with_style_sheet(sheet)` moves the native sheet into the
 //!   module's installation.
 //!
-//! Chains (`app.add_system(a).add_timer(b)`) register in order. An
-//! installer that uses `app` otherwise keeps the role lowering.
+//! Chains (`app.add_system(a).add_timer(b)`) register in order. Unsupported
+//! uses of `app` return `None` so downstream checking reports a diagnostic.
 
 use quote::quote;
 use syn::visit_mut::VisitMut;

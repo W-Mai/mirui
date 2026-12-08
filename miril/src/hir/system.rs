@@ -1,8 +1,7 @@
-//! Which `#[system]` and `#[event]` functions the typed pipeline owns:
-//! those whose parameters are queries over components declared in the same
-//! file or described by a native API, models declared there, described resources and events, commands on
-//! those components and, for an event handler, its entity and scalar
-//! installation parameters. The role lowering keeps the others.
+//! Checks which `#[system]` and `#[event]` functions have typed role
+//! signatures: queries over local or described components, declared or host
+//! models, described resources and events, commands on those components and,
+//! for an event handler, its entity and scalar installation parameters.
 
 use std::collections::BTreeSet;
 

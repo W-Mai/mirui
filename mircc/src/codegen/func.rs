@@ -28,7 +28,7 @@ pub(super) enum Place {
     /// Field slots of a module model: `selector` as in `ModelLoadField`,
     /// `field` the schema index (one schema field per slot).
     Model { selector: u8, field: u16 },
-    /// A model field held in one role-lowering value
+    /// A model field held in one boxed wire `Val`
     /// ([`super::boundary::Repr`] at index `repr`), `off` slots into it.
     Boxed {
         selector: u8,
@@ -107,9 +107,9 @@ impl Place {
     }
 }
 
-/// The receiver of a method of a `#[model]` struct the role lowering
-/// registered: singleton models take no slot; dynamic models (items of a
-/// `ModelList`) pass their 1-slot handle in local 0 (`selector = 0x80`).
+/// The receiver of a method on a registered `#[model]` struct: singleton
+/// models take no slot; dynamic models (items of a `ModelList`/`ModelMap`) pass
+/// their 1-slot handle in local 0 (`selector = 0x80`).
 #[derive(Clone, Copy)]
 struct ModelSelf {
     local: LocalId,
@@ -269,8 +269,8 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     })
 }
 
-/// A function the role lowering calls with one `Val` per argument and
-/// result: it unpacks the arguments, calls `id`, and packs the result.
+/// Wrapper entry point invoked across the single-`Val` host/runtime ABI: it
+/// unpacks the arguments, calls `id`, and packs the result.
 pub(super) fn compile_role_entry(
     m: &mut ModCx<'_>,
     id: FnId,

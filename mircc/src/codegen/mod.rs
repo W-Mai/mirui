@@ -54,7 +54,7 @@ pub enum ConstSlot {
     /// A slot computed by a framework callable at compile time, as the
     /// VM holds it.
     Raw(mirui::api::RawSlot),
-    /// A unit enum value as the role lowering holds it.
+    /// A unit enum value in wire-ABI `Val::enum_val` form.
     Enum {
         type_id: u16,
         discriminant: u32,
@@ -149,7 +149,7 @@ pub fn generate(program: &Program) -> Result<CodegenModule, Vec<String>> {
     generate_with(Layout::new(program), None)
 }
 
-/// Where the role lowering keeps one `#[model]` struct.
+/// Wire-schema layout of one `#[model]` struct.
 #[derive(Clone, Debug, Default)]
 pub struct ModelSlots {
     /// Model selector of `ModelLoadField` / `ModelRef` (the module model index).
@@ -168,13 +168,13 @@ pub struct ModelSlots {
     pub schema_field_count: u16,
 }
 
-/// What the role lowering declares for the module the generated code joins.
+/// Module-level wire-schema declarations joined by generated code.
 #[derive(Clone, Debug, Default)]
 pub struct Models {
     /// Model layouts by struct name. A method of a listed model takes no
     /// receiver slot and reads and writes the module model's fields.
     pub models: std::collections::BTreeMap<String, ModelSlots>,
-    /// Enum type ids by enum name, for values held in role-lowering form.
+    /// Enum type ids by enum name, for values held in single-`Val` wire form.
     pub enum_ids: std::collections::BTreeMap<String, u16>,
     /// Module-local component type ids by struct name: a query row reads
     /// and writes the component's fields in place, one schema field per
@@ -212,15 +212,15 @@ pub fn generate_with_models(
     generate_with(Layout::new(program).with_catalog(catalog), Some(models))
 }
 
-/// With `role`, the module joins the role lowering's: models and enums are
-/// laid out as it declares them and role entries are added.
+/// With `role`, generated code joins the module's wire schema: models and enums
+/// are laid out as declared and single-`Val` boundary entries are emitted.
 fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenModule, Vec<String>> {
     let program = layout.program();
     let role_abi = role.is_some();
     let models = role.cloned().unwrap_or_default();
     let enum_ids = models.enum_ids.clone();
     let scheduled = models.scheduled.clone();
-    // Typed ADT names are short; the role lowering keys a component of a
+    // Typed ADT names are short; the module schema keys a component of a
     // submodule by its path. A short name declared in two modules matches
     // neither.
     let components: HashMap<DefId, u16> = program
@@ -953,8 +953,8 @@ fn reachable_fns(
 ) -> Vec<FnId> {
     let mut seen = vec![false; program.fns.len()];
     // Associated functions of a laid-out model (its `new`) build the model
-    // as a value; the role lowering reads them for defaults, unless an init
-    // function calls `new`. The watch predicate is the VM's.
+    // as a value; the module lowerer wires them as init functions when called.
+    // The watch predicate is the VM's.
     let mut work: Vec<FnId> = program
         .fn_ids()
         .filter(|id| {

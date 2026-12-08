@@ -3,7 +3,7 @@
 //! Every module gets a scope with a type namespace and a value namespace.
 //! `use` declarations (single, renamed, grouped and glob, including
 //! `use Enum::*`) are resolved to [`Res`] values; paths in bodies are resolved
-//! through [`Resolver::resolve_path`], which stops at the first segment that
+//! through [`Resolver::resolve_segments`], which stops at the first segment that
 //! names an associated item so the type checker can finish it.
 //!
 //! Framework and extension paths (`mirui::..`, `sprite_stack::..`) resolve

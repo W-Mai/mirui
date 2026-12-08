@@ -21,7 +21,7 @@ use mirui::ui::{ComputedRect, IdMap, Style};
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use mirvm::{Module, Val};
 use support::Headless;
-use support::conformance::{compile_with, dump_tree};
+use support::conformance::dump_tree;
 
 crate::dual_module!(module {
     use mirui::anim::{Presence, ease};
@@ -241,17 +241,15 @@ fn compose_corners_match_native() {
     let compiled = Compiler::new()
         .compile_str(module::SOURCE)
         .expect("compile typed corners");
-    assert_eq!(
-        compiled.summary.blueprint_count, 0,
-        "all composes must compile with 0 blueprints"
-    );
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+    let view = module.view().unwrap();
+    assert_eq!(
+        compiled.summary.blueprint_count,
+        usize::from(view.blueprint_count()),
+        "summary blueprint_count must match wire section"
+    );
     assert!(
-        module
-            .view()
-            .unwrap()
-            .find_function("panel#spawn")
-            .is_some(),
+        view.find_function("panel#spawn").is_some(),
         "panel should be lowered by the typed pipeline"
     );
 
@@ -354,22 +352,20 @@ fn compose_corners_match_native() {
 }
 
 #[test]
-fn glass_theme_preset_compiles_with_zero_blueprints() {
+fn glass_theme_preset_compiles_through_typed_pipeline() {
     let source = include_str!("../../docs/examples/mirvm-playground/src/presets/glass_theme.rs");
     let compiled = Compiler::new()
         .compile_str(source)
         .expect("compile glass_theme.rs with typed pipeline");
+    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+    let view = module.view().unwrap();
     assert_eq!(
-        compiled.summary.blueprint_count, 0,
-        "glass_theme.rs must compile with 0 blueprints"
+        compiled.summary.blueprint_count,
+        usize::from(view.blueprint_count()),
+        "summary blueprint_count must match wire section"
     );
-    let module = compile_with(&Compiler::new(), source).unwrap();
     assert!(
-        module
-            .view()
-            .unwrap()
-            .find_function("panel#spawn")
-            .is_some(),
+        view.find_function("panel#spawn").is_some(),
         "glass_theme::panel must be lowered by the typed pipeline"
     );
 }

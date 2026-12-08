@@ -110,15 +110,27 @@ fn every_source_file_is_listed() {
 }
 
 /// Every Playground preset and shared `mircc` fixture compiles through the
-/// typed compiler pipeline with zero legacy role blueprints.
+/// typed compiler pipeline and reports a blueprint count matching the emitted
+/// `MRVM` wire section.
 #[test]
 fn mircc_compiles_every_source() {
     let compile = |(name, source): &(&str, &str)| match mircc::Compiler::new().compile_str(source) {
-        Ok(out) if out.summary.blueprint_count == 0 => None,
-        Ok(out) => Some(format!(
-            "{name}: expected 0 blueprints, got {}",
-            out.summary.blueprint_count
-        )),
+        Ok(out) => match mirvm::Module::from_mrvm(out.mrvm_bytes) {
+            Ok(module) => match module.view() {
+                Some(view)
+                    if out.summary.blueprint_count == usize::from(view.blueprint_count()) =>
+                {
+                    None
+                }
+                Some(view) => Some(format!(
+                    "{name}: summary blueprint_count {} != wire {}",
+                    out.summary.blueprint_count,
+                    view.blueprint_count()
+                )),
+                None => Some(format!("{name}: missing MRVM view")),
+            },
+            Err(error) => Some(format!("{name}: invalid MRVM: {error:?}")),
+        },
         Err(error) => Some(format!("{name}: {error}")),
     };
     let failures: Vec<_> = PRESETS

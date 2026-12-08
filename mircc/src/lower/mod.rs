@@ -669,7 +669,7 @@ impl Lowerer {
             composes: self.compiled_composes,
             scheduled: self.compiled_scheduled,
             function_count: self.fn_count,
-            blueprint_count: 0,
+            blueprint_count: usize::from(self.builder.next_blueprint()),
             mrvm_bytes_len: mrvm_bytes.len(),
         };
 

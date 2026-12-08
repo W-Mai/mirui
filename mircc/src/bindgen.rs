@@ -2,7 +2,7 @@
 //!
 //! Emits compilable, hot-reload-safe typed wrappers aligned with mirui's `.mirx`
 //! resource and `UiScope` composition model:
-//! - [`Module`] instance handle (`from_mirx` / `from_token` / `from_module` /
+//! - `Module` instance handle (`from_mirx` / `from_token` / `from_module` /
 //!   `from_handle`, `reload`, `unload`, name-routed `<Model>Handle` accessors, and
 //!   instance compose methods returning `impl FnOnce(&mut UiScope<'_>) -> Entity`).
 //! - Module-level free compose functions (nested inside `pub mod <submod>` for

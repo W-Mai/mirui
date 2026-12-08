@@ -504,8 +504,8 @@ fn signed_hex_formats_at_own_width() {
 
 #[test]
 fn role_code_names_stay_unchecked_until_used() {
-    // Imports only role code uses, `#[mirui::event]` handlers and `model!`
-    // fields are left to the role lowering.
+    // Imports used only by role declarations, `#[mirui::event]` handlers and
+    // `model!` fields stay unchecked until a typed body references them.
     ok(r#"
         use mirui::ui::widgets::Text;
         use crate::host::Audio;

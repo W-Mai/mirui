@@ -123,7 +123,7 @@ pub fn codegen(
     })
 }
 
-/// [`codegen`] with the role lowering's model layouts.
+/// [`codegen`] with the module schema's model, enum, component, and event layouts.
 pub fn codegen_with_models(
     program: &Program,
     apis: &[&'static ApiDescription],

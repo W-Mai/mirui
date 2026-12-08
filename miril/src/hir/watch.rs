@@ -11,7 +11,7 @@ use crate::model_decl::{ModelOptions, parse_model_options};
 pub const PREDICATE: &str = "__mirui_watch";
 
 /// The options of a `#[model(..)]` attribute; `None` without one or when
-/// they do not parse (the role lowering reports that).
+/// they do not parse (the module lowerer reports that).
 fn model_options(attrs: &[Attribute]) -> Option<ModelOptions> {
     let attr = attrs
         .iter()

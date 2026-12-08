@@ -535,7 +535,7 @@ pub enum ComponentKind {
 /// A component or enchant a module can construct and attach. Its callables,
 /// in this order: new, one per builder, insert, remove, get, write, query,
 /// attach, then a reader and a writer per exposed field (see
-/// [`CallableRef`](catalog::CallableRef)).
+/// [`CallableRef`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ComponentDesc {
     pub name: &'static str,
