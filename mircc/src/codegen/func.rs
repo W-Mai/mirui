@@ -400,6 +400,10 @@ pub(super) fn compile_model_init(
             )
     });
     if has_direct_collections {
+        cx.m.module.row_access =
+            cx.m.module
+                .row_access
+                .union(mirvm::format::CapabilityMask::ECS_SYSTEMS);
         let t_owner = cx.alloc_temp(1)?;
         cx.emit(
             Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
@@ -1888,6 +1892,11 @@ impl FnCx<'_, '_> {
                 .model_slots(adt)
                 .ok_or("an installer registers only module models")?
                 .selector;
+            self.m.module.row_access = self
+                .m
+                .module
+                .row_access
+                .union(mirvm::format::CapabilityMask::ECS_SYSTEMS);
             return self.emit(
                 Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
                 0,
