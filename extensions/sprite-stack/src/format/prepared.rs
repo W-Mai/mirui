@@ -361,5 +361,5 @@ impl GeneratedStack {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/prepared.rs"]
+#[path = "../../tests/unit/format/prepared.rs"]
 mod tests;

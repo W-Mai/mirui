@@ -1,7 +1,7 @@
 //! Optional SLOD chunk containing sparse levels in base atlas coordinates.
 pub mod bake;
 
-use crate::StackDescriptor;
+use super::StackDescriptor;
 use mirx::{
     ChunkFlags, ChunkType, Reader,
     image::{ImageRef, SampleLayout},
@@ -254,5 +254,5 @@ impl<'a> LodLevel<'a> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lod.rs"]
+#[path = "../../tests/unit/format/lod.rs"]
 mod tests;

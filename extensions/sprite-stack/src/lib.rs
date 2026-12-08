@@ -11,8 +11,8 @@ extern crate std;
 #[path = "../tests/support/allocations.rs"]
 mod allocations;
 
+pub mod format;
 pub use format::{PreparedSpriteStack, SparseLevel, StackSample};
-pub use mirui_sprite_stack_format as format;
 
 #[cfg(feature = "widget")]
 mod asset;

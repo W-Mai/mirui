@@ -3,22 +3,22 @@ name = "mirui-sprite-stack"
 version = "0.59.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/W-Mai/mirui"
+readme = "README.md"
 description = "Layered MIRX sprites and a reactive Mirui view"
-publish = false
 
 [features]
 default = ["widget"]
 widget = ["dep:mirui"]
 
 [dependencies]
-mirui-sprite-stack-format = { path = "format" }
-mirx = { path = "../../mirx" }
-mirui = { path = "../..", default-features = false, optional = true }
+mirx = { version = "0.59.0", path = "../../mirx" }
+mirui = { version = "0.59.0", path = "../..", default-features = false, optional = true }
 
 [dev-dependencies]
-mirui = { path = "../..", default-features = false, features = ["std"] }
-mirvm = { path = "../../mirvm", features = ["std"] }
-mircc = { path = "../../mircc", default-features = false }
+mirui = { version = "0.59.0", path = "../..", default-features = false, features = ["std"] }
+mirvm = { version = "0.59.0", path = "../../mirvm", features = ["std"] }
+mircc = { version = "0.59.0", path = "../../mircc", default-features = false }
 
 [[example]]
 name = "turntable"

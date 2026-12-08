@@ -26,7 +26,7 @@ fn rgba_file(payload: &[u8]) -> Vec<u8> {
     doc.set_primary(image).unwrap();
     doc.push_extension(desc.extension()).unwrap();
     doc.push_extension(
-        Extension::borrowed(CHUNK_TYPE, payload).with_policy(crate::relocation_policy()),
+        Extension::borrowed(CHUNK_TYPE, payload).with_policy(crate::format::relocation_policy()),
     )
     .unwrap();
     doc.encode(&EncodeOptions::new()).unwrap()
@@ -109,7 +109,9 @@ fn bake_samples_base_levels_directly_preserving_color_ties_and_transparency() {
     asset.set_primary(image).unwrap();
     asset.push_extension(descriptor.extension()).unwrap();
     asset
-        .push_extension(Extension::borrowed(CHUNK_TYPE, &p).with_policy(crate::relocation_policy()))
+        .push_extension(
+            Extension::borrowed(CHUNK_TYPE, &p).with_policy(crate::format::relocation_policy()),
+        )
         .unwrap();
     let bytes = asset.encode(&EncodeOptions::new()).unwrap();
     let lods = open(&bytes).unwrap().unwrap();

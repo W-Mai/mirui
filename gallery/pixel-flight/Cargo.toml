@@ -14,7 +14,7 @@ mirui-sprite-stack = { path = "../../extensions/sprite-stack" }
 mirx = { path = "../../mirx" }
 
 [build-dependencies]
-mirui-sprite-stack-format = { path = "../../extensions/sprite-stack/format" }
+mirui-sprite-stack = { path = "../../extensions/sprite-stack", default-features = false }
 mirx = { path = "../../mirx" }
 
 [dev-dependencies]

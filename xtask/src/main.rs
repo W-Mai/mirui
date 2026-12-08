@@ -671,6 +671,7 @@ fn cmd_bump(level: &str) -> Result {
         "mirui",
         "mirvm",
         "mircc",
+        "mirui-sprite-stack",
     ];
     let cargo_toml_paths = [
         format!("{root}/Cargo.toml"),
@@ -679,7 +680,7 @@ fn cmd_bump(level: &str) -> Result {
         format!("{root}/mirvm/Cargo.toml"),
         format!("{root}/mircc/Cargo.toml"),
         format!("{root}/gallery/Cargo.toml"),
-        format!("{root}/extensions/sprite-stack/format/Cargo.toml"),
+        format!("{root}/extensions/sprite-stack/Cargo.toml"),
     ];
     for cargo_toml in &cargo_toml_paths {
         for dep in &workspace_deps {
@@ -951,10 +952,10 @@ fn cmd_publish(dry_run: bool) -> Result {
         "mirui-schema",
         "miril",
         "mirui-macros",
-        "mirui-sprite-stack-format",
         "mirui",
         "mirvm",
         "mircc",
+        "mirui-sprite-stack",
     ] {
         let mut args = vec![
             "publish",

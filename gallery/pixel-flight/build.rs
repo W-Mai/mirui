@@ -1,4 +1,4 @@
-use mirui_sprite_stack_format::{
+use mirui_sprite_stack::format::{
     StackDescriptor,
     lod::{LodColor, LodError, StackLods, bake},
 };

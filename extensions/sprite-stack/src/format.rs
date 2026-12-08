@@ -2,9 +2,6 @@
 //!
 //! The optional chunk identifies the file's primary IMAGE by role. Moving the
 //! chunk table leaves its payload valid. Layer zero is the bottom layer.
-#![no_std]
-
-extern crate alloc;
 
 pub mod lod;
 mod prepared;
@@ -239,5 +236,5 @@ pub const fn relocation_policy() -> Policy {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../tests/unit/format.rs"]
 mod tests;

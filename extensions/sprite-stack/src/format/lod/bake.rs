@@ -1,6 +1,6 @@
 //! Offline generation of sparse detail levels from the original atlas.
 use super::{HEADER, LodColor, LodError, RECORD, validate_ramps};
-use crate::StackDescriptor;
+use crate::format::StackDescriptor;
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy)]
