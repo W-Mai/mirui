@@ -7039,4 +7039,72 @@ mod local_component_tests {
             None
         );
     }
+
+    #[test]
+    fn local_comp_store_field_accepts_handle_tag_and_rejects_non_model_handle() {
+        let mut builder = ModuleBuilder::new();
+        builder.set_capabilities(
+            crate::CapabilityMask::UI_TREE.union(crate::CapabilityMask::ECS_SYSTEMS),
+        );
+        let field_name = builder.add_str("model_ref");
+        let comp = builder.add_component(
+            "Holder",
+            vec![ComponentFieldSchema {
+                name_str_idx: field_name,
+                ty_tag: ValTag::Handle as u8,
+                enum_hash: 0,
+                default_val: Val::NONE,
+            }],
+        );
+        let h1 = ModelSlotId(1).handle(0);
+        let h2 = ModelSlotId(2).handle(7);
+        let bad = Val::handle(crate::val::HandleKind::StringSlot, 0);
+        let store_and_load = builder.add_function(
+            "store_and_load",
+            FunctionFlags::EFFECT,
+            2,
+            2,
+            4,
+            vec![
+                Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::LoadLocal, 1, 0),
+                Inst::new(Op::LocalCompStoreField, 0, comp),
+                Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::LocalCompLoadField, 0, comp),
+                Inst::op(Op::ReturnVal),
+            ],
+        );
+        let module = Module::from_mrvm(builder.encode()).unwrap();
+        let mut world = World::new();
+        let id = VmRuntime::instantiate_module(&mut world, &module).unwrap();
+        let entity = world.spawn_empty();
+        VmRuntime::attach_local_component(&mut world, id, entity, comp).unwrap();
+
+        let got1 = VmRuntime::call(
+            &mut world,
+            id,
+            FnId(store_and_load),
+            &[Val::from_entity(entity), h1],
+        )
+        .unwrap();
+        assert_eq!(got1, h1);
+
+        let got2 = VmRuntime::call(
+            &mut world,
+            id,
+            FnId(store_and_load),
+            &[Val::from_entity(entity), h2],
+        )
+        .unwrap();
+        assert_eq!(got2, h2);
+
+        let err = VmRuntime::call(
+            &mut world,
+            id,
+            FnId(store_and_load),
+            &[Val::from_entity(entity), bad],
+        )
+        .expect_err("non-ModelSlot handle must still be rejected by schema.accepts");
+        assert!(matches!(err, VmError::TypeMismatch), "got: {err:?}");
+    }
 }
