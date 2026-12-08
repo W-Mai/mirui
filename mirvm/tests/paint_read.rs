@@ -69,6 +69,16 @@ struct Fns {
 
 fn module() -> (Vec<u8>, Fns) {
     let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let v_str = b.add_str("v");
+    let comp = b.add_component(
+        "Tag",
+        vec![mirvm::format::ComponentFieldSchema {
+            name_str_idx: v_str,
+            ty_tag: mirvm::val::ValTag::I32 as u8,
+            enum_hash: 0,
+            default_val: Val::i32(0),
+        }],
+    );
     let dep = b.add_native_dependency("paintread", 1, ext::PaintRead::description().fingerprint);
     let marker = b.add_native_import(dep, 0, 0, 1);
     let bump = b.add_native_import(dep, 1, 0, 0);
@@ -94,13 +104,13 @@ fn module() -> (Vec<u8>, Fns) {
                 Inst::op(Op::Ret),
             ],
         ),
-        // Stage a theme color: a registration a paint function may not make.
+        // Store a local component field: a world write a paint function may not make.
         write_op: add(
             "write_op",
             vec![
                 Inst::new(Op::PushSmallI32, 0, 0),
                 Inst::new(Op::PushSmallI32, 0, 0),
-                Inst::new(Op::ThemeOp, 4, 0),
+                Inst::new(Op::LocalCompStoreField, 0, comp),
                 Inst::new(Op::PushSmallI32, 0, 0),
                 Inst::op(Op::Ret),
             ],

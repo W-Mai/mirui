@@ -9,6 +9,7 @@ use mirvm::format::{
     CapabilityMask, FunctionFlags, FunctionSlots, Inst, ModelFieldSchema, ModuleBuilder, Op,
 };
 use mirvm::model::ModelSlotId;
+use mirvm::num::{ArithOp, NumKind};
 use mirvm::runtime::{FnId, ModuleId, VmRuntime};
 use mirvm::{Module, Val};
 
@@ -49,7 +50,7 @@ fn module(with_c: bool) -> Module {
         vec![
             Inst::new(Op::ModelLoadFieldUntracked, 0, 0),
             Inst::new(Op::PushSmallI32, 0, 1),
-            Inst::op(Op::Add),
+            Inst::new(Op::Arith, (ArithOp::Add as u8) << 4 | NumKind::I32 as u8, 0),
             Inst::new(Op::ModelStoreField, 0, 0),
             Inst::new(Op::ModelCommit, 0, 0),
             Inst::op(Op::Return),

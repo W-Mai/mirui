@@ -5,12 +5,9 @@
 //! The value stack is allocated once; steady-state execution performs 0 heap
 //! allocations.
 
-use mirui::core::reactive::TransitionOverrideGuard;
 use mirui::ecs::{Entity, World};
-use mirui::types::{Color, Fixed, Transform};
-use mirui::ui::layout::Padding;
+use mirui::types::Fixed;
 use mirui::ui::property::schema_dispatch::{DynamicPropValue, apply_prop};
-use mirui_schema::anim::AnimTransitionSpec;
 use mirui_schema::ecs::{BuiltinCompId, BuiltinResId};
 use mirui_schema::prop::{BUILTIN_PROPS, PropId, PropValueKind};
 
@@ -18,9 +15,7 @@ use mirui_schema::api::Caps;
 
 use crate::WorldAccess;
 use crate::error::{TrapCode, TrapInfo, VmError};
-use crate::format::{
-    DocumentOpKind, FormatPart, FunctionFlags, FunctionHeader, Inst, ModuleView, Op,
-};
+use crate::format::{FunctionFlags, FunctionHeader, Inst, ModuleView, Op};
 use crate::model::ModelSlotId;
 use crate::native::NativeCx;
 use crate::num::{ArithOp, CmpOp, Num, NumFault, NumKind, UnaryOp};
@@ -345,8 +340,6 @@ struct Activation {
     depth: usize,
     /// First query cursor of this function.
     cursor_base: usize,
-    /// First animation override this function entered.
-    override_base: usize,
 }
 
 /// Where a caller takes its callee's result slots.
@@ -575,7 +568,6 @@ fn call_frame_plain(
     let saved_top = rt.vstack_top;
     let string_base = rt.string_scope.len();
     let record_base = rt.call_stack.len();
-    let override_base = rt.anim_guards.len();
     let saved_reentry = rt.reentry_depth;
     let entry = Activation {
         fn_idx,
@@ -583,7 +575,6 @@ fn call_frame_plain(
         frame: Frame::EMPTY,
         depth,
         cursor_base,
-        override_base,
     };
     let result = interpret(rt, world, module_id, entry, args, ctx, fuel, record_base);
     rt.reentry_depth = saved_reentry;
@@ -593,7 +584,6 @@ fn call_frame_plain(
             rt.close_string_scope(record.string_base, false, &(0..0));
         }
     }
-    rt.anim_guards.truncate(override_base);
     rt.query_cursors.truncate(cursor_base);
     rt.vstack_top = saved_top;
     match result {
@@ -692,7 +682,6 @@ struct At<'a> {
     depth: usize,
     scoped: bool,
     cursor_base: usize,
-    override_base: usize,
 }
 
 /// The dispatch loop. Runs `entry` with `args`; a bytecode call suspends the
@@ -732,7 +721,6 @@ fn interpret(
             mut frame,
             depth,
             cursor_base,
-            override_base,
         } = act;
         rt.reentry_depth = depth + 1;
         let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
@@ -750,7 +738,6 @@ fn interpret(
             depth,
             scoped,
             cursor_base,
-            override_base,
         };
         macro_rules! pop {
             () => {
@@ -793,32 +780,19 @@ fn interpret(
 
             // Installer preparation can stage registrations and read application state.
             // Reject effects that could escape the staging buffer, including from callees.
-            let writes_document =
-                inst.op == Op::DocumentOp && inst.aux >= DocumentOpKind::SetText as u8;
             if preparing_installer
-                && (writes_document
-                    || matches!(
-                        inst.op,
-                        Op::CallImport
-                            | Op::HostModelCallMethod
-                            | Op::ModelStoreField
-                            | Op::ModelCommit
-                            | Op::ApplyProp
-                            | Op::ApplyTextScratch
-                            | Op::MountBlueprint
-                            | Op::SignalNew
-                            | Op::SignalSet
-                            | Op::StrNew
-                            | Op::StrAssign
-                            | Op::StrPush
-                            | Op::StrClear
-                            | Op::LocalCompStoreField
-                            | Op::BuiltinCompStoreField
-                            | Op::MotionFromTransition
-                            | Op::MotionSetMode
-                            | Op::MotionAdvance
-                            | Op::MotionRetire
-                    ))
+                && matches!(
+                    inst.op,
+                    Op::ModelStoreField
+                        | Op::ModelCommit
+                        | Op::MountBlueprint
+                        | Op::StrNew
+                        | Op::StrAssign
+                        | Op::StrPush
+                        | Op::StrClear
+                        | Op::LocalCompStoreField
+                        | Op::BuiltinCompStoreField
+                )
             {
                 return Err(VmError::PermissionDenied);
             }
@@ -927,9 +901,7 @@ fn interpret(
                 | Op::Dup
                 | Op::LoadLocal
                 | Op::StoreLocal
-                | Op::EcsMissing
                 | Op::ReadSelfEntity
-                | Op::Swap
                 | Op::LoadSlots
                 | Op::StoreSlots
                 | Op::LocalRef
@@ -943,39 +915,13 @@ fn interpret(
                 | Op::LoadEventSlot
                 | Op::LoadComposeArg
                 | Op::PushNone => exec_stack(rt, &at, &mut frame, inst, pc),
-                Op::Add
-                | Op::Sub
-                | Op::Mul
-                | Op::Div
-                | Op::Mod
-                | Op::Neg
-                | Op::BitAnd
-                | Op::BitOr
-                | Op::BitXor
-                | Op::Shl
-                | Op::Shr
-                | Op::Arith
-                | Op::Cmp
-                | Op::Unary
-                | Op::Cast
-                | Op::I32ToU32
-                | Op::U32ToI32
-                | Op::SaturatingAdd
-                | Op::SaturatingSub
-                | Op::BitNot => exec_integer(rt, &at, &mut frame, inst, pc),
-                Op::FixedAdd
-                | Op::FixedSub
-                | Op::FixedMul
-                | Op::FixedDiv
-                | Op::FixedFromInt
-                | Op::FixedToInt
-                | Op::Eq
-                | Op::Ne
-                | Op::Lt
-                | Op::Le
-                | Op::Gt
-                | Op::Ge
-                | Op::Not => exec_fixed_cmp(rt, &mut frame, inst),
+                Op::Arith | Op::Cmp | Op::Unary | Op::Cast => {
+                    exec_integer(rt, &at, &mut frame, inst, pc)
+                }
+                Op::Not => {
+                    let a = pop!()?.as_bool()?;
+                    frame.push(&mut rt.vstack, Val::bool(!a))
+                }
                 Op::QueryOpen
                 | Op::QueryNext
                 | Op::QueryClose
@@ -989,45 +935,30 @@ fn interpret(
                 | Op::ModelLoadField
                 | Op::IsNone
                 | Op::IsSome
-                | Op::SignalGet
                 | Op::WrapErr
-                | Op::IsOk
                 | Op::IsErr
                 | Op::UnwrapErr
                 | Op::MakeEnumPayload
                 | Op::EnumDiscriminant
                 | Op::EnumUnwrapPayload => exec_data(rt, world, &at, &mut frame, inst, fuel, pc),
                 Op::ReadAnimatedSignal => op_read_animated_signal(rt, world, &at, &mut frame, inst),
-                Op::MakeOrigin => op_make_origin(rt, &mut frame),
-                Op::MakeTransition => op_make_transition(rt, &mut frame, inst),
-                Op::PushAnimOverride => op_push_anim_override(rt, &at, &mut frame, inst),
-                Op::PopAnimOverride => op_pop_anim_override(rt, &at),
-                Op::QueryTest => op_query_test(rt, world, &at, &mut frame, inst),
                 Op::HasComponent => op_has_component(rt, world, &at, &mut frame, inst),
                 Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
                     op_builtin_comp_field(rt, world, &at, &mut frame, inst)
                 }
-                Op::SetupNewStyleSheet | Op::SetupAddStyleClass | Op::SetupInstallStyleSheet => {
-                    op_setup_style_sheet(rt, &at, &mut frame, inst)
-                }
+                Op::SetupInstallStyleSheet => op_setup_style_sheet(rt, &at, &mut frame),
                 Op::SetupAddSystem | Op::SetupAddTimer => {
                     op_setup_registration(rt, world, &at, &mut frame, inst)
                 }
                 Op::ReadModelBinding => op_read_model_binding(rt, &at, &mut frame, inst),
-                Op::MotionFromTransition => op_motion_from_transition(rt, &at, &mut frame, inst),
-                Op::MotionSetMode => op_motion_set_mode(rt, &at, &mut frame, inst),
-                Op::MotionAdvance => op_motion_advance(rt, &at, &mut frame),
-                Op::MotionRetire => op_motion_retire(rt, world, &at, &mut frame, inst),
                 Op::ReadBuiltinRes => op_read_builtin_res(rt, world, &mut frame, inst),
-                Op::CmdInsertEnchant
-                | Op::CmdInsertLocalComp
-                | Op::CmdRemoveComp
-                | Op::CmdDespawn => op_stage_command(rt, world, &at, &mut frame, inst),
+                Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn => {
+                    op_stage_command(rt, world, &at, &mut frame, inst)
+                }
                 Op::CmdEmit => op_emit_module_event(rt, &at, &mut frame, inst),
                 Op::LocalCompStoreField | Op::LocalCompLoadField => {
                     op_local_comp_field(rt, world, &at, &mut frame, inst)
                 }
-                Op::CallImport => op_call_import(rt, world, &at, &mut frame, inst),
                 Op::ModelRef => op_model_ref(rt, &at, &mut frame, inst, pc),
                 Op::VecNew => op_vec_new(rt, &at, &mut frame, inst, pc),
                 Op::VecPush | Op::VecInsert => op_vec_push_insert(rt, &at, &mut frame, inst, pc),
@@ -1044,31 +975,7 @@ fn interpret(
                 Op::ModelStoreField => op_model_store_field(rt, &at, &mut frame, inst),
                 // Marks a mutating method; its call runs the update.
                 Op::ModelCommit => Ok(()),
-                Op::HostModelGetField => op_host_model_get_field(rt, world, &at, &mut frame, inst),
-                Op::HostModelCallMethod => {
-                    op_host_model_call_method(rt, world, &at, &mut frame, inst)
-                }
-                Op::MakeColorRgba => op_make_color_rgba(rt, &mut frame),
-                Op::MakeTransform3D => op_make_transform3d(rt, &mut frame, inst),
-                Op::ComposeTransform3D => op_compose_transform3d(rt, &at, &mut frame),
-                Op::MakeTransformTranslate => op_make_transform_translate(rt, &mut frame),
-                Op::MakeTransformRotate => op_make_transform_rotate(rt, &mut frame),
-                Op::MakeTransformSkew => op_make_transform_skew(rt, &mut frame),
-                Op::ComposeTransform => op_compose_transform(rt, &at, &mut frame),
-                Op::MakeTransformScale => op_make_transform_scale(rt, &mut frame),
-                Op::FixedMath => op_fixed_math(rt, &mut frame, inst),
-                Op::CanvasDraw => op_canvas_draw(rt, world, &at, &mut frame, inst),
-                Op::DocumentOp => op_document_op(rt, world, &at, &mut frame, inst),
-                Op::ThemeOp => op_theme_op(rt, world, &at, &mut frame, inst),
-                Op::MakePaddingAll => op_make_padding_all(rt, &mut frame),
-                Op::MakePaddingHv => op_make_padding_hv(rt, &mut frame),
-                Op::MakeDimensionPx => op_make_dimension_px(rt, &mut frame),
-                Op::FormatToScratch => op_format_to_scratch(rt, &at, &mut frame, inst),
-                Op::ApplyProp => op_apply_prop(rt, world, &at, &mut frame, inst),
-                Op::ApplyTextScratch => op_apply_text_scratch(rt, world, &at, &mut frame),
                 Op::MountBlueprint => op_mount_blueprint(rt, world, &at, &mut frame, inst, fuel),
-                Op::SignalNew => op_signal_new(rt, &at, &mut frame),
-                Op::SignalSet => op_signal_set(rt, &at, &mut frame, inst),
                 Op::StrNew => op_str_new(rt, &at, &mut frame, pc),
                 Op::StrAssign => op_str_assign(rt, &at, &mut frame, pc),
                 Op::StrPush => op_str_push(rt, &at, &mut frame, pc),
@@ -1118,13 +1025,11 @@ fn interpret(
                         frame,
                         depth,
                         cursor_base,
-                        override_base,
                     };
                     continue;
                 }
                 let string_base = rt.string_scope.len();
                 let callee_cursor_base = rt.query_cursors.len();
-                let callee_override_base = rt.anim_guards.len();
                 let callee_frame =
                     enter_frame(rt, &view, module_id, callee, Args::Stack(start, argc))?;
                 rt.call_stack.push(CallRecord {
@@ -1134,7 +1039,6 @@ fn interpret(
                         frame,
                         depth,
                         cursor_base,
-                        override_base,
                     },
                     caller_scoped: scoped,
                     string_base,
@@ -1146,7 +1050,6 @@ fn interpret(
                     frame: callee_frame,
                     depth: depth + 1,
                     cursor_base: callee_cursor_base,
-                    override_base: callee_override_base,
                 };
             }
             Exit::Return(count) => {
@@ -1158,7 +1061,6 @@ fn interpret(
                     return Err(VmError::StackUnderflow);
                 };
                 rt.query_cursors.truncate(cursor_base);
-                rt.anim_guards.truncate(override_base);
                 rt.vstack_top = base;
                 if scoped || record.caller_scoped {
                     rt.close_string_scope(
@@ -1258,14 +1160,7 @@ fn exec_stack(
             let value = pop!()?;
             rt.vstack[base + idx] = value;
         }
-        Op::EcsMissing => return Err(VmError::InvalidEntity),
         Op::ReadSelfEntity => push!(ctx.self_entity.map_or(Val::NONE, Val::from_entity))?,
-        Op::Swap => {
-            let top = pop!()?;
-            let next = pop!()?;
-            push!(top)?;
-            push!(next)?;
-        }
         Op::LoadSlots => {
             let count = usize::from(inst.aux);
             let offset = usize::from(inst.imm);
@@ -1366,7 +1261,7 @@ fn exec_stack(
     Ok(())
 }
 
-/// Integer arithmetic and the typed numeric instructions.
+/// Typed numeric instructions (`Arith`, `Cmp`, `Unary`, `Cast`).
 fn exec_integer(
     rt: &mut VmRuntime,
     at: &At<'_>,
@@ -1374,333 +1269,20 @@ fn exec_integer(
     inst: Inst,
     pc: usize,
 ) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
+    if let Err(fault) = exec_numeric(&mut rt.vstack, frame, inst) {
+        let code = match fault {
+            NumericError::Fault(NumFault::DivideByZero) => TrapCode::DivideByZero,
+            NumericError::Fault(NumFault::Overflow) => TrapCode::Overflow,
+            NumericError::Fault(NumFault::Type) => TrapCode::BadOperand,
+            NumericError::Vm(error) => return Err(error),
         };
-    }
-    macro_rules! trap {
-        ($code:expr) => {
-            return Err(trap_error(
-                at.module_id.0,
-                at.fn_idx,
-                (pc - 1) as u16,
-                $code,
-                None,
-            ))
-        };
-    }
-    match inst.op {
-        Op::Add => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()?.wrapping_add(b.as_i32()?)))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data.wrapping_add(b.data)))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Sub => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()?.wrapping_sub(b.as_i32()?)))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data.wrapping_sub(b.data)))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Mul => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()?.wrapping_mul(b.as_i32()?)))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data.wrapping_mul(b.data)))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Div => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    let bv = b.as_i32()?;
-                    if bv == 0 {
-                        return Err(VmError::DivisionByZero);
-                    }
-                    push!(Val::i32(a.as_i32()?.wrapping_div(bv)))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    if b.data == 0 {
-                        return Err(VmError::DivisionByZero);
-                    }
-                    push!(Val::u32(a.data / b.data))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Mod => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    let bv = b.as_i32()?;
-                    if bv == 0 {
-                        return Err(VmError::DivisionByZero);
-                    }
-                    push!(Val::i32(a.as_i32()?.wrapping_rem(bv)))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    if b.data == 0 {
-                        return Err(VmError::DivisionByZero);
-                    }
-                    push!(Val::u32(a.data % b.data))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Neg => {
-            let v = pop!()?;
-            match v.tag_enum() {
-                Some(ValTag::I32) => push!(Val::i32(v.as_i32()?.wrapping_neg()))?,
-                Some(ValTag::Fixed) => {
-                    let bits = v.as_fixed()?.to_bits().wrapping_neg();
-                    push!(Val::fixed(Fixed::from_bits(bits)))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::BitAnd => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()? & b.as_i32()?))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data & b.data))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::BitOr => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()? | b.as_i32()?))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data | b.data))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::BitXor => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()? ^ b.as_i32()?))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data ^ b.data))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Shl => {
-            let b = pop!()?;
-            let a = pop!()?;
-            let shift = match b.tag_enum() {
-                Some(ValTag::I32 | ValTag::U32) => b.data,
-                _ => return Err(VmError::TypeMismatch),
-            };
-            match a.tag_enum() {
-                Some(ValTag::I32) => push!(Val::i32(a.as_i32()?.wrapping_shl(shift)))?,
-                Some(ValTag::U32) => push!(Val::u32(a.data.wrapping_shl(shift)))?,
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Shr => {
-            let b = pop!()?;
-            let a = pop!()?;
-            let shift = match b.tag_enum() {
-                Some(ValTag::I32 | ValTag::U32) => b.data,
-                _ => return Err(VmError::TypeMismatch),
-            };
-            match a.tag_enum() {
-                Some(ValTag::I32) => push!(Val::i32(a.as_i32()?.wrapping_shr(shift)))?,
-                Some(ValTag::U32) => push!(Val::u32(a.data.wrapping_shr(shift)))?,
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::Arith | Op::Cmp | Op::Unary | Op::Cast => {
-            if let Err(fault) = exec_numeric(&mut rt.vstack, frame, inst) {
-                match fault {
-                    NumericError::Fault(NumFault::DivideByZero) => {
-                        trap!(TrapCode::DivideByZero)
-                    }
-                    NumericError::Fault(NumFault::Overflow) => trap!(TrapCode::Overflow),
-                    NumericError::Fault(NumFault::Type) => trap!(TrapCode::BadOperand),
-                    NumericError::Vm(error) => return Err(error),
-                }
-            }
-        }
-        Op::I32ToU32 => {
-            let v = pop!()?;
-            match v.tag_enum() {
-                Some(ValTag::I32 | ValTag::U32) => push!(Val::u32(v.data))?,
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::U32ToI32 => {
-            let v = pop!()?;
-            match v.tag_enum() {
-                Some(ValTag::I32 | ValTag::U32) => push!(Val::i32(v.data as i32))?,
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::SaturatingAdd => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()?.saturating_add(b.as_i32()?)))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data.saturating_add(b.data)))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::SaturatingSub => {
-            let b = pop!()?;
-            let a = pop!()?;
-            match (a.tag_enum(), b.tag_enum()) {
-                (Some(ValTag::I32), Some(ValTag::I32)) => {
-                    push!(Val::i32(a.as_i32()?.saturating_sub(b.as_i32()?)))?;
-                }
-                (Some(ValTag::U32), Some(ValTag::U32)) => {
-                    push!(Val::u32(a.data.saturating_sub(b.data)))?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        Op::BitNot => {
-            let v = pop!()?;
-            match v.tag_enum() {
-                Some(ValTag::I32) => push!(Val::i32(!v.as_i32()?))?,
-                Some(ValTag::U32) => push!(Val::u32(!v.data))?,
-                _ => return Err(VmError::TypeMismatch),
-            }
-        }
-        _ => return Err(VmError::TypeMismatch),
-    }
-    Ok(())
-}
-
-/// Fixed-point arithmetic and comparisons.
-fn exec_fixed_cmp(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    match inst.op {
-        Op::FixedAdd => {
-            let b = pop!()?.as_fixed()?;
-            let a = pop!()?.as_fixed()?;
-            push!(Val::fixed(Fixed::from_bits(
-                a.to_bits().wrapping_add(b.to_bits()),
-            )))?;
-        }
-        Op::FixedSub => {
-            let b = pop!()?.as_fixed()?;
-            let a = pop!()?.as_fixed()?;
-            push!(Val::fixed(Fixed::from_bits(
-                a.to_bits().wrapping_sub(b.to_bits()),
-            )))?;
-        }
-        Op::FixedMul => {
-            let b = pop!()?.as_fixed()?;
-            let a = pop!()?.as_fixed()?;
-            push!(Val::fixed(a * b))?;
-        }
-        Op::FixedDiv => {
-            let b = pop!()?.as_fixed()?;
-            if b == Fixed::ZERO {
-                return Err(VmError::DivisionByZero);
-            }
-            let a = pop!()?.as_fixed()?;
-            push!(Val::fixed(a / b))?;
-        }
-        Op::FixedFromInt => {
-            let a = pop!()?.as_i32()?;
-            push!(Val::fixed(Fixed::from_int(a)))?;
-        }
-        Op::FixedToInt => {
-            let a = pop!()?.as_fixed()?;
-            push!(Val::i32(a.to_int()))?;
-        }
-        Op::Eq => {
-            let b = pop!()?;
-            let a = pop!()?;
-            push!(Val::bool(a == b))?;
-        }
-        Op::Ne => {
-            let b = pop!()?;
-            let a = pop!()?;
-            push!(Val::bool(a != b))?;
-        }
-        Op::Lt => {
-            let b = pop!()?;
-            let a = pop!()?;
-            push!(Val::bool(cmp_vals(a, b)? < 0))?;
-        }
-        Op::Le => {
-            let b = pop!()?;
-            let a = pop!()?;
-            push!(Val::bool(cmp_vals(a, b)? <= 0))?;
-        }
-        Op::Gt => {
-            let b = pop!()?;
-            let a = pop!()?;
-            push!(Val::bool(cmp_vals(a, b)? > 0))?;
-        }
-        Op::Ge => {
-            let b = pop!()?;
-            let a = pop!()?;
-            push!(Val::bool(cmp_vals(a, b)? >= 0))?;
-        }
-        Op::Not => {
-            let a = pop!()?.as_bool()?;
-            push!(Val::bool(!a))?;
-        }
-        _ => return Err(VmError::TypeMismatch),
+        return Err(trap_error(
+            at.module_id.0,
+            at.fn_idx,
+            (pc - 1) as u16,
+            code,
+            None,
+        ));
     }
     Ok(())
 }
@@ -1894,19 +1476,9 @@ fn exec_data(
             let val = pop!()?;
             push!(Val::bool(val.is_some()))?;
         }
-        Op::SignalGet => {
-            let sig_val = pop!()?;
-            let slot_id = sig_val.as_signal_slot()?;
-            let val = rt.signal_get(module_id, slot_id, inst.aux == 0)?;
-            push!(val)?;
-        }
         Op::WrapErr => {
             let payload = pop!()?;
             push!(Val::wrap_err(payload))?;
-        }
-        Op::IsOk => {
-            let val = pop!()?;
-            push!(Val::bool(val.is_ok()))?;
         }
         Op::IsErr => {
             let val = pop!()?;
@@ -1952,151 +1524,22 @@ fn op_read_animated_signal(
             frame.push(&mut rt.vstack, val)
         }};
     }
-    if let Some(kind) = crate::format::AnimatedKind::from_u16(inst.imm) {
-        let mut slots = [Val::UNIT; 8];
-        let slots = slots
-            .get_mut(..usize::from(kind.slots()))
-            .ok_or(VmError::TypeMismatch)?;
-        crate::runtime::read_typed_animated_signal(
-            world.get()?,
-            module_id,
-            &ctx.compose_args,
-            inst.aux,
-            kind,
-            slots,
-        )?;
-        for &val in slots.iter() {
-            push!(val)?;
-        }
-        return Ok(());
-    }
-    let val =
-        crate::runtime::read_animated_signal(world.get()?, module_id, &ctx.compose_args, inst.aux)?;
-    push!(val)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_origin(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let y = pop!()?.as_fixed()?;
-    let x = pop!()?.as_fixed()?;
-    push!(
-        rt.arena
-            .alloc_origin(mirui::ui::widgets::TransformOrigin { x, y })?,
+    let kind = crate::format::AnimatedKind::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
+    let mut slots = [Val::UNIT; 8];
+    let slots = slots
+        .get_mut(..usize::from(kind.slots()))
+        .ok_or(VmError::TypeMismatch)?;
+    crate::runtime::read_typed_animated_signal(
+        world.get()?,
+        module_id,
+        &ctx.compose_args,
+        inst.aux,
+        kind,
+        slots,
     )?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_transition(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
+    for &val in slots.iter() {
+        push!(val)?;
     }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let param_raw = if inst.aux == AnimTransitionSpec::SPRING {
-        pop!()?.as_fixed()?.to_bits()
-    } else {
-        0
-    };
-    let duration_ms = u16::try_from(pop!()?.as_u32()?).map_err(|_| VmError::TypeMismatch)?;
-    push!(Val::transition(AnimTransitionSpec {
-        kind_or_ease: inst.aux,
-        pad: 0,
-        duration_ms,
-        param_raw,
-    }))?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_push_anim_override(
-    rt: &mut VmRuntime,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let transition = if inst.aux == 0 {
-        None
-    } else {
-        Some(frame.pop(&rt.vstack)?.as_transition()?)
-    };
-    if rt.anim_guards.len() - at.override_base
-        >= usize::from(crate::format::MAX_ANIM_OVERRIDE_DEPTH)
-    {
-        return Err(VmError::StackOverflow);
-    }
-    let guard = TransitionOverrideGuard::enter_vm(transition).ok_or(VmError::StackOverflow)?;
-    rt.anim_guards.push(guard);
-    Ok(())
-}
-
-#[inline(never)]
-fn op_pop_anim_override(rt: &mut VmRuntime, at: &At<'_>) -> Result<(), VmError> {
-    if rt.anim_guards.len() <= at.override_base {
-        return Err(VmError::StackUnderflow);
-    }
-    drop(rt.anim_guards.pop());
-    Ok(())
-}
-
-#[inline(never)]
-fn op_query_test(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let code = at.code;
-    let ctx = *at.ctx;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let value = pop!()?;
-    let matches = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
-        world.record_query_entity(entity);
-        let Ok(world) = world.get() else {
-            return false;
-        };
-        let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
-        query_matches(
-            world,
-            module_id,
-            natives,
-            code,
-            usize::from(inst.imm),
-            entity,
-        )
-    });
-    let _ = world.get()?;
-    push!(Val::bool(matches))?;
     Ok(())
 }
 
@@ -2187,56 +1630,22 @@ fn op_builtin_comp_field(
 }
 
 #[inline(never)]
-fn op_setup_style_sheet(
-    rt: &mut VmRuntime,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
+fn op_setup_style_sheet(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
+    // A `StyleSheet` built by native calls: moved out of its handle,
+    // which nothing else may share.
+    let handle = frame.pop(&rt.vstack)?;
+    if rt.pending_install.is_none() {
+        return Err(VmError::PermissionDenied);
     }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    if inst.op == Op::SetupInstallStyleSheet && inst.aux == 1 {
-        // A `StyleSheet` built by native calls: moved out of its handle,
-        // which nothing else may share.
-        let handle = pop!()?;
-        if rt.pending_install.is_none() {
-            return Err(VmError::PermissionDenied);
-        }
-        let sheet = rt
-            .native_handles
-            .take_owned(at.module_id, handle)
-            .ok_or(VmError::TypeMismatch)?;
-        let sheet = alloc::rc::Rc::downcast::<mirui::ui::StyleSheet>(sheet)
-            .map_err(|_| VmError::TypeMismatch)?;
-        let sheet = alloc::rc::Rc::try_unwrap(sheet).map_err(|_| VmError::TypeMismatch)?;
-        if let Some(pending) = rt.pending_install.as_mut() {
-            pending.install_native_style_sheet(sheet);
-        }
-        return Ok(());
-    }
-    let pending = rt
-        .pending_install
-        .as_mut()
-        .ok_or(VmError::PermissionDenied)?;
-    match inst.op {
-        Op::SetupNewStyleSheet => push!(pending.new_style_sheet()?)?,
-        Op::SetupAddStyleClass => {
-            let sheet = pop!()?;
-            pending.add_style_class(sheet, view, inst.imm)?;
-            push!(sheet)?;
-        }
-        Op::SetupInstallStyleSheet => pending.install_style_sheet(pop!()?)?,
-        _ => unreachable!(),
+    let sheet = rt
+        .native_handles
+        .take_owned(at.module_id, handle)
+        .ok_or(VmError::TypeMismatch)?;
+    let sheet = alloc::rc::Rc::downcast::<mirui::ui::StyleSheet>(sheet)
+        .map_err(|_| VmError::TypeMismatch)?;
+    let sheet = alloc::rc::Rc::try_unwrap(sheet).map_err(|_| VmError::TypeMismatch)?;
+    if let Some(pending) = rt.pending_install.as_mut() {
+        pending.install_native_style_sheet(sheet);
     }
     Ok(())
 }
@@ -2287,140 +1696,6 @@ fn op_read_model_binding(
 }
 
 #[inline(never)]
-fn op_motion_from_transition(
-    rt: &mut VmRuntime,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    use mirui::anim::{Motion, PlayMode, Spring, Transition, Tween};
-    let config = if inst.aux == 0 {
-        None
-    } else {
-        Some(pop!()?.as_transition()?)
-    };
-    let to = pop!()?.as_fixed()?;
-    let from = pop!()?.as_fixed()?;
-    let transition = match config {
-        Some(transition) => transition,
-        None => pop!()?.as_transition()?,
-    };
-    let motion = match (inst.aux, transition) {
-        (0, transition) => transition.motion(from, to),
-        (operand, Transition::Tween(config)) => {
-            let mode = mirui_schema::anim::PlayMode::from_operand(operand)
-                .map(PlayMode::from)
-                .ok_or(VmError::TypeMismatch)?;
-            Motion::from(Tween::new(from, to, config.duration_ms, config.ease, mode))
-        }
-        (1, Transition::Spring(config)) => Spring::preset(from, to, config).into(),
-        _ => return Err(VmError::TypeMismatch),
-    };
-    push!(rt.motions.allocate(module_id, motion)?)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_motion_set_mode(
-    rt: &mut VmRuntime,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    use mirui::anim::Motion;
-    let handle = pop!()?;
-    let motion = rt.motions.get_mut(module_id, handle)?;
-    use mirui_schema::anim::PlayMode;
-    match (motion, PlayMode::from_operand(inst.aux)) {
-        (Motion::Tween(tween), Some(PlayMode::Loop)) => *tween = tween.looping(),
-        (Motion::Tween(tween), Some(PlayMode::PingPong)) => *tween = tween.ping_pong(),
-        // A spring has one repeating form, carried by the first operand.
-        (Motion::Spring(spring), Some(PlayMode::Once)) => *spring = spring.repeat(),
-        _ => return Err(VmError::TypeMismatch),
-    }
-    push!(handle)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_motion_advance(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let dt = pop!()?;
-    let dt = if dt.is_none() {
-        16
-    } else {
-        u16::try_from(dt.as_u32()?).map_err(|_| VmError::TypeMismatch)?
-    };
-    let handle = pop!()?;
-    let motion = rt.motions.get_mut(module_id, handle)?;
-    motion.tick(dt);
-    push!(Val::fixed(motion.value()))?;
-    push!(Val::bool(motion.is_done()))?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_motion_retire(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let ctx = *at.ctx;
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-    rt.stage_command(
-        world.get()?,
-        module_id,
-        entity,
-        crate::runtime::DeferredKind::RemoveLocal(inst.imm),
-        &[],
-    )?;
-    Ok(())
-}
-
-#[inline(never)]
 fn op_read_builtin_res(
     rt: &mut VmRuntime,
     world: &mut WorldAccess<'_>,
@@ -2454,10 +1729,8 @@ fn op_stage_command(
     let ctx = *at.ctx;
     use crate::runtime::DeferredKind;
     let (kind, count) = match inst.op {
-        Op::CmdInsertEnchant => (DeferredKind::InsertEnchant(inst.imm), usize::from(inst.aux)),
         Op::CmdInsertLocalComp => (DeferredKind::InsertLocal(inst.imm), usize::from(inst.aux)),
-        Op::CmdRemoveComp if inst.aux == 0 => (DeferredKind::RemoveLocal(inst.imm), 0),
-        Op::CmdRemoveComp => (DeferredKind::RemoveEnchant(inst.imm), 0),
+        Op::CmdRemoveComp => (DeferredKind::RemoveLocal(inst.imm), 0),
         _ => (DeferredKind::Despawn, 0),
     };
     let end = frame.sp;
@@ -2565,10 +1838,7 @@ fn op_local_comp_field(
         if value.tag == ValTag::ScratchStr as u8 {
             value = Val::string_slot(alloc_string_from(rt, module_id, view, value)?);
         }
-        if value.motion_slot().is_some() {
-            rt.motions.claim(module_id, value)?;
-            rt.motions.release(module_id, *field);
-        } else if schema.ty_tag == ValTag::Handle as u8 {
+        if schema.ty_tag == ValTag::Handle as u8 {
             return Err(VmError::TypeMismatch);
         }
         *field = value;
@@ -2580,49 +1850,6 @@ fn op_local_comp_field(
             .ok_or(VmError::TypeMismatch)?;
         push!(value)?;
     }
-    Ok(())
-}
-
-#[inline(never)]
-fn op_call_import(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let argc = usize::from(inst.aux);
-    let mut call_args = [Val::UNIT; 8];
-    if argc > call_args.len() {
-        return Err(VmError::StackOverflow);
-    }
-    for i in (0..argc).rev() {
-        call_args[i] = pop!()?;
-    }
-    let import = view
-        .get_import(inst.imm)
-        .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
-    let name = view
-        .get_str(import.name_str_idx)
-        .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
-    let res = rt
-        .registry
-        .find_host_fn(name)
-        .ok_or(VmError::ImportNotLinked { index: inst.imm })?
-        .call(world.write()?, &call_args[..argc])?;
-    push!(res)?;
     Ok(())
 }
 
@@ -3377,734 +2604,6 @@ fn watch_selection(
 }
 
 #[inline(never)]
-fn op_host_model_get_field(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    let imp_idx = u16::from(inst.aux);
-    let import = view
-        .get_import(imp_idx)
-        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-    let name = view
-        .get_str(import.name_str_idx)
-        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-    let val = rt
-        .registry
-        .find_host_model(name)
-        .ok_or(VmError::ImportNotLinked { index: imp_idx })?
-        .get_field(world.get()?, inst.imm)?;
-    push!(val)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_host_model_call_method(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let imp_idx = u16::from(inst.aux & 0x1f);
-    let argc = usize::from(inst.aux >> 5);
-    let mut call_args = [Val::UNIT; 8];
-    if argc > call_args.len() {
-        return Err(VmError::StackOverflow);
-    }
-    for i in (0..argc).rev() {
-        call_args[i] = pop!()?;
-    }
-    let import = view
-        .get_import(imp_idx)
-        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-    let name = view
-        .get_str(import.name_str_idx)
-        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-    let val = rt
-        .registry
-        .find_host_model(name)
-        .ok_or(VmError::ImportNotLinked { index: imp_idx })?
-        .call_method(world.write()?, inst.imm, &call_args[..argc])?;
-    push!(val)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_color_rgba(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let a = pop!()?.as_i32()?.clamp(0, 255) as u8;
-    let b = pop!()?.as_i32()?.clamp(0, 255) as u8;
-    let g = pop!()?.as_i32()?.clamp(0, 255) as u8;
-    let r = pop!()?.as_i32()?.clamp(0, 255) as u8;
-    push!(Val::color(Color::rgba(r, g, b, a)))?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_transform3d(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let kind =
-        crate::val::Transform3DConstructor::from_u8(inst.aux).ok_or(VmError::TypeMismatch)?;
-    let b = if kind.arity() == 2 {
-        pop!()?.as_fixed()?
-    } else {
-        Fixed::ZERO
-    };
-    let a = pop!()?.as_fixed()?;
-    push!(rt.arena.alloc_transform_3d(kind.apply(a, b))?)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_compose_transform3d(
-    rt: &mut VmRuntime,
-    at: &At<'_>,
-    frame: &mut Frame,
-) -> Result<(), VmError> {
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let b = pop!()?.as_transform_3d(view, &rt.arena)?;
-    let a = pop!()?.as_transform_3d(view, &rt.arena)?;
-    push!(rt.arena.alloc_transform_3d(a.compose(&b))?)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_transform_translate(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let ty = pop!()?.as_fixed()?;
-    let tx = pop!()?.as_fixed()?;
-    let handle = rt.arena.alloc_transform(Transform::translate(tx, ty))?;
-    push!(handle)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_transform_rotate(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let angle = pop!()?.as_fixed()?;
-    push!(rt.arena.alloc_transform(Transform::rotate_deg(angle))?)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_transform_skew(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let y = pop!()?.as_fixed()?;
-    let x = pop!()?.as_fixed()?;
-    if Fixed::cos_deg(x) == Fixed::ZERO || Fixed::cos_deg(y) == Fixed::ZERO {
-        return Err(VmError::DivisionByZero);
-    }
-    push!(rt.arena.alloc_transform(Transform::skew_deg(x, y))?)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_compose_transform(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let b = pop!()?.as_transform(view, &rt.arena)?;
-    let a = pop!()?.as_transform(view, &rt.arena)?;
-    push!(rt.arena.alloc_transform(a.compose(&b))?)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_transform_scale(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let sy = pop!()?.as_fixed()?;
-    let sx = pop!()?.as_fixed()?;
-    let handle = rt.arena.alloc_transform(Transform::scale(sx, sy))?;
-    push!(handle)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_fixed_math(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let raw = pop!()?;
-    let frac_mask = Fixed::ONE.to_bits() - 1;
-    let out = match inst.aux {
-        0 => Val::fixed(Fixed::sin_deg(raw.as_fixed()?)),
-        1 => Val::fixed(Fixed::cos_deg(raw.as_fixed()?)),
-        2 => Val::fixed(raw.as_fixed()?.floor()),
-        3 => {
-            let bits = raw.as_fixed()?.to_bits();
-            Val::fixed(Fixed::from_bits(
-                bits.saturating_add(frac_mask) & !frac_mask,
-            ))
-        }
-        4 => {
-            let bits = raw.as_fixed()?.to_bits();
-            Val::fixed(Fixed::from_bits(
-                bits.saturating_add(Fixed::ONE.to_bits() >> 1) & !frac_mask,
-            ))
-        }
-        5 => Val::fixed(raw.as_fixed()?.sqrt()),
-        6 => Val::fixed(Fixed::from_bits(raw.as_fixed()?.to_bits().saturating_abs())),
-        7 => Val::fixed(Fixed::from_bits(raw.as_i32()?)),
-        8 => Val::i32(raw.as_fixed()?.to_bits()),
-        _ => return Err(VmError::TypeMismatch),
-    };
-    push!(out)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_canvas_draw(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let view = *at.view;
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let resolve_color = |val: Val| -> Result<mirui::ui::ThemedColor, VmError> {
-        val.as_themed_color_with(|idx| view.get_str(idx))
-    };
-    let (entity, op_opt) = match inst.aux {
-        0 => {
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (entity, None)
-        }
-        1 => {
-            let color = resolve_color(pop!()?)?;
-            let h = pop!()?.as_fixed()?;
-            let w = pop!()?.as_fixed()?;
-            let y = pop!()?.as_fixed()?;
-            let x = pop!()?.as_fixed()?;
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (
-                entity,
-                Some(mirui::ui::widgets::CanvasOp::FillRect {
-                    x,
-                    y,
-                    w,
-                    h,
-                    radius: Fixed::ZERO,
-                    color,
-                }),
-            )
-        }
-        2 => {
-            let color = resolve_color(pop!()?)?;
-            let radius = pop!()?.as_fixed()?;
-            let h = pop!()?.as_fixed()?;
-            let w = pop!()?.as_fixed()?;
-            let y = pop!()?.as_fixed()?;
-            let x = pop!()?.as_fixed()?;
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (
-                entity,
-                Some(mirui::ui::widgets::CanvasOp::FillRect {
-                    x,
-                    y,
-                    w,
-                    h,
-                    radius,
-                    color,
-                }),
-            )
-        }
-        3 => {
-            let color = resolve_color(pop!()?)?;
-            let width = pop!()?.as_fixed()?;
-            let radius = pop!()?.as_fixed()?;
-            let h = pop!()?.as_fixed()?;
-            let w = pop!()?.as_fixed()?;
-            let y = pop!()?.as_fixed()?;
-            let x = pop!()?.as_fixed()?;
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (
-                entity,
-                Some(mirui::ui::widgets::CanvasOp::StrokeRect {
-                    x,
-                    y,
-                    w,
-                    h,
-                    radius,
-                    width,
-                    color,
-                }),
-            )
-        }
-        4 => {
-            let color = resolve_color(pop!()?)?;
-            let r = pop!()?.as_fixed()?;
-            let cy = pop!()?.as_fixed()?;
-            let cx = pop!()?.as_fixed()?;
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (
-                entity,
-                Some(mirui::ui::widgets::CanvasOp::FillCircle { cx, cy, r, color }),
-            )
-        }
-        5 => {
-            let color = resolve_color(pop!()?)?;
-            let width = pop!()?.as_fixed()?;
-            let r = pop!()?.as_fixed()?;
-            let cy = pop!()?.as_fixed()?;
-            let cx = pop!()?.as_fixed()?;
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (
-                entity,
-                Some(mirui::ui::widgets::CanvasOp::StrokeCircle {
-                    cx,
-                    cy,
-                    r,
-                    width,
-                    color,
-                }),
-            )
-        }
-        6 => {
-            let color = resolve_color(pop!()?)?;
-            let width = pop!()?.as_fixed()?;
-            let y2 = pop!()?.as_fixed()?;
-            let x2 = pop!()?.as_fixed()?;
-            let y1 = pop!()?.as_fixed()?;
-            let x1 = pop!()?.as_fixed()?;
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (
-                entity,
-                Some(mirui::ui::widgets::CanvasOp::Line {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    width,
-                    color,
-                }),
-            )
-        }
-        7 => {
-            let color = resolve_color(pop!()?)?;
-            let width = pop!()?.as_fixed()?;
-            let end_deg = pop!()?.as_fixed()?;
-            let start_deg = pop!()?.as_fixed()?;
-            let r = pop!()?.as_fixed()?;
-            let cy = pop!()?.as_fixed()?;
-            let cx = pop!()?.as_fixed()?;
-            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-            (
-                entity,
-                Some(mirui::ui::widgets::CanvasOp::Arc {
-                    cx,
-                    cy,
-                    r,
-                    start_deg,
-                    end_deg,
-                    width,
-                    color,
-                }),
-            )
-        }
-        _ => return Err(VmError::TypeMismatch),
-    };
-    if !crate::runtime::is_entity_owned_by_module(world.get()?, entity, module_id) {
-        return Err(VmError::InvalidEntity);
-    }
-    const MAX_CANVAS_OPS: usize = 2048;
-    let canvas = world
-        .write()?
-        .get_mut::<mirui::ui::widgets::Canvas>(entity)
-        .ok_or(VmError::TypeMismatch)?;
-    match op_opt {
-        None => canvas.clear(),
-        Some(op) => {
-            if canvas.ops.len() >= MAX_CANVAS_OPS {
-                return Err(VmError::ResourceLimitExceeded);
-            }
-            canvas.ops.push(op);
-        }
-    }
-    mirui::ui::property::invalidate_for_change(
-        world.write()?,
-        entity,
-        mirui::ui::property::PropertyChange::Visual,
-    );
-    Ok(())
-}
-
-#[inline(never)]
-fn op_document_op(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let view = *at.view;
-    let ctx = *at.ctx;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let kind = DocumentOpKind::from_u8(inst.aux).ok_or(VmError::TypeMismatch)?;
-    let count = usize::from(kind.arity());
-    let mut args = [Val::UNIT; 3];
-    for arg in args[..count].iter_mut().rev() {
-        *arg = pop!()?;
-    }
-    let receiver = pop!()?;
-    let value = crate::document::run(
-        rt,
-        world.write()?,
-        module_id,
-        view,
-        ctx,
-        kind,
-        receiver,
-        &args[..count],
-    )?;
-    push!(value)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_theme_op(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    match inst.aux {
-        0 => {
-            let color_val = pop!()?;
-            let themed = color_val.as_themed_color_with(|idx| view.get_str(idx))?;
-            let resolved = world
-                .get()?
-                .resource::<mirui::ui::Theme>()
-                .map_or(mirui::types::Color::rgb(255, 255, 255), |t| {
-                    themed.resolve(t)
-                });
-            push!(Val::color(resolved))?;
-        }
-        1 => {
-            let id_str = world
-                .get()?
-                .resource::<mirui::ui::Theme>()
-                .map_or("dark", |t| t.id().as_str());
-            let offset =
-                u16::try_from(rt.scratch.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
-            let length = u16::try_from(id_str.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
-            rt.scratch.push_str_bounded(id_str)?;
-            push!(Val::scratch_str(offset, length))?;
-        }
-        2 => {
-            let name = pop!()?;
-            rt.stage_theme(module_id, view, &[name])?;
-        }
-        3 => {
-            let description = pop!()?;
-            let name = pop!()?;
-            let id = pop!()?;
-            let base = pop!()?;
-            rt.stage_theme_value(module_id, view, [base, id, name, description])?;
-        }
-        4 => {
-            let color = pop!()?;
-            let token = pop!()?;
-            rt.stage_theme_color(token, color)?;
-        }
-        _ => return Err(VmError::TypeMismatch),
-    }
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_padding_all(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let v = pop!()?.as_fixed()?;
-    let handle = rt.arena.alloc_padding(Padding::all(v))?;
-    push!(handle)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_padding_hv(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let v = pop!()?.as_fixed()?;
-    let h = pop!()?.as_fixed()?;
-    let handle = rt.arena.alloc_padding(Padding::hv(h, v))?;
-    push!(handle)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_make_dimension_px(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let v = pop!()?.as_fixed()?;
-    push!(Val::dimension_px_fixed(v))?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_format_to_scratch(
-    rt: &mut VmRuntime,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let view = *at.view;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let argc = usize::from(inst.aux);
-    let mut fmt_args = [Val::UNIT; 8];
-    if argc > fmt_args.len() {
-        return Err(VmError::StackOverflow);
-    }
-    for i in (0..argc).rev() {
-        fmt_args[i] = pop!()?;
-    }
-    let val = format_into_scratch(
-        &mut rt.scratch,
-        module_id,
-        view,
-        inst.imm,
-        &fmt_args[..argc],
-        &rt.string_slots,
-    )?;
-    push!(val)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_apply_prop(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let view = *at.view;
-    let ctx = *at.ctx;
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let val = pop!()?;
-    let target_val = pop!()?;
-    let entity = resolve_owned_entity(world.get()?, module_id, target_val, ctx)?;
-    rt.apply_prop_by_id(
-        world.write()?,
-        module_id,
-        entity,
-        inst.imm,
-        val,
-        view,
-        &rt.arena,
-        None,
-    )?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_apply_text_scratch(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let view = *at.view;
-    let ctx = *at.ctx;
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let text_val = pop!()?;
-    let target_val = pop!()?;
-    let entity = resolve_owned_entity(world.get()?, module_id, target_val, ctx)?;
-    let text = resolve_str_val(module_id, text_val, view, &rt.scratch, &rt.string_slots)?;
-    mirui::ui::property::apply_text_str(world.write()?, entity, text);
-    Ok(())
-}
-
-#[inline(never)]
 fn op_mount_blueprint(
     rt: &mut VmRuntime,
     world: &mut WorldAccess<'_>,
@@ -4156,46 +2655,6 @@ fn op_mount_blueprint(
         depth + 1,
     )?;
     push!(Val::from_entity(spawned))?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_signal_new(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let init = pop!()?;
-    let slot_id = rt.alloc_signal(module_id, init)?;
-    push!(Val::signal(slot_id))?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_signal_set(
-    rt: &mut VmRuntime,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    let new_val = pop!()?;
-    let sig_val = pop!()?;
-    let slot_id = sig_val.as_signal_slot()?;
-    rt.signal_set(module_id, slot_id, new_val, inst.aux == 1)?;
     Ok(())
 }
 
@@ -4891,18 +3350,11 @@ fn moves_operands(op: Op) -> bool {
     matches!(
         op,
         Op::ModelStoreField
-            | Op::SignalNew
-            | Op::SignalSet
             | Op::LocalCompStoreField
             | Op::BuiltinCompStoreField
-            | Op::CallImport
-            | Op::HostModelCallMethod
-            | Op::CmdInsertEnchant
             | Op::CmdInsertLocalComp
             | Op::SetupAddSystem
             | Op::SetupAddTimer
-            | Op::ApplyProp
-            | Op::ApplyTextScratch
             | Op::MakeEnumPayload
             | Op::WrapErr
     )
@@ -4978,24 +3430,6 @@ fn decode_entity(val: Val, self_entity: Option<Entity>) -> Result<Entity, VmErro
     Err(VmError::InvalidEntity)
 }
 
-/// Resolve an entity targeted by `Op::ApplyProp` / `Op::ApplyTextScratch`:
-/// must be alive AND owned by `module_id` (prevents sandbox escape to host root).
-fn resolve_owned_entity(
-    world: &World,
-    module_id: ModuleId,
-    val: Val,
-    ctx: ExecContext,
-) -> Result<Entity, VmError> {
-    let entity = decode_entity_with_ctx(val, ctx)?;
-    if !world.is_alive(entity) {
-        return Err(VmError::InvalidEntity);
-    }
-    if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
-        return Err(VmError::InvalidEntity);
-    }
-    Ok(entity)
-}
-
 /// Resolve a parent entity for `Op::MountBlueprint`: allows the explicitly granted
 /// host parent (`ctx.self_entity`) or any widget owned by `module_id`.
 fn resolve_mount_parent(
@@ -5014,18 +3448,6 @@ fn resolve_mount_parent(
         return Ok(entity);
     }
     Err(VmError::InvalidEntity)
-}
-
-fn cmp_vals(a: Val, b: Val) -> Result<i32, VmError> {
-    match (a.tag_enum(), b.tag_enum()) {
-        (Some(ValTag::I32), Some(ValTag::I32)) => Ok(a.as_i32()?.cmp(&b.as_i32()?) as i32),
-        (Some(ValTag::U32), Some(ValTag::U32)) => Ok(a.as_u32()?.cmp(&b.as_u32()?) as i32),
-        (Some(ValTag::Fixed), Some(ValTag::Fixed)) => Ok(a.as_fixed()?.cmp(&b.as_fixed()?) as i32),
-        (Some(ValTag::Fixed), Some(ValTag::I32)) | (Some(ValTag::I32), Some(ValTag::Fixed)) => {
-            Ok(a.as_fixed()?.cmp(&b.as_fixed()?) as i32)
-        }
-        _ => Err(VmError::TypeMismatch),
-    }
 }
 
 fn is_string_val(val: Val) -> bool {
@@ -5096,71 +3518,6 @@ fn alloc_string_from(
     let result = rt.alloc_string_slot(module_id, &text);
     rt.string_tmp = text;
     result
-}
-
-pub(crate) fn format_into_scratch(
-    scratch: &mut ScratchBuf,
-    module_id: ModuleId,
-    view: ModuleView<'_>,
-    spec_idx: u16,
-    args: &[Val],
-    string_slots: &[Option<crate::runtime::DynamicStringSlot>],
-) -> Result<Val, VmError> {
-    let parts = view
-        .format_spec_parts(spec_idx)
-        .ok_or(VmError::TypeMismatch)?;
-    let start = scratch.len();
-    for part in parts {
-        match part {
-            FormatPart::Literal { str_idx } => {
-                let lit = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
-                scratch.push_str_bounded(lit)?;
-            }
-            FormatPart::Arg {
-                arg_idx,
-                width,
-                flags,
-            } => {
-                let arg = *args
-                    .get(usize::from(arg_idx))
-                    .ok_or(VmError::TypeMismatch)?;
-                match arg.tag_enum() {
-                    Some(ValTag::I32) => {
-                        scratch.write_i32_formatted(arg.as_i32()?, width, flags)?
-                    }
-                    Some(ValTag::U32) => {
-                        scratch.write_u32_formatted(arg.as_u32()?, width, flags)?
-                    }
-                    Some(ValTag::Fixed) => {
-                        scratch.write_fixed_formatted(arg.as_fixed()?, width, flags)?
-                    }
-                    Some(ValTag::Bool) => {
-                        scratch.push_str_bounded(if arg.as_bool()? { "true" } else { "false" })?
-                    }
-                    Some(ValTag::ConstStr) => {
-                        let s = view.get_str(arg.flags).ok_or(VmError::TypeMismatch)?;
-                        scratch.push_str_bounded(s)?;
-                    }
-                    Some(ValTag::ScratchStr) => {
-                        scratch.copy_internal_slice(arg.data as u16, arg.flags)?;
-                    }
-                    Some(ValTag::Handle) if arg.as_string_slot().is_ok() => {
-                        let sid = arg.as_string_slot()?;
-                        let s = string_slots
-                            .get(sid as usize)
-                            .and_then(|o| o.as_ref())
-                            .filter(|slot| slot.owner_module == module_id)
-                            .map(|slot| slot.buf.as_str())
-                            .ok_or(VmError::TypeMismatch)?;
-                        scratch.push_str_bounded(s)?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-        }
-    }
-    let len = scratch.len() - start;
-    Ok(Val::scratch_str(start as u16, len as u16))
 }
 
 pub(crate) fn resolve_str_val<'a>(

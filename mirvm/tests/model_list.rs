@@ -110,7 +110,11 @@ fn module() -> Rc<[u8]> {
     let mut code = vec![
         Inst::new(Op::ModelLoadFieldUntracked, 0, 0),
         Inst::new(Op::PushSmallI32, 0, 1),
-        Inst::op(Op::Add),
+        Inst::new(
+            Op::Arith,
+            (mirvm::num::ArithOp::Add as u8) << 4 | mirvm::num::NumKind::I32 as u8,
+            0,
+        ),
         Inst::new(Op::ModelStoreField, 0, 0),
     ];
     code.extend(push);
@@ -169,7 +173,11 @@ fn module() -> Rc<[u8]> {
         vec![
             Inst::new(Op::ModelLoadFieldUntracked, 0x80, 0),
             Inst::new(Op::PushSmallI32, 0, 1),
-            Inst::op(Op::Add),
+            Inst::new(
+                Op::Arith,
+                (mirvm::num::ArithOp::Add as u8) << 4 | mirvm::num::NumKind::I32 as u8,
+                0,
+            ),
             Inst::new(Op::ModelStoreField, 0x80, 0),
             Inst::new(Op::ModelCommit, 0x80, 0),
             Inst::op(Op::Ret),
@@ -847,14 +855,17 @@ mod walk_fn {
 /// `list` of a `Column` walking the rows by identity, each row a `View`
 /// whose width is its row's value.
 fn walk_module() -> Rc<[u8]> {
-    use mirui_schema::prop::PropId;
-    use mirui_schema::widget::WidgetId;
+    use mirui::api::{ApiType, NativeApi};
+    use mirui::types::Dimension;
+    use mirui_schema::api::CallableRef;
+    use mirui_schema::prop::PropertyEffectRole;
     use mirvm::format::BlueprintOp;
     let id = |name: &str| intrinsic_id(name).unwrap_or_else(|| panic!("no `{name}`"));
     let mut b = ModuleBuilder::new().with_capabilities(
         CapabilityMask::UI_TREE
             .union(CapabilityMask::MODELS)
-            .union(CapabilityMask::ECS_SYSTEMS),
+            .union(CapabilityMask::ECS_SYSTEMS)
+            .union(CapabilityMask::HOST_WRITE),
     );
     let shelf = b.add_model("Shelf", false, &[("n", OBSERVED, Val::i32(0))]);
     let row = b.add_model("Row", false, &[("value", OBSERVED, Val::i32(0))]);
@@ -864,6 +875,40 @@ fn walk_module() -> Rc<[u8]> {
     let rotate = b.add_native_import(dep, id("ModelList::rotate_left"), 3, 2);
     let remove = b.add_native_import(dep, id("ModelList::remove"), 3, 2);
     let reserve = b.add_native_import(dep, id("ModelList::reserve"), 3, 2);
+    let mirui_desc = mirui::api::Mirui::description();
+    let mirui_dep = b.add_native_dependency("mirui", mirui_desc.version, mirui_desc.fingerprint);
+    let widget_spawn_id = |name: &str| {
+        mirui_desc
+            .callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::WidgetSpawn(w) if w.name == name => Some(id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let dim_slots = <Dimension as ApiType>::SLOTS as u16;
+    let dim_px_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::Method { owner, item }
+                if owner.self_ty == <Dimension as ApiType>::TY && item.name == "px" =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let width_apply_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::CommonPropApply(p) if p.name == "width" => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    let dim_px = b.add_native_import(mirui_dep, dim_px_id, 1, dim_slots);
+    let width_apply = b.add_native_import(mirui_dep, width_apply_id, 2 + dim_slots, 0);
+    let view_spawn_imp = b.add_native_import(mirui_dep, widget_spawn_id("View"), 1, 1);
+    let col_spawn_imp = b.add_native_import(mirui_dep, widget_spawn_id("Column"), 1, 1);
     let owner = Inst::new(Op::ReadModelBinding, 0, shelf);
     let list = Inst::new(Op::PushSmallI32, 0, 0);
     let local = |i: u8| Inst::new(Op::LoadLocal, i, 0);
@@ -873,17 +918,19 @@ fn walk_module() -> Rc<[u8]> {
         slots(0, 1, 0),
         vec![owner, Inst::op(Op::Ret)],
     );
-    let width = b.add_function(
+    let width = b.add_function_slots(
         "width",
         FunctionFlags::EFFECT,
-        0,
-        1,
-        2,
+        slots(2, 0, 3),
         vec![
+            Inst::new(Op::LoadLocal, 0, 0),
             Inst::new(Op::LoadComposeArg, 0, 0),
-            Inst::new(Op::StoreLocal, 0, 0),
-            Inst::new(Op::ModelLoadField, 0x80, 0),
-            Inst::op(Op::ReturnVal),
+            Inst::new(Op::StoreLocal, 2, 0),
+            Inst::new(Op::ModelLoadField, 0x80 | 2, 0),
+            Inst::new(Op::NativeCall, 0, dim_px),
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::new(Op::NativeCall, 0, width_apply),
+            Inst::op(Op::Ret),
         ],
     );
     let edit = |import, args: &[Inst]| {
@@ -911,7 +958,11 @@ fn walk_module() -> Rc<[u8]> {
         vec![
             Inst::new(Op::ModelLoadFieldUntracked, 0x80, 0),
             Inst::new(Op::PushSmallI32, 0, 1),
-            Inst::op(Op::Add),
+            Inst::new(
+                Op::Arith,
+                (mirvm::num::ArithOp::Add as u8) << 4 | mirvm::num::NumKind::I32 as u8,
+                0,
+            ),
             Inst::new(Op::ModelStoreField, 0x80, 0),
             Inst::new(Op::ModelCommit, 0x80, 0),
             Inst::op(Op::Ret),
@@ -929,21 +980,41 @@ fn walk_module() -> Rc<[u8]> {
         slots(1, 2, 1),
         edit(reserve, &[local(0)]),
     );
+    let spawn_view = b.add_function(
+        "spawn_view",
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, view_spawn_imp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    let spawn_col = b.add_function(
+        "spawn_col",
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, col_spawn_imp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
     let row_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::View as u16,
-        },
-        BlueprintOp::BindReactiveProp {
-            prop_id: PropId::Width as u16,
+        BlueprintOp::SpawnNative { fn_idx: spawn_view },
+        BlueprintOp::BindNativeProp {
             fn_idx: width,
+            role: PropertyEffectRole::Ordinary,
         },
         BlueprintOp::PopWidget,
         BlueprintOp::End,
     ]);
     let list_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn_col },
         BlueprintOp::BindListWalk {
             owner_fn_idx: owner_fn,
             list: 0,

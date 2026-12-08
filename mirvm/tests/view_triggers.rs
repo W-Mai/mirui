@@ -582,7 +582,11 @@ fn view_watching_optional_model_rebinds_and_unloads_like_native() {
             Inst::new(Op::LoadLocal, 1, 0),                  // 2: entity
             Inst::new(Op::LocalCompLoadField, 0, opt_meter), // 3: tag
             Inst::new(Op::PushConst, 0, u1),                 // 4: u32(1)
-            Inst::op(Op::Eq),                                // 5: tag == 1
+            Inst::new(
+                Op::Cmp,
+                (mirvm::num::CmpOp::Eq as u8) << 4 | mirvm::num::NumKind::U32 as u8,
+                0,
+            ), // 5: tag == 1
             Inst::new(Op::JumpIfFalse, 0, 13),               // 6: if false -> pc 13 (push 0)
             Inst::new(Op::LoadLocal, 1, 0),                  // 7: entity
             Inst::new(Op::LocalCompLoadField, 1, opt_meter), // 8: handle
@@ -1048,7 +1052,11 @@ fn view_iterating_query_and_local_query_match_native_scope_parity() {
             Inst::new(Op::LoadLocal, 2, 0),               // 8: sum
             Inst::new(Op::LoadLocal, 3, 0),               // 9: cur
             Inst::new(Op::LocalCompLoadField, 0, target), // 10: cur.level
-            Inst::op(Op::Add),                            // 11
+            Inst::new(
+                Op::Arith,
+                (mirvm::num::ArithOp::Add as u8) << 4 | mirvm::num::NumKind::I32 as u8,
+                0,
+            ), // 11
             Inst::new(Op::StoreLocal, 2, 0),              // 12: sum = sum + level
             Inst::new(Op::Jump, 0, 3),                    // 13 -> loop
             Inst::op(Op::Pop),                            // 14: pop None
@@ -1305,7 +1313,11 @@ fn view_querying_native_component_and_unlinked_rejection() {
             Inst::new(Op::JumpIfFalse, 0, 12),                             // 7 -> pc 12 (push 0)
             Inst::new(Op::LoadLocal, 2, 0),                                // 8
             Inst::new(Op::NativeCall, 0, style_bw_imp),                    // 9: Fixed
-            Inst::new(Op::FixedToInt, 0, 0),                               // 10: i32
+            Inst::new(
+                Op::Cast,
+                (mirvm::num::NumKind::Fixed as u8) << 4 | mirvm::num::NumKind::I32 as u8,
+                0,
+            ), // 10: i32
             Inst::new(Op::Jump, 0, 13),                                    // 11 -> pc 13
             Inst::new(Op::PushConst, 0, c0),                               // 12
             Inst::new(Op::NativeCall, 0, draw_imp),                        // 13

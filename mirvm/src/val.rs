@@ -130,11 +130,7 @@ pub enum HandleKind {
     HostModel = 1,
     HostResource = 2,
     Opaque = 3,
-    Signal = 4,
     StringSlot = 5,
-    Motion = 6,
-    InstallStyleSheet = 7,
-    TextDocument = 8,
 }
 
 /// Strictly 8-byte, `Copy`, heap-free VM stack/field value.
@@ -405,23 +401,6 @@ impl Val {
 
     pub const fn is_some(self) -> bool {
         self.tag != ValTag::None as u8
-    }
-
-    pub const fn signal(slot_id: u32) -> Self {
-        Self {
-            tag: ValTag::Handle as u8,
-            aux: HandleKind::Signal as u8,
-            flags: 0,
-            data: slot_id,
-        }
-    }
-
-    pub fn as_signal_slot(self) -> Result<u32, VmError> {
-        if self.tag == ValTag::Handle as u8 && self.aux == HandleKind::Signal as u8 {
-            Ok(self.data)
-        } else {
-            Err(VmError::TypeMismatch)
-        }
     }
 
     pub const fn f32(value: f32) -> Self {
@@ -707,19 +686,6 @@ impl Val {
         }
     }
 
-    /// A module `TextDocument`, indexed into the runtime's document storage.
-    pub(crate) const fn text_document(index: u32) -> Self {
-        Self::handle(HandleKind::TextDocument, index)
-    }
-
-    pub(crate) fn as_text_document(self) -> Result<u32, VmError> {
-        if self.tag == ValTag::Handle as u8 && self.aux == HandleKind::TextDocument as u8 {
-            Ok(self.data)
-        } else {
-            Err(VmError::TypeMismatch)
-        }
-    }
-
     pub const fn string_slot(slot_id: u32) -> Self {
         Self::handle(HandleKind::StringSlot, slot_id)
     }
@@ -861,11 +827,6 @@ impl Val {
             flags: kind as u16,
             data: 0,
         }
-    }
-
-    pub(crate) fn motion_slot(self) -> Option<u32> {
-        (self.tag == ValTag::Handle as u8 && self.aux == HandleKind::Motion as u8)
-            .then_some(self.data)
     }
 
     pub const fn handle(kind: HandleKind, id: u32) -> Self {
@@ -1040,63 +1001,6 @@ pub enum TempValue {
     Transform3D(Transform3D),
 }
 
-/// Constructors shared by the compiler constant evaluator and the VM.
-#[repr(u8)]
-#[derive(Clone, Copy)]
-pub enum Transform3DConstructor {
-    Translate,
-    Scale,
-    RotateZ,
-    RotateX,
-    RotateY,
-    Perspective,
-    RotateXPerspective,
-    RotateYPerspective,
-    PerspectiveXY,
-}
-
-impl Transform3DConstructor {
-    pub fn from_u8(value: u8) -> Option<Self> {
-        use Transform3DConstructor::*;
-        [
-            Translate,
-            Scale,
-            RotateZ,
-            RotateX,
-            RotateY,
-            Perspective,
-            RotateXPerspective,
-            RotateYPerspective,
-            PerspectiveXY,
-        ]
-        .get(usize::from(value))
-        .copied()
-    }
-
-    pub const fn arity(self) -> u8 {
-        use Transform3DConstructor::*;
-        match self {
-            RotateZ | RotateX | RotateY | Perspective => 1,
-            _ => 2,
-        }
-    }
-
-    pub fn apply(self, a: Fixed, b: Fixed) -> Transform3D {
-        use Transform3DConstructor::*;
-        match self {
-            Translate => Transform3D::translate(a, b),
-            Scale => Transform3D::scale(a, b),
-            RotateZ => Transform3D::rotate_deg(a),
-            RotateX => Transform3D::rotate_x_deg(a),
-            RotateY => Transform3D::rotate_y_deg(a),
-            Perspective => Transform3D::perspective(a),
-            RotateXPerspective => Transform3D::rotate_x_perspective(a, b),
-            RotateYPerspective => Transform3D::rotate_y_perspective(a, b),
-            PerspectiveXY => Transform3D::perspective_xy(a, b),
-        }
-    }
-}
-
 /// Fixed 8-slot stack arena for dynamic compound values (`Transform`, `Padding`)
 /// constructed during a single VM frame without heap allocation.
 #[derive(Clone, Copy, Debug)]
@@ -1121,14 +1025,6 @@ impl TempArena {
 
     pub fn reset(&mut self) {
         self.len = 0;
-    }
-
-    pub(crate) fn len(&self) -> u8 {
-        self.len
-    }
-
-    pub(crate) fn truncate(&mut self, len: u8) {
-        self.len = len;
     }
 
     pub fn get_transform(&self, val: Val) -> Option<Transform> {
@@ -1214,10 +1110,6 @@ impl ScratchBuf {
 
     pub fn len(&self) -> usize {
         self.bytes.len()
-    }
-
-    pub(crate) fn truncate(&mut self, len: usize) {
-        self.bytes.truncate(len);
     }
 
     pub fn is_empty(&self) -> bool {

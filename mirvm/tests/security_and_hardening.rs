@@ -4,24 +4,60 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::task::Poll;
 
+use mirui::api::{CallableRef, NativeApi};
 use mirui::app::App;
 use mirui::core::resource::{FormatMatch, LoadContext, LoadError, LoadInput, Loader};
 use mirui::ecs::{Entity, World};
 use mirui::types::Fixed;
+use mirui::ui::Children;
 use mirui::ui::widgets::Text;
-use mirui::ui::{Children, IdMap};
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
-use mirui_schema::widget::WidgetId;
-use mirvm::error::{VerifyError, VmError};
+use mirvm::error::{TrapCode, VerifyError, VmError};
 use mirvm::format::{
-    BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, ModelSchema,
-    ModuleBuilder, Op, VerifyLimits, verify_module,
+    BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, Inst, ModelSchema, ModuleBuilder, Op,
+    VerifyLimits, verify_module,
 };
-use mirvm::linker::HostComposeBridge;
+use mirvm::num::{ArithOp, NumKind, UnaryOp};
 use mirvm::runtime::{FnId, MirvmAppExt, VmRuntime};
 use mirvm::val::{HandleKind, Val};
 use mirvm::{Module, ModuleBytes, ModulePackage, ModuleResourcesPlugin, mount, try_mount};
+
+fn dummy_spawn_fn(b: &mut ModuleBuilder) -> u16 {
+    b.add_function(
+        "spawn",
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::ReturnVal)],
+    )
+}
+
+fn mirui_spawn_fn(b: &mut ModuleBuilder, widget_name: &str) -> u16 {
+    let desc = mirui::api::Mirui::description();
+    let dep = b.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+    let callable_id = desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::WidgetSpawn(w) if w.name == widget_name => Some(id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing WidgetSpawn for {widget_name}"));
+    let imp = b.add_native_import(dep, callable_id, 1, 1);
+    b.add_function(
+        widget_name,
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, imp),
+            Inst::op(Op::ReturnVal),
+        ],
+    )
+}
 
 fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
     ModulePackage::new(mrvm)
@@ -88,7 +124,7 @@ fn verifier_rejects_forged_entity_and_handle_constants_and_model_defaults() {
 
     // Forged Handle in ConstPool
     let mut b = ModuleBuilder::new();
-    b.add_const(Val::handle(HandleKind::Signal, 42));
+    b.add_const(Val::handle(HandleKind::StringSlot, 42));
     b.add_function(
         "noop",
         FunctionFlags::NONE,
@@ -323,13 +359,12 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
         VerifyError::InvalidBlueprint
     );
 
-    // 2. Unbalanced SpawnWidget without PopWidget -> InvalidBlueprint
+    // 2. Unbalanced SpawnNative without PopWidget -> InvalidBlueprint
     let mut b = ModuleBuilder::new();
     b.set_capabilities(CapabilityMask::UI_TREE);
+    let spawn = dummy_spawn_fn(&mut b);
     b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn },
         BlueprintOp::End,
     ]);
     assert_eq!(
@@ -340,6 +375,7 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
     // 3. Self-referential BindReactiveWalk cycle -> BlueprintCycle
     let mut b = ModuleBuilder::new();
     b.set_capabilities(CapabilityMask::UI_TREE);
+    let spawn = dummy_spawn_fn(&mut b);
     let count_fn = b.add_function(
         "cnt",
         FunctionFlags::NONE,
@@ -349,9 +385,7 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
         vec![Inst::new(Op::PushSmallI32, 0, 1), Inst::op(Op::ReturnVal)],
     );
     b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn },
         BlueprintOp::BindReactiveWalk {
             count_fn_idx: count_fn,
             item_bp_idx: 0,
@@ -370,6 +404,7 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
     let list_walk = |item_bp_idx: u16, var_arg_idx: u8| {
         let mut b = ModuleBuilder::new();
         b.set_capabilities(CapabilityMask::UI_TREE);
+        let spawn = dummy_spawn_fn(&mut b);
         let owner_fn = b.add_function(
             "owner",
             FunctionFlags::NONE,
@@ -379,9 +414,7 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
             vec![Inst::new(Op::PushSmallI32, 0, 0), Inst::op(Op::ReturnVal)],
         );
         b.add_blueprint(vec![
-            BlueprintOp::SpawnWidget {
-                widget_id: WidgetId::Column as u16,
-            },
+            BlueprintOp::SpawnNative { fn_idx: spawn },
             BlueprintOp::BindListWalk {
                 owner_fn_idx: owner_fn,
                 list: 0,
@@ -400,27 +433,7 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
     assert_eq!(list_walk(0, 8), Err(VerifyError::InvalidBlueprint));
     assert_eq!(list_walk(1, 0), Err(VerifyError::InvalidBlueprint));
 
-    // 4. Text capacity exceeding VerifyLimits.max_text_capacity -> LimitExceeded
-    let mut b = ModuleBuilder::new();
-    b.set_capabilities(CapabilityMask::UI_TREE);
-    let s = b.add_str("hello");
-    b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
-        BlueprintOp::SetStaticText {
-            str_idx: s,
-            capacity: 16384,
-        },
-        BlueprintOp::PopWidget,
-        BlueprintOp::End,
-    ]);
-    assert_eq!(
-        verify_module(&b.encode(), &limits).unwrap_err(),
-        VerifyError::LimitExceeded("text capacity")
-    );
-
-    // 5. Static stack underflow caught by CFG verifier -> StackUnderflow
+    // 4. Static stack underflow caught by CFG verifier -> StackUnderflow
     let mut b = ModuleBuilder::new();
     b.add_function(
         "underflow",
@@ -458,23 +471,11 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
 
 #[test]
 fn runtime_enforces_cross_module_isolation_and_resource_caps() {
-    // Module A creates a signal and a string slot and returns their handles.
+    // Module A creates a string slot and returns its handle.
     let mut ba = ModuleBuilder::new();
     ba.set_module_name("mod_a");
     let sidx = ba.add_str("secret_a");
     let c_str = ba.add_const(Val::const_str(sidx));
-    let mk_sig = ba.add_function(
-        "mk_sig",
-        FunctionFlags::NONE,
-        0,
-        0,
-        4,
-        vec![
-            Inst::new(Op::PushSmallI32, 0, 99),
-            Inst::op(Op::SignalNew),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
     let mk_str = ba.add_function(
         "mk_str",
         FunctionFlags::NONE,
@@ -488,22 +489,12 @@ fn runtime_enforces_cross_module_isolation_and_resource_caps() {
         ],
     );
 
-    // Module B attempts to read A's signal, mutate A's string, and mutate a host entity!
+    // Module B attempts to mutate A's string, despawn a host entity, and exceed string caps.
     let mut bb = ModuleBuilder::new();
     bb.set_module_name("mod_b");
-    bb.set_capabilities(CapabilityMask::UI_TREE);
-    let steal_sig = bb.add_function(
-        "steal_sig",
-        FunctionFlags::NONE,
-        1,
-        1,
-        4,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::op(Op::SignalGet),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
+    bb.set_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::ECS_SYSTEMS));
+    let sb = bb.add_str("s");
+    let c_sb = bb.add_const(Val::const_str(sb));
     let steal_str = bb.add_function(
         "steal_str",
         FunctionFlags::NONE,
@@ -516,15 +507,15 @@ fn runtime_enforces_cross_module_isolation_and_resource_caps() {
             Inst::op(Op::Return),
         ],
     );
-    let spam_sig = bb.add_function(
-        "spam_sig",
+    let spam_str = bb.add_function(
+        "spam_str",
         FunctionFlags::NONE,
         0,
         0,
         4,
         vec![
-            Inst::new(Op::PushSmallI32, 0, 1),
-            Inst::op(Op::SignalNew),
+            Inst::new(Op::PushConst, 0, c_sb),
+            Inst::op(Op::StrNew),
             Inst::op(Op::ReturnVal),
         ],
     );
@@ -536,8 +527,7 @@ fn runtime_enforces_cross_module_isolation_and_resource_caps() {
         4,
         vec![
             Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::PushSmallI32, 0, 123),
-            Inst::new(Op::ApplyProp, 0, PropId::Width as u16),
+            Inst::op(Op::CmdDespawn),
             Inst::op(Op::Return),
         ],
     );
@@ -553,43 +543,38 @@ fn runtime_enforces_cross_module_isolation_and_resource_caps() {
         .expect("load B")
         .id();
 
-    let sig_a = VmRuntime::call(&mut app.world, mod_a, FnId(mk_sig), &[]).expect("mk_sig A");
     let str_a = VmRuntime::call(&mut app.world, mod_a, FnId(mk_str), &[]).expect("mk_str A");
 
-    // Cross-module SignalGet rejected!
-    assert!(
-        VmRuntime::call(&mut app.world, mod_b, FnId(steal_sig), &[sig_a]).is_err(),
-        "cross-module SignalGet must fail"
-    );
     // Cross-module StrClear rejected!
     assert!(
         VmRuntime::call(&mut app.world, mod_b, FnId(steal_str), &[str_a]).is_err(),
         "cross-module StrClear must fail"
     );
-    // Mutating host-owned entity via ApplyProp rejected!
+    // Despawning a host-owned entity rejected!
     assert_eq!(
-        VmRuntime::call(
+        VmRuntime::exec_ecs_fn(
             &mut app.world,
             mod_b,
             FnId(hijack_entity),
-            &[Val::from_entity(host_root)]
+            &[Val::from_entity(host_root)],
+            Default::default(),
         ),
-        Err(VmError::InvalidEntity)
+        Err(VmError::PermissionDenied)
     );
 
-    // Per-module signal cap enforced (ResourceLimitExceeded after max_signal_slots_per_module)
-    let limit = VerifyLimits::default().max_signal_slots_per_module as usize;
+    // Per-module string cap enforced (TrapCode::StringBudget after max_string_slots_per_module)
+    let limit = VerifyLimits::default().max_string_slots_per_module as usize;
     for _ in 0..limit {
-        VmRuntime::call(&mut app.world, mod_b, FnId(spam_sig), &[]).expect("within cap");
+        VmRuntime::call(&mut app.world, mod_b, FnId(spam_str), &[]).expect("within cap");
     }
-    assert_eq!(
-        VmRuntime::call(&mut app.world, mod_b, FnId(spam_sig), &[]),
-        Err(VmError::ResourceLimitExceeded)
-    );
+    assert!(matches!(
+        VmRuntime::call(&mut app.world, mod_b, FnId(spam_str), &[]),
+        Err(VmError::Trap(t)) if t.code == TrapCode::StringBudget
+    ));
 }
 
 #[test]
-fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_host_recursion_hits_depth_cap() {
+fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_recursion_hits_depth_cap() {
     // 1. Fixed overflow / negation of i32::MIN must wrap cleanly (no panic in debug builds!)
     let mut b = ModuleBuilder::new();
     let c_min = b.add_const(Val::fixed(Fixed::from_bits(i32::MIN)));
@@ -604,10 +589,18 @@ fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_host_recursion_hi
         vec![
             Inst::new(Op::PushConst, 0, c_max),
             Inst::new(Op::PushConst, 0, c_one),
-            Inst::op(Op::FixedAdd),
+            Inst::new(
+                Op::Arith,
+                (ArithOp::Add as u8) << 4 | NumKind::Fixed as u8,
+                0,
+            ),
             Inst::op(Op::Pop),
             Inst::new(Op::PushConst, 0, c_min),
-            Inst::op(Op::Neg),
+            Inst::new(
+                Op::Unary,
+                (UnaryOp::Neg as u8) << 4 | NumKind::Fixed as u8,
+                0,
+            ),
             Inst::op(Op::ReturnVal),
         ],
     );
@@ -620,83 +613,17 @@ fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_host_recursion_hi
     let out = VmRuntime::call(&mut app.world, mod_id, FnId(f_wrap), &[]).expect("wrapping Fixed");
     assert_eq!(out, Val::fixed(Fixed::from_bits(i32::MIN)));
 
-    // 2. Host compose bridge that re-enters `VmRuntime::mount` hits `VmError::Reentrancy`
-    let target_slot: Rc<Cell<Option<mirvm::ModuleId>>> = Rc::new(Cell::new(None));
-    struct RecursiveBridge(Rc<Cell<Option<mirvm::ModuleId>>>);
-    impl HostComposeBridge for RecursiveBridge {
-        fn name(&self) -> &'static str {
-            "recurse_back"
-        }
-        fn mount(
-            &self,
-            world: &mut World,
-            parent: Entity,
-            _args: &[Val],
-        ) -> Result<Entity, VmError> {
-            let target_mod = self.0.get().ok_or(VmError::ModuleNotFound)?;
-            VmRuntime::mount(world, parent, target_mod, "entry", &[])?;
-            Ok(parent)
-        }
-    }
-
-    let mut rb = ModuleBuilder::new();
-    rb.set_module_name("rec_mod");
-    rb.set_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_READ));
-    let imp = rb.add_import(ImportKind::HostCompose, "host", "recurse_back", 0);
-    let bp = rb.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
-        BlueprintOp::MountHostCompose {
-            import_idx: imp,
-            arg_count: 0,
-            arg_fns: [0; 4],
-        },
-        BlueprintOp::PopWidget,
-        BlueprintOp::End,
-    ]);
-    let entry_fn = rb.add_function(
-        "entry",
-        FunctionFlags::COMPOSE,
-        1,
-        1,
-        4,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::MountBlueprint, 0, bp),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    rb.add_export(ExportKind::Compose, "entry", entry_fn, 0);
-
-    let root = app.spawn_root().id();
-    VmRuntime::ensure_installed(&mut app.world);
-    app.world
-        .resource_mut::<VmRuntime>()
-        .unwrap()
-        .registry
-        .register_host_compose(RecursiveBridge(Rc::clone(&target_slot)));
-    let rec_id = app
-        .load_module(&load_mrvm_mod(rb.encode()))
-        .expect("load rec_mod")
-        .id();
-    target_slot.set(Some(rec_id));
-    assert_eq!(
-        VmRuntime::mount(&mut app.world, root, rec_id, "entry", &[]).unwrap_err(),
-        VmError::Reentrancy
-    );
-
-    // 3. Self-recursive cross-module compose mount hits `CallDepthExceeded` / `OutOfFuel`
+    // 2. Self-recursive local compose is rejected statically as a blueprint cycle,
+    // and self-recursive bytecode function calls hit `CallDepthExceeded`.
     let mut sm = ModuleBuilder::new();
     sm.set_module_name("self_rec");
-    sm.set_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_READ));
-    let self_imp = sm.add_import(ImportKind::ModuleCompose, "self_rec", "loop_ui", 0);
+    sm.set_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
+    let spawn_col = mirui_spawn_fn(&mut sm, "Column");
+    let loop_name = sm.add_str("loop_ui");
     let self_bp = sm.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
-        BlueprintOp::MountHostCompose {
-            import_idx: self_imp,
+        BlueprintOp::SpawnNative { fn_idx: spawn_col },
+        BlueprintOp::MountLocalCompose {
+            name_idx: loop_name,
             arg_count: 0,
             arg_fns: [0; 4],
         },
@@ -716,15 +643,27 @@ fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_host_recursion_hi
         ],
     );
     sm.add_export(ExportKind::Compose, "loop_ui", self_fn, 0);
-    let self_id = app
-        .load_module(&load_mrvm_mod(sm.encode()))
-        .expect("load self_rec")
-        .id();
-    let err = VmRuntime::mount(&mut app.world, root, self_id, "loop_ui", &[]).unwrap_err();
-    assert!(
-        matches!(err, VmError::CallDepthExceeded | VmError::OutOfFuel),
-        "expected CallDepthExceeded or OutOfFuel, got {err:?}"
+    assert!(matches!(
+        verify_module(&sm.encode(), &VerifyLimits::default()),
+        Err(VerifyError::BlueprintCycle { .. })
+    ));
+
+    let mut rf = ModuleBuilder::new();
+    rf.set_module_name("rec_fn");
+    let rec = rf.add_function(
+        "recurse",
+        FunctionFlags::NONE,
+        0,
+        0,
+        2,
+        vec![Inst::new(Op::Call, 0, 0), Inst::op(Op::ReturnVal)],
     );
+    let rec_id = app
+        .load_module(&load_mrvm_mod(rf.encode()))
+        .expect("load rec_fn")
+        .id();
+    let err = VmRuntime::call(&mut app.world, rec_id, FnId(rec), &[]).unwrap_err();
+    assert_eq!(err, VmError::CallDepthExceeded);
 }
 
 #[test]
@@ -732,7 +671,11 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
     let build_v = |compose_name: &str, label: &str, with_lifecycle: bool| -> Vec<u8> {
         let mut b = ModuleBuilder::new();
         b.set_module_name("atomic_pkg");
-        b.set_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::MODELS));
+        b.set_capabilities(
+            CapabilityMask::UI_TREE
+                .union(CapabilityMask::MODELS)
+                .union(CapabilityMask::HOST_WRITE),
+        );
         let init_s = b.add_str("init");
         b.add_model(
             "State",
@@ -770,23 +713,21 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
             vec![
                 Inst::new(Op::ModelLoadFieldUntracked, 0, 2),
                 Inst::new(Op::PushSmallI32, 0, 1),
-                Inst::op(Op::Add),
+                Inst::new(Op::Arith, (ArithOp::Add as u8) << 4 | NumKind::I32 as u8, 0),
                 Inst::new(Op::ModelStoreField, 0, 2),
                 Inst::new(Op::ModelCommit, 0, 0),
                 Inst::op(Op::Return),
             ],
         );
 
+        let spawn_text = mirui_spawn_fn(&mut b, "Text");
         let lbl_s = b.add_str(label);
-        let id_s = b.add_str("lbl");
+        let c_lbl = b.add_const(Val::const_str(lbl_s));
         let mut ops = vec![
-            BlueprintOp::SpawnWidget {
-                widget_id: WidgetId::Text as u16,
-            },
-            BlueprintOp::SetNamedId { str_idx: id_s },
-            BlueprintOp::SetStaticText {
-                str_idx: lbl_s,
-                capacity: 16,
+            BlueprintOp::SpawnNative { fn_idx: spawn_text },
+            BlueprintOp::SetConstProp {
+                prop_id: PropId::TextContent as u16,
+                const_idx: c_lbl,
             },
         ];
         if with_lifecycle {
@@ -848,7 +789,7 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
         )
         .unwrap_err();
     assert_eq!(err, VmError::FunctionNotFound);
-    let lbl = app.world.resource::<IdMap>().unwrap().get("lbl").unwrap();
+    let lbl = app.world.get::<Children>(root).unwrap().0[0];
     assert_eq!(
         app.world.get::<Text>(lbl).unwrap().resolve(None).as_ref(),
         "V1_OK"
@@ -860,7 +801,7 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
     app.reload_module(mod_id, &load_mrvm_mod(build_v("view", "V2_OK", false)))
         .expect("reload v2");
     app.step();
-    let lbl = app.world.resource::<IdMap>().unwrap().get("lbl").unwrap();
+    let lbl = app.world.get::<Children>(root).unwrap().0[0];
     assert_eq!(
         app.world.get::<Text>(lbl).unwrap().resolve(None).as_ref(),
         "V2_OK"
@@ -910,15 +851,15 @@ fn non_panicking_mount_renders_fault_frame_try_mount_errors_and_async_order_pres
     let build_label_mod = |name: &str, text: &str| -> Vec<u8> {
         let mut b = ModuleBuilder::new();
         b.set_module_name(name);
-        b.set_capabilities(CapabilityMask::UI_TREE);
+        b.set_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
+        let spawn_text = mirui_spawn_fn(&mut b, "Text");
         let s = b.add_str(text);
+        let c_s = b.add_const(Val::const_str(s));
         let bp = b.add_blueprint(vec![
-            BlueprintOp::SpawnWidget {
-                widget_id: WidgetId::Text as u16,
-            },
-            BlueprintOp::SetStaticText {
-                str_idx: s,
-                capacity: 16,
+            BlueprintOp::SpawnNative { fn_idx: spawn_text },
+            BlueprintOp::SetConstProp {
+                prop_id: PropId::TextContent as u16,
+                const_idx: c_s,
             },
             BlueprintOp::PopWidget,
             BlueprintOp::End,
@@ -1038,132 +979,6 @@ fn zero_copy_static_mirx_module_borrows_original_slice_directly() {
         mrvm_ptr >= raw_start && mrvm_ptr < raw_end,
         "Module::raw_bytes() must borrow directly inside the original static MIRX buffer"
     );
-}
-
-#[test]
-fn verifier_rejects_invalid_transition_descriptors_and_scope_paths() {
-    use mirui_schema::anim::AnimSlot;
-    use mirui_schema::ease::EaseId;
-
-    for (slot, kind, param_raw) in [
-        (u8::MAX, EaseId::Linear as u8, 0),
-        (AnimSlot::BgColor as u8, 127, 0),
-        (AnimSlot::BgColor as u8, EaseId::Linear as u8, 1),
-    ] {
-        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
-        builder.add_blueprint(vec![
-            BlueprintOp::SpawnWidget {
-                widget_id: WidgetId::View as u16,
-            },
-            BlueprintOp::SetAnimSlot {
-                slot,
-                kind_or_ease: kind,
-                duration_ms: 100,
-                param_raw,
-                is_ui_layer: true,
-            },
-            BlueprintOp::PopWidget,
-            BlueprintOp::End,
-        ]);
-        assert!(matches!(
-            verify_module(&builder.encode(), &VerifyLimits::default()),
-            Err(VerifyError::InvalidBlueprint)
-        ));
-    }
-    for code in [
-        vec![Inst::op(Op::PopAnimOverride), Inst::op(Op::Return)],
-        vec![Inst::op(Op::PushAnimOverride), Inst::op(Op::Return)],
-        vec![Inst::op(Op::PushAnimOverride); 9],
-        vec![
-            Inst::op(Op::PushTrue),
-            Inst::new(Op::JumpIfTrue, 0, 3),
-            Inst::op(Op::PushAnimOverride),
-            Inst::op(Op::Return),
-        ],
-    ] {
-        let mut builder = ModuleBuilder::new();
-        builder.add_function("scope", FunctionFlags::NONE, 0, 0, 4, code);
-        assert!(matches!(
-            verify_module(&builder.encode(), &VerifyLimits::default()),
-            Err(VerifyError::InvalidAnimationScope { .. })
-        ));
-    }
-}
-
-#[test]
-fn verifier_checks_documents_and_text_editing_bindings() {
-    use mirvm::format::{DocumentOpKind, ModelFieldSchema};
-
-    let limits = VerifyLimits {
-        allowed_capabilities: CapabilityMask::ALL,
-        ..VerifyLimits::default()
-    };
-    let flags = ModelFieldSchema::with_type_meta(0, false, ModelFieldSchema::DOCUMENT_TAG, 0);
-    let document = |text: &str, capacity: u32| {
-        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::MODELS);
-        let mut default = Val::const_str(builder.add_str(text));
-        default.data = capacity;
-        builder.add_model("Notes", false, &[("doc", flags, default)]);
-        verify_module(&builder.encode(), &limits).map(|_| ())
-    };
-    assert_eq!(document("Draft", 12), Ok(()));
-    for (text, capacity) in [("Draft", 2), ("", u32::MAX)] {
-        assert!(matches!(
-            document(text, capacity),
-            Err(VerifyError::InvalidModelField { .. })
-        ));
-    }
-    let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::MODELS);
-    builder.add_model("Notes", false, &[("doc", flags, Val::UNIT)]);
-    assert!(matches!(
-        verify_module(&builder.encode(), &limits),
-        Err(VerifyError::InvalidModelField { .. })
-    ));
-
-    for inst in [
-        Inst::new(Op::DocumentOp, u8::MAX, 0),
-        Inst::new(Op::DocumentOp, DocumentOpKind::Len as u8, 1),
-    ] {
-        let mut builder = ModuleBuilder::new();
-        builder.add_function(
-            "f",
-            FunctionFlags::NONE,
-            0,
-            0,
-            4,
-            vec![Inst::op(Op::PushUnit), inst, Inst::op(Op::Return)],
-        );
-        assert!(matches!(
-            verify_module(&builder.encode(), &limits),
-            Err(VerifyError::InvalidOpcode { .. })
-        ));
-    }
-
-    for fn_idx in [u16::MAX, 0, 1] {
-        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
-        builder.add_function(
-            "takes_argument",
-            FunctionFlags::NONE,
-            1,
-            1,
-            1,
-            vec![Inst::op(Op::Return)],
-        );
-        builder.add_blueprint(vec![
-            BlueprintOp::SpawnWidget {
-                widget_id: WidgetId::View as u16,
-            },
-            BlueprintOp::BindTextEditing { fn_idx },
-            BlueprintOp::PopWidget,
-            BlueprintOp::End,
-        ]);
-        let result = verify_module(&builder.encode(), &limits).map(|_| ());
-        if fn_idx == u16::MAX {
-            assert!(result.is_ok());
-        } else {
-            assert!(matches!(result, Err(VerifyError::InvalidBlueprint)));
-        }
-    }
 }
 
 #[test]
@@ -1368,8 +1183,9 @@ fn verifier_checks_mount_walk() {
         let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
         let count = vec![Inst::new(Op::PushSmallI32, 2, 0), Inst::op(Op::ReturnVal)];
         builder.add_function("count", FunctionFlags::NONE, 0, 0, 1, count);
+        let spawn = dummy_spawn_fn(&mut builder);
         builder.add_blueprint(vec![
-            BlueprintOp::SpawnWidget { widget_id: 0 },
+            BlueprintOp::SpawnNative { fn_idx: spawn },
             BlueprintOp::MountWalk {
                 count_fn_idx,
                 item_bp_idx,
@@ -1400,7 +1216,7 @@ fn verifier_checks_mount_walk() {
     );
     // An argument past the eighth, a missing function or row, and the
     // op's own blueprint as its row.
-    for (count_fn, item_bp, var_arg) in [(0, 1, 8), (1, 1, 0), (0, 2, 0), (0, 0, 0)] {
+    for (count_fn, item_bp, var_arg) in [(0, 1, 8), (2, 1, 0), (0, 2, 0), (0, 0, 0)] {
         assert!(
             verify(count_fn, item_bp, var_arg).is_err(),
             "{count_fn} {item_bp} {var_arg}"
@@ -1453,6 +1269,7 @@ fn verifier_checks_native_layout_props() {
         let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
         let apply = vec![Inst::new(Op::PushSmallI32, 0, 0), Inst::op(Op::ReturnVal)];
         builder.add_function("apply", FunctionFlags::NONE, 1, 1, 1, apply);
+        let spawn = dummy_spawn_fn(&mut builder);
         let named = builder.add_str("panel");
         let op = BlueprintOp::BindNativeLayoutProp {
             fn_idx,
@@ -1462,7 +1279,7 @@ fn verifier_checks_native_layout_props() {
         };
         builder.add_blueprint(if in_widget {
             vec![
-                BlueprintOp::SpawnWidget { widget_id: 0 },
+                BlueprintOp::SpawnNative { fn_idx: spawn },
                 op,
                 BlueprintOp::PopWidget,
                 BlueprintOp::End,
@@ -1490,7 +1307,7 @@ fn verifier_checks_native_layout_props() {
             dep_named_strs: [_, u16::MAX, _, _],
         }
     ));
-    for (fn_idx, dep_count, axis, in_widget) in [(1, 1, 0, true), (0, 1, 2, true), (0, 1, 0, false)]
+    for (fn_idx, dep_count, axis, in_widget) in [(2, 1, 0, true), (0, 1, 2, true), (0, 1, 0, false)]
     {
         assert!(
             verify(fn_idx, dep_count, axis, in_widget).is_err(),

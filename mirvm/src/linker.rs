@@ -89,20 +89,8 @@ pub trait HostModelBridge: 'static {
     -> Result<Val, VmError>;
 }
 
-/// Host-exported `#[compose(export)]` bridge mounted from `mirvm` blueprints.
-pub trait HostComposeBridge: 'static {
-    fn name(&self) -> &str;
-    fn mount(&self, world: &mut World, parent: Entity, args: &[Val]) -> Result<Entity, VmError>;
-}
-
-/// Host-exported function callback (`#[resource(export)]` or host utility).
-pub trait HostFnBridge: 'static {
-    fn name(&self) -> &str;
-    fn call(&self, world: &mut World, args: &[Val]) -> Result<Val, VmError>;
-}
-
 /// Per-`App` linker registry holding widget factories, event binders, custom
-/// property appliers, host bridges, cross-module exports, and native APIs.
+/// property appliers, host model bridges, cross-module exports, and native APIs.
 ///
 /// Strictly scoped to one `VmRuntime` / `World` with zero global static state.
 #[derive(Default)]
@@ -112,8 +100,6 @@ pub struct ModuleRegistry {
     event_binders: Vec<(u16, EventBinderFn)>,
     prop_appliers: Vec<(u16, PropApplierFn)>,
     host_models: Vec<(String, Box<dyn HostModelBridge>)>,
-    host_composes: Vec<(String, Box<dyn HostComposeBridge>)>,
-    host_fns: Vec<(String, Box<dyn HostFnBridge>)>,
     /// Exported `.mirx` compose entries indexed by `(module_namespace, export_name, provider)`.
     module_composes: Vec<(String, String, ModuleId)>,
     natives: crate::native::NativeRegistry,
@@ -200,40 +186,8 @@ impl ModuleRegistry {
         }
     }
 
-    pub fn register_host_compose(&mut self, bridge: impl HostComposeBridge) {
-        let key = String::from(bridge.name());
-        if let Some(existing) = self.host_composes.iter_mut().find(|(k, _)| *k == key) {
-            existing.1 = Box::new(bridge);
-        } else {
-            self.host_composes.push((key, Box::new(bridge)));
-        }
-    }
-
-    pub fn register_host_fn(&mut self, bridge: impl HostFnBridge) {
-        let key = String::from(bridge.name());
-        if let Some(existing) = self.host_fns.iter_mut().find(|(k, _)| *k == key) {
-            existing.1 = Box::new(bridge);
-        } else {
-            self.host_fns.push((key, Box::new(bridge)));
-        }
-    }
-
     pub fn find_host_model(&self, name: &str) -> Option<&dyn HostModelBridge> {
         self.host_models
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, b)| b.as_ref())
-    }
-
-    pub fn find_host_compose(&self, name: &str) -> Option<&dyn HostComposeBridge> {
-        self.host_composes
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, b)| b.as_ref())
-    }
-
-    pub fn find_host_fn(&self, name: &str) -> Option<&dyn HostFnBridge> {
-        self.host_fns
             .iter()
             .find(|(k, _)| k == name)
             .map(|(_, b)| b.as_ref())

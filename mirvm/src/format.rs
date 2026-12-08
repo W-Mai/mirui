@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use mirui_schema::anim::{AnimSlot, AnimTransitionSpec, PresenceSpec};
+use mirui_schema::anim::AnimTransitionSpec;
 
 use mirui_schema::prop::PropId;
 use mirui_schema::schema_abi_fingerprint;
@@ -170,64 +170,25 @@ pub enum Op {
     Dup = 7,
     LoadLocal = 8,  // aux: local_idx
     StoreLocal = 9, // aux: local_idx
-    Add = 10,
-    Sub = 11,
-    Mul = 12,
-    Div = 13,
-    Mod = 14,
-    Neg = 15,
-    BitAnd = 16,
-    BitOr = 17,
-    BitXor = 18,
-    Shl = 19,
-    Shr = 20,
-    FixedAdd = 21,
-    FixedSub = 22,
-    FixedMul = 23,
-    FixedDiv = 24,
-    FixedFromInt = 25,
-    FixedToInt = 26,
-    Eq = 27,
-    Ne = 28,
-    Lt = 29,
-    Le = 30,
-    Gt = 31,
-    Ge = 32,
     Not = 33,
     Jump = 34,        // imm: target_pc
     JumpIfFalse = 35, // imm: target_pc
     JumpIfTrue = 36,  // imm: target_pc
     Call = 37,        // imm: fn_idx, aux: argc
-    CallImport = 38,  // imm: import_idx, aux: argc
     Return = 39,
     ReturnVal = 40,
     ModelLoadField = 41,          // aux: model_local_or_slot, imm: field_idx
     ModelLoadFieldUntracked = 42, // aux: model_local_or_slot, imm: field_idx
     ModelStoreField = 43,         // aux: model_local_or_slot, imm: field_idx
     ModelCommit = 44,             // aux: model_local_or_slot, imm: Inst::COMMIT_RESULT
-    HostModelGetField = 45,       // aux: import_idx, imm: field_idx
-    HostModelCallMethod = 46, // aux: import_idx, imm: method_idx (pops argc from aux? fixed: imm=method_idx, argc in next or 0; use CallImport for args)
-    MakeColorRgba = 47,       // pops r,g,b,a i32
-    MakeTransformTranslate = 48, // pops tx, ty Fixed -> TempArena
-    MakeTransformScale = 49,  // pops sx, sy Fixed -> TempArena
-    MakePaddingAll = 50,      // pops Fixed -> TempArena
-    MakePaddingHv = 51,       // pops h, v Fixed -> TempArena
-    MakeDimensionPx = 52,     // pops Fixed/i32 -> Dimension::Px
-    FormatToScratch = 53,     // imm: fmt_spec_idx, aux: argc
-    ApplyProp = 54,           // imm: PropId (pops entity, val -> ())
-    ApplyTextScratch = 55,    // pops entity, scratch_or_const_str -> ()
-    LoadLayoutValue = 56,     // aux: dep_idx -> Fixed
-    LoadEventField = 57,      // aux: field_idx (0..4 fields, 4 origin, 5..13 payload) -> Val
+    LoadLayoutValue = 56,         // aux: dep_idx -> Fixed
+    LoadEventField = 57,          // aux: field_idx (0..4 fields, 4 origin, 5..13 payload) -> Val
     MountBlueprint = 58, // imm: blueprint_idx, aux: forwarded local count (pops parent_entity -> spawned_entity)
     LoadComposeArg = 59, // aux: arg_idx (0..8) -> Val
     PushNone = 60,       // -> Val::NONE
     IsNone = 61,         // pops Val -> Bool
     IsSome = 62,         // pops Val -> Bool
-    SignalNew = 63,      // pops init: Val -> Val::signal(slot_id)
-    SignalGet = 64,      // pops sig: Val -> Val; aux 1 reads without subscribing
-    SignalSet = 65,      // pops val: Val, pops sig: Val -> (); aux 1 notifies even if equal
     WrapErr = 66,        // pops payload: Val -> Val::wrap_err(payload)
-    IsOk = 67,           // pops Val -> Bool
     IsErr = 68,          // pops Val -> Bool
     UnwrapErr = 69,      // pops err: Val -> Val::unwrap_err(err)
     MakeEnumPayload = 70, // imm: discriminant, pops payload: Val -> Val::EnumPayload
@@ -239,91 +200,63 @@ pub enum Op {
     StrClear = 76,       // pops dst_slot: Val -> () (in-place)
     StrLen = 77,         // pops any str Val -> Val::u32(byte_len)
     StrEq = 78,          // pops b: str, pops a: str -> Val::bool(a == b)
-    I32ToU32 = 79,       // pops i32/u32 -> Val::u32
-    U32ToI32 = 80,       // pops u32/i32 -> Val::i32
-    SaturatingAdd = 81,  // pops b, a (i32 or u32) -> saturating_add
-    SaturatingSub = 82,  // pops b, a (i32 or u32) -> saturating_sub
-    PushAnimOverride = 84,
-    PopAnimOverride = 85,
-    MakeOrigin = 87,
-    MakeTransform3D = 89,
-    ComposeTransform3D = 90,
-    MakeTransformRotate = 91,
-    MakeTransformSkew = 92,
-    ComposeTransform = 93,
+    ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity; imm: AnimatedKind
     LocalCompStoreField = 94, // imm: type_id, aux: field_idx (pops entity, value)
-    LocalCompLoadField = 95,  // imm: type_id, aux: field_idx (pops entity)
-    QueryOpen = 96,           // aux: cursor slot, imm: driver ID, followed by filter operands
-    QueryNext = 97,           // aux: cursor slot, pushes Entity or None
-    QueryClose = 98,          // aux: cursor slot
-    QueryWith = 99,           // aux: cursor slot, imm: required component ID
-    QueryWithout = 100,       // aux: cursor slot, imm: excluded component ID
-    HasComponent = 101,       // imm: component ID, replaces Entity with Bool
+    LocalCompLoadField = 95, // imm: type_id, aux: field_idx (pops entity)
+    QueryOpen = 96,      // aux: cursor slot, imm: driver ID, followed by filter operands
+    QueryNext = 97,      // aux: cursor slot, pushes Entity or None
+    QueryClose = 98,     // aux: cursor slot
+    QueryWith = 99,      // aux: cursor slot, imm: required component ID
+    QueryWithout = 100,  // aux: cursor slot, imm: excluded component ID
+    HasComponent = 101,  // imm: component ID, replaces Entity with Bool
     BuiltinCompLoadField = 102, // imm: built-in component ID, aux: field ID
     BuiltinCompStoreField = 103, // imm: built-in component ID, aux: field ID
-    ReadBuiltinRes = 104,     // imm: resource ID, aux: required/optional/presence
-    CmdInsertEnchant = 105,   // imm: enchant ID, aux: argument count
+    ReadBuiltinRes = 104, // imm: resource ID, aux: required/optional/presence
     CmdInsertLocalComp = 106, // imm: local component ID, aux: field count
-    CmdRemoveComp = 107,      // imm: ID, aux: local component or enchant
+    CmdRemoveComp = 107, // imm: ID, aux: local component or enchant
     CmdDespawn = 108,
-    QueryTest = 109, // imm: descriptor's QueryOpen PC, replaces Entity with Bool
-    Swap = 111,
     ReadSelfEntity = 112,
-    EcsMissing = 113,
     SetupAddSystem = 114, // imm: scheduled descriptor, aux: capture count
     SetupAddTimer = 115,
     ReadModelBinding = 116, // imm: model or import index, aux: local (0) or host (1)
-    MotionFromTransition = 117,
-    MotionAdvance = 118,
-    MotionRetire = 119,
-    MotionSetMode = 120,
-    SetupNewStyleSheet = 121,
-    SetupAddStyleClass = 122, // imm: class descriptor in the blueprint section
     SetupInstallStyleSheet = 123,
-    FixedMath = 124,         // aux: 0=SinDeg..8=ToBits, pops 1 pushes 1
-    CanvasDraw = 125, // aux: 0=Clear, 1=FillRect, 2=FillRoundedRect, 3=StrokeRect, 4=FillCircle, 5=StrokeCircle, 6=Line, 7=Arc
-    ThemeOp = 126,    // aux: 0=ResolveColor, 1=ReadThemeId, 2=SetThemeId, 3=SetTheme, 4=ThemeColor
-    DocumentOp = 127, // aux: DocumentOpKind (pops args, receiver -> Val)
-    LoadSlots = 128,  // aux: count, imm: local slot offset -> count slots
-    StoreSlots = 129, // aux: count, imm: local slot offset; pops count slots
-    LocalRef = 130,   // imm: local slot offset -> Ref(Stack)
-    RefLoad = 131,    // aux: count, imm: slot offset; pops ref -> count slots
-    RefStore = 132,   // aux: count, imm: slot offset; pops count slots, then ref
-    ConstLoad = 133,  // aux: count, imm: const data offset -> count slots
-    ConstRef = 134,   // imm: const data offset -> Ref(Const)
-    IndexRef = 135,   // aux: element slots, imm: length; pops index, ref -> ref (traps)
-    IndexRefDyn = 136, // aux: element slots; pops index, length, ref -> ref (traps)
-    Arith = 137,      // aux: ArithOp << 4 | NumKind
-    Cmp = 138,        // aux: CmpOp << 4 | NumKind -> Bool
-    Unary = 139,      // aux: UnaryOp << 4 | NumKind
-    Cast = 140,       // aux: from NumKind << 4 | to NumKind
-    Switch = 141,     // imm: case count n; followed by n + 1 CaseTarget words (last = default)
-    CaseTarget = 142, // imm: target pc; only valid inside a Switch table
-    CallN = 143,      // imm: fn index; pops param_slots, pushes ret_slots
-    PushFn = 144,     // imm: fn index -> FnRef
-    CallIndirect = 145, // aux: param slots, imm: ret slots; pops args, then FnRef
-    Ret = 146,        // pops ret_slots and returns them
-    NativeCall = 147, // imm: native import index; pops param slots, pushes ret slots
-    Trap = 148,       // imm: trap code
-    DupSlots = 149,   // aux: count; duplicates the top count slots
-    PopSlots = 150,   // aux: count; discards the top count slots
-    ModelRef = 151,   // aux: model selector (as ModelLoadField), imm: field -> Ref(Model)
-    VecNew = 152,     // aux: 1 = elements own strings / Vecs, imm: element slots -> Vec handle
-    VecLen = 153,     // pops Vec -> u32 length
-    VecPush = 154,    // imm: element slots; pops element, then Vec
-    VecPop = 155,     // imm: element slots; pops Vec -> Option<element> (tag + slots)
-    VecIndexRef = 156, // pops index, Vec -> Ref(Heap) to the element (traps)
-    VecData = 157,    // pops Vec -> Ref(Heap) to element 0, u32 length
-    VecInsert = 158,  // imm: element slots; pops element, index, Vec (traps)
-    VecRemove = 159,  // imm: element slots; pops index, Vec -> element (traps)
-    VecClear = 160,   // pops Vec; drops every element
-    Drop = 161,       // aux: count; pops count slots and releases owned strings / Vecs
-    RefOffset = 162,  // imm: slot offset; pops ref -> ref `imm` slots further on
-    CmdEmit = 163,    // imm: module event index, aux: payload slots; pops payload, entity
+    LoadSlots = 128,     // aux: count, imm: local slot offset -> count slots
+    StoreSlots = 129,    // aux: count, imm: local slot offset; pops count slots
+    LocalRef = 130,      // imm: local slot offset -> Ref(Stack)
+    RefLoad = 131,       // aux: count, imm: slot offset; pops ref -> count slots
+    RefStore = 132,      // aux: count, imm: slot offset; pops count slots, then ref
+    ConstLoad = 133,     // aux: count, imm: const data offset -> count slots
+    ConstRef = 134,      // imm: const data offset -> Ref(Const)
+    IndexRef = 135,      // aux: element slots, imm: length; pops index, ref -> ref (traps)
+    IndexRefDyn = 136,   // aux: element slots; pops index, length, ref -> ref (traps)
+    Arith = 137,         // aux: ArithOp << 4 | NumKind
+    Cmp = 138,           // aux: CmpOp << 4 | NumKind -> Bool
+    Unary = 139,         // aux: UnaryOp << 4 | NumKind
+    Cast = 140,          // aux: from NumKind << 4 | to NumKind
+    Switch = 141,        // imm: case count n; followed by n + 1 CaseTarget words (last = default)
+    CaseTarget = 142,    // imm: target pc; only valid inside a Switch table
+    CallN = 143,         // imm: fn index; pops param_slots, pushes ret_slots
+    PushFn = 144,        // imm: fn index -> FnRef
+    CallIndirect = 145,  // aux: param slots, imm: ret slots; pops args, then FnRef
+    Ret = 146,           // pops ret_slots and returns them
+    NativeCall = 147,    // imm: native import index; pops param slots, pushes ret slots
+    Trap = 148,          // imm: trap code
+    DupSlots = 149,      // aux: count; duplicates the top count slots
+    PopSlots = 150,      // aux: count; discards the top count slots
+    ModelRef = 151,      // aux: model selector (as ModelLoadField), imm: field -> Ref(Model)
+    VecNew = 152,        // aux: 1 = elements own strings / Vecs, imm: element slots -> Vec handle
+    VecLen = 153,        // pops Vec -> u32 length
+    VecPush = 154,       // imm: element slots; pops element, then Vec
+    VecPop = 155,        // imm: element slots; pops Vec -> Option<element> (tag + slots)
+    VecIndexRef = 156,   // pops index, Vec -> Ref(Heap) to the element (traps)
+    VecData = 157,       // pops Vec -> Ref(Heap) to element 0, u32 length
+    VecInsert = 158,     // imm: element slots; pops element, index, Vec (traps)
+    VecRemove = 159,     // imm: element slots; pops index, Vec -> element (traps)
+    VecClear = 160,      // pops Vec; drops every element
+    Drop = 161,          // aux: count; pops count slots and releases owned strings / Vecs
+    RefOffset = 162,     // imm: slot offset; pops ref -> ref `imm` slots further on
+    CmdEmit = 163,       // imm: module event index, aux: payload slots; pops payload, entity
     LoadEventSlot = 164, // imm: payload slot of the module event being handled -> Val
-    ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
-    MakeTransition = 86, // aux: kind, pops duration and spring bounce
-    BitNot = 83,      // pops i32 or u32 -> !a
 }
 
 impl Op {
@@ -339,52 +272,17 @@ impl Op {
             7 => Some(Self::Dup),
             8 => Some(Self::LoadLocal),
             9 => Some(Self::StoreLocal),
-            10 => Some(Self::Add),
-            11 => Some(Self::Sub),
-            12 => Some(Self::Mul),
-            13 => Some(Self::Div),
-            14 => Some(Self::Mod),
-            15 => Some(Self::Neg),
-            16 => Some(Self::BitAnd),
-            17 => Some(Self::BitOr),
-            18 => Some(Self::BitXor),
-            19 => Some(Self::Shl),
-            20 => Some(Self::Shr),
-            21 => Some(Self::FixedAdd),
-            22 => Some(Self::FixedSub),
-            23 => Some(Self::FixedMul),
-            24 => Some(Self::FixedDiv),
-            25 => Some(Self::FixedFromInt),
-            26 => Some(Self::FixedToInt),
-            27 => Some(Self::Eq),
-            28 => Some(Self::Ne),
-            29 => Some(Self::Lt),
-            30 => Some(Self::Le),
-            31 => Some(Self::Gt),
-            32 => Some(Self::Ge),
             33 => Some(Self::Not),
             34 => Some(Self::Jump),
             35 => Some(Self::JumpIfFalse),
             36 => Some(Self::JumpIfTrue),
             37 => Some(Self::Call),
-            38 => Some(Self::CallImport),
             39 => Some(Self::Return),
             40 => Some(Self::ReturnVal),
             41 => Some(Self::ModelLoadField),
             42 => Some(Self::ModelLoadFieldUntracked),
             43 => Some(Self::ModelStoreField),
             44 => Some(Self::ModelCommit),
-            45 => Some(Self::HostModelGetField),
-            46 => Some(Self::HostModelCallMethod),
-            47 => Some(Self::MakeColorRgba),
-            48 => Some(Self::MakeTransformTranslate),
-            49 => Some(Self::MakeTransformScale),
-            50 => Some(Self::MakePaddingAll),
-            51 => Some(Self::MakePaddingHv),
-            52 => Some(Self::MakeDimensionPx),
-            53 => Some(Self::FormatToScratch),
-            54 => Some(Self::ApplyProp),
-            55 => Some(Self::ApplyTextScratch),
             56 => Some(Self::LoadLayoutValue),
             57 => Some(Self::LoadEventField),
             58 => Some(Self::MountBlueprint),
@@ -392,11 +290,7 @@ impl Op {
             60 => Some(Self::PushNone),
             61 => Some(Self::IsNone),
             62 => Some(Self::IsSome),
-            63 => Some(Self::SignalNew),
-            64 => Some(Self::SignalGet),
-            65 => Some(Self::SignalSet),
             66 => Some(Self::WrapErr),
-            67 => Some(Self::IsOk),
             68 => Some(Self::IsErr),
             69 => Some(Self::UnwrapErr),
             70 => Some(Self::MakeEnumPayload),
@@ -408,22 +302,9 @@ impl Op {
             76 => Some(Self::StrClear),
             77 => Some(Self::StrLen),
             78 => Some(Self::StrEq),
-            79 => Some(Self::I32ToU32),
-            80 => Some(Self::U32ToI32),
-            81 => Some(Self::SaturatingAdd),
-            82 => Some(Self::SaturatingSub),
-            83 => Some(Self::BitNot),
-            84 => Some(Self::PushAnimOverride),
-            85 => Some(Self::PopAnimOverride),
-            86 => Some(Self::MakeTransition),
-            87 => Some(Self::MakeOrigin),
             88 => Some(Self::ReadAnimatedSignal),
-            89 => Some(Self::MakeTransform3D),
-            90 => Some(Self::ComposeTransform3D),
-            91 => Some(Self::MakeTransformRotate),
-            92 => Some(Self::MakeTransformSkew),
-            93 => Some(Self::ComposeTransform),
             94 => Some(Self::LocalCompStoreField),
+            95 => Some(Self::LocalCompLoadField),
             96 => Some(Self::QueryOpen),
             97 => Some(Self::QueryNext),
             98 => Some(Self::QueryClose),
@@ -433,28 +314,14 @@ impl Op {
             102 => Some(Self::BuiltinCompLoadField),
             103 => Some(Self::BuiltinCompStoreField),
             104 => Some(Self::ReadBuiltinRes),
-            105 => Some(Self::CmdInsertEnchant),
             106 => Some(Self::CmdInsertLocalComp),
             107 => Some(Self::CmdRemoveComp),
             108 => Some(Self::CmdDespawn),
-            109 => Some(Self::QueryTest),
-            111 => Some(Self::Swap),
             112 => Some(Self::ReadSelfEntity),
-            113 => Some(Self::EcsMissing),
             114 => Some(Self::SetupAddSystem),
             115 => Some(Self::SetupAddTimer),
             116 => Some(Self::ReadModelBinding),
-            117 => Some(Self::MotionFromTransition),
-            118 => Some(Self::MotionAdvance),
-            119 => Some(Self::MotionRetire),
-            120 => Some(Self::MotionSetMode),
-            121 => Some(Self::SetupNewStyleSheet),
-            122 => Some(Self::SetupAddStyleClass),
             123 => Some(Self::SetupInstallStyleSheet),
-            124 => Some(Self::FixedMath),
-            125 => Some(Self::CanvasDraw),
-            126 => Some(Self::ThemeOp),
-            127 => Some(Self::DocumentOp),
             128 => Some(Self::LoadSlots),
             129 => Some(Self::StoreSlots),
             130 => Some(Self::LocalRef),
@@ -492,47 +359,7 @@ impl Op {
             162 => Some(Self::RefOffset),
             163 => Some(Self::CmdEmit),
             164 => Some(Self::LoadEventSlot),
-            95 => Some(Self::LocalCompLoadField),
             _ => None,
-        }
-    }
-}
-
-/// The operation of an [`Op::DocumentOp`] instruction.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DocumentOpKind {
-    Text = 0,
-    Len = 1,
-    IsEmpty = 2,
-    Revision = 3,
-    Capacity = 4,
-    SetText = 5,
-    SetCapacity = 6,
-    Replace = 7,
-}
-
-impl DocumentOpKind {
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Text),
-            1 => Some(Self::Len),
-            2 => Some(Self::IsEmpty),
-            3 => Some(Self::Revision),
-            4 => Some(Self::Capacity),
-            5 => Some(Self::SetText),
-            6 => Some(Self::SetCapacity),
-            7 => Some(Self::Replace),
-            _ => None,
-        }
-    }
-
-    /// Operands popped above the receiver.
-    pub const fn arity(self) -> u8 {
-        match self {
-            Self::Text | Self::Len | Self::IsEmpty | Self::Revision | Self::Capacity => 0,
-            Self::SetText | Self::SetCapacity => 1,
-            Self::Replace => 3,
         }
     }
 }
@@ -649,10 +476,6 @@ impl ModelFieldSchema {
     pub const FLAG_PERSISTED: u16 = 1 << 1;
     pub const FLAG_EXPORT_SKIPPED: u16 = 1 << 2;
     pub const FLAG_OPTIONAL: u16 = 1 << 3;
-    /// Inner type tag of a `model!(owned TextDocument)` field, past every
-    /// [`ValTag`]. Its default is a `ConstStr` holding the initial text, with the
-    /// byte capacity in `data`; the runtime installs the document.
-    pub const DOCUMENT_TAG: u8 = 31;
     /// Inner type tag of one slot of a field only typed code reads. Its enum
     /// hash identifies the declared type, so a hot reload keeps the slot
     /// while that type stays the same.
@@ -1048,58 +871,6 @@ impl<'a> ModelPersistView<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FormatPart {
-    Literal {
-        str_idx: u16,
-    },
-    Arg {
-        arg_idx: u8,
-        /// Minimum field width (0 = none).
-        width: u8,
-        /// Packed formatting flags:
-        /// - bits 0..=2: precision (`0` = none, `1..=7` = `precision = bits - 1`, i.e. `.0`..=`.6`)
-        /// - bit 3 (`FMT_ZERO_PAD`): zero-pad (`{:04}`)
-        /// - bit 4 (`FMT_SIGN_PLUS`): explicit `+` sign (`{:+}`)
-        /// - bits 5..=6: radix (`0` = dec, `1` = lower hex `x`, `2` = upper hex `X`, `3` = binary `b`)
-        flags: u8,
-    },
-}
-
-impl FormatPart {
-    pub const FMT_ZERO_PAD: u8 = 1 << 3;
-    pub const FMT_SIGN_PLUS: u8 = 1 << 4;
-    pub const FMT_KIND_DEC: u8 = 0 << 5;
-    pub const FMT_KIND_LOWER_HEX: u8 = 1 << 5;
-    pub const FMT_KIND_UPPER_HEX: u8 = 2 << 5;
-    pub const FMT_KIND_BIN: u8 = 3 << 5;
-    pub const FMT_KIND_MASK: u8 = 0b11 << 5;
-
-    pub const fn arg_padded(arg_idx: u8, zero_pad_width: u8) -> Self {
-        Self::Arg {
-            arg_idx,
-            width: zero_pad_width,
-            flags: if zero_pad_width > 0 {
-                Self::FMT_ZERO_PAD
-            } else {
-                0
-            },
-        }
-    }
-
-    pub const fn encode_precision(prec: Option<u8>) -> u8 {
-        match prec {
-            Some(p) if p <= 6 => p + 1,
-            _ => 0,
-        }
-    }
-
-    pub const fn decode_precision(flags: u8) -> Option<u8> {
-        let raw = flags & 0x07;
-        if raw == 0 { None } else { Some(raw - 1) }
-    }
-}
-
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportKind {
@@ -1325,7 +1096,7 @@ pub const MAX_EVENT_RECORD_SLOTS: u8 = 64;
 
 /// The value type of a typed animated signal (`BindAnimatedSignal`'s
 /// `kind`, `ReadAnimatedSignal`'s `imm`): the value crosses in the slots of
-/// its described layout. 0 is the legacy one-slot form.
+/// its described layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum AnimatedKind {
@@ -1379,38 +1150,9 @@ impl AnimatedKind {
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlueprintOp {
-    /// Header of a class descriptor, followed by constant style operations.
-    StyleClass {
-        name_idx: u16,
-    },
-    /// A class field with no corresponding widget property opcode.
-    SetClassField {
-        field: mirui_schema::style::StyleFieldId,
-        const_idx: u16,
-    },
     AttachLocalComponent {
         type_id: u16,
         init_fn_idx: u16,
-    },
-    AttachEnchant {
-        enchant_id: u16,
-        arg_count: u8,
-        const_args: [u16; 6],
-    },
-    AttachEnchantDynamic {
-        enchant_id: u16,
-        arg_count: u8,
-        arg_fns: [u16; 6],
-    },
-    SetPresence {
-        spec: PresenceSpec,
-        is_exit: bool,
-        is_ui_layer: bool,
-    },
-    /// Spawn a built-in widget (`mirui_schema::widget::WidgetId as u16`) under the
-    /// current parent and push it onto the blueprint parent stack.
-    SpawnWidget {
-        widget_id: u16,
     },
     /// Pop the current widget off the blueprint parent stack.
     PopWidget,
@@ -1419,71 +1161,9 @@ pub enum BlueprintOp {
         prop_id: u16,
         const_idx: u16,
     },
-    /// Set static text (or bounded text capacity) on the current widget.
-    SetStaticText {
-        str_idx: u16,
-        capacity: u16,
-    },
-    /// Assign a `NamedId` string from the string pool to the current widget.
-    SetNamedId {
-        str_idx: u16,
-    },
-    /// Set uniform padding (in integer pixels) on the current widget.
-    SetPaddingPx {
-        all_px: i16,
-    },
-    /// Set horizontal/vertical padding in integer pixels.
-    SetPaddingHvPx {
-        h_px: i16,
-        v_px: i16,
-    },
-    /// Set `row_gap` and `column_gap` in integer pixels.
-    SetGapPx {
-        gap_px: i16,
-    },
-    /// Set `grow` (Fixed raw) on the current widget.
-    SetGrow {
-        fixed_raw: i32,
-    },
-    /// Reserve the document and preedit buffers of a `TextInput`; `u16::MAX`
-    /// keeps the default.
-    SetTextEditingCapacity {
-        capacity: u16,
-        preedit_capacity: u16,
-    },
-    /// Style fields the author wrote on the widget; class rules leave them
-    /// alone. Precedes the `PropId::Class` operation.
-    SetStyleExplicit {
-        mask: u64,
-    },
-    /// Attach `TextEditing` to the current widget, sharing the document returned
-    /// by `fn_idx`; `u16::MAX` creates a private one.
-    BindTextEditing {
-        fn_idx: u16,
-    },
-    /// Bind a reactive property (`PropId`) driven by function `fn_idx` (0 args -> Val).
-    BindReactiveProp {
-        prop_id: u16,
-        fn_idx: u16,
-    },
-    /// Bind a reactive formatted text effect (`fn_idx` writes scratch/const str -> bounded Text).
-    BindReactiveText {
-        fn_idx: u16,
-        capacity: u16,
-    },
-    /// Bind a dynamic `LayoutBinding` (`1..=4` dependencies; each axis is `0 = Width, 1 = Height`
-    /// and `named_str == u16::MAX` selects the nearest container) driven by `fn_idx`.
-    BindResponsiveProp {
-        prop_id: u16,
-        fn_idx: u16,
-        dep_count: u8,
-        dep_axes: [u8; 4],
-        dep_named_strs: [u16; 4],
-    },
-    /// A `@` value of a typed `ui!` tree, in the widget's `LayoutBinding`
-    /// as [`Self::BindResponsiveProp`] is: `fn_idx` takes the widget, reads
-    /// the layout values, applies the value through the prop's native
-    /// apply and returns whether it changed.
+    /// A `@` value of a typed `ui!` tree, in the widget's `LayoutBinding`:
+    /// `fn_idx` takes the widget, reads the layout values, applies the value
+    /// through the prop's native apply and returns whether it changed.
     BindNativeLayoutProp {
         fn_idx: u16,
         dep_count: u8,
@@ -1496,22 +1176,6 @@ pub enum BlueprintOp {
         fn_idx: u16,
         captures: Option<EventCaptures>,
     },
-    /// Bind a `WidgetConstruction` callback (`LazyList::CreateCell`) returning `Entity`.
-    BindCreateCell {
-        fn_idx: u16,
-    },
-    /// Invoke a host- or sibling-module-exported compose function (`import_idx`)
-    /// under the current parent, optionally evaluating `arg_count` (`0..=4`) argument
-    /// expression functions (`arg_fns`) before mounting.
-    MountHostCompose {
-        import_idx: u16,
-        arg_count: u8,
-        arg_fns: [u16; 4],
-    },
-    /// Set localized i18n text (`Localized::dynamic(key)`) on the current `Text` widget.
-    SetLocalizedText {
-        str_idx: u16,
-    },
     /// Bind a reactive dynamic `walk ${ 0..count }` loop reconciling child subtrees under
     /// the current widget whenever `count_fn_idx` changes.
     BindReactiveWalk {
@@ -1523,7 +1187,7 @@ pub enum BlueprintOp {
     /// `owner_fn_idx` returns: one subtree of `item_bp_idx` per item, keyed
     /// by the item's `ModelItemId` and given the item's handle as compose
     /// argument `var_arg_idx`, reconciled by the native keyed rows whenever
-    /// the list's structure changes (format minor 15).
+    /// the list's structure changes.
     BindListWalk {
         owner_fn_idx: u16,
         list: u16,
@@ -1540,23 +1204,6 @@ pub enum BlueprintOp {
         item_bp_idx: u16,
         var_arg_idx: u8,
     },
-    /// Set the transition of one animation slot on the current widget, in
-    /// the widget's own layer (`is_ui_layer`) or its `style:` preset layer.
-    SetAnimSlot {
-        slot: u8,
-        kind_or_ease: u8,
-        duration_ms: u16,
-        param_raw: i32,
-        is_ui_layer: bool,
-    },
-    SetAnimSlotDynamic {
-        slot: u8,
-        fn_idx: u16,
-        is_ui_layer: bool,
-    },
-    BindBranchVisibility {
-        fn_idx: u16,
-    },
     MountLocalCompose {
         name_idx: u16,
         arg_count: u8,
@@ -1564,9 +1211,8 @@ pub enum BlueprintOp {
     },
     /// Bind compose argument `arg_idx` to an animated signal of the value
     /// `value_fn` reads, moving by the transition `transition_fn` returns.
-    /// `kind` 0: both return one legacy slot (`Val::transition`, a tagged
-    /// value); otherwise both return typed layouts, the `Transition` as a
-    /// native argument carries it and the value as [`AnimatedKind`] `kind`.
+    /// Both return typed layouts: `Transition` as a native argument carries it
+    /// and the value as [`AnimatedKind`] `kind`.
     BindAnimatedSignal {
         arg_idx: u8,
         transition_fn: u16,
@@ -1587,9 +1233,9 @@ pub enum BlueprintOp {
     },
     /// Bind a reactive value applied through described native calls:
     /// function `fn_idx` (`fn(widget: Entity, mode: u8)`, no result) runs
-    /// in an effect of `role` on the current widget, the way
-    /// `BindReactiveProp` does, with `mode` = `PropMode::BindInitial` on
-    /// its first run and `PropMode::BindUpdate` on later ones.
+    /// in an effect of `role` on the current widget, with `mode` =
+    /// `PropMode::BindInitial` on its first run and `PropMode::BindUpdate`
+    /// on later ones.
     BindNativeProp {
         fn_idx: u16,
         role: mirui_schema::prop::PropertyEffectRole,
@@ -1637,53 +1283,19 @@ pub enum BlueprintOp {
     End,
 }
 
-const BP_TAG_SPAWN_WIDGET: u8 = 1;
 const BP_TAG_POP_WIDGET: u8 = 2;
 const BP_TAG_SET_CONST_PROP: u8 = 3;
-const BP_TAG_SET_STATIC_TEXT: u8 = 4;
-const BP_TAG_SET_NAMED_ID: u8 = 5;
-const BP_TAG_SET_PADDING_PX: u8 = 6;
-const BP_TAG_SET_PADDING_HV_PX: u8 = 7;
-const BP_TAG_SET_GAP_PX: u8 = 8;
-const BP_TAG_SET_GROW: u8 = 9;
-const BP_TAG_BIND_REACTIVE_PROP: u8 = 10;
-const BP_TAG_BIND_REACTIVE_TEXT: u8 = 11;
-const BP_TAG_BIND_RESPONSIVE_PROP: u8 = 12;
 const BP_TAG_BIND_EVENT: u8 = 13;
-const BP_TAG_BIND_CREATE_CELL: u8 = 14;
-const BP_TAG_MOUNT_HOST_COMPOSE: u8 = 15;
-const BP_TAG_SET_LOCALIZED_TEXT: u8 = 16;
 const BP_TAG_BIND_REACTIVE_WALK: u8 = 17;
-const BP_TAG_SET_ANIM_SLOT: u8 = 18;
-const BP_TAG_SET_ANIM_SLOT_DYNAMIC: u8 = 19;
-pub const MAX_ANIM_OVERRIDE_DEPTH: u8 = 8;
 
 /// Argument and result slots of one foreign native call together; a module
 /// importing a wider callable is rejected. Calls into the VM's own `lang`
 /// namespace are not limited.
 pub const MAX_NATIVE_CALL_SLOTS: usize = 64;
 const BP_TAG_BIND_ANIMATED_SIGNAL: u8 = 20;
-const BP_TAG_BIND_BRANCH_VISIBILITY: u8 = 21;
 const BP_TAG_MOUNT_LOCAL_COMPOSE: u8 = 22;
-const BP_TAG_ATTACH_ENCHANT: u8 = 23;
-const BP_TAG_ATTACH_ENCHANT_DYNAMIC: u8 = 24;
-const BP_TAG_SET_PRESENCE: u8 = 25;
-
-/// The layer byte of an animation slot operation: `0` or `1`.
-fn layer_flag(byte: u8) -> Option<bool> {
-    match byte {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    }
-}
 const BP_TAG_ATTACH_LOCAL_COMPONENT: u8 = 26;
 const BP_TAG_BIND_NAMED_EVENT: u8 = 27;
-const BP_TAG_STYLE_CLASS: u8 = 28;
-const BP_TAG_SET_CLASS_FIELD: u8 = 29;
-const BP_TAG_SET_TEXT_EDITING_CAPACITY: u8 = 30;
-const BP_TAG_SET_STYLE_EXPLICIT: u8 = 31;
-const BP_TAG_BIND_TEXT_EDITING: u8 = 32;
 const BP_TAG_SPAWN_NATIVE: u8 = 33;
 const BP_TAG_SET_NATIVE_PROP: u8 = 34;
 const BP_TAG_BIND_NATIVE_PROP: u8 = 35;
@@ -1752,18 +1364,15 @@ pub struct ComponentFieldSchema {
 impl ComponentFieldSchema {
     pub(crate) fn accepts(self, val: Val) -> bool {
         if self.ty_tag == ValTag::Handle as u8 {
-            // A motion slot, or a model handle (a plain value, as a native
-            // model handle is).
-            return val.motion_slot().is_some()
-                || crate::model::ModelSlotId::of_handle(val).is_some();
+            // A model handle (a plain value, as a native model handle is).
+            return crate::model::ModelSlotId::of_handle(val).is_some();
         }
         if self.ty_tag == PLAIN_COMPONENT_FIELD {
-            // Frame-scoped values and motion slots own state a plain slot
-            // does not keep.
+            // Frame-scoped values own state a plain slot does not keep.
             return !matches!(
                 val.tag_enum(),
                 Some(ValTag::ScratchStr | ValTag::TempArena | ValTag::EventRef)
-            ) && val.motion_slot().is_none();
+            );
         }
         if val.is_none() {
             return self.ty_tag & OPTIONAL_COMPONENT_FIELD != 0
@@ -1795,13 +1404,6 @@ pub struct ComponentView<'a> {
     /// Number of scalar fields.
     pub field_count: u8,
     fields: &'a [u8],
-}
-
-impl ComponentView<'_> {
-    pub(crate) fn has_motion(self) -> bool {
-        self.get_field(0)
-            .is_some_and(|field| field.ty_tag == ValTag::Handle as u8)
-    }
 }
 
 impl ComponentView<'_> {
@@ -1877,18 +1479,10 @@ fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
     Some(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
-fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
-    read_u16(bytes, offset).map(|v| v as i16)
-}
-
 fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     let end = offset.checked_add(4)?;
     let slice = bytes.get(offset..end)?;
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
-}
-
-fn read_i32(bytes: &[u8], offset: usize) -> Option<i32> {
-    read_u32(bytes, offset).map(|v| v as i32)
 }
 
 fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
@@ -2185,32 +1779,6 @@ impl<'a> ModuleView<'a> {
         }
     }
 
-    pub fn format_spec_count(&self) -> u16 {
-        if self.format_specs.len() < 2 {
-            return 0;
-        }
-        read_u16(self.format_specs, 0).unwrap_or(0)
-    }
-
-    pub fn format_spec_parts(&self, index: u16) -> Option<FormatPartIter<'a>> {
-        let count = self.format_spec_count();
-        if index >= count {
-            return None;
-        }
-        let table_entry = 2usize.checked_add(usize::from(index).checked_mul(6)?)?;
-        let off = usize::try_from(read_u32(self.format_specs, table_entry)?).ok()?;
-        let part_count = read_u16(self.format_specs, table_entry.checked_add(4)?)?;
-        let data_base = 2usize.checked_add(usize::from(count).checked_mul(6)?)?;
-        let byte_len = usize::from(part_count).checked_mul(4)?;
-        let start = data_base.checked_add(off)?;
-        let end = start.checked_add(byte_len)?;
-        let slice = self.format_specs.get(start..end)?;
-        Some(FormatPartIter {
-            bytes: slice,
-            pos: 0,
-        })
-    }
-
     pub fn blueprint_count(&self) -> u16 {
         if self.blueprints.len() < 2 {
             return 0;
@@ -2362,32 +1930,6 @@ impl<'a> Iterator for ModelIter<'a> {
     }
 }
 
-pub struct FormatPartIter<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-}
-
-impl Iterator for FormatPartIter<'_> {
-    type Item = FormatPart;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let end = self.pos.checked_add(4)?;
-        let slice = self.bytes.get(self.pos..end)?;
-        self.pos = end;
-        match slice[0] {
-            0 => Some(FormatPart::Literal {
-                str_idx: u16::from_le_bytes([slice[2], slice[3]]),
-            }),
-            1 => Some(FormatPart::Arg {
-                arg_idx: slice[1],
-                width: slice[2],
-                flags: slice[3],
-            }),
-            _ => None,
-        }
-    }
-}
-
 pub struct BlueprintIter<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -2399,44 +1941,6 @@ impl BlueprintIter<'_> {
         let bytes = self.bytes.get(self.pos..end)?.try_into().ok()?;
         self.pos = end;
         Some(bytes)
-    }
-
-    fn read_presence(&mut self) -> Option<BlueprintOp> {
-        let [flags, kind_or_ease, pad] = self.take()?;
-        let duration_ms = u16::from_le_bytes(self.take()?);
-        let param_raw = i32::from_le_bytes(self.take()?);
-        let mask = flags & PresenceSpec::ALL_MASK;
-        let mut channel = |bit| {
-            if mask & bit != 0 {
-                Some(i32::from_le_bytes(self.take()?))
-            } else {
-                Some(0)
-            }
-        };
-        let spec = PresenceSpec {
-            transition: AnimTransitionSpec {
-                kind_or_ease,
-                pad,
-                duration_ms,
-                param_raw,
-            },
-            mask,
-            translate_x_raw: channel(PresenceSpec::TX)?,
-            translate_y_raw: channel(PresenceSpec::TY)?,
-            scale_x_raw: channel(PresenceSpec::SX)?,
-            scale_y_raw: channel(PresenceSpec::SY)?,
-            rotate_deg_raw: channel(PresenceSpec::ROTATE)?,
-            opacity: if mask & PresenceSpec::OPACITY != 0 {
-                self.take::<1>()?[0]
-            } else {
-                0
-            },
-        };
-        Some(BlueprintOp::SetPresence {
-            spec,
-            is_exit: flags & PresenceSpec::IS_EXIT != 0,
-            is_ui_layer: flags & PresenceSpec::IS_UI_LAYER != 0,
-        })
     }
 }
 
@@ -2450,13 +1954,6 @@ impl Iterator for BlueprintIter<'_> {
         let tag = self.bytes[self.pos];
         self.pos += 1;
         let op = match tag {
-            BP_TAG_SPAWN_WIDGET => {
-                let Some(widget_id) = read_u16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::SpawnWidget { widget_id }
-            }
             BP_TAG_POP_WIDGET => BlueprintOp::PopWidget,
             BP_TAG_SET_CONST_PROP => {
                 let (Some(prop_id), Some(const_idx)) = (
@@ -2468,155 +1965,17 @@ impl Iterator for BlueprintIter<'_> {
                 self.pos += 4;
                 BlueprintOp::SetConstProp { prop_id, const_idx }
             }
-            BP_TAG_SET_ANIM_SLOT => {
-                let Some(bytes) = self.bytes.get(self.pos..self.pos + 9) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                let Some(is_ui_layer) = layer_flag(bytes[1]) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 9;
-                BlueprintOp::SetAnimSlot {
-                    slot: bytes[0],
-                    is_ui_layer,
-                    kind_or_ease: bytes[2],
-                    duration_ms: u16::from_le_bytes([bytes[3], bytes[4]]),
-                    param_raw: i32::from_le_bytes([bytes[5], bytes[6], bytes[7], bytes[8]]),
-                }
-            }
-            BP_TAG_SET_ANIM_SLOT_DYNAMIC => {
-                let Some(bytes) = self.bytes.get(self.pos..self.pos + 4) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                let Some(is_ui_layer) = layer_flag(bytes[1]) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 4;
-                BlueprintOp::SetAnimSlotDynamic {
-                    slot: bytes[0],
-                    is_ui_layer,
-                    fn_idx: u16::from_le_bytes([bytes[2], bytes[3]]),
-                }
-            }
-            BP_TAG_SET_STATIC_TEXT => {
-                let (Some(str_idx), Some(capacity)) = (
+            BP_TAG_BIND_NATIVE_LAYOUT_PROP => {
+                let (Some(fn_idx), Some(dep_count)) = (
                     read_u16(self.bytes, self.pos),
-                    read_u16(self.bytes, self.pos + 2),
-                ) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 4;
-                BlueprintOp::SetStaticText { str_idx, capacity }
-            }
-            BP_TAG_SET_NAMED_ID => {
-                let Some(str_idx) = read_u16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::SetNamedId { str_idx }
-            }
-            BP_TAG_SET_PADDING_PX => {
-                let Some(all_px) = read_i16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::SetPaddingPx { all_px }
-            }
-            BP_TAG_SET_PADDING_HV_PX => {
-                let (Some(h_px), Some(v_px)) = (
-                    read_i16(self.bytes, self.pos),
-                    read_i16(self.bytes, self.pos + 2),
-                ) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 4;
-                BlueprintOp::SetPaddingHvPx { h_px, v_px }
-            }
-            BP_TAG_SET_GAP_PX => {
-                let Some(gap_px) = read_i16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::SetGapPx { gap_px }
-            }
-            BP_TAG_SET_GROW => {
-                let Some(fixed_raw) = read_i32(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 4;
-                BlueprintOp::SetGrow { fixed_raw }
-            }
-            BP_TAG_SET_TEXT_EDITING_CAPACITY => {
-                let (Some(capacity), Some(preedit_capacity)) = (
-                    read_u16(self.bytes, self.pos),
-                    read_u16(self.bytes, self.pos + 2),
-                ) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 4;
-                BlueprintOp::SetTextEditingCapacity {
-                    capacity,
-                    preedit_capacity,
-                }
-            }
-            BP_TAG_BIND_TEXT_EDITING => {
-                let Some(fn_idx) = read_u16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::BindTextEditing { fn_idx }
-            }
-            BP_TAG_SET_STYLE_EXPLICIT => {
-                let Some(mask) = self.bytes.get(self.pos..self.pos + 8) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                let mut raw = [0; 8];
-                raw.copy_from_slice(mask);
-                self.pos += 8;
-                BlueprintOp::SetStyleExplicit {
-                    mask: u64::from_le_bytes(raw),
-                }
-            }
-            BP_TAG_BIND_REACTIVE_PROP => {
-                let (Some(prop_id), Some(fn_idx)) = (
-                    read_u16(self.bytes, self.pos),
-                    read_u16(self.bytes, self.pos + 2),
-                ) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 4;
-                BlueprintOp::BindReactiveProp { prop_id, fn_idx }
-            }
-            BP_TAG_BIND_REACTIVE_TEXT => {
-                let (Some(fn_idx), Some(capacity)) = (
-                    read_u16(self.bytes, self.pos),
-                    read_u16(self.bytes, self.pos + 2),
-                ) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 4;
-                BlueprintOp::BindReactiveText { fn_idx, capacity }
-            }
-            tag @ (BP_TAG_BIND_RESPONSIVE_PROP | BP_TAG_BIND_NATIVE_LAYOUT_PROP) => {
-                // The native form has no prop id.
-                let native = tag == BP_TAG_BIND_NATIVE_LAYOUT_PROP;
-                let at = if native { 0 } else { 2 };
-                let prop_id = if native {
-                    Some(0)
-                } else {
-                    read_u16(self.bytes, self.pos)
-                };
-                let (Some(prop_id), Some(fn_idx), Some(dep_count)) = (
-                    prop_id,
-                    read_u16(self.bytes, self.pos + at),
-                    self.bytes.get(self.pos + at + 2).copied(),
+                    self.bytes.get(self.pos + 2).copied(),
                 ) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
                 if dep_count == 0 || dep_count > 4 {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 }
-                self.pos += at + 3;
+                self.pos += 3;
                 let mut dep_axes = [0u8; 4];
                 let mut dep_named_strs = [u16::MAX; 4];
                 for i in 0..usize::from(dep_count) {
@@ -2630,21 +1989,11 @@ impl Iterator for BlueprintIter<'_> {
                     dep_axes[i] = axis;
                     dep_named_strs[i] = named_str;
                 }
-                if native {
-                    BlueprintOp::BindNativeLayoutProp {
-                        fn_idx,
-                        dep_count,
-                        dep_axes,
-                        dep_named_strs,
-                    }
-                } else {
-                    BlueprintOp::BindResponsiveProp {
-                        prop_id,
-                        fn_idx,
-                        dep_count,
-                        dep_axes,
-                        dep_named_strs,
-                    }
+                BlueprintOp::BindNativeLayoutProp {
+                    fn_idx,
+                    dep_count,
+                    dep_axes,
+                    dep_named_strs,
                 }
             }
             BP_TAG_BIND_EVENT | BP_TAG_BIND_NAMED_EVENT => {
@@ -2711,15 +2060,8 @@ impl Iterator for BlueprintIter<'_> {
                     captures,
                 }
             }
-            BP_TAG_BIND_CREATE_CELL => {
-                let Some(fn_idx) = read_u16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::BindCreateCell { fn_idx }
-            }
-            BP_TAG_MOUNT_HOST_COMPOSE | BP_TAG_MOUNT_LOCAL_COMPOSE => {
-                let (Some(import_idx), Some(arg_count)) = (
+            BP_TAG_MOUNT_LOCAL_COMPOSE => {
+                let (Some(name_idx), Some(arg_count)) = (
                     read_u16(self.bytes, self.pos),
                     self.bytes.get(self.pos + 2).copied(),
                 ) else {
@@ -2737,26 +2079,11 @@ impl Iterator for BlueprintIter<'_> {
                     self.pos += 2;
                     *slot = fn_idx;
                 }
-                if tag == BP_TAG_MOUNT_HOST_COMPOSE {
-                    BlueprintOp::MountHostCompose {
-                        import_idx,
-                        arg_count,
-                        arg_fns,
-                    }
-                } else {
-                    BlueprintOp::MountLocalCompose {
-                        name_idx: import_idx,
-                        arg_count,
-                        arg_fns,
-                    }
+                BlueprintOp::MountLocalCompose {
+                    name_idx,
+                    arg_count,
+                    arg_fns,
                 }
-            }
-            BP_TAG_SET_LOCALIZED_TEXT => {
-                let Some(str_idx) = read_u16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::SetLocalizedText { str_idx }
             }
             tag @ (BP_TAG_BIND_REACTIVE_WALK | BP_TAG_MOUNT_WALK) => {
                 let (Some(count_fn_idx), Some(item_bp_idx), Some(var_arg_idx)) = (
@@ -2805,42 +2132,6 @@ impl Iterator for BlueprintIter<'_> {
                     kind: bytes[5],
                 }
             }
-            BP_TAG_BIND_BRANCH_VISIBILITY => {
-                let Some(fn_idx) = read_u16(self.bytes, self.pos) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                self.pos += 2;
-                BlueprintOp::BindBranchVisibility { fn_idx }
-            }
-            BP_TAG_ATTACH_ENCHANT | BP_TAG_ATTACH_ENCHANT_DYNAMIC => {
-                let (Some(id), Some([arg_count])) = (self.take(), self.take()) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                let enchant_id = u16::from_le_bytes(id);
-                let mut indices = [0; 6];
-                let Some(args) = indices.get_mut(..usize::from(arg_count)) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                for arg in args {
-                    let Some(bytes) = self.take() else {
-                        return Some(Err(VerifyError::InvalidBlueprint));
-                    };
-                    *arg = u16::from_le_bytes(bytes);
-                }
-                if tag == BP_TAG_ATTACH_ENCHANT {
-                    BlueprintOp::AttachEnchant {
-                        enchant_id,
-                        arg_count,
-                        const_args: indices,
-                    }
-                } else {
-                    BlueprintOp::AttachEnchantDynamic {
-                        enchant_id,
-                        arg_count,
-                        arg_fns: indices,
-                    }
-                }
-            }
             BP_TAG_ATTACH_LOCAL_COMPONENT => {
                 let (Some(ty), Some(init)) = (self.take(), self.take()) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
@@ -2848,29 +2139,6 @@ impl Iterator for BlueprintIter<'_> {
                 BlueprintOp::AttachLocalComponent {
                     type_id: u16::from_le_bytes(ty),
                     init_fn_idx: u16::from_le_bytes(init),
-                }
-            }
-            BP_TAG_SET_PRESENCE => {
-                return Some(self.read_presence().ok_or(VerifyError::InvalidBlueprint));
-            }
-            BP_TAG_STYLE_CLASS => {
-                let Some(name) = self.take() else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                BlueprintOp::StyleClass {
-                    name_idx: u16::from_le_bytes(name),
-                }
-            }
-            BP_TAG_SET_CLASS_FIELD => {
-                let (Some([raw]), Some(index)) = (self.take(), self.take()) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                let Some(field) = mirui_schema::style::StyleFieldId::from_u8(raw) else {
-                    return Some(Err(VerifyError::InvalidBlueprint));
-                };
-                BlueprintOp::SetClassField {
-                    field,
-                    const_idx: u16::from_le_bytes(index),
                 }
             }
             BP_TAG_SPAWN_NATIVE => {
@@ -3336,134 +2604,6 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
     Ok(())
 }
 
-fn is_class_field(field: mirui_schema::style::StyleFieldId) -> bool {
-    use mirui_schema::style::StyleFieldId;
-    matches!(
-        field,
-        StyleFieldId::PressedTextColor
-            | StyleFieldId::ClipChildren
-            | StyleFieldId::Wrap
-            | StyleFieldId::Position
-            | StyleFieldId::Shrink
-    )
-}
-
-fn verify_style_class(
-    view: ModuleView<'_>,
-    mut stream: BlueprintIter<'_>,
-    limit: u16,
-) -> Result<(), VerifyError> {
-    use mirui_schema::prop::PropId;
-    let invalid = VerifyError::InvalidBlueprint;
-    let Some(Ok(BlueprintOp::StyleClass { name_idx })) = stream.next() else {
-        return Err(invalid);
-    };
-    if view.get_str(name_idx).is_none() {
-        return Err(invalid);
-    }
-    for _ in 1..limit {
-        let valid = match stream.next().ok_or(invalid)?? {
-            BlueprintOp::End if stream.pos == stream.bytes.len() => return Ok(()),
-            BlueprintOp::SetConstProp { prop_id, const_idx } => {
-                view.get_const(const_idx).is_some()
-                    && matches!(
-                        PropId::from_u16(prop_id),
-                        Some(
-                            PropId::BackgroundColor
-                                | PropId::BorderColor
-                                | PropId::BorderRadius
-                                | PropId::BorderWidth
-                                | PropId::TextColor
-                                | PropId::FontSize
-                                | PropId::FontFamily
-                                | PropId::Direction
-                                | PropId::AlignItems
-                                | PropId::JustifyContent
-                                | PropId::Width
-                                | PropId::MinWidth
-                                | PropId::MaxWidth
-                                | PropId::Height
-                                | PropId::MinHeight
-                                | PropId::MaxHeight
-                                | PropId::Left
-                                | PropId::Top
-                                | PropId::RowGap
-                                | PropId::ColumnGap
-                                | PropId::ButtonNormalColor
-                                | PropId::ButtonPressedColor
-                                | PropId::TranslateX
-                                | PropId::TranslateY
-                                | PropId::ScaleX
-                                | PropId::ScaleY
-                                | PropId::RotateDeg
-                                | PropId::Opacity
-                                | PropId::Paragraph
-                        )
-                    )
-            }
-            BlueprintOp::SetClassField { field, const_idx } => {
-                view.get_const(const_idx).is_some() && is_class_field(field)
-            }
-            BlueprintOp::SetGapPx { .. }
-            | BlueprintOp::SetGrow { .. }
-            | BlueprintOp::SetPaddingPx { .. }
-            | BlueprintOp::SetPaddingHvPx { .. } => true,
-            BlueprintOp::SetAnimSlot {
-                slot,
-                kind_or_ease,
-                duration_ms,
-                param_raw,
-                ..
-            } => {
-                mirui_schema::anim::AnimSlot::from_u8(slot).is_some()
-                    && AnimTransitionSpec {
-                        kind_or_ease,
-                        duration_ms,
-                        param_raw,
-                        pad: 0,
-                    }
-                    .is_valid()
-            }
-            BlueprintOp::SetPresence {
-                spec,
-                is_ui_layer: false,
-                ..
-            } => spec.is_valid(),
-            _ => false,
-        };
-        if !valid {
-            return Err(invalid);
-        }
-    }
-    Err(VerifyError::LimitExceeded("blueprint ops"))
-}
-
-fn verify_enchant(depth: usize, id: u16, count: u8) -> Result<(), VerifyError> {
-    use mirui_schema::enchant::enchant_by_id;
-    if depth == 0 || count > 6 {
-        return Err(VerifyError::InvalidBlueprint);
-    }
-    match enchant_by_id(id) {
-        Some(desc)
-            if desc.args.len() == usize::from(count)
-                && !(desc.supports_id_ref && desc.run_before_props) =>
-        {
-            Ok(())
-        }
-        None if id >= CUSTOM_ID_BASE => Ok(()),
-        _ => Err(VerifyError::InvalidBlueprint),
-    }
-}
-
-fn encode_enchant(data: &mut Vec<u8>, tag: u8, id: u16, count: u8, indices: [u16; 6]) {
-    data.push(tag);
-    data.extend_from_slice(&id.to_le_bytes());
-    data.push(count);
-    for index in indices.into_iter().take(usize::from(count)) {
-        data.extend_from_slice(&index.to_le_bytes());
-    }
-}
-
 fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
     use crate::val::ValTag;
 
@@ -3515,15 +2655,6 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
         )
         | None => false,
     }
-}
-
-fn validate_document_default(view: ModuleView<'_>, val: Val, limits: &VerifyLimits) -> bool {
-    let mut document = mirui::ui::widgets::TextDocument::new();
-    val.tag == crate::val::ValTag::ConstStr as u8
-        && val.data <= u32::from(limits.max_text_capacity)
-        && view.get_str(val.flags).is_some_and(|text| {
-            document.set_capacity(val.data as usize).is_ok() && document.set_text(text).is_ok()
-        })
 }
 
 fn inst_count_of(hdr: FunctionHeader) -> usize {
@@ -3686,45 +2817,13 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
     use crate::Access::{Model, Read, Stage, World};
     match inst.op {
         Op::ModelStoreField | Op::ModelCommit => Model,
-        Op::CmdInsertEnchant
-        | Op::CmdInsertLocalComp
-        | Op::CmdRemoveComp
-        | Op::CmdDespawn
-        | Op::CmdEmit => Stage,
-        Op::ApplyProp
-        | Op::ApplyTextScratch
-        | Op::MountBlueprint
-        | Op::SignalNew
-        | Op::SignalSet
+        Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn | Op::CmdEmit => Stage,
+        Op::MountBlueprint
         | Op::LocalCompStoreField
         | Op::BuiltinCompStoreField
         | Op::SetupAddSystem
         | Op::SetupAddTimer
-        | Op::SetupNewStyleSheet
-        | Op::SetupAddStyleClass
-        | Op::SetupInstallStyleSheet
-        | Op::MotionFromTransition
-        | Op::MotionAdvance
-        | Op::MotionRetire
-        | Op::MotionSetMode
-        | Op::CanvasDraw => World,
-        // Reads of the document are allowed; its edits are not.
-        Op::DocumentOp => {
-            if inst.aux >= DocumentOpKind::SetText as u8 {
-                World
-            } else {
-                Read
-            }
-        }
-        // Resolving a color and reading the theme id read; staging a theme
-        // registers it.
-        Op::ThemeOp => {
-            if inst.aux >= 2 {
-                World
-            } else {
-                Read
-            }
-        }
+        | Op::SetupInstallStyleSheet => World,
         Op::Nop
         | Op::PushConst
         | Op::PushUnit
@@ -3735,57 +2834,22 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         | Op::Dup
         | Op::LoadLocal
         | Op::StoreLocal
-        | Op::Add
-        | Op::Sub
-        | Op::Mul
-        | Op::Div
-        | Op::Mod
-        | Op::Neg
-        | Op::BitAnd
-        | Op::BitOr
-        | Op::BitXor
-        | Op::Shl
-        | Op::Shr
-        | Op::FixedAdd
-        | Op::FixedSub
-        | Op::FixedMul
-        | Op::FixedDiv
-        | Op::FixedFromInt
-        | Op::FixedToInt
-        | Op::Eq
-        | Op::Ne
-        | Op::Lt
-        | Op::Le
-        | Op::Gt
-        | Op::Ge
         | Op::Not
         | Op::Jump
         | Op::JumpIfFalse
         | Op::JumpIfTrue
         | Op::Call
-        | Op::CallImport
         | Op::Return
         | Op::ReturnVal
         | Op::ModelLoadField
         | Op::ModelLoadFieldUntracked
-        | Op::HostModelGetField
-        | Op::HostModelCallMethod
-        | Op::MakeColorRgba
-        | Op::MakeTransformTranslate
-        | Op::MakeTransformScale
-        | Op::MakePaddingAll
-        | Op::MakePaddingHv
-        | Op::MakeDimensionPx
-        | Op::FormatToScratch
         | Op::LoadLayoutValue
         | Op::LoadEventField
         | Op::LoadComposeArg
         | Op::PushNone
         | Op::IsNone
         | Op::IsSome
-        | Op::SignalGet
         | Op::WrapErr
-        | Op::IsOk
         | Op::IsErr
         | Op::UnwrapErr
         | Op::MakeEnumPayload
@@ -3797,18 +2861,6 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         | Op::StrClear
         | Op::StrLen
         | Op::StrEq
-        | Op::I32ToU32
-        | Op::U32ToI32
-        | Op::SaturatingAdd
-        | Op::SaturatingSub
-        | Op::PushAnimOverride
-        | Op::PopAnimOverride
-        | Op::MakeOrigin
-        | Op::MakeTransform3D
-        | Op::ComposeTransform3D
-        | Op::MakeTransformRotate
-        | Op::MakeTransformSkew
-        | Op::ComposeTransform
         | Op::LocalCompLoadField
         | Op::QueryOpen
         | Op::QueryNext
@@ -3818,12 +2870,8 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         | Op::HasComponent
         | Op::BuiltinCompLoadField
         | Op::ReadBuiltinRes
-        | Op::QueryTest
-        | Op::Swap
         | Op::ReadSelfEntity
-        | Op::EcsMissing
         | Op::ReadModelBinding
-        | Op::FixedMath
         | Op::LoadSlots
         | Op::StoreSlots
         | Op::LocalRef
@@ -3860,9 +2908,7 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         | Op::Drop
         | Op::RefOffset
         | Op::LoadEventSlot
-        | Op::ReadAnimatedSignal
-        | Op::MakeTransition
-        | Op::BitNot => Read,
+        | Op::ReadAnimatedSignal => Read,
     }
 }
 
@@ -3917,78 +2963,19 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
         Op::VecRemove => (2, inst.imm),
         Op::VecClear => (1, 0),
         Op::Drop => (count, 0),
-        _ => legacy_stack_effect(inst),
-    }
-}
-
-fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
-    match inst.op {
-        Op::Nop | Op::Jump | Op::Return | Op::ModelCommit | Op::PopAnimOverride => (0, 0),
-        Op::QueryOpen | Op::EcsMissing => (0, 0),
-        Op::QueryNext => (0, 1),
-        Op::QueryClose => (0, 0),
-        Op::QueryWith => (0, 0),
-        Op::QueryWithout => (0, 0),
-        Op::HasComponent => (1, 1),
-        Op::BuiltinCompLoadField => (1, 1),
-        Op::BuiltinCompStoreField => (2, 0),
-        Op::ReadBuiltinRes | Op::ReadModelBinding => (0, 1),
-        Op::SetupNewStyleSheet => (0, 1),
-        Op::SetupAddStyleClass => (1, 1),
-        Op::SetupInstallStyleSheet => (1, 0),
-        Op::FixedMath => (1, 1),
-        Op::CanvasDraw => (
-            match inst.aux {
-                0 => 1,
-                1 => 6,
-                2 => 7,
-                3 => 8,
-                4 => 5,
-                5 => 6,
-                6 => 7,
-                7 => 8,
-                _ => 0,
-            },
-            0,
-        ),
-        Op::ThemeOp => match inst.aux {
-            0 => (1, 1),
-            1 => (0, 1),
-            2 => (1, 0),
-            3 => (4, 0),
-            4 => (2, 0),
-            _ => (0, 0),
-        },
-        Op::SetupAddSystem | Op::SetupAddTimer => (u16::from(inst.aux), 0),
-        Op::DocumentOp => (
-            1 + u16::from(DocumentOpKind::from_u8(inst.aux).map_or(0, DocumentOpKind::arity)),
-            1,
-        ),
-        Op::CmdInsertEnchant => (1 + u16::from(inst.aux), 0),
-        Op::CmdInsertLocalComp => (1 + u16::from(inst.aux), 0),
-        Op::CmdRemoveComp => (1, 0),
-        Op::CmdDespawn => (1, 0),
-        Op::CmdEmit => (1 + u16::from(inst.aux), 0),
-        Op::QueryTest => (1, 1),
-        Op::ReadSelfEntity => (0, 1),
-        Op::Swap | Op::MotionAdvance => (2, 2),
-        Op::MotionFromTransition => (3, 1),
-        Op::MotionSetMode => (1, 1),
-        Op::MotionRetire => (1, 0),
-        Op::LocalCompStoreField => (2, 0),
-        Op::LocalCompLoadField => (1, 1),
-        Op::PushAnimOverride => (u16::from(inst.aux), 0),
-        Op::MakeTransform3D => (
-            u16::from(
-                crate::val::Transform3DConstructor::from_u8(inst.aux)
-                    .map_or(0, |kind| kind.arity()),
-            ),
-            1,
-        ),
-        Op::MakeTransformRotate => (1, 1),
-        Op::ComposeTransform3D | Op::MakeTransformSkew | Op::ComposeTransform => (2, 1),
-        Op::MakeTransition => (1 + u16::from(inst.aux == AnimTransitionSpec::SPRING), 1),
-        Op::PushConst
+        Op::Nop
+        | Op::Jump
+        | Op::Return
+        | Op::ModelCommit
+        | Op::QueryOpen
+        | Op::QueryClose
+        | Op::QueryWith
+        | Op::QueryWithout => (0, 0),
+        Op::QueryNext
+        | Op::ReadBuiltinRes
+        | Op::ReadModelBinding
+        | Op::ReadSelfEntity
+        | Op::PushConst
         | Op::PushUnit
         | Op::PushTrue
         | Op::PushFalse
@@ -3996,7 +2983,6 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
         | Op::LoadLocal
         | Op::ModelLoadField
         | Op::ModelLoadFieldUntracked
-        | Op::HostModelGetField
         | Op::LoadLayoutValue
         | Op::LoadEventField
         | Op::LoadEventSlot
@@ -4006,30 +2992,14 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
             0,
             AnimatedKind::from_u16(inst.imm).map_or(1, AnimatedKind::slots),
         ),
-        Op::Pop
-        | Op::StoreLocal
-        | Op::JumpIfFalse
-        | Op::JumpIfTrue
-        | Op::ReturnVal
-        | Op::ModelStoreField
-        | Op::StrClear => (1, 0),
-        Op::Dup => (1, 2),
-        Op::Neg
-        | Op::FixedFromInt
-        | Op::FixedToInt
+        Op::HasComponent
+        | Op::BuiltinCompLoadField
+        | Op::LocalCompLoadField
         | Op::Not
-        | Op::BitNot
-        | Op::I32ToU32
-        | Op::U32ToI32
-        | Op::MakePaddingAll
-        | Op::MakeDimensionPx
         | Op::MountBlueprint
         | Op::IsNone
         | Op::IsSome
-        | Op::SignalNew
-        | Op::SignalGet
         | Op::WrapErr
-        | Op::IsOk
         | Op::IsErr
         | Op::UnwrapErr
         | Op::MakeEnumPayload
@@ -4037,73 +3007,22 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
         | Op::EnumUnwrapPayload
         | Op::StrNew
         | Op::StrLen => (1, 1),
-        Op::Add
-        | Op::Sub
-        | Op::Mul
-        | Op::Div
-        | Op::Mod
-        | Op::SaturatingAdd
-        | Op::SaturatingSub
-        | Op::BitAnd
-        | Op::BitOr
-        | Op::BitXor
-        | Op::Shl
-        | Op::Shr
-        | Op::FixedAdd
-        | Op::FixedSub
-        | Op::FixedMul
-        | Op::FixedDiv
-        | Op::Eq
-        | Op::Ne
-        | Op::Lt
-        | Op::Le
-        | Op::Gt
-        | Op::Ge
-        | Op::MakeTransformTranslate
-        | Op::MakeOrigin
-        | Op::MakeTransformScale
-        | Op::MakePaddingHv
-        | Op::StrAssign
-        | Op::StrEq => (2, 1),
-        Op::ApplyProp | Op::ApplyTextScratch | Op::SignalSet | Op::StrPush => (2, 0),
-        Op::MakeColorRgba => (4, 1),
-        Op::Call | Op::CallImport | Op::FormatToScratch => (u16::from(inst.aux), 1),
-        Op::HostModelCallMethod => (u16::from(inst.aux >> 5), 1),
-        Op::LoadSlots
-        | Op::StoreSlots
-        | Op::LocalRef
-        | Op::RefLoad
-        | Op::RefStore
-        | Op::ConstLoad
-        | Op::ConstRef
-        | Op::IndexRef
-        | Op::IndexRefDyn
-        | Op::Arith
-        | Op::Cmp
-        | Op::Unary
-        | Op::Cast
-        | Op::Switch
-        | Op::CaseTarget
-        | Op::CallN
-        | Op::PushFn
-        | Op::CallIndirect
-        | Op::Ret
-        | Op::NativeCall
-        | Op::Trap
-        | Op::DupSlots
-        | Op::PopSlots
-        | Op::ModelRef
-        | Op::VecNew
-        | Op::VecLen
-        | Op::VecPush
-        | Op::VecPop
-        | Op::VecIndexRef
-        | Op::VecData
-        | Op::VecInsert
-        | Op::VecRemove
-        | Op::VecClear
-        | Op::Drop
-        | Op::RefOffset => (0, 0),
+        Op::Pop
+        | Op::StoreLocal
+        | Op::JumpIfFalse
+        | Op::JumpIfTrue
+        | Op::ReturnVal
+        | Op::ModelStoreField
+        | Op::StrClear
+        | Op::SetupInstallStyleSheet
+        | Op::CmdRemoveComp
+        | Op::CmdDespawn => (1, 0),
+        Op::Dup => (1, 2),
+        Op::BuiltinCompStoreField | Op::LocalCompStoreField | Op::StrPush => (2, 0),
+        Op::StrAssign | Op::StrEq => (2, 1),
+        Op::SetupAddSystem | Op::SetupAddTimer => (count, 0),
+        Op::CmdInsertLocalComp | Op::CmdEmit => (1 + count, 0),
+        Op::Call => (count, 1),
     }
 }
 
@@ -4472,13 +3391,7 @@ pub fn verify_module<'a>(
                     string_index: field.name_str_idx,
                 });
             }
-            let document = ModelFieldSchema::inner_tag_flags(field.flags)
-                == Some(ModelFieldSchema::DOCUMENT_TAG);
-            if !validate_const_val(view, field.default_val)
-                || (document
-                    && (ModelFieldSchema::is_optional_flags(field.flags)
-                        || !validate_document_default(view, field.default_val, limits)))
-            {
+            if !validate_const_val(view, field.default_val) {
                 return Err(VerifyError::InvalidModelField {
                     model_index: model_idx as u16,
                     field_index: field_idx,
@@ -4552,48 +3465,9 @@ pub fn verify_module<'a>(
         }
     }
 
-    // 5. Validate FormatSpecs (bounds, part tags, string indices, arg indices).
-    let fmt_count = view.format_spec_count();
-    if !format_specs.is_empty() {
-        let min_len = 2usize
-            .checked_add(usize::from(fmt_count) * 6)
-            .ok_or(VerifyError::InvalidSectionTable)?;
-        if format_specs.len() < min_len {
-            return Err(VerifyError::InvalidSectionTable);
-        }
-    }
-    let mut fmt_max_arg: Vec<u8> = Vec::with_capacity(usize::from(fmt_count));
-    for i in 0..fmt_count {
-        let table_entry = 2 + usize::from(i) * 6;
-        let expected_parts = read_u16(format_specs, table_entry + 4)
-            .ok_or(VerifyError::InvalidFormatSpec { index: i })?;
-        let parts = view
-            .format_spec_parts(i)
-            .ok_or(VerifyError::InvalidFormatSpec { index: i })?;
-        let mut parsed = 0u16;
-        let mut max_arg_plus_one = 0u8;
-        for part in parts {
-            parsed = parsed.saturating_add(1);
-            match part {
-                FormatPart::Literal { str_idx } => {
-                    if view.get_str(str_idx).is_none() {
-                        return Err(VerifyError::InvalidUtf8 {
-                            string_index: str_idx,
-                        });
-                    }
-                }
-                FormatPart::Arg { arg_idx, .. } => {
-                    if arg_idx >= 8 {
-                        return Err(VerifyError::InvalidFormatSpec { index: i });
-                    }
-                    max_arg_plus_one = max_arg_plus_one.max(arg_idx + 1);
-                }
-            }
-        }
-        if parsed != expected_parts {
-            return Err(VerifyError::InvalidFormatSpec { index: i });
-        }
-        fmt_max_arg.push(max_arg_plus_one);
+    // 5. Legacy FormatSpecs section must be empty.
+    if !format_specs.is_empty() && format_specs != [0, 0] {
+        return Err(VerifyError::InvalidSectionTable);
     }
 
     // 6. Validate BundleAssets.
@@ -4624,14 +3498,7 @@ pub fn verify_module<'a>(
         });
     }
     let bp_count = view.blueprint_count();
-    let is_style_class = |index| {
-        matches!(
-            view.blueprint_stream(index)
-                .and_then(|mut stream| stream.next()),
-            Some(Ok(BlueprintOp::StyleClass { .. }))
-        )
-    };
-    if (0..bp_count).any(|index| !is_style_class(index)) {
+    if bp_count > 0 {
         required_caps = required_caps.union(CapabilityMask::UI_TREE);
     }
     let mut installers = alloc::vec![false; usize::from(fn_count)];
@@ -4727,7 +3594,6 @@ pub fn verify_module<'a>(
 
     let mut stack_heights: Vec<Option<u16>> = Vec::new();
     let mut switch_table: Vec<bool> = Vec::new();
-    let mut override_depths: Vec<Option<u8>> = Vec::new();
     let mut cursor_masks: Vec<Option<u8>> = Vec::new();
     let mut worklist: Vec<(usize, u16)> = Vec::new();
 
@@ -4763,7 +3629,6 @@ pub fn verify_module<'a>(
             return Err(VerifyError::LimitExceeded("function code length"));
         }
 
-        let mut has_animation_scope = false;
         let mut active_descriptor = None;
         // First pass: decode and verify every instruction's operands & capabilities.
         for pc in 0..inst_count {
@@ -4790,12 +3655,6 @@ pub fn verify_module<'a>(
                         && id & native_comp != 0
                         && id & !native_comp < view.native_import_count())
             };
-            let valid_descriptor = || {
-                let start = usize::from(inst.imm) * 4;
-                fn_code
-                    .get(start..start + 4)
-                    .is_some_and(|bytes| bytes[0] == Op::QueryOpen as u8)
-            };
             if !matches!(inst.op, Op::QueryWith | Op::QueryWithout) {
                 active_descriptor = None;
             }
@@ -4811,23 +3670,15 @@ pub fn verify_module<'a>(
                     })
                 }
                 Op::QueryNext | Op::QueryClose => inst.aux < MAX_QUERY_CURSORS && inst.imm == 0,
-                Op::QueryTest => inst.aux == 0 && valid_descriptor(),
                 Op::HasComponent => inst.aux == 0 && valid_comp(inst.imm),
                 Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
                     BuiltinCompId::from_wire(inst.imm)
                         .and_then(|comp| comp.fields().get(usize::from(inst.aux)))
                         .is_some_and(|field| inst.op == Op::BuiltinCompLoadField || field.writable)
                 }
-                Op::SetupNewStyleSheet => {
-                    installers[usize::from(fn_idx)] && inst.aux == 0 && inst.imm == 0
-                }
-                // aux 0: a sheet from `SetupNewStyleSheet`; aux 1: a native
-                // `StyleSheet` handle, moved in.
+                // aux 1: a native `StyleSheet` handle, moved in.
                 Op::SetupInstallStyleSheet => {
-                    installers[usize::from(fn_idx)] && inst.aux <= 1 && inst.imm == 0
-                }
-                Op::SetupAddStyleClass => {
-                    installers[usize::from(fn_idx)] && inst.aux == 0 && is_style_class(inst.imm)
+                    installers[usize::from(fn_idx)] && inst.aux == 1 && inst.imm == 0
                 }
                 Op::SetupAddSystem | Op::SetupAddTimer => {
                     view.get_system(inst.imm).is_some_and(|desc| {
@@ -4844,34 +3695,14 @@ pub fn verify_module<'a>(
                     _ => false,
                 },
                 Op::ReadBuiltinRes => inst.aux <= 2 && BuiltinResId::from_u16(inst.imm).is_some(),
-                Op::ReadSelfEntity | Op::CmdDespawn | Op::EcsMissing => {
-                    inst.aux == 0 && inst.imm == 0
-                }
-                Op::CmdInsertEnchant => {
-                    inst.aux <= 6
-                        && (mirui_schema::enchant::enchant_by_id(inst.imm)
-                            .is_some_and(|desc| desc.args.len() == usize::from(inst.aux))
-                            || inst.imm >= CUSTOM_ID_BASE)
-                }
+                Op::ReadSelfEntity | Op::CmdDespawn => inst.aux == 0 && inst.imm == 0,
                 Op::CmdInsertLocalComp => component_schemas
                     .get(usize::from(inst.imm))
                     .is_some_and(|schema| schema.field_count == inst.aux),
                 Op::CmdEmit => view
                     .module_event(inst.imm)
                     .is_some_and(|event| event.payload_slots == inst.aux),
-                Op::MotionAdvance => inst.aux == 0 && inst.imm == 0,
-                Op::MotionRetire => {
-                    inst.aux == 0
-                        && component_schemas
-                            .get(usize::from(inst.imm))
-                            .and_then(|s| s.get_field(0))
-                            .is_some_and(|f| f.ty_tag == ValTag::Handle as u8)
-                }
-                Op::CmdRemoveComp => match inst.aux {
-                    0 => inst.imm < component_count,
-                    1 => mirui_schema::enchant::enchant_by_id(inst.imm).is_some(),
-                    _ => false,
-                },
+                Op::CmdRemoveComp => inst.aux == 0 && inst.imm < component_count,
                 _ => false,
             };
             if matches!(
@@ -4881,7 +3712,6 @@ pub fn verify_module<'a>(
                     | Op::QueryClose
                     | Op::QueryWith
                     | Op::QueryWithout
-                    | Op::QueryTest
                     | Op::HasComponent
                     | Op::BuiltinCompLoadField
                     | Op::BuiltinCompStoreField
@@ -4889,18 +3719,12 @@ pub fn verify_module<'a>(
                     | Op::ReadModelBinding
                     | Op::SetupAddSystem
                     | Op::SetupAddTimer
-                    | Op::SetupNewStyleSheet
-                    | Op::SetupAddStyleClass
                     | Op::SetupInstallStyleSheet
                     | Op::ReadSelfEntity
-                    | Op::EcsMissing
-                    | Op::CmdInsertEnchant
                     | Op::CmdInsertLocalComp
                     | Op::CmdRemoveComp
                     | Op::CmdDespawn
                     | Op::CmdEmit
-                    | Op::MotionAdvance
-                    | Op::MotionRetire
             ) {
                 if !valid_ecs {
                     return Err(VerifyError::InvalidOpcode {
@@ -4924,27 +3748,6 @@ pub fn verify_module<'a>(
                         });
                     }
                 }
-                Op::MotionFromTransition | Op::MotionSetMode
-                    if inst.imm != 0
-                        || inst.aux > 3
-                        || (inst.op == Op::MotionSetMode && inst.aux == 0) =>
-                {
-                    return Err(VerifyError::InvalidOpcode {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                        opcode: raw[0],
-                    });
-                }
-                Op::MakeTransform3D
-                    if inst.imm != 0
-                        || crate::val::Transform3DConstructor::from_u8(inst.aux).is_none() =>
-                {
-                    return Err(VerifyError::InvalidOpcode {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                        opcode: raw[0],
-                    });
-                }
                 Op::ModelCommit
                     if inst.imm & !Inst::COMMIT_RESULT != 0
                         || inst.imm == Inst::COMMIT_RESULT && hdr.ret_slots == 0 =>
@@ -4955,89 +3758,13 @@ pub fn verify_module<'a>(
                         opcode: raw[0],
                     });
                 }
-                Op::ComposeTransform3D
-                | Op::MakeTransformRotate
-                | Op::MakeTransformSkew
-                | Op::ComposeTransform
-                    if inst.imm != 0 || inst.aux != 0 =>
-                {
-                    return Err(VerifyError::InvalidOpcode {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                        opcode: raw[0],
-                    });
-                }
-                Op::SignalGet | Op::SignalSet if inst.imm != 0 || inst.aux > 1 => {
-                    return Err(VerifyError::InvalidOpcode {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                        opcode: raw[0],
-                    });
-                }
-                Op::FixedMath if inst.imm != 0 || inst.aux > 8 => {
-                    return Err(VerifyError::InvalidOpcode {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                        opcode: raw[0],
-                    });
-                }
-                Op::CanvasDraw => {
-                    if inst.imm != 0 || inst.aux > 7 {
-                        return Err(VerifyError::InvalidOpcode {
-                            fn_index: fn_idx,
-                            pc: pc as u32,
-                            opcode: raw[0],
-                        });
-                    }
-                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
-                }
-                Op::DocumentOp if inst.imm != 0 || DocumentOpKind::from_u8(inst.aux).is_none() => {
-                    return Err(VerifyError::InvalidOpcode {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                        opcode: raw[0],
-                    });
-                }
-                Op::ThemeOp => {
-                    if inst.imm != 0 || inst.aux > 4 {
-                        return Err(VerifyError::InvalidOpcode {
-                            fn_index: fn_idx,
-                            pc: pc as u32,
-                            opcode: raw[0],
-                        });
-                    }
-                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
-                }
                 Op::ReadAnimatedSignal
-                    if inst.aux >= 8
-                        || (inst.imm != 0 && AnimatedKind::from_u16(inst.imm).is_none()) =>
+                    if inst.aux >= 8 || AnimatedKind::from_u16(inst.imm).is_none() =>
                 {
                     return Err(VerifyError::InvalidAnimationScope {
                         fn_index: fn_idx,
                         pc: pc as u32,
                     });
-                }
-                Op::PushAnimOverride | Op::PopAnimOverride | Op::MakeTransition => {
-                    has_animation_scope |=
-                        matches!(inst.op, Op::PushAnimOverride | Op::PopAnimOverride);
-                    let valid = inst.imm == 0
-                        && match inst.op {
-                            Op::PushAnimOverride => inst.aux <= 1,
-                            Op::PopAnimOverride => inst.aux == 0,
-                            _ => AnimTransitionSpec {
-                                kind_or_ease: inst.aux,
-                                pad: 0,
-                                duration_ms: 0,
-                                param_raw: 0,
-                            }
-                            .is_valid(),
-                        };
-                    if !valid {
-                        return Err(VerifyError::InvalidAnimationScope {
-                            fn_index: fn_idx,
-                            pc: pc as u32,
-                        });
-                    }
                 }
                 Op::PushConst => {
                     if inst.imm >= const_count {
@@ -5086,41 +3813,6 @@ pub fn verify_module<'a>(
                         });
                     }
                 }
-                Op::CallImport => {
-                    if inst.imm >= import_count {
-                        return Err(VerifyError::ImportOutOfBounds {
-                            fn_index: fn_idx,
-                            index: inst.imm,
-                        });
-                    }
-                    if inst.aux > 8 {
-                        return Err(VerifyError::StackOverflow {
-                            fn_index: fn_idx,
-                            depth: u16::from(inst.aux),
-                        });
-                    }
-                    required_caps = required_caps.union(CapabilityMask::HOST_WRITE);
-                }
-                Op::HostModelGetField => {
-                    let imp = u16::from(inst.aux);
-                    if imp >= import_count {
-                        return Err(VerifyError::ImportOutOfBounds {
-                            fn_index: fn_idx,
-                            index: imp,
-                        });
-                    }
-                    required_caps = required_caps.union(CapabilityMask::HOST_READ);
-                }
-                Op::HostModelCallMethod => {
-                    let imp = u16::from(inst.aux & 0x1f);
-                    if imp >= import_count {
-                        return Err(VerifyError::ImportOutOfBounds {
-                            fn_index: fn_idx,
-                            index: imp,
-                        });
-                    }
-                    required_caps = required_caps.union(CapabilityMask::HOST_WRITE);
-                }
                 Op::ModelLoadField
                 | Op::ModelLoadFieldUntracked
                 | Op::ModelStoreField
@@ -5157,32 +3849,6 @@ pub fn verify_module<'a>(
                         });
                     }
                 }
-                Op::FormatToScratch => {
-                    if inst.imm >= fmt_count {
-                        return Err(VerifyError::FormatSpecOutOfBounds {
-                            fn_index: fn_idx,
-                            index: inst.imm,
-                        });
-                    }
-                    if inst.aux > 8 || fmt_max_arg[usize::from(inst.imm)] > inst.aux {
-                        return Err(VerifyError::FormatSpecOutOfBounds {
-                            fn_index: fn_idx,
-                            index: inst.imm,
-                        });
-                    }
-                }
-                Op::ApplyProp => {
-                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
-                    if !is_valid_prop_id(inst.imm) {
-                        return Err(VerifyError::InvalidPropId {
-                            fn_index: fn_idx,
-                            prop_id: inst.imm,
-                        });
-                    }
-                }
-                Op::ApplyTextScratch => {
-                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
-                }
                 Op::LoadEventSlot if inst.aux != 0 => {
                     return Err(VerifyError::LocalOutOfBounds {
                         fn_index: fn_idx,
@@ -5207,7 +3873,7 @@ pub fn verify_module<'a>(
                 }
                 Op::MountBlueprint => {
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
-                    if inst.imm >= bp_count || is_style_class(inst.imm) {
+                    if inst.imm >= bp_count {
                         return Err(VerifyError::BlueprintOutOfBounds {
                             fn_index: fn_idx,
                             index: inst.imm,
@@ -5243,9 +3909,6 @@ pub fn verify_module<'a>(
             let max_allowed = hdr.max_stack.min(limits.max_stack);
             stack_heights.clear();
             stack_heights.resize(inst_count, None);
-            override_depths.clear();
-            override_depths.resize(inst_count, None);
-            override_depths[0] = Some(0);
             cursor_masks.clear();
             cursor_masks.resize(inst_count, None);
             cursor_masks[0] = Some(0);
@@ -5283,22 +3946,6 @@ pub fn verify_module<'a>(
                         depth: next_depth,
                     });
                 }
-                let bad_scope = || VerifyError::InvalidAnimationScope {
-                    fn_index: fn_idx,
-                    pc: pc as u32,
-                };
-                let scope_depth = override_depths[pc].expect("reachable instruction");
-                let next_scope_depth = match inst.op {
-                    Op::PushAnimOverride if scope_depth < MAX_ANIM_OVERRIDE_DEPTH => {
-                        scope_depth + 1
-                    }
-                    Op::PopAnimOverride if scope_depth > 0 => scope_depth - 1,
-                    Op::PushAnimOverride | Op::PopAnimOverride => return Err(bad_scope()),
-                    Op::Return | Op::ReturnVal | Op::Ret if scope_depth > 0 => {
-                        return Err(bad_scope());
-                    }
-                    _ => scope_depth,
-                };
                 let invalid_cursor = || VerifyError::InvalidOpcode {
                     fn_index: fn_idx,
                     pc: pc as u32,
@@ -5321,14 +3968,11 @@ pub fn verify_module<'a>(
                     _ => mask,
                 };
                 let mut push_succ = |target: usize, d: u16| -> Result<(), VerifyError> {
-                    if target >= inst_count && next_mask != 0 {
-                        return Err(invalid_cursor());
-                    }
                     if target >= inst_count {
-                        return if next_scope_depth == 0 {
+                        return if next_mask == 0 {
                             Ok(())
                         } else {
-                            Err(bad_scope())
+                            Err(invalid_cursor())
                         };
                     }
                     match cursor_masks[target] {
@@ -5336,17 +3980,11 @@ pub fn verify_module<'a>(
                         None => cursor_masks[target] = Some(next_mask),
                         _ => {}
                     }
-                    match override_depths[target] {
-                        Some(depth) if depth != next_scope_depth => return Err(bad_scope()),
-                        None => override_depths[target] = Some(next_scope_depth),
-                        _ => {}
-                    }
                     match stack_heights[target] {
                         None => {
                             stack_heights[target] = Some(d);
                             worklist.push((target, d));
                         }
-                        Some(prev) if has_animation_scope && d != prev => return Err(bad_scope()),
                         Some(prev) if d > prev => {
                             // Propagate maximum reachable height so stack-leaking loops
                             // exceed max_allowed and are rejected statically.
@@ -5358,7 +3996,7 @@ pub fn verify_module<'a>(
                     Ok(())
                 };
                 match inst.op {
-                    Op::Return | Op::ReturnVal | Op::Ret | Op::Trap | Op::EcsMissing => {}
+                    Op::Return | Op::ReturnVal | Op::Ret | Op::Trap => {}
                     Op::Switch => {
                         for entry in 0..=usize::from(inst.imm) {
                             let at = (pc + 1 + entry) * 4;
@@ -5392,18 +4030,12 @@ pub fn verify_module<'a>(
     }
     let mut walk_edges: Vec<Vec<u16>> = Vec::with_capacity(usize::from(bp_count));
     for bp_idx in 0..bp_count {
-        let iter = view
+        let mut iter = view
             .blueprint_stream(bp_idx)
             .ok_or(VerifyError::InvalidBlueprint)?;
-        if is_style_class(bp_idx) {
-            verify_style_class(view, iter, limits.max_blueprint_ops)?;
-            walk_edges.push(Vec::new());
-            continue;
-        }
         let mut depth: usize = 0;
         let mut op_count: u16 = 0;
         let mut edges = Vec::new();
-        let mut iter = iter;
         let mut ended = false;
         while let Some(item) = iter.next() {
             let op = item?;
@@ -5412,50 +4044,6 @@ pub fn verify_module<'a>(
                 return Err(VerifyError::LimitExceeded("blueprint ops"));
             }
             match op {
-                BlueprintOp::StyleClass { .. } => {
-                    return Err(VerifyError::InvalidBlueprint);
-                }
-                BlueprintOp::SetClassField { field, const_idx } => {
-                    if depth == 0 || !is_class_field(field) || const_idx >= const_count {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::SetStyleExplicit { .. } => {
-                    if depth == 0 {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::SetTextEditingCapacity {
-                    capacity,
-                    preedit_capacity,
-                } => {
-                    if depth == 0 {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                    if [capacity, preedit_capacity]
-                        .iter()
-                        .any(|value| *value != u16::MAX && *value > limits.max_text_capacity)
-                    {
-                        return Err(VerifyError::LimitExceeded("text capacity"));
-                    }
-                }
-                BlueprintOp::BindTextEditing { fn_idx } => {
-                    if depth == 0
-                        || (fn_idx != u16::MAX
-                            && view
-                                .get_function(fn_idx)
-                                .is_none_or(|function| function.param_slots != 0))
-                    {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::SpawnWidget { .. } => {
-                    depth = depth.saturating_add(1);
-                    // Blueprint runtime parent_stack has 32 slots (slot 0 = host parent).
-                    if depth >= 32 {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
                 BlueprintOp::SpawnNative { fn_idx } => {
                     if !view.get_function(fn_idx).is_some_and(|function| {
                         function.param_slots == 1 && function.ret_slots == 1
@@ -5526,19 +4114,7 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::InvalidBlueprint);
                     }
                     for bp in first_bp..first_bp + u16::from(count) {
-                        if is_style_class(bp) {
-                            return Err(VerifyError::InvalidBlueprint);
-                        }
                         edges.push(bp);
-                    }
-                }
-                BlueprintOp::BindBranchVisibility { fn_idx } => {
-                    if depth == 0
-                        || !view
-                            .get_function(fn_idx)
-                            .is_some_and(|function| function.param_slots == 0)
-                    {
-                        return Err(VerifyError::InvalidBlueprint);
                     }
                 }
                 BlueprintOp::MountLocalCompose {
@@ -5604,52 +4180,20 @@ pub fn verify_module<'a>(
                     value_fn,
                     kind,
                 } => {
-                    // A typed form names the slots each function returns.
-                    let rets = match kind {
-                        0 => None,
-                        _ => match AnimatedKind::from_u8(kind) {
-                            Some(kind) => Some((AnimatedKind::TRANSITION_SLOTS, kind.slots())),
-                            None => return Err(VerifyError::InvalidBlueprint),
-                        },
+                    let Some(kind) = AnimatedKind::from_u8(kind) else {
+                        return Err(VerifyError::InvalidBlueprint);
                     };
-                    let returns = |idx: u16, slots: Option<u16>| {
+                    let returns = |idx: u16, slots: u16| {
                         view.get_function(idx).is_some_and(|function| {
                             function.param_slots == 0
                                 && function.flags.0 & FunctionFlags::EFFECT.0 != 0
-                                && slots.is_none_or(|slots| function.ret_slots == slots)
+                                && function.ret_slots == slots
                         })
                     };
                     if depth != 1
                         || arg_idx >= 8
-                        || !returns(transition_fn, rets.map(|r| r.0))
-                        || !returns(value_fn, rets.map(|r| r.1))
-                    {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::SetAnimSlot {
-                    slot,
-                    kind_or_ease,
-                    duration_ms,
-                    param_raw,
-                    ..
-                } => {
-                    let spec = AnimTransitionSpec {
-                        kind_or_ease,
-                        pad: 0,
-                        duration_ms,
-                        param_raw,
-                    };
-                    if depth == 0 || AnimSlot::from_u8(slot).is_none() || !spec.is_valid() {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::SetAnimSlotDynamic { slot, fn_idx, .. } => {
-                    if depth == 0
-                        || AnimSlot::from_u8(slot).is_none()
-                        || !view
-                            .get_function(fn_idx)
-                            .is_some_and(|function| function.param_slots == 0)
+                        || !returns(transition_fn, AnimatedKind::TRANSITION_SLOTS)
+                        || !returns(value_fn, kind.slots())
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -5657,50 +4201,6 @@ pub fn verify_module<'a>(
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
                     if depth == 0 || !is_valid_prop_id(prop_id) || const_idx >= const_count {
                         return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::SetStaticText { str_idx, capacity } => {
-                    if depth == 0 {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                    if capacity > limits.max_text_capacity {
-                        return Err(VerifyError::LimitExceeded("text capacity"));
-                    }
-                    if view.get_str(str_idx).is_none() {
-                        return Err(VerifyError::InvalidUtf8 {
-                            string_index: str_idx,
-                        });
-                    }
-                }
-                BlueprintOp::SetNamedId { str_idx } | BlueprintOp::SetLocalizedText { str_idx } => {
-                    if depth == 0 {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                    if view.get_str(str_idx).is_none() {
-                        return Err(VerifyError::InvalidUtf8 {
-                            string_index: str_idx,
-                        });
-                    }
-                }
-                BlueprintOp::SetPaddingPx { .. }
-                | BlueprintOp::SetPaddingHvPx { .. }
-                | BlueprintOp::SetGapPx { .. }
-                | BlueprintOp::SetGrow { .. } => {
-                    if depth == 0 {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
-                    if depth == 0 || !is_valid_prop_id(prop_id) || fn_idx >= fn_count {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::BindReactiveText { fn_idx, capacity } => {
-                    if depth == 0 || fn_idx >= fn_count {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                    if capacity > limits.max_text_capacity {
-                        return Err(VerifyError::LimitExceeded("text capacity"));
                     }
                 }
                 BlueprintOp::BindEvent {
@@ -5746,44 +4246,18 @@ pub fn verify_module<'a>(
                     fn_idx,
                     captures: None,
                     event_id,
-                } if !bind_event_id_ok(&view, event_id) => {
-                    let _ = fn_idx;
-                    return Err(VerifyError::InvalidBlueprint);
-                }
-                BlueprintOp::BindEvent {
-                    fn_idx,
-                    captures: None,
-                    ..
-                }
-                | BlueprintOp::BindCreateCell { fn_idx } => {
-                    if depth == 0 || fn_idx >= fn_count {
+                } => {
+                    if depth == 0 || fn_idx >= fn_count || !bind_event_id_ok(&view, event_id) {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
-                BlueprintOp::BindResponsiveProp {
+                BlueprintOp::BindNativeLayoutProp {
                     fn_idx,
                     dep_count,
                     dep_axes,
                     dep_named_strs,
-                    ..
-                }
-                | BlueprintOp::BindNativeLayoutProp {
-                    fn_idx,
-                    dep_count,
-                    dep_axes,
-                    dep_named_strs,
-                    ..
                 } => {
-                    let prop_id = match op {
-                        BlueprintOp::BindResponsiveProp { prop_id, .. } => Some(prop_id),
-                        _ => None,
-                    };
-                    if depth == 0
-                        || prop_id.is_some_and(|p| !is_valid_prop_id(p))
-                        || fn_idx >= fn_count
-                        || dep_count == 0
-                        || dep_count > 4
-                    {
+                    if depth == 0 || fn_idx >= fn_count || dep_count == 0 || dep_count > 4 {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                     for i in 0..usize::from(dep_count) {
@@ -5795,27 +4269,6 @@ pub fn verify_module<'a>(
                             return Err(VerifyError::InvalidUtf8 {
                                 string_index: named,
                             });
-                        }
-                    }
-                }
-                BlueprintOp::MountHostCompose {
-                    import_idx,
-                    arg_count,
-                    arg_fns,
-                } => {
-                    let Some(imp) = view.get_import(import_idx) else {
-                        return Err(VerifyError::InvalidBlueprint);
-                    };
-                    if !matches!(
-                        imp.kind,
-                        ImportKind::HostCompose | ImportKind::ModuleCompose
-                    ) || arg_count > 4
-                    {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                    for &fn_idx in arg_fns.iter().take(usize::from(arg_count)) {
-                        if fn_idx >= fn_count {
-                            return Err(VerifyError::InvalidBlueprint);
                         }
                     }
                 }
@@ -5831,11 +4284,7 @@ pub fn verify_module<'a>(
                     item_bp_idx,
                     var_arg_idx,
                 } => {
-                    if count_fn_idx >= fn_count
-                        || item_bp_idx >= bp_count
-                        || is_style_class(item_bp_idx)
-                        || var_arg_idx >= 8
-                    {
+                    if count_fn_idx >= fn_count || item_bp_idx >= bp_count || var_arg_idx >= 8 {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                     edges.push(item_bp_idx);
@@ -5849,47 +4298,11 @@ pub fn verify_module<'a>(
                     if depth == 0
                         || owner_fn_idx >= fn_count
                         || item_bp_idx >= bp_count
-                        || is_style_class(item_bp_idx)
                         || var_arg_idx >= 8
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                     edges.push(item_bp_idx);
-                }
-                BlueprintOp::AttachEnchant {
-                    enchant_id,
-                    arg_count,
-                    const_args,
-                } => {
-                    verify_enchant(depth, enchant_id, arg_count)?;
-                    if const_args[..usize::from(arg_count)]
-                        .iter()
-                        .any(|&idx| idx >= view.const_count())
-                    {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                    if enchant_id == mirui_schema::enchant::EnchantId::OffscreenRender as u16
-                        && view
-                            .get_const(const_args[0])
-                            .and_then(|val| val.as_fixed().ok())
-                            .is_none_or(|scale| scale <= mirui::types::Fixed::ZERO)
-                    {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::AttachEnchantDynamic {
-                    enchant_id,
-                    arg_count,
-                    arg_fns,
-                } => {
-                    verify_enchant(depth, enchant_id, arg_count)?;
-                    if arg_fns[..usize::from(arg_count)].iter().any(|&idx| {
-                        !view
-                            .get_function(idx)
-                            .is_some_and(|fun| fun.param_slots == 0)
-                    }) {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
                 }
                 BlueprintOp::AttachLocalComponent {
                     type_id,
@@ -5897,18 +4310,11 @@ pub fn verify_module<'a>(
                 } => {
                     if depth == 0
                         || type_id >= component_count
-                        || (init_fn_idx == u16::MAX
-                            && component_schemas[usize::from(type_id)].has_motion())
                         || (init_fn_idx != u16::MAX
                             && !view
                                 .get_function(init_fn_idx)
                                 .is_some_and(|fun| fun.param_slots == 1))
                     {
-                        return Err(VerifyError::InvalidBlueprint);
-                    }
-                }
-                BlueprintOp::SetPresence { spec, .. } => {
-                    if depth == 0 || !spec.is_valid() {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
@@ -5992,7 +4398,6 @@ pub struct ModuleBuilder {
     functions: Vec<(FunctionHeader, Vec<Inst>)>,
     imports: Vec<ImportEntry>,
     exports: Vec<ExportEntry>,
-    format_specs: Vec<Vec<FormatPart>>,
     blueprints: Vec<Vec<BlueprintOp>>,
     bundle_assets: Vec<BundleAssetEntry>,
     const_data: Vec<Val>,
@@ -6018,7 +4423,6 @@ impl Default for ModuleBuilder {
             functions: Vec::new(),
             imports: Vec::new(),
             exports: Vec::new(),
-            format_specs: Vec::new(),
             blueprints: Vec::new(),
             bundle_assets: Vec::new(),
             const_data: Vec::new(),
@@ -6387,12 +4791,6 @@ impl ModuleBuilder {
         });
     }
 
-    pub fn add_format_spec(&mut self, parts: Vec<FormatPart>) -> u16 {
-        let idx = self.format_specs.len() as u16;
-        self.format_specs.push(parts);
-        idx
-    }
-
     /// The index the next [`Self::add_blueprint`] returns.
     pub fn next_blueprint(&self) -> u16 {
         self.blueprints.len() as u16
@@ -6441,7 +4839,6 @@ impl ModuleBuilder {
         let (funcs_sec, code_sec) = self.encode_functions_and_code();
         let imports_sec = self.encode_imports();
         let exports_sec = self.encode_exports();
-        let fmt_sec = self.encode_format_specs();
         let bp_sec = self.encode_blueprints();
         let assets_sec = self.encode_bundle_assets();
         let components_sec = self.encode_components();
@@ -6477,7 +4874,7 @@ impl ModuleBuilder {
             (SectionKind::Code, &code_sec),
             (SectionKind::Imports, &imports_sec),
             (SectionKind::Exports, &exports_sec),
-            (SectionKind::FormatSpecs, &fmt_sec),
+            (SectionKind::FormatSpecs, &[]),
             (SectionKind::Blueprints, &bp_sec),
             (SectionKind::BundleAssets, &assets_sec),
             (SectionKind::Components, &components_sec),
@@ -6625,35 +5022,6 @@ impl ModuleBuilder {
         out
     }
 
-    fn encode_format_specs(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&(self.format_specs.len() as u16).to_le_bytes());
-        let mut data = Vec::new();
-        for spec in &self.format_specs {
-            let off = data.len() as u32;
-            let count = spec.len() as u16;
-            out.extend_from_slice(&off.to_le_bytes());
-            out.extend_from_slice(&count.to_le_bytes());
-            for part in spec {
-                match *part {
-                    FormatPart::Literal { str_idx } => {
-                        let [lo, hi] = str_idx.to_le_bytes();
-                        data.extend_from_slice(&[0, 0, lo, hi]);
-                    }
-                    FormatPart::Arg {
-                        arg_idx,
-                        width,
-                        flags,
-                    } => {
-                        data.extend_from_slice(&[1, arg_idx, width, flags]);
-                    }
-                }
-            }
-        }
-        out.extend_from_slice(&data);
-        out
-    }
-
     fn encode_blueprints(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&(self.blueprints.len() as u16).to_le_bytes());
@@ -6663,18 +5031,6 @@ impl ModuleBuilder {
             let start = data.len();
             for op in bp {
                 match *op {
-                    BlueprintOp::StyleClass { name_idx } => {
-                        data.push(BP_TAG_STYLE_CLASS);
-                        data.extend_from_slice(&name_idx.to_le_bytes());
-                    }
-                    BlueprintOp::SetClassField { field, const_idx } => {
-                        data.extend_from_slice(&[BP_TAG_SET_CLASS_FIELD, field as u8]);
-                        data.extend_from_slice(&const_idx.to_le_bytes());
-                    }
-                    BlueprintOp::SpawnWidget { widget_id } => {
-                        data.push(BP_TAG_SPAWN_WIDGET);
-                        data.extend_from_slice(&widget_id.to_le_bytes());
-                    }
                     BlueprintOp::PopWidget => data.push(BP_TAG_POP_WIDGET),
                     BlueprintOp::SpawnNative { fn_idx } => {
                         data.push(BP_TAG_SPAWN_NATIVE);
@@ -6728,78 +5084,14 @@ impl ModuleBuilder {
                         data.extend_from_slice(&prop_id.to_le_bytes());
                         data.extend_from_slice(&const_idx.to_le_bytes());
                     }
-                    BlueprintOp::SetStaticText { str_idx, capacity } => {
-                        data.push(BP_TAG_SET_STATIC_TEXT);
-                        data.extend_from_slice(&str_idx.to_le_bytes());
-                        data.extend_from_slice(&capacity.to_le_bytes());
-                    }
-                    BlueprintOp::SetNamedId { str_idx } => {
-                        data.push(BP_TAG_SET_NAMED_ID);
-                        data.extend_from_slice(&str_idx.to_le_bytes());
-                    }
-                    BlueprintOp::SetPaddingPx { all_px } => {
-                        data.push(BP_TAG_SET_PADDING_PX);
-                        data.extend_from_slice(&all_px.to_le_bytes());
-                    }
-                    BlueprintOp::SetPaddingHvPx { h_px, v_px } => {
-                        data.push(BP_TAG_SET_PADDING_HV_PX);
-                        data.extend_from_slice(&h_px.to_le_bytes());
-                        data.extend_from_slice(&v_px.to_le_bytes());
-                    }
-                    BlueprintOp::SetGapPx { gap_px } => {
-                        data.push(BP_TAG_SET_GAP_PX);
-                        data.extend_from_slice(&gap_px.to_le_bytes());
-                    }
-                    BlueprintOp::SetGrow { fixed_raw } => {
-                        data.push(BP_TAG_SET_GROW);
-                        data.extend_from_slice(&fixed_raw.to_le_bytes());
-                    }
-                    BlueprintOp::SetTextEditingCapacity {
-                        capacity,
-                        preedit_capacity,
-                    } => {
-                        data.push(BP_TAG_SET_TEXT_EDITING_CAPACITY);
-                        data.extend_from_slice(&capacity.to_le_bytes());
-                        data.extend_from_slice(&preedit_capacity.to_le_bytes());
-                    }
-                    BlueprintOp::BindTextEditing { fn_idx } => {
-                        data.push(BP_TAG_BIND_TEXT_EDITING);
-                        data.extend_from_slice(&fn_idx.to_le_bytes());
-                    }
-                    BlueprintOp::SetStyleExplicit { mask } => {
-                        data.push(BP_TAG_SET_STYLE_EXPLICIT);
-                        data.extend_from_slice(&mask.to_le_bytes());
-                    }
-                    BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
-                        data.push(BP_TAG_BIND_REACTIVE_PROP);
-                        data.extend_from_slice(&prop_id.to_le_bytes());
-                        data.extend_from_slice(&fn_idx.to_le_bytes());
-                    }
-                    BlueprintOp::BindReactiveText { fn_idx, capacity } => {
-                        data.push(BP_TAG_BIND_REACTIVE_TEXT);
-                        data.extend_from_slice(&fn_idx.to_le_bytes());
-                        data.extend_from_slice(&capacity.to_le_bytes());
-                    }
-                    BlueprintOp::BindResponsiveProp {
-                        fn_idx,
-                        dep_count,
-                        dep_axes,
-                        dep_named_strs,
-                        ..
-                    }
-                    | BlueprintOp::BindNativeLayoutProp {
+                    BlueprintOp::BindNativeLayoutProp {
                         fn_idx,
                         dep_count,
                         dep_axes,
                         dep_named_strs,
                     } => {
                         let count = dep_count.clamp(1, 4);
-                        if let BlueprintOp::BindResponsiveProp { prop_id, .. } = op {
-                            data.push(BP_TAG_BIND_RESPONSIVE_PROP);
-                            data.extend_from_slice(&prop_id.to_le_bytes());
-                        } else {
-                            data.push(BP_TAG_BIND_NATIVE_LAYOUT_PROP);
-                        }
+                        data.push(BP_TAG_BIND_NATIVE_LAYOUT_PROP);
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                         data.push(count);
                         for i in 0..usize::from(count) {
@@ -6842,27 +5134,6 @@ impl ModuleBuilder {
                             }
                         }
                     }
-                    BlueprintOp::BindCreateCell { fn_idx } => {
-                        data.push(BP_TAG_BIND_CREATE_CELL);
-                        data.extend_from_slice(&fn_idx.to_le_bytes());
-                    }
-                    BlueprintOp::MountHostCompose {
-                        import_idx,
-                        arg_count,
-                        arg_fns,
-                    } => {
-                        let count = arg_count.min(4);
-                        data.push(BP_TAG_MOUNT_HOST_COMPOSE);
-                        data.extend_from_slice(&import_idx.to_le_bytes());
-                        data.push(count);
-                        for &fn_idx in arg_fns.iter().take(usize::from(count)) {
-                            data.extend_from_slice(&fn_idx.to_le_bytes());
-                        }
-                    }
-                    BlueprintOp::SetLocalizedText { str_idx } => {
-                        data.push(BP_TAG_SET_LOCALIZED_TEXT);
-                        data.extend_from_slice(&str_idx.to_le_bytes());
-                    }
                     BlueprintOp::BindReactiveWalk {
                         count_fn_idx,
                         item_bp_idx,
@@ -6894,34 +5165,6 @@ impl ModuleBuilder {
                         data.extend_from_slice(&item_bp_idx.to_le_bytes());
                         data.push(var_arg_idx);
                     }
-                    BlueprintOp::SetAnimSlot {
-                        slot,
-                        kind_or_ease,
-                        duration_ms,
-                        param_raw,
-                        is_ui_layer,
-                    } => {
-                        data.extend_from_slice(&[
-                            BP_TAG_SET_ANIM_SLOT,
-                            slot,
-                            u8::from(is_ui_layer),
-                            kind_or_ease,
-                        ]);
-                        data.extend_from_slice(&duration_ms.to_le_bytes());
-                        data.extend_from_slice(&param_raw.to_le_bytes());
-                    }
-                    BlueprintOp::SetAnimSlotDynamic {
-                        slot,
-                        fn_idx,
-                        is_ui_layer,
-                    } => {
-                        data.extend_from_slice(&[
-                            BP_TAG_SET_ANIM_SLOT_DYNAMIC,
-                            slot,
-                            u8::from(is_ui_layer),
-                        ]);
-                        data.extend_from_slice(&fn_idx.to_le_bytes());
-                    }
                     BlueprintOp::BindAnimatedSignal {
                         arg_idx,
                         transition_fn,
@@ -6932,10 +5175,6 @@ impl ModuleBuilder {
                         data.extend_from_slice(&transition_fn.to_le_bytes());
                         data.extend_from_slice(&value_fn.to_le_bytes());
                         data.push(kind);
-                    }
-                    BlueprintOp::BindBranchVisibility { fn_idx } => {
-                        data.push(BP_TAG_BIND_BRANCH_VISIBILITY);
-                        data.extend_from_slice(&fn_idx.to_le_bytes());
                     }
                     BlueprintOp::MountLocalCompose {
                         name_idx,
@@ -6949,32 +5188,6 @@ impl ModuleBuilder {
                             data.extend_from_slice(&fn_idx.to_le_bytes());
                         }
                     }
-                    BlueprintOp::AttachEnchant {
-                        enchant_id,
-                        arg_count,
-                        const_args,
-                    } => {
-                        encode_enchant(
-                            &mut data,
-                            BP_TAG_ATTACH_ENCHANT,
-                            enchant_id,
-                            arg_count,
-                            const_args,
-                        );
-                    }
-                    BlueprintOp::AttachEnchantDynamic {
-                        enchant_id,
-                        arg_count,
-                        arg_fns,
-                    } => {
-                        encode_enchant(
-                            &mut data,
-                            BP_TAG_ATTACH_ENCHANT_DYNAMIC,
-                            enchant_id,
-                            arg_count,
-                            arg_fns,
-                        );
-                    }
                     BlueprintOp::AttachLocalComponent {
                         type_id,
                         init_fn_idx,
@@ -6982,42 +5195,6 @@ impl ModuleBuilder {
                         data.push(BP_TAG_ATTACH_LOCAL_COMPONENT);
                         data.extend_from_slice(&type_id.to_le_bytes());
                         data.extend_from_slice(&init_fn_idx.to_le_bytes());
-                    }
-                    BlueprintOp::SetPresence {
-                        spec,
-                        is_exit,
-                        is_ui_layer,
-                    } => {
-                        let flags = spec.mask
-                            | if is_exit { PresenceSpec::IS_EXIT } else { 0 }
-                            | if is_ui_layer {
-                                PresenceSpec::IS_UI_LAYER
-                            } else {
-                                0
-                            };
-                        let transition = spec.transition;
-                        data.extend_from_slice(&[
-                            BP_TAG_SET_PRESENCE,
-                            flags,
-                            transition.kind_or_ease,
-                            transition.pad,
-                        ]);
-                        data.extend_from_slice(&transition.duration_ms.to_le_bytes());
-                        data.extend_from_slice(&transition.param_raw.to_le_bytes());
-                        for (bit, channel) in [
-                            (PresenceSpec::TX, spec.translate_x_raw),
-                            (PresenceSpec::TY, spec.translate_y_raw),
-                            (PresenceSpec::SX, spec.scale_x_raw),
-                            (PresenceSpec::SY, spec.scale_y_raw),
-                            (PresenceSpec::ROTATE, spec.rotate_deg_raw),
-                        ] {
-                            if spec.mask & bit != 0 {
-                                data.extend_from_slice(&channel.to_le_bytes());
-                            }
-                        }
-                        if spec.mask & PresenceSpec::OPACITY != 0 {
-                            data.push(spec.opacity);
-                        }
                     }
                     BlueprintOp::End => data.push(BP_TAG_END),
                 }
@@ -7260,96 +5437,32 @@ fn crc32_ieee(bytes: &[u8]) -> u32 {
 }
 
 #[cfg(test)]
-mod presence_blueprint_tests {
+mod blueprint_format_tests {
     use super::*;
     use alloc::vec;
     use mirui_schema::event::EventId;
-    use mirui_schema::widget::WidgetId;
 
-    fn encoded(ops: Vec<BlueprintOp>) -> Vec<u8> {
-        let mut builder = ModuleBuilder::new();
-        builder.add_const(Val::fixed(mirui::types::Fixed::ONE));
-        builder.add_const(Val::u32(255));
-        builder.add_const(Val::fixed(mirui::types::Fixed::ZERO));
-        builder.add_const(Val::fixed(mirui::types::Fixed::from_int(-1)));
-        builder.add_function(
-            "arg",
-            FunctionFlags::EFFECT,
-            0,
-            0,
-            1,
-            vec![Inst::op(Op::PushUnit), Inst::op(Op::ReturnVal)],
-        );
-        builder.add_blueprint(ops);
-        builder.encode()
-    }
-
-    fn presence(mask: u8) -> BlueprintOp {
-        BlueprintOp::SetPresence {
-            spec: PresenceSpec {
-                transition: AnimTransitionSpec {
-                    kind_or_ease: AnimTransitionSpec::SPRING,
-                    pad: 0,
-                    duration_ms: 200,
-                    param_raw: 0,
-                },
-                mask,
-                translate_x_raw: 1,
-                translate_y_raw: 2,
-                scale_x_raw: 3,
-                scale_y_raw: 4,
-                rotate_deg_raw: 5,
-                opacity: 6,
+    fn add_dummy_spawn(builder: &mut ModuleBuilder) -> u16 {
+        builder.add_function_slots(
+            "spawn",
+            FunctionFlags::NONE,
+            FunctionSlots {
+                param_slots: 1,
+                ret_slots: 1,
+                local_slots: 1,
+                max_stack: 1,
             },
-            is_exit: true,
-            is_ui_layer: true,
-        }
+            vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::Ret)],
+        )
     }
 
-    fn widget(op: BlueprintOp) -> Vec<BlueprintOp> {
+    fn widget(spawn_fn: u16, op: BlueprintOp) -> Vec<BlueprintOp> {
         vec![
-            BlueprintOp::SpawnWidget {
-                widget_id: WidgetId::View as u16,
-            },
+            BlueprintOp::SpawnNative { fn_idx: spawn_fn },
             op,
             BlueprintOp::PopWidget,
             BlueprintOp::End,
         ]
-    }
-
-    #[test]
-    fn every_presence_mask_round_trips_with_only_present_channels() {
-        for mask in 0..=PresenceSpec::ALL_MASK {
-            let bytes = encoded(widget(presence(mask)));
-            let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
-            let mut stream = view.blueprint_stream(0).unwrap();
-            stream.next().unwrap().unwrap();
-            let before = stream.pos;
-            let BlueprintOp::SetPresence {
-                spec,
-                is_exit,
-                is_ui_layer,
-            } = stream.next().unwrap().unwrap()
-            else {
-                panic!("expected a presence operation")
-            };
-            assert!(is_exit && is_ui_layer);
-            assert_eq!(spec.mask, mask);
-            assert_eq!(
-                stream.pos - before,
-                10 + 4 * (mask & 31).count_ones() as usize + usize::from(mask & 32 != 0)
-            );
-            for (bit, value, raw) in [
-                (PresenceSpec::TX, spec.translate_x_raw, 1),
-                (PresenceSpec::TY, spec.translate_y_raw, 2),
-                (PresenceSpec::SX, spec.scale_x_raw, 3),
-                (PresenceSpec::SY, spec.scale_y_raw, 4),
-                (PresenceSpec::ROTATE, spec.rotate_deg_raw, 5),
-                (PresenceSpec::OPACITY, i32::from(spec.opacity), 6),
-            ] {
-                assert_eq!(value, if mask & bit != 0 { raw } else { 0 });
-            }
-        }
     }
 
     /// A described event binding carries its option functions after the
@@ -7374,11 +5487,15 @@ mod presence_blueprint_tests {
                 1,
                 vec![Inst::op(Op::PushUnit), Inst::op(Op::ReturnVal)],
             );
-            builder.add_blueprint(widget(BlueprintOp::BindEvent {
-                event_id,
-                fn_idx: 0,
-                captures: Some(captures()),
-            }));
+            let spawn_fn = add_dummy_spawn(&mut builder);
+            builder.add_blueprint(widget(
+                spawn_fn,
+                BlueprintOp::BindEvent {
+                    event_id,
+                    fn_idx: 0,
+                    captures: Some(captures()),
+                },
+            ));
             builder.encode()
         };
         let bytes = build(ModuleEventSchema::NATIVE_BIND_BASE);
@@ -7429,11 +5546,15 @@ mod presence_blueprint_tests {
                 slots(0, record_rets),
                 code(record_rets),
             );
-            builder.add_blueprint(widget(BlueprintOp::BindEvent {
-                event_id: ModuleEventSchema::NATIVE_BIND_BASE,
-                fn_idx: 0,
-                captures: Some(captures(6)),
-            }));
+            let spawn_fn = add_dummy_spawn(&mut builder);
+            builder.add_blueprint(widget(
+                spawn_fn,
+                BlueprintOp::BindEvent {
+                    event_id: ModuleEventSchema::NATIVE_BIND_BASE,
+                    fn_idx: 0,
+                    captures: Some(captures(6)),
+                },
+            ));
             let dep = builder.add_native_dependency("mirui", 0, 0);
             builder.add_native_import(dep, 3, 1, 0);
             builder.encode()
@@ -7450,36 +5571,6 @@ mod presence_blueprint_tests {
         // takes other than six.
         assert!(verify_module(&build(5, 6), &VerifyLimits::default()).is_err());
         assert!(verify_module(&build(6, 0), &VerifyLimits::default()).is_err());
-    }
-
-    #[test]
-    fn enchant_stream_encodes_only_present_arguments() {
-        let ops = [
-            BlueprintOp::AttachEnchant {
-                enchant_id: 7,
-                arg_count: 2,
-                const_args: [0, 1, 0, 0, 0, 0],
-            },
-            BlueprintOp::AttachEnchantDynamic {
-                enchant_id: 25,
-                arg_count: 1,
-                arg_fns: [0; 6],
-            },
-            BlueprintOp::AttachEnchant {
-                enchant_id: 16,
-                arg_count: 0,
-                const_args: [0; 6],
-            },
-        ];
-        for (op, size) in ops.into_iter().zip([8, 6, 4]) {
-            let bytes = encoded(widget(op));
-            let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
-            let mut stream = view.blueprint_stream(0).unwrap();
-            stream.next().unwrap().unwrap();
-            let start = stream.pos;
-            assert_eq!(stream.next().unwrap().unwrap(), op);
-            assert_eq!(stream.pos - start, size);
-        }
     }
 
     #[test]
@@ -7513,98 +5604,6 @@ mod presence_blueprint_tests {
         assert_eq!(temporary.as_transform_3d(view, &arena).unwrap(), matrix);
         arena.reset();
         assert!(temporary.as_transform_3d(view, &arena).is_err());
-    }
-
-    #[test]
-    fn verifier_rejects_truncated_or_invalid_presence_container_and_offscreen_ops() {
-        let limits = VerifyLimits::default();
-        let container = BlueprintOp::AttachEnchant {
-            enchant_id: 16,
-            arg_count: 0,
-            const_args: [0; 6],
-        };
-        let offscreen = BlueprintOp::AttachEnchant {
-            enchant_id: 7,
-            arg_count: 2,
-            const_args: [0, 1, 0, 0, 0, 0],
-        };
-        let dynamic = BlueprintOp::AttachEnchantDynamic {
-            enchant_id: 25,
-            arg_count: 1,
-            arg_fns: [0; 6],
-        };
-        for op in [
-            container,
-            offscreen,
-            dynamic,
-            presence(PresenceSpec::ALL_MASK),
-        ] {
-            let bytes = encoded(widget(op));
-            let entry =
-                MRVM_HEADER_LEN + (SectionKind::Blueprints as usize - 1) * SECTION_ENTRY_LEN;
-            let section = read_u32(&bytes, entry + 4).unwrap() as usize;
-            let stream_len = read_u32(&bytes, section + 6).unwrap();
-            for len in 0..stream_len {
-                let mut cut = bytes.clone();
-                cut[section + 6..section + 10].copy_from_slice(&len.to_le_bytes());
-                let payload_end = cut.len() - 4;
-                let checksum = crc32_ieee(&cut[..payload_end]);
-                cut[payload_end..].copy_from_slice(&checksum.to_le_bytes());
-                assert!(
-                    matches!(
-                        verify_module(&cut, &limits),
-                        Err(VerifyError::InvalidBlueprint)
-                    ),
-                    "prefix {len} of {stream_len}"
-                );
-            }
-        }
-
-        let mut invalid = presence(PresenceSpec::ALL_MASK);
-        let BlueprintOp::SetPresence { ref mut spec, .. } = invalid else {
-            unreachable!()
-        };
-        spec.transition.pad = 1;
-        for ops in [
-            widget(invalid),
-            widget(BlueprintOp::AttachEnchant {
-                enchant_id: 7,
-                arg_count: 2,
-                const_args: [2, 1, 0, 0, 0, 0],
-            }),
-            widget(BlueprintOp::AttachEnchant {
-                enchant_id: 7,
-                arg_count: 2,
-                const_args: [3, 1, 0, 0, 0, 0],
-            }),
-            widget(BlueprintOp::AttachEnchant {
-                enchant_id: 7,
-                arg_count: 2,
-                const_args: [0, u16::MAX, 0, 0, 0, 0],
-            }),
-            widget(BlueprintOp::AttachEnchantDynamic {
-                enchant_id: 25,
-                arg_count: 1,
-                arg_fns: [u16::MAX; 6],
-            }),
-            widget(BlueprintOp::AttachEnchant {
-                enchant_id: mirui_schema::enchant::EnchantId::COUNT as u16,
-                arg_count: 0,
-                const_args: [0; 6],
-            }),
-            widget(BlueprintOp::AttachEnchant {
-                enchant_id: 16,
-                arg_count: 7,
-                const_args: [0; 6],
-            }),
-            vec![container, BlueprintOp::End],
-            vec![BlueprintOp::End, container],
-        ] {
-            assert!(matches!(
-                verify_module(&encoded(ops), &limits),
-                Err(VerifyError::InvalidBlueprint)
-            ));
-        }
     }
 }
 
@@ -7780,62 +5779,6 @@ mod local_component_format_tests {
     }
 
     #[test]
-    fn style_class_descriptors_are_constant_and_install_only() {
-        let build = |install, class, operations: &[BlueprintOp]| {
-            let mut builder = ModuleBuilder::new();
-            builder.capabilities = CapabilityMask::ECS_SYSTEMS;
-            let name_idx = builder.add_str("accent");
-            let mut ops = vec![BlueprintOp::StyleClass { name_idx }];
-            ops.extend_from_slice(operations);
-            ops.push(BlueprintOp::End);
-            builder.add_blueprint(ops);
-            let function = builder.add_function(
-                "setup",
-                FunctionFlags::NONE,
-                0,
-                0,
-                1,
-                vec![
-                    Inst::op(Op::SetupNewStyleSheet),
-                    Inst::new(Op::SetupAddStyleClass, 0, class),
-                    Inst::op(Op::SetupInstallStyleSheet),
-                    Inst::op(Op::Return),
-                ],
-            );
-            builder.add_system(
-                "setup",
-                SystemDesc {
-                    fn_idx: function,
-                    install,
-                    ..SystemDesc::default()
-                },
-                0,
-            );
-            builder.encode()
-        };
-        let limits = VerifyLimits::default();
-        assert!(verify_module(&build(true, 0, &[]), &limits).is_ok());
-        for bytes in [build(false, 0, &[]), build(true, 1, &[])] {
-            assert!(matches!(
-                verify_module(&bytes, &limits),
-                Err(VerifyError::InvalidOpcode { .. })
-            ));
-        }
-        for op in [
-            BlueprintOp::SetConstProp {
-                prop_id: mirui_schema::prop::PropId::Width as u16,
-                const_idx: 0,
-            },
-            BlueprintOp::SpawnWidget { widget_id: 0 },
-        ] {
-            assert!(matches!(
-                verify_module(&build(true, 0, &[op]), &limits),
-                Err(VerifyError::InvalidBlueprint)
-            ));
-        }
-    }
-
-    #[test]
     fn verifier_rejects_invalid_scheduled_metadata_and_truncation() {
         let limits = VerifyLimits::default();
         for mutate in [
@@ -8003,7 +5946,6 @@ mod local_component_format_tests {
             (1, Inst::new(Op::QueryWithout, 1, style)),
             (2, Inst::new(Op::QueryNext, 1, 0)),
             (4, Inst::op(Op::Nop)),
-            (2, Inst::new(Op::QueryTest, 0, 100)),
             (2, Inst::new(Op::BuiltinCompLoadField, 100, style)),
             (
                 2,
@@ -8014,7 +5956,6 @@ mod local_component_format_tests {
                 ),
             ),
             (2, Inst::new(Op::ReadBuiltinRes, 0, 100)),
-            (2, Inst::new(Op::CmdInsertEnchant, 7, 0)),
             (2, Inst::new(Op::CmdInsertLocalComp, 0, 100)),
             (2, Inst::new(Op::CmdRemoveComp, 1, 100)),
         ] {
@@ -8042,10 +5983,19 @@ mod local_component_format_tests {
                 0,
                 vec![Inst::op(Op::Return)],
             );
-            builder.add_blueprint(vec![
-                BlueprintOp::SpawnWidget {
-                    widget_id: mirui_schema::widget::WidgetId::View as u16,
+            let spawn_fn = builder.add_function_slots(
+                "spawn",
+                FunctionFlags::NONE,
+                FunctionSlots {
+                    param_slots: 1,
+                    ret_slots: 1,
+                    local_slots: 1,
+                    max_stack: 1,
                 },
+                vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::Ret)],
+            );
+            builder.add_blueprint(vec![
+                BlueprintOp::SpawnNative { fn_idx: spawn_fn },
                 BlueprintOp::AttachLocalComponent {
                     type_id,
                     init_fn_idx,
@@ -8286,7 +6236,6 @@ mod access_tests {
         assert_eq!(
             ops(Access::Stage),
             [
-                Op::CmdInsertEnchant,
                 Op::CmdInsertLocalComp,
                 Op::CmdRemoveComp,
                 Op::CmdDespawn,
@@ -8296,31 +6245,13 @@ mod access_tests {
         assert_eq!(
             ops(Access::World),
             [
-                Op::ApplyProp,
-                Op::ApplyTextScratch,
                 Op::MountBlueprint,
-                Op::SignalNew,
-                Op::SignalSet,
                 Op::LocalCompStoreField,
                 Op::BuiltinCompStoreField,
                 Op::SetupAddSystem,
                 Op::SetupAddTimer,
-                Op::MotionFromTransition,
-                Op::MotionAdvance,
-                Op::MotionRetire,
-                Op::MotionSetMode,
-                Op::SetupNewStyleSheet,
-                Op::SetupAddStyleClass,
                 Op::SetupInstallStyleSheet,
-                Op::CanvasDraw,
             ]
         );
-        // Operand-dependent: document edits and theme staging.
-        let doc = |kind: DocumentOpKind| op_access(Inst::new(Op::DocumentOp, kind as u8, 0));
-        assert_eq!(doc(DocumentOpKind::Text), Access::Read);
-        assert_eq!(doc(DocumentOpKind::SetText), Access::World);
-        let theme = |aux| op_access(Inst::new(Op::ThemeOp, aux, 0));
-        assert_eq!((theme(0), theme(1)), (Access::Read, Access::Read));
-        assert!((2..=4).all(|aux| theme(aux) == Access::World));
     }
 }

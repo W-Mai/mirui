@@ -13,10 +13,7 @@ use alloc::vec::Vec;
 
 use mirui::ecs::{DynComponentId, Entity, World};
 
-use super::{
-    DespawnedMotions, ModuleId, VmComponentInstance, VmFieldStorage, VmRuntime,
-    remap_local_component_value,
-};
+use super::{ModuleId, VmComponentInstance, VmFieldStorage, remap_local_component_value};
 use crate::error::VmError;
 use crate::format::ModuleView;
 use crate::val::{Val, ValTag};
@@ -139,7 +136,7 @@ pub(super) fn for_each_module_instance(
 }
 
 fn register(world: &mut World) -> DynComponentId {
-    world.register_dynamic_component::<VmComponentInstance>(Some(on_despawn))
+    world.register_dynamic_component::<VmComponentInstance>(None)
 }
 
 /// Give each component type of a newly loaded module its key.
@@ -155,27 +152,6 @@ pub(super) fn register_module_components(
         .resource_mut::<VmComponentKeys>()
         .expect("installed component keys")
         .replace(module_id, Some(keys));
-}
-
-/// An entity loses a module component by despawn: its motion goes back.
-fn on_despawn(world: &mut World, entity: Entity, key: DynComponentId) {
-    let Some(instance) = world.get_dynamic::<VmComponentInstance>(entity, key) else {
-        return;
-    };
-    let module_id = instance.module_id;
-    let motion = instance
-        .fields
-        .as_slice()
-        .first()
-        .copied()
-        .filter(|value| value.motion_slot().is_some());
-    if let Some(motion) = motion {
-        if let Some(rt) = world.resource_mut::<VmRuntime>() {
-            rt.motions.release(module_id, motion);
-        } else if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
-            queue.0.push((module_id, motion));
-        }
-    }
 }
 
 /// Give `entity` the defaults of `module_id`'s component type `type_id`,
@@ -345,9 +321,6 @@ fn migrated(
             }
             *dst = value;
         }
-    }
-    if new_schema.has_motion() && fields.as_slice()[0].motion_slot().is_none() {
-        return None;
     }
     Some(VmComponentInstance {
         module_id: instance.module_id,

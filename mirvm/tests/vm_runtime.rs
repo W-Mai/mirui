@@ -4,6 +4,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::rc::Rc;
 
+use mirui::api::{ApiType, CallableRef, NativeApi, PropMode};
 use mirui::app::App;
 use mirui::core::i18n::{I18n, Locale};
 use mirui::core::reactive::flush_signal_dirty;
@@ -12,13 +13,13 @@ use mirui::types::{Dimension, Fixed};
 use mirui::ui::widgets::Text;
 use mirui::ui::{Children, ComputedRect, IdMap, Style};
 use mirui_schema::event::EventId;
-use mirui_schema::prop::PropId;
-use mirui_schema::widget::WidgetId;
+use mirui_schema::prop::{PropId, PropertyEffectRole};
 use mirvm::error::{VerifyError, VmError};
 use mirvm::format::{
-    BlueprintOp, BundleAssetKind, CapabilityMask, ExportKind, FormatPart, FunctionFlags, Inst,
+    BlueprintOp, BundleAssetKind, CapabilityMask, ExportKind, FunctionFlags, FunctionSlots, Inst,
     ModelFieldSchema, ModuleBuilder, Op, VerifyLimits, verify_module,
 };
+use mirvm::num::{ArithOp, NumKind};
 use mirvm::runtime::{FnId, VmRuntime};
 use mirvm::val::{ScratchBuf, TempArena, Val};
 
@@ -70,37 +71,105 @@ fn text_of(world: &mirui::ecs::World, entity: Entity) -> Option<String> {
         .map(|t| t.resolve(None).into_owned())
 }
 
+fn mirui_spawn_fn(b: &mut ModuleBuilder, m_dep: u16, widget_name: &str) -> u16 {
+    let desc = mirui::api::Mirui::description();
+    let callable_id = desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::WidgetSpawn(w) if w.name == widget_name => Some(id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing WidgetSpawn for {widget_name}"));
+    let imp = b.add_native_import(m_dep, callable_id, 1, 1);
+    b.add_function(
+        widget_name,
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, imp),
+            Inst::op(Op::ReturnVal),
+        ],
+    )
+}
+
+fn mirui_fn_id(name: &str) -> u16 {
+    mirui::api::Mirui::description()
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::Fn { item, .. } if item.name == name => Some(id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing mirui fn {name}"))
+}
+
+fn counter_label(world: &mirui::ecs::World, root: Entity) -> Entity {
+    let col = world.get::<Children>(root).unwrap().0[0];
+    world.get::<Children>(col).unwrap().0[0]
+}
+
 fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
-    let mut b = ModuleBuilder::new()
-        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::MODELS));
+    let mut b = ModuleBuilder::new().with_capabilities(
+        CapabilityMask::UI_TREE
+            .union(CapabilityMask::MODELS)
+            .union(CapabilityMask::HOST_WRITE),
+    );
     let mut fields = vec![("count", ModelFieldSchema::FLAG_OBSERVED, Val::i32(0))];
     if extra_step_field {
         fields.push(("step", ModelFieldSchema::FLAG_OBSERVED, Val::i32(5)));
     }
     b.add_model("Counter", false, &fields);
 
-    let prefix_str = b.add_str(prefix);
-    let label_id_str = b.add_str("counter_label");
-    let btn_id_str = b.add_str("inc_btn");
-    let btn_text_str = b.add_str("+1");
-    let fmt_idx = b.add_format_spec(vec![
-        FormatPart::Literal {
-            str_idx: prefix_str,
-        },
-        FormatPart::arg_padded(0, 4),
-    ]);
+    let mirui_desc = mirui::api::Mirui::description();
+    let m_dep = b.add_native_dependency(
+        mirui_desc.namespace,
+        mirui_desc.version,
+        mirui_desc.fingerprint,
+    );
+    let lang_dep = b.add_native_dependency(mirvm::lang::NAMESPACE, 0, 0);
+    let fmt_i32 = b.add_native_import(
+        lang_dep,
+        mirvm::lang::intrinsic_id("fmt::i32").unwrap(),
+        6,
+        0,
+    );
+    let apply_text = b.add_native_import(m_dep, mirui_fn_id("apply_text_str"), 2, 1);
 
-    // fn 0: render_label() -> ScratchStr("Count: {:04}")
-    let render_fn = b.add_function(
+    let prefix_str = b.add_str(prefix);
+    let c_prefix = b.add_const(Val::const_str(prefix_str));
+    let btn_text_str = b.add_str("+1");
+    let c_btn_text = b.add_const(Val::const_str(btn_text_str));
+    let c_fill = b.add_const(Val::u32(' ' as u32));
+    let c_zero_pad = b.add_const(Val::u32(1 << 4));
+    let c_width4 = b.add_const(Val::u32(4));
+    let c_no_prec = b.add_const(Val::u32(u32::MAX));
+
+    // fn 0: render_label(entity, mode) -> () formatting "{prefix}{count:04}"
+    let render_fn = b.add_function_slots(
         "render_label",
-        FunctionFlags::NONE,
-        0,
-        0,
-        4,
+        FunctionFlags(FunctionFlags::EFFECT.0 | FunctionFlags::SCOPED_STRINGS.0),
+        FunctionSlots {
+            param_slots: 2,
+            ret_slots: 0,
+            local_slots: 2,
+            max_stack: 10,
+        },
         vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::PushConst, 0, c_prefix),
+            Inst::op(Op::StrNew),
+            Inst::op(Op::Dup),
             Inst::new(Op::ModelLoadField, 0xff, 0),
-            Inst::new(Op::FormatToScratch, 1, fmt_idx),
-            Inst::op(Op::ReturnVal),
+            Inst::new(Op::PushConst, 0, c_fill),
+            Inst::new(Op::PushConst, 0, c_zero_pad),
+            Inst::new(Op::PushConst, 0, c_width4),
+            Inst::new(Op::PushConst, 0, c_no_prec),
+            Inst::new(Op::NativeCall, 0, fmt_i32),
+            Inst::new(Op::NativeCall, 0, apply_text),
+            Inst::op(Op::Pop),
+            Inst::op(Op::Ret),
         ],
     );
 
@@ -114,38 +183,31 @@ fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
         vec![
             Inst::new(Op::ModelLoadFieldUntracked, 0xff, 0),
             Inst::new(Op::PushSmallI32, 0, 1),
-            Inst::op(Op::Add),
+            Inst::new(Op::Arith, (ArithOp::Add as u8) << 4 | NumKind::I32 as u8, 0),
             Inst::new(Op::ModelStoreField, 0xff, 0),
             Inst::new(Op::ModelCommit, 0xff, 0),
             Inst::op(Op::Return),
         ],
     );
 
+    let spawn_col = mirui_spawn_fn(&mut b, m_dep, "Column");
+    let spawn_text = mirui_spawn_fn(&mut b, m_dep, "Text");
+    let spawn_button = mirui_spawn_fn(&mut b, m_dep, "Button");
+
     let bp_idx = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
-        BlueprintOp::SetGapPx { gap_px: 4 },
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
-        BlueprintOp::SetNamedId {
-            str_idx: label_id_str,
-        },
-        BlueprintOp::BindReactiveText {
+        BlueprintOp::SpawnNative { fn_idx: spawn_col },
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
+        BlueprintOp::BindNativeProp {
             fn_idx: render_fn,
-            capacity: 32,
+            role: PropertyEffectRole::Display,
         },
         BlueprintOp::PopWidget,
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Button as u16,
+        BlueprintOp::SpawnNative {
+            fn_idx: spawn_button,
         },
-        BlueprintOp::SetNamedId {
-            str_idx: btn_id_str,
-        },
-        BlueprintOp::SetStaticText {
-            str_idx: btn_text_str,
-            capacity: 8,
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::TextContent as u16,
+            const_idx: c_btn_text,
         },
         BlueprintOp::BindEvent {
             event_id: EventId::Tap as u16,
@@ -157,7 +219,7 @@ fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
         BlueprintOp::End,
     ]);
 
-    // fn 2: mount_counter(parent: Entity) -> Entity
+    // mount_counter(parent: Entity) -> Entity
     let compose_fn = b.add_function(
         "mount_counter",
         FunctionFlags::COMPOSE,
@@ -277,20 +339,14 @@ fn val_layout_temp_arena_and_scratch_formatting() {
         assert_eq!(scratch.slice(0, scratch.len() as u16), Some("v=0042"));
 
         scratch.clear();
+        // precision = 2 (encoded as 2 + 1 = 3 in bits 0..3), sign_plus (bit 4)
         scratch
-            .write_fixed_formatted(
-                Fixed::from_f32(1.5),
-                0,
-                FormatPart::encode_precision(Some(2)) | FormatPart::FMT_SIGN_PLUS,
-            )
+            .write_fixed_formatted(Fixed::from_f32(1.5), 0, 3 | (1 << 4))
             .unwrap();
         scratch.push_str_bounded(" ").unwrap();
+        // zero_pad (bit 3) | upper_hex kind = 2 (bits 5..7)
         scratch
-            .write_u32_formatted(
-                0x2a,
-                4,
-                FormatPart::FMT_ZERO_PAD | FormatPart::FMT_KIND_UPPER_HEX,
-            )
+            .write_u32_formatted(0x2a, 4, (1 << 3) | (2 << 5))
             .unwrap();
         assert_eq!(scratch.slice(0, scratch.len() as u16), Some("+1.50 002A"));
     });
@@ -327,11 +383,7 @@ fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
     VmRuntime::mount(&mut app.world, root, module_id, "mount_counter", &[]).expect("mount");
     app.step();
 
-    let label = app
-        .world
-        .resource::<IdMap>()
-        .and_then(|m| m.get("counter_label"))
-        .expect("counter_label mounted");
+    let label = counter_label(&app.world, root);
     assert_eq!(text_of(&app.world, label).as_deref(), Some("Count: 0000"));
 
     // Warm up one tap cycle so reactive queues have pre-reserved buffers.
@@ -357,37 +409,78 @@ fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
 
 #[test]
 fn responsive_layout_binding_updates_from_mirvm() {
-    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+    let mut b = ModuleBuilder::new()
+        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
+    let mirui_desc = mirui::api::Mirui::description();
+    let m_dep = b.add_native_dependency(
+        mirui_desc.namespace,
+        mirui_desc.version,
+        mirui_desc.fingerprint,
+    );
+    let dim_slots = <Dimension as ApiType>::SLOTS as u16;
+    let dim_px_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::Method { owner, item }
+                if owner.self_ty == <Dimension as ApiType>::TY && item.name == "px" =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .expect("Dimension::px");
+    let width_apply_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::CommonPropApply(p) if p.name == "width" => Some(id),
+            _ => None,
+        })
+        .expect("width common prop");
+    let dim_px = b.add_native_import(m_dep, dim_px_id, 1, dim_slots);
+    let width_apply = b.add_native_import(m_dep, width_apply_id, 2 + dim_slots, 0);
+    let spawn_col = mirui_spawn_fn(&mut b, m_dep, "Column");
+
     let panel_name = b.add_str("panel");
-    let bar_name = b.add_str("half_bar");
     let w200 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(200)));
     let h100 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(100)));
     let h20 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(20)));
     let half = b.add_const(Val::fixed(Fixed::from_int(2)));
+    let mode_update = b.add_const(Val::u32(PropMode::BindUpdate as u32));
 
-    // fn 0: half_width() -> Dimension::Px(panel.width / 2)
-    let calc_fn = b.add_function(
+    // half_width(entity) -> bool (sets width = Dimension::px((panel.width / 2) as i32))
+    let calc_fn = b.add_function_slots(
         "half_width",
         FunctionFlags::NONE,
-        0,
-        0,
-        4,
+        FunctionSlots {
+            param_slots: 1,
+            ret_slots: 1,
+            local_slots: 1,
+            max_stack: 6,
+        },
         vec![
+            Inst::new(Op::LoadLocal, 0, 0),
             Inst::new(Op::LoadLayoutValue, 0, 0),
             Inst::new(Op::PushConst, 0, half),
-            Inst::op(Op::FixedDiv),
-            Inst::op(Op::MakeDimensionPx),
-            Inst::op(Op::ReturnVal),
+            Inst::new(
+                Op::Arith,
+                (ArithOp::Div as u8) << 4 | NumKind::Fixed as u8,
+                0,
+            ),
+            Inst::new(
+                Op::Cast,
+                (NumKind::Fixed as u8) << 4 | NumKind::I32 as u8,
+                0,
+            ),
+            Inst::new(Op::NativeCall, 0, dim_px),
+            Inst::new(Op::PushConst, 0, mode_update),
+            Inst::new(Op::NativeCall, 0, width_apply),
+            Inst::op(Op::PushTrue),
+            Inst::op(Op::Ret),
         ],
     );
 
     let bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
-        BlueprintOp::SetNamedId {
-            str_idx: panel_name,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn_col },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w200,
@@ -396,16 +489,12 @@ fn responsive_layout_binding_updates_from_mirvm() {
             prop_id: PropId::Height as u16,
             const_idx: h100,
         },
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: bar_name },
+        BlueprintOp::SpawnNative { fn_idx: spawn_col },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Height as u16,
             const_idx: h20,
         },
-        BlueprintOp::BindResponsiveProp {
-            prop_id: PropId::Width as u16,
+        BlueprintOp::BindNativeLayoutProp {
             fn_idx: calc_fn,
             dep_count: 1,
             dep_axes: [0, 0, 0, 0],
@@ -436,143 +525,22 @@ fn responsive_layout_binding_updates_from_mirvm() {
     let module_id =
         VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(mirx_bytes)).expect("load");
     VmRuntime::mount(&mut app.world, root, module_id, "mount_responsive", &[]).expect("mount");
+    let panel = app.world.get::<Children>(root).unwrap().0[0];
+    let bar = app.world.get::<Children>(panel).unwrap().0[0];
+    if app.world.resource::<IdMap>().is_none() {
+        app.world.insert_resource(IdMap::new());
+    }
+    app.world
+        .resource_mut::<IdMap>()
+        .unwrap()
+        .insert(std::borrow::Cow::Borrowed("panel"), panel);
     app.step();
     app.step();
 
-    let bar = app
-        .world
-        .resource::<IdMap>()
-        .and_then(|m| m.get("half_bar"))
-        .expect("half_bar entity");
     let width = app.world.get::<Style>(bar).map(|s| s.layout.width);
     assert_eq!(width, Some(Dimension::px(100)));
     let computed_w = app.world.get::<ComputedRect>(bar).map(|r| r.0.w);
     assert_eq!(computed_w, Some(Fixed::from_int(100)));
-}
-
-#[test]
-fn lazy_list_create_cell_spawns_via_mirvm() {
-    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
-    let list_name = b.add_str("vm_list");
-    let cell_prefix = b.add_str("Row ");
-    let items_const = b.add_const(Val::u32(3));
-    let extent_const = b.add_const(Val::fixed(Fixed::from_int(24)));
-    let w200 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(200)));
-    let h120 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(120)));
-    let h24 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(24)));
-    let fmt_idx = b.add_format_spec(vec![
-        FormatPart::Literal {
-            str_idx: cell_prefix,
-        },
-        FormatPart::arg_padded(0, 0),
-    ]);
-
-    // Blueprint 0: a single cell (Text with height 24)
-    let cell_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
-        BlueprintOp::SetConstProp {
-            prop_id: PropId::Height as u16,
-            const_idx: h24,
-        },
-        BlueprintOp::PopWidget,
-        BlueprintOp::End,
-    ]);
-
-    // fn 0: create_cell(parent: Entity) -> Entity
-    let create_cell_fn = b.add_function(
-        "create_cell",
-        FunctionFlags::NONE,
-        1,
-        2,
-        6,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::MountBlueprint, 0, cell_bp),
-            Inst::op(Op::Dup),
-            Inst::new(Op::StoreLocal, 1, 0),
-            Inst::new(Op::LoadEventField, 0, 0),
-            Inst::new(Op::FormatToScratch, 1, fmt_idx),
-            Inst::op(Op::ApplyTextScratch),
-            Inst::new(Op::LoadLocal, 1, 0),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-
-    // Blueprint 1: LazyList with 3 items and CreateCell bound
-    let list_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::LazyList as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: list_name },
-        BlueprintOp::SetConstProp {
-            prop_id: PropId::Width as u16,
-            const_idx: w200,
-        },
-        BlueprintOp::SetConstProp {
-            prop_id: PropId::Height as u16,
-            const_idx: h120,
-        },
-        BlueprintOp::SetConstProp {
-            prop_id: PropId::LazyListItems as u16,
-            const_idx: items_const,
-        },
-        BlueprintOp::SetConstProp {
-            prop_id: PropId::LazyListExtent as u16,
-            const_idx: extent_const,
-        },
-        BlueprintOp::BindCreateCell {
-            fn_idx: create_cell_fn,
-        },
-        BlueprintOp::PopWidget,
-        BlueprintOp::End,
-    ]);
-
-    let compose_fn = b.add_function(
-        "mount_list",
-        FunctionFlags::COMPOSE,
-        1,
-        1,
-        4,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::MountBlueprint, 0, list_bp),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    b.add_export(ExportKind::Compose, "mount_list", compose_fn, 0);
-
-    let mirx_bytes: Rc<[u8]> = Rc::from(b.encode_mirx().expect("encode"));
-    let mut app = App::headless(240, 160);
-    app.with_default_widgets();
-    let root = app.spawn_root().id();
-    let module_id =
-        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(mirx_bytes)).expect("load");
-    VmRuntime::mount(&mut app.world, root, module_id, "mount_list", &[]).expect("mount");
-    app.step();
-    app.step();
-
-    let list_entity = app
-        .world
-        .resource::<IdMap>()
-        .and_then(|m| m.get("vm_list"))
-        .expect("vm_list entity");
-    let children: Vec<Entity> = app
-        .world
-        .get::<Children>(list_entity)
-        .map(|c| c.0.clone())
-        .unwrap_or_default();
-    assert_eq!(
-        children.len(),
-        3,
-        "LazyList must materialize 3 cells via mirvm"
-    );
-    let texts: Vec<String> = children
-        .iter()
-        .filter_map(|&e| text_of(&app.world, e))
-        .collect();
-    assert_eq!(texts, vec!["Row 0", "Row 1", "Row 2"]);
 }
 
 #[test]
@@ -599,11 +567,7 @@ fn atomic_hot_reload_preserves_state_and_rolls_back_on_error() {
         .module_model_slots(module_id)
         .unwrap()[0];
 
-    let label_v1 = app
-        .world
-        .resource::<IdMap>()
-        .and_then(|m| m.get("counter_label"))
-        .expect("label v1");
+    let label_v1 = counter_label(&app.world, root);
     assert_eq!(
         text_of(&app.world, label_v1).as_deref(),
         Some("Count: 0042")
@@ -648,11 +612,7 @@ fn atomic_hot_reload_preserves_state_and_rolls_back_on_error() {
         .expect("new field `step`");
     assert_eq!(step_val, Val::i32(5));
 
-    let label_v2 = app
-        .world
-        .resource::<IdMap>()
-        .and_then(|m| m.get("counter_label"))
-        .expect("label v2");
+    let label_v2 = counter_label(&app.world, root);
     assert_eq!(
         text_of(&app.world, label_v2).as_deref(),
         Some("Total: 0042")
@@ -682,18 +642,8 @@ fn multi_app_isolation_zero_shared_state() {
     flush_signal_dirty(&mut app_a.world);
     flush_signal_dirty(&mut app_b.world);
 
-    let label_a = app_a
-        .world
-        .resource::<IdMap>()
-        .unwrap()
-        .get("counter_label")
-        .unwrap();
-    let label_b = app_b
-        .world
-        .resource::<IdMap>()
-        .unwrap()
-        .get("counter_label")
-        .unwrap();
+    let label_a = counter_label(&app_a.world, root_a);
+    let label_b = counter_label(&app_b.world, root_b);
     assert_eq!(text_of(&app_a.world, label_a).as_deref(), Some("N=0007"));
     assert_eq!(text_of(&app_b.world, label_b).as_deref(), Some("N=0000"));
 }
@@ -739,36 +689,49 @@ fn copackaged_i18n_overlay_scoped_to_module_lifecycle() {
 }
 
 #[test]
-fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
-    use mirui_schema::widget::DefaultDirection;
+fn custom_plugin_prop_and_event_via_registry_without_builtins() {
     use mirvm::format::CUSTOM_ID_BASE;
-    use mirvm::linker::{EventBindTarget, spawn_widget_entity};
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    struct CustomGauge(i32);
+    use mirvm::linker::EventBindTarget;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct CustomEventBound(u16);
 
-    const CUSTOM_WIDGET_ID: u16 = CUSTOM_ID_BASE + 1;
+    mod custom_ext {
+        use mirui::ecs::{Entity, World};
+        use mirui_schema::widget::DefaultDirection;
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct CustomGauge(pub i32);
+
+        #[mirui::native(
+            namespace = "custom_ext",
+            path = "",
+            no_panic = "inserts component on freshly spawned test entity"
+        )]
+        pub fn spawn_gauge(world: &mut World, parent: Entity) -> Entity {
+            mirvm::linker::spawn_widget_entity(
+                world,
+                parent,
+                DefaultDirection::Column,
+                false,
+                false,
+                |world, e| {
+                    world.insert(e, CustomGauge(0));
+                },
+            )
+        }
+
+        mirui::native_manifest! {
+            pub CustomExt;
+            namespace = "custom_ext";
+            version = 1;
+            fns: [spawn_gauge];
+        }
+    }
+    use custom_ext::CustomGauge;
+
     const CUSTOM_PROP_ID: u16 = CUSTOM_ID_BASE + 1;
     const CUSTOM_EVENT_ID: u16 = CUSTOM_ID_BASE + 1;
-
-    fn spawn_custom_gauge(
-        world: &mut mirui::ecs::World,
-        parent: Entity,
-    ) -> Result<Entity, VmError> {
-        Ok(spawn_widget_entity(
-            world,
-            parent,
-            DefaultDirection::Column,
-            false,
-            false,
-            |world, e| {
-                world.insert(e, CustomGauge(0));
-            },
-        ))
-    }
 
     fn apply_custom_prop(
         world: &mut mirui::ecs::World,
@@ -794,32 +757,25 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
         Ok(())
     }
 
-    // Build a module that spawns a built-in Button (must fail on VmRuntime::empty()).
-    let mut b_builtin = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
-    let bp_btn = b_builtin.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Button as u16,
-        },
-        BlueprintOp::PopWidget,
-        BlueprintOp::End,
-    ]);
-    let fn_btn = b_builtin.add_function(
-        "mount_btn",
-        FunctionFlags::COMPOSE,
+    // Build a module using ONLY custom NativeApi spawn + extension prop + extension event!
+    let mut b_ext = ModuleBuilder::new()
+        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
+    let ext_desc = custom_ext::CustomExt::description();
+    let ext_dep =
+        b_ext.add_native_dependency(ext_desc.namespace, ext_desc.version, ext_desc.fingerprint);
+    let spawn_imp = b_ext.add_native_import(ext_dep, 0, 1, 1);
+    let spawn_fn = b_ext.add_function(
+        "spawn_gauge",
+        FunctionFlags::NONE,
         1,
         1,
-        4,
+        2,
         vec![
             Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::MountBlueprint, 0, bp_btn),
+            Inst::new(Op::NativeCall, 0, spawn_imp),
             Inst::op(Op::ReturnVal),
         ],
     );
-    b_builtin.add_export(ExportKind::Compose, "mount_btn", fn_btn, 0);
-
-    // Build a module using ONLY extension widget + extension prop + extension event!
-    let mut b_ext = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
-    let gauge_id_str = b_ext.add_str("ext_gauge");
     let c42 = b_ext.add_const(Val::i32(42));
     let on_custom = b_ext.add_function(
         "on_custom",
@@ -830,12 +786,7 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
         vec![Inst::op(Op::Return)],
     );
     let bp_ext = b_ext.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: CUSTOM_WIDGET_ID,
-        },
-        BlueprintOp::SetNamedId {
-            str_idx: gauge_id_str,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn_fn },
         BlueprintOp::SetConstProp {
             prop_id: CUSTOM_PROP_ID,
             const_idx: c42,
@@ -862,31 +813,17 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
     );
     b_ext.add_export(ExportKind::Compose, "mount_ext", fn_ext, 0);
 
-    // Install VmRuntime::empty() (ZERO built-in widgets or events!) and register only the custom plugin.
+    // Install VmRuntime::empty() (ZERO built-ins!) and register only the custom plugin.
     let mut app = App::headless(160, 80);
     let root = app.spawn_root().id();
-    let mut rt = VmRuntime::empty();
-    rt.registry
-        .register_widget(CUSTOM_WIDGET_ID, spawn_custom_gauge);
+    let mut rt = VmRuntime::empty()
+        .with_native_api::<custom_ext::CustomExt>()
+        .unwrap();
     rt.registry
         .register_prop_applier(CUSTOM_PROP_ID, apply_custom_prop);
     rt.registry
         .register_event_binder(CUSTOM_EVENT_ID, bind_custom_event);
     app.world.insert_resource(rt);
-
-    // Built-in Button MUST be rejected when builtins are not registered.
-    let mod_btn = VmRuntime::instantiate_module(
-        &mut app.world,
-        &load_mirx_mod(Rc::from(b_builtin.encode_mirx().unwrap())),
-    )
-    .unwrap();
-    let err = VmRuntime::mount(&mut app.world, root, mod_btn, "mount_btn", &[]).unwrap_err();
-    assert_eq!(
-        err,
-        VmError::UnsupportedWidget {
-            widget_id: WidgetId::Button as u16
-        }
-    );
 
     // Custom extension widget + prop + event work end-to-end with zero builtins!
     let mod_ext = VmRuntime::instantiate_module(
@@ -896,86 +833,11 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
     .unwrap();
     VmRuntime::mount(&mut app.world, root, mod_ext, "mount_ext", &[]).expect("mount custom ext");
 
-    let gauge = app
-        .world
-        .resource::<IdMap>()
-        .and_then(|m| m.get("ext_gauge"))
-        .expect("ext_gauge entity");
+    let gauge = app.world.get::<Children>(root).unwrap().0[0];
     assert_eq!(app.world.get::<CustomGauge>(gauge), Some(&CustomGauge(42)));
     assert_eq!(
         app.world.get::<CustomEventBound>(gauge),
         Some(&CustomEventBound(on_custom))
-    );
-}
-
-#[test]
-fn signal_and_option_opcodes_have_zero_steady_state_allocs() {
-    assert_eq!(core::mem::size_of::<Val>(), 8);
-    assert!(Val::NONE.is_none());
-    assert!(!Val::NONE.is_some());
-    assert!(Val::i32(7).is_some());
-
-    let mut b = ModuleBuilder::new();
-    // fn 0: make_sig() -> Signal(None)
-    let make_fn = b.add_function(
-        "make_sig",
-        FunctionFlags::NONE,
-        0,
-        0,
-        4,
-        vec![
-            Inst::op(Op::PushNone),
-            Inst::op(Op::SignalNew),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    // fn 1: step(sig) -> i32 (if sig.get().is_none() { sig.set(10); 10 } else { sig.set(None); -1 })
-    let step_fn = b.add_function(
-        "step",
-        FunctionFlags::NONE,
-        1,
-        1,
-        4,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::SignalGet, 1, 0),
-            Inst::op(Op::IsNone),
-            Inst::new(Op::JumpIfFalse, 0, 9),
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::PushSmallI32, 0, 10),
-            Inst::op(Op::SignalSet),
-            Inst::new(Op::PushSmallI32, 0, 10),
-            Inst::op(Op::ReturnVal),
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::op(Op::PushNone),
-            Inst::op(Op::SignalSet),
-            Inst::new(Op::PushSmallI32, 0, (-1i16) as u16),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-
-    let mut app = App::headless(120, 80);
-    let mod_id = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).expect("load");
-    let sig = VmRuntime::call(&mut app.world, mod_id, FnId(make_fn), &[]).expect("make_sig");
-    assert!(sig.as_signal_slot().is_ok());
-
-    // Warm up once
-    let r0 = VmRuntime::call(&mut app.world, mod_id, FnId(step_fn), &[sig]).expect("step 0");
-    assert_eq!(r0.as_i32().unwrap(), 10);
-
-    // Steady-state SignalGet/SignalSet + Option IsNone/PushNone MUST allocate 0 bytes!
-    let (r1, allocs1) = count_allocs(|| {
-        VmRuntime::call(&mut app.world, mod_id, FnId(step_fn), &[sig]).expect("step 1")
-    });
-    let (r2, allocs2) = count_allocs(|| {
-        VmRuntime::call(&mut app.world, mod_id, FnId(step_fn), &[sig]).expect("step 2")
-    });
-    assert_eq!(r1.as_i32().unwrap(), -1);
-    assert_eq!(r2.as_i32().unwrap(), 10);
-    assert_eq!(
-        (allocs1, allocs2),
-        (0, 0),
-        "steady-state Signal + Option VM execution must do 0 heap allocations"
     );
 }
 
@@ -1123,132 +985,4 @@ fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
 
 fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::Module {
     mirvm::Module::from_mirx(bytes).expect("valid mirx module")
-}
-
-#[test]
-fn vm_animation_retargets_without_allocations_and_recovers_from_scope_traps() {
-    use mirui::anim::{AnimValue, PropertyAnimationPool};
-    use mirui::ecs::DeltaTimeMs;
-    use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
-
-    let mut builder = ModuleBuilder::new()
-        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::MODELS));
-    builder.add_model(
-        "Card",
-        false,
-        &[("radius", ModelFieldSchema::FLAG_OBSERVED, Val::i32(4))],
-    );
-    let read = builder.add_function(
-        "radius",
-        FunctionFlags::EFFECT,
-        0,
-        0,
-        1,
-        vec![
-            Inst::new(Op::ModelLoadField, 0xff, 0),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    let set = builder.add_function(
-        "set_radius",
-        FunctionFlags::NONE,
-        1,
-        1,
-        1,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::ModelStoreField, 0xff, 0),
-            Inst::new(Op::ModelCommit, 0xff, 0),
-            Inst::op(Op::Return),
-        ],
-    );
-    let exhausted = builder.add_function(
-        "exhausted",
-        FunctionFlags::NONE,
-        0,
-        0,
-        0,
-        vec![Inst::op(Op::PushAnimOverride), Inst::new(Op::Jump, 0, 1)],
-    );
-    let trapped = builder.add_function(
-        "trapped",
-        FunctionFlags::NONE,
-        0,
-        0,
-        2,
-        vec![
-            Inst::op(Op::PushAnimOverride),
-            Inst::new(Op::PushSmallI32, 0, 1),
-            Inst::new(Op::PushSmallI32, 0, 0),
-            Inst::op(Op::Div),
-            Inst::op(Op::PopAnimOverride),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    let blueprint = builder.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::View as u16,
-        },
-        BlueprintOp::SetAnimSlot {
-            slot: AnimSlot::BorderRadius as u8,
-            kind_or_ease: AnimTransitionSpec::SPRING,
-            duration_ms: 200,
-            param_raw: 0,
-            is_ui_layer: true,
-        },
-        BlueprintOp::BindReactiveProp {
-            prop_id: PropId::BorderRadius as u16,
-            fn_idx: read,
-        },
-        BlueprintOp::PopWidget,
-        BlueprintOp::End,
-    ]);
-    builder.add_function(
-        "card",
-        FunctionFlags::COMPOSE,
-        1,
-        1,
-        1,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::MountBlueprint, 0, blueprint),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    let mut app = App::headless(64, 64);
-    app.with_default_systems();
-    let root = app.spawn_root().id();
-    app.world.insert_resource(DeltaTimeMs(16));
-    let module = mirvm::Module::from_mrvm(builder.encode()).unwrap();
-    let module_id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
-    VmRuntime::mount(&mut app.world, root, module_id, "card", &[]).unwrap();
-    let card = app.world.get::<Children>(root).unwrap().0[0];
-    assert_eq!(
-        PropertyAnimationPool::effective_target_for(&app.world, card, AnimSlot::BorderRadius),
-        Some(AnimValue::Fixed(Fixed::from_int(4))),
-    );
-    assert!(matches!(
-        VmRuntime::call(&mut app.world, module_id, FnId(exhausted), &[]),
-        Err(VmError::OutOfFuel)
-    ));
-    assert!(VmRuntime::call(&mut app.world, module_id, FnId(trapped), &[]).is_err());
-    let update = |world: &mut mirui::ecs::World, value| {
-        VmRuntime::call(world, module_id, FnId(set), &[Val::i32(value)]).unwrap();
-        flush_signal_dirty(world);
-        PropertyAnimationPool::advance(world);
-        assert!(
-            world
-                .resource::<PropertyAnimationPool>()
-                .unwrap()
-                .has_tracks_for(card)
-        );
-    };
-    update(&mut app.world, 20);
-    update(&mut app.world, 6);
-    let (_, allocations) = count_allocs(|| {
-        for value in [20, 8, 18, 9].into_iter().cycle().take(48) {
-            update(&mut app.world, value);
-        }
-    });
-    assert_eq!(allocations, 0);
 }

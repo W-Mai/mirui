@@ -412,19 +412,40 @@ fn watched_file_fallback_loads_fallback_then_reloads_from_disk() {
 }
 
 fn animation_mrvm() -> Vec<u8> {
-    use mirui_schema::{prop::PropId, widget::WidgetId};
+    use mirui::api::NativeApi;
+    use mirui_schema::{api::CallableRef, prop::PropId};
     use mirvm::format::{BlueprintOp, ExportKind};
 
     let mut builder = ModuleBuilder::new()
         .with_module_name("animation")
-        .with_capabilities(CapabilityMask::UI_TREE);
+        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
+    let desc = mirui::api::Mirui::description();
+    let dep = builder.add_native_dependency("mirui", desc.version, desc.fingerprint);
+    let image_spawn_id = desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::WidgetSpawn(w) if w.name == "Image" => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    let spawn_imp = builder.add_native_import(dep, image_spawn_id, 1, 1);
+    let spawn_fn = builder.add_function(
+        "spawn_image",
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, spawn_imp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
     let token = builder.add_str("anim");
     let src = builder.add_const(Val::const_str(token));
     let size = builder.add_const(Val::dimension_px_fixed(Fixed::from_int(12)));
     let blueprint = builder.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Image as u16,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn_fn },
         BlueprintOp::SetConstProp {
             prop_id: PropId::ImageSource as u16,
             const_idx: src,

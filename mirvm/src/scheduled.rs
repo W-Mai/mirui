@@ -223,51 +223,9 @@ enum SetupRegistration {
 #[derive(Default)]
 pub(crate) struct PendingInstall {
     registrations: Vec<SetupRegistration>,
-    sheets: Vec<Option<StyleSheet>>,
 }
 
 impl PendingInstall {
-    pub(crate) fn new_style_sheet(&mut self) -> Result<Val, VmError> {
-        let index = u32::try_from(self.sheets.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
-        self.sheets.push(Some(StyleSheet::new()));
-        Ok(Val::handle(HandleKind::InstallStyleSheet, index))
-    }
-
-    fn sheet_slot(&mut self, handle: Val) -> Result<&mut Option<StyleSheet>, VmError> {
-        if handle.tag_enum() != Some(ValTag::Handle)
-            || handle.aux != HandleKind::InstallStyleSheet as u8
-        {
-            return Err(VmError::TypeMismatch);
-        }
-        self.sheets
-            .get_mut(handle.data as usize)
-            .ok_or(VmError::TypeMismatch)
-    }
-
-    pub(crate) fn add_style_class(
-        &mut self,
-        handle: Val,
-        view: ModuleView<'_>,
-        descriptor: u16,
-    ) -> Result<(), VmError> {
-        let sheet = self
-            .sheet_slot(handle)?
-            .as_mut()
-            .ok_or(VmError::TypeMismatch)?;
-        let (name, rule) = crate::style_class::decode(view, descriptor)?;
-        sheet.set(Cow::Owned(name.into()), rule);
-        Ok(())
-    }
-
-    pub(crate) fn install_style_sheet(&mut self, handle: Val) -> Result<(), VmError> {
-        let sheet = self
-            .sheet_slot(handle)?
-            .take()
-            .ok_or(VmError::TypeMismatch)?;
-        self.install_native_style_sheet(sheet);
-        Ok(())
-    }
-
     /// Install a sheet built by native calls, moved out of its handle.
     pub(crate) fn install_native_style_sheet(&mut self, sheet: StyleSheet) {
         self.registrations

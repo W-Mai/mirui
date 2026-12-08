@@ -11,15 +11,62 @@ use mirui::ecs::{Entity, World};
 use mirui::types::Fixed;
 use mirui::ui::IdMap;
 use mirui_schema::event::EventId;
-use mirui_schema::widget::WidgetId;
+use mirui_schema::prop::PropertyEffectRole;
 use mirvm::error::{TrapCode, VmError};
 use mirvm::format::{
     BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, FunctionSlots, Inst, ModelFieldSchema,
     ModuleBuilder, Op,
 };
 use mirvm::native::{NativeCx, NativeThunk, Trap, VmAbi, VmCallable};
+use mirvm::num::{CmpOp, NumKind};
 use mirvm::runtime::{FnId, ModuleId, VmLimits, VmRuntime};
 use mirvm::val::{Val, ValTag};
+
+fn mirui_spawn_fn(b: &mut ModuleBuilder, m_dep: u16, widget_name: &str) -> u16 {
+    let desc = mirui::api::Mirui::description();
+    let callable_id = desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::WidgetSpawn(w) if w.name == widget_name => Some(id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing WidgetSpawn for {widget_name}"));
+    let imp = b.add_native_import(m_dep, callable_id, 1, 1);
+    b.add_function(
+        widget_name,
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, imp),
+            Inst::op(Op::ReturnVal),
+        ],
+    )
+}
+
+fn mirui_apply_text_import(b: &mut ModuleBuilder, m_dep: u16) -> u16 {
+    let desc = mirui::api::Mirui::description();
+    let callable_id = desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::Fn { item, .. } if item.name == "apply_text_str" => Some(id),
+            _ => None,
+        })
+        .expect("apply_text_str");
+    b.add_native_import(m_dep, callable_id, 2, 1)
+}
+
+fn register_id(world: &mut World, name: &'static str, entity: Entity) {
+    if world.resource::<IdMap>().is_none() {
+        world.insert_resource(IdMap::new());
+    }
+    world
+        .resource_mut::<IdMap>()
+        .unwrap()
+        .insert(std::borrow::Cow::Borrowed(name), entity);
+}
 
 mod ext {
     use mirui::__macro_support::DeferredCommands;
@@ -347,23 +394,26 @@ fn event_handlers_see_the_dispatched_event() {
             Inst::op(Op::Ret),
         ],
     );
-    let button_id = b.add_str("probe_button");
-    let doomed_id = b.add_str("doomed_button");
+    let mirui_desc = mirui::api::Mirui::description();
+    let m_dep = b.add_native_dependency(
+        mirui_desc.namespace,
+        mirui_desc.version,
+        mirui_desc.fingerprint,
+    );
+    let spawn_button = mirui_spawn_fn(&mut b, m_dep, "Button");
     let blueprint = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Button as u16,
+        BlueprintOp::SpawnNative {
+            fn_idx: spawn_button,
         },
-        BlueprintOp::SetNamedId { str_idx: button_id },
         BlueprintOp::BindEvent {
             event_id: EventId::Tap as u16,
             captures: None,
             fn_idx: on_tap,
         },
         BlueprintOp::PopWidget,
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Button as u16,
+        BlueprintOp::SpawnNative {
+            fn_idx: spawn_button,
         },
-        BlueprintOp::SetNamedId { str_idx: doomed_id },
         BlueprintOp::BindEvent {
             event_id: EventId::Tap as u16,
             captures: None,
@@ -388,6 +438,14 @@ fn event_handlers_see_the_dispatched_event() {
     let (mut app, module) = app_with(runtime(VmLimits::default()), &b);
     let root = app.spawn_root().id();
     VmRuntime::mount(&mut app.world, root, module, "mount", &[]).expect("mount");
+    let root_children = app
+        .world
+        .get::<mirui::ui::Children>(root)
+        .unwrap()
+        .0
+        .clone();
+    register_id(&mut app.world, "probe_button", root_children[0]);
+    register_id(&mut app.world, "doomed_button", root_children[1]);
     app.step();
     let button: Entity = app
         .world
@@ -947,7 +1005,6 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
     use mirui::api::ApiType;
     use mirui::core::i18n::{I18n, Locale, Localized, Phrase, Translation, locale};
     use mirui::ui::widgets::Text;
-    use mirui_schema::prop::PropId;
 
     const LEVELS: Phrase = Phrase::new("Levels", "选关");
     const TABLE: &[Translation] = &[
@@ -1033,16 +1090,22 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
     let c_zero = b.add_const(Val::u32(0));
     let c_none = b.add_const(Val::u32(u32::MAX));
 
+    let apply_text_imp = mirui_apply_text_import(&mut b, m_dep);
+    let spawn_text = mirui_spawn_fn(&mut b, m_dep, "Text");
+
     // Effect 0: `Phrase::new("Levels", "选关").get()`
     let phrase_fn = b.add_function_slots(
         "bind_phrase",
         FunctionFlags::SCOPED_STRINGS,
-        slots(0, 1, 0, 4),
+        slots(2, 0, 2, 5),
         vec![
+            Inst::new(Op::LoadLocal, 0, 0),
             Inst::new(Op::PushConst, 0, c_en),
             Inst::new(Op::PushConst, 0, c_zh),
             Inst::new(Op::NativeCall, 0, phrase_new_imp),
             Inst::new(Op::NativeCall, 0, phrase_get_imp),
+            Inst::new(Op::NativeCall, 0, apply_text_imp),
+            Inst::op(Op::Pop),
             Inst::op(Op::Ret),
         ],
     );
@@ -1051,18 +1114,21 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
     let loc_fn = b.add_function_slots(
         "bind_locale",
         FunctionFlags::SCOPED_STRINGS,
-        slots(0, 1, 2, 4),
+        slots(2, 0, 2 + locale_slots, 6),
         vec![
             Inst::new(Op::NativeCall, 0, locale_imp), // 0: pushes [tag, payload]
-            Inst::new(Op::StoreSlots, locale_slots as u8, 0), // 1: local[0] = tag
-            Inst::new(Op::LoadLocal, 0, 0),           // 2: tag
-            Inst::new(Op::PushConst, 0, c_zh_tag),    // 3: 1 (ZhCn)
-            Inst::op(Op::Eq),                         // 4
-            Inst::new(Op::JumpIfFalse, 0, 8),         // 5 -> pc 8 ("en")
-            Inst::new(Op::PushConst, 0, c_loc_zh),    // 6
-            Inst::op(Op::Ret),                        // 7
-            Inst::new(Op::PushConst, 0, c_loc_en),    // 8
-            Inst::op(Op::Ret),                        // 9
+            Inst::new(Op::StoreSlots, locale_slots as u8, 2), // 1: local[2] = tag
+            Inst::new(Op::LoadLocal, 0, 0),           // 2: entity
+            Inst::new(Op::LoadLocal, 2, 0),           // 3: tag
+            Inst::new(Op::PushConst, 0, c_zh_tag),    // 4: 1 (ZhCn)
+            Inst::new(Op::Cmp, (CmpOp::Eq as u8) << 4 | NumKind::U32 as u8, 0), // 5
+            Inst::new(Op::JumpIfFalse, 0, 9),         // 6 -> pc 9 ("en")
+            Inst::new(Op::PushConst, 0, c_loc_zh),    // 7
+            Inst::new(Op::Jump, 0, 10),               // 8 -> pc 10
+            Inst::new(Op::PushConst, 0, c_loc_en),    // 9
+            Inst::new(Op::NativeCall, 0, apply_text_imp), // 10
+            Inst::op(Op::Pop),                        // 11
+            Inst::op(Op::Ret),                        // 12
         ],
     );
 
@@ -1070,8 +1136,9 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
     let tkey_fn = b.add_function_slots(
         "bind_tkey",
         FunctionFlags::SCOPED_STRINGS,
-        slots(0, 1, 0, 8),
+        slots(2, 0, 2, 9),
         vec![
+            Inst::new(Op::LoadLocal, 0, 0),
             Inst::new(Op::PushConst, 0, c_key),
             Inst::new(Op::NativeCall, 0, localized_new_imp),
             Inst::new(Op::PushConst, 0, c_space),
@@ -1079,6 +1146,8 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
             Inst::new(Op::PushConst, 0, c_none),
             Inst::new(Op::PushConst, 0, c_none),
             Inst::new(Op::NativeCall, 0, localized_fmt_imp),
+            Inst::new(Op::NativeCall, 0, apply_text_imp),
+            Inst::op(Op::Pop),
             Inst::op(Op::Ret),
         ],
     );
@@ -1091,35 +1160,23 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
         vec![Inst::new(Op::NativeCall, 0, locale_imp), Inst::op(Op::Ret)],
     );
 
-    let id_phrase = b.add_str("phrase");
-    let id_loc = b.add_str("loc");
-    let id_tkey = b.add_str("tkey");
     let bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: id_phrase },
-        BlueprintOp::BindReactiveProp {
-            prop_id: PropId::TextContent as u16,
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
+        BlueprintOp::BindNativeProp {
             fn_idx: phrase_fn,
+            role: PropertyEffectRole::Display,
         },
         BlueprintOp::PopWidget,
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: id_loc },
-        BlueprintOp::BindReactiveProp {
-            prop_id: PropId::TextContent as u16,
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
+        BlueprintOp::BindNativeProp {
             fn_idx: loc_fn,
+            role: PropertyEffectRole::Display,
         },
         BlueprintOp::PopWidget,
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: id_tkey },
-        BlueprintOp::BindReactiveProp {
-            prop_id: PropId::TextContent as u16,
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
+        BlueprintOp::BindNativeProp {
             fn_idx: tkey_fn,
+            role: PropertyEffectRole::Display,
         },
         BlueprintOp::PopWidget,
         BlueprintOp::End,
@@ -1146,6 +1203,15 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
     let vroot = vm.spawn_root().id();
     let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
     VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+    let vchildren = vm
+        .world
+        .get::<mirui::ui::Children>(vroot)
+        .unwrap()
+        .0
+        .clone();
+    register_id(&mut vm.world, "phrase", vchildren[0]);
+    register_id(&mut vm.world, "loc", vchildren[1]);
+    register_id(&mut vm.world, "tkey", vchildren[2]);
 
     let texts = |app: &App<_>| -> [String; 3] {
         let i18n = app.world.resource::<I18n>();
@@ -1237,7 +1303,7 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     use mirui::ui::Children;
     use mirui::ui::widgets::{LazyList, Text};
     use mirui_schema::prop::PropId;
-    use mirvm::format::{FormatPart, ModuleEventSchema};
+    use mirvm::format::ModuleEventSchema;
 
     let mirui_desc = mirui::api::Mirui::description();
     let create_cell_payload_id = mirui_desc
@@ -1310,12 +1376,19 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     let index_imp = b.add_native_import(m_dep, item_index_id, 1, 1);
     let opt_id_slots = <Option<ModelItemId> as ApiType>::SLOTS as u16;
     let id_imp = b.add_native_import(m_dep, item_id_id, 1, opt_id_slots);
+    let apply_text_imp = mirui_apply_text_import(&mut b, m_dep);
+    let spawn_text = mirui_spawn_fn(&mut b, m_dep, "Text");
+    let spawn_lazy_list = mirui_spawn_fn(&mut b, m_dep, "LazyList");
+    let lang_dep = b.add_native_dependency(mirvm::lang::NAMESPACE, 0, 0);
+    let u32_to_str = b.add_native_import(
+        lang_dep,
+        mirvm::lang::intrinsic_id("u32::to_string").unwrap(),
+        1,
+        1,
+    );
 
     let s_prefix = b.add_str("row ");
-    let fmt_row = b.add_format_spec(vec![
-        FormatPart::Literal { str_idx: s_prefix },
-        FormatPart::arg_padded(0, 0),
-    ]);
+    let c_prefix = b.add_const(Val::const_str(s_prefix));
     let w120 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(120)));
     let h60 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(60)));
     let h20 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(20)));
@@ -1326,27 +1399,32 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     let bind_cell_text = b.add_function_slots(
         "bind_cell_text",
         FunctionFlags::SCOPED_STRINGS,
-        slots(0, 1, opt_id_slots + 1, 8),
+        slots(2, 0, opt_id_slots + 2, 8),
         vec![
             Inst::new(Op::LoadComposeArg, 0, 0),  // 0: item handle
             Inst::new(Op::NativeCall, 0, id_imp), // 1: Option<ModelItemId>
-            Inst::new(Op::StoreSlots, opt_id_slots as u8, 0), // 2: local[0] = tag
-            Inst::new(Op::LoadLocal, 0, 0),       // 3: tag
+            Inst::new(Op::StoreSlots, opt_id_slots as u8, 2), // 2: local[2] = tag
+            Inst::new(Op::LoadLocal, 2, 0),       // 3: tag
             Inst::new(Op::PushConst, 0, c_zero),  // 4: u32(0)
-            Inst::op(Op::Eq),                     // 5: tag == 0 (None)
-            Inst::new(Op::JumpIfFalse, 0, 11),    // 6 -> trap
-            Inst::new(Op::LoadComposeArg, 0, 0),  // 7: item handle
-            Inst::new(Op::NativeCall, 0, index_imp), // 8: index: u32
-            Inst::new(Op::FormatToScratch, 1, fmt_row), // 9: ScratchStr("row N")
-            Inst::op(Op::Ret),                    // 10
-            Inst::new(Op::Trap, 0, 99),           // 11: unexpected Some(id)
+            Inst::new(Op::Cmp, (CmpOp::Eq as u8) << 4 | NumKind::U32 as u8, 0), // 5: tag == 0 (None)
+            Inst::new(Op::JumpIfFalse, 0, 18),                                  // 6 -> trap
+            Inst::new(Op::LoadLocal, 0, 0),                                     // 7: entity
+            Inst::new(Op::PushConst, 0, c_prefix),                              // 8: "row "
+            Inst::op(Op::StrNew),                // 9: s = String::from("row ")
+            Inst::op(Op::Dup),                   // 10: [entity, s, s]
+            Inst::new(Op::LoadComposeArg, 0, 0), // 11: item handle
+            Inst::new(Op::NativeCall, 0, index_imp), // 12: index: u32
+            Inst::new(Op::NativeCall, 0, u32_to_str), // 13: String(index)
+            Inst::op(Op::StrPush),               // 14: [entity, s]
+            Inst::new(Op::NativeCall, 0, apply_text_imp), // 15
+            Inst::op(Op::Pop),                   // 16
+            Inst::op(Op::Ret),                   // 17
+            Inst::new(Op::Trap, 0, 99),          // 18: unexpected Some(id)
         ],
     );
 
     let cell_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w120,
@@ -1355,9 +1433,9 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
             prop_id: PropId::Height as u16,
             const_idx: h20,
         },
-        BlueprintOp::BindReactiveProp {
-            prop_id: PropId::TextContent as u16,
+        BlueprintOp::BindNativeProp {
             fn_idx: bind_cell_text,
+            role: PropertyEffectRole::Display,
         },
         BlueprintOp::PopWidget,
         BlueprintOp::End,
@@ -1376,12 +1454,10 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
         ],
     );
 
-    let id_list = b.add_str("list");
     let root_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::LazyList as u16,
+        BlueprintOp::SpawnNative {
+            fn_idx: spawn_lazy_list,
         },
-        BlueprintOp::SetNamedId { str_idx: id_list },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w120,
@@ -1427,6 +1503,8 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     let vroot = vm.spawn_root().id();
     let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
     VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+    let vlist = vm.world.get::<Children>(vroot).unwrap().0[0];
+    register_id(&mut vm.world, "list", vlist);
 
     let cell_texts = |app: &App<_>| -> Vec<String> {
         let list = app.world.resource::<IdMap>().unwrap().get("list").unwrap();
@@ -1486,7 +1564,6 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     use mirui::ui::widgets::{NavigationError, NavigationPath, NavigationStack, Text};
     use mirui::ui::{Children, Hidden};
     use mirui_schema::prop::PropId;
-    use mirvm::format::FormatPart;
 
     let mirui_desc = mirui::api::Mirui::description();
     let find = |pred: &dyn Fn(CallableRef) -> bool| -> u16 {
@@ -1569,36 +1646,31 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     let pop_imp = b.add_native_import(m_dep, path_pop_id, 1, res_slots);
     let clear_imp = b.add_native_import(m_dep, path_clear_id, 1, res_slots);
     let set_path_imp = b.add_native_import(m_dep, set_stack_path_id, 3, 0);
+    let apply_text_imp = mirui_apply_text_import(&mut b, m_dep);
+    let spawn_text = mirui_spawn_fn(&mut b, m_dep, "Text");
+    let spawn_nav_stack = mirui_spawn_fn(&mut b, m_dep, "NavigationStack");
+    let lang_dep = b.add_native_dependency(mirvm::lang::NAMESPACE, 0, 0);
+    let u32_to_str = b.add_native_import(
+        lang_dep,
+        mirvm::lang::intrinsic_id("u32::to_string").unwrap(),
+        1,
+        1,
+    );
 
     let s_root = b.add_str("root");
     let s_page = b.add_str("page ");
     let s_colon = b.add_str(":");
     let s_colon_root = b.add_str(":root");
-    let s_empty = b.add_str("");
     let c_root = b.add_const(Val::const_str(s_root));
+    let c_page = b.add_const(Val::const_str(s_page));
+    let c_colon = b.add_const(Val::const_str(s_colon));
+    let c_colon_root = b.add_const(Val::const_str(s_colon_root));
     let c_cap = b.add_const(Val::u32(3));
     let c_some = b.add_const(Val::u32(1));
     let c_zero = b.add_const(Val::u32(0));
     let c_pad = b.add_const(Val::from_bits(0));
     let w120 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(120)));
     let h40 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(40)));
-    let fmt_page = b.add_format_spec(vec![
-        FormatPart::Literal { str_idx: s_page },
-        FormatPart::arg_padded(0, 0),
-    ]);
-    let fmt_some = b.add_format_spec(vec![
-        FormatPart::Literal { str_idx: s_empty },
-        FormatPart::arg_padded(0, 0),
-        FormatPart::Literal { str_idx: s_colon },
-        FormatPart::arg_padded(1, 0),
-    ]);
-    let fmt_none = b.add_format_spec(vec![
-        FormatPart::Literal { str_idx: s_empty },
-        FormatPart::arg_padded(0, 0),
-        FormatPart::Literal {
-            str_idx: s_colon_root,
-        },
-    ]);
 
     // Store the adopted NavigationPath handle in module model slot 0, field 0.
     let _nav_model = b.add_model("Nav", true, &[("path", 0, Val::UNIT)]);
@@ -1666,28 +1738,39 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     );
 
     // Reactive status text: reads `path.top()` and `path.len()`.
+    let len_slot = (2 + opt_route_slots) as u8;
     let status_fn = b.add_function_slots(
         "bind_status",
         FunctionFlags::SCOPED_STRINGS,
-        slots(0, 1, opt_route_slots + 2, opt_route_slots + 4),
+        slots(2, 0, opt_route_slots + 3, opt_route_slots + 6),
         vec![
             Inst::new(Op::ModelLoadFieldUntracked, 0, 0), // 0: handle
             Inst::new(Op::NativeCall, 0, top_imp),        // 1: [tag, r0..r7]
-            Inst::new(Op::StoreSlots, opt_route_slots as u8, 0), // 2: local[0]=tag, local[1]=r0
+            Inst::new(Op::StoreSlots, opt_route_slots as u8, 2), // 2: local[2]=tag, local[3]=r0
             Inst::new(Op::ModelLoadFieldUntracked, 0, 0), // 3: handle
             Inst::new(Op::NativeCall, 0, len_imp),        // 4: len
-            Inst::new(Op::StoreLocal, opt_route_slots as u8, 0), // 5: local[opt]=len
-            Inst::new(Op::LoadLocal, 0, 0),               // 6: tag
-            Inst::new(Op::PushConst, 0, c_zero),          // 7: 0 (None)
-            Inst::op(Op::Eq),                             // 8
-            Inst::new(Op::JumpIfFalse, 0, 13),            // 9 -> pc 13 (Some)
-            Inst::new(Op::LoadLocal, opt_route_slots as u8, 0), // 10: len
-            Inst::new(Op::FormatToScratch, 1, fmt_none),  // 11: "{len}:root"
-            Inst::op(Op::Ret),                            // 12
-            Inst::new(Op::LoadLocal, opt_route_slots as u8, 0), // 13: len
-            Inst::new(Op::LoadLocal, 1, 0),               // 14: r0
-            Inst::new(Op::FormatToScratch, 2, fmt_some),  // 15: "{len}:{r}"
-            Inst::op(Op::Ret),                            // 16
+            Inst::new(Op::StoreLocal, len_slot, 0),       // 5: local[len_slot]=len
+            Inst::new(Op::LoadLocal, 0, 0),               // 6: entity
+            Inst::new(Op::LoadLocal, len_slot, 0),        // 7: len
+            Inst::new(Op::NativeCall, 0, u32_to_str),     // 8: s = String(len)
+            Inst::new(Op::LoadLocal, 2, 0),               // 9: tag
+            Inst::new(Op::PushConst, 0, c_zero),          // 10: 0 (None)
+            Inst::new(Op::Cmp, (CmpOp::Eq as u8) << 4 | NumKind::U32 as u8, 0), // 11
+            Inst::new(Op::JumpIfFalse, 0, 17),            // 12 -> pc 17 (Some)
+            Inst::op(Op::Dup),                            // 13: [entity, s, s]
+            Inst::new(Op::PushConst, 0, c_colon_root),    // 14: ":root"
+            Inst::op(Op::StrPush),                        // 15: [entity, s]
+            Inst::new(Op::Jump, 0, 24),                   // 16 -> pc 24
+            Inst::op(Op::Dup),                            // 17: [entity, s, s]
+            Inst::new(Op::PushConst, 0, c_colon),         // 18: ":"
+            Inst::op(Op::StrPush),                        // 19: [entity, s]
+            Inst::op(Op::Dup),                            // 20: [entity, s, s]
+            Inst::new(Op::LoadLocal, 3, 0),               // 21: r0
+            Inst::new(Op::NativeCall, 0, u32_to_str),     // 22: String(r0)
+            Inst::op(Op::StrPush),                        // 23: [entity, s]
+            Inst::new(Op::NativeCall, 0, apply_text_imp), // 24
+            Inst::op(Op::Pop),                            // 25
+            Inst::op(Op::Ret),                            // 26
         ],
     );
 
@@ -1706,9 +1789,7 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     );
 
     let page_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w120,
@@ -1724,37 +1805,36 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     // `CreatePage` handler: `fn(parent: Entity) -> Entity`.
     let create_page_fn = b.add_function_slots(
         "create_page",
-        FunctionFlags::NONE,
+        FunctionFlags::SCOPED_STRINGS,
         slots(1, 1, 2, 6),
         vec![
             Inst::new(Op::LoadLocal, 0, 0),
             Inst::new(Op::MountBlueprint, 0, page_bp),
             Inst::op(Op::Dup),
             Inst::new(Op::StoreLocal, 1, 0),
+            Inst::new(Op::PushConst, 0, c_page),
+            Inst::op(Op::StrNew),
+            Inst::op(Op::Dup),
             Inst::new(Op::LoadEventField, 0, 0),
-            Inst::new(Op::FormatToScratch, 1, fmt_page),
-            Inst::op(Op::ApplyTextScratch),
+            Inst::new(Op::NativeCall, 0, u32_to_str),
+            Inst::op(Op::StrPush),
+            Inst::new(Op::NativeCall, 0, apply_text_imp),
+            Inst::op(Op::Pop),
             Inst::new(Op::LoadLocal, 1, 0),
             Inst::op(Op::Ret),
         ],
     );
 
-    let id_status = b.add_str("status");
-    let id_stack = b.add_str("stack");
     let root_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: id_status },
-        BlueprintOp::BindReactiveProp {
-            prop_id: PropId::TextContent as u16,
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
+        BlueprintOp::BindNativeProp {
             fn_idx: status_fn,
+            role: PropertyEffectRole::Display,
         },
         BlueprintOp::PopWidget,
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::NavigationStack as u16,
+        BlueprintOp::SpawnNative {
+            fn_idx: spawn_nav_stack,
         },
-        BlueprintOp::SetNamedId { str_idx: id_stack },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w120,
@@ -1772,9 +1852,7 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
             captures: None,
         },
         // Root page child:
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Text as u16,
-        },
+        BlueprintOp::SpawnNative { fn_idx: spawn_text },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w120,
@@ -1815,6 +1893,9 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
     VmRuntime::call_slots(&mut vm.world, mod_id, FnId(init_path), &[], &mut []).expect("init_path");
     VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+    let vchildren = vm.world.get::<Children>(vroot).unwrap().0.clone();
+    register_id(&mut vm.world, "status", vchildren[0]);
+    register_id(&mut vm.world, "stack", vchildren[1]);
 
     let snapshot = |app: &mut App<_>| -> (String, Vec<String>) {
         app.step();
@@ -2345,17 +2426,14 @@ fn described_key_text_committed_and_size_changed_match_native() {
         ],
     );
 
+    let spawn_col = mirui_spawn_fn(&mut b, m_dep, "Column");
+    let spawn_view = mirui_spawn_fn(&mut b, m_dep, "View");
     let w200 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(200)));
     let w80 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(80)));
     let h100 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(100)));
     let h40 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(40)));
-    let id_outer = b.add_str("outer");
-    let id_inner = b.add_str("inner");
     let root_bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: id_outer },
+        BlueprintOp::SpawnNative { fn_idx: spawn_col },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w200,
@@ -2369,10 +2447,7 @@ fn described_key_text_committed_and_size_changed_match_native() {
             fn_idx: outer_key_fn,
             captures: None,
         },
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::View as u16,
-        },
-        BlueprintOp::SetNamedId { str_idx: id_inner },
+        BlueprintOp::SpawnNative { fn_idx: spawn_view },
         BlueprintOp::SetConstProp {
             prop_id: PropId::Width as u16,
             const_idx: w80,
@@ -2426,6 +2501,10 @@ fn described_key_text_committed_and_size_changed_match_native() {
     let vroot = vm.spawn_root().id();
     let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
     VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+    let vouter = vm.world.get::<mirui::ui::Children>(vroot).unwrap().0[0];
+    let vinner = vm.world.get::<mirui::ui::Children>(vouter).unwrap().0[0];
+    register_id(&mut vm.world, "outer", vouter);
+    register_id(&mut vm.world, "inner", vinner);
     vm.step();
 
     let inner = vm.world.resource::<IdMap>().unwrap().get("inner").unwrap();

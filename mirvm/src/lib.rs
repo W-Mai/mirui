@@ -12,7 +12,6 @@ extern crate std;
 
 #[cfg(feature = "builtins")]
 pub mod builtins;
-mod document;
 #[doc(hidden)]
 pub mod ecs_bridge;
 pub mod error;
@@ -34,13 +33,12 @@ mod persist;
 pub mod resources;
 pub mod runtime;
 mod scheduled;
-mod style_class;
 pub mod val;
 mod world_access;
 
 pub use error::{ReadOnlyWrite, TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
-pub use linker::{HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry};
+pub use linker::{HostModelBridge, ModuleRegistry};
 pub use model::ModelSlotId;
 pub use module_event::ModuleNotification;
 pub use package::{

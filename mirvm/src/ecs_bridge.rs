@@ -3,7 +3,6 @@
 use core::any::TypeId;
 use mirui::anim::{TransformState, Transition};
 use mirui::ecs::{Entity, World};
-use mirui::types::Fixed;
 use mirui::ui::dirty::Dirty;
 use mirui::ui::property::{PropertyChange, invalidate_for_change};
 use mirui::ui::widgets::{
@@ -18,9 +17,8 @@ use mirui::ui::{
 use crate::error::VmError;
 use crate::format::ModuleView;
 use crate::runtime::{ModuleId, VmRuntime};
-use crate::val::{ScratchBuf, TempArena, Val, ValTag, decode_wire};
+use crate::val::{Val, ValTag, decode_wire};
 use mirui_schema::color::ColorTokenId;
-use mirui_schema::enchant::EnchantId;
 
 use mirui_schema::ecs::{BuiltinCompId, BuiltinResId};
 
@@ -631,75 +629,6 @@ pub(crate) fn store_field(
     Ok(())
 }
 
-pub(crate) fn validate_builtin_enchant_args(
-    id: u16,
-    args: &[Val],
-    view: ModuleView<'_>,
-    arena: &TempArena,
-    scratch: &ScratchBuf,
-) -> Result<(), VmError> {
-    use mirui_schema::prop::PropValueKind as Kind;
-
-    let Some(desc) = mirui_schema::enchant::enchant_by_id(id) else {
-        return Ok(());
-    };
-    if desc.args.len() != args.len() {
-        return Err(VmError::TypeMismatch);
-    }
-    for (arg, &value) in desc.args.iter().zip(args) {
-        if arg.optional && value.is_none() {
-            continue;
-        }
-        match arg.kind {
-            Kind::Bool => {
-                value.as_bool()?;
-            }
-            Kind::Fixed => {
-                value.as_fixed()?;
-            }
-            Kind::U8 => {
-                byte(value)?;
-            }
-            Kind::Str => {
-                value.as_transient_str(view, scratch)?;
-            }
-            Kind::Entity => {
-                if value.as_entity().is_none() {
-                    value.as_transient_str(view, scratch)?;
-                }
-            }
-            Kind::ThemedColor => {
-                value.as_themed_color_with(|idx| view.get_str(idx))?;
-            }
-            Kind::Transform => {
-                value.as_transform(view, arena)?;
-            }
-            Kind::Transform3D => {
-                value.as_transform_3d(view, arena)?;
-            }
-            Kind::Transition => {
-                transition(value)?;
-            }
-            Kind::Enum => {
-                let count = match EnchantId::from_u16(id) {
-                    Some(EnchantId::UserState | EnchantId::PointerFocus) => 2,
-                    Some(EnchantId::ScrollConfig) => 3,
-                    Some(EnchantId::TouchAction) => 4,
-                    _ => return Err(VmError::TypeMismatch),
-                };
-                if value.enum_discriminant().or_else(|_| value.as_u32())? >= count {
-                    return Err(VmError::TypeMismatch);
-                }
-            }
-            _ => return Err(VmError::TypeMismatch),
-        }
-    }
-    if id == EnchantId::OffscreenRender as u16 && args[0].as_fixed()? <= Fixed::ZERO {
-        return Err(VmError::TypeMismatch);
-    }
-    Ok(())
-}
-
 pub(crate) fn byte(val: Val) -> Result<u8, VmError> {
     u8::try_from(val.as_u32()?).map_err(|_| VmError::TypeMismatch)
 }
@@ -712,121 +641,11 @@ pub(crate) fn transition(val: Val) -> Result<Option<Transition>, VmError> {
     }
 }
 
-/// Remove a schema-whitelisted built-in enchant from a module-owned widget.
-pub(crate) fn remove_enchant(world: &mut World, entity: Entity, id: u16) -> Result<(), VmError> {
-    use mirui::input::event::{
-        InputBlocked,
-        focus::{Focusable, PointerFocus},
-        scroll::{ScrollConfig, ScrollOffset, TouchAction},
-    };
-    use mirui::ui::property::{Property, prop::Visible};
-    use mirui::ui::widgets::{
-        BackgroundBlur, DropGlow, DropShadow, FollowBounds, Placeholder, TabContent,
-        TransformOrigin, WidgetTransform, WidgetTransform3D, mirror::MirrorOf,
-        temporal_mix::TemporalMix,
-    };
-    use mirui::ui::{
-        HitTarget, IgnoreHitTest, InteractionFeedback, LayoutContainer, RespectSafeArea,
-    };
-
-    match EnchantId::from_u16(id).ok_or(VmError::TypeMismatch)? {
-        EnchantId::Hidden => {
-            Visible::apply(world, entity, true);
-        }
-        EnchantId::OffscreenRender => {
-            world.remove::<OffscreenRender>(entity);
-            mirui::ui::offscreen::reconcile_texture_outputs(world);
-        }
-        EnchantId::IgnoreHitTest => {
-            world.remove::<IgnoreHitTest>(entity);
-        }
-        EnchantId::HitTarget => {
-            world.remove::<HitTarget>(entity);
-        }
-        EnchantId::RespectSafeArea => {
-            world.remove::<RespectSafeArea>(entity);
-        }
-        EnchantId::Focusable => {
-            world.remove::<Focusable>(entity);
-        }
-        EnchantId::PointerFocus => {
-            world.remove::<PointerFocus>(entity);
-        }
-        EnchantId::UserState => {
-            world.remove::<UserState>(entity);
-        }
-        EnchantId::TouchAction => {
-            world.remove::<TouchAction>(entity);
-        }
-        EnchantId::TransformOrigin => {
-            world.remove::<TransformOrigin>(entity);
-        }
-        EnchantId::Text => {
-            world.remove::<Text>(entity);
-        }
-        EnchantId::Placeholder => {
-            world.remove::<Placeholder>(entity);
-        }
-        EnchantId::DropShadow => {
-            world.remove::<DropShadow>(entity);
-        }
-        EnchantId::BackgroundBlur => {
-            world.remove::<BackgroundBlur>(entity);
-        }
-        EnchantId::FollowBounds => {
-            world.remove::<FollowBounds>(entity);
-        }
-        EnchantId::MirrorOf => {
-            world.remove::<MirrorOf>(entity);
-        }
-        EnchantId::TemporalMix => {
-            world.remove::<TemporalMix>(entity);
-        }
-        EnchantId::LayoutContainer => {
-            world.remove::<LayoutContainer>(entity);
-        }
-        EnchantId::DropGlow => {
-            world.remove::<DropGlow>(entity);
-        }
-        EnchantId::InteractionFeedback => {
-            world.remove::<InteractionFeedback>(entity);
-        }
-        EnchantId::InputBlocked => {
-            world.remove::<InputBlocked>(entity);
-        }
-        EnchantId::TabContent => {
-            world.remove::<TabContent>(entity);
-        }
-        EnchantId::ScrollConfig => {
-            world.remove::<ScrollConfig>(entity);
-        }
-        EnchantId::ScrollOffset => {
-            world.remove::<ScrollOffset>(entity);
-        }
-        EnchantId::WidgetTransform => {
-            world.remove::<WidgetTransform>(entity);
-        }
-        EnchantId::WidgetTransform3D => {
-            world.remove::<WidgetTransform3D>(entity);
-        }
-        EnchantId::Dirty => {
-            world.remove::<Dirty>(entity);
-        }
-    }
-    mirui::ui::attach_handlers_for(world, entity);
-    mirui::ui::property::invalidate_for_change(
-        world,
-        entity,
-        mirui::ui::property::PropertyChange::Layout,
-    );
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::format::{ModuleBuilder, VerifyLimits, verify_module};
-    use mirui::types::Rect;
+    use mirui::types::{Fixed, Rect};
     use mirui_schema::ecs::BUILTIN_ECS_COMPS;
 
     #[test]

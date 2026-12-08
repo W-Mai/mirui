@@ -49,8 +49,7 @@ use mirui_schema::widget::DefaultDirection;
 use crate::error::VmError;
 use crate::format::{CapabilityMask, ExportKind, ModuleView, VerifyLimits, verify_module};
 use crate::linker::{
-    EnchantApplierFn, EventBinderFn, HostComposeBridge, HostFnBridge, HostModelBridge,
-    ModuleRegistry, PropApplierFn, WidgetSpawnerFn, spawn_widget_entity,
+    EventBinderFn, HostModelBridge, ModuleRegistry, PropApplierFn, spawn_widget_entity,
 };
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{IntoVal, Val};
@@ -989,35 +988,6 @@ impl ModuleResourcesPlugin {
     pub fn with_host_model(mut self, bridge: impl HostModelBridge) -> Self {
         self.registry_configs
             .push(Box::new(move |reg| reg.register_host_model(bridge)));
-        self
-    }
-
-    /// Register a host-exported `#[compose(export)]` bridge mountable from modules.
-    pub fn with_host_compose(mut self, bridge: impl HostComposeBridge) -> Self {
-        self.registry_configs
-            .push(Box::new(move |reg| reg.register_host_compose(bridge)));
-        self
-    }
-
-    /// Register a host-exported function callback callable from modules.
-    pub fn with_host_fn(mut self, bridge: impl HostFnBridge) -> Self {
-        self.registry_configs
-            .push(Box::new(move |reg| reg.register_host_fn(bridge)));
-        self
-    }
-
-    /// Register a component enchant applier in the module registry.
-    pub fn with_enchant(mut self, enchant_id: u16, applier: EnchantApplierFn) -> Self {
-        self.registry_configs.push(Box::new(move |reg| {
-            reg.register_enchant(enchant_id, applier)
-        }));
-        self
-    }
-
-    /// Register a custom or extension widget spawner in `VmRuntime`'s [`ModuleRegistry`].
-    pub fn with_widget(mut self, widget_id: u16, spawner: WidgetSpawnerFn) -> Self {
-        self.registry_configs
-            .push(Box::new(move |reg| reg.register_widget(widget_id, spawner)));
         self
     }
 

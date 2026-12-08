@@ -11,8 +11,8 @@ use mirui::api::{ApiType, NativeApi};
 use mirui::app::App;
 use mirui::ecs::MonoClock;
 use mirui::types::Color;
+use mirui_schema::api::CallableRef;
 use mirui_schema::prop::PropertyEffectRole;
-use mirui_schema::widget::WidgetId;
 use mirvm::format::{
     AnimatedKind, BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, FunctionSlots, Inst,
     ModuleBuilder, Op,
@@ -70,7 +70,30 @@ const COLOR: u16 = <Color as ApiType>::SLOTS as u16;
 /// records each read of it, as `read_kind`; `kind` and `value_ret` pick
 /// the form.
 fn module(kind: u8, value_ret: u16, read_kind: u8) -> Vec<u8> {
-    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+    let mut b = ModuleBuilder::new()
+        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
+    let mirui_desc = mirui::api::Mirui::description();
+    let mirui_dep = b.add_native_dependency("mirui", mirui_desc.version, mirui_desc.fingerprint);
+    let col_spawn_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::WidgetSpawn(w) if w.name == "Column" => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    let spawn_col_imp = b.add_native_import(mirui_dep, col_spawn_id, 1, 1);
+    let spawn_col_fn = b.add_function(
+        "spawn_column",
+        FunctionFlags::NONE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::NativeCall, 0, spawn_col_imp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
     let dep = b.add_native_dependency("animtest", 1, ext::AnimTest::description().fingerprint);
     let tween = b.add_native_import(dep, 0, 0, TRANSITION);
     let level = b.add_native_import(dep, 1, 0, 1);
@@ -110,8 +133,8 @@ fn module(kind: u8, value_ret: u16, read_kind: u8) -> Vec<u8> {
         ],
     );
     let bp = b.add_blueprint(vec![
-        BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
+        BlueprintOp::SpawnNative {
+            fn_idx: spawn_col_fn,
         },
         BlueprintOp::BindAnimatedSignal {
             arg_idx: 0,
@@ -192,7 +215,9 @@ fn typed_forms_are_checked_at_load() {
         AnimatedKind::Color as u8,
     ));
     assert!(mirvm::Module::from_mirx(bytes).is_err());
-    // An unknown kind.
+    // An unknown kind (including legacy kind 0).
+    let bytes: Rc<[u8]> = Rc::from(module(0, COLOR, AnimatedKind::Color as u8));
+    assert!(mirvm::Module::from_mirx(bytes).is_err());
     let bytes: Rc<[u8]> = Rc::from(module(7, COLOR, AnimatedKind::Color as u8));
     assert!(mirvm::Module::from_mirx(bytes).is_err());
 }
