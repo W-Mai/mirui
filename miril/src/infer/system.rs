@@ -479,9 +479,9 @@ impl FnCx<'_, '_> {
         let span = self.span(m);
         let method = m.method.unraw().to_string();
         let args: Vec<&syn::Expr> = m.args.iter().collect();
-        // Builder command chain: `commands.clipboard().copy(..)`.
+        // Builder command chain: `commands.clipboard().copy(..)`,
+        // or parameterized accessor: `commands.stage(&stage).transfer(..)`.
         if let syn::Expr::MethodCall(inner) = recv
-            && inner.args.is_empty()
             && inner.turbofish.is_none()
             && let Some(matched) = self.match_commands_receiver(&inner.receiver)
         {
@@ -492,7 +492,9 @@ impl FnCx<'_, '_> {
             if m.turbofish.is_none()
                 && let Some((namespace, id, item)) = self.find_described_command(&key)
             {
-                return Some(self.native_call(namespace, id, item, None, &args, span));
+                let mut combined: Vec<&syn::Expr> = inner.args.iter().collect();
+                combined.extend(args);
+                return Some(self.native_call(namespace, id, item, None, &combined, span));
             }
             self.error(
                 codes::UNSUPPORTED_ITEM,

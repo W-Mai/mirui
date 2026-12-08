@@ -2771,6 +2771,7 @@ fn by_value_ref(t: &Ty) -> Option<&Ty> {
 
 fn opaque(t: &Ty) -> bool {
     matches!(t, Ty::Extern(x) if matches!(x.desc.kind, mirui_schema::api::TypeKind::Opaque { .. }))
+        || matches!(t, Ty::Model(_))
 }
 
 /// The description of an erased native callable: one with type
