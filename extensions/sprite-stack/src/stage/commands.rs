@@ -59,6 +59,116 @@ impl StageCommands<'_, '_> {
     }
 }
 
+/// Native command fragment exposing `stage.attach` and `stage.transfer`.
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_commands_StageCommands(());
+
+impl __native_commands_StageCommands {
+    fn attach<A: mirui::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use mirui::api::{ApiType, ApiValue};
+        let stage_slots = <StackStageHandle as ApiType>::SLOTS;
+        let entity_slots = <Entity as ApiType>::SLOTS;
+        let visual_slots = <StackVisualInput as ApiType>::SLOTS;
+        mirui::api::__check_slots::<A>(stage_slots + entity_slots + visual_slots, args.len())?;
+        mirui::api::__check_slots::<A>(0, out.len())?;
+        let stage = <StackStageHandle as ApiValue>::read::<A>(cx, &args[..stage_slots], 0)?;
+        let entity = <Entity as ApiValue>::read::<A>(
+            cx,
+            &args[stage_slots..stage_slots + entity_slots],
+            stage_slots,
+        )?;
+        let visual = <StackVisualInput as ApiValue>::read::<A>(
+            cx,
+            &args[stage_slots + entity_slots..],
+            stage_slots + entity_slots,
+        )?;
+        let mut commands = A::commands(cx)?;
+        commands.stage(&stage).attach(entity, visual);
+        Ok(())
+    }
+
+    fn transfer<A: mirui::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use mirui::api::{ApiType, ApiValue};
+        let stage_slots = <StackStageHandle as ApiType>::SLOTS;
+        let entity_slots = <Entity as ApiType>::SLOTS;
+        mirui::api::__check_slots::<A>(stage_slots + entity_slots, args.len())?;
+        mirui::api::__check_slots::<A>(0, out.len())?;
+        let stage = <StackStageHandle as ApiValue>::read::<A>(cx, &args[..stage_slots], 0)?;
+        let entity = <Entity as ApiValue>::read::<A>(
+            cx,
+            &args[stage_slots..stage_slots + entity_slots],
+            stage_slots,
+        )?;
+        let mut commands = A::commands(cx)?;
+        commands.stage(&stage).transfer(entity);
+        Ok(())
+    }
+}
+
+impl mirui::api::NativeFragment for __native_commands_StageCommands {
+    type Desc = &'static [mirui::api::FnDesc];
+    const DESC: &'static [mirui::api::FnDesc] = &[
+        mirui::api::FnDesc {
+            name: "stage.attach",
+            receiver: mirui::api::Receiver::None,
+            params: &[
+                mirui::api::ParamDesc {
+                    name: "stage",
+                    ty: mirui::api::TyRef::Ref(&<StackStageHandle as mirui::api::ApiType>::TY),
+                },
+                mirui::api::ParamDesc {
+                    name: "entity",
+                    ty: <Entity as mirui::api::ApiType>::TY,
+                },
+                mirui::api::ParamDesc {
+                    name: "visual",
+                    ty: mirui::api::TyRef::Into(&<StackVisualInput as mirui::api::ApiType>::TY),
+                },
+            ],
+            ret: mirui::api::TyRef::Unit,
+            caps: mirui::api::Caps::COMMANDS,
+            is_const: false,
+            erased: &[],
+        },
+        mirui::api::FnDesc {
+            name: "stage.transfer",
+            receiver: mirui::api::Receiver::None,
+            params: &[
+                mirui::api::ParamDesc {
+                    name: "stage",
+                    ty: mirui::api::TyRef::Ref(&<StackStageHandle as mirui::api::ApiType>::TY),
+                },
+                mirui::api::ParamDesc {
+                    name: "entity",
+                    ty: <Entity as mirui::api::ApiType>::TY,
+                },
+            ],
+            ret: mirui::api::TyRef::Unit,
+            caps: mirui::api::Caps::COMMANDS,
+            is_const: false,
+            erased: &[],
+        },
+    ];
+
+    fn thunks<A: mirui::api::NativeAbi>() -> &'static [mirui::api::Thunk<A>] {
+        const {
+            &[
+                Self::attach::<A> as mirui::api::Thunk<A>,
+                Self::transfer::<A>,
+            ]
+        }
+    }
+}
+
 fn finish_mount(
     world: &mut World,
     entity: Entity,

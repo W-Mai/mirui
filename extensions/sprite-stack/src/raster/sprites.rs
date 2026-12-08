@@ -68,6 +68,7 @@ impl SampleSource for crate::format::GeneratedStack {
 }
 
 /// Paints the completed sprite coverage once per pixel, allowing palette lighting, a silhouette outline, and opacity over the scene.
+#[mirui::native]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SpritePaint {
     /// Subtracted from camera depth for both visibility tests and writes.
@@ -79,6 +80,8 @@ pub struct SpritePaint {
 }
 
 /// Camera coordinates use right, depth and up. The three unit model axes point right, forward and up in these coordinates. Scale gives world units per model cell.
+#[mirui::native]
+#[derive(Clone, Copy)]
 pub struct StackTransform {
     pub origin: [Fixed; 3],
     pub axes: [[Fixed; 3]; 3],

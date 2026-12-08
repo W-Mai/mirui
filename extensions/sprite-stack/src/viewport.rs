@@ -69,6 +69,7 @@ impl Camera {
     }
 }
 
+#[mirui::native(opaque(ty_only), widget(greedy))]
 #[mirui::component]
 #[greedy_viewport]
 pub struct StackViewport {

@@ -21,6 +21,59 @@ fn description_lists_widget_props_and_value_types() {
     assert_eq!((handle.namespace, handle.name), ("mirui", "Handle"));
     assert!(desc.find_type("Pose").is_some());
     assert!(desc.find_type("SpriteStackAsset").is_some());
+    assert!(desc.find_type("FrameSize").is_some());
+    assert!(desc.find_type("TerrainGrid").is_some());
+    assert!(desc.find_type("StackVisual").is_some());
+    assert!(desc.find_type("StackVisualInput").is_some());
+    assert!(desc.find_type("Geometry").is_some());
+
+    let viewport = desc
+        .widgets
+        .iter()
+        .find(|w| w.name == "StackViewport")
+        .expect("StackViewport widget");
+    assert!(viewport.greedy_viewport);
+    let vp_props: Vec<_> = viewport.props.iter().map(|p| p.name).collect();
+    assert_eq!(vp_props, ["stage", "camera", "resolution"]);
+
+    let stage = desc
+        .models
+        .iter()
+        .find(|m| m.name == "StackStage")
+        .expect("StackStage model");
+    assert!(stage.constructors.iter().any(|c| c.name == "bounded"));
+    for method in ["len", "is_empty", "revision"] {
+        assert!(
+            stage.methods.iter().any(|m| m.name == method),
+            "missing StackStage::{method}"
+        );
+    }
+
+    let height_field = desc
+        .models
+        .iter()
+        .find(|m| m.name == "HeightField")
+        .expect("HeightField model");
+    for method in [
+        "revision",
+        "grid",
+        "address_at",
+        "color",
+        "height_at",
+        "set_cell",
+    ] {
+        assert!(
+            height_field.methods.iter().any(|m| m.name == method),
+            "missing HeightField::{method}"
+        );
+    }
+
+    for cmd in ["stage.attach", "stage.transfer"] {
+        assert!(
+            desc.commands.iter().any(|c| c.name == cmd),
+            "missing command {cmd}"
+        );
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use core::num::NonZeroU16;
 use mirui::types::{Fixed, Fixed64};
 use mirui_sprite_stack::raster::Projection;
-use mirui_sprite_stack::{Camera, Pose, Resolution};
+use mirui_sprite_stack::{Camera, Pose, Resolution, TerrainGrid};
 
 pub fn resolution() -> Resolution {
     Resolution::Integer {
@@ -76,6 +76,15 @@ pub fn probe() -> i32 {
         None => 7,
     };
     let pose = Pose::at(1, 2, 3);
+    let fitted = resolution().fit([640, 360]);
+    let fit_bonus = i32::from(fitted.pixels()[0]) + i32::from(fitted.pixels()[1]);
+    let grid_cell = match TerrainGrid::finite([8, 8], Fixed::from_int(4)) {
+        Ok(grid) => match grid.cell_at(Fixed::from_int(9), Fixed::from_int(5)) {
+            Some([cx, cz]) => i32::from(cx) * 10 + i32::from(cz),
+            None => -1,
+        },
+        Err(_) => -2,
+    };
     c.pitch.to_int() * 10_000_000
         + o.pitch.to_int() * 100_000
         + c.center[0].to_int() * 10_000
@@ -85,4 +94,6 @@ pub fn probe() -> i32 {
         + i32::from(d.focal_distance.is_none())
         + pose.position[2].to_int()
         + placed * 0x100
+        + fit_bonus
+        + grid_cell
 }

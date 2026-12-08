@@ -1,6 +1,7 @@
 use crate::raster::sprites::SpritePaint;
 use mirui::types::Fixed;
 
+#[mirui::native]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct LayerEntrance {
     pub elapsed: Fixed,
@@ -28,6 +29,7 @@ impl LayerEntrance {
     }
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SampledStyle {
     pub axes: [[Fixed; 3]; 3],

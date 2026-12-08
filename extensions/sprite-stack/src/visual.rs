@@ -14,10 +14,11 @@ use mirui::{
     types::{Color, Fixed},
 };
 
-mod sampled;
+pub(crate) mod sampled;
 pub use sampled::{LayerEntrance, SampledStyle};
 
 /// Geometry and pose attached to a stage member.
+#[mirui::native(opaque(owned))]
 pub struct StackVisual {
     geometry: Geometry,
     pose: Pose,
@@ -73,6 +74,7 @@ impl Material {
     }
 }
 
+#[mirui::native]
 impl StackVisual {
     pub fn new(geometry: impl Into<Geometry>) -> Self {
         Self {
@@ -91,6 +93,7 @@ impl StackVisual {
     }
 
     /// Replace the RGB channels of an indexed sprite's palette. The table must have the source length. Source alpha continues to determine coverage.
+    #[native(skip)]
     pub fn with_palette(mut self, palette: &'static [[u8; 4]]) -> Self {
         self.material.palette = Some(palette);
         self
@@ -114,6 +117,7 @@ impl StackVisual {
     }
 
     /// Names the visual for selection by procedural viewport content.
+    #[native(skip)]
     pub fn with_role<R: 'static>(mut self) -> Self {
         self.role = Some(TypeId::of::<R>);
         self
@@ -127,6 +131,7 @@ impl StackVisual {
         self.sampled_style.as_deref()
     }
 
+    #[native(skip)]
     pub const fn geometry(&self) -> &Geometry {
         &self.geometry
     }
@@ -143,6 +148,7 @@ impl StackVisual {
     }
 
     /// Bind a visual description to the observed fields read from a registered model. Retirement removes an attached visual or despawns an entity created by the stage.
+    #[native(skip)]
     pub fn from_model<H, V>(model: &H, visual: impl Fn(&H) -> V + 'static) -> StackVisualInput
     where
         H: ModelHandle + 'static,
@@ -174,6 +180,7 @@ impl StackVisual {
 }
 
 /// Visual input for sampled geometry with its own projection and paint parameters.
+#[mirui::native(opaque(owned))]
 pub struct SampledVisual {
     visual: StackVisual,
     style: SampledStyle,
@@ -217,6 +224,7 @@ fn check_sampled_style(
 }
 
 /// A static description or a model binding supplied to a stage command.
+#[mirui::native(opaque(owned))]
 pub struct StackVisualInput(VisualInput);
 
 type InstallVisual = Box<
@@ -243,12 +251,14 @@ pub(crate) enum OnModelRetirement {
     Detach,
 }
 
+#[mirui::native(name = "From_StackVisual_for_StackVisualInput")]
 impl From<StackVisual> for StackVisualInput {
     fn from(visual: StackVisual) -> Self {
         Self(VisualInput::Static(visual))
     }
 }
 
+#[mirui::native(name = "From_SampledVisual_for_StackVisualInput")]
 impl From<SampledVisual> for StackVisualInput {
     fn from(sampled: SampledVisual) -> Self {
         let SampledVisual { mut visual, style } = sampled;

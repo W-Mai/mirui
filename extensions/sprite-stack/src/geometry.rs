@@ -25,6 +25,7 @@ impl Pose {
 }
 
 /// Geometry shared by the game and every view of an instance.
+#[mirui::native(opaque(owned))]
 pub enum Geometry {
     Sprite(Handle<SpriteStackAsset>),
     Prepared(&'static crate::PreparedSpriteStack<'static>),
@@ -43,6 +44,7 @@ impl From<&'static crate::PreparedSpriteStack<'static>> for Geometry {
     }
 }
 
+#[mirui::native(name = "From_Handle_SpriteStackAsset_for_Geometry")]
 impl From<Handle<SpriteStackAsset>> for Geometry {
     fn from(s: Handle<SpriteStackAsset>) -> Self {
         Self::Sprite(s)
@@ -55,6 +57,7 @@ impl From<Handle<crate::SolidStack<'static>>> for Geometry {
     }
 }
 
+#[mirui::native(name = "From_GeneratedStackAsset_for_Geometry")]
 impl From<GeneratedStackAsset> for Geometry {
     fn from(asset: GeneratedStackAsset) -> Self {
         Self::Generated(asset)
@@ -70,6 +73,7 @@ impl From<HeightField> for Geometry {
         Self::Field(Handle::new(f))
     }
 }
+#[mirui::native(name = "From_HeightFieldHandle_for_Geometry")]
 impl From<HeightFieldHandle> for Geometry {
     fn from(f: HeightFieldHandle) -> Self {
         Self::LiveField(f)

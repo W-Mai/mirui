@@ -7,12 +7,15 @@ use crate::format;
 pub use format::{GeneratedError, GeneratedLevel};
 
 /// Validated, shared application-generated sprite geometry.
+#[mirui::native(opaque)]
 #[derive(Clone)]
 pub struct GeneratedStackAsset(Handle<format::GeneratedStack>);
 
+#[mirui::native]
 impl GeneratedStackAsset {
     /// Takes ownership of the planes and builds the layer bounds within the
     /// supplied storage budget. Caller-owned generator scratch is separate.
+    #[native(skip)]
     pub fn new(
         extent: [u16; 3],
         pivot_q8: [i32; 3],

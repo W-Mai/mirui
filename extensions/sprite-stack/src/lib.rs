@@ -70,21 +70,55 @@ mod native_api {
         version = 1;
         types: [
             crate::asset::SpriteStackAsset,
+            crate::generated::GeneratedStackAsset,
             crate::geometry::Pose,
+            crate::geometry::Geometry,
             crate::viewport::Camera,
+            crate::viewport::resolution::FrameSize,
             crate::viewport::resolution::Resolution,
+            crate::viewport::StackViewport,
             crate::widget::LayerSpacing,
             crate::widget::SpriteStack,
             crate::raster::Projection,
+            crate::raster::sprites::SpritePaint,
+            crate::raster::sprites::StackTransform,
+            crate::terrain::TerrainError,
+            crate::terrain::TerrainGrid,
+            crate::terrain::TerrainCell,
+            crate::visual::sampled::LayerEntrance,
+            crate::visual::sampled::SampledStyle,
+            crate::visual::StackVisual,
+            crate::visual::SampledVisual,
+            crate::visual::StackVisualInput,
         ];
         impls: [
+            crate::generated::GeneratedStackAsset,
             crate::geometry::Pose,
+            crate::geometry::From_Handle_SpriteStackAsset_for_Geometry,
+            crate::geometry::From_GeneratedStackAsset_for_Geometry,
+            crate::geometry::From_HeightFieldHandle_for_Geometry,
             crate::widget::SpriteStack,
             crate::viewport::Camera,
             crate::viewport::Default_for_Camera,
+            crate::viewport::resolution::Resolution,
+            crate::viewport::resolution::FrameSize,
             crate::raster::Projection,
+            crate::terrain::TerrainGrid,
+            crate::visual::StackVisual,
+            crate::visual::From_StackVisual_for_StackVisualInput,
+            crate::visual::From_SampledVisual_for_StackVisualInput,
         ];
-        widgets: [crate::widget::SpriteStack];
+        commands: [
+            crate::stage::StageCommands,
+        ];
+        widgets: [
+            crate::widget::SpriteStack,
+            crate::viewport::StackViewport,
+        ];
+        models: [
+            crate::stage::StackStage,
+            crate::terrain::HeightField,
+        ];
     }
 }
 

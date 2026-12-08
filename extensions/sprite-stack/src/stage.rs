@@ -9,14 +9,29 @@ use mirui::{
 };
 
 mod commands;
+#[doc(hidden)]
+pub use commands::__native_commands_StageCommands;
 pub use commands::{StackStageCommands, StageCommands};
 
 /// The entities and terrain displayed together by a set of stack viewports.
-#[mirui::model]
+#[mirui::model(export)]
+#[derive(Clone)]
 pub struct StackStage {
+    #[export(skip)]
     members: Rc<Members>,
 }
 
+impl StackStage {
+    pub(crate) fn with_entities<R>(&self, read: impl FnOnce(&[Entity]) -> R) -> R {
+        read(&self.members.entities.borrow())
+    }
+
+    pub(crate) fn check_member_owner(&self, world: &World) -> Result<(), ModelOwnerError> {
+        self.members.owner.get().check_world(world)
+    }
+}
+
+#[mirui::model]
 impl StackStage {
     /// Reserve a fixed number of members for this stage.
     pub fn bounded(capacity: usize) -> Self {
@@ -30,17 +45,6 @@ impl StackStage {
         }
     }
 
-    pub(crate) fn with_entities<R>(&self, read: impl FnOnce(&[Entity]) -> R) -> R {
-        read(&self.members.entities.borrow())
-    }
-
-    pub(crate) fn check_member_owner(&self, world: &World) -> Result<(), ModelOwnerError> {
-        self.members.owner.get().check_world(world)
-    }
-}
-
-#[mirui::model]
-impl StackStage {
     /// Number of attached entities.
     pub fn len(&self) -> usize {
         self.members.entities.borrow().len()

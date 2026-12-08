@@ -2,6 +2,7 @@ use core::num::NonZeroU16;
 use mirui::types::{Fixed, Point, Rect};
 
 /// Output pixel dimensions and their placement in a scene viewport.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameSize {
     pixels: [u16; 2],
@@ -23,8 +24,10 @@ pub enum Resolution {
     },
 }
 
+#[mirui::native]
 impl Resolution {
     /// Resolves the frame pixels and placement for this viewport.
+    #[native(no_panic = "scale is at least 1 from NonZeroU16::get")]
     pub fn fit(self, viewport: [u16; 2]) -> FrameSize {
         let Self::Integer {
             limit,
@@ -51,6 +54,7 @@ impl Resolution {
     }
 }
 
+#[mirui::native]
 impl FrameSize {
     pub const fn stretch(pixels: [u16; 2]) -> Self {
         Self {
@@ -90,6 +94,7 @@ impl FrameSize {
     }
 
     /// Maps a point in the viewport's coordinate space into the frame.
+    #[native(no_panic = "self.pixels and sx/sy are verified positive before dividing")]
     pub fn frame_point(self, viewport: Rect, point: Point) -> Option<Point> {
         if !viewport.w.is_positive() || !viewport.h.is_positive() || self.pixels.contains(&0) {
             return None;
