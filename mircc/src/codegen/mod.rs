@@ -1297,7 +1297,6 @@ fn relocate_blueprint(
                 },
                 BlueprintOp::PopWidget => BlueprintOp::PopWidget,
                 BlueprintOp::End => BlueprintOp::End,
-                _ => return Err("a typed blueprint holds only native widget ops".into()),
             })
         })
         .collect()
