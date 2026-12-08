@@ -2393,9 +2393,14 @@ impl VmRuntime {
             if id == u32::MAX {
                 continue;
             }
-            let returned = self.vstack[results.clone()]
-                .iter()
-                .any(|&val| Self::scope_entry(val) == Some(id));
+            let returned = self.vstack[results.clone()].iter().any(|&val| {
+                Self::scope_entry(val) == Some(id)
+                    || matches!(
+                        val.as_reference(),
+                        Some((crate::val::RefRegion::Heap, key, _))
+                            if id == (HEAP_SCOPE_BIT | u32::from(key))
+                    )
+            });
             if returned {
                 if parent_scoped {
                     self.string_scope[kept] = id;

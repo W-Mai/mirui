@@ -787,6 +787,15 @@ impl NativeAbi for VmAbi {
         }
         cx.vec_new(elem_slots, len, &slots)
     }
+    fn put_ref<T: mirui::api::ApiValue>(cx: &mut NativeCx<'_>, value: T) -> Result<Val, Trap> {
+        let n = T::SLOTS;
+        let elem_slots = u16::try_from(n).map_err(|_| Trap::Unsupported)?;
+        let mut buf = alloc::vec![Val::UNIT; n];
+        value.write::<Self>(cx, &mut buf)?;
+        let handle = cx.vec_new(elem_slots, 1, &buf)?;
+        let (idx, _) = handle.as_vec_handle().ok_or(Trap::Unsupported)?;
+        Ok(Val::reference(crate::val::RefRegion::Heap, idx, 0))
+    }
     fn put_static_str(cx: &mut NativeCx<'_>, value: &'static str) -> Result<Val, Trap> {
         let slot = Self::put_str(cx, value)?;
         if let Some(vm) = cx.vm.as_deref_mut() {

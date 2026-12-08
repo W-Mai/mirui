@@ -2648,3 +2648,327 @@ fn module_resources_plugin_with_native_api_registers_and_links_extension() {
         Some(&plugin_ext::Badge { level: 22 })
     );
 }
+
+#[test]
+fn borrowed_resources_font_manager_and_path_store_get_through_vm() {
+    use mirui::api::{ApiType, ApiValue, Mirui, TyRef};
+    use mirui::render::font::FontToken;
+    use mirui::render::path::{Path, PathStore};
+    use mirui::types::Rect;
+
+    mod path_ids {
+        use mirui::render::path::PathId;
+
+        #[mirui::native(namespace = "path_ids", resource)]
+        #[derive(Clone, Copy)]
+        pub struct TestPathIds {
+            pub valid: PathId,
+            pub missing: PathId,
+        }
+
+        #[mirui::native(namespace = "path_ids")]
+        impl TestPathIds {
+            pub fn valid(&self) -> PathId {
+                self.valid
+            }
+            pub fn missing(&self) -> PathId {
+                self.missing
+            }
+        }
+
+        mirui::native_manifest! {
+            pub PathIdsApi;
+            namespace = "path_ids";
+            version = 1;
+            types: [TestPathIds];
+            impls: [TestPathIds];
+            resources: [TestPathIds];
+        }
+    }
+
+    let desc = Mirui::description();
+    let ids_desc = path_ids::PathIdsApi::description();
+    let find_res_get = |d: &mirui::api::ApiDescription, name: &str| {
+        d.callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::ResourceGet(r)
+                    if matches!(r.ty, TyRef::Named(p) if p.name == name) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing ResourceGet for {name}"))
+    };
+    let find_res_try_get = |d: &mirui::api::ApiDescription, name: &str| {
+        d.callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::ResourceTryGet(r)
+                    if matches!(r.ty, TyRef::Named(p) if p.name == name) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing ResourceTryGet for {name}"))
+    };
+    let find_method = |d: &mirui::api::ApiDescription, ty_name: &str, method: &str| {
+        d.callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::Method { owner, item, .. }
+                    if matches!(owner.self_ty, TyRef::Named(p) if p.name == ty_name)
+                        && item.name == method =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing method {ty_name}::{method}"))
+    };
+
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::ALL);
+    let dep = b.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+    let ids_dep =
+        b.add_native_dependency(ids_desc.namespace, ids_desc.version, ids_desc.fingerprint);
+
+    let fm_get = b.add_native_import(dep, find_res_get(desc, "FontManager"), 0, 1);
+    let fm_resolve = b.add_native_import(dep, find_method(desc, "FontManager", "resolve"), 2, 1);
+    let handle_as_ref = b.add_native_import(dep, find_method(desc, "Handle", "as_ref"), 1, 1);
+    let font_size = b.add_native_import(dep, find_method(desc, "Font", "size"), 1, 1);
+
+    let ps_try_get = b.add_native_import(dep, find_res_try_get(desc, "PathStore"), 0, 2);
+    let ps_cap = b.add_native_import(dep, find_method(desc, "PathStore", "capacity"), 1, 1);
+    let ps_len = b.add_native_import(dep, find_method(desc, "PathStore", "len"), 1, 1);
+    let ps_get = b.add_native_import(dep, find_method(desc, "PathStore", "get"), 2, 3);
+    let ps_remove = b.add_native_import(dep, find_method(desc, "PathStore", "remove"), 2, 4);
+    let path_bbox = b.add_native_import(
+        dep,
+        find_method(desc, "Path", "bbox"),
+        1,
+        1 + <Rect as ApiType>::SLOTS as u16,
+    );
+
+    let ids_res = b.add_native_import(ids_dep, find_res_get(ids_desc, "TestPathIds"), 0, 2);
+    let ids_valid =
+        b.add_native_import(ids_dep, find_method(ids_desc, "TestPathIds", "valid"), 2, 1);
+    let ids_missing = b.add_native_import(
+        ids_dep,
+        find_method(ids_desc, "TestPathIds", "missing"),
+        2,
+        1,
+    );
+
+    let default_key = b.add_str(FontToken::Default.cache_key());
+    let default_key_c = b.add_const(Val::const_str(default_key));
+
+    // fn font_default_size() -> u32
+    let font_size_fn = b.add_function_slots(
+        "font_default_size",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 0, 4),
+        vec![
+            Inst::new(Op::NativeCall, 0, fm_get),
+            Inst::new(Op::PushConst, 0, default_key_c),
+            Inst::new(Op::NativeCall, 0, fm_resolve),
+            Inst::new(Op::NativeCall, 0, handle_as_ref),
+            Inst::new(Op::NativeCall, 0, font_size),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // fn helper_get_path(id: PathId) -> Result<&Path, PathStoreError> (3 slots)
+    // Tests returning a `&Path` from a scoped helper across a frame boundary.
+    let helper_get_fn = b.add_function_slots(
+        "helper_get_path",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(1, 3, 3, 6),
+        vec![
+            Inst::new(Op::NativeCall, 0, ps_try_get), // [tag, ps_handle]
+            Inst::new(Op::StoreLocal, 2, 0),          // local 2 = ps_handle
+            Inst::new(Op::StoreLocal, 1, 0),          // local 1 = tag
+            Inst::new(Op::LoadLocal, 2, 0),           // ps_handle
+            Inst::new(Op::LoadLocal, 0, 0),           // id
+            Inst::new(Op::NativeCall, 0, ps_get),     // [tag, ref_or_err0, err1]
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // fn path_stats_and_bbox() -> (u32 cap, u32 len, u32 res_tag, u32 opt_tag, Rect(4))
+    let path_bbox_fn = b.add_function_slots(
+        "path_stats_and_bbox",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 8, 8, 12),
+        vec![
+            Inst::new(Op::NativeCall, 0, ps_try_get),
+            Inst::new(Op::StoreLocal, 2, 0), // local 2 = ps_handle
+            Inst::op(Op::Pop),               // drop Some tag
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::new(Op::NativeCall, 0, ps_cap),
+            Inst::new(Op::StoreLocal, 3, 0), // local 3 = cap
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::new(Op::NativeCall, 0, ps_len),
+            Inst::new(Op::StoreLocal, 4, 0), // local 4 = len
+            // Fetch valid PathId from TestPathIds resource, call scoped helper
+            Inst::new(Op::NativeCall, 0, ids_res),
+            Inst::new(Op::NativeCall, 0, ids_valid),
+            Inst::new(Op::CallN, 0, helper_get_fn),
+            Inst::new(Op::StoreLocal, 7, 0), // err1 / pad
+            Inst::new(Op::StoreLocal, 6, 0), // &Path Ref(Heap)
+            Inst::new(Op::StoreLocal, 5, 0), // res_tag (0 = Ok, 1 = Err)
+            // Push cap, len, res_tag
+            Inst::new(Op::LoadLocal, 3, 0),
+            Inst::new(Op::LoadLocal, 4, 0),
+            Inst::new(Op::LoadLocal, 5, 0),
+            // Deref &Path via RefLoad(1, 0) and call Path::bbox
+            Inst::new(Op::LoadLocal, 6, 0),
+            Inst::new(Op::RefLoad, 1, 0),
+            Inst::new(Op::NativeCall, 0, path_bbox), // pushes [opt_tag, x, y, w, h]
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // fn path_get_missing_tag() -> u32 (returns Result tag: 1 = Err)
+    let path_get_missing_fn = b.add_function_slots(
+        "path_get_missing_tag",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 0, 6),
+        vec![
+            Inst::new(Op::NativeCall, 0, ids_res),
+            Inst::new(Op::NativeCall, 0, ids_missing),
+            Inst::new(Op::CallN, 0, helper_get_fn), // [tag, s1, s2]
+            Inst::op(Op::Pop),
+            Inst::op(Op::Pop),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    // fn try_remove_borrowed() -> () (must trap InvalidHandle)
+    let remove_borrowed_fn = b.add_function_slots(
+        "try_remove_borrowed",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, 2, 6),
+        vec![
+            Inst::new(Op::NativeCall, 0, ps_try_get),
+            Inst::new(Op::StoreLocal, 1, 0),
+            Inst::op(Op::Pop),
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::new(Op::NativeCall, 0, ids_res),
+            Inst::new(Op::NativeCall, 0, ids_valid),
+            Inst::new(Op::NativeCall, 0, ps_remove),
+            Inst::new(Op::PopSlots, 4, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+
+    let mut app = App::headless(32, 32);
+    let rt = VmRuntime::new()
+        .with_native_api::<path_ids::PathIdsApi>()
+        .expect("register PathIdsApi");
+    app.world.insert_resource(rt);
+
+    let mut store = PathStore::new(8).expect("path store");
+    let expected_path = Path::rect(
+        Fixed::from_int(2),
+        Fixed::from_int(3),
+        Fixed::from_int(14),
+        Fixed::from_int(9),
+    );
+    let expected_bbox = expected_path.bbox().expect("expected bbox");
+    let valid_id = store.insert(expected_path).expect("insert path");
+    let removed_id = store
+        .insert(Path::rect(Fixed::ZERO, Fixed::ZERO, Fixed::ONE, Fixed::ONE))
+        .expect("insert temp path");
+    store.remove(removed_id).expect("remove temp path");
+    app.world.insert_resource(store);
+    app.world.insert_resource(path_ids::TestPathIds {
+        valid: valid_id,
+        missing: removed_id,
+    });
+
+    let mod_id = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).expect("load module");
+
+    // 1. FontManager borrowed resource + Handle<Font>::as_ref + Font::size
+    let mut size_out = [Val::UNIT];
+    VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(font_size_fn),
+        &[],
+        &mut size_out,
+    )
+    .expect("font_default_size");
+    assert_eq!(size_out[0].as_u32(), Ok(8));
+
+    // 2. PathStore borrowed resource + PathStore::get -> Result<&Path, _> + Path::bbox
+    let mut stats_out = [Val::UNIT; 8];
+    VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(path_bbox_fn),
+        &[],
+        &mut stats_out,
+    )
+    .expect("path_stats_and_bbox");
+    assert_eq!(stats_out[0].as_u32(), Ok(8), "capacity");
+    assert_eq!(stats_out[1].as_u32(), Ok(1), "len");
+    assert_eq!(stats_out[2].as_u32(), Ok(0), "Result::Ok");
+    assert_eq!(stats_out[3].as_u32(), Ok(1), "Option::Some");
+    let mut pure_cx = NativeCx::pure();
+    let got_bbox =
+        <Rect as ApiValue>::read::<VmAbi>(&mut pure_cx, &stats_out[4..8], 0).expect("decode Rect");
+    assert_eq!(got_bbox, expected_bbox);
+
+    // 3. Removed PathId returns Result::Err without trapping.
+    let mut missing_out = [Val::UNIT];
+    VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(path_get_missing_fn),
+        &[],
+        &mut missing_out,
+    )
+    .expect("path_get_missing_tag");
+    assert_eq!(missing_out[0].as_u32(), Ok(1), "Result::Err");
+
+    // 4. Scoped execution released all temporary Path handles and reuses put_ref heap buffers.
+    let heap_after_first = {
+        let rt = app.world.resource::<VmRuntime>().expect("runtime");
+        assert_eq!(
+            rt.native_handle_counts().0,
+            0,
+            "scoped calls release all temporary opaque handles"
+        );
+        rt.heap_bytes_used(mod_id)
+    };
+    VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(path_bbox_fn),
+        &[],
+        &mut stats_out,
+    )
+    .expect("second path_stats_and_bbox");
+    {
+        let rt = app.world.resource::<VmRuntime>().expect("runtime");
+        assert_eq!(rt.native_handle_counts().0, 0);
+        assert_eq!(
+            rt.heap_bytes_used(mod_id),
+            heap_after_first,
+            "repeated scoped put_ref calls reuse freed heap slots without leaking"
+        );
+    }
+
+    // 5. Mutating the borrowed World PathStore traps InvalidHandle.
+    let err = VmRuntime::call_slots(
+        &mut app.world,
+        mod_id,
+        FnId(remove_borrowed_fn),
+        &[],
+        &mut [],
+    )
+    .expect_err("mutating borrowed PathStore must trap");
+    assert!(
+        matches!(&err, VmError::Trap(info) if info.code == TrapCode::Native(Trap::InvalidHandle)),
+        "expected InvalidHandle trap, got {err:?}"
+    );
+}
