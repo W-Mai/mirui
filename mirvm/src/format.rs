@@ -213,9 +213,6 @@ pub enum Op {
     QueryWith = 99,      // aux: cursor slot, imm: required component ID
     QueryWithout = 100,  // aux: cursor slot, imm: excluded component ID
     HasComponent = 101,  // imm: component ID, replaces Entity with Bool
-    BuiltinCompLoadField = 102, // imm: built-in component ID, aux: field ID
-    BuiltinCompStoreField = 103, // imm: built-in component ID, aux: field ID
-    ReadBuiltinRes = 104, // imm: resource ID, aux: required/optional/presence
     CmdInsertLocalComp = 106, // imm: local component ID, aux: field count
     CmdRemoveComp = 107, // imm: ID, aux: local component or enchant
     CmdDespawn = 108,
@@ -315,9 +312,6 @@ impl Op {
             99 => Some(Self::QueryWith),
             100 => Some(Self::QueryWithout),
             101 => Some(Self::HasComponent),
-            102 => Some(Self::BuiltinCompLoadField),
-            103 => Some(Self::BuiltinCompStoreField),
-            104 => Some(Self::ReadBuiltinRes),
             106 => Some(Self::CmdInsertLocalComp),
             107 => Some(Self::CmdRemoveComp),
             108 => Some(Self::CmdDespawn),
@@ -3132,7 +3126,6 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn | Op::CmdEmit => Stage,
         Op::MountBlueprint
         | Op::LocalCompStoreField
-        | Op::BuiltinCompStoreField
         | Op::SetupAddSystem
         | Op::SetupAddTimer
         | Op::SetupInstallStyleSheet => World,
@@ -3180,8 +3173,6 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         | Op::QueryWith
         | Op::QueryWithout
         | Op::HasComponent
-        | Op::BuiltinCompLoadField
-        | Op::ReadBuiltinRes
         | Op::ReadSelfEntity
         | Op::ReadModelBinding
         | Op::LoadSlots
@@ -3284,7 +3275,6 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
         | Op::QueryWith
         | Op::QueryWithout => (0, 0),
         Op::QueryNext
-        | Op::ReadBuiltinRes
         | Op::ReadModelBinding
         | Op::ReadSelfEntity
         | Op::PushConst
@@ -3305,7 +3295,6 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
             AnimatedKind::from_u16(inst.imm).map_or(1, AnimatedKind::slots),
         ),
         Op::HasComponent
-        | Op::BuiltinCompLoadField
         | Op::LocalCompLoadField
         | Op::Not
         | Op::MountBlueprint
@@ -3330,7 +3319,7 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
         | Op::CmdRemoveComp
         | Op::CmdDespawn => (1, 0),
         Op::Dup => (1, 2),
-        Op::BuiltinCompStoreField | Op::LocalCompStoreField | Op::StrPush => (2, 0),
+        Op::LocalCompStoreField | Op::StrPush => (2, 0),
         Op::StrAssign | Op::StrEq => (2, 1),
         Op::SetupAddSystem | Op::SetupAddTimer => (count, 0),
         Op::CmdInsertLocalComp | Op::CmdEmit => (1 + count, 0),
@@ -3959,9 +3948,7 @@ pub fn verify_module<'a>(
                 pc: pc as u32,
                 opcode: raw[0],
             })?;
-            use mirui_schema::ecs::{
-                BuiltinCompId, BuiltinResId, MAX_QUERY_CURSORS, MAX_QUERY_FILTERS,
-            };
+            use mirui_schema::ecs::{BuiltinCompId, MAX_QUERY_CURSORS, MAX_QUERY_FILTERS};
             let native_comp = mirui_schema::ecs::NATIVE_COMP_BIT;
             let valid_comp = |id: u16| {
                 id < component_count
@@ -3986,11 +3973,6 @@ pub fn verify_module<'a>(
                 }
                 Op::QueryNext | Op::QueryClose => inst.aux < MAX_QUERY_CURSORS && inst.imm == 0,
                 Op::HasComponent => inst.aux == 0 && valid_comp(inst.imm),
-                Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
-                    BuiltinCompId::from_wire(inst.imm)
-                        .and_then(|comp| comp.fields().get(usize::from(inst.aux)))
-                        .is_some_and(|field| inst.op == Op::BuiltinCompLoadField || field.writable)
-                }
                 // aux 1: a native `StyleSheet` handle, moved in.
                 Op::SetupInstallStyleSheet => {
                     installers[usize::from(fn_idx)] && inst.aux == 1 && inst.imm == 0
@@ -4009,7 +3991,6 @@ pub fn verify_module<'a>(
                         .is_some_and(|import| import.kind == ImportKind::HostModel),
                     _ => false,
                 },
-                Op::ReadBuiltinRes => inst.aux <= 2 && BuiltinResId::from_u16(inst.imm).is_some(),
                 Op::ReadSelfEntity | Op::CmdDespawn => inst.aux == 0 && inst.imm == 0,
                 Op::CmdInsertLocalComp => component_schemas
                     .get(usize::from(inst.imm))
@@ -4028,9 +4009,6 @@ pub fn verify_module<'a>(
                     | Op::QueryWith
                     | Op::QueryWithout
                     | Op::HasComponent
-                    | Op::BuiltinCompLoadField
-                    | Op::BuiltinCompStoreField
-                    | Op::ReadBuiltinRes
                     | Op::ReadModelBinding
                     | Op::SetupAddSystem
                     | Op::SetupAddTimer
@@ -6310,16 +6288,6 @@ mod local_component_format_tests {
             (1, Inst::new(Op::QueryWithout, 1, style)),
             (2, Inst::new(Op::QueryNext, 1, 0)),
             (4, Inst::op(Op::Nop)),
-            (2, Inst::new(Op::BuiltinCompLoadField, 100, style)),
-            (
-                2,
-                Inst::new(
-                    Op::BuiltinCompStoreField,
-                    0,
-                    BuiltinCompId::ComputedRect.wire(),
-                ),
-            ),
-            (2, Inst::new(Op::ReadBuiltinRes, 0, 100)),
             (2, Inst::new(Op::CmdInsertLocalComp, 0, 100)),
             (2, Inst::new(Op::CmdRemoveComp, 1, 100)),
         ] {
@@ -6611,7 +6579,6 @@ mod access_tests {
             [
                 Op::MountBlueprint,
                 Op::LocalCompStoreField,
-                Op::BuiltinCompStoreField,
                 Op::SetupAddSystem,
                 Op::SetupAddTimer,
                 Op::SetupInstallStyleSheet,

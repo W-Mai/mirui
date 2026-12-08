@@ -596,7 +596,7 @@ impl DynamicBinding {
             .iter()
             .any(|&id| {
                 BuiltinCompId::from_u16(u16::from(id)).is_some_and(|component| {
-                    !world.has_any_by_id(crate::ecs_bridge::component_type_id(component))
+                    !world.has_any_by_id(crate::runtime::component_type_id(component))
                 })
             })
             || desc.required_locals[..usize::from(desc.required_local_count)]

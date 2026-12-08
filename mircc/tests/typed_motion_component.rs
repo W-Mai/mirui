@@ -42,7 +42,7 @@ fn motions_in_components_step_and_retire_like_native() {
         .filter_map(|bytes| Inst::from_bytes(bytes.try_into().unwrap()))
         .map(|inst| inst.op)
         .collect();
-    assert!(ops.contains(&Op::NativeCall) && !ops.contains(&Op::ReadBuiltinRes));
+    assert!(ops.contains(&Op::NativeCall));
     // `panel`, `id:`s included, is typed too: its rows are found by name.
     assert!(view.find_function("panel#spawn").is_some());
 

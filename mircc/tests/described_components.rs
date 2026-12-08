@@ -337,14 +337,6 @@ fn queries_name_described_components_by_native_import() {
         let hdr = view.get_function(index).unwrap();
         for bytes in view.function_code(hdr).unwrap().chunks_exact(4) {
             let inst = Inst::from_bytes(bytes.try_into().unwrap()).unwrap();
-            assert!(
-                !matches!(
-                    inst.op,
-                    Op::BuiltinCompLoadField | Op::BuiltinCompStoreField | Op::ReadBuiltinRes
-                ),
-                "{:?}",
-                inst.op
-            );
             if matches!(inst.op, Op::QueryOpen | Op::QueryWith | Op::QueryWithout) {
                 operands.push(inst.imm);
             }

@@ -141,6 +141,99 @@ pub(crate) fn is_entity_owned_by_module(
         .is_some_and(|owner| owner.0 == module_id)
 }
 
+/// Host component type used by the query engine, view dependencies, and idle
+/// system skipping.
+#[doc(hidden)]
+pub fn component_type_id(id: mirui_schema::ecs::BuiltinCompId) -> core::any::TypeId {
+    use core::any::TypeId;
+    use mirui::ui::widgets::{
+        BackgroundBlur, Canvas, DropGlow, DropShadow, FollowBounds, TabBar, Text, TransformOrigin,
+        WidgetTransform, WidgetTransform3D,
+    };
+    use mirui_schema::ecs::BuiltinCompId;
+
+    match id {
+        BuiltinCompId::Style => TypeId::of::<mirui::ui::Style>(),
+        BuiltinCompId::TransformState => TypeId::of::<mirui::anim::TransformState>(),
+        BuiltinCompId::OffscreenRender => TypeId::of::<mirui::ui::OffscreenRender>(),
+        BuiltinCompId::ComputedRect => TypeId::of::<mirui::ui::ComputedRect>(),
+        BuiltinCompId::Text => TypeId::of::<Text>(),
+        BuiltinCompId::InteractionState => TypeId::of::<mirui::ui::InteractionState>(),
+        BuiltinCompId::UserState => TypeId::of::<mirui::ui::UserState>(),
+        BuiltinCompId::Hidden => TypeId::of::<mirui::ui::Hidden>(),
+        BuiltinCompId::IgnoreHitTest => TypeId::of::<mirui::ui::IgnoreHitTest>(),
+        BuiltinCompId::HitTarget => TypeId::of::<mirui::ui::HitTarget>(),
+        BuiltinCompId::Focusable => TypeId::of::<mirui::input::event::focus::Focusable>(),
+        BuiltinCompId::LayoutContainer => TypeId::of::<mirui::ui::LayoutContainer>(),
+        BuiltinCompId::InteractionFeedback => TypeId::of::<mirui::ui::InteractionFeedback>(),
+        BuiltinCompId::InputBlocked => TypeId::of::<mirui::input::event::InputBlocked>(),
+        BuiltinCompId::DropShadow => TypeId::of::<DropShadow>(),
+        BuiltinCompId::DropGlow => TypeId::of::<DropGlow>(),
+        BuiltinCompId::BackgroundBlur => TypeId::of::<BackgroundBlur>(),
+        BuiltinCompId::FollowBounds => TypeId::of::<FollowBounds>(),
+        BuiltinCompId::WidgetTransform => TypeId::of::<WidgetTransform>(),
+        BuiltinCompId::WidgetTransform3D => TypeId::of::<WidgetTransform3D>(),
+        BuiltinCompId::TransformOrigin => TypeId::of::<TransformOrigin>(),
+        BuiltinCompId::ScrollOffset => TypeId::of::<mirui::input::event::scroll::ScrollOffset>(),
+        BuiltinCompId::TabBar => TypeId::of::<TabBar>(),
+        BuiltinCompId::Canvas => TypeId::of::<Canvas>(),
+        BuiltinCompId::Parent => TypeId::of::<Parent>(),
+        BuiltinCompId::Dirty => TypeId::of::<mirui::ui::dirty::Dirty>(),
+        BuiltinCompId::TextEditing => TypeId::of::<mirui::ui::widgets::text_editing::TextEditing>(),
+    }
+}
+
+pub(crate) fn in_query_scope(world: &World, module: ModuleId, entity: Entity) -> bool {
+    world.is_alive(entity)
+        && match world.get::<VmEntityOwner>(entity) {
+            Some(owner) => owner.0 == module,
+            None => has_module_component(world, entity, module),
+        }
+}
+
+pub(crate) fn has_component(
+    world: &World,
+    module: ModuleId,
+    entity: Entity,
+    id: u16,
+    natives: &[Option<core::any::TypeId>],
+) -> bool {
+    in_query_scope(world, module, entity)
+        && match mirui_schema::ecs::BuiltinCompId::from_wire(id) {
+            Some(comp) => world.has_type(entity, component_type_id(comp)),
+            None => match native_component(id, natives) {
+                Some(ty) => world.has_type(entity, ty),
+                None => local_component(world, entity, module, id).is_some(),
+            },
+        }
+}
+
+/// The native type a query operand in the described-component range names
+/// (see [`mirui_schema::ecs::NATIVE_COMP_BIT`]).
+pub(crate) fn native_component(
+    id: u16,
+    natives: &[Option<core::any::TypeId>],
+) -> Option<core::any::TypeId> {
+    use mirui_schema::ecs::{BUILTIN_COMP_BIT, NATIVE_COMP_BIT};
+    if id & BUILTIN_COMP_BIT != 0 || id & NATIVE_COMP_BIT == 0 {
+        return None;
+    }
+    natives
+        .get(usize::from(id & !NATIVE_COMP_BIT))
+        .copied()
+        .flatten()
+}
+
+/// The `ComponentQuery` types of a module's native imports.
+pub(crate) fn module_natives(
+    list: &[(ModuleId, Vec<Option<core::any::TypeId>>)],
+    module: ModuleId,
+) -> &[Option<core::any::TypeId>] {
+    list.iter()
+        .find(|(id, _)| *id == module)
+        .map_or(&[], |(_, types)| types)
+}
+
 /// World-scoped guard preventing `ensure_installed` from inserting a shadow `VmRuntime`
 /// when a host bridge callback re-enters while `VmRuntime` is checked out.
 #[derive(Default)]
@@ -3100,7 +3193,7 @@ impl VmRuntime {
             self.unload_inner(world, id);
             return Err(error);
         }
-        let natives = crate::ecs_bridge::module_natives(&self.component_types, id);
+        let natives = module_natives(&self.component_types, id);
         if let Some(loaded) = self.modules.iter_mut().find(|m| m.id == id) {
             let view = loaded.module.view().expect("verified module");
             loaded.views = views::register_module_views(world, id, view, natives);
@@ -3753,7 +3846,7 @@ impl VmRuntime {
 
         // 9. Commit: release removed model slots, snapshot-only dropped field handles, and replaced assets.
         commit_local_migration(world, old_local_components_snapshot);
-        let natives = crate::ecs_bridge::module_natives(&self.component_types, module_id);
+        let natives = module_natives(&self.component_types, module_id);
         let loaded = &mut self.modules[mod_pos];
         views::remove_module_views(world, &mut loaded.views);
         let view = loaded.module.view().expect("verified module");

@@ -94,7 +94,7 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
         input::event::{InputBlocked, focus::Focusable, scroll::ScrollOffset},
         ui::{self, dirty::Dirty, widgets::*},
     };
-    use mirvm::ecs_bridge::component_type_id;
+    use mirvm::runtime::component_type_id;
 
     let mut types = BTreeSet::new();
     for desc in BUILTIN_ECS_COMPS {
@@ -142,47 +142,10 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
 }
 
 #[test]
-fn ecs_resource_ids_read_core_values() {
-    use mirui::{
-        anim::MotionPolicy,
-        ecs::{DeltaTimeMs, World},
-        input::event::focus::FocusState,
-        ui::WidgetRoot,
-    };
-    use mirvm::{Val, ecs_bridge::read_resource};
-
-    let mut world = World::new();
+fn ecs_resource_ids_match_schema_names() {
     for &(id, name) in BUILTIN_ECS_RESOURCES {
         assert_eq!(BuiltinResId::named(name), Some(id));
         assert_eq!(id.name(), name);
-        assert_eq!(read_resource(&world, id, 1).unwrap(), Val::NONE);
-        assert_eq!(read_resource(&world, id, 2).unwrap(), Val::bool(false));
-    }
-
-    let root = world.spawn_empty();
-    let focused = world.spawn_empty();
-    world.insert_resource(DeltaTimeMs(42));
-    world.insert_resource(WidgetRoot(root));
-    world.insert_resource(MotionPolicy::Reduced);
-    world.insert_resource(FocusState {
-        focused: Some(focused),
-    });
-    world.insert_resource(mirui::ui::Theme::dark());
-    for &(id, name) in BUILTIN_ECS_RESOURCES {
-        let expected = match id {
-            BuiltinResId::DeltaTimeMs => Val::u32(42),
-            BuiltinResId::WidgetRoot => Val::from_entity(root),
-            BuiltinResId::MotionPolicy => Val::enum_val(0, 1),
-            BuiltinResId::FocusState => Val::from_entity(focused),
-            BuiltinResId::Theme => Val::UNIT,
-        };
-        assert_eq!(read_resource(&world, id, 0).unwrap(), expected, "{name}");
-        assert_eq!(read_resource(&world, id, 1).unwrap(), expected, "{name}");
-        assert_eq!(
-            read_resource(&world, id, 2).unwrap(),
-            Val::bool(true),
-            "{name}"
-        );
     }
 }
 

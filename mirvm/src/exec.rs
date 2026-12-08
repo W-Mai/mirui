@@ -8,7 +8,7 @@
 use mirui::ecs::{Entity, World};
 use mirui::types::Fixed;
 use mirui::ui::property::schema_dispatch::{DynamicPropValue, apply_prop};
-use mirui_schema::ecs::{BuiltinCompId, BuiltinResId};
+use mirui_schema::ecs::BuiltinCompId;
 use mirui_schema::prop::{BUILTIN_PROPS, PropId, PropValueKind};
 
 use mirui_schema::api::Caps;
@@ -60,7 +60,7 @@ fn query_matches(
     descriptor: usize,
     entity: Entity,
 ) -> bool {
-    use crate::ecs_bridge::has_component;
+    use crate::runtime::has_component;
     let Some(open) = instruction_at(code, descriptor) else {
         return false;
     };
@@ -99,8 +99,8 @@ impl QueryCursor {
             .ok_or(VmError::TypeMismatch)?
             .imm;
         let entities = match BuiltinCompId::from_wire(driver) {
-            Some(comp) => world.component_entities(crate::ecs_bridge::component_type_id(comp)),
-            None => match crate::ecs_bridge::native_component(driver, natives) {
+            Some(comp) => world.component_entities(crate::runtime::component_type_id(comp)),
+            None => match crate::runtime::native_component(driver, natives) {
                 Some(ty) => world.component_entities(ty),
                 None => crate::runtime::local_component_entities(world, module, driver),
             },
@@ -791,7 +791,6 @@ fn interpret(
                         | Op::StrPush
                         | Op::StrClear
                         | Op::LocalCompStoreField
-                        | Op::BuiltinCompStoreField
                 )
             {
                 return Err(VmError::PermissionDenied);
@@ -943,15 +942,11 @@ fn interpret(
                 | Op::EnumUnwrapPayload => exec_data(rt, world, &at, &mut frame, inst, fuel, pc),
                 Op::ReadAnimatedSignal => op_read_animated_signal(rt, world, &at, &mut frame, inst),
                 Op::HasComponent => op_has_component(rt, world, &at, &mut frame, inst),
-                Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
-                    op_builtin_comp_field(rt, world, &at, &mut frame, inst)
-                }
                 Op::SetupInstallStyleSheet => op_setup_style_sheet(rt, &at, &mut frame),
                 Op::SetupAddSystem | Op::SetupAddTimer => {
                     op_setup_registration(rt, world, &at, &mut frame, inst)
                 }
                 Op::ReadModelBinding => op_read_model_binding(rt, &at, &mut frame, inst),
-                Op::ReadBuiltinRes => op_read_builtin_res(rt, world, &mut frame, inst),
                 Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn => {
                     op_stage_command(rt, world, &at, &mut frame, inst)
                 }
@@ -1346,7 +1341,7 @@ fn exec_data(
             });
         }
         Op::QueryNext => {
-            let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
+            let natives = crate::runtime::module_natives(&rt.component_types, module_id);
             let slot = &mut rt.query_cursors[cursor_base + usize::from(inst.aux)];
             let next = slot.as_mut().ok_or(VmError::TypeMismatch)?.next(
                 world.get()?,
@@ -1570,62 +1565,11 @@ fn op_has_component(
         let Ok(world) = world.get() else {
             return false;
         };
-        let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
-        crate::ecs_bridge::has_component(world, module_id, entity, inst.imm, natives)
+        let natives = crate::runtime::module_natives(&rt.component_types, module_id);
+        crate::runtime::has_component(world, module_id, entity, inst.imm, natives)
     });
     let _ = world.get()?;
     push!(Val::bool(has))?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_builtin_comp_field(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let view = *at.view;
-    let ctx = *at.ctx;
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    macro_rules! pop {
-        () => {
-            frame.pop(&rt.vstack)
-        };
-    }
-    use crate::ecs_bridge::{in_query_scope, load_field, store_field};
-    let id = BuiltinCompId::from_wire(inst.imm).ok_or(VmError::TypeMismatch)?;
-    if inst.op == Op::BuiltinCompStoreField {
-        let value = pop!()?;
-        let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-        if !crate::runtime::is_entity_owned_by_module(world.get()?, entity, module_id) {
-            return Err(VmError::PermissionDenied);
-        }
-        store_field(
-            rt,
-            world.write()?,
-            module_id,
-            entity,
-            view,
-            id,
-            inst.aux,
-            value,
-        )?;
-    } else {
-        let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-        world.record_query_entity(entity);
-        if !in_query_scope(world.get()?, module_id, entity) {
-            return Err(VmError::PermissionDenied);
-        }
-        push!(load_field(rt, world.get()?, entity, view, id, inst.aux)?)?;
-    }
     Ok(())
 }
 
@@ -1692,28 +1636,6 @@ fn op_read_model_binding(
         Val::handle(HandleKind::HostModel, u32::from(inst.imm))
     };
     push!(value)?;
-    Ok(())
-}
-
-#[inline(never)]
-fn op_read_builtin_res(
-    rt: &mut VmRuntime,
-    world: &mut WorldAccess<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-) -> Result<(), VmError> {
-    macro_rules! push {
-        ($val:expr $(,)?) => {{
-            let val: Val = $val;
-            frame.push(&mut rt.vstack, val)
-        }};
-    }
-    let id = BuiltinResId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
-    push!(crate::ecs_bridge::read_resource(
-        world.get()?,
-        id,
-        inst.aux
-    )?)?;
     Ok(())
 }
 
@@ -3351,7 +3273,6 @@ fn moves_operands(op: Op) -> bool {
         op,
         Op::ModelStoreField
             | Op::LocalCompStoreField
-            | Op::BuiltinCompStoreField
             | Op::CmdInsertLocalComp
             | Op::SetupAddSystem
             | Op::SetupAddTimer

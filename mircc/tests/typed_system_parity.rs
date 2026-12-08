@@ -41,7 +41,6 @@ fn systems_run_alike_natively_and_in_the_vm() {
             .collect()
     };
     assert!(ops("age").contains(&Op::NativeCall));
-    assert!(!ops("age").contains(&Op::ReadBuiltinRes));
     assert!(ops("tag").contains(&Op::CmdInsertLocalComp));
 
     let mut aot = App::headless(40, 28);

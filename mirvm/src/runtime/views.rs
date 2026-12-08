@@ -128,9 +128,9 @@ fn resolve_query_dep(
     natives: &[Option<TypeId>],
 ) -> ComponentKey {
     if let Some(builtin) = BuiltinCompId::from_wire(dep) {
-        return ComponentKey::Type(crate::ecs_bridge::component_type_id(builtin));
+        return ComponentKey::Type(super::component_type_id(builtin));
     }
-    if let Some(ty) = crate::ecs_bridge::native_component(dep, natives) {
+    if let Some(ty) = super::native_component(dep, natives) {
         return ComponentKey::Type(ty);
     }
     ComponentKey::Dynamic(key_of(world, module_id, dep).expect("a loaded module's component key"))

@@ -55,13 +55,24 @@ use mirui_schema::input as wire;
 use mirui_schema::state as wire_state;
 use mirui_schema::widget::{WidgetId, widget_by_id};
 
-use crate::ecs_bridge::{byte, transition};
 use crate::error::VmError;
 use crate::exec::ExecContext;
 use crate::format::ModuleView;
 use crate::linker::{EventBindTarget, ModuleRegistry, spawn_widget_entity};
 use crate::runtime::{CaptureRecord, VmRuntime, install_pending_effects, record_app_listener};
 use crate::val::{ScratchBuf, Val, ValTag, decode_wire};
+
+fn byte(val: Val) -> Result<u8, VmError> {
+    u8::try_from(val.as_u32()?).map_err(|_| VmError::TypeMismatch)
+}
+
+fn transition(val: Val) -> Result<Option<mirui::anim::Transition>, VmError> {
+    if val.is_none() {
+        Ok(None)
+    } else {
+        val.as_transition().map(Some)
+    }
+}
 
 /// Register mirui’s built-in widgets, events, and enchants.
 pub fn register_defaults(registry: &mut ModuleRegistry) {
