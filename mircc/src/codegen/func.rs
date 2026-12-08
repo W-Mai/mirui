@@ -2288,6 +2288,13 @@ impl FnCx<'_, '_> {
             (_, Ty::Str | Ty::Slice(_)) => Err(format!("reference to unsized `{}`", x.ty)),
             _ => {
                 let p = self.place_in(x, mutable)?;
+                if !mutable && matches!(p, Place::Component { .. } | Place::NativeComp { .. }) {
+                    let n = self.slots(&x.ty)?;
+                    self.load(p, n, 0)?;
+                    let t = self.alloc_temp(n)?;
+                    self.store_local(t, n)?;
+                    return self.place_ref(Place::Local(t));
+                }
                 self.place_ref(p)
             }
         }

@@ -44,9 +44,13 @@ impl Lowerer {
 
     /// The slot count of field `index` of component `name` when the typed
     /// pipeline holds that field as consecutive plain slots
-    /// (`!matches!(repr, Ok(Repr::Direct))`: `Option`, `Result`, user `Adt`,
-    /// or any multi-slot value such as `Transition` or `Motion`).
-    fn typed_plain_field_slots(&self, name: &str, index: usize) -> Option<u16> {
+    /// (`PLAIN_COMPONENT_FIELD`): any zero-slot, multi-slot, handle, container,
+    /// `Option`, `Result`, user `Adt`, tuple, array, or non-legacy scalar field.
+    ///
+    /// Legacy one-slot scalars (`bool`, `i32`, `u32`, `String`, `Fixed`,
+    /// `Color`, `ColorToken`, `Dimension`, `Entity`) keep their typed `ValTag`
+    /// schema entries when written directly as a path.
+    fn typed_plain_field_slots(&self, name: &str, index: usize, syn_ty: &Type) -> Option<u16> {
         let (tp, apis) = &self.typed;
         let adt = tp.adts.iter().find(|a| {
             a.kind == miril::thir::AdtKind::Struct
@@ -57,20 +61,36 @@ impl Lowerer {
         let slots = crate::layout::Layout::new(tp)
             .with_catalog(&catalog)
             .slots(ty)
-            .ok()
-            .filter(|&n| n > 0)?;
-        let is_plain = slots != 1
-            || matches!(
-                ty,
-                miril::thir::Ty::Option(_)
-                    | miril::thir::Ty::Result(_, _)
-                    | miril::thir::Ty::Adt(_)
-                    | miril::thir::Ty::Generic(_, _)
-                    | miril::thir::Ty::Tuple(_)
-                    | miril::thir::Ty::Array(_, _)
-                    | miril::thir::Ty::Ref(_, _)
-            );
-        is_plain.then_some(slots)
+            .ok()?;
+        let legacy_path_tail = match syn_ty {
+            Type::Path(p) => p
+                .path
+                .segments
+                .last()
+                .map(|s| s.ident.to_string())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        let is_legacy_scalar = slots == 1
+            && matches!(
+                (ty, legacy_path_tail.as_str()),
+                (miril::thir::Ty::Bool, "bool")
+                    | (miril::thir::Ty::Int(miril::thir::IntTy::I32), "i32")
+                    | (miril::thir::Ty::Int(miril::thir::IntTy::U32), "u32")
+                    | (miril::thir::Ty::String, "String")
+            )
+            || (slots == 1
+                && matches!(
+                    (ty, legacy_path_tail.as_str()),
+                    (miril::thir::Ty::Extern(e), tail)
+                        if e.namespace == "mirui"
+                            && e.desc.name == tail
+                            && matches!(
+                                e.desc.name,
+                                "Fixed" | "Color" | "ColorToken" | "Dimension" | "Entity"
+                            )
+                ));
+        (!is_legacy_scalar).then_some(slots)
     }
 
     /// One plain schema field per slot of a value the typed pipeline holds.
@@ -121,7 +141,7 @@ impl Lowerer {
                     .ident
                     .as_ref()
                     .map_or_else(|| index.to_string(), ToString::to_string);
-                if let Some(slots) = self.typed_plain_field_slots(&name, index) {
+                if let Some(slots) = self.typed_plain_field_slots(&name, index, &field.ty) {
                     self.plain_component_slots(&field_name, slots, &mut wire);
                     continue;
                 }
@@ -214,6 +234,9 @@ impl Lowerer {
                     enum_hash,
                     default_val: default,
                 });
+            }
+            if wire.len() > usize::from(u8::MAX) {
+                return Err(invalid("exceeds 255 component slots"));
             }
             let type_id = self.builder.add_component(&name, wire);
             self.components.insert(name, LocalComponentMeta { type_id });

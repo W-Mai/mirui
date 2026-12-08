@@ -106,69 +106,6 @@ pub struct ComponentStructIr {
     pub fields: syn::Fields,
 }
 
-fn check_component_type(ty: &syn::Type, allow_option: bool) -> syn::Result<()> {
-    use syn::{GenericArgument, PathArguments, Type};
-
-    let invalid = || {
-        syn::Error::new_spanned(
-            ty,
-            "module-local component fields require a scalar (bool, i32, u32, Fixed, Color, ColorToken, Dimension, enum, Entity, Transition, Str) or Option of a scalar",
-        )
-    };
-    // A handle to a module model (`model!(Name)`), held as one slot.
-    if let Type::Macro(m) = ty
-        && m.mac.path.is_ident("model")
-        && !matches!(
-            m.mac.tokens.clone().into_iter().next(),
-            Some(proc_macro2::TokenTree::Ident(i)) if i == "owned"
-        )
-    {
-        return Ok(());
-    }
-    let Type::Path(path) = ty else {
-        return Err(invalid());
-    };
-    let segment = path.path.segments.last().ok_or_else(invalid)?;
-    if path.qself.is_some() {
-        return Err(invalid());
-    }
-    if segment.ident == "Option"
-        && allow_option
-        && let PathArguments::AngleBracketed(args) = &segment.arguments
-        && args.args.len() == 1
-        && let Some(GenericArgument::Type(inner)) = args.args.first()
-    {
-        return check_component_type(inner, false);
-    }
-    // A plain path can name an enum declared in another file of the module graph.
-    if segment.ident == "Option"
-        || path
-            .path
-            .segments
-            .iter()
-            .any(|part| !part.arguments.is_empty())
-        || matches!(
-            segment.ident.to_string().as_str(),
-            "f32"
-                | "f64"
-                | "i8"
-                | "i16"
-                | "i64"
-                | "i128"
-                | "u8"
-                | "u16"
-                | "u64"
-                | "u128"
-                | "usize"
-                | "isize"
-                | "char"
-        )
-    {
-        return Err(invalid());
-    }
-    Ok(())
-}
-
 #[derive(Clone, Default)]
 pub struct ModuleIr {
     pub uses: Vec<ItemUse>,
@@ -450,7 +387,6 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                                 "#[animate] is not a component field attribute",
                             ));
                         }
-                        check_component_type(&field.ty, true)?;
                     }
                     module.components.push(ComponentStructIr {
                         name: item_struct.ident.clone(),
