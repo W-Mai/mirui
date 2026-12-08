@@ -333,6 +333,8 @@ pub mod prop {
     pub struct MaxHeight;
     pub struct Padding;
     pub struct ProgressValue;
+    pub struct ProgressTrackColor;
+    pub struct ProgressFillColor;
     pub struct SliderValue;
     pub struct LazyListItems;
     pub struct LazyListExtent;
@@ -378,6 +380,8 @@ pub mod prop {
 
     component_field_property!(TabBarIndicatorColor, TabBar, indicator_color, ThemedColor);
     component_field_property!(TabBarIndicatorHeight, TabBar, indicator_height, Fixed);
+    component_field_property!(ProgressTrackColor, ProgressBar, track_color, ThemedColor);
+    component_field_property!(ProgressFillColor, ProgressBar, fill_color, ThemedColor);
     component_field_property!(SliderTrackColor, Slider, track_color, ThemedColor);
     component_field_property!(SliderFillColor, Slider, fill_color, ThemedColor);
     component_field_property!(SliderThumbColor, Slider, thumb_color, ThemedColor);
@@ -1720,6 +1724,18 @@ pub mod schema_dispatch {
     prop_fn!(apply_slider_min, SliderMin, prop::SliderMin, Fixed);
     prop_fn!(apply_slider_max, SliderMax, prop::SliderMax, Fixed);
     prop_fn!(
+        apply_progress_track_color,
+        ProgressTrackColor,
+        prop::ProgressTrackColor,
+        ThemedColor
+    );
+    prop_fn!(
+        apply_progress_fill_color,
+        ProgressFillColor,
+        prop::ProgressFillColor,
+        ThemedColor
+    );
+    prop_fn!(
         apply_slider_track_color,
         SliderTrackColor,
         prop::SliderTrackColor,
@@ -1871,6 +1887,8 @@ pub mod schema_dispatch {
         apply_text_input_placeholder_color,
         apply_text_input_cursor_color,
         apply_text_input_focus_border_color,
+        apply_progress_track_color,
+        apply_progress_fill_color,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.
@@ -1914,6 +1932,8 @@ mod tests {
             ScrollOffset,
             TextPath,
             ProgressValue,
+            ProgressTrackColor,
+            ProgressFillColor,
             SliderValue,
             LazyListItems,
             LazyListExtent,
@@ -2207,6 +2227,29 @@ mod tests {
         assert_eq!(
             world.get::<ProgressBar>(progress).unwrap().value,
             Fixed::from_ratio(1, 2)
+        );
+        let track = crate::ui::theme::ThemedColor::from(crate::types::Color::rgb(20, 30, 40));
+        let fill = crate::ui::theme::ThemedColor::from(crate::types::Color::rgb(80, 200, 120));
+        assert_eq!(
+            apply_to_world::<prop::ProgressTrackColor>(&mut world, progress, track),
+            PropertyChange::Visual
+        );
+        assert_eq!(
+            apply_to_world::<prop::ProgressFillColor>(&mut world, progress, fill),
+            PropertyChange::Visual
+        );
+        assert_eq!(
+            world.get::<ProgressBar>(progress).unwrap().track_color,
+            track
+        );
+        assert_eq!(world.get::<ProgressBar>(progress).unwrap().fill_color, fill);
+        assert_eq!(
+            apply_to_world::<prop::ProgressTrackColor>(&mut world, progress, track),
+            PropertyChange::Unchanged
+        );
+        assert_eq!(
+            apply_to_world::<prop::ProgressFillColor>(&mut world, progress, fill),
+            PropertyChange::Unchanged
         );
     }
 

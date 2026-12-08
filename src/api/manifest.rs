@@ -416,6 +416,7 @@ crate::native_manifest! {
         crate::ui::widgets::button::Default_for_Button,
         crate::ui::widgets::text_input::TextInput,
         crate::ui::widgets::text_input::Default_for_TextInput,
+        crate::ui::widgets::progress_bar::ProgressBar,
         crate::ui::widgets::progress_bar::Default_for_ProgressBar,
         crate::ui::widgets::slider::Default_for_Slider,
         crate::ui::widgets::checkbox::Default_for_Checkbox,

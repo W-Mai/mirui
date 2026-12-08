@@ -661,6 +661,22 @@ prop_table! {
         supports_reactive: false,
         supports_responsive: false,
     },
+    ProgressTrackColor => {
+        attr_name: "track_color",
+        widgets: &["ProgressBar"],
+        value_kind: PropValueKind::ThemedColor,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
+    ProgressFillColor => {
+        attr_name: "fill_color",
+        widgets: &["ProgressBar"],
+        value_kind: PropValueKind::ThemedColor,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
 }
 
 pub fn prop_by_id(id: PropId) -> Option<&'static PropDescriptor> {

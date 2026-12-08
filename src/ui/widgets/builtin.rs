@@ -170,7 +170,7 @@ pub fn spawn_icon(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `ProgressBar` widget.
-#[mirui::native(widget(spawn = spawn_progress_bar, direction = "row", children = "many", props(value = prop::ProgressValue), events(ProgressBarValueChanged)))]
+#[mirui::native(widget(spawn = spawn_progress_bar, direction = "row", children = "many", props(value = prop::ProgressValue, track_color = prop::ProgressTrackColor, fill_color = prop::ProgressFillColor), events(ProgressBarValueChanged)))]
 #[derive(Clone, Copy, Debug)]
 pub struct ProgressBar;
 

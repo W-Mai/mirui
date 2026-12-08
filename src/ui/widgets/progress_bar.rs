@@ -31,6 +31,7 @@ impl Default for ProgressBar {
     }
 }
 
+#[mirui::native]
 impl ProgressBar {
     pub fn new() -> Self {
         Self::default()
@@ -46,6 +47,7 @@ impl ProgressBar {
         self
     }
 
+    #[native(skip)]
     pub fn build() -> ProgressBarBuilder {
         ProgressBarBuilder {
             progress_bar: ProgressBar::new(),
