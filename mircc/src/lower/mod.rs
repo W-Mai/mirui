@@ -971,7 +971,7 @@ impl Lowerer {
                 },
             );
         }
-        let mut module = crate::new_pipeline::codegen_with_models(tp, apis, &models)?;
+        let mut module = crate::frontend::codegen_with_models(tp, apis, &models)?;
         let effects: BTreeSet<String> = program
             .model_impls
             .iter()

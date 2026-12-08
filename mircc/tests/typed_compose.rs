@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use miril::thir::{Callee, ExprKind, Program, PropApply, UiNode, WidgetNode};
 use mirui_schema::api::CallableRef;
 
@@ -60,8 +60,8 @@ fn program() -> Program {
         root: SOURCE,
         submodules: &empty,
     };
-    let apis = new_pipeline::catalog_apis(&[]);
-    new_pipeline::program(&input, &apis).expect("front end")
+    let apis = frontend::catalog_apis(&[]);
+    frontend::program(&input, &apis).expect("front end")
 }
 
 fn widget(node: &UiNode) -> &WidgetNode {

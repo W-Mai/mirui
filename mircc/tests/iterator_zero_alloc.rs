@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::app::App;
 use mirvm::format::ModuleBuilder;
 use mirvm::runtime::{FnId, VmRuntime};
@@ -133,8 +133,8 @@ fn native_steady_iter(seed: i32) -> i32 {
 
 #[test]
 fn iterator_chains_allocate_zero_in_steady_state_and_match_native() {
-    let apis = new_pipeline::catalog_apis(&[]);
-    let program = new_pipeline::program(
+    let apis = frontend::catalog_apis(&[]);
+    let program = frontend::program(
         &Input::Text {
             path: Path::new("iter.rs"),
             text: SOURCE,
@@ -142,7 +142,7 @@ fn iterator_chains_allocate_zero_in_steady_state_and_match_native() {
         &apis,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).expect("codegen");
+    let module = frontend::codegen(&program, &apis).expect("codegen");
     let fn_idx = module
         .functions
         .iter()

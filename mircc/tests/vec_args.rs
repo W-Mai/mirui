@@ -6,7 +6,7 @@
 use std::path::Path as FilePath;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::api::NativeApi;
 use mirui::app::App;
 use mirvm::format::ModuleBuilder;
@@ -129,8 +129,8 @@ const SOURCE: &str = r#"
 
 fn compile(names: &[&str]) -> (Vec<u8>, Vec<u16>) {
     let path = FilePath::new(env!("CARGO_MANIFEST_DIR")).join("tests/vec_args_input.rs");
-    let apis = new_pipeline::catalog_apis(&[ExtVecs::description()]);
-    let program = new_pipeline::program(
+    let apis = frontend::catalog_apis(&[ExtVecs::description()]);
+    let program = frontend::program(
         &Input::Text {
             path: &path,
             text: SOURCE,
@@ -138,7 +138,7 @@ fn compile(names: &[&str]) -> (Vec<u8>, Vec<u16>) {
         &apis,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
     let fns = names
         .iter()
         .map(|name| {

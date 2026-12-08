@@ -1,15 +1,12 @@
-//! Progress of the typed pipeline over the existing `mircc` fixtures.
-//!
-//! Every fixture goes through the typed front end and code generation; the
-//! test prints how many pass and the first diagnostic of each failure, to
-//! track progress toward making it the default path.
+//! Compilation of the `mircc` fixtures through the typed front end and
+//! slot-model code generator.
 
 use std::path::Path;
 
 use mircc::Compiler;
 
 #[test]
-fn new_pipeline_over_fixtures() {
+fn typed_frontend_over_fixtures() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .expect("fixtures dir")
@@ -33,6 +30,6 @@ fn new_pipeline_over_fixtures() {
             }
         }
     }
-    println!("new pipeline: {passed}/{} fixtures pass", paths.len());
+    println!("typed frontend: {passed}/{} fixtures pass", paths.len());
     assert!(!paths.is_empty(), "no fixtures found");
 }

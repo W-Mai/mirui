@@ -4,7 +4,7 @@
 
 use mircc::codegen::ops::Op;
 use mircc::codegen::{CodegenModule, ModelSlots, Models};
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 
 const SOURCE: &str = r#"
 use mirui::prelude::*;
@@ -53,8 +53,8 @@ fn module() -> CodegenModule {
         root: SOURCE,
         submodules: &empty,
     };
-    let apis = new_pipeline::catalog_apis(&[]);
-    let program = new_pipeline::program(&input, &apis).expect("front end");
+    let apis = frontend::catalog_apis(&[]);
+    let program = frontend::program(&input, &apis).expect("front end");
     let mut models = Models {
         init_fns: true,
         ..Default::default()
@@ -67,7 +67,7 @@ fn module() -> CodegenModule {
             ..Default::default()
         },
     );
-    new_pipeline::codegen_with_models(&program, &apis, &models).expect("codegen")
+    frontend::codegen_with_models(&program, &apis, &models).expect("codegen")
 }
 
 #[test]

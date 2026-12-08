@@ -27,8 +27,8 @@ pub enum Input<'a> {
     },
 }
 
-/// Catalog used by the new pipeline: the mirui API, its feature namespaces
-/// this build links, and registered descriptions.
+/// Catalog used by the typed compiler front end: the mirui API, its feature
+/// namespaces this build links, and registered descriptions.
 pub fn catalog_apis(extra: &[&'static ApiDescription]) -> Vec<&'static ApiDescription> {
     let mut apis = vec![mirui::api::Mirui::description()];
     struct Push<'a>(&'a mut Vec<&'static ApiDescription>);

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::app::App;
 use mirui::core::log::{Event, Level, Sink};
 use mirvm::format::ModuleBuilder;
@@ -61,13 +61,13 @@ mod inner {
 }
 
 fn run(source: &str) -> i32 {
-    let apis = new_pipeline::catalog_apis(&[]);
+    let apis = frontend::catalog_apis(&[]);
     let input = Input::Text {
         path: std::path::Path::new("typed_log_macros.rs"),
         text: source,
     };
-    let program = new_pipeline::program(&input, &apis).unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let program = frontend::program(&input, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
     let index = module
         .functions
         .iter()

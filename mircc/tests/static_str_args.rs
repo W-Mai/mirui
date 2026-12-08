@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::api::NativeApi;
 use mirui::app::App;
 use mirvm::format::ModuleBuilder;
@@ -55,10 +55,10 @@ use ext_static::ExtStatic;
 
 fn run_probe(text: &str) -> Result<i32, String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/static_str_args_input.rs");
-    let apis = new_pipeline::catalog_apis(&[ExtStatic::description()]);
-    let program = new_pipeline::program(&Input::Text { path: &path, text }, &apis)
+    let apis = frontend::catalog_apis(&[ExtStatic::description()]);
+    let program = frontend::program(&Input::Text { path: &path, text }, &apis)
         .unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
     let index = module
         .functions
         .iter()
@@ -152,10 +152,10 @@ fn a_cow_owns_module_strings_and_borrows_native_statics() {
 fn a_returned_static_string_crosses_back_but_an_equal_built_one_does_not() {
     let run = |text: &str| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/static_str_args_input.rs");
-        let apis = new_pipeline::catalog_apis(&[]);
-        let program = new_pipeline::program(&Input::Text { path: &path, text }, &apis)
+        let apis = frontend::catalog_apis(&[]);
+        let program = frontend::program(&Input::Text { path: &path, text }, &apis)
             .unwrap_or_else(|e| panic!("{e}"));
-        let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+        let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
         let index = module
             .functions
             .iter()

@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::api::NativeApi;
 use mirui::app::App;
 use mirvm::format::ModuleBuilder;
@@ -38,14 +38,13 @@ use ext_slice::{ExtSlice, bump_all, total};
 
 fn program(text: &str) -> miril::thir::Program {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slice_args_input.rs");
-    let apis = new_pipeline::catalog_apis(&[ExtSlice::description()]);
-    new_pipeline::program(&Input::Text { path: &path, text }, &apis)
-        .unwrap_or_else(|e| panic!("{e}"))
+    let apis = frontend::catalog_apis(&[ExtSlice::description()]);
+    frontend::program(&Input::Text { path: &path, text }, &apis).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn run_probe(text: &str) -> i32 {
-    let apis = new_pipeline::catalog_apis(&[ExtSlice::description()]);
-    let module = new_pipeline::codegen(&program(text), &apis).unwrap_or_else(|e| panic!("{e}"));
+    let apis = frontend::catalog_apis(&[ExtSlice::description()]);
+    let module = frontend::codegen(&program(text), &apis).unwrap_or_else(|e| panic!("{e}"));
     let index = module
         .functions
         .iter()

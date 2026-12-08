@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::api::NativeApi;
 use mirui::app::App;
 use mirvm::format::{CapabilityMask, ModuleBuilder};
@@ -86,14 +86,14 @@ use ext_own::{ExtOwn, Ticket, pair, peek, redeem};
 
 fn input(text: &str) -> Result<miril::thir::Program, String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/owned_opaque_moves_input.rs");
-    let apis = new_pipeline::catalog_apis(&[ExtOwn::description()]);
-    new_pipeline::program(&Input::Text { path: &path, text }, &apis).map_err(|e| e.to_string())
+    let apis = frontend::catalog_apis(&[ExtOwn::description()]);
+    frontend::program(&Input::Text { path: &path, text }, &apis).map_err(|e| e.to_string())
 }
 
 fn run_probe(text: &str) -> i32 {
-    let apis = new_pipeline::catalog_apis(&[ExtOwn::description()]);
+    let apis = frontend::catalog_apis(&[ExtOwn::description()]);
     let program = input(text).unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
     let index = module
         .functions
         .iter()

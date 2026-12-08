@@ -53,7 +53,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use miril::diag::{FileId, Severity};
 use mirui::api::ApiDescription;
 
@@ -216,7 +216,7 @@ pub fn run(args: &[String]) -> Result {
     ];
 
     let extra = extension_apis(&root, &extension_files)?;
-    let apis = new_pipeline::catalog_apis(&extra);
+    let apis = frontend::catalog_apis(&extra);
     let mut total = Tally::default();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut out_of_scope = Vec::new();
@@ -792,7 +792,7 @@ fn loaded_files(
     text: Option<&str>,
 ) -> BTreeSet<PathBuf> {
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        new_pipeline::check(&input(root, text), apis)
+        frontend::check(&input(root, text), apis)
     }));
     let mut files = BTreeSet::from([canonical(root)]);
     if let Ok(Ok(out)) = checked {
@@ -893,7 +893,7 @@ fn check_crate(
     // Front end over the whole crate, host root included, so module files
     // see the items the root defines; each diagnostic counts against its file.
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        new_pipeline::check(&input(&krate.root, krate.text.as_deref()), apis)
+        frontend::check(&input(&krate.root, krate.text.as_deref()), apis)
     }));
     match checked {
         Ok(Ok(out)) => {
@@ -926,7 +926,7 @@ fn check_crate(
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let text = krate.module_text();
         let input = input(&krate.root, text.as_deref());
-        let out = new_pipeline::check(&input, apis)?;
+        let out = frontend::check(&input, apis)?;
         if out.diagnostics.has_errors() {
             return Ok::<_, mircc::CompileError>(Some(out));
         }
@@ -1428,7 +1428,7 @@ mod tests {
         );
         write("demos/b.rs", "pub fn h() -> i32 {\n    1\n}\n");
         let group = Group::gallery("gallery", &dir, &work);
-        let apis = new_pipeline::catalog_apis(&[]);
+        let apis = frontend::catalog_apis(&[]);
         let crates = group.crates(&apis);
         let shape: Vec<Vec<String>> = crates
             .iter()
@@ -1487,7 +1487,7 @@ mod tests {
         );
         write("src/panel.rs", "pub fn f() -> i32 {\n    1\n}\n");
         let group = Group::recursive("t", Some(dir.clone()), "");
-        let apis = new_pipeline::catalog_apis(&[]);
+        let apis = frontend::catalog_apis(&[]);
         let crates = group.crates(&apis);
         let shape: Vec<(String, usize)> = crates
             .iter()

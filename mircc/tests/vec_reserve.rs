@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::app::App;
 use mirvm::format::ModuleBuilder;
 use mirvm::runtime::{FnId, VmLimits, VmRuntime};
@@ -36,13 +36,13 @@ fn probe() -> i32 {
 
 #[test]
 fn a_reservation_past_the_heap_budget_fails() {
-    let apis = new_pipeline::catalog_apis(&[]);
+    let apis = frontend::catalog_apis(&[]);
     let input = Input::Text {
         path: std::path::Path::new("vec_reserve.rs"),
         text: SOURCE,
     };
-    let program = new_pipeline::program(&input, &apis).unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let program = frontend::program(&input, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
     let index = module
         .functions
         .iter()

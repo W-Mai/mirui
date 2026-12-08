@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::path::Path as FilePath;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::api::NativeApi;
 use mirui::app::App;
 use mirui::ecs::World;
@@ -168,8 +168,8 @@ fn allocations(f: impl FnOnce()) -> usize {
 /// `source` compiled, with the index of each function named in `names`.
 fn compile(source: &str, names: &[&str]) -> (Vec<u8>, Vec<u16>) {
     let path = FilePath::new(env!("CARGO_MANIFEST_DIR")).join("tests/static_slice_args_input.rs");
-    let apis = new_pipeline::catalog_apis(&[ExtSlices::description()]);
-    let program = new_pipeline::program(
+    let apis = frontend::catalog_apis(&[ExtSlices::description()]);
+    let program = frontend::program(
         &Input::Text {
             path: &path,
             text: source,
@@ -177,7 +177,7 @@ fn compile(source: &str, names: &[&str]) -> (Vec<u8>, Vec<u16>) {
         &apis,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
     let index = |name: &str| {
         module
             .functions
@@ -361,9 +361,9 @@ fn byte_strings_and_large_include_bytes_run_and_cross_native() {
     .unwrap();
 
     let start = std::time::Instant::now();
-    let apis = new_pipeline::catalog_apis(&[ExtSlices::description()]);
-    let program = new_pipeline::program(&Input::File(&src_path), &apis).expect("check");
-    let module = new_pipeline::codegen(&program, &apis).expect("codegen");
+    let apis = frontend::catalog_apis(&[ExtSlices::description()]);
+    let program = frontend::program(&Input::File(&src_path), &apis).expect("check");
+    let module = frontend::codegen(&program, &apis).expect("codegen");
     let elapsed = start.elapsed();
     assert!(
         elapsed.as_secs() < 2,

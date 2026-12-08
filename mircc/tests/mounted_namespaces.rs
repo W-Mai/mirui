@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui_schema::api::*;
 
 static DESC: ApiDescription = ApiDescription {
@@ -36,19 +36,19 @@ static DESC: ApiDescription = ApiDescription {
 .sealed();
 
 fn check(text: &str) -> Result<(), String> {
-    let apis = new_pipeline::catalog_apis(&[&DESC]);
+    let apis = frontend::catalog_apis(&[&DESC]);
     let input = Input::Text {
         path: Path::new("mounted.rs"),
         text,
     };
-    new_pipeline::program(&input, &apis)
+    frontend::program(&input, &apis)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
 
 #[test]
 fn mounted_namespace_types_resolve_at_their_native_path() {
-    let apis = new_pipeline::catalog_apis(&[&DESC]);
+    let apis = frontend::catalog_apis(&[&DESC]);
     let catalog = SliceCatalog(&apis);
     assert_eq!(catalog.mounted_at("mirui", "demo"), Some("mirui_demo"));
     assert_eq!(catalog.mounted_at("mirui", "anim"), None);

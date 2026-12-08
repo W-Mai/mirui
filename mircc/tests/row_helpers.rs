@@ -400,7 +400,7 @@ dual_module!(fn_ptr_value_mod {
 
 #[test]
 fn fn_pointer_uses_value_instance_and_rejects_component_row_args() {
-    use mircc::new_pipeline::{self, Input};
+    use mircc::frontend::{self, Input};
     use std::collections::BTreeMap;
 
     // (a) Taking a fn pointer gets the Value instance and runs identically to native.
@@ -439,7 +439,7 @@ fn fn_pointer_uses_value_instance_and_rejects_component_row_args() {
     // (b) Explicit `fn(&Style) -> i32` annotation: taking a fn pointer compiles
     //     on values, while passing `ctx.style()` to a `fn` pointer is rejected at
     //     compile time with an actionable help.
-    let apis = new_pipeline::catalog_apis(&[]);
+    let apis = frontend::catalog_apis(&[]);
     let empty = BTreeMap::new();
     const STYLE_FP_ERR: &str = r#"
         use mirui::ui::Style;
@@ -454,7 +454,7 @@ fn fn_pointer_uses_value_instance_and_rejects_component_row_args() {
             let _ = fp(ctx.style());
         }
     "#;
-    let err = new_pipeline::program(
+    let err = frontend::program(
         &Input::Virtual {
             root: STYLE_FP_ERR,
             submodules: &empty,
@@ -524,7 +524,7 @@ fn fn_pointer_uses_value_instance_and_rejects_component_row_args() {
             }
         }
     "#;
-    let err = new_pipeline::program(
+    let err = frontend::program(
         &Input::Virtual {
             root: QUERY_FP_ERR_TYPED,
             submodules: &empty,

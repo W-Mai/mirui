@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::app::App;
 use mirvm::error::{TrapCode, VmError};
 use mirvm::format::ModuleBuilder;
@@ -78,7 +78,7 @@ impl<A: FromSlots, B: FromSlots, C: FromSlots> FromSlots for (A, B, C) {
     }
 }
 
-/// Compile `source` with the new pipeline, call its `run` function and hand
+/// Compile `source` with the typed front end, call its `run` function and hand
 /// the runtime and the result slots to `read`.
 fn with_vm<T>(source: &str, read: impl FnOnce(&VmRuntime, Result<Vec<Val>, VmError>) -> T) -> T {
     let empty = BTreeMap::new();
@@ -86,9 +86,9 @@ fn with_vm<T>(source: &str, read: impl FnOnce(&VmRuntime, Result<Vec<Val>, VmErr
         root: source,
         submodules: &empty,
     };
-    let apis = new_pipeline::catalog_apis(&[]);
-    let program = new_pipeline::program(&input, &apis).unwrap_or_else(|e| panic!("{e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let apis = frontend::catalog_apis(&[]);
+    let program = frontend::program(&input, &apis).unwrap_or_else(|e| panic!("{e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{e}"));
     let index = module
         .functions
         .iter()
@@ -995,6 +995,5 @@ fn framework_items_resolve_at_module_paths() {
         root: src,
         submodules: &empty,
     };
-    new_pipeline::program(&input, &new_pipeline::catalog_apis(&[]))
-        .unwrap_or_else(|e| panic!("{e}"));
+    frontend::program(&input, &frontend::catalog_apis(&[])).unwrap_or_else(|e| panic!("{e}"));
 }

@@ -1,5 +1,5 @@
 //! Known gaps of the typed pipeline, one minimal program per file under
-//! `tests/fixtures/new_pipeline_gaps/`. Each file states the gap in its
+//! `tests/fixtures/typed_gaps/`. Each file states the gap in its
 //! header and what conformance requires:
 //!
 //! - `// expect: N`: compiles and `probe()` returns the `i32` `N` in the VM
@@ -9,14 +9,14 @@
 //!   diagnostics do / do not contain `text`.
 //!
 //! Ignored until the gaps are closed; run with
-//! `cargo test -p mircc --test new_pipeline_gaps -- --ignored --nocapture`.
-//! A fixed gap moves to `tests/fixtures/new_pipeline_closed_gaps/`, which
+//! `cargo test -p mircc --test typed_gaps -- --ignored --nocapture`.
+//! A fixed gap moves to `tests/fixtures/typed_closed_gaps/`, which
 //! runs as a regular test.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::app::App;
 use mirvm::format::ModuleBuilder;
 use mirvm::runtime::{FnId, VmRuntime};
@@ -45,9 +45,9 @@ fn header<'a>(source: &'a str, key: &str) -> Option<&'a str> {
 
 /// Compile and run `probe`, returning its `i32` result.
 fn run_probe(path: &Path) -> Result<i32, String> {
-    let apis = new_pipeline::catalog_apis(&[]);
-    let program = new_pipeline::program(&Input::File(path), &apis).map_err(|e| e.to_string())?;
-    let module = new_pipeline::codegen(&program, &apis).map_err(|e| e.to_string())?;
+    let apis = frontend::catalog_apis(&[]);
+    let program = frontend::program(&Input::File(path), &apis).map_err(|e| e.to_string())?;
+    let module = frontend::codegen(&program, &apis).map_err(|e| e.to_string())?;
     let index = module
         .functions
         .iter()
@@ -67,8 +67,8 @@ fn run_probe(path: &Path) -> Result<i32, String> {
 
 /// The rendered diagnostics, or `None` when the program is accepted.
 fn diagnostics(path: &Path) -> Option<String> {
-    let apis = new_pipeline::catalog_apis(&[]);
-    new_pipeline::program(&Input::File(path), &apis)
+    let apis = frontend::catalog_apis(&[]);
+    frontend::program(&Input::File(path), &apis)
         .err()
         .map(|e| e.to_string())
 }
@@ -139,14 +139,14 @@ fn run_dir(dir: &str) -> usize {
 
 #[test]
 #[ignore = "known gaps of the typed pipeline; run with --ignored"]
-fn new_pipeline_gaps() {
-    let open = run_dir("new_pipeline_gaps");
+fn typed_gaps() {
+    let open = run_dir("typed_gaps");
     assert_eq!(open, 0, "{open} gaps open");
 }
 
 /// Closed gaps, kept as regression tests.
 #[test]
-fn new_pipeline_closed_gaps() {
-    let open = run_dir("new_pipeline_closed_gaps");
+fn typed_closed_gaps() {
+    let open = run_dir("typed_closed_gaps");
     assert_eq!(open, 0, "{open} closed gaps reopened");
 }

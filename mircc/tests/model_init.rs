@@ -4,7 +4,7 @@
 
 use mircc::codegen::ops::Op;
 use mircc::codegen::{ModelSlots, Models};
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 
 const SOURCE: &str = r#"
 use mirui::prelude::*;
@@ -40,8 +40,8 @@ fn init_stores_what_new_returns() {
         root: SOURCE,
         submodules: &empty,
     };
-    let apis = new_pipeline::catalog_apis(&[]);
-    let program = new_pipeline::program(&input, &apis).expect("front end");
+    let apis = frontend::catalog_apis(&[]);
+    let program = frontend::program(&input, &apis).expect("front end");
     let mut models = Models {
         init_fns: true,
         ..Default::default()
@@ -54,7 +54,7 @@ fn init_stores_what_new_returns() {
             ..Default::default()
         },
     );
-    let module = new_pipeline::codegen_with_models(&program, &apis, &models).expect("codegen");
+    let module = frontend::codegen_with_models(&program, &apis, &models).expect("codegen");
     let init = usize::from(module.model_inits["Profile"]);
     let f = &module.functions[init];
     assert_eq!(f.name, "Profile#init");

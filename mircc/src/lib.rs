@@ -20,10 +20,10 @@ pub mod codegen;
 #[doc(hidden)]
 mod const_native;
 pub mod error;
+pub mod frontend;
 pub mod graph;
 pub mod layout;
 pub mod lower;
-pub mod new_pipeline;
 #[cfg(feature = "pack")]
 pub mod pack;
 pub mod subset;
@@ -94,7 +94,7 @@ impl Compiler {
         let empty = BTreeMap::new();
         self.finish_compile(
             &program,
-            new_pipeline::Input::Virtual {
+            frontend::Input::Virtual {
                 root: source,
                 submodules: &empty,
             },
@@ -107,7 +107,7 @@ impl Compiler {
         if let Some(name) = &self.module_name {
             program.root_name = name.clone();
         }
-        self.finish_compile(&program, new_pipeline::Input::File(path.as_ref()))
+        self.finish_compile(&program, frontend::Input::File(path.as_ref()))
     }
 
     /// Compile an in-memory multi-file module graph (`rs <-> rs`) into `MRVM` + `.bind.rs`.
@@ -120,7 +120,7 @@ impl Compiler {
         let program = graph::load_program_virtual(name, root_source, submodules)?;
         self.finish_compile(
             &program,
-            new_pipeline::Input::Virtual {
+            frontend::Input::Virtual {
                 root: root_source,
                 submodules,
             },
@@ -148,17 +148,17 @@ impl Compiler {
     ) -> Result<CompiledSummary, CompileError> {
         let path = path.as_ref();
         let program = graph::load_program_text(path, text)?;
-        let out = self.finish_compile(&program, new_pipeline::Input::Text { path, text })?;
+        let out = self.finish_compile(&program, frontend::Input::Text { path, text })?;
         Ok(out.summary)
     }
 
     fn finish_compile(
         &self,
         program: &graph::ProgramIr,
-        input: new_pipeline::Input<'_>,
+        input: frontend::Input<'_>,
     ) -> Result<CompileOutput, CompileError> {
-        let apis = new_pipeline::catalog_apis(&self.native_apis);
-        let typed = new_pipeline::program(&input, &apis)?;
+        let apis = frontend::catalog_apis(&self.native_apis);
+        let typed = frontend::program(&input, &apis)?;
         let lowered = lower::lower_program_typed(
             program,
             lower::Typed {
