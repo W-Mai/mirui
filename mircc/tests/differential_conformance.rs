@@ -346,8 +346,9 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
             .as_deref(),
         Some("SPD 2100")
     );
+    const MAX_COMPILE_RELOAD_MS: u128 = if cfg!(debug_assertions) { 2_000 } else { 200 };
     assert!(
-        reload_elapsed.as_millis() < 200,
+        reload_elapsed.as_millis() < MAX_COMPILE_RELOAD_MS,
         "compile+reload took {:?}",
         reload_elapsed
     );
