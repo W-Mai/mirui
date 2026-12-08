@@ -346,6 +346,14 @@ impl<'a> Cx<'a> {
             Ty::Cow(t) => format!("Cow<'static, [{}]>", self.ty_name(t)),
             Ty::ModelList(t, true) => format!("ModelListHandle<{}>", self.ty_name(t)),
             Ty::ModelList(t, false) => format!("ModelList<{}>", self.ty_name(t)),
+            Ty::ModelMap(k, v, true) => {
+                format!("ModelMapHandle<{}, {}>", self.ty_name(k), self.ty_name(v))
+            }
+            Ty::ModelMap(k, v, false) => {
+                format!("ModelMap<{}, {}>", self.ty_name(k), self.ty_name(v))
+            }
+            Ty::ModelSet(k, true) => format!("ModelSetHandle<{}>", self.ty_name(k)),
+            Ty::ModelSet(k, false) => format!("ModelSet<{}>", self.ty_name(k)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty_name(a), self.ty_name(b)),
             other => other.to_string(),
         }
@@ -549,11 +557,15 @@ impl<'a> Cx<'a> {
                 continue;
             };
             for field in adt.variants.iter().flat_map(|v| &v.fields) {
-                if let Ty::ModelList(item, _) = &field.ty
-                    && let Ty::Adt(item_id) = **item
-                    && self.dynamic_models.insert(item_id)
-                {
-                    queue.push_back(item_id);
+                match &field.ty {
+                    Ty::ModelList(item, _) | Ty::ModelMap(_, item, _) => {
+                        if let Ty::Adt(item_id) = **item
+                            && self.dynamic_models.insert(item_id)
+                        {
+                            queue.push_back(item_id);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -566,7 +578,7 @@ impl<'a> Cx<'a> {
                 .flat_map(|adt| adt.variants.iter().flat_map(|v| &v.fields))
                 .filter_map(|f| match &f.ty {
                     Ty::Adt(child) if self.krate.def(*child).attrs.model => Some(*child),
-                    Ty::ModelList(item, _) => match **item {
+                    Ty::ModelList(item, _) | Ty::ModelMap(_, item, _) => match **item {
                         Ty::Adt(child) if self.krate.def(child).attrs.model => Some(child),
                         _ => None,
                     },
@@ -603,7 +615,9 @@ impl<'a> Cx<'a> {
             Ty::Extern(e) => e.desc.derives.contains(mirui_schema::api::Derives::COPY),
             // A handle names a registered instance; a prepared local owns one.
             Ty::Model(m) => !m.prepared,
-            Ty::ModelList(_, handle) => *handle,
+            Ty::ModelList(_, handle) | Ty::ModelMap(_, _, handle) | Ty::ModelSet(_, handle) => {
+                *handle
+            }
             Ty::Adt(_) | Ty::Generic(..) => self.implements(ty, "Copy"),
             Ty::Opaque(_) => self.bound_implements(ty, "Copy"),
             _ => false,
@@ -633,6 +647,157 @@ impl<'a> Cx<'a> {
                 None => false,
             },
             _ => false,
+        }
+    }
+
+    /// Whether `ty` is a valid `Ord` key type for `ModelMap<K, M>` / `ModelSet<K>`.
+    /// Emits an actionable diagnostic and returns `false` when unsupported.
+    pub(crate) fn validate_collection_key_ty(
+        &mut self,
+        collection_name: &str,
+        ty: &Ty,
+        span: Span,
+    ) -> bool {
+        if matches!(ty, Ty::Error | Ty::Infer(_) | Ty::Param(_) | Ty::Opaque(_)) {
+            return true;
+        }
+        match self.count_collection_key_parts(ty, 0) {
+            Ok(0) => {
+                let shown = self.ty_name(ty);
+                self.diags.push(
+                    Diagnostic::error(
+                        codes::UNKNOWN_TYPE,
+                        span,
+                        format!("`{collection_name}` key type `{shown}` has no key components"),
+                    )
+                    .help(
+                        "use a non-empty `Ord` key such as `i32`, `u64`, `String`, `Fixed`, or a fieldless `#[derive(Ord)]` enum",
+                    ),
+                );
+                false
+            }
+            Ok(n) if n > 16 => {
+                let shown = self.ty_name(ty);
+                self.diags.push(
+                    Diagnostic::error(
+                        codes::UNKNOWN_TYPE,
+                        span,
+                        format!(
+                            "`{collection_name}` key type `{shown}` has {n} key components (limit 16)"
+                        ),
+                    )
+                    .help("reduce the number of fields in the composite key to at most 16"),
+                );
+                false
+            }
+            Ok(_) => true,
+            Err((msg, help)) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        codes::UNKNOWN_TYPE,
+                        span,
+                        format!("invalid `{collection_name}` key type: {msg}"),
+                    )
+                    .help(help),
+                );
+                false
+            }
+        }
+    }
+
+    fn count_collection_key_parts(
+        &mut self,
+        ty: &Ty,
+        depth: u32,
+    ) -> Result<usize, (String, String)> {
+        if depth > 16 {
+            return Err((
+                "key type nests too deeply".into(),
+                "use a flat scalar, `Fixed`, `String`, fieldless `enum`, or small tuple key".into(),
+            ));
+        }
+        match ty {
+            Ty::Error | Ty::Infer(_) | Ty::Param(_) | Ty::Opaque(_) => Ok(1),
+            Ty::Bool | Ty::Char | Ty::Int(_) | Ty::String => Ok(1),
+            Ty::Extern(x) if x.desc.name == "Fixed" => Ok(1),
+            Ty::Float(f) => Err((
+                format!(
+                    "floating-point type `{}` does not implement `Ord`",
+                    f.name()
+                ),
+                "use an integer, `Fixed`, `String`, or fieldless `#[derive(Ord)]` enum key instead"
+                    .into(),
+            )),
+            Ty::Tuple(ts) => {
+                if ts.is_empty() {
+                    return Err((
+                        "unit `()` is not a valid collection key".into(),
+                        "use a non-empty `Ord` key such as `i32`, `u64`, `String`, `Fixed`, or a fieldless `#[derive(Ord)]` enum".into(),
+                    ));
+                }
+                let mut total = 0usize;
+                for t in ts {
+                    total += self.count_collection_key_parts(t, depth + 1)?;
+                }
+                Ok(total)
+            }
+            Ty::Adt(id) => {
+                let Some(adt) = self.adt(*id).cloned() else {
+                    return Err((
+                        format!("unknown type `{}`", self.ty_name(ty)),
+                        "define the key type as a fieldless `#[derive(Ord)]` enum or composite struct".into(),
+                    ));
+                };
+                if adt.is_model {
+                    return Err((
+                        format!("`#[model]` struct `{}` cannot be used as a collection key", adt.name),
+                        "use an `Ord` value key (`i32`, `u64`, `String`, `Fixed`, or a fieldless `enum`) instead".into(),
+                    ));
+                }
+                if !self.implements(ty, "Ord") {
+                    return Err((
+                        format!("type `{}` does not implement `Ord`", adt.name),
+                        format!(
+                            "add `#[derive(PartialEq, Eq, PartialOrd, Ord)]` to `{}`",
+                            adt.name
+                        ),
+                    ));
+                }
+                match adt.kind {
+                    AdtKind::Enum => {
+                        if adt.variants.iter().all(|v| v.fields.is_empty()) {
+                            Ok(1)
+                        } else {
+                            Err((
+                                format!("enum `{}` has variants with payload fields", adt.name),
+                                "collection enum keys must be fieldless (unit-variant) enums"
+                                    .into(),
+                            ))
+                        }
+                    }
+                    AdtKind::Struct => {
+                        let fields = &adt.variants[0].fields;
+                        if fields.is_empty() {
+                            return Err((
+                                format!("empty struct `{}` has no key components", adt.name),
+                                "add at least one `Ord` key field or use a scalar / unit `enum` key".into(),
+                            ));
+                        }
+                        let mut total = 0usize;
+                        for f in fields {
+                            total += self.count_collection_key_parts(&f.ty, depth + 1)?;
+                        }
+                        Ok(total)
+                    }
+                }
+            }
+            _ => {
+                let shown = self.ty_name(ty);
+                Err((
+                    format!("`{shown}` is not a supported key type"),
+                    "supported keys are `bool`, integers (`i8..i64`, `isize`, `u8..u64`, `usize`), `char`, `Fixed`, `String`, fieldless `#[derive(Ord)]` enums, and tuples/structs of up to 16 of those".into(),
+                ))
+            }
         }
     }
 
@@ -771,6 +936,24 @@ impl<'a> Cx<'a> {
                                 Ty::Option(Box::new(Ty::ModelList(item, true)))
                             } else {
                                 Ty::ModelList(item, true)
+                            };
+                        }
+                        if let Ty::ModelMap(key, item, _) = ty {
+                            return if owned {
+                                Ty::ModelMap(key, item, false)
+                            } else if optional {
+                                Ty::Option(Box::new(Ty::ModelMap(key, item, true)))
+                            } else {
+                                Ty::ModelMap(key, item, true)
+                            };
+                        }
+                        if let Ty::ModelSet(key, _) = ty {
+                            return if owned {
+                                Ty::ModelSet(key, false)
+                            } else if optional {
+                                Ty::Option(Box::new(Ty::ModelSet(key, true)))
+                            } else {
+                                Ty::ModelSet(key, true)
                             };
                         }
                         if !matches!(&ty, Ty::Adt(a) if self.krate.def(*a).attrs.model)
@@ -995,6 +1178,49 @@ impl<'a> Cx<'a> {
                         return Ty::Error;
                     }
                     Ty::ModelList(Box::new(item), matches!(lang, Lang::ModelListHandle))
+                }
+                Lang::ModelMap | Lang::ModelMapHandle => {
+                    if !want(2, self, &args) {
+                        return Ty::Error;
+                    }
+                    let key = args[0].clone();
+                    let item = args[1].clone();
+                    if !self.validate_collection_key_ty("ModelMap", &key, span) {
+                        return Ty::Error;
+                    }
+                    if !matches!(
+                        &item,
+                        Ty::Adt(a) if self.krate.def(*a).attrs.model
+                    ) && !matches!(
+                        &item,
+                        Ty::Error | Ty::Infer(_) | Ty::Param(_) | Ty::Opaque(_)
+                    ) {
+                        let shown = self.ty_name(&item);
+                        self.diags.push(
+                            Diagnostic::error(
+                                codes::UNKNOWN_TYPE,
+                                span,
+                                format!("`ModelMap` value type `{shown}` must be a `#[model]` struct of this module"),
+                            )
+                            .help("annotate the value struct with `#[model]` or store key-only data in a `ModelSet<K>`"),
+                        );
+                        return Ty::Error;
+                    }
+                    Ty::ModelMap(
+                        Box::new(key),
+                        Box::new(item),
+                        matches!(lang, Lang::ModelMapHandle),
+                    )
+                }
+                Lang::ModelSet | Lang::ModelSetHandle => {
+                    if !want(1, self, &args) {
+                        return Ty::Error;
+                    }
+                    let key = args[0].clone();
+                    if !self.validate_collection_key_ty("ModelSet", &key, span) {
+                        return Ty::Error;
+                    }
+                    Ty::ModelSet(Box::new(key), matches!(lang, Lang::ModelSetHandle))
                 }
                 Lang::Range(inclusive) => {
                     if want(1, self, &args) {
@@ -1404,8 +1630,9 @@ impl<'a> Cx<'a> {
             | Ty::Vec(t)
             | Ty::Cow(t)
             | Ty::ModelList(t, _)
+            | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => self.note_adts(t),
-            Ty::Result(a, b) => {
+            Ty::Result(a, b) | Ty::ModelMap(a, b, _) => {
                 self.note_adts(a);
                 self.note_adts(b);
             }
@@ -1452,6 +1679,26 @@ impl<'a> Cx<'a> {
                                 codes::UNKNOWN_TYPE,
                                 fspan,
                                 "`ModelList` fields must be declared as `model!(owned ModelList<Item>)` on a `#[model]` struct",
+                            );
+                        }
+                    }
+                    if matches!(ty, Ty::ModelMap(_, _, false)) {
+                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if m.mac.path.is_ident("model"));
+                        if !is_model_struct || !is_owned_macro {
+                            cx.error(
+                                codes::UNKNOWN_TYPE,
+                                fspan,
+                                "`ModelMap` fields must be declared as `model!(owned ModelMap<K, Item>)` on a `#[model]` struct",
+                            );
+                        }
+                    }
+                    if matches!(ty, Ty::ModelSet(_, false)) {
+                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if m.mac.path.is_ident("model"));
+                        if !is_model_struct || !is_owned_macro {
+                            cx.error(
+                                codes::UNKNOWN_TYPE,
+                                fspan,
+                                "`ModelSet` fields must be declared as `model!(owned ModelSet<K>)` on a `#[model]` struct",
                             );
                         }
                     }

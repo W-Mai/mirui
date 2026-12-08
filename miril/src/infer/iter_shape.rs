@@ -716,6 +716,9 @@ fn is_value_chain(e: &syn::Expr) -> bool {
     let Some(last) = calls.last() else {
         return false;
     };
+    if calls.len() == 1 && matches!(last.name.as_str(), "values" | "entries") {
+        return false;
+    }
     let outer_ok = super::iter::ADAPTERS.contains(&last.name.as_str())
         || super::iter::SOURCES.contains(&last.name.as_str());
     let inner_ok = calls

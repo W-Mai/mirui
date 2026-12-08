@@ -200,6 +200,12 @@ impl FnCx<'_, '_> {
             if let Ty::ModelList(item, handle) = t {
                 return self.model_list_method(cur, *item, handle, name, args, expected, span);
             }
+            if let Ty::ModelMap(key, item, handle) = t {
+                return self.model_map_method(cur, *key, *item, handle, name, args, expected, span);
+            }
+            if let Ty::ModelSet(key, handle) = t {
+                return self.model_set_method(cur, *key, handle, name, args, expected, span);
+            }
             if let Some(e) = self.lang_method(
                 cur.clone(),
                 &t,
@@ -374,6 +380,20 @@ impl FnCx<'_, '_> {
                         return mk(
                             ExprKind::Field(Box::new(cur), i as u32),
                             Ty::ModelList(item, true),
+                            span,
+                        );
+                    }
+                    if let Ty::ModelMap(key, item, _) = ty {
+                        return mk(
+                            ExprKind::Field(Box::new(cur), i as u32),
+                            Ty::ModelMap(key, item, true),
+                            span,
+                        );
+                    }
+                    if let Ty::ModelSet(key, _) = ty {
+                        return mk(
+                            ExprKind::Field(Box::new(cur), i as u32),
+                            Ty::ModelSet(key, true),
                             span,
                         );
                     }
@@ -1250,6 +1270,1363 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Check a borrowed key argument for `ModelMap` / `ModelSet` lookups
+    /// (`get`, `get_mut`, `contains_key`, `contains`, `remove`). Accepts `&K`,
+    /// and when `K == String` accepts `&str` / `&String`.
+    fn check_collection_borrowed_key(&mut self, arg: &syn::Expr, key: &Ty) -> Expr {
+        let key = self.shallow(key);
+        if key == Ty::String {
+            let str_ref = Ty::Ref(false, Box::new(Ty::Str));
+            self.expr_coerce(arg, &str_ref)
+        } else {
+            let key_ref = Ty::Ref(false, Box::new(key));
+            self.expr_coerce(arg, &key_ref)
+        }
+    }
+
+    /// Whether `recv` refers to a live owned collection field on a `#[model]`
+    /// (as opposed to a staged local variable inside `Model::new()`).
+    fn is_live_collection_field(&self, recv: &Expr, handle: bool) -> bool {
+        if handle {
+            return false;
+        }
+        let is_live_model_expr = |e: &Expr| -> bool {
+            let ty = self.shallow(&e.ty);
+            if matches!(ty, Ty::Ref(..)) && self.cx.is_model_ty(ty.peel_refs()) {
+                return true;
+            }
+            if let ExprKind::Deref(inner) = &e.kind {
+                let ity = self.shallow(&inner.ty);
+                return matches!(ity, Ty::Ref(..)) && self.cx.is_model_ty(ity.peel_refs());
+            }
+            false
+        };
+        match &recv.kind {
+            ExprKind::Field(base, _) => is_live_model_expr(base),
+            ExprKind::Deref(inner) => match &inner.kind {
+                ExprKind::Field(base, _) => is_live_model_expr(base),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn check_collection_mut(
+        &mut self,
+        recv: &Expr,
+        handle: bool,
+        is_live_field: bool,
+        kind_label: &str,
+        type_label: &str,
+        name: &str,
+        span: Span,
+    ) -> bool {
+        if handle {
+            return true;
+        }
+        if is_live_field {
+            let reason = match &recv.kind {
+                ExprKind::Deref(inner)
+                    if matches!(self.vars.shallow(&inner.ty), Ty::Ref(false, _)) =>
+                {
+                    Some(format!("cannot mutate an owned {kind_label} through `&`"))
+                }
+                ExprKind::Field(base, _) => match &base.kind {
+                    ExprKind::Deref(inner)
+                        if matches!(self.vars.shallow(&inner.ty), Ty::Ref(false, _)) =>
+                    {
+                        Some("cannot mutate an owned model field through `&self`".to_string())
+                    }
+                    _ => self.immutable_reason(base),
+                },
+                _ => self.immutable_reason(recv),
+            };
+            if let Some(reason) = reason {
+                self.error(
+                    codes::IMMUTABLE_ASSIGN,
+                    span,
+                    format!("cannot call mutating method `{name}` on owned {kind_label}: {reason}"),
+                );
+                return false;
+            }
+            return true;
+        }
+        if let Some(reason) = self.immutable_reason(recv) {
+            self.error(
+                codes::IMMUTABLE_ASSIGN,
+                span,
+                format!("cannot call mutating method `{name}` on `{type_label}`: {reason}"),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Methods of `ModelMap<K, M>` (live owned field or staged local) and
+    /// `ModelMapHandle<K, M>` (`parent.map()`, `model!(ModelMap<K, M>)`).
+    #[allow(clippy::too_many_arguments)]
+    fn model_map_method(
+        &mut self,
+        recv: Expr,
+        key: Ty,
+        item: Ty,
+        handle: bool,
+        name: &str,
+        args: &[&syn::Expr],
+        _expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let is_live_field = self.is_live_collection_field(&recv, handle);
+        let is_live = handle || is_live_field;
+        let check_arity = |cx: &mut Self, want: usize| -> bool {
+            if args.len() != want {
+                cx.discard_args(args.iter().copied());
+                cx.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "`{name}` takes {want} argument{}, {} supplied",
+                        if want == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                );
+                false
+            } else {
+                true
+            }
+        };
+
+        if !is_live {
+            match name {
+                "into" if args.is_empty() => return recv,
+                "len" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelMap::staged_len".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                }
+                "is_empty" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    let len = mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelMap::staged_len".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                    let zero = mk(ExprKind::Lit(Lit::Int(0)), Ty::usize(), span);
+                    return mk(
+                        ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(zero)),
+                        Ty::Bool,
+                        span,
+                    );
+                }
+                "capacity" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelMap::staged_capacity".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                }
+                "reserve" => {
+                    if !check_arity(self, 1)
+                        || !self.check_collection_mut(
+                            &recv,
+                            handle,
+                            is_live_field,
+                            "model map",
+                            "ModelMap",
+                            name,
+                            span,
+                        )
+                    {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let r = self.autoref(recv, true);
+                    let add = self.expr_coerce(args[0], &Ty::usize());
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelMap::staged_reserve".into()),
+                            args: vec![r, add],
+                        },
+                        Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                        span,
+                    );
+                }
+                "try_insert" | "insert" => {
+                    if !check_arity(self, 2)
+                        || !self.check_collection_mut(
+                            &recv,
+                            handle,
+                            is_live_field,
+                            "model map",
+                            "ModelMap",
+                            name,
+                            span,
+                        )
+                    {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                    let r = self.autoref(recv, true);
+                    let k = self.expr_coerce(args[0], &key);
+                    let v = self.expr_coerce(args[1], &item);
+                    let key = self.shallow(&key);
+                    let item = self.shallow(&item);
+                    let ok_ty = Ty::Tuple(vec![id_ty, Ty::Option(Box::new(item.clone()))]);
+                    let err_tuple = Ty::Tuple(vec![err_ty, key, item]);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelMap::staged_try_insert".into()),
+                            args: vec![r, k, v],
+                        },
+                        Ty::Result(Box::new(ok_ty), Box::new(err_tuple)),
+                        span,
+                    );
+                }
+                "clear" => {
+                    if !check_arity(self, 0)
+                        || !self.check_collection_mut(
+                            &recv,
+                            handle,
+                            is_live_field,
+                            "model map",
+                            "ModelMap",
+                            name,
+                            span,
+                        )
+                    {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, true);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelMap::staged_clear".into()),
+                            args: vec![r],
+                        },
+                        Ty::Unit,
+                        span,
+                    );
+                }
+                _ => {
+                    let shown = self.show(&Ty::ModelMap(Box::new(key), Box::new(item), false));
+                    self.discard_args(args.iter().copied());
+                    self.error(
+                        codes::NO_METHOD,
+                        span,
+                        format!("no method named `{name}` found for `{shown}`"),
+                    );
+                    return err_expr(span);
+                }
+            }
+        }
+
+        // Live `ModelMap` (either a `ModelMapHandle<K, M>` or `self.map` on a live model).
+        let map_handle_ty = Ty::ModelMap(Box::new(key.clone()), Box::new(item.clone()), true);
+        let mut map_handle = recv.clone();
+        while let Ty::Ref(_, inner) = self.shallow(&map_handle.ty) {
+            let inner_ty = *inner;
+            let sp = map_handle.span;
+            map_handle = mk(ExprKind::Deref(Box::new(map_handle)), inner_ty, sp);
+        }
+        map_handle.ty = map_handle_ty.clone();
+        match name {
+            "clone" if handle => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                map_handle
+            }
+            "len" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::len".into()),
+                        args: vec![map_handle],
+                    },
+                    Ty::usize(),
+                    span,
+                )
+            }
+            "is_empty" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::is_empty".into()),
+                        args: vec![map_handle],
+                    },
+                    Ty::Bool,
+                    span,
+                )
+            }
+            "capacity" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::capacity".into()),
+                        args: vec![map_handle],
+                    },
+                    Ty::usize(),
+                    span,
+                )
+            }
+            "reserve" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let add = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::reserve".into()),
+                        args: vec![map_handle, add],
+                    },
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                    span,
+                )
+            }
+            "contains_key" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let k = self.check_collection_borrowed_key(args[0], &key);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::contains_key".into()),
+                        args: vec![map_handle, k],
+                    },
+                    Ty::Bool,
+                    span,
+                )
+            }
+            "get" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let k = self.check_collection_borrowed_key(args[0], &key);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::get".into()),
+                        args: vec![map_handle, k],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(false, Box::new(item)))),
+                    span,
+                )
+            }
+            "get_mut" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let k = self.check_collection_borrowed_key(args[0], &key);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::get".into()),
+                        args: vec![map_handle, k],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(true, Box::new(item)))),
+                    span,
+                )
+            }
+            "get_by_id" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let id = self.expr_coerce(args[0], &id_ty);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::get_by_id".into()),
+                        args: vec![map_handle, id],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(false, Box::new(item)))),
+                    span,
+                )
+            }
+            "get_by_id_mut" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let id = self.expr_coerce(args[0], &id_ty);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::get_by_id".into()),
+                        args: vec![map_handle, id],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(true, Box::new(item)))),
+                    span,
+                )
+            }
+            "id_of" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let item_ref = self.expr_coerce(args[0], &Ty::Ref(false, Box::new(item)));
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::id_of".into()),
+                        args: vec![map_handle, item_ref],
+                    },
+                    Ty::Option(Box::new(id_ty)),
+                    span,
+                )
+            }
+            "key_at" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let idx = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::key_at".into()),
+                        args: vec![map_handle, idx],
+                    },
+                    Ty::Option(Box::new(key)),
+                    span,
+                )
+            }
+            "value_at" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let idx = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::value_at".into()),
+                        args: vec![map_handle, idx],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(false, Box::new(item)))),
+                    span,
+                )
+            }
+            "value_at_mut" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let idx = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::value_at".into()),
+                        args: vec![map_handle, idx],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(true, Box::new(item)))),
+                    span,
+                )
+            }
+            "keys" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::keys".into()),
+                        args: vec![map_handle],
+                    },
+                    Ty::Vec(Box::new(key)),
+                    span,
+                )
+            }
+            "values" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::values".into()),
+                        args: vec![map_handle],
+                    },
+                    Ty::Vec(Box::new(Ty::Ref(false, Box::new(item)))),
+                    span,
+                )
+            }
+            "entries" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::entries".into()),
+                        args: vec![map_handle],
+                    },
+                    Ty::Vec(Box::new(Ty::Tuple(vec![
+                        key,
+                        Ty::Ref(false, Box::new(item)),
+                    ]))),
+                    span,
+                )
+            }
+            "items" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                let items_ty = self.mirui_extern_ty("ListItems", span);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::items".into()),
+                        args: vec![map_handle],
+                    },
+                    items_ty,
+                    span,
+                )
+            }
+            "try_insert" | "insert" => {
+                if !check_arity(self, 2)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let k = self.expr_coerce(args[0], &key);
+                let v = self.expr_coerce(args[1], &item);
+                let key = self.shallow(&key);
+                let item = self.shallow(&item);
+                let ok_ty = Ty::Tuple(vec![id_ty, Ty::Option(Box::new(item.clone()))]);
+                let err_tuple = Ty::Tuple(vec![err_ty, key, item]);
+                let intr = if name == "insert" {
+                    "ModelMap::insert"
+                } else {
+                    "ModelMap::try_insert"
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic(intr.into()),
+                        args: vec![map_handle, k, v],
+                    },
+                    Ty::Result(Box::new(ok_ty), Box::new(err_tuple)),
+                    span,
+                )
+            }
+            "remove" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let k = self.check_collection_borrowed_key(args[0], &key);
+                let opt = Ty::Option(Box::new(item));
+                let ret = if handle {
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    Ty::Result(Box::new(opt), Box::new(err_ty))
+                } else {
+                    opt
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::remove".into()),
+                        args: vec![map_handle, k],
+                    },
+                    ret,
+                    span,
+                )
+            }
+            "clear" => {
+                if !check_arity(self, 0)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let ret = if handle {
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty))
+                } else {
+                    Ty::Unit
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::clear".into()),
+                        args: vec![map_handle],
+                    },
+                    ret,
+                    span,
+                )
+            }
+            "retain" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model map",
+                        "ModelMap",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let sp = proc_macro2::Span::call_site();
+                let key_ident = self.fresh_ident("key");
+                let item_ident = self.fresh_ident("item");
+                let pred = match super::builtin::inline_call(
+                    args[0],
+                    &[quote::quote!(#key_ident), quote::quote!(#item_ident)],
+                    sp,
+                ) {
+                    Ok(e) => e,
+                    Err(m) => return self.closure_arg_error(span, m),
+                };
+                let map_ident = self.fresh_ident("map");
+                let entries_ident = self.fresh_ident("entries");
+                let entries_ty = Ty::Vec(Box::new(Ty::Tuple(vec![
+                    key.clone(),
+                    Ty::Ref(false, Box::new(item.clone())),
+                ])));
+                let keep_ty = Ty::Vec(Box::new(Ty::Bool));
+                let keep_syn: syn::Expr = match syn::parse2(quote::quote_spanned!(sp=> {
+                    let __len: usize = #entries_ident.len();
+                    let mut __keep: Vec<bool> = Vec::with_capacity(__len);
+                    let mut __i: usize = 0;
+                    while __i < __len {
+                        let #key_ident = &#entries_ident[__i].0;
+                        let #item_ident = #entries_ident[__i].1;
+                        let __ok: bool = #pred;
+                        __keep.push(__ok);
+                        __i += 1;
+                    }
+                    __keep
+                })) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.error(
+                            codes::UNSUPPORTED_EXPR,
+                            span,
+                            format!("internal expansion error: {e}"),
+                        );
+                        return err_expr(span);
+                    }
+                };
+                let ret = if handle {
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty))
+                } else {
+                    Ty::Unit
+                };
+                self.scopes.push(Vec::new());
+                let (bind_map, map_local) = self.temp_stmt(&map_ident, map_handle, false);
+                let entries_call = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::entries".into()),
+                        args: vec![mk(ExprKind::Local(map_local), map_handle_ty.clone(), span)],
+                    },
+                    entries_ty,
+                    span,
+                );
+                let (bind_entries, _) = self.temp_stmt(&entries_ident, entries_call, false);
+                let keep = self.expr_coerce(&keep_syn, &keep_ty);
+                self.scopes.pop();
+                let retain_call = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::retain".into()),
+                        args: vec![mk(ExprKind::Local(map_local), map_handle_ty, span), keep],
+                    },
+                    ret.clone(),
+                    span,
+                );
+                mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![bind_map, bind_entries],
+                        tail: Some(Box::new(retain_call)),
+                    }),
+                    ret,
+                    span,
+                )
+            }
+            "for_each" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let sp = proc_macro2::Span::call_site();
+                let key_ident = self.fresh_ident("key");
+                let item_ident = self.fresh_ident("item");
+                let body = match super::builtin::inline_call(
+                    args[0],
+                    &[quote::quote!(#key_ident), quote::quote!(#item_ident)],
+                    sp,
+                ) {
+                    Ok(e) => e,
+                    Err(m) => return self.closure_arg_error(span, m),
+                };
+                let entries_ident = self.fresh_ident("entries");
+                let entries_ty = Ty::Vec(Box::new(Ty::Tuple(vec![
+                    key.clone(),
+                    Ty::Ref(false, Box::new(item.clone())),
+                ])));
+                let loop_syn: syn::Expr = match syn::parse2(quote::quote_spanned!(sp=> {
+                    let __len: usize = #entries_ident.len();
+                    let mut __i: usize = 0;
+                    while __i < __len {
+                        let #key_ident = &#entries_ident[__i].0;
+                        let #item_ident = #entries_ident[__i].1;
+                        #body;
+                        __i += 1;
+                    }
+                })) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.error(
+                            codes::UNSUPPORTED_EXPR,
+                            span,
+                            format!("internal expansion error: {e}"),
+                        );
+                        return err_expr(span);
+                    }
+                };
+                self.scopes.push(Vec::new());
+                let entries_call = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::entries".into()),
+                        args: vec![map_handle],
+                    },
+                    entries_ty,
+                    span,
+                );
+                let (bind_entries, _) = self.temp_stmt(&entries_ident, entries_call, false);
+                let loop_expr = self.expr_coerce(&loop_syn, &Ty::Unit);
+                self.scopes.pop();
+                mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![bind_entries],
+                        tail: Some(Box::new(loop_expr)),
+                    }),
+                    Ty::Unit,
+                    span,
+                )
+            }
+            _ => {
+                let shown = self.show(&map_handle_ty);
+                self.discard_args(args.iter().copied());
+                self.error(
+                    codes::NO_METHOD,
+                    span,
+                    format!("no method named `{name}` found for `{shown}`"),
+                );
+                err_expr(span)
+            }
+        }
+    }
+
+    /// Methods of `ModelSet<K>` (live owned field or staged local) and
+    /// `ModelSetHandle<K>` (`parent.set()`, `model!(ModelSet<K>)`).
+    #[allow(clippy::too_many_arguments)]
+    fn model_set_method(
+        &mut self,
+        recv: Expr,
+        key: Ty,
+        handle: bool,
+        name: &str,
+        args: &[&syn::Expr],
+        _expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let is_live_field = self.is_live_collection_field(&recv, handle);
+        let is_live = handle || is_live_field;
+        let check_arity = |cx: &mut Self, want: usize| -> bool {
+            if args.len() != want {
+                cx.discard_args(args.iter().copied());
+                cx.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "`{name}` takes {want} argument{}, {} supplied",
+                        if want == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                );
+                false
+            } else {
+                true
+            }
+        };
+
+        if !is_live {
+            match name {
+                "into" if args.is_empty() => return recv,
+                "len" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelSet::staged_len".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                }
+                "is_empty" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    let len = mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelSet::staged_len".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                    let zero = mk(ExprKind::Lit(Lit::Int(0)), Ty::usize(), span);
+                    return mk(
+                        ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(zero)),
+                        Ty::Bool,
+                        span,
+                    );
+                }
+                "capacity" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelSet::staged_capacity".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                }
+                "reserve" => {
+                    if !check_arity(self, 1)
+                        || !self.check_collection_mut(
+                            &recv,
+                            handle,
+                            is_live_field,
+                            "model set",
+                            "ModelSet",
+                            name,
+                            span,
+                        )
+                    {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let r = self.autoref(recv, true);
+                    let add = self.expr_coerce(args[0], &Ty::usize());
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelSet::staged_reserve".into()),
+                            args: vec![r, add],
+                        },
+                        Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                        span,
+                    );
+                }
+                "try_insert" | "insert" => {
+                    if !check_arity(self, 1)
+                        || !self.check_collection_mut(
+                            &recv,
+                            handle,
+                            is_live_field,
+                            "model set",
+                            "ModelSet",
+                            name,
+                            span,
+                        )
+                    {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let r = self.autoref(recv, true);
+                    let k = self.expr_coerce(args[0], &key);
+                    let key = self.shallow(&key);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelSet::staged_try_insert".into()),
+                            args: vec![r, k],
+                        },
+                        Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Tuple(vec![err_ty, key]))),
+                        span,
+                    );
+                }
+                "clear" => {
+                    if !check_arity(self, 0)
+                        || !self.check_collection_mut(
+                            &recv,
+                            handle,
+                            is_live_field,
+                            "model set",
+                            "ModelSet",
+                            name,
+                            span,
+                        )
+                    {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, true);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelSet::staged_clear".into()),
+                            args: vec![r],
+                        },
+                        Ty::Unit,
+                        span,
+                    );
+                }
+                _ => {
+                    let shown = self.show(&Ty::ModelSet(Box::new(key), false));
+                    self.discard_args(args.iter().copied());
+                    self.error(
+                        codes::NO_METHOD,
+                        span,
+                        format!("no method named `{name}` found for `{shown}`"),
+                    );
+                    return err_expr(span);
+                }
+            }
+        }
+
+        // Live `ModelSet` (either a `ModelSetHandle<K>` or `self.set` on a live model).
+        let set_handle_ty = Ty::ModelSet(Box::new(key.clone()), true);
+        let mut set_handle = recv.clone();
+        while let Ty::Ref(_, inner) = self.shallow(&set_handle.ty) {
+            let inner_ty = *inner;
+            let sp = set_handle.span;
+            set_handle = mk(ExprKind::Deref(Box::new(set_handle)), inner_ty, sp);
+        }
+        set_handle.ty = set_handle_ty.clone();
+        match name {
+            "clone" if handle => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                set_handle
+            }
+            "len" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::len".into()),
+                        args: vec![set_handle],
+                    },
+                    Ty::usize(),
+                    span,
+                )
+            }
+            "is_empty" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::is_empty".into()),
+                        args: vec![set_handle],
+                    },
+                    Ty::Bool,
+                    span,
+                )
+            }
+            "capacity" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::capacity".into()),
+                        args: vec![set_handle],
+                    },
+                    Ty::usize(),
+                    span,
+                )
+            }
+            "contains" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let k = self.check_collection_borrowed_key(args[0], &key);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::contains".into()),
+                        args: vec![set_handle, k],
+                    },
+                    Ty::Bool,
+                    span,
+                )
+            }
+            "key_at" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let idx = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::key_at".into()),
+                        args: vec![set_handle, idx],
+                    },
+                    Ty::Option(Box::new(key)),
+                    span,
+                )
+            }
+            "keys" | "to_vec" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::keys".into()),
+                        args: vec![set_handle],
+                    },
+                    Ty::Vec(Box::new(key)),
+                    span,
+                )
+            }
+            "values" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::values".into()),
+                        args: vec![set_handle],
+                    },
+                    Ty::Vec(Box::new(key)),
+                    span,
+                )
+            }
+            "reserve" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model set",
+                        "ModelSet",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let add = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::reserve".into()),
+                        args: vec![set_handle, add],
+                    },
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                    span,
+                )
+            }
+            "try_insert" | "insert" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model set",
+                        "ModelSet",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let k = self.expr_coerce(args[0], &key);
+                let key = self.shallow(&key);
+                let intr = if name == "insert" {
+                    "ModelSet::insert"
+                } else {
+                    "ModelSet::try_insert"
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic(intr.into()),
+                        args: vec![set_handle, k],
+                    },
+                    Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Tuple(vec![err_ty, key]))),
+                    span,
+                )
+            }
+            "remove" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model set",
+                        "ModelSet",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let k = self.check_collection_borrowed_key(args[0], &key);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::remove".into()),
+                        args: vec![set_handle, k],
+                    },
+                    Ty::Bool,
+                    span,
+                )
+            }
+            "clear" => {
+                if !check_arity(self, 0)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model set",
+                        "ModelSet",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::clear".into()),
+                        args: vec![set_handle],
+                    },
+                    Ty::Unit,
+                    span,
+                )
+            }
+            "retain" => {
+                if !check_arity(self, 1)
+                    || !self.check_collection_mut(
+                        &recv,
+                        handle,
+                        is_live_field,
+                        "model set",
+                        "ModelSet",
+                        name,
+                        span,
+                    )
+                {
+                    return err_expr(span);
+                }
+                let sp = proc_macro2::Span::call_site();
+                let key_ident = self.fresh_ident("key");
+                let pred =
+                    match super::builtin::inline_call(args[0], &[quote::quote!(#key_ident)], sp) {
+                        Ok(e) => e,
+                        Err(m) => return self.closure_arg_error(span, m),
+                    };
+                let set_ident = self.fresh_ident("set");
+                let keys_ident = self.fresh_ident("keys");
+                let keys_ty = Ty::Vec(Box::new(key.clone()));
+                let keep_ty = Ty::Vec(Box::new(Ty::Bool));
+                let keep_syn: syn::Expr = match syn::parse2(quote::quote_spanned!(sp=> {
+                    let __len: usize = #keys_ident.len();
+                    let mut __keep: Vec<bool> = Vec::with_capacity(__len);
+                    let mut __i: usize = 0;
+                    while __i < __len {
+                        let #key_ident = &#keys_ident[__i];
+                        let __ok: bool = #pred;
+                        __keep.push(__ok);
+                        __i += 1;
+                    }
+                    __keep
+                })) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.error(
+                            codes::UNSUPPORTED_EXPR,
+                            span,
+                            format!("internal expansion error: {e}"),
+                        );
+                        return err_expr(span);
+                    }
+                };
+                self.scopes.push(Vec::new());
+                let (bind_set, set_local) = self.temp_stmt(&set_ident, set_handle, false);
+                let keys_call = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::keys".into()),
+                        args: vec![mk(ExprKind::Local(set_local), set_handle_ty.clone(), span)],
+                    },
+                    keys_ty,
+                    span,
+                );
+                let (bind_keys, _) = self.temp_stmt(&keys_ident, keys_call, false);
+                let keep = self.expr_coerce(&keep_syn, &keep_ty);
+                self.scopes.pop();
+                let retain_call = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::retain".into()),
+                        args: vec![mk(ExprKind::Local(set_local), set_handle_ty, span), keep],
+                    },
+                    Ty::Unit,
+                    span,
+                );
+                mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![bind_set, bind_keys],
+                        tail: Some(Box::new(retain_call)),
+                    }),
+                    Ty::Unit,
+                    span,
+                )
+            }
+            "for_each" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let sp = proc_macro2::Span::call_site();
+                let key_ident = self.fresh_ident("key");
+                let body =
+                    match super::builtin::inline_call(args[0], &[quote::quote!(#key_ident)], sp) {
+                        Ok(e) => e,
+                        Err(m) => return self.closure_arg_error(span, m),
+                    };
+                let keys_ident = self.fresh_ident("keys");
+                let keys_ty = Ty::Vec(Box::new(key.clone()));
+                let loop_syn: syn::Expr = match syn::parse2(quote::quote_spanned!(sp=> {
+                    let __len: usize = #keys_ident.len();
+                    let mut __i: usize = 0;
+                    while __i < __len {
+                        let #key_ident = &#keys_ident[__i];
+                        #body;
+                        __i += 1;
+                    }
+                })) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.error(
+                            codes::UNSUPPORTED_EXPR,
+                            span,
+                            format!("internal expansion error: {e}"),
+                        );
+                        return err_expr(span);
+                    }
+                };
+                self.scopes.push(Vec::new());
+                let keys_call = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::keys".into()),
+                        args: vec![set_handle],
+                    },
+                    keys_ty,
+                    span,
+                );
+                let (bind_keys, _) = self.temp_stmt(&keys_ident, keys_call, false);
+                let loop_expr = self.expr_coerce(&loop_syn, &Ty::Unit);
+                self.scopes.pop();
+                mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![bind_keys],
+                        tail: Some(Box::new(loop_expr)),
+                    }),
+                    Ty::Unit,
+                    span,
+                )
+            }
+            _ => {
+                let shown = self.show(&set_handle_ty);
+                self.discard_args(args.iter().copied());
+                self.error(
+                    codes::NO_METHOD,
+                    span,
+                    format!("no method named `{name}` found for `{shown}`"),
+                );
+                err_expr(span)
+            }
+        }
+    }
+
     /// Strip `Ref(Deref(x))` to `x`.
     pub(super) fn reborrow(&mut self, e: Expr, mutable: bool) -> Expr {
         if let ExprKind::Deref(inner) = &e.kind
@@ -1721,6 +3098,22 @@ impl FnCx<'_, '_> {
                 t.clone(),
                 span,
             ),
+            Ty::ModelMap(_, _, false) => mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("ModelMap::staged_new".into()),
+                    args: Vec::new(),
+                },
+                t.clone(),
+                span,
+            ),
+            Ty::ModelSet(_, false) => mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("ModelSet::staged_new".into()),
+                    args: Vec::new(),
+                },
+                t.clone(),
+                span,
+            ),
             Ty::Unit => mk(ExprKind::Lit(Lit::Unit), Ty::Unit, span),
             Ty::Tuple(ts) => {
                 let mut vals = Vec::new();
@@ -2035,6 +3428,131 @@ impl FnCx<'_, '_> {
                 mk(
                     ExprKind::Call {
                         callee: Callee::Intrinsic("ModelList::staged_from_vec".into()),
+                        args: vec![vec_expr],
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::ModelMap(_, _, false), "new" | "default") => {
+                if !args.is_empty() {
+                    self.error(
+                        codes::WRONG_ARG_COUNT,
+                        span,
+                        format!("`{name}` takes no arguments"),
+                    );
+                    return err_expr(span);
+                }
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::staged_new".into()),
+                        args: Vec::new(),
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::ModelMap(_, _, false), "with_capacity" | "bounded") => {
+                if args.len() != 1 {
+                    self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");
+                    return err_expr(span);
+                }
+                let cap = self.expr_coerce(args[0], &Ty::usize());
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelMap::staged_with_capacity".into()),
+                        args: vec![cap],
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::ModelSet(_, false), "new" | "default") => {
+                if !args.is_empty() {
+                    self.error(
+                        codes::WRONG_ARG_COUNT,
+                        span,
+                        format!("`{name}` takes no arguments"),
+                    );
+                    return err_expr(span);
+                }
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::staged_new".into()),
+                        args: Vec::new(),
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::ModelSet(_, false), "with_capacity" | "bounded") => {
+                if args.len() != 1 {
+                    self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");
+                    return err_expr(span);
+                }
+                let cap = self.expr_coerce(args[0], &Ty::usize());
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::staged_with_capacity".into()),
+                        args: vec![cap],
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::ModelSet(_, false), "from_iter") if args.len() == 1 => {
+                let a = self.expr(args[0], None);
+                let key = match self.shallow(&owner) {
+                    Ty::ModelSet(k, _) => *k,
+                    _ => unreachable!(),
+                };
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                let vec_ty = Ty::Vec(Box::new(key.clone()));
+                let vec_expr = match self.shallow(&a.ty) {
+                    Ty::Array(t, _) => {
+                        self.vars.unify(&t, &key);
+                        match a.kind {
+                            ExprKind::Array(items) => mk(ExprKind::VecLit(items), vec_ty, span),
+                            _ => mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic("Vec::from_array".into()),
+                                    args: vec![a],
+                                },
+                                vec_ty,
+                                span,
+                            ),
+                        }
+                    }
+                    Ty::Vec(t) => {
+                        self.vars.unify(&t, &key);
+                        a
+                    }
+                    _ => {
+                        self.error(
+                            codes::UNSUPPORTED_METHOD,
+                            span,
+                            "`ModelSet::from_iter` takes an array or `Vec`",
+                        );
+                        return err_expr(span);
+                    }
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelSet::staged_from_vec".into()),
                         args: vec![vec_expr],
                     },
                     owner,

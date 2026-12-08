@@ -115,6 +115,12 @@ impl Vars {
             Ty::Vec(t) => Ty::Vec(Box::new(self.resolve(t, unresolved))),
             Ty::Cow(t) => Ty::Cow(Box::new(self.resolve(t, unresolved))),
             Ty::ModelList(t, h) => Ty::ModelList(Box::new(self.resolve(t, unresolved)), *h),
+            Ty::ModelMap(k, v, h) => Ty::ModelMap(
+                Box::new(self.resolve(k, unresolved)),
+                Box::new(self.resolve(v, unresolved)),
+                *h,
+            ),
+            Ty::ModelSet(k, h) => Ty::ModelSet(Box::new(self.resolve(k, unresolved)), *h),
             Ty::Range(t, i) => Ty::Range(Box::new(self.resolve(t, unresolved)), *i),
             Ty::Result(a, b) => Ty::Result(
                 Box::new(self.resolve(a, unresolved)),
@@ -142,8 +148,9 @@ impl Vars {
             | Ty::Vec(t)
             | Ty::Cow(t)
             | Ty::ModelList(t, _)
+            | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => self.occurs(v, &t),
-            Ty::Result(a, b) => self.occurs(v, &a) || self.occurs(v, &b),
+            Ty::Result(a, b) | Ty::ModelMap(a, b, _) => self.occurs(v, &a) || self.occurs(v, &b),
             _ => false,
         }
     }
@@ -222,6 +229,10 @@ impl Vars {
             | (Ty::Vec(x), Ty::Vec(y))
             | (Ty::Cow(x), Ty::Cow(y)) => self.unify(x, y),
             (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && self.unify(x, y),
+            (Ty::ModelMap(k1, v1, h1), Ty::ModelMap(k2, v2, h2)) => {
+                h1 == h2 && self.unify(k1, k2) && self.unify(v1, v2)
+            }
+            (Ty::ModelSet(k1, h1), Ty::ModelSet(k2, h2)) => h1 == h2 && self.unify(k1, k2),
             (Ty::Range(x, i), Ty::Range(y, j)) => i == j && self.unify(x, y),
             (Ty::Ref(m1, x), Ty::Ref(m2, y)) => m1 == m2 && self.unify(x, y),
             (Ty::Result(a1, b1), Ty::Result(a2, b2)) => self.unify(a1, a2) && self.unify(b1, b2),

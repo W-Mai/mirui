@@ -202,6 +202,16 @@ impl FnCx<'_, '_> {
                 span,
             );
         }
+        if x.desc.name == "ListItems" && matches!(t, Ty::ModelMap(_, _, true)) {
+            return mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("ModelMap::items".into()),
+                    args: vec![value],
+                },
+                Ty::Extern(*x),
+                span,
+            );
+        }
         let found = impls.into_iter().find(|(_, src)| {
             *src == t || matches!((src, &t), (Ty::Ref(false, a), Ty::Ref(_, b)) if a == b)
         });

@@ -442,6 +442,11 @@ impl FnCx<'_, '_> {
                 if m.args.is_empty() && (m.method == "enumerate" || m.method == "into_iter")
         );
         if !matches!(iterable, syn::Expr::Range(_)) {
+            if !is_enumerate_or_into
+                && let Some(node) = self.try_ui_collection_walk(w, iterable, at)
+            {
+                return node;
+            }
             if !is_enumerate_or_into && let Some(node) = self.try_ui_list_walk(w, iterable, at) {
                 return node;
             }
@@ -955,6 +960,233 @@ impl FnCx<'_, '_> {
             field: field_idx,
             item: item_local,
             bind,
+            body,
+        })))
+    }
+
+    /// Try lowering `w` as an index-driven `walk` over a live `ModelMap<K, M>`
+    /// (`.keys()`, `.values()`, `.entries()`, `.items()`, `.iter()`) or
+    /// `ModelSet<K>` (`.keys()`, `.values()`, `.items()`, `.to_vec()`, `.iter()`).
+    fn try_ui_collection_walk(
+        &mut self,
+        w: &WalkNodeIr,
+        iterable: &syn::Expr,
+        at: Span,
+    ) -> Option<Option<UiNode>> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Mode {
+            Keys,
+            Values,
+            Entries,
+            Items,
+            Iter,
+            Direct,
+        }
+        let (col_syn, mode) = match iterable {
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "keys" => {
+                (m.receiver.as_ref(), Mode::Keys)
+            }
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_vec" => {
+                (m.receiver.as_ref(), Mode::Keys)
+            }
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "values" => {
+                (m.receiver.as_ref(), Mode::Values)
+            }
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "entries" => {
+                (m.receiver.as_ref(), Mode::Entries)
+            }
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "items" => {
+                (m.receiver.as_ref(), Mode::Items)
+            }
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "iter" => {
+                (m.receiver.as_ref(), Mode::Iter)
+            }
+            other => (other, Mode::Direct),
+        };
+        if matches!(
+            col_syn,
+            syn::Expr::Index(ix) if matches!(ix.index.as_ref(), syn::Expr::Range(_))
+        ) {
+            return None;
+        }
+        let prev_diags = self.cx.diags.error_count();
+        let col_expr = self.expr(col_syn, None);
+        let col_ty = self.shallow(&col_expr.ty);
+        let is_map = match &col_ty {
+            Ty::ModelMap(_, _, true) => true,
+            Ty::ModelSet(_, true) => false,
+            _ => {
+                if self.cx.diags.error_count() == prev_diags {
+                    return None;
+                }
+                return Some(None);
+            }
+        };
+        if !is_map && mode == Mode::Entries {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    "`ModelSet` has no `.entries()` iterator",
+                )
+                .help("walk `.keys()`, `.values()`, `.to_vec()`, or `.items()` instead"),
+            );
+            return Some(None);
+        }
+        let variable = &w.variable;
+        if let Some(key) = &w.key {
+            let valid_key = match (is_map, mode) {
+                (true, Mode::Entries | Mode::Iter) => matches!(
+                    key,
+                    syn::Expr::Field(f)
+                        if matches!(f.base.as_ref(), syn::Expr::Path(p) if p.path.is_ident(variable))
+                            && matches!(&f.member, syn::Member::Unnamed(i) if i.index == 0)
+                ),
+                _ => {
+                    let matches_var = |e: &syn::Expr| -> bool {
+                        match e {
+                            syn::Expr::Path(p) => p.path.is_ident(variable),
+                            syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => {
+                                matches!(u.expr.as_ref(), syn::Expr::Path(p) if p.path.is_ident(variable))
+                            }
+                            syn::Expr::MethodCall(m)
+                                if m.args.is_empty() && m.method == "clone" =>
+                            {
+                                matches!(m.receiver.as_ref(), syn::Expr::Path(p) if p.path.is_ident(variable))
+                            }
+                            _ => false,
+                        }
+                    };
+                    matches_var(key)
+                }
+            };
+            if !valid_key {
+                let kat = self.span(key);
+                let msg = if is_map && matches!(mode, Mode::Entries | Mode::Iter) {
+                    format!(
+                        "`walk` over this map collection accepts `by {variable}.0` or omitting `by`"
+                    )
+                } else {
+                    format!("`walk` over this collection accepts `by {variable}` or omitting `by`")
+                };
+                self.error(codes::UNSUPPORTED_EXPR, kat, msg);
+                return Some(None);
+            }
+        }
+        if w.reactive
+            && !matches!(&w.body[..], [UiNodeIr::Widget(_)])
+            && let Some(span) = replacing_roots(&w.body).map(|e| self.span(e))
+        {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::MACRO_EXPANSION,
+                    span,
+                    "reactive iteration directly inside a walk body needs a widget parent",
+                )
+                .help("put the inner `walk $` or binding `match $` inside a widget of the row, e.g. `Column { walk $ .. }`"),
+            );
+            return Some(None);
+        }
+
+        let i32_ty = Ty::Int(IntTy::I32);
+        let len_intr = if is_map {
+            "ModelMap::len"
+        } else {
+            "ModelSet::len"
+        };
+        let len_expr = mk(
+            ExprKind::Call {
+                callee: Callee::Intrinsic(len_intr.into()),
+                args: vec![col_expr],
+            },
+            Ty::usize(),
+            at,
+        );
+        let count = mk(ExprKind::Cast(Box::new(len_expr)), i32_ty.clone(), at);
+
+        let span = self.span(variable);
+        self.scopes.push(Vec::new());
+        let index = self.new_local("__mirui_walk_index", i32_ty, false, span);
+        self.bind_name("__mirui_walk_index", index);
+
+        let col_stmt: syn::Stmt =
+            syn::parse_quote_spanned!(col_syn.span()=> let __mirui_walk_col = #col_syn;);
+        let syn::Stmt::Local(col_local) = col_stmt else {
+            unreachable!("a `let` parses as a local");
+        };
+        let col_bind = self.let_stmt(&col_local);
+
+        let mut bind_stmts = vec![col_bind];
+        let extra_stmts: Vec<syn::Stmt> = if is_map {
+            match mode {
+                Mode::Keys => vec![syn::parse_quote_spanned!(variable.span()=>
+                    let #variable = __mirui_walk_col.key_at(__mirui_walk_index as usize).unwrap();
+                )],
+                Mode::Values | Mode::Items | Mode::Direct => {
+                    vec![syn::parse_quote_spanned!(variable.span()=>
+                        let #variable = __mirui_walk_col.value_at(__mirui_walk_index as usize).unwrap();
+                    )]
+                }
+                Mode::Entries => vec![
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let __mirui_walk_item = __mirui_walk_col.value_at(__mirui_walk_index as usize).unwrap();
+                    ),
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let __mirui_walk_id = __mirui_walk_col.id_of(__mirui_walk_item).unwrap();
+                    ),
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let #variable = (__mirui_walk_id, __mirui_walk_item);
+                    ),
+                ],
+                Mode::Iter => vec![
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let __mirui_walk_key = __mirui_walk_col.key_at(__mirui_walk_index as usize).unwrap();
+                    ),
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let __mirui_walk_item = __mirui_walk_col.value_at(__mirui_walk_index as usize).unwrap();
+                    ),
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let #variable = (&__mirui_walk_key, __mirui_walk_item);
+                    ),
+                ],
+            }
+        } else {
+            match mode {
+                Mode::Iter => vec![
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let __mirui_walk_key = __mirui_walk_col.key_at(__mirui_walk_index as usize).unwrap();
+                    ),
+                    syn::parse_quote_spanned!(variable.span()=>
+                        let #variable = &__mirui_walk_key;
+                    ),
+                ],
+                _ => vec![syn::parse_quote_spanned!(variable.span()=>
+                    let #variable = __mirui_walk_col.key_at(__mirui_walk_index as usize).unwrap();
+                )],
+            }
+        };
+        for stmt in extra_stmts {
+            let syn::Stmt::Local(local) = stmt else {
+                unreachable!("a `let` parses as a local");
+            };
+            bind_stmts.push(self.let_stmt(&local));
+        }
+
+        let bind = mk(
+            ExprKind::Block(Block {
+                stmts: bind_stmts,
+                tail: None,
+            }),
+            Ty::Unit,
+            span,
+        );
+        let body = self.ui_nodes(&w.body);
+        self.scopes.pop();
+        Some(Some(UiNode::Walk(UiWalk {
+            reactive: w.reactive,
+            count,
+            index,
+            bind: Some(bind),
             body,
         })))
     }

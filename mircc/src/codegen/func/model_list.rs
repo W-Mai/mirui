@@ -99,7 +99,7 @@ impl FnCx<'_, '_> {
                 continue;
             }
             match self.m.adt_field_ty(adt, i as u32) {
-                Some(Ty::ModelList(..)) => return true,
+                Some(Ty::ModelList(..) | Ty::ModelMap(..) | Ty::ModelSet(..)) => return true,
                 Some(Ty::Adt(child)) if self.model_has_nested_lists(child) => return true,
                 _ => {}
             }
@@ -141,6 +141,18 @@ impl FnCx<'_, '_> {
                         &item_ty,
                         staged_local + off,
                     )?;
+                }
+                Ty::ModelMap(key_ty, item_ty, _) => {
+                    self.populate_model_map(
+                        handle_local,
+                        child_idx,
+                        &key_ty,
+                        &item_ty,
+                        staged_local + off,
+                    )?;
+                }
+                Ty::ModelSet(key_ty, _) => {
+                    self.populate_model_set(handle_local, child_idx, &key_ty, staged_local + off)?;
                 }
                 Ty::Adt(child_adt)
                     if recurse_owned_children && self.model_has_nested_lists(child_adt) =>
@@ -241,7 +253,7 @@ impl FnCx<'_, '_> {
     /// Push all VM schema field operands for `adt` (and recursively its single
     /// owned child models in schema order) from the staged struct value stored
     /// at `base_local`. Returns total number of operand slots pushed.
-    fn push_model_init_fields(&mut self, adt: DefId, base_local: u16) -> R<u16> {
+    pub(super) fn push_model_init_fields(&mut self, adt: DefId, base_local: u16) -> R<u16> {
         let ms = self
             .m
             .model_slots(adt)
@@ -296,7 +308,12 @@ impl FnCx<'_, '_> {
     /// Read a live dynamic model's fields (and owned children/lists) from
     /// `handle_local` into a staged struct value at `dest_local`, cloning any
     /// heap-owned values so they outlive `release_item_slot`.
-    fn extract_model_value(&mut self, adt: DefId, handle_local: u16, dest_local: u16) -> R {
+    pub(super) fn extract_model_value(
+        &mut self,
+        adt: DefId,
+        handle_local: u16,
+        dest_local: u16,
+    ) -> R {
         let (selector, reload_scratch) = if handle_local < 127 {
             (0x80 | (handle_local as u8), None)
         } else if let Some(ds) = self.dyn_scratch {
@@ -416,6 +433,88 @@ impl FnCx<'_, '_> {
                         self.load_local(t_vec, 1)?;
                         self.store_local(dest_local + off + 1, 1)?;
                     }
+                    Ty::ModelMap(key_ty, sub_item_ty, _) => {
+                        let Ty::Adt(sub_adt) = *sub_item_ty else {
+                            return Err(format!("`ModelMap` value `{sub_item_ty}` is not a model"));
+                        };
+                        let key_slots = self.slots(&key_ty)?;
+                        let sub_slots = self.slots(&sub_item_ty)?;
+                        let pair_ty = Ty::Tuple(vec![(*key_ty).clone(), (*sub_item_ty).clone()]);
+                        let pair_slots = key_slots + sub_slots;
+                        let owns = self.m.layout.owns_heap(&pair_ty)?;
+                        let aux = if owns {
+                            mirvm::heap::VEC_OWNS_ELEMENTS
+                        } else {
+                            0
+                        };
+                        let t_len = self.alloc_temp(1)?;
+                        let t_vec = self.alloc_temp(1)?;
+                        let t_i = self.alloc_temp(1)?;
+                        let t_kopt = self.alloc_temp(1 + key_slots)?;
+                        let t_vopt = self.alloc_temp(2)?;
+                        let t_sub = self.alloc_temp(sub_slots)?;
+                        self.load_local(handle_local, 1)?;
+                        self.push_u32(u32::from(child_idx))?;
+                        self.intrinsic("ModelMap::len", 2, 1)?;
+                        self.store_local(t_len, 1)?;
+                        self.emit(Inst::new(Op::VecNew, aux, pair_slots), 0, 1)?;
+                        self.store_local(t_vec, 1)?;
+                        self.push_u32(0)?;
+                        self.store_local(t_i, 1)?;
+
+                        let loop_start = self.pc()?;
+                        self.load_local(t_i, 1)?;
+                        self.load_local(t_len, 1)?;
+                        self.emit(ops::cmp(CmpOp::Lt, NumKind::U32), 2, 1)?;
+                        let jmp_done = self.jump(Op::JumpIfFalse)?;
+
+                        self.load_local(handle_local, 1)?;
+                        self.push_u32(u32::from(child_idx))?;
+                        self.load_local(t_i, 1)?;
+                        self.intrinsic("ModelMap::key_at", 3, 1 + key_slots)?;
+                        self.store_local(t_kopt, 1 + key_slots)?;
+
+                        self.load_local(handle_local, 1)?;
+                        self.push_u32(u32::from(child_idx))?;
+                        self.load_local(t_i, 1)?;
+                        self.intrinsic("ModelMap::value_at", 3, 2)?;
+                        self.store_local(t_vopt, 2)?;
+
+                        self.load_local(t_vopt, 1)?;
+                        self.push_u32(0)?;
+                        self.emit(ops::cmp(CmpOp::Ne, NumKind::U32), 2, 1)?;
+                        let jmp_skip = self.jump(Op::JumpIfFalse)?;
+                        self.extract_model_value(sub_adt, t_vopt + 1, t_sub)?;
+                        self.load_local(t_vec, 1)?;
+                        self.load_local(t_kopt + 1, key_slots)?;
+                        self.load_local(t_sub, sub_slots)?;
+                        self.intrinsic("vec::push_handle", 1 + pair_slots, 0)?;
+                        self.patch_here(&[jmp_skip])?;
+
+                        self.load_local(t_i, 1)?;
+                        self.push_u32(1)?;
+                        self.emit(ops::arith(ArithOp::Add, NumKind::U32), 2, 1)?;
+                        self.store_local(t_i, 1)?;
+                        self.emit(Inst::new(Op::Jump, 0, loop_start), 0, 0)?;
+                        self.patch_here(&[jmp_done])?;
+
+                        self.load_local(t_len, 1)?;
+                        self.store_local(dest_local + off, 1)?;
+                        self.load_local(t_vec, 1)?;
+                        self.store_local(dest_local + off + 1, 1)?;
+                    }
+                    Ty::ModelSet(..) => {
+                        let t_vec = self.alloc_temp(1)?;
+                        self.load_local(handle_local, 1)?;
+                        self.push_u32(u32::from(child_idx))?;
+                        self.intrinsic("ModelSet::keys", 2, 1)?;
+                        self.store_local(t_vec, 1)?;
+                        self.load_local(t_vec, 1)?;
+                        self.emit(Inst::op(Op::VecLen), 1, 1)?;
+                        self.store_local(dest_local + off, 1)?;
+                        self.load_local(t_vec, 1)?;
+                        self.store_local(dest_local + off + 1, 1)?;
+                    }
                     _ => {}
                 }
             }
@@ -510,7 +609,7 @@ impl FnCx<'_, '_> {
     /// `()` (popping both slots) or `Result<(), CollectionError>` (converting
     /// the error payload from `Val::enum_val` to `Val::u32` via
     /// `Op::EnumDiscriminant`).
-    fn emit_unit_result(&mut self, ret: &Ty) -> R {
+    pub(super) fn emit_unit_result(&mut self, ret: &Ty) -> R {
         if *ret == Ty::Unit {
             return self.pop_slots(2);
         }

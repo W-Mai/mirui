@@ -62,9 +62,10 @@ pub(super) fn may_borrow(ty: &Ty) -> bool {
         | Ty::Vec(t)
         | Ty::Cow(t)
         | Ty::ModelList(t, _)
+        | Ty::ModelSet(t, _)
         | Ty::ArrayParam(t, _)
         | Ty::Range(t, _) => may_borrow(t),
-        Ty::Result(a, b) => may_borrow(a) || may_borrow(b),
+        Ty::Result(a, b) | Ty::ModelMap(a, b, _) => may_borrow(a) || may_borrow(b),
         _ => false,
     }
 }
@@ -551,8 +552,10 @@ fn has_mut_ref(ty: &Ty) -> bool {
         | Ty::Vec(t)
         | Ty::Cow(t)
         | Ty::ModelList(t, _)
+        | Ty::ModelSet(t, _)
         | Ty::Array(t, _)
         | Ty::Slice(t) => has_mut_ref(t),
+        Ty::ModelMap(k, v, _) => has_mut_ref(k) || has_mut_ref(v),
         Ty::Tuple(ts) => ts.iter().any(has_mut_ref),
         _ => false,
     }

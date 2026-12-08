@@ -1370,7 +1370,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     return self.packed_store(base, setter, value, span);
                 }
                 if matches!(place.kind, ExprKind::Field(..))
-                    && matches!(self.shallow(&place.ty), Ty::Model(_) | Ty::ModelList(..))
+                    && matches!(
+                        self.shallow(&place.ty),
+                        Ty::Model(_) | Ty::ModelList(..) | Ty::ModelMap(..) | Ty::ModelSet(..)
+                    )
                 {
                     self.error(
                         codes::IMMUTABLE_ASSIGN,
@@ -4151,6 +4154,26 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         .unwrap_or_else(|| self.vars.general());
                     Ty::ModelList(Box::new(elem), false)
                 }
+                Lang::ModelMap => {
+                    let mut args = self.segment_generic_args(owner_seg).into_iter();
+                    let key = args.next().unwrap_or_else(|| self.vars.general());
+                    let val = args.next().unwrap_or_else(|| self.vars.general());
+                    if !self.cx.validate_collection_key_ty("ModelMap", &key, span) {
+                        return None;
+                    }
+                    Ty::ModelMap(Box::new(key), Box::new(val), false)
+                }
+                Lang::ModelSet => {
+                    let args = self.segment_generic_args(owner_seg);
+                    let key = args
+                        .into_iter()
+                        .next()
+                        .unwrap_or_else(|| self.vars.general());
+                    if !self.cx.validate_collection_key_ty("ModelSet", &key, span) {
+                        return None;
+                    }
+                    Ty::ModelSet(Box::new(key), false)
+                }
                 Lang::Option => {
                     let args = self.segment_generic_args(owner_seg);
                     let elem = args
@@ -4454,7 +4477,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         if matches!(
             owner,
-            Ty::Vec(_) | Ty::Cow(_) | Ty::Option(_) | Ty::ModelList(..)
+            Ty::Vec(_)
+                | Ty::Cow(_)
+                | Ty::Option(_)
+                | Ty::ModelList(..)
+                | Ty::ModelMap(..)
+                | Ty::ModelSet(..)
         ) || matches!(owner, Ty::Int(_)) && matches!(name, "from" | "try_from")
             || matches!(owner, Ty::Float(_)) && name == "from"
         {

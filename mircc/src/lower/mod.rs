@@ -12,9 +12,9 @@ use miril::compose::ComposeParamKind;
 use mirui_schema::api::{ApiCatalog, Caps};
 use mirui_schema::schema_abi_fingerprint;
 use mirvm::format::{
-    CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, ModelFieldSchema,
-    ModelPersistSchema, ModuleBuilder, PersistFieldSchema, PersistForm, VerifyLimits, persist_ty,
-    verify_module,
+    CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, KeyPart, ModelChildKind,
+    ModelFieldSchema, ModelPersistSchema, ModuleBuilder, PersistFieldSchema, PersistForm,
+    VerifyLimits, persist_ty, verify_module,
 };
 use mirvm::val::Val;
 
@@ -224,7 +224,42 @@ impl Lowerer {
                     owned_children.push(OwnedChildMeta {
                         field_name: fname,
                         model_name: item_name,
-                        is_list: true,
+                        kind: ModelChildKind::List,
+                        key_parts: Vec::new(),
+                    });
+                    continue;
+                }
+                if let Some((_key_ty, item_ty)) = &field.owned_map_ty {
+                    let item_name = type_short_name(item_ty);
+                    if !program.models.iter().any(|m| m.name == item_name) {
+                        return Err(CompileError::UndefinedSymbol {
+                            name: format!("model!(owned ModelMap<_, {item_name}>)"),
+                        });
+                    }
+                    let key_parts =
+                        self.collection_key_parts(&mname, &fname)
+                            .map_err(|detail| {
+                                CompileError::Unsupported { detail }.at(field.name.span(), "")
+                            })?;
+                    owned_children.push(OwnedChildMeta {
+                        field_name: fname,
+                        model_name: item_name,
+                        kind: ModelChildKind::Map,
+                        key_parts,
+                    });
+                    continue;
+                }
+                if field.owned_set_key_ty.is_some() {
+                    let key_parts =
+                        self.collection_key_parts(&mname, &fname)
+                            .map_err(|detail| {
+                                CompileError::Unsupported { detail }.at(field.name.span(), "")
+                            })?;
+                    owned_children.push(OwnedChildMeta {
+                        field_name: fname,
+                        model_name: String::new(),
+                        kind: ModelChildKind::Set,
+                        key_parts,
                     });
                     continue;
                 }
@@ -278,7 +313,8 @@ impl Lowerer {
                     owned_children.push(OwnedChildMeta {
                         field_name: fname,
                         model_name: child_name,
-                        is_list: false,
+                        kind: ModelChildKind::Model,
+                        key_parts: Vec::new(),
                     });
                     continue;
                 }
@@ -431,6 +467,9 @@ impl Lowerer {
             while let Some((cur, path)) = stack.pop() {
                 if let Some(meta) = self.models.get(cur) {
                     for child in &meta.owned_children {
+                        if child.kind == ModelChildKind::Set {
+                            continue;
+                        }
                         if path.contains(&child.model_name.as_str()) {
                             return Err(CompileError::Unsupported {
                                 detail: format!(
@@ -447,21 +486,46 @@ impl Lowerer {
             }
         }
 
-        // Each model's schema lists the models and owned lists it owns, so the
-        // runtime builds the same tree of child nodes as native code.
+        // Each model's schema lists the models and owned collections it owns,
+        // so the runtime builds the same tree of child nodes as native code.
         for meta in self.models.values() {
-            let children = meta
-                .owned_children
-                .iter()
-                .filter_map(|child| {
-                    let idx = u16::from(self.models.get(&child.model_name)?.slot_index);
-                    Some(if child.is_list {
-                        mirvm::format::ModelSchema::CHILD_LIST | idx
-                    } else {
-                        idx
-                    })
-                })
-                .collect::<Vec<_>>();
+            let mut children = Vec::with_capacity(meta.owned_children.len());
+            for (child_idx, child) in meta.owned_children.iter().enumerate() {
+                let entry = match child.kind {
+                    ModelChildKind::Model => {
+                        let Some(target) = self.models.get(&child.model_name) else {
+                            continue;
+                        };
+                        u16::from(target.slot_index)
+                    }
+                    ModelChildKind::List => {
+                        let Some(target) = self.models.get(&child.model_name) else {
+                            continue;
+                        };
+                        mirvm::format::ModelSchema::CHILD_LIST | u16::from(target.slot_index)
+                    }
+                    ModelChildKind::Map => {
+                        let Some(target) = self.models.get(&child.model_name) else {
+                            continue;
+                        };
+                        self.builder.set_model_collection_key(
+                            u16::from(meta.slot_index),
+                            child_idx as u16,
+                            child.key_parts.clone(),
+                        );
+                        mirvm::format::ModelSchema::CHILD_MAP | u16::from(target.slot_index)
+                    }
+                    ModelChildKind::Set => {
+                        self.builder.set_model_collection_key(
+                            u16::from(meta.slot_index),
+                            child_idx as u16,
+                            child.key_parts.clone(),
+                        );
+                        mirvm::format::ModelSchema::CHILD_SET
+                    }
+                };
+                children.push(entry);
+            }
             if !children.is_empty() {
                 self.builder
                     .set_model_children(u16::from(meta.slot_index), children);
@@ -758,6 +822,10 @@ impl Lowerer {
                         .owned_list_item_ty
                         .as_ref()
                         .is_some_and(|item| model.name == type_short_name(item))
+                    || field
+                        .owned_map_ty
+                        .as_ref()
+                        .is_some_and(|(_, item)| model.name == type_short_name(item))
             })
         });
         let mut fields = Vec::new();
@@ -783,10 +851,43 @@ impl Lowerer {
                     .ok_or_else(|| reject(format!("ModelListOwned<{name}>")))?;
                 let child_idx = owned_children
                     .iter()
-                    .position(|c| c.is_list && c.field_name == fname)
+                    .position(|c| c.kind == ModelChildKind::List && c.field_name == fname)
                     .ok_or_else(|| reject(format!("ModelListOwned<{name}>")))?;
                 let mut ty = vec![persist_ty::MODEL_LIST];
                 ty.extend_from_slice(&(index as u16).to_le_bytes());
+                (child_idx as u16, PersistForm::Value, ty)
+            } else if let Some((_key, item)) = &field.owned_map_ty {
+                let name = type_short_name(item);
+                let index = program
+                    .models
+                    .iter()
+                    .position(|m| m.name == name)
+                    .filter(|&i| program.models[i].persistent)
+                    .ok_or_else(|| reject(format!("ModelMapOwned<_, {name}>")))?;
+                let child_idx = owned_children
+                    .iter()
+                    .position(|c| c.kind == ModelChildKind::Map && c.field_name == fname)
+                    .ok_or_else(|| reject(format!("ModelMapOwned<_, {name}>")))?;
+                let child = &owned_children[child_idx];
+                let key_tag = (child.key_parts.len() == 1)
+                    .then(|| child.key_parts[0].persist_tag())
+                    .flatten()
+                    .ok_or_else(|| reject(format!("ModelMapOwned<_, {name}>")))?;
+                let mut ty = vec![persist_ty::MODEL_MAP];
+                ty.extend_from_slice(&(index as u16).to_le_bytes());
+                ty.push(key_tag);
+                (child_idx as u16, PersistForm::Value, ty)
+            } else if field.owned_set_key_ty.is_some() {
+                let child_idx = owned_children
+                    .iter()
+                    .position(|c| c.kind == ModelChildKind::Set && c.field_name == fname)
+                    .ok_or_else(|| reject("ModelSetOwned".into()))?;
+                let child = &owned_children[child_idx];
+                let key_tag = (child.key_parts.len() == 1)
+                    .then(|| child.key_parts[0].persist_tag())
+                    .flatten()
+                    .ok_or_else(|| reject("ModelSetOwned".into()))?;
+                let ty = vec![persist_ty::MODEL_SET, key_tag];
                 (child_idx as u16, PersistForm::Value, ty)
             } else if let Some(child) = &field.owned_child_ty {
                 let name = type_short_name(child);
@@ -1106,6 +1207,47 @@ impl Lowerer {
         out
     }
 
+    /// Resolve the `KeyPart` sequence for a `ModelMap<K, M>` or `ModelSet<K>`
+    /// field declared on model `model_name`.
+    fn collection_key_parts(
+        &self,
+        model_name: &str,
+        field_name: &str,
+    ) -> Result<Vec<KeyPart>, String> {
+        let tp = &self.typed.0;
+        let adt = tp
+            .adts
+            .iter()
+            .find(|a| a.is_model && a.name == model_name)
+            .ok_or_else(|| format!("model `{model_name}` missing from typed program"))?;
+        let field = adt
+            .variants
+            .iter()
+            .flat_map(|v| &v.fields)
+            .find(|f| f.name.strip_prefix("r#").unwrap_or(&f.name) == field_name)
+            .ok_or_else(|| {
+                format!("field `{model_name}.{field_name}` missing from typed program")
+            })?;
+        let key_ty = match &field.ty {
+            miril::thir::Ty::ModelMap(k, _, _) | miril::thir::Ty::ModelSet(k, _) => k.as_ref(),
+            other => {
+                return Err(format!(
+                    "field `{model_name}.{field_name}` has unexpected collection type `{other}`"
+                ));
+            }
+        };
+        let mut parts = Vec::new();
+        ty_key_parts(tp, key_ty, &mut parts)?;
+        if parts.is_empty() || parts.len() > KeyPart::MAX_PARTS {
+            return Err(format!(
+                "invalid key schema for `{model_name}.{field_name}`: {} parts (must be 1..={})",
+                parts.len(),
+                KeyPart::MAX_PARTS
+            ));
+        }
+        Ok(parts)
+    }
+
     /// The descriptor index each animation (by its motion component),
     /// `#[system]` and `#[timer]` gets, by path, with whether it is a timer.
     fn expected_scheduled(&self, program: &ProgramIr) -> BTreeMap<String, (u16, bool)> {
@@ -1253,4 +1395,62 @@ pub fn lower_program_typed(
     typed: Typed<'_>,
 ) -> Result<LowerResult, CompileError> {
     Lowerer::new(typed).lower_program(program)
+}
+
+fn ty_key_parts(
+    program: &miril::thir::Program,
+    ty: &miril::thir::Ty,
+    out: &mut Vec<KeyPart>,
+) -> Result<(), String> {
+    use miril::thir::{AdtKind, IntTy, Ty};
+    match ty {
+        Ty::Bool => out.push(KeyPart::Bool),
+        Ty::Char => out.push(KeyPart::Char),
+        Ty::String => out.push(KeyPart::String),
+        Ty::Int(i) => out.push(match i {
+            IntTy::I8 => KeyPart::I8,
+            IntTy::I16 => KeyPart::I16,
+            IntTy::I32 => KeyPart::I32,
+            IntTy::I64 => KeyPart::I64,
+            IntTy::Isize => KeyPart::Isize,
+            IntTy::U8 => KeyPart::U8,
+            IntTy::U16 => KeyPart::U16,
+            IntTy::U32 => KeyPart::U32,
+            IntTy::U64 => KeyPart::U64,
+            IntTy::Usize => KeyPart::Usize,
+            IntTy::I128 | IntTy::U128 => {
+                return Err("128-bit integers are not supported as collection keys".into());
+            }
+        }),
+        Ty::Extern(x) if x.desc.name == "Fixed" => out.push(KeyPart::Fixed),
+        Ty::Tuple(ts) => {
+            for t in ts {
+                ty_key_parts(program, t, out)?;
+            }
+        }
+        Ty::Adt(id) => {
+            let adt = program
+                .adt(*id)
+                .ok_or_else(|| format!("unknown key type `{ty}`"))?;
+            match adt.kind {
+                AdtKind::Enum => {
+                    if adt.variants.iter().all(|v| v.fields.is_empty()) {
+                        out.push(KeyPart::Enum);
+                    } else {
+                        return Err(format!(
+                            "enum `{}` with payload cannot be a collection key",
+                            adt.name
+                        ));
+                    }
+                }
+                AdtKind::Struct => {
+                    for f in &adt.variants[0].fields {
+                        ty_key_parts(program, &f.ty, out)?;
+                    }
+                }
+            }
+        }
+        other => return Err(format!("unsupported collection key type `{other}`")),
+    }
+    Ok(())
 }

@@ -49,6 +49,14 @@ pub enum Lang {
     ModelList,
     /// `mirui::core::model::ModelListHandle<M>`.
     ModelListHandle,
+    /// `mirui::core::model::ModelMap<K, M>`.
+    ModelMap,
+    /// `mirui::core::model::ModelMapHandle<K, M>`.
+    ModelMapHandle,
+    /// `mirui::core::model::ModelSet<K>`.
+    ModelSet,
+    /// `mirui::core::model::ModelSetHandle<K>`.
+    ModelSetHandle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -637,6 +645,18 @@ impl<'a> Resolver<'a> {
                 }
                 if ns_name == FRAMEWORK_NAMESPACE && name == "ModelListHandle" {
                     return Some(Res::Lang(Lang::ModelListHandle));
+                }
+                if ns_name == FRAMEWORK_NAMESPACE && name == "ModelMap" {
+                    return Some(Res::Lang(Lang::ModelMap));
+                }
+                if ns_name == FRAMEWORK_NAMESPACE && name == "ModelMapHandle" {
+                    return Some(Res::Lang(Lang::ModelMapHandle));
+                }
+                if ns_name == FRAMEWORK_NAMESPACE && name == "ModelSet" {
+                    return Some(Res::Lang(Lang::ModelSet));
+                }
+                if ns_name == FRAMEWORK_NAMESPACE && name == "ModelSetHandle" {
+                    return Some(Res::Lang(Lang::ModelSetHandle));
                 }
                 if ns_name == FRAMEWORK_NAMESPACE && name == "__Cow" {
                     return Some(Res::Lang(Lang::Cow));

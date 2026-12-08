@@ -127,6 +127,12 @@ pub enum Ty {
     /// before `.into()`), `handle == true` is a registered list handle
     /// (`parent.items()`, `model!(ModelList<M>)`).
     ModelList(Box<Ty>, bool),
+    /// Owned ordered map of `Ord` keys to a module `#[model]` struct (`ModelMap<K, M>`).
+    /// `handle == false` is a local staging value, `handle == true` is a registered handle.
+    ModelMap(Box<Ty>, Box<Ty>, bool),
+    /// Owned ordered set of `Ord` keys (`ModelSet<K>`).
+    /// `handle == false` is a local staging value, `handle == true` is a registered handle.
+    ModelSet(Box<Ty>, bool),
     /// Range value `a..b` / `a..=b` (only consumed by `for`, iterator chains, slicing).
     Range(Box<Ty>, bool),
     Infer(TyVar),
@@ -176,8 +182,9 @@ impl Ty {
             | Ty::Vec(t)
             | Ty::Cow(t)
             | Ty::ModelList(t, _)
+            | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => t.contains_infer(),
-            Ty::Result(a, b) => a.contains_infer() || b.contains_infer(),
+            Ty::Result(a, b) | Ty::ModelMap(a, b, _) => a.contains_infer() || b.contains_infer(),
             _ => false,
         }
     }
@@ -196,8 +203,9 @@ impl Ty {
             | Ty::Vec(t)
             | Ty::Cow(t)
             | Ty::ModelList(t, _)
+            | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => t.contains_opaque(),
-            Ty::Result(a, b) => a.contains_opaque() || b.contains_opaque(),
+            Ty::Result(a, b) | Ty::ModelMap(a, b, _) => a.contains_opaque() || b.contains_opaque(),
             _ => false,
         }
     }
@@ -215,8 +223,9 @@ impl Ty {
             | Ty::Vec(t)
             | Ty::Cow(t)
             | Ty::ModelList(t, _)
+            | Ty::ModelSet(t, _)
             | Ty::Range(t, _) => t.contains_error(),
-            Ty::Result(a, b) => a.contains_error() || b.contains_error(),
+            Ty::Result(a, b) | Ty::ModelMap(a, b, _) => a.contains_error() || b.contains_error(),
             _ => false,
         }
     }
@@ -307,6 +316,20 @@ impl fmt::Display for Ty {
                     write!(f, "ModelListHandle<{t}>")
                 } else {
                     write!(f, "ModelList<{t}>")
+                }
+            }
+            Ty::ModelMap(k, v, handle) => {
+                if *handle {
+                    write!(f, "ModelMapHandle<{k}, {v}>")
+                } else {
+                    write!(f, "ModelMap<{k}, {v}>")
+                }
+            }
+            Ty::ModelSet(k, handle) => {
+                if *handle {
+                    write!(f, "ModelSetHandle<{k}>")
+                } else {
+                    write!(f, "ModelSet<{k}>")
                 }
             }
             Ty::Range(t, incl) => write!(f, "Range{}<{t}>", if *incl { "Inclusive" } else { "" }),

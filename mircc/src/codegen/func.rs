@@ -10,6 +10,7 @@ use super::ops::{self, ArithOp, CmpOp, Inst, NumKind, Op, UnaryOp, trap};
 use super::{CodegenFn, ConstSlot, ModCx, SCOPED_STRINGS};
 
 pub(super) mod compose;
+mod model_collection;
 mod model_list;
 
 pub(super) type R<T = ()> = Result<T, String>;
@@ -362,14 +363,17 @@ pub(super) fn compile_model_init(
             }
         }
     }
-    // Populate any direct owned `ModelList` fields on this singleton model.
-    let has_direct_lists = (0..declared).any(|i| {
+    // Populate any direct owned `ModelList`, `ModelMap`, or `ModelSet` fields on this singleton model.
+    let has_direct_collections = (0..declared).any(|i| {
         cx.m.model_slots(adt)
             .and_then(|s| s.children.get(i).copied().flatten())
             .is_some()
-            && matches!(cx.m.adt_field_ty(adt, i as u32), Some(Ty::ModelList(..)))
+            && matches!(
+                cx.m.adt_field_ty(adt, i as u32),
+                Some(Ty::ModelList(..) | Ty::ModelMap(..) | Ty::ModelSet(..))
+            )
     });
-    if has_direct_lists {
+    if has_direct_collections {
         let t_owner = cx.alloc_temp(1)?;
         cx.emit(
             Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
@@ -1259,10 +1263,13 @@ impl FnCx<'_, '_> {
     }
 
     fn expr_kind(&mut self, e: &Expr) -> R {
-        // A live `ModelListHandle<M>` accessed from a model field (`owner.list`
-        // or `self.list`) is the 2-slot pair `(owner_handle, child_idx)`.
-        if matches!(e.ty, Ty::ModelList(_, true))
-            && let ExprKind::Field(base, i) = &e.kind
+        // A live `ModelListHandle<M>`, `ModelMapHandle<K, M>`, or `ModelSetHandle<K>`
+        // accessed from a model field (`owner.list`, `self.map`, `self.set`) is
+        // the 2-slot pair `(owner_handle, child_idx)`.
+        if matches!(
+            e.ty,
+            Ty::ModelList(_, true) | Ty::ModelMap(_, _, true) | Ty::ModelSet(_, true)
+        ) && let ExprKind::Field(base, i) = &e.kind
             && let Some(owner_adt) = self.model_of(base)
         {
             let child_idx = self
@@ -1860,6 +1867,11 @@ impl FnCx<'_, '_> {
             && name.starts_with("ModelList::")
         {
             return self.model_list_intrinsic(name, args, ret);
+        }
+        if let Callee::Intrinsic(name) = callee
+            && (name.starts_with("ModelMap::") || name.starts_with("ModelSet::"))
+        {
+            return self.model_collection_intrinsic(name, args, ret);
         }
         let rets = self.slots(ret)?;
         if let Callee::Indirect(f) = callee {

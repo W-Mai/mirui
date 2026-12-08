@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use mirui::types::{Color, Fixed};
 use mirui_schema::color::ColorTokenId;
+use mirvm::format::{KeyPart, ModelChildKind};
 use mirvm::val::Val;
 use syn::{ReturnType, Type};
 
@@ -37,7 +38,8 @@ pub(super) struct EnumMeta {
 pub(super) struct OwnedChildMeta {
     pub(super) field_name: String,
     pub(super) model_name: String,
-    pub(super) is_list: bool,
+    pub(super) kind: ModelChildKind,
+    pub(super) key_parts: Vec<KeyPart>,
 }
 
 pub(super) struct ModelMeta {

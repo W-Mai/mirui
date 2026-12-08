@@ -14,6 +14,10 @@ pub struct ModelFieldIr {
     pub owned_child_ty: Option<Type>,
     /// For `model!(owned ModelList<Item>)`, the element model type `Item`.
     pub owned_list_item_ty: Option<Type>,
+    /// For `model!(owned ModelMap<K, Item>)`, the key and element model types `(K, Item)`.
+    pub owned_map_ty: Option<(Type, Type)>,
+    /// For `model!(owned ModelSet<K>)`, the key type `K`.
+    pub owned_set_key_ty: Option<Type>,
 }
 
 #[derive(Clone)]
@@ -116,6 +120,66 @@ pub fn parse_model_list_item_type(ty: &Type) -> Option<Type> {
     }
 }
 
+/// Extract `(K, Item)` from `ModelMap<K, Item>` (with any module prefix).
+pub fn parse_model_map_type(ty: &Type) -> Option<(Type, Type)> {
+    let ty = match ty {
+        Type::Paren(p) => return parse_model_map_type(&p.elem),
+        Type::Group(g) => return parse_model_map_type(&g.elem),
+        other => other,
+    };
+    let Type::Path(tp) = ty else {
+        return None;
+    };
+    if tp.qself.is_some() {
+        return None;
+    }
+    let seg = tp.path.segments.last()?;
+    if seg.ident != "ModelMap" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    if args.args.len() != 2 {
+        return None;
+    }
+    match (args.args.first()?, args.args.iter().nth(1)?) {
+        (syn::GenericArgument::Type(key), syn::GenericArgument::Type(item)) => {
+            Some((key.clone(), item.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Extract `K` from `ModelSet<K>` (with any module prefix).
+pub fn parse_model_set_key_type(ty: &Type) -> Option<Type> {
+    let ty = match ty {
+        Type::Paren(p) => return parse_model_set_key_type(&p.elem),
+        Type::Group(g) => return parse_model_set_key_type(&g.elem),
+        other => other,
+    };
+    let Type::Path(tp) = ty else {
+        return None;
+    };
+    if tp.qself.is_some() {
+        return None;
+    }
+    let seg = tp.path.segments.last()?;
+    if seg.ident != "ModelSet" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    if args.args.len() != 1 {
+        return None;
+    }
+    match args.args.first()? {
+        syn::GenericArgument::Type(key) => Some(key.clone()),
+        _ => None,
+    }
+}
+
 pub fn parse_model_struct(
     item: &ItemStruct,
     options: &crate::model_decl::ModelOptions,
@@ -133,12 +197,19 @@ pub fn parse_model_struct(
             .clone()
             .ok_or_else(|| syn::Error::new_spanned(field, "expected named field"))?;
         let owned = parse_owned_child_type(&field.ty);
-        let (owned_child_ty, owned_list_item_ty) = match owned {
-            Some(ty) => match parse_model_list_item_type(&ty) {
-                Some(item) => (None, Some(item)),
-                None => (Some(ty), None),
-            },
-            None => (None, None),
+        let (owned_child_ty, owned_list_item_ty, owned_map_ty, owned_set_key_ty) = match owned {
+            Some(ty) => {
+                if let Some(item) = parse_model_list_item_type(&ty) {
+                    (None, Some(item), None, None)
+                } else if let Some((key, item)) = parse_model_map_type(&ty) {
+                    (None, None, Some((key, item)), None)
+                } else if let Some(key) = parse_model_set_key_type(&ty) {
+                    (None, None, None, Some(key))
+                } else {
+                    (Some(ty), None, None, None)
+                }
+            }
+            None => (None, None, None, None),
         };
         fields.push(ModelFieldIr {
             name,
@@ -148,6 +219,8 @@ pub fn parse_model_struct(
             export_skipped: has_export_skip(&field.attrs),
             owned_child_ty,
             owned_list_item_ty,
+            owned_map_ty,
+            owned_set_key_ty,
         });
     }
     Ok(ModelStructIr {

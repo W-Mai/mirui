@@ -103,6 +103,8 @@ pub(crate) fn subst(ty: &Ty, args: &[Ty]) -> Ty {
         Ty::Vec(t) => Ty::Vec(Box::new(s(t))),
         Ty::Cow(t) => Ty::Cow(Box::new(s(t))),
         Ty::ModelList(t, h) => Ty::ModelList(Box::new(s(t)), *h),
+        Ty::ModelMap(k, v, h) => Ty::ModelMap(Box::new(s(k)), Box::new(s(v)), *h),
+        Ty::ModelSet(k, h) => Ty::ModelSet(Box::new(s(k)), *h),
         Ty::Range(t, i) => Ty::Range(Box::new(s(t)), *i),
         Ty::Result(a, b) => Ty::Result(Box::new(s(a)), Box::new(s(b))),
         Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(s).collect(), Box::new(s(r))),
@@ -138,6 +140,10 @@ pub(crate) fn impl_matches(pattern: &Ty, ty: &Ty) -> bool {
             | (Ty::Vec(x), Ty::Vec(y))
             | (Ty::Cow(x), Ty::Cow(y)) => go(x, y, inner),
             (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && go(x, y, inner),
+            (Ty::ModelMap(k1, v1, h1), Ty::ModelMap(k2, v2, h2)) => {
+                h1 == h2 && go(k1, k2, inner) && go(v1, v2, inner)
+            }
+            (Ty::ModelSet(k1, h1), Ty::ModelSet(k2, h2)) => h1 == h2 && go(k1, k2, inner),
             (Ty::Result(a, b), Ty::Result(c, d)) => go(a, c, inner) && go(b, d, inner),
             _ => p == t,
         }
@@ -545,8 +551,9 @@ fn rename_ty(
         | Ty::Vec(t)
         | Ty::Cow(t)
         | Ty::ModelList(t, _)
+        | Ty::ModelSet(t, _)
         | Ty::Range(t, _) => go(t),
-        Ty::Result(a, b) => {
+        Ty::Result(a, b) | Ty::ModelMap(a, b, _) => {
             go(a);
             go(b);
         }
