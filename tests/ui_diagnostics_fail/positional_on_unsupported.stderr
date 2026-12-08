@@ -1,21 +1,17 @@
-error[E0277]: the trait bound `mirui::ui::widgets::TextContent: From<{integer}>` is not satisfied
+error[E0277]: the trait bound `{integer}: ui::construction::widget::TextValue` is not satisfied
   --> tests/ui_diagnostics_fail/positional_on_unsupported.rs:11:21
    |
 10 | /         ui! {
 11 | |             Button (42)
-   | |                     ^^ the trait `From<{integer}>` is not implemented for `mirui::ui::widgets::TextContent`
+   | |                     ^^ the trait `ui::construction::widget::TextValue` is not implemented for `{integer}`
 12 | |         }
    | |_________- required by a bound introduced by this call
    |
-   = help: `mirui::ui::widgets::TextContent` implements trait `From<T>`:
-             From<&str>
-             From<Cow<'_, str>>
-             From<String>
-             From<mirui::core::i18n::Localized>
-             From<mirui::core::i18n::Phrase>
-   = note: required for `{integer}` to implement `Into<mirui::ui::widgets::TextContent>`
-note: required by a bound in `mirui::ui::widgets::Text::label`
-  --> src/ui/widgets/text.rs
-   |
-   |     pub fn label(content: impl Into<TextContent>) -> Self {
-   |                                ^^^^^^^^^^^^^^^^^ required by this bound in `Text::label`
+   = help: the following other types implement trait `ui::construction::widget::TextValue`:
+             &'static str
+             mirui::core::i18n::Localized
+             mirui::core::i18n::Phrase
+             mirui::ui::widgets::Text
+             mirui::ui::widgets::TextContent
+             std::borrow::Cow<'static, str>
+             std::string::String

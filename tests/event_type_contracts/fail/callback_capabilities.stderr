@@ -8,7 +8,7 @@ help: the following other types implement trait `mirui::input::event::contract::
   --> src/input/event/contract.rs
    |
    | impl AppRoute for InputFallback {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `InputFallback`
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `mirui::input::event::contract::InputFallback`
    | impl AppRoute for AppNotification {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AppNotification`
    = note: required for `mirui::__macro_support::AppContext` to implement `mirui::__macro_support::CallbackContext<mirui::prelude::Tap>`
@@ -80,7 +80,7 @@ help: `bool` implements trait `EventResult<R>`
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |             |
    |             `EventResult<EntityBubble>`
-   |             `EventResult<InputFallback>`
+   |             `EventResult<mirui::input::event::contract::InputFallback>`
 ...
    | consumable_results!(EntityBubble, InputFallback);
    | ------------------------------------------------ in this macro invocation

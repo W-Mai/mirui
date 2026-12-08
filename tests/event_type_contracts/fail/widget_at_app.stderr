@@ -10,7 +10,7 @@ help: the following other types implement trait `mirui::input::event::contract::
   --> src/input/event/contract.rs
    |
    | impl AppRoute for InputFallback {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `InputFallback`
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `mirui::input::event::contract::InputFallback`
    | impl AppRoute for AppNotification {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `AppNotification`
 note: required by a bound in `app`

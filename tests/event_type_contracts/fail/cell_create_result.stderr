@@ -13,7 +13,7 @@ help: `bool` implements trait `EventResult<R>`
   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |             |
   |             `EventResult<EntityBubble>`
-  |             `EventResult<InputFallback>`
+  |             `EventResult<mirui::input::event::contract::InputFallback>`
 ...
   | consumable_results!(EntityBubble, InputFallback);
   | ------------------------------------------------ in this macro invocation
