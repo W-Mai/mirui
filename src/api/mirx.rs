@@ -2801,6 +2801,12 @@ mod tests {
             .expect("Font::size");
         assert_eq!(size_out[0], Slot::U32(8));
         let _ = find_method(desc, "Scene", "ops");
+        let _ = find_method(desc, "SelectionState", "new");
+        let _ = find_method(desc, "ProgressBar", "with_fill_color");
+        let _ = find_method(desc, "ProgressBar", "with_track_color");
+        let _ = find_method(desc, "Slider", "ratio");
+        let _ = find_method(desc, "Checkbox", "toggle");
+        let _ = find_method(desc, "Switch", "toggle");
 
         // StylePreset<Text>::clone and StylePreset<Button>::clone exist.
         let clone_count = desc

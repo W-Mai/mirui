@@ -33,6 +33,7 @@ impl Default for Slider {
     }
 }
 
+#[mirui::native]
 impl Slider {
     pub fn new(min: Fixed, max: Fixed) -> Self {
         Self {
@@ -60,6 +61,7 @@ impl Slider {
         self
     }
 
+    #[native(no_panic = "range is checked > Fixed::ZERO before dividing")]
     pub fn ratio(&self) -> Fixed {
         let range = self.max - self.min;
         if range <= Fixed::ZERO {
@@ -90,6 +92,7 @@ impl Slider {
         }
     }
 
+    #[native(skip)]
     pub fn build(min: impl Into<Fixed>, max: impl Into<Fixed>) -> SliderBuilder {
         SliderBuilder {
             slider: Slider::new(min.into(), max.into()),

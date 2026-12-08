@@ -84,6 +84,66 @@ impl PartialEq for SelectionState {
 }
 impl Eq for SelectionState {}
 
+/// Erased native description for [`SelectionState::new`], storing any plain
+/// module context value in [`crate::api::DynValue<0>`] (`Eq + 'static`).
+#[doc(hidden)]
+#[allow(non_camel_case_types)]
+pub struct __native_impl_SelectionState_new(());
+
+impl __native_impl_SelectionState_new {
+    fn call_new<A: crate::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use crate::api::{ApiType, ApiValue, DynValue};
+        let bool_slots = <bool as ApiType>::SLOTS;
+        let ctx_slots = <DynValue<0> as ApiType>::SLOTS;
+        crate::api::__check_slots::<A>(bool_slots + ctx_slots, args.len())?;
+        crate::api::__check_slots::<A>(<SelectionState as ApiType>::SLOTS, out.len())?;
+        let selected = <bool as ApiValue>::read::<A>(cx, &args[..bool_slots], 0)?;
+        let context = <DynValue<0> as ApiValue>::read::<A>(cx, &args[bool_slots..], bool_slots)?;
+        SelectionState::new(selected, context).write::<A>(cx, out)
+    }
+}
+
+impl crate::api::NativeFragment for __native_impl_SelectionState_new {
+    type Desc = crate::api::ImplDesc;
+    const DESC: crate::api::ImplDesc = crate::api::ImplDesc {
+        self_ty: <SelectionState as crate::api::ApiType>::TY,
+        trait_name: None,
+        consts: &[],
+        fns: &[crate::api::FnDesc {
+            name: "new",
+            receiver: crate::api::Receiver::None,
+            params: &[
+                crate::api::ParamDesc {
+                    name: "selected",
+                    ty: crate::api::TyRef::Bool,
+                },
+                crate::api::ParamDesc {
+                    name: "context",
+                    ty: crate::api::TyRef::Param(0),
+                },
+            ],
+            ret: <SelectionState as crate::api::ApiType>::TY,
+            caps: crate::api::Caps::PURE,
+            is_const: false,
+            erased: &[crate::api::TypeParamDesc {
+                name: "T",
+                kind: crate::api::ParamKind::Value {
+                    eq: true,
+                    ord: false,
+                },
+            }],
+        }],
+    };
+
+    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        const { &[Self::call_new::<A> as crate::api::Thunk<A>] }
+    }
+}
+
 /// Inspect a component's selection without changing it.
 #[mirui::native(event(no_emit))]
 #[derive(Clone, Copy, Debug)]

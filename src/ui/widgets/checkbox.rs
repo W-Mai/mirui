@@ -29,6 +29,7 @@ impl Default for Checkbox {
     }
 }
 
+#[mirui::native]
 impl Checkbox {
     pub fn new() -> Self {
         Self::default()
@@ -58,6 +59,7 @@ impl Checkbox {
         }
     }
 
+    #[native(skip)]
     pub fn build() -> CheckboxBuilder {
         CheckboxBuilder {
             checkbox: Checkbox::new(),

@@ -34,6 +34,7 @@ impl Default for Switch {
     }
 }
 
+#[mirui::native]
 impl Switch {
     pub fn new() -> Self {
         Self::default()
@@ -58,6 +59,7 @@ impl Switch {
         self.on = !self.on;
     }
 
+    #[native(skip)]
     pub fn build() -> SwitchBuilder {
         SwitchBuilder {
             switch: Switch::new(),
