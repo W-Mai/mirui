@@ -30,6 +30,9 @@ pub enum Lang {
     Ok,
     Err,
     Vec,
+    Cow,
+    CowBorrowed,
+    CowOwned,
     String,
     Str,
     Bool,
@@ -224,6 +227,7 @@ fn lang_by_name(name: &str) -> Option<Lang> {
         "Ok" => Lang::Ok,
         "Err" => Lang::Err,
         "Vec" => Lang::Vec,
+        "Cow" => Lang::Cow,
         "String" => Lang::String,
         "str" => Lang::Str,
         "bool" => Lang::Bool,
@@ -248,7 +252,9 @@ fn lang_by_name(name: &str) -> Option<Lang> {
 
 fn lang_ns(lang: Lang) -> Ns {
     match lang {
-        Lang::Some | Lang::None | Lang::Ok | Lang::Err => Ns::Value,
+        Lang::Some | Lang::None | Lang::Ok | Lang::Err | Lang::CowBorrowed | Lang::CowOwned => {
+            Ns::Value
+        }
         _ => Ns::Type,
     }
 }
@@ -631,6 +637,9 @@ impl<'a> Resolver<'a> {
                 }
                 if ns_name == FRAMEWORK_NAMESPACE && name == "ModelListHandle" {
                     return Some(Res::Lang(Lang::ModelListHandle));
+                }
+                if ns_name == FRAMEWORK_NAMESPACE && name == "__Cow" {
+                    return Some(Res::Lang(Lang::Cow));
                 }
                 self.catalog
                     .find_type(ns_name, name)

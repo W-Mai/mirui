@@ -509,6 +509,25 @@ impl FnCx<'_, '_> {
                         (1, Some(e))
                     }
                 }
+                Lang::CowBorrowed | Lang::CowOwned => {
+                    let elem = match self.shallow(expected) {
+                        Ty::Cow(t) => *t,
+                        Ty::Error => Ty::Error,
+                        _ => {
+                            let t = self.vars.general();
+                            let c = Ty::Cow(Box::new(t.clone()));
+                            if !self.vars.unify(expected, &c) {
+                                self.mismatch(span, expected, &c);
+                            }
+                            t
+                        }
+                    };
+                    if *l == Lang::CowBorrowed {
+                        (0, Some(Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem))))))
+                    } else {
+                        (1, Some(Ty::Vec(Box::new(elem))))
+                    }
+                }
                 _ => {
                     self.error(codes::UNSUPPORTED_PATTERN, span, "unsupported pattern path");
                     return wild(expected);

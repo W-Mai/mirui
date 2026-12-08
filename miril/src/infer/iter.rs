@@ -1423,6 +1423,35 @@ impl FnCx<'_, '_> {
                     return Ok((head, quote!(#e0)));
                 }
                 let (by_ref, mutable) = match (&src.kind, &vt) {
+                    (SourceKind::SeqRef { mutable: false }, Ty::Cow(elem)) => {
+                        let span = v.span;
+                        let r = self.autoref(v, false);
+                        let s = self.cow_as_slice(r, (**elem).clone(), span);
+                        bindings.push((seq.clone(), s, false));
+                        (true, false)
+                    }
+                    (SourceKind::SeqRef { mutable: false }, Ty::Ref(_, inner))
+                        if matches!(self.shallow(inner), Ty::Cow(_)) =>
+                    {
+                        let Ty::Cow(elem) = self.shallow(inner) else {
+                            unreachable!()
+                        };
+                        let span = v.span;
+                        let s = self.cow_as_slice(v, (*elem).clone(), span);
+                        bindings.push((seq.clone(), s, false));
+                        (true, false)
+                    }
+                    (SourceKind::SeqVal, Ty::Ref(false, inner))
+                        if matches!(self.shallow(inner), Ty::Cow(_)) =>
+                    {
+                        let Ty::Cow(elem) = self.shallow(inner) else {
+                            unreachable!()
+                        };
+                        let span = v.span;
+                        let s = self.cow_as_slice(v, (*elem).clone(), span);
+                        bindings.push((seq.clone(), s, false));
+                        (true, false)
+                    }
                     (SourceKind::SeqRef { mutable }, Ty::Ref(m, _)) => {
                         if *mutable && !m {
                             return Err("`iter_mut()` needs a mutable reference".into());

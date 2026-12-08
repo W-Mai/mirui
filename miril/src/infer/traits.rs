@@ -167,7 +167,8 @@ fn match_ty(pattern: &Ty, ty: &Ty, binds: &mut [Option<Ty>]) -> bool {
         (Ty::Ref(m1, x), Ty::Ref(m2, y)) => m1 == m2 && match_ty(x, y, binds),
         (Ty::Slice(x), Ty::Slice(y))
         | (Ty::Option(x), Ty::Option(y))
-        | (Ty::Vec(x), Ty::Vec(y)) => match_ty(x, y, binds),
+        | (Ty::Vec(x), Ty::Vec(y))
+        | (Ty::Cow(x), Ty::Cow(y)) => match_ty(x, y, binds),
         (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && match_ty(x, y, binds),
         (Ty::Range(x, i), Ty::Range(y, j)) => i == j && match_ty(x, y, binds),
         (Ty::Result(a, b), Ty::Result(c, d)) => match_ty(a, c, binds) && match_ty(b, d, binds),
@@ -660,8 +661,9 @@ impl Cx<'_> {
                 Ty::Tuple(ts) => all(self, ts),
                 Ty::Array(t, _) | Ty::Option(t) => all(self, &[(**t).clone()]),
                 Ty::Result(a, b) => all(self, &[(**a).clone(), (**b).clone()]),
-                Ty::String | Ty::Vec(_) | Ty::Range(..) if lang == "Clone" => match ty {
-                    Ty::Vec(t) => all(self, &[(**t).clone()]),
+                Ty::String | Ty::Vec(_) | Ty::Cow(_) | Ty::Range(..) if lang == "Clone" => match ty
+                {
+                    Ty::Vec(t) | Ty::Cow(t) => all(self, &[(**t).clone()]),
                     _ => true,
                 },
                 Ty::Extern(_) => self.is_copy(ty),
@@ -674,9 +676,12 @@ impl Cx<'_> {
                 _ if scalar => true,
                 Ty::Str | Ty::String => true,
                 Ty::FnPtr(..) => matches!(lang, "PartialEq" | "Eq"),
-                Ty::Ref(_, t) | Ty::Slice(t) | Ty::Vec(t) | Ty::Option(t) | Ty::Array(t, _) => {
-                    all(self, &[(**t).clone()])
-                }
+                Ty::Ref(_, t)
+                | Ty::Slice(t)
+                | Ty::Vec(t)
+                | Ty::Cow(t)
+                | Ty::Option(t)
+                | Ty::Array(t, _) => all(self, &[(**t).clone()]),
                 Ty::Tuple(ts) => all(self, ts),
                 Ty::Result(a, b) => all(self, &[(**a).clone(), (**b).clone()]),
                 Ty::Extern(x) => {
@@ -689,7 +694,7 @@ impl Cx<'_> {
                 _ => false,
             }),
             "Default" => Some(match ty {
-                Ty::Float(_) | Ty::String | Ty::Option(_) | Ty::Vec(_) => true,
+                Ty::Float(_) | Ty::String | Ty::Option(_) | Ty::Vec(_) | Ty::Cow(_) => true,
                 Ty::ModelList(_, false) => true,
                 Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) => true,
                 Ty::Tuple(ts) => all(self, ts),

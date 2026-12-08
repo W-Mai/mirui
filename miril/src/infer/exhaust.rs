@@ -237,7 +237,9 @@ impl FnCx<'_, '_> {
         match ty {
             Ty::Bool => Some(vec![Ctor::Variant(0), Ctor::Variant(1)]),
             Ty::Unit | Ty::Tuple(_) | Ty::Ref(..) => Some(vec![Ctor::Single]),
-            Ty::Option(_) | Ty::Result(..) => Some(vec![Ctor::Variant(0), Ctor::Variant(1)]),
+            Ty::Option(_) | Ty::Result(..) | Ty::Cow(_) => {
+                Some(vec![Ctor::Variant(0), Ctor::Variant(1)])
+            }
             Ty::Adt(_) | Ty::Generic(..) => {
                 let a = self.cx.adt_of(ty)?;
                 Some(match a.kind {
@@ -299,6 +301,8 @@ impl FnCx<'_, '_> {
             (Ty::Option(t), Ctor::Variant(1)) => vec![t.as_ref().clone()],
             (Ty::Result(t, _), Ctor::Variant(0)) => vec![t.as_ref().clone()],
             (Ty::Result(_, e), Ctor::Variant(1)) => vec![e.as_ref().clone()],
+            (Ty::Cow(t), Ctor::Variant(0)) => vec![Ty::Ref(false, Box::new(Ty::Slice(t.clone())))],
+            (Ty::Cow(t), Ctor::Variant(1)) => vec![Ty::Vec(t.clone())],
             (Ty::Adt(_) | Ty::Generic(..), c) => {
                 let v = match c {
                     Ctor::Variant(v) => *v as usize,
@@ -427,6 +431,8 @@ impl FnCx<'_, '_> {
             (Ty::Option(_), Ctor::Variant(_)) => format!("Some({})", parts.join(", ")),
             (Ty::Result(..), Ctor::Variant(0)) => format!("Ok({})", parts.join(", ")),
             (Ty::Result(..), Ctor::Variant(_)) => format!("Err({})", parts.join(", ")),
+            (Ty::Cow(_), Ctor::Variant(0)) => format!("Cow::Borrowed({})", parts.join(", ")),
+            (Ty::Cow(_), Ctor::Variant(_)) => format!("Cow::Owned({})", parts.join(", ")),
             (Ty::Unit, _) => "()".into(),
             (Ty::Tuple(_), _) => format!("({})", parts.join(", ")),
             (Ty::Ref(..), _) => format!("&{}", parts.join(", ")),

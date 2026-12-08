@@ -304,6 +304,43 @@ impl FnCx<'_, '_> {
                     _ => {}
                 }
             }
+            // `From<Vec<T>>` / `From<&'static [T]>` for `Cow<'static, [T]>` via `.into()`.
+            if name == "into"
+                && args.is_empty()
+                && let Some(to) = expected.map(|e| self.shallow(e))
+                && let Ty::Cow(elem) = to
+            {
+                match &t {
+                    Ty::Vec(a) => {
+                        self.vars.unify(a, &elem);
+                        return mk(
+                            ExprKind::LangVariant {
+                                variant: 1,
+                                value: Some(Box::new(cur)),
+                            },
+                            Ty::Cow(elem),
+                            span,
+                        );
+                    }
+                    Ty::Ref(false, inner) => {
+                        let inner = self.shallow(inner);
+                        if let Ty::Slice(a) | Ty::Array(a, _) = inner {
+                            self.vars.unify(&a, &elem);
+                            let slice_ty = Ty::Ref(false, Box::new(Ty::Slice(elem.clone())));
+                            let v = self.coerce(cur, &slice_ty);
+                            return mk(
+                                ExprKind::LangVariant {
+                                    variant: 0,
+                                    value: Some(Box::new(v)),
+                                },
+                                Ty::Cow(elem),
+                                span,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // `From<T> for T`: `x.into()` where the target is `x`'s own type.
             if name == "into"
                 && args.is_empty()
@@ -1616,6 +1653,10 @@ impl FnCx<'_, '_> {
                     span,
                 ));
             }
+            if let Ty::Cow(elem) = self_ty {
+                let r = self.autoref(r, false);
+                return Some(self.cow_clone(r, (**elem).clone(), span));
+            }
         }
         if lang.as_deref() == Some("Default")
             && name == "default"
@@ -1639,6 +1680,18 @@ impl FnCx<'_, '_> {
                 span,
             ),
             Ty::Vec(_) => mk(ExprKind::VecLit(Vec::new()), t.clone(), span),
+            Ty::Cow(elem) => mk(
+                ExprKind::LangVariant {
+                    variant: 1,
+                    value: Some(Box::new(mk(
+                        ExprKind::VecLit(Vec::new()),
+                        Ty::Vec(elem.clone()),
+                        span,
+                    ))),
+                },
+                t.clone(),
+                span,
+            ),
             Ty::ModelList(_, false) => mk(
                 ExprKind::Call {
                     callee: Callee::Intrinsic("ModelList::staged_new".into()),
@@ -2011,9 +2064,84 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
-            // `Option::is_some(&x)` / `Vec::len(&v)`: a method called by its
+            (Ty::Cow(_), "default") if args.is_empty() => {
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                let elem = match self.shallow(&owner) {
+                    Ty::Cow(e) => *e,
+                    _ => unreachable!(),
+                };
+                mk(
+                    ExprKind::LangVariant {
+                        variant: 1,
+                        value: Some(Box::new(mk(
+                            ExprKind::VecLit(Vec::new()),
+                            Ty::Vec(Box::new(elem)),
+                            span,
+                        ))),
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::Cow(_), "from") if args.len() == 1 => {
+                let elem = match self.shallow(&owner) {
+                    Ty::Cow(e) => *e,
+                    _ => unreachable!(),
+                };
+                let a = self.expr(args[0], None);
+                match self.shallow(&a.ty) {
+                    Ty::Vec(t) => {
+                        self.vars.unify(&t, &elem);
+                        mk(
+                            ExprKind::LangVariant {
+                                variant: 1,
+                                value: Some(Box::new(a)),
+                            },
+                            owner,
+                            span,
+                        )
+                    }
+                    Ty::Ref(false, inner) => {
+                        let inner = self.shallow(&inner);
+                        match inner {
+                            Ty::Slice(t) | Ty::Array(t, _) => {
+                                self.vars.unify(&t, &elem);
+                                let slice_ty = Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem))));
+                                let v = self.coerce(a, &slice_ty);
+                                mk(
+                                    ExprKind::LangVariant {
+                                        variant: 0,
+                                        value: Some(Box::new(v)),
+                                    },
+                                    owner,
+                                    span,
+                                )
+                            }
+                            _ => {
+                                self.error(
+                                    codes::UNSUPPORTED_METHOD,
+                                    span,
+                                    "`Cow::from` takes a slice or `Vec`",
+                                );
+                                err_expr(span)
+                            }
+                        }
+                    }
+                    _ => {
+                        self.error(
+                            codes::UNSUPPORTED_METHOD,
+                            span,
+                            "`Cow::from` takes a slice or `Vec`",
+                        );
+                        err_expr(span)
+                    }
+                }
+            }
+            // `Option::is_some(&x)` / `Vec::len(&v)` / `Cow::as_ref(&c)`: a method called by its
             // path, the first argument its receiver.
-            (Ty::Option(_) | Ty::Vec(_), _) if !args.is_empty() => {
+            (Ty::Option(_) | Ty::Vec(_) | Ty::Cow(_), _) if !args.is_empty() => {
                 let recv = args[0];
                 let rest = &args[1..];
                 let method = syn::Ident::new(name, syn::spanned::Spanned::span(recv));

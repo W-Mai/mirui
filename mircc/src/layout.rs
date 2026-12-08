@@ -94,7 +94,7 @@ impl<'a> Layout<'a> {
             }
             Ty::Array(t, len) => self.slots_at(t, d)? * len,
             Ty::Range(t, _) => self.slots_at(t, d)? * 2,
-            Ty::Option(_) | Ty::Result(..) | Ty::Adt(_) => {
+            Ty::Option(_) | Ty::Result(..) | Ty::Cow(_) | Ty::Adt(_) => {
                 let variants = self.variants(ty)?;
                 let mut max = 0;
                 let mut sum_single = 0;
@@ -136,7 +136,7 @@ impl<'a> Layout<'a> {
             return Err(format!("type `{ty}` nests too deeply (recursive type?)"));
         }
         Ok(match ty {
-            Ty::String | Ty::Vec(_) | Ty::ModelList(_, false) => true,
+            Ty::String | Ty::Vec(_) | Ty::Cow(_) | Ty::ModelList(_, false) => true,
             Ty::Array(t, _) => self.owns_heap_at(t, depth + 1)?,
             Ty::Tuple(_) | Ty::Range(..) | Ty::Option(_) | Ty::Result(..) | Ty::Adt(_) => {
                 for fields in self.variants(ty)? {
@@ -183,7 +183,7 @@ impl<'a> Layout<'a> {
     /// Whether values of `ty` carry a tag slot.
     pub fn is_enum(&self, ty: &Ty) -> Result<bool, String> {
         Ok(match ty {
-            Ty::Option(_) | Ty::Result(..) => true,
+            Ty::Option(_) | Ty::Result(..) | Ty::Cow(_) => true,
             Ty::Adt(def) => self.adt(*def)?.kind == AdtKind::Enum,
             Ty::Extern(e) => matches!(e.desc.kind, TypeKind::Enum { .. }),
             _ => false,
@@ -201,6 +201,10 @@ impl<'a> Layout<'a> {
         Ok(match ty {
             Ty::Option(t) => vec![vec![], vec![(**t).clone()]],
             Ty::Result(a, b) => vec![vec![(**a).clone()], vec![(**b).clone()]],
+            Ty::Cow(t) => vec![
+                vec![Ty::Ref(false, Box::new(Ty::Slice(t.clone())))],
+                vec![Ty::Vec(t.clone())],
+            ],
             Ty::Adt(def) => self
                 .adt(*def)?
                 .variants
@@ -311,9 +315,7 @@ impl<'a> Layout<'a> {
             TyRef::Closure(..) | TyRef::Generic(_) | TyRef::Param(_) => {
                 return Err("a closure or a type parameter is not a field type".into());
             }
-            TyRef::Cow(_) => {
-                return Err("`Cow<'static, [T]>` is not yet available to dynamic modules".into());
-            }
+            TyRef::Cow(t) => Ty::Cow(boxed(t)?),
         })
     }
 

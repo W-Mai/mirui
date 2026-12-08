@@ -101,6 +101,7 @@ pub(crate) fn subst(ty: &Ty, args: &[Ty]) -> Ty {
         Ty::Ref(m, t) => Ty::Ref(*m, Box::new(s(t))),
         Ty::Option(t) => Ty::Option(Box::new(s(t))),
         Ty::Vec(t) => Ty::Vec(Box::new(s(t))),
+        Ty::Cow(t) => Ty::Cow(Box::new(s(t))),
         Ty::ModelList(t, h) => Ty::ModelList(Box::new(s(t)), *h),
         Ty::Range(t, i) => Ty::Range(Box::new(s(t)), *i),
         Ty::Result(a, b) => Ty::Result(Box::new(s(a)), Box::new(s(b))),
@@ -134,7 +135,8 @@ pub(crate) fn impl_matches(pattern: &Ty, ty: &Ty) -> bool {
             (Ty::Ref(m1, x), Ty::Ref(m2, y)) => m1 == m2 && go(x, y, inner),
             (Ty::Slice(x), Ty::Slice(y))
             | (Ty::Option(x), Ty::Option(y))
-            | (Ty::Vec(x), Ty::Vec(y)) => go(x, y, inner),
+            | (Ty::Vec(x), Ty::Vec(y))
+            | (Ty::Cow(x), Ty::Cow(y)) => go(x, y, inner),
             (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && go(x, y, inner),
             (Ty::Result(a, b), Ty::Result(c, d)) => go(a, c, inner) && go(b, d, inner),
             _ => p == t,
@@ -541,6 +543,7 @@ fn rename_ty(
         | Ty::Ref(_, t)
         | Ty::Option(t)
         | Ty::Vec(t)
+        | Ty::Cow(t)
         | Ty::ModelList(t, _)
         | Ty::Range(t, _) => go(t),
         Ty::Result(a, b) => {

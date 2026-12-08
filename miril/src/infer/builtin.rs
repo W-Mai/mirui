@@ -419,6 +419,48 @@ impl FnCx<'_, '_> {
             Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) => {
                 self.seq_method(recv, t, name, args, expected, span)
             }
+            Ty::Cow(elem) => {
+                let elem = (**elem).clone();
+                match name {
+                    "as_ref" | "deref" if want(0, self) => {
+                        let r = self.autoref(recv, false);
+                        Some(self.cow_as_slice(r, elem, span))
+                    }
+                    "clone" if want(0, self) => {
+                        let r = self.autoref(recv, false);
+                        Some(self.cow_clone(r, elem, span))
+                    }
+                    "into_owned" if want(0, self) => {
+                        let recv = match self.shallow(&recv.ty) {
+                            Ty::Ref(..) => {
+                                let r = self.autoref(recv, false);
+                                self.cow_clone(r, elem.clone(), span)
+                            }
+                            _ => recv,
+                        };
+                        expand!(
+                            recv,
+                            false,
+                            match #v {
+                                ::std::borrow::Cow::Borrowed(s) => s.to_vec(),
+                                ::std::borrow::Cow::Owned(v) => v,
+                            }
+                        )
+                    }
+                    _ => {
+                        let r = self.autoref(recv, false);
+                        let slice = self.cow_as_slice(r, elem.clone(), span);
+                        self.seq_method(
+                            slice,
+                            &Ty::Slice(Box::new(elem)),
+                            name,
+                            args,
+                            expected,
+                            span,
+                        )
+                    }
+                }
+            }
             Ty::Str => match name {
                 "parse" if want(0, self) => {
                     let target = match _turbofish {

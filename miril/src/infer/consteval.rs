@@ -251,6 +251,18 @@ impl Interp<'_, '_> {
                         value: Some(Box::new(self.const_of(items.first()?, t)?)),
                     }
                 }
+                Ty::Cow(t) => {
+                    let variant = tag.unwrap_or(0);
+                    let inner_ty = if variant == 0 {
+                        Ty::Ref(false, Box::new(Ty::Slice(t.clone())))
+                    } else {
+                        Ty::Vec(t.clone())
+                    };
+                    ConstValue::Lang {
+                        variant,
+                        value: Some(Box::new(self.const_of(items.first()?, &inner_ty)?)),
+                    }
+                }
                 Ty::Adt(_) | Ty::Generic(..) => {
                     let variant = tag.unwrap_or(0);
                     let def = self.cx.adt_def_of(ty)?;

@@ -530,9 +530,12 @@ impl FnCx<'_, '_> {
     /// The element type of a sequence type.
     fn seq_elem(&mut self, t: &Ty) -> Ty {
         match self.shallow(t) {
-            Ty::Array(e, _) | Ty::Vec(e) | Ty::Slice(e) | Ty::ArrayParam(e, _) | Ty::Option(e) => {
-                *e
-            }
+            Ty::Array(e, _)
+            | Ty::Vec(e)
+            | Ty::Cow(e)
+            | Ty::Slice(e)
+            | Ty::ArrayParam(e, _)
+            | Ty::Option(e) => *e,
             Ty::Ref(_, inner) => self.seq_elem(&inner),
             Ty::Error => Ty::Error,
             other => {

@@ -117,6 +117,8 @@ pub enum Ty {
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
     Vec(Box<Ty>),
+    /// `Cow<'static, [T]>`: tag 0 = `Borrowed(&'static [T])`, tag 1 = `Owned(Vec<T>)`.
+    Cow(Box<Ty>),
     FnPtr(Vec<Ty>, Box<Ty>),
     Extern(ExternTy),
     Model(ModelTy),
@@ -172,6 +174,7 @@ impl Ty {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::Cow(t)
             | Ty::ModelList(t, _)
             | Ty::Range(t, _) => t.contains_infer(),
             Ty::Result(a, b) => a.contains_infer() || b.contains_infer(),
@@ -191,6 +194,7 @@ impl Ty {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::Cow(t)
             | Ty::ModelList(t, _)
             | Ty::Range(t, _) => t.contains_opaque(),
             Ty::Result(a, b) => a.contains_opaque() || b.contains_opaque(),
@@ -209,6 +213,7 @@ impl Ty {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::Cow(t)
             | Ty::ModelList(t, _)
             | Ty::Range(t, _) => t.contains_error(),
             Ty::Result(a, b) => a.contains_error() || b.contains_error(),
@@ -262,6 +267,7 @@ impl fmt::Display for Ty {
             Ty::Option(t) => write!(f, "Option<{t}>"),
             Ty::Result(a, b) => write!(f, "Result<{a}, {b}>"),
             Ty::Vec(t) => write!(f, "Vec<{t}>"),
+            Ty::Cow(t) => write!(f, "Cow<'static, [{t}]>"),
             Ty::FnPtr(ps, r) => {
                 write!(f, "fn(")?;
                 for (i, t) in ps.iter().enumerate() {

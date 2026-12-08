@@ -838,7 +838,7 @@ impl<'p> ModCx<'p> {
             (ConstValue::Adt { variant, fields }, Ty::Adt(_) | Ty::Extern(_)) => {
                 self.const_variant(ty, *variant, fields.iter().collect(), out)?
             }
-            (ConstValue::Lang { variant, value }, Ty::Option(_) | Ty::Result(..)) => {
+            (ConstValue::Lang { variant, value }, Ty::Option(_) | Ty::Result(..) | Ty::Cow(_)) => {
                 self.const_variant(ty, *variant, value.iter().map(|b| &**b).collect(), out)?
             }
             (ConstValue::Ref(inner), Ty::Ref(_, target)) => match (&**inner, &**target) {

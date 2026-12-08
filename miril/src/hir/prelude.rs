@@ -438,6 +438,7 @@ pub mod std {
         pub type Result = super::super::__FmtResult;
     }
     pub mod marker { pub use super::super::Copy; }
+    pub mod borrow { pub use Cow; }
     pub mod string { pub use String; }
     pub mod option { pub use Option; }
     pub mod result { pub use Result; }

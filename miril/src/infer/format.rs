@@ -583,16 +583,18 @@ impl FnCx<'_, '_> {
                     #o.push_str(#close);
                 })
             }
-            Ty::Array(..) | Ty::Vec(_) | Ty::Slice(_) => syn::parse_quote_spanned!(sp=> {
-                #o.push_str("[");
-                let mut i = 0usize;
-                while i < #v.len() {
-                    if i > 0 { #o.push_str(", "); }
-                    let _ = write!(#o, "{:?}", #v[i]);
-                    i += 1;
-                }
-                #o.push_str("]");
-            }),
+            Ty::Array(..) | Ty::Vec(_) | Ty::Slice(_) | Ty::Cow(_) => {
+                syn::parse_quote_spanned!(sp=> {
+                    #o.push_str("[");
+                    let mut i = 0usize;
+                    while i < #v.len() {
+                        if i > 0 { #o.push_str(", "); }
+                        let _ = write!(#o, "{:?}", #v[i]);
+                        i += 1;
+                    }
+                    #o.push_str("]");
+                })
+            }
             Ty::Unit => syn::parse_quote_spanned!(sp=> #o.push_str("()")),
             _ => {
                 let shown = self.show(&t);

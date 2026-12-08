@@ -642,6 +642,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
                             );
                         }
                     }
+                    (Ty::Cow(t), Ty::Slice(u)) if !*m2 => {
+                        if self.vars.unify(t, u) {
+                            let span = e.span;
+                            return self.cow_as_slice(e, (**u).clone(), span);
+                        }
+                    }
                     (Ty::String, Ty::Str) => {
                         let span = e.span;
                         return mk(
@@ -1413,7 +1419,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             syn::Expr::Repeat(r) => {
                 let elem_exp = expected.map(|x| self.shallow(x)).and_then(|x| match x {
-                    Ty::Array(t, _) => Some(*t),
+                    Ty::Array(t, _) | Ty::Slice(t) => Some(*t),
                     _ => None,
                 });
                 let elem_ty = elem_exp.unwrap_or_else(|| self.vars.general());
@@ -1740,6 +1746,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Ty::Str,
                     span,
                 )
+            }
+            Ty::Cow(elem) => {
+                // `*c` where `c: Cow<'static, [T]>` gives `[T]`; only valid under `&`.
+                let e = self.autoref(e, false);
+                let slice = self.cow_as_slice(e, (*elem).clone(), span);
+                mk(ExprKind::Deref(Box::new(slice)), Ty::Slice(elem), span)
             }
             Ty::Error => err_expr(span),
             other => {
@@ -2210,14 +2222,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 span,
             );
         }
-        // A slice equals a slice, an array or a `Vec` of the same elements.
+        // A slice equals a slice, an array, a `Vec`, or a `Cow<'static, [T]>` of the same elements.
         let seq = |t: &Ty| match t {
-            Ty::Ref(_, t) => matches!(**t, Ty::Slice(_) | Ty::Array(..) | Ty::Vec(_)),
-            t => matches!(t, Ty::Slice(_) | Ty::Array(..) | Ty::Vec(_)),
+            Ty::Ref(_, t) => matches!(**t, Ty::Slice(_) | Ty::Array(..) | Ty::Vec(_) | Ty::Cow(_)),
+            t => matches!(t, Ty::Slice(_) | Ty::Array(..) | Ty::Vec(_) | Ty::Cow(_)),
         };
         let slice = |t: &Ty| match t {
-            Ty::Ref(_, t) => matches!(**t, Ty::Slice(_)),
-            t => matches!(t, Ty::Slice(_)),
+            Ty::Ref(_, t) => matches!(**t, Ty::Slice(_) | Ty::Cow(_)),
+            t => matches!(t, Ty::Slice(_) | Ty::Cow(_)),
         };
         if matches!(op, BinOp::Eq | BinOp::Ne) && seq(&lt) && seq(&rt) && (slice(&lt) || slice(&rt))
         {
@@ -2907,7 +2919,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         // `&[..]` of constants is `'static` data, as a slice constant.
         if !mutable
             && !self.in_const
-            && matches!(r.expr.as_ref(), syn::Expr::Array(_))
+            && matches!(r.expr.as_ref(), syn::Expr::Array(_) | syn::Expr::Repeat(_))
             && self.settled(&e.ty)
         {
             let mut unresolved = false;
@@ -2939,6 +2951,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             Ty::Array(t, _)
             | Ty::Slice(t)
             | Ty::Vec(t)
+            | Ty::Cow(t)
             | Ty::Option(t)
             | Ty::Ref(_, t)
             | Ty::Range(t, _) => self.settled(&t),
@@ -2982,6 +2995,29 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let bt = self.shallow(&b.ty);
         let elem_ty = match &bt {
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Vec(t) => Ty::Slice(t.clone()),
+            Ty::Cow(t) => {
+                if mutable {
+                    self.error(
+                        codes::BAD_OPERANDS,
+                        span,
+                        "cannot mutably slice `Cow<'static, [T]>` directly",
+                    );
+                    return err_expr(span);
+                }
+                let r = self.autoref(b, false);
+                let s = self.cow_as_slice(r, (**t).clone(), span);
+                let derefed = mk(ExprKind::Deref(Box::new(s)), Ty::Slice(t.clone()), span);
+                return mk(
+                    ExprKind::SubSlice {
+                        base: Box::new(derefed),
+                        start: start.map(Box::new),
+                        end: end.map(Box::new),
+                        inclusive,
+                    },
+                    Ty::Ref(false, Box::new(Ty::Slice(t.clone()))),
+                    span,
+                );
+            }
             Ty::Str | Ty::String => Ty::Str,
             Ty::Error => return err_expr(span),
             other => {
@@ -3245,6 +3281,21 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 (**t).clone()
             }
             Ty::Slice(t) | Ty::Vec(t) => (**t).clone(),
+            Ty::Cow(t) => {
+                let elem = (**t).clone();
+                let r = self.autoref(base, false);
+                let s = self.cow_as_slice(r, elem.clone(), span);
+                let derefed = mk(
+                    ExprKind::Deref(Box::new(s)),
+                    Ty::Slice(Box::new(elem.clone())),
+                    span,
+                );
+                return mk(
+                    ExprKind::Index(Box::new(derefed), Box::new(idx)),
+                    elem,
+                    span,
+                );
+            }
             Ty::Error => return err_expr(span),
             other => {
                 let shown = self.show(other);
@@ -4071,6 +4122,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         .unwrap_or_else(|| self.vars.general());
                     Ty::Vec(Box::new(elem))
                 }
+                Lang::Cow => {
+                    let args = self.segment_generic_args(owner_seg);
+                    match args.into_iter().next() {
+                        Some(Ty::Str) => Ty::String,
+                        Some(Ty::Slice(elem)) => Ty::Cow(elem),
+                        Some(other) => Ty::Cow(Box::new(other)),
+                        None => Ty::Cow(Box::new(self.vars.general())),
+                    }
+                }
                 Lang::ModelList => {
                     let args = self.segment_generic_args(owner_seg);
                     let elem = args
@@ -4373,8 +4433,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 _ => {}
             }
         }
-        if matches!(owner, Ty::Vec(_) | Ty::Option(_) | Ty::ModelList(..))
-            || matches!(owner, Ty::Int(_)) && matches!(name, "from" | "try_from")
+        if matches!(owner, Ty::Cow(_) | Ty::String) && matches!(name, "Borrowed" | "Owned") {
+            return Some(ValueTarget::Res(Res::Lang(if name == "Borrowed" {
+                Lang::CowBorrowed
+            } else {
+                Lang::CowOwned
+            })));
+        }
+        if matches!(
+            owner,
+            Ty::Vec(_) | Ty::Cow(_) | Ty::Option(_) | Ty::ModelList(..)
+        ) || matches!(owner, Ty::Int(_)) && matches!(name, "from" | "try_from")
             || matches!(owner, Ty::Float(_)) && name == "from"
         {
             return Some(ValueTarget::LangAssoc(owner, name.to_string()));
@@ -5036,6 +5105,156 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
+    /// Lower `&Cow<'static, [elem]>` to `&[elem]` via a `match`:
+    /// `Cow::Borrowed(s) => s`, `Cow::Owned(ref v) => Unsize(v)`.
+    pub(super) fn cow_as_slice(&mut self, ref_cow: Expr, elem: Ty, span: Span) -> Expr {
+        let slice_ty = Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem.clone()))));
+        let vec_ty = Ty::Vec(Box::new(elem.clone()));
+        let ref_vec_ty = Ty::Ref(false, Box::new(vec_ty.clone()));
+        let cow_ty = Ty::Cow(Box::new(elem));
+        let s_local = self.new_local("__cow_s", slice_ty.clone(), false, span);
+        let v_local = self.new_local("__cow_v", ref_vec_ty.clone(), false, span);
+        let scrut = mk(ExprKind::Deref(Box::new(ref_cow)), cow_ty.clone(), span);
+        mk(
+            ExprKind::Match {
+                scrutinee: Box::new(scrut),
+                arms: vec![
+                    Arm {
+                        pat: Pat {
+                            kind: PatKind::LangVariant {
+                                variant: 0,
+                                value: Some(Box::new(Pat {
+                                    kind: PatKind::Binding {
+                                        local: s_local,
+                                        by_ref: None,
+                                        sub: None,
+                                    },
+                                    ty: slice_ty.clone(),
+                                    span,
+                                })),
+                            },
+                            ty: cow_ty.clone(),
+                            span,
+                        },
+                        guard: None,
+                        body: mk(ExprKind::Local(s_local), slice_ty.clone(), span),
+                    },
+                    Arm {
+                        pat: Pat {
+                            kind: PatKind::LangVariant {
+                                variant: 1,
+                                value: Some(Box::new(Pat {
+                                    kind: PatKind::Binding {
+                                        local: v_local,
+                                        by_ref: Some(false),
+                                        sub: None,
+                                    },
+                                    ty: vec_ty,
+                                    span,
+                                })),
+                            },
+                            ty: cow_ty,
+                            span,
+                        },
+                        guard: None,
+                        body: mk(
+                            ExprKind::Unsize(Box::new(mk(
+                                ExprKind::Local(v_local),
+                                ref_vec_ty,
+                                span,
+                            ))),
+                            slice_ty.clone(),
+                            span,
+                        ),
+                    },
+                ],
+            },
+            slice_ty,
+            span,
+        )
+    }
+
+    /// Lower `Clone::clone` on `&Cow<'static, [elem]>`.
+    pub(super) fn cow_clone(&mut self, ref_cow: Expr, elem: Ty, span: Span) -> Expr {
+        let slice_ty = Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem.clone()))));
+        let vec_ty = Ty::Vec(Box::new(elem.clone()));
+        let ref_vec_ty = Ty::Ref(false, Box::new(vec_ty.clone()));
+        let cow_ty = Ty::Cow(Box::new(elem));
+        let s_local = self.new_local("__cow_s", slice_ty.clone(), false, span);
+        let v_local = self.new_local("__cow_v", ref_vec_ty.clone(), false, span);
+        let scrut = mk(ExprKind::Deref(Box::new(ref_cow)), cow_ty.clone(), span);
+        mk(
+            ExprKind::Match {
+                scrutinee: Box::new(scrut),
+                arms: vec![
+                    Arm {
+                        pat: Pat {
+                            kind: PatKind::LangVariant {
+                                variant: 0,
+                                value: Some(Box::new(Pat {
+                                    kind: PatKind::Binding {
+                                        local: s_local,
+                                        by_ref: None,
+                                        sub: None,
+                                    },
+                                    ty: slice_ty.clone(),
+                                    span,
+                                })),
+                            },
+                            ty: cow_ty.clone(),
+                            span,
+                        },
+                        guard: None,
+                        body: mk(
+                            ExprKind::LangVariant {
+                                variant: 0,
+                                value: Some(Box::new(mk(ExprKind::Local(s_local), slice_ty, span))),
+                            },
+                            cow_ty.clone(),
+                            span,
+                        ),
+                    },
+                    Arm {
+                        pat: Pat {
+                            kind: PatKind::LangVariant {
+                                variant: 1,
+                                value: Some(Box::new(Pat {
+                                    kind: PatKind::Binding {
+                                        local: v_local,
+                                        by_ref: Some(false),
+                                        sub: None,
+                                    },
+                                    ty: vec_ty.clone(),
+                                    span,
+                                })),
+                            },
+                            ty: cow_ty.clone(),
+                            span,
+                        },
+                        guard: None,
+                        body: mk(
+                            ExprKind::LangVariant {
+                                variant: 1,
+                                value: Some(Box::new(mk(
+                                    ExprKind::Call {
+                                        callee: Callee::Intrinsic("Vec::clone".into()),
+                                        args: vec![mk(ExprKind::Local(v_local), ref_vec_ty, span)],
+                                    },
+                                    vec_ty,
+                                    span,
+                                ))),
+                            },
+                            cow_ty.clone(),
+                            span,
+                        ),
+                    },
+                ],
+            },
+            cow_ty,
+            span,
+        )
+    }
+
     pub fn call_target(
         &mut self,
         target: ValueTarget,
@@ -5045,6 +5264,112 @@ impl<'c, 'a> FnCx<'c, 'a> {
         span: Span,
     ) -> Expr {
         match target {
+            ValueTarget::Res(Res::Lang(l @ (Lang::CowBorrowed | Lang::CowOwned))) => {
+                if args.len() != 1 {
+                    self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");
+                    return err_expr(span);
+                }
+                let exp = expected.map(|t| self.shallow(t));
+                match l {
+                    Lang::CowBorrowed => {
+                        if matches!(exp, Some(Ty::String))
+                            || matches!(&exp, Some(Ty::Ref(_, inner)) if **inner == Ty::Str)
+                        {
+                            let v = self.expr_coerce(args[0], &Ty::Ref(false, Box::new(Ty::Str)));
+                            return if matches!(exp, Some(Ty::String)) {
+                                mk(
+                                    ExprKind::Call {
+                                        callee: Callee::Intrinsic("str::to_string".into()),
+                                        args: vec![v],
+                                    },
+                                    Ty::String,
+                                    span,
+                                )
+                            } else {
+                                v
+                            };
+                        }
+                        if let Some(Ty::Cow(elem)) = exp {
+                            let slice_ty = Ty::Ref(false, Box::new(Ty::Slice(elem.clone())));
+                            let v = self.expr_coerce(args[0], &slice_ty);
+                            return mk(
+                                ExprKind::LangVariant {
+                                    variant: 0,
+                                    value: Some(Box::new(v)),
+                                },
+                                Ty::Cow(elem),
+                                span,
+                            );
+                        }
+                        let v = self.expr(args[0], None);
+                        let vt = self.shallow(&v.ty);
+                        if matches!(&vt, Ty::Ref(_, inner) if **inner == Ty::Str) {
+                            return mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic("str::to_string".into()),
+                                    args: vec![v],
+                                },
+                                Ty::String,
+                                span,
+                            );
+                        }
+                        let elem = match &vt {
+                            Ty::Ref(_, inner) => match self.shallow(inner) {
+                                Ty::Slice(e) | Ty::Array(e, _) | Ty::Vec(e) => *e,
+                                _ => self.vars.general(),
+                            },
+                            _ => self.vars.general(),
+                        };
+                        let slice_ty = Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem.clone()))));
+                        let v = self.coerce(v, &slice_ty);
+                        mk(
+                            ExprKind::LangVariant {
+                                variant: 0,
+                                value: Some(Box::new(v)),
+                            },
+                            Ty::Cow(Box::new(elem)),
+                            span,
+                        )
+                    }
+                    Lang::CowOwned => {
+                        if matches!(exp, Some(Ty::String)) {
+                            return self.expr_coerce(args[0], &Ty::String);
+                        }
+                        if let Some(Ty::Cow(elem)) = exp {
+                            let vec_ty = Ty::Vec(elem.clone());
+                            let v = self.expr_coerce(args[0], &vec_ty);
+                            return mk(
+                                ExprKind::LangVariant {
+                                    variant: 1,
+                                    value: Some(Box::new(v)),
+                                },
+                                Ty::Cow(elem),
+                                span,
+                            );
+                        }
+                        let v = self.expr(args[0], None);
+                        let vt = self.shallow(&v.ty);
+                        if matches!(vt, Ty::String) {
+                            return v;
+                        }
+                        let elem = match vt {
+                            Ty::Vec(e) => *e,
+                            _ => self.vars.general(),
+                        };
+                        let vec_ty = Ty::Vec(Box::new(elem.clone()));
+                        let v = self.coerce(v, &vec_ty);
+                        mk(
+                            ExprKind::LangVariant {
+                                variant: 1,
+                                value: Some(Box::new(v)),
+                            },
+                            Ty::Cow(Box::new(elem)),
+                            span,
+                        )
+                    }
+                    _ => unreachable!(),
+                }
+            }
             ValueTarget::Res(Res::Lang(l @ (Lang::Some | Lang::Ok | Lang::Err))) => {
                 if args.len() != 1 {
                     self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");

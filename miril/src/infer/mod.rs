@@ -343,6 +343,7 @@ impl<'a> Cx<'a> {
             Ty::Ref(m, t) => format!("&{}{}", if *m { "mut " } else { "" }, self.ty_name(t)),
             Ty::Option(t) => format!("Option<{}>", self.ty_name(t)),
             Ty::Vec(t) => format!("Vec<{}>", self.ty_name(t)),
+            Ty::Cow(t) => format!("Cow<'static, [{}]>", self.ty_name(t)),
             Ty::ModelList(t, true) => format!("ModelListHandle<{}>", self.ty_name(t)),
             Ty::ModelList(t, false) => format!("ModelList<{}>", self.ty_name(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty_name(a), self.ty_name(b)),
@@ -951,6 +952,28 @@ impl<'a> Cx<'a> {
                         Ty::Error
                     }
                 }
+                Lang::Cow => {
+                    if want(1, self, &args) {
+                        match &args[0] {
+                            Ty::Slice(elem) => Ty::Cow(elem.clone()),
+                            Ty::Str => Ty::String,
+                            Ty::Error => Ty::Error,
+                            other => {
+                                let shown = self.ty_name(other);
+                                self.error(
+                                    codes::UNSUPPORTED_EXPR,
+                                    span,
+                                    format!(
+                                        "`Cow<'static, {shown}>` is not supported in dynamic modules; use `Cow<'static, [T]>` or `Cow<'static, str>`"
+                                    ),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    } else {
+                        Ty::Error
+                    }
+                }
                 Lang::ModelList | Lang::ModelListHandle => {
                     if !want(1, self, &args) {
                         return Ty::Error;
@@ -1012,7 +1035,12 @@ impl<'a> Cx<'a> {
                     );
                     Ty::Error
                 }
-                Lang::Some | Lang::None | Lang::Ok | Lang::Err => {
+                Lang::Some
+                | Lang::None
+                | Lang::Ok
+                | Lang::Err
+                | Lang::CowBorrowed
+                | Lang::CowOwned => {
                     self.error(codes::NOT_A_TYPE, span, "expected a type, found a value");
                     Ty::Error
                 }
@@ -1207,14 +1235,7 @@ impl<'a> Cx<'a> {
                 );
                 Ty::Error
             }
-            TyRef::Cow(_) => {
-                self.error(
-                    codes::UNSUPPORTED_EXPR,
-                    span,
-                    "`Cow<'static, [T]>` is not yet available to dynamic modules",
-                );
-                Ty::Error
-            }
+            TyRef::Cow(t) => Ty::Cow(Box::new(self.ty_from_ref(t, span))),
         }
     }
 
@@ -1381,6 +1402,7 @@ impl<'a> Cx<'a> {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::Cow(t)
             | Ty::ModelList(t, _)
             | Ty::Range(t, _) => self.note_adts(t),
             Ty::Result(a, b) => {
