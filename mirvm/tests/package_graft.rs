@@ -312,7 +312,7 @@ fn typed_mirx_views_preserve_exact_bytes_flags_and_load_into_headless_app() {
 }
 
 #[test]
-fn package_rejects_duplicate_indexed_and_already_bundled_inputs() {
+fn package_rejects_duplicate_and_already_bundled_inputs() {
     let rle_img_mirx = encoded_rle_image_mirx();
     let rle_view = Reader::open(&rle_img_mirx)
         .unwrap()
@@ -331,18 +331,7 @@ fn package_rejects_duplicate_indexed_and_already_bundled_inputs() {
         .unwrap_err();
     assert!(matches!(err, PackageError::DuplicateAsset(ref n) if n == "same"));
 
-    // 2. Indexed image -> UnsupportedIndexedImage
-    let indexed_pixels = vec![0u8; 2];
-    let palette = vec![0xffu8; 4 * 2];
-    let indexed_asset = ImageAsset::new(2, 2, ColorFormat::I1, 1, Cow::Borrowed(&indexed_pixels))
-        .with_extra(Cow::Borrowed(&palette));
-    let err = ModulePackage::new(minimal_mrvm("indexed"))
-        .with_image("pal", indexed_asset)
-        .encode_mirx()
-        .unwrap_err();
-    assert!(matches!(err, PackageError::UnsupportedIndexedImage(ref n) if n == "pal"));
-
-    // 3. Already-bundled MRVM -> AlreadyBundled
+    // 2. Already-bundled MRVM -> AlreadyBundled
     let once = ModulePackage::new(minimal_mrvm("once"))
         .with_image("img", rle_view)
         .encode_mirx()
@@ -362,6 +351,116 @@ fn package_rejects_duplicate_indexed_and_already_bundled_inputs() {
         .encode_mirx()
         .unwrap_err();
     assert!(matches!(err, PackageError::AlreadyBundled));
+}
+
+#[test]
+fn indexed_color_images_package_and_decode_pixel_accurately() {
+    use mirui::types::Color;
+
+    // 1. Raw I1 ImageAsset (2x2: [1, 0; 0, 1] MSB-first => row0=0b1000_0000, row1=0b0100_0000)
+    let i1_palette: [u8; 8] = [
+        10, 20, 30, 255, // index 0
+        240, 120, 40, 255, // index 1
+    ];
+    let i1_pixels: [u8; 2] = [0b1000_0000, 0b0100_0000];
+    let i1_asset = ImageAsset::new(2, 2, ColorFormat::I1, 1, Cow::Borrowed(&i1_pixels))
+        .with_extra(Cow::Borrowed(&i1_palette));
+
+    // 2. Flat I4 image promoted during packaging (2x1: indices [3, 12] => byte 0x3C)
+    let mut i4_palette = [0u8; 16 * 4];
+    i4_palette[3 * 4..3 * 4 + 4].copy_from_slice(&[50, 180, 90, 255]);
+    i4_palette[12 * 4..12 * 4 + 4].copy_from_slice(&[200, 30, 210, 255]);
+    let i4_pixels = [0x3Cu8];
+    let i4_flat_mirx = Document::new_flat(
+        ImageAsset::new(2, 1, ColorFormat::I4, 1, Cow::Borrowed(&i4_pixels))
+            .with_extra(Cow::Borrowed(&i4_palette)),
+    )
+    .unwrap()
+    .encode(&EncodeOptions::default())
+    .unwrap();
+
+    // 3. Encoded RLE I8 image grafted zero-reencode (4x1: indices [0, 1, 2, 2])
+    let mut i8_palette = vec![0u8; 256 * 4];
+    i8_palette[0..4].copy_from_slice(&[1, 2, 3, 255]);
+    i8_palette[4..8].copy_from_slice(&[40, 50, 60, 255]);
+    i8_palette[8..12].copy_from_slice(&[90, 100, 250, 255]);
+    let i8_samples = [0u8, 1, 2, 2];
+    let rle = Rle::new().with_element_size(1).unwrap();
+    let mut stream = [0u8; 32];
+    let len = rle.encode_into(&i8_samples, &mut stream).unwrap();
+    let i8_surface =
+        SurfaceDescriptor::new(4, 1, SampleLayout::I8, ColorDescription::SRGB).unwrap();
+    let mut i8_doc = Document::new();
+    let i8_id = i8_doc
+        .push_encoded_image_with_flags(
+            &EncodedImageAsset::new(i8_surface, rle.record(), &stream[..len])
+                .with_color_table(&i8_palette),
+            ChunkFlags::CRITICAL,
+        )
+        .unwrap();
+    i8_doc.set_primary(i8_id).unwrap();
+    let i8_mirx = i8_doc.encode(&EncodeOptions::default()).unwrap();
+    let src_i8_chunk = Reader::open(&i8_mirx)
+        .unwrap()
+        .chunks()
+        .find(|c| c.chunk_type() == ChunkType::IMAGE)
+        .unwrap();
+
+    let bundled = ModulePackage::new(minimal_mrvm("indexed_pkg"))
+        .with_image("pal_i1", i1_asset)
+        .with_image("pal_i4", BundleImage::from_mirx(&i4_flat_mirx).unwrap())
+        .with_image("pal_i8", BundleImage::from_mirx(&i8_mirx).unwrap())
+        .encode_mirx()
+        .expect("indexed images package cleanly");
+
+    let reader = Reader::open(&bundled).unwrap();
+    let chunks: Vec<_> = reader.chunks().collect();
+    assert_eq!(chunks.len(), 4);
+    assert_eq!(chunks[3].flags(), src_i8_chunk.flags());
+    assert_eq!(
+        chunks[3].payload(),
+        src_i8_chunk.payload(),
+        "encoded indexed image grafts byte-for-byte without re-encoding"
+    );
+
+    let mut app = App::headless(32, 32);
+    let module = Module::from_mirx(Rc::from(bundled)).expect("load indexed bundle");
+    let mod_id =
+        VmRuntime::instantiate_module(&mut app.world, &module).expect("instantiate indexed bundle");
+
+    {
+        let imgs = app
+            .world
+            .resource::<ResourceManager<Texture<'static>>>()
+            .unwrap();
+
+        let h1 = imgs.load("pal_i1");
+        let t1 = h1.get();
+        let g1 = t1.read_pixels().unwrap();
+        assert_eq!((t1.width(), t1.height()), (2, 2));
+        assert_eq!(g1.get_pixel(0, 0), Color::rgba(240, 120, 40, 255));
+        assert_eq!(g1.get_pixel(1, 0), Color::rgba(10, 20, 30, 255));
+        assert_eq!(g1.get_pixel(0, 1), Color::rgba(10, 20, 30, 255));
+        assert_eq!(g1.get_pixel(1, 1), Color::rgba(240, 120, 40, 255));
+
+        let h4 = imgs.load("pal_i4");
+        let t4 = h4.get();
+        let g4 = t4.read_pixels().unwrap();
+        assert_eq!((t4.width(), t4.height()), (2, 1));
+        assert_eq!(g4.get_pixel(0, 0), Color::rgba(50, 180, 90, 255));
+        assert_eq!(g4.get_pixel(1, 0), Color::rgba(200, 30, 210, 255));
+
+        let h8 = imgs.load("pal_i8");
+        let t8 = h8.get();
+        let g8 = t8.read_pixels().unwrap();
+        assert_eq!((t8.width(), t8.height()), (4, 1));
+        assert_eq!(g8.get_pixel(0, 0), Color::rgba(1, 2, 3, 255));
+        assert_eq!(g8.get_pixel(1, 0), Color::rgba(40, 50, 60, 255));
+        assert_eq!(g8.get_pixel(2, 0), Color::rgba(90, 100, 250, 255));
+        assert_eq!(g8.get_pixel(3, 0), Color::rgba(90, 100, 250, 255));
+    }
+
+    assert!(VmRuntime::unload(&mut app.world, mod_id));
 }
 
 #[test]

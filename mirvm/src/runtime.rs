@@ -5696,8 +5696,7 @@ fn decode_bundle_assets(
                     .image()
                     .map_err(|_| VmError::AssetLoadFailed)?
                     .ok_or(VmError::AssetLoadFailed)?;
-                let texture = Texture::from_mirx_image_owned(image, MirxTextureOptions::new())
-                    .map_err(|_| VmError::AssetLoadFailed)?;
+                let texture = decode_bundled_mirx_image(image)?;
                 decoded.push(DecodedBundleAsset::Image {
                     name: String::from(name),
                     texture,
@@ -5740,6 +5739,146 @@ fn decode_bundle_assets(
         }
     }
     Ok(decoded)
+}
+
+fn decode_bundled_mirx_image(
+    image: mirx::image::ImageRef<'_>,
+) -> Result<Texture<'static>, VmError> {
+    let descriptor = image.surface();
+    let Some(depth) = descriptor
+        .sample_layout()
+        .color_format()
+        .and_then(|fmt| fmt.indexed_bit_depth())
+    else {
+        return Texture::from_mirx_image_owned(image, MirxTextureOptions::new())
+            .map_err(|_| VmError::AssetLoadFailed);
+    };
+    if descriptor.plane_count() != 1 {
+        return Err(VmError::AssetLoadFailed);
+    }
+    let width = u16::try_from(descriptor.width()).map_err(|_| VmError::AssetLoadFailed)?;
+    let height = u16::try_from(descriptor.height()).map_err(|_| VmError::AssetLoadFailed)?;
+    let palette = image.color_table().ok_or(VmError::AssetLoadFailed)?;
+    if palette.len() != (1usize << depth) {
+        return Err(VmError::AssetLoadFailed);
+    }
+    let rgba = match image {
+        mirx::image::ImageRef::Raw(surface) => {
+            let plane = surface.plane(0).ok_or(VmError::AssetLoadFailed)?;
+            if plane.memory().flags().bits() != 0 {
+                return Err(VmError::AssetLoadFailed);
+            }
+            expand_indexed_to_rgba(
+                plane.bytes(),
+                plane.memory().stride() as usize,
+                width,
+                height,
+                depth,
+                palette.as_bytes(),
+            )?
+        }
+        mirx::image::ImageRef::Encoded(encoded) => {
+            let options = MirxTextureOptions::new();
+            let request = options.decode_request();
+            let memory = descriptor
+                .memory_plan(request.requirements())
+                .map_err(|_| VmError::AssetLoadFailed)?;
+            let mut group_slots = alloc::vec![None; encoded.group_count()];
+            let mut budget = mirx::image::CoverageBudget::new(options.limits().max_raster_work());
+            let groups = encoded
+                .groups_into(&mut group_slots, &mut budget)
+                .map_err(|_| VmError::AssetLoadFailed)?;
+            let plan = groups
+                .decode_plan_for(request, &options.limits())
+                .map_err(|_| VmError::AssetLoadFailed)?;
+            let out_align = usize::try_from(memory.buffer_requirements().base_alignment().get())
+                .map_err(|_| VmError::AssetLoadFailed)?;
+            let ws_align = usize::try_from(plan.workspace_requirements().base_alignment().get())
+                .map_err(|_| VmError::AssetLoadFailed)?;
+            let mut output = mirui::render::texture::AlignedBytes::zeroed(
+                memory.buffer_requirements().byte_len(),
+                out_align,
+            )
+            .ok_or(VmError::AssetLoadFailed)?;
+            let mut workspace = mirui::render::texture::AlignedBytes::zeroed(
+                plan.workspace_requirements().byte_len(),
+                ws_align,
+            )
+            .ok_or(VmError::AssetLoadFailed)?;
+            let surface = plan
+                .decode_into(output.as_mut_slice(), workspace.as_mut_slice())
+                .map_err(|_| VmError::AssetLoadFailed)?;
+            let plane = surface.plane(0).ok_or(VmError::AssetLoadFailed)?;
+            if plane.memory().flags().bits() != 0 {
+                return Err(VmError::AssetLoadFailed);
+            }
+            expand_indexed_to_rgba(
+                plane.bytes(),
+                plane.memory().stride() as usize,
+                width,
+                height,
+                depth,
+                palette.as_bytes(),
+            )?
+        }
+    };
+    Texture::from_vec(
+        rgba,
+        width,
+        height,
+        mirui::render::texture::ColorFormat::RGBA8888,
+    )
+    .map_err(|_| VmError::AssetLoadFailed)
+}
+
+fn expand_indexed_to_rgba(
+    bytes: &[u8],
+    stride: usize,
+    width: u16,
+    height: u16,
+    depth: u8,
+    palette_rgba: &[u8],
+) -> Result<Vec<u8>, VmError> {
+    if width == 0 || height == 0 || !matches!(depth, 1 | 2 | 4 | 8) {
+        return Err(VmError::AssetLoadFailed);
+    }
+    let w = usize::from(width);
+    let h = usize::from(height);
+    let depth_usize = usize::from(depth);
+    let min_row = w
+        .checked_mul(depth_usize)
+        .map(|bits| bits.div_ceil(8))
+        .ok_or(VmError::AssetLoadFailed)?;
+    if stride < min_row {
+        return Err(VmError::AssetLoadFailed);
+    }
+    let required = stride
+        .checked_mul(h - 1)
+        .and_then(|prefix| prefix.checked_add(min_row))
+        .ok_or(VmError::AssetLoadFailed)?;
+    if bytes.len() < required {
+        return Err(VmError::AssetLoadFailed);
+    }
+    let out_len = w
+        .checked_mul(h)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or(VmError::AssetLoadFailed)?;
+    let mut out = Vec::with_capacity(out_len);
+    let mask = u8::MAX >> (8 - depth);
+    for y in 0..h {
+        let row = &bytes[y * stride..y * stride + min_row];
+        for x in 0..w {
+            let bit_pos = x * depth_usize;
+            let byte = row[bit_pos / 8];
+            let shift = 8 - depth - (bit_pos % 8) as u8;
+            let idx = usize::from((byte >> shift) & mask);
+            let rgba = palette_rgba
+                .get(idx * 4..idx * 4 + 4)
+                .ok_or(VmError::AssetLoadFailed)?;
+            out.extend_from_slice(rgba);
+        }
+    }
+    Ok(out)
 }
 
 fn install_decoded_bundle_assets(

@@ -51,7 +51,6 @@ pub enum PackageError {
     InvalidAsset(String),
     AlreadyBundled,
     DuplicateAsset(String),
-    UnsupportedIndexedImage(String),
 }
 
 impl fmt::Display for PackageError {
@@ -73,10 +72,6 @@ impl fmt::Display for PackageError {
                 "MRVM module already contains BundleAssets entries; pass unbundled bytecode to ModulePackage"
             ),
             Self::DuplicateAsset(name) => write!(f, "duplicate bundled asset name: {name}"),
-            Self::UnsupportedIndexedImage(name) => write!(
-                f,
-                "MIRX image asset `{name}` uses an indexed color format, which is not yet supported in ModulePackage"
-            ),
         }
     }
 }
@@ -304,28 +299,6 @@ impl<'a> BundleImage<'a> {
     pub const fn with_flags(mut self, flags: ChunkFlags) -> Self {
         self.flags = flags;
         self
-    }
-
-    fn is_indexed(&self) -> bool {
-        match &self.payload {
-            ImagePayload::Ref(image) => image
-                .surface()
-                .sample_layout()
-                .color_format()
-                .is_some_and(|fmt| fmt.indexed_bit_depth().is_some()),
-            ImagePayload::Flat(flat) => flat.format().indexed_bit_depth().is_some(),
-            ImagePayload::Surface(surface) => surface
-                .surface()
-                .sample_layout()
-                .color_format()
-                .is_some_and(|fmt| fmt.indexed_bit_depth().is_some()),
-            ImagePayload::Asset(asset) => asset.format().indexed_bit_depth().is_some(),
-            ImagePayload::Encoded(encoded) => encoded
-                .surface()
-                .sample_layout()
-                .color_format()
-                .is_some_and(|fmt| fmt.indexed_bit_depth().is_some()),
-        }
     }
 }
 
@@ -691,16 +664,8 @@ impl<'a> ModulePackage<'a> {
                 PackagedAsset::Font {
                     name, size_hint, ..
                 } => (BundleAssetKind::Font, name.as_str(), *size_hint),
-                PackagedAsset::Image { name, image } => {
-                    if image.is_indexed() {
-                        return Err(PackageError::UnsupportedIndexedImage(name.clone()));
-                    }
-                    (BundleAssetKind::Image, name.as_str(), 0)
-                }
-                PackagedAsset::ImagePixels { name, format, .. } => {
-                    if format.indexed_bit_depth().is_some() {
-                        return Err(PackageError::UnsupportedIndexedImage(name.clone()));
-                    }
+                PackagedAsset::Image { name, .. } => (BundleAssetKind::Image, name.as_str(), 0),
+                PackagedAsset::ImagePixels { name, .. } => {
                     (BundleAssetKind::Image, name.as_str(), 0)
                 }
                 PackagedAsset::Frames { name, frames } => {
