@@ -356,12 +356,32 @@ impl FnCx<'_, '_> {
         } else {
             m.scrutinee.clone()
         };
-        let arms = m.arms.iter().enumerate().map(|(index, arm)| {
-            let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
-            let pat = &arm.pat;
-            quote::quote!(#pat => #index,)
+        let arms: Vec<syn::Arm> = m
+            .arms
+            .iter()
+            .enumerate()
+            .map(|(index, arm)| {
+                let index = syn::LitInt::new(&index.to_string(), proc_macro2::Span::call_site());
+                syn::Arm {
+                    attrs: Vec::new(),
+                    pat: arm.pat.clone(),
+                    guard: None,
+                    fat_arrow_token: Default::default(),
+                    body: Box::new(syn::Expr::Lit(syn::ExprLit {
+                        attrs: Vec::new(),
+                        lit: syn::Lit::Int(index),
+                    })),
+                    comma: Some(Default::default()),
+                }
+            })
+            .collect();
+        let select = syn::Expr::Match(syn::ExprMatch {
+            attrs: Vec::new(),
+            match_token: Default::default(),
+            expr: Box::new(scrutinee.clone()),
+            brace_token: Default::default(),
+            arms,
         });
-        let select: syn::Expr = syn::parse_quote!(match #scrutinee { #(#arms)* });
         let select = self.expr(&select, Some(&Ty::Int(IntTy::I32)));
         let select = self.coerce(select, &Ty::Int(IntTy::I32));
         let mut arms = Vec::with_capacity(m.arms.len());
@@ -372,15 +392,17 @@ impl FnCx<'_, '_> {
                 binds.push(None);
                 continue;
             }
-            let pat = &arm.pat;
-            let local: syn::Stmt =
-                syn::parse_quote!(let #pat = #scrutinee else { unreachable!() };);
-            let syn::Stmt::Local(local) = local else {
-                unreachable!("a `let` parses as a local");
-            };
             let span = self.span(&arm.pat);
             self.scopes.push(Vec::new());
-            let bind = self.let_stmt(&local);
+            let ty = self.vars.general();
+            let init = self.expr(&scrutinee, Some(&ty));
+            let init = self.coerce(init, &ty);
+            let otherwise = Some(Box::new(mk(
+                ExprKind::Trap(TrapKind::Unreachable, None),
+                Ty::Never,
+                span,
+            )));
+            let bind = self.let_rest(&arm.pat, &ty, Some(init), otherwise, span);
             let bind = Block {
                 stmts: vec![bind],
                 tail: None,

@@ -83,6 +83,46 @@ crate::dual_module!(module {
             }
         }
     }
+    #[derive(Clone, Copy)]
+    pub enum Kind {
+        A(i32),
+        B(i32),
+        C,
+    }
+
+    #[compose(export)]
+    #[allow(unused_parens)]
+    pub fn block_and_or_match(m: model!(Meter), k: i32) -> Entity {
+        ui! {
+            Column {
+                match $ (if m.n() % 3 == 0 {
+                    Kind::A(m.n() + k)
+                } else if m.n() % 3 == 1 {
+                    Kind::B(m.n() + k * 2)
+                } else {
+                    Kind::C
+                }) {
+                    Kind::A(n) | Kind::B(n) => {
+                        Spacer (width: n)
+                    }
+                    Kind::C => {
+                        Row
+                    }
+                }
+                match ({
+                    let base = k;
+                    if base > 0 { Kind::A(base) } else { Kind::B(-base) }
+                }) {
+                    Kind::A(v) | Kind::B(v) => {
+                        Spacer (width: v)
+                    }
+                    Kind::C => {
+                        View
+                    }
+                }
+            }
+        }
+    }
 });
 
 /// Counts the live bytes of the measuring thread (tests run in parallel).
@@ -342,4 +382,43 @@ fn a_tap_in_a_bound_arm_rebuilds_it_like_native() {
     }
     // n = 1 → 11 (n % 4 = 3) → 41 (1) → 51 (3) → 81 (1) → 91 (3) → 121.
     assert_eq!(seen, [11, 41, 51, 81, 91, 121]);
+}
+
+/// Regression test for block scrutinees and or-patterns with bindings in `ui!`.
+#[test]
+fn block_scrutinee_and_or_pattern_match_in_ui_matches_native() {
+    let module = typed_module();
+    let mut native: Headless = App::headless(200, 100);
+    native.with_default_widgets().with_default_systems();
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::block_and_or_match(meter.clone(), 4));
+    native.step();
+
+    let mut vm: Headless = App::headless(200, 100);
+    vm.with_default_widgets().with_default_systems();
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(
+        &mut vm.world,
+        vm_root,
+        id,
+        "block_and_or_match",
+        &[Val::i32(4)],
+    )
+    .unwrap();
+    vm.step();
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+
+    for round in 0..6 {
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "round {round}"
+        );
+        mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
+        native.step();
+        vm.call_model_method(id, slot, "bump", &[]).unwrap();
+        vm.step();
+    }
 }

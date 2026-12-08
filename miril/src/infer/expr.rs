@@ -1263,7 +1263,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         stmts.pop()
     }
 
-    fn let_rest(
+    pub(super) fn let_rest(
         &mut self,
         pat_syn: &syn::Pat,
         ty: &Ty,
