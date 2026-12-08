@@ -338,6 +338,7 @@ pub struct StylePreset<W: StyleTarget = ()> {
     presence: Presences,
 }
 
+#[mirui::native(name = "Clone_for_StylePreset")]
 impl<W: StyleTarget> Clone for StylePreset<W> {
     fn clone(&self) -> Self {
         Self {
@@ -350,6 +351,7 @@ impl<W: StyleTarget> Clone for StylePreset<W> {
 }
 
 /// Equal when every declared field, transition and presence pose is equal.
+#[mirui::native(name = "PartialEq_for_StylePreset")]
 impl<W: StyleTarget<Fields: PartialEq>> PartialEq for StylePreset<W> {
     fn eq(&self, other: &Self) -> bool {
         self.common == other.common
@@ -370,6 +372,7 @@ impl<W: StyleTarget<Fields: core::fmt::Debug>> core::fmt::Debug for StylePreset<
     }
 }
 
+#[mirui::native(name = "Default_for_StylePreset")]
 impl<W: StyleTarget<Fields: Default>> Default for StylePreset<W> {
     fn default() -> Self {
         Self {

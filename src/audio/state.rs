@@ -21,9 +21,11 @@ impl AudioState {
 }
 
 /// Reactive audio state published by `AudioPlugin`.
+#[mirui::native(opaque, namespace = "mirui_audio")]
 #[derive(Clone)]
 pub struct AudioStateSignal(Signal<AudioState>);
 
+#[mirui::native]
 impl AudioStateSignal {
     pub(crate) fn new(initial: AudioState) -> Self {
         Self(Signal::new(initial))

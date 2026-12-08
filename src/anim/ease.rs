@@ -50,19 +50,23 @@ pub static OUT_CUBIC: Easing = Easing::new(ease_out_cubic);
 #[mirui::native]
 pub static IN_OUT_CUBIC: Easing = Easing::new(ease_in_out_cubic);
 
+#[mirui::native]
 pub fn linear(t: Fixed) -> Fixed {
     t
 }
 
+#[mirui::native]
 pub fn ease_in_quad(t: Fixed) -> Fixed {
     t * t
 }
 
+#[mirui::native]
 pub fn ease_out_quad(t: Fixed) -> Fixed {
     let inv = Fixed::ONE - t;
     Fixed::ONE - inv * inv
 }
 
+#[mirui::native]
 pub fn ease_in_out_quad(t: Fixed) -> Fixed {
     if t < Fixed::HALF {
         t * t * Fixed::from_int(2)
@@ -72,15 +76,18 @@ pub fn ease_in_out_quad(t: Fixed) -> Fixed {
     }
 }
 
+#[mirui::native]
 pub fn ease_in_cubic(t: Fixed) -> Fixed {
     t * t * t
 }
 
+#[mirui::native]
 pub fn ease_out_cubic(t: Fixed) -> Fixed {
     let inv = Fixed::ONE - t;
     Fixed::ONE - inv * inv * inv
 }
 
+#[mirui::native(no_panic = "divisor is the non-zero constant Fixed::from_int(2)")]
 pub fn ease_in_out_cubic(t: Fixed) -> Fixed {
     if t < Fixed::HALF {
         Fixed::from_int(4) * t * t * t

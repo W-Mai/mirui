@@ -10,7 +10,7 @@ use crate::input::event::{
 };
 use crate::ui::retained::InputLease;
 
-mod data;
+pub(crate) mod data;
 #[cfg(any(test, all(feature = "web-canvas", target_arch = "wasm32")))]
 mod deferred;
 #[cfg(any(
@@ -58,12 +58,15 @@ impl<T: Eq + 'static> Context for T {
 }
 
 /// Selection availability and an owned, equality-comparable context snapshot.
+#[mirui::native(opaque(owned))]
 pub struct SelectionState {
     selected: bool,
     context: Box<dyn Context>,
 }
+#[mirui::native]
 impl SelectionState {
     /// Capture source identity and revisions by value, not a live lookup closure.
+    #[native(skip)]
     pub fn new(selected: bool, context: impl Eq + 'static) -> Self {
         Self {
             selected,
@@ -82,16 +85,24 @@ impl PartialEq for SelectionState {
 impl Eq for SelectionState {}
 
 /// Inspect a component's selection without changing it.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug)]
 pub struct InspectSelection;
 /// Export an immutable snapshot of the selected content.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug)]
 pub struct CopySelection;
 /// Delete the selected content after an acknowledged clipboard write.
+#[mirui::native(event(no_emit))]
+#[derive(Clone, Copy, Debug)]
 pub struct CutSelection;
 /// Import clipboard data into the receiving component's current selection.
+#[mirui::native(opaque, event(no_emit))]
 #[derive(Clone, Debug)]
 pub struct PasteSelection {
     data: ClipboardData,
 }
+#[mirui::native]
 impl PasteSelection {
     pub fn data(&self) -> &ClipboardData {
         &self.data

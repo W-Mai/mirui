@@ -1,4 +1,5 @@
 /// Outermost App operation owning a timing sample.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
 pub enum FrameOperation {
@@ -10,6 +11,7 @@ pub enum FrameOperation {
 }
 
 /// Recorded phases within an App operation.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum FramePhase {
@@ -22,9 +24,11 @@ pub enum FramePhase {
 }
 
 /// A fixed set of recorded phases. Empty and absent phases are distinct from measured zero duration.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FramePhases(u8);
 
+#[mirui::native]
 impl FramePhases {
     pub const fn with(self, phase: FramePhase) -> Self {
         Self(self.0 | (1 << phase as u8))
@@ -36,6 +40,7 @@ impl FramePhases {
 }
 
 /// Phase wall times for one closed operation, including failed attempts and excluding work outside these six phases. Values include blocking and instrumentation within each phase; their sum is neither CPU time nor a display interval.
+#[mirui::native(opaque, resource)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameTimings {
     values: [u64; 6],
@@ -44,6 +49,7 @@ pub struct FrameTimings {
     clock_valid: bool,
 }
 
+#[mirui::native]
 impl FrameTimings {
     pub(crate) fn new(operation: FrameOperation, clock_valid: bool) -> Self {
         Self {
@@ -66,6 +72,7 @@ impl FrameTimings {
         self.phases.contains(phase)
     }
 
+    #[native(no_panic = "FramePhase discriminant is in 0..6 matching values: [u64; 6]")]
     pub fn phase_nanos(&self, phase: FramePhase) -> Option<u64> {
         (self.clock_valid && self.has_phase(phase)).then_some(self.values[phase as usize])
     }

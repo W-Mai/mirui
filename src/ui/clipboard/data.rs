@@ -4,12 +4,14 @@ use alloc::vec::Vec;
 use super::ClipboardError;
 
 /// One MIME representation of a clipboard item.
+#[mirui::native(opaque)]
 #[derive(Clone, Debug)]
 pub struct ClipboardFormat {
     mime: Cow<'static, str>,
     bytes: Cow<'static, [u8]>,
 }
 
+#[mirui::native]
 impl ClipboardFormat {
     pub const fn borrowed(mime: &'static str, bytes: &'static [u8]) -> Self {
         Self {
@@ -28,12 +30,14 @@ impl ClipboardFormat {
     pub fn mime(&self) -> &str {
         &self.mime
     }
+    #[native(skip)]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 }
 
 /// Alternate representations of one selected object.
+#[mirui::native(opaque)]
 #[derive(Debug)]
 pub struct ClipboardItem {
     formats: Cow<'static, [ClipboardFormat]>,
@@ -57,7 +61,9 @@ impl Clone for ClipboardItem {
     }
 }
 
+#[mirui::native]
 impl ClipboardItem {
+    #[native(skip)]
     pub const fn borrowed(formats: &'static [ClipboardFormat]) -> Self {
         Self {
             formats: Cow::Borrowed(formats),
@@ -96,12 +102,14 @@ impl ClipboardItem {
         Ok(())
     }
 
+    #[native(skip)]
     pub fn formats(&self) -> &[ClipboardFormat] {
         &self.formats
     }
 }
 
 /// Owned or static clipboard contents, independent of the original selection.
+#[mirui::native(opaque)]
 #[derive(Debug)]
 pub struct ClipboardData {
     items: Cow<'static, [ClipboardItem]>,
@@ -127,7 +135,9 @@ impl Clone for ClipboardData {
     }
 }
 
+#[mirui::native]
 impl ClipboardData {
+    #[native(skip)]
     pub const fn borrowed(items: &'static [ClipboardItem]) -> Self {
         Self {
             items: Cow::Borrowed(items),
@@ -200,11 +210,13 @@ impl ClipboardData {
         Ok(data)
     }
 
+    #[native(skip)]
     pub fn items(&self) -> &[ClipboardItem] {
         &self.items
     }
 
     /// Require one complete plain-text representation, without discarding other data.
+    #[native(skip)]
     pub fn plain_text(&self) -> Result<&str, ClipboardError> {
         let [item] = self.items() else {
             return Err(ClipboardError::Unsupported);

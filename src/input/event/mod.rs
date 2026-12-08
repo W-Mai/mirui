@@ -387,6 +387,7 @@ pub(crate) fn entity_or_ancestor_disabled(world: &World, entity: Entity) -> bool
 }
 
 /// Spelled-out bubble control for `on EventKind` body return values.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BubbleControl {
     Prevent,

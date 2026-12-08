@@ -123,6 +123,7 @@ pub struct Style {
     pub clip_children: bool,
 }
 
+#[mirui::native]
 impl Default for Style {
     fn default() -> Self {
         Self {

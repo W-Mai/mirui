@@ -30,12 +30,14 @@ pub struct Path {
     pub(crate) cmds: Cow<'static, [PathCmd]>,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathCapacityError {
     Overflow,
     Allocation,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PathCommandError {
     pub index: usize,
@@ -98,6 +100,7 @@ impl crate::api::NativeFragment for __native_impl_Path {
     }
 }
 
+#[mirui::native(name = "Path_methods")]
 impl Path {
     pub fn new() -> Self {
         Self {
@@ -120,6 +123,7 @@ impl Path {
         })
     }
 
+    #[native(skip)]
     pub fn commands(&self) -> &[PathCmd] {
         &self.cmds
     }
@@ -156,6 +160,7 @@ impl Path {
         }
     }
 
+    #[native(skip)]
     pub fn clear(&mut self) -> &mut Self {
         match &mut self.cmds {
             Cow::Owned(cmds) => cmds.clear(),
@@ -164,6 +169,7 @@ impl Path {
         self
     }
 
+    #[native(skip)]
     pub fn set_command(
         &mut self,
         index: usize,
@@ -177,21 +183,25 @@ impl Path {
         Ok(self)
     }
 
+    #[native(skip)]
     pub fn move_to(&mut self, p: Point) -> &mut Self {
         self.cmds.to_mut().push(PathCmd::MoveTo(p));
         self
     }
 
+    #[native(skip)]
     pub fn line_to(&mut self, p: Point) -> &mut Self {
         self.cmds.to_mut().push(PathCmd::LineTo(p));
         self
     }
 
+    #[native(skip)]
     pub fn quad_to(&mut self, ctrl: Point, end: Point) -> &mut Self {
         self.cmds.to_mut().push(PathCmd::QuadTo { ctrl, end });
         self
     }
 
+    #[native(skip)]
     pub fn cubic_to(&mut self, ctrl1: Point, ctrl2: Point, end: Point) -> &mut Self {
         self.cmds
             .to_mut()
@@ -199,6 +209,7 @@ impl Path {
         self
     }
 
+    #[native(skip)]
     pub fn close(&mut self) -> &mut Self {
         self.cmds.to_mut().push(PathCmd::Close);
         self

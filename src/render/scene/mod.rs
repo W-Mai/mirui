@@ -28,6 +28,7 @@ pub use mirx::{
 ///
 /// `Index` points into the VECTOR chunk's resource table (embedded mode);
 /// `Token` resolves through the runtime `ResourceManager` (token mode).
+#[mirui::native]
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResourceRef {
     Token(Cow<'static, str>),
@@ -35,12 +36,14 @@ pub enum ResourceRef {
     Inline(Path),
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PosedGlyphBuffer {
     glyphs: Cow<'static, [textflow::shaping::PositionedGlyph]>,
     frames: Cow<'static, [textflow::placement::GlyphFrame]>,
 }
 
+#[mirui::native]
 impl PosedGlyphBuffer {
     pub fn new(
         glyphs: impl Into<Cow<'static, [textflow::shaping::PositionedGlyph]>>,
@@ -51,14 +54,17 @@ impl PosedGlyphBuffer {
         (glyphs.len() == frames.len()).then_some(Self { glyphs, frames })
     }
 
+    #[native(skip)]
     pub fn glyphs(&self) -> &[textflow::shaping::PositionedGlyph] {
         &self.glyphs
     }
 
+    #[native(skip)]
     pub fn frames(&self) -> &[textflow::placement::GlyphFrame] {
         &self.frames
     }
 
+    #[native(skip)]
     pub fn as_draw(&self) -> crate::render::PosedGlyphs<'_> {
         crate::render::PosedGlyphs::new(self.glyphs(), self.frames())
             .expect("scene glyph pose lengths are validated at construction")
@@ -72,6 +78,7 @@ impl PosedGlyphBuffer {
 /// `quad`; this mirrors `DrawCommand` field-for-field so a recorded live
 /// frame round-trips losslessly. Group transform is layered on top via
 /// `GroupBegin` for SVG `<g>` nesting.
+#[mirui::native]
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneOp {
     GroupBegin {
@@ -179,6 +186,7 @@ pub enum SceneOp {
 /// payloads, so this header carries its own `payload_crc32` over every byte
 /// after it — bit rot in a length field otherwise walks the parser off a
 /// cliff undetected.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VectorChunkHeader {
     pub magic: u8,
@@ -188,6 +196,7 @@ pub struct VectorChunkHeader {
     pub payload_crc32: u32,
 }
 
+#[mirui::native]
 impl VectorChunkHeader {
     pub const MAGIC: u8 = 0x03;
     pub const SIZE: usize = 8;
@@ -198,21 +207,25 @@ impl VectorChunkHeader {
 }
 
 /// An in-memory scene: a flat op stream with virtual-tree group markers.
+#[mirui::native(opaque(fields))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     pub ops: Vec<SceneOp>,
 }
 
+#[mirui::native]
 impl Scene {
     pub const fn new() -> Self {
         Self { ops: Vec::new() }
     }
 
+    #[native(skip)]
     pub fn push(&mut self, op: SceneOp) -> &mut Self {
         self.ops.push(op);
         self
     }
 
+    #[native(skip)]
     pub fn extend_from_slice(&mut self, ops: &[SceneOp]) -> &mut Self {
         self.ops.extend_from_slice(ops);
         self
@@ -220,6 +233,7 @@ impl Scene {
 
     /// The matching `GroupEnd` is emitted on close, so callers can't leave
     /// the group stack unbalanced.
+    #[native(skip)]
     pub fn group(&mut self, transform: Transform, body: impl FnOnce(&mut Self)) -> &mut Self {
         self.ops.push(SceneOp::GroupBegin {
             transform: Some(transform),
@@ -238,6 +252,7 @@ impl Scene {
     /// Flatten the group before applying `opacity`. Overlapping children use
     /// caller-owned RGBA storage supplied to scene replay; disjoint children
     /// can apply the same opacity without an intermediate layer.
+    #[native(skip)]
     pub fn group_opacity(
         &mut self,
         transform: Transform,
@@ -269,6 +284,7 @@ impl Scene {
     /// Multiplies `opacity` into each child's alpha at replay — children
     /// stay independently transparent, no implicit flatten. For SVG-style
     /// "flatten then dim" semantics use [`group_opacity`](Self::group_opacity).
+    #[native(skip)]
     pub fn group_alpha_multiply(
         &mut self,
         transform: Transform,
@@ -301,6 +317,7 @@ impl Scene {
         codec::decode_scene(payload).map(|ops| Self { ops })
     }
 
+    #[native(skip)]
     pub fn replay(
         &self,
         renderer: &mut dyn crate::render::renderer::Renderer,
@@ -310,6 +327,7 @@ impl Scene {
         replay::replay_scene(&self.ops, renderer, clip, resolver)
     }
 
+    #[native(skip)]
     pub fn replay_with_workspace(
         &self,
         renderer: &mut dyn crate::render::renderer::Renderer,
@@ -320,6 +338,7 @@ impl Scene {
         replay::replay_scene_with_workspace(&self.ops, renderer, clip, resolver, frames)
     }
 
+    #[native(skip)]
     pub fn replay_with_scratch(
         &self,
         renderer: &mut dyn crate::render::renderer::Renderer,
@@ -330,6 +349,7 @@ impl Scene {
         replay::replay_scene_with_scratch(&self.ops, renderer, clip, resolver, scratch)
     }
 
+    #[native(skip)]
     pub fn record(
         &mut self,
         cmd: &crate::render::command::DrawCommand,
@@ -340,6 +360,7 @@ impl Scene {
         Ok(self)
     }
 
+    #[native(skip)]
     pub fn record_stream(
         &mut self,
         cmds: &[crate::render::command::DrawCommand],

@@ -13,6 +13,7 @@ use crate::ui::view::PaintCtx;
 
 pub use textflow::shaping::FontFeature;
 
+#[mirui::native]
 pub const MAX_FONT_FEATURES: usize = 8;
 
 #[mirui::native]
@@ -69,9 +70,11 @@ pub enum ShapingPolicy {
     Simple,
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct LanguageTag(Cow<'static, str>);
 
+#[mirui::native]
 impl LanguageTag {
     pub fn parse(tag: impl Into<Cow<'static, str>>) -> Result<Self, LanguageTagError> {
         let tag = tag.into();
@@ -84,6 +87,7 @@ impl LanguageTag {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LanguageTagError {
     Empty,
@@ -111,9 +115,11 @@ fn validate_language_tag(tag: &str) -> Result<(), LanguageTagError> {
     Ok(())
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FontFeatures(Cow<'static, [FontFeature]>);
 
+#[mirui::native]
 impl FontFeatures {
     pub const fn new() -> Self {
         Self(Cow::Borrowed(&[]))
@@ -129,6 +135,7 @@ impl FontFeatures {
         Ok(Self(Cow::Owned(features)))
     }
 
+    #[native(skip)]
     pub fn as_slice(&self) -> &[FontFeature] {
         &self.0
     }
@@ -146,12 +153,14 @@ impl FontFeatures {
     }
 }
 
+#[mirui::native]
 impl Default for FontFeatures {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FontFeatureCapacityError {
     pub count: usize,
@@ -169,10 +178,8 @@ pub struct ParagraphStyle {
     pub letter_spacing: Fixed,
     pub word_spacing: Fixed,
     pub direction: TextDirection,
-    #[native(skip)]
     pub language: Option<LanguageTag>,
     pub shaping: ShapingPolicy,
-    #[native(skip)]
     pub features: FontFeatures,
 }
 
@@ -1248,6 +1255,7 @@ pub(crate) fn path_text_ink_bounds(
 }
 
 /// The nearest visual caret returned by a path-text hit query.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PathCaretHit {
     index: usize,
@@ -1255,6 +1263,7 @@ pub struct PathCaretHit {
     bidi_level: u8,
 }
 
+#[mirui::native]
 impl PathCaretHit {
     pub const fn index(self) -> usize {
         self.index
@@ -1270,6 +1279,7 @@ impl PathCaretHit {
 }
 
 /// One source-local caret segment on a path-text widget.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PathCaretGeometry {
     segment: [Point; 2],
@@ -1278,6 +1288,7 @@ pub struct PathCaretGeometry {
     bidi_level: u8,
 }
 
+#[mirui::native]
 impl Default for PathCaretGeometry {
     fn default() -> Self {
         Self {
@@ -1289,6 +1300,7 @@ impl Default for PathCaretGeometry {
     }
 }
 
+#[mirui::native]
 impl PathCaretGeometry {
     pub const fn segment(self) -> [Point; 2] {
         self.segment
@@ -1308,6 +1320,7 @@ impl PathCaretGeometry {
 }
 
 /// One source-local selection segment within a line and visual bidi run.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PathSelectionRibbon {
     quad: [Point; 4],
@@ -1316,6 +1329,7 @@ pub struct PathSelectionRibbon {
     bidi_level: u8,
 }
 
+#[mirui::native]
 impl Default for PathSelectionRibbon {
     fn default() -> Self {
         Self {
@@ -1330,6 +1344,7 @@ impl Default for PathSelectionRibbon {
     }
 }
 
+#[mirui::native]
 impl PathSelectionRibbon {
     pub const fn quad(self) -> [Point; 4] {
         self.quad
@@ -1345,6 +1360,7 @@ impl PathSelectionRibbon {
 }
 
 /// Failure to resolve or project path-text interaction geometry.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathTextGeometryError {
     /// Required retained layout or path data is unavailable.

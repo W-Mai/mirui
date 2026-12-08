@@ -17,7 +17,7 @@ pub use entity::Entity;
 pub use query::QueryBuilder;
 pub use sparse_set::SparseSet;
 pub use system::{System, SystemId, SystemRunError, SystemScheduler, SystemSlot};
-mod frame_timing;
+pub(crate) mod frame_timing;
 pub use frame_timing::{
     FrameOperation, FramePhase, FramePhases, FrameStats, FrameTimings, PhaseStatistics,
     TimingOutcome, TimingSample,

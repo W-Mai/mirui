@@ -17,13 +17,16 @@ enum ClockSource {
 /// pointer (`MonoClock::new` / `MonoClock::from_time_source`) or store an
 /// independent per-instance manual timestamp (`MonoClock::manual`) driven by
 /// an embedding host.
+#[mirui::native(opaque, resource)]
 #[derive(Clone, Copy, Debug)]
 pub struct MonoClock {
     source: ClockSource,
     pub last_ns: u64,
 }
 
+#[mirui::native]
 impl MonoClock {
+    #[native(skip)]
     pub fn new(clock: fn() -> u64) -> Self {
         let now = clock();
         Self {
@@ -47,6 +50,7 @@ impl MonoClock {
     }
 
     /// Return the underlying stateless clock function when backed by one.
+    #[native(skip)]
     pub const fn clock_fn(&self) -> Option<fn() -> u64> {
         match self.source {
             ClockSource::Fn(clock) => Some(clock),

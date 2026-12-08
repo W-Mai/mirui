@@ -17,7 +17,7 @@ pub enum PathDirection {
 }
 
 #[crate::component]
-#[mirui::native(opaque)]
+#[mirui::native(opaque, component(builders))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextPath {
     path: PathId,
@@ -29,7 +29,7 @@ pub struct TextPath {
     seam: Option<Fixed>,
 }
 
-#[mirui::native]
+#[mirui::native(builders)]
 impl TextPath {
     pub const fn new(path: PathId) -> Self {
         Self {
@@ -42,7 +42,10 @@ impl TextPath {
             seam: None,
         }
     }
+}
 
+#[mirui::native]
+impl TextPath {
     pub const fn path(&self) -> PathId {
         self.path
     }

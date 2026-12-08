@@ -557,11 +557,12 @@ impl<P: FontProvider + ?Sized> textflow::shaping::GlyphSource for ProviderGlyphS
 }
 
 /// A font resource with shared provider storage and logical pixel size.
-#[mirui::native(opaque)]
+#[mirui::native(opaque(fields))]
 #[derive(Clone)]
 pub struct Font {
     pub family: Cow<'static, str>,
     pub size: u16,
+    #[native(skip)]
     pub provider: Rc<dyn FontProvider>,
 }
 

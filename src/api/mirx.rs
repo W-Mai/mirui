@@ -2707,4 +2707,116 @@ mod tests {
         // Verify Box isn't needed for leaks; all handles are plain Rc and drop cleanly.
         let _: Box<[u8]> = Box::from(&EMBEDDED[..0]);
     }
+
+    #[test]
+    fn corpus_mirui_apis_are_described_and_callable() {
+        let desc = Mirui::description();
+        let thunks = Mirui::thunks::<TestAbi>();
+        let catalog = SliceCatalog(&[desc, Mirx::description()]);
+
+        // Key newly described types, resources, events, components, constants.
+        for ty in [
+            "BubbleControl",
+            "MonoClock",
+            "FrameTimings",
+            "FrameOperation",
+            "FramePhase",
+            "FramePhases",
+            "LanguageTag",
+            "FontFeatures",
+            "PathCaretGeometry",
+            "PathCapacityError",
+            "ClipboardFormat",
+            "ClipboardItem",
+            "ClipboardData",
+            "SelectionState",
+            "ResourceRef",
+            "PosedGlyphBuffer",
+            "SceneOp",
+            "Scene",
+            "MirxTextureOptions",
+        ] {
+            assert!(
+                catalog.find_type("mirui", ty).is_some(),
+                "missing mirui type {ty}"
+            );
+        }
+
+        // Resources: MonoClock, FrameTimings
+        assert!(
+            desc.resources
+                .iter()
+                .any(|r| { matches!(r.ty, crate::api::TyRef::Named(p) if p.name == "MonoClock") })
+        );
+        assert!(
+            desc.resources.iter().any(|r| {
+                matches!(r.ty, crate::api::TyRef::Named(p) if p.name == "FrameTimings")
+            })
+        );
+
+        // Component: TextPath
+        assert!(desc.components.iter().any(|c| c.name == "TextPath"));
+
+        // Events: clipboard selection request events
+        for ev in [
+            "InspectSelection",
+            "CopySelection",
+            "CutSelection",
+            "PasteSelection",
+        ] {
+            assert!(
+                desc.events.iter().any(|e| e.name == ev),
+                "missing event {ev}"
+            );
+        }
+
+        // Font::size field getter and Scene::ops field getter exist.
+        let mut cx = Cx::new();
+        let mut font_out = [Slot::Empty; 1];
+        thunks[find_method(desc, "Font", "default")](&mut cx, &[], &mut font_out)
+            .expect("Font::default");
+        let mut size_out = [Slot::Empty; 1];
+        thunks[find_method(desc, "Font", "size")](&mut cx, &font_out, &mut size_out)
+            .expect("Font::size");
+        assert_eq!(size_out[0], Slot::U32(8));
+        let _ = find_method(desc, "Scene", "ops");
+
+        // StylePreset<Text>::clone and StylePreset<Button>::clone exist.
+        let clone_count = desc
+            .impls
+            .iter()
+            .filter(|i| {
+                i.trait_name == Some("Clone")
+                    && matches!(i.self_ty, crate::api::TyRef::Named(p) if p.name == "StylePreset")
+            })
+            .count();
+        assert_eq!(clone_count, 3);
+
+        // ease_in_out_cubic free function runs cleanly on Fixed::HALF.
+        let ease_id = desc
+            .callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::Fn { item, .. } if item.name == "ease_in_out_cubic" => {
+                    Some(id as usize)
+                }
+                _ => None,
+            })
+            .expect("ease_in_out_cubic fn");
+        let mut ease_out = [Slot::Empty; 1];
+        thunks[ease_id](&mut cx, &[Slot::Fixed(Fixed::HALF)], &mut ease_out)
+            .expect("ease_in_out_cubic");
+        assert_eq!(ease_out[0], Slot::Fixed(Fixed::HALF));
+
+        // Audio feature namespace sanity check when enabled.
+        #[cfg(feature = "audio")]
+        {
+            let audio_desc = crate::api::MiruiAudio::description();
+            assert!(audio_desc.is_sealed());
+            assert_eq!(
+                audio_desc.callable_count(),
+                crate::api::MiruiAudio::thunks::<TestAbi>().len()
+            );
+            assert!(audio_desc.find_type("AudioStateSignal").is_some());
+        }
+    }
 }

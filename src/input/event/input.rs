@@ -6,29 +6,44 @@ use alloc::borrow::Cow;
 pub use super::physical_key::PhysicalKey;
 
 /// No logical editing or hardware-button code is available. Physical identity may still be present.
+#[mirui::native]
 pub const KEY_UNKNOWN: u32 = 0;
 
 pub(crate) const WHEEL_LINE_PIXELS: Fixed = Fixed::from_int(20);
 
 /// Encoder/Digital Crown press button code.
+#[mirui::native]
 pub const KEY_ROTARY_PRESS: u32 = 0x0100;
 
 /// Hardware button base code; concrete buttons are `KEY_HW_BUTTON_0..N`.
+#[mirui::native]
 pub const KEY_HW_BUTTON_0: u32 = 0x0200;
 
 // Logical editing codes are translated by each platform, independently of physical positions.
+#[mirui::native]
 pub const KEY_BACKSPACE: u32 = 0x0008;
+#[mirui::native]
 pub const KEY_DELETE: u32 = 0x007F;
+#[mirui::native]
 pub const KEY_LEFT: u32 = 0x0050;
+#[mirui::native]
 pub const KEY_RIGHT: u32 = 0x0051;
+#[mirui::native]
 pub const KEY_HOME: u32 = 0x0052;
+#[mirui::native]
 pub const KEY_END: u32 = 0x0053;
+#[mirui::native]
 pub const KEY_RETURN: u32 = 0x000D;
+#[mirui::native]
 pub const KEY_ESCAPE: u32 = 0x001B;
 /// Letter keys delivered with selection shortcut modifiers.
+#[mirui::native]
 pub const KEY_A: u32 = 0x0061;
+#[mirui::native]
 pub const KEY_C: u32 = 0x0063;
+#[mirui::native]
 pub const KEY_V: u32 = 0x0076;
+#[mirui::native]
 pub const KEY_X: u32 = 0x0078;
 
 mod sealed {

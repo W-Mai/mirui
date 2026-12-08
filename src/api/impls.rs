@@ -1098,3 +1098,16 @@ impl ApiValue for textflow::placement::GlyphFrame {
         GlyphFrameMirror::from(self).write::<A>(cx, out)
     }
 }
+
+/// Widget-builder step for `font_stack:` in `ui!` composes.
+#[doc(hidden)]
+#[mirui::native(path = "__macro_support::widget")]
+pub fn font_stack(
+    world: &mut crate::ecs::World,
+    entity: Entity,
+    stack: impl Into<crate::render::font::FontStack>,
+) {
+    if let Some(style) = world.get_mut::<crate::ui::Style>(entity) {
+        style.set_font_stack(stack);
+    }
+}

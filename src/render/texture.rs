@@ -629,12 +629,14 @@ pub(super) fn map_mirx_format(fmt: mirx::image::ColorFormat) -> Result<ColorForm
 }
 
 /// Decode execution, memory placement, physical layout, and limits for a MIRX texture.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MirxTextureOptions {
     request: mirx::image::DecodeRequest,
     limits: mirx::reader::PayloadLimits,
 }
 
+#[mirui::native]
 impl MirxTextureOptions {
     pub const fn new() -> Self {
         Self {
@@ -643,6 +645,7 @@ impl MirxTextureOptions {
         }
     }
 
+    #[native(skip)]
     pub const fn with_requirements(
         mut self,
         requirements: mirx::image::SurfaceRequirements,
@@ -651,26 +654,31 @@ impl MirxTextureOptions {
         self
     }
 
+    #[native(skip)]
     pub const fn with_decode_request(mut self, request: mirx::image::DecodeRequest) -> Self {
         self.request = request;
         self
     }
 
+    #[native(skip)]
     pub const fn with_execution(mut self, execution: mirx::image::DecodeExecution) -> Self {
         self.request = self.request.with_execution(execution);
         self
     }
 
+    #[native(skip)]
     pub const fn with_input_memory(mut self, placement: mirx::image::MemoryPlacement) -> Self {
         self.request = self.request.with_input(placement);
         self
     }
 
+    #[native(skip)]
     pub const fn with_output_memory(mut self, placement: mirx::image::MemoryPlacement) -> Self {
         self.request = self.request.with_output(placement);
         self
     }
 
+    #[native(skip)]
     pub const fn with_workspace_memory(mut self, placement: mirx::image::MemoryPlacement) -> Self {
         self.request = self.request.with_workspace(placement);
         self
@@ -721,10 +729,12 @@ impl MirxTextureOptions {
         self
     }
 
+    #[native(skip)]
     pub const fn requirements(self) -> mirx::image::SurfaceRequirements {
         self.request.requirements()
     }
 
+    #[native(skip)]
     pub const fn decode_request(self) -> mirx::image::DecodeRequest {
         self.request
     }
@@ -734,6 +744,7 @@ impl MirxTextureOptions {
     }
 }
 
+#[mirui::native]
 impl Default for MirxTextureOptions {
     fn default() -> Self {
         Self::new()

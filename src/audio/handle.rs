@@ -56,7 +56,6 @@ impl AudioHandle {
         self.0.upgrade().map(|control| control.state())
     }
 
-    #[native(skip)]
     /// Returns the reactive state source for properties that follow audio changes.
     ///
     /// Call [`AudioStateSignal::get`] while evaluating a reactive property to subscribe.
