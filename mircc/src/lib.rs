@@ -141,6 +141,7 @@ impl Compiler {
 
     /// Check a root whose text is given (for example a crate root reduced to
     /// its `mod` declarations); `mod sub;` files load from disk next to `path`.
+    #[doc(hidden)]
     pub fn check_root_text(
         &self,
         path: impl AsRef<Path>,

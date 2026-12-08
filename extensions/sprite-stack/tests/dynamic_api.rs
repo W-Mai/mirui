@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::frontend::{self, Input};
 use mirui::api::NativeApi;
 use mirui::app::App;
 use mirui_sprite_stack::SpriteStackApi;
@@ -21,10 +21,10 @@ fn run_probe(file: &str) -> i32 {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/dynamic")
         .join(file);
-    let apis = new_pipeline::catalog_apis(&[SpriteStackApi::description()]);
+    let apis = frontend::catalog_apis(&[SpriteStackApi::description()]);
     let program =
-        new_pipeline::program(&Input::File(&path), &apis).unwrap_or_else(|e| panic!("{file}: {e}"));
-    let module = new_pipeline::codegen(&program, &apis).unwrap_or_else(|e| panic!("{file}: {e}"));
+        frontend::program(&Input::File(&path), &apis).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let module = frontend::codegen(&program, &apis).unwrap_or_else(|e| panic!("{file}: {e}"));
     let index = module
         .functions
         .iter()
