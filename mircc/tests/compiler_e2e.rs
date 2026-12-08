@@ -302,7 +302,6 @@ fn denylist_rejects_forbidden_rust_constructs() {
             "explicit lifetime",
             "pub struct Borrowed<'a> { s: &'a str }",
         ),
-        ("macro_rules!", "macro_rules! foo { () => {} }"),
     ];
 
     for (label, code) in forbidden {

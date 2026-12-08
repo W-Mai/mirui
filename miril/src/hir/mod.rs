@@ -233,6 +233,8 @@ pub struct Crate {
     pub installed_niches: std::collections::BTreeSet<String>,
     /// Parsed `#[view]` declarations keyed by their function [`DefId`].
     pub views: BTreeMap<DefId, view::ParsedView>,
+    /// Structural module metadata extracted during the single parse pass.
+    pub meta: crate::module::ProgramMeta,
 }
 
 /// A `ui!(compose Name ..)` declaration and the module that wrote it.
@@ -276,29 +278,114 @@ impl Crate {
         described: system::Described,
         diags: &mut Diagnostics,
     ) -> Self {
+        match Self::build_with_file_check(
+            root_path,
+            root_text,
+            loader,
+            described,
+            diags,
+            &mut |_, _| Ok::<(), std::convert::Infallible>(()),
+        ) {
+            Ok(krate) => krate,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Build from a root file and a loader for `mod name;` files, invoking
+    /// `check_file` once per parsed source file (after `#[cfg(test)]` stripping)
+    /// and once for any macro-expanded item batches. Every source file is read
+    /// and parsed with `syn` strictly once.
+    pub fn build_with_file_check<E>(
+        root_path: &str,
+        root_text: &str,
+        loader: &mut dyn SourceLoader,
+        described: system::Described,
+        diags: &mut Diagnostics,
+        check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
+    ) -> Result<Self, E> {
+        let mut sources = SourceMap::default();
+        let mut includes = include::Includes::new();
+        let mut externals: BTreeMap<String, ExternalMod> = BTreeMap::new();
+        let mut visited_paths: BTreeSet<String> = BTreeSet::new();
+
+        let root_file = sources.add(root_path);
+        visited_paths.insert(canonical_key(root_path));
+
+        let mut root_items = match syn::parse_file(root_text) {
+            Ok(mut parsed) => {
+                cfg::strip(&mut parsed);
+                check_file(root_path, &parsed)?;
+                include::collect(&parsed, root_file, root_path, loader, &mut includes);
+                load_external_mods(
+                    "",
+                    root_file,
+                    root_path,
+                    &parsed.items,
+                    &mut sources,
+                    loader,
+                    &mut includes,
+                    &mut externals,
+                    &mut visited_paths,
+                    check_file,
+                    0,
+                )?;
+                parsed.items
+            }
+            Err(err) => {
+                diags.error(
+                    codes::PARSE,
+                    Span::of(root_file, err.span()),
+                    format!("parse error: {err}"),
+                );
+                Vec::new()
+            }
+        };
+
+        let mut macros = macros::MacroTable::default();
+        expand_module_macros(
+            "",
+            root_file,
+            root_path,
+            &mut root_items,
+            &mut sources,
+            loader,
+            &mut includes,
+            &mut externals,
+            &mut visited_paths,
+            &mut macros,
+            diags,
+            check_file,
+            0,
+        )?;
+
+        let mut meta = crate::module::ProgramMeta::default();
+        collect_meta_recursive("", root_file, &root_items, &externals, &mut meta, diags, 0);
+
+        let mut module_slices: Vec<&[Item]> = Vec::new();
+        collect_module_slices("", &root_items, &externals, &mut module_slices, 0);
+        let scan = animate::scan(&module_slices, &described);
+
         let mut builder = Builder {
             described,
-            sources: SourceMap::default(),
+            sources,
             defs: Vec::new(),
-            loader,
+            externals,
             diags,
-            macros: macros::MacroTable::default(),
-            depth: 0,
             rejected_generics: std::collections::BTreeSet::new(),
             components: Vec::new(),
-            includes: include::Includes::new(),
+            includes,
             niches: compose::Niches::default(),
             niche_defs: Vec::new(),
             views: BTreeMap::new(),
             deferred: Vec::new(),
-            scan: animate::Scan::default(),
+            scan,
         };
         let root = builder.new_def(Def {
             kind: DefKind::Mod,
             name: String::new(),
             parent: None,
             module: DefId(0),
-            file: FileId(0),
+            file: root_file,
             span: Span::default(),
             public: true,
             attrs: DefAttrs::default(),
@@ -307,28 +394,7 @@ impl Crate {
                 uses: Vec::new(),
             },
         });
-        let file = builder.sources.add(root_path);
-        builder.defs[root.0 as usize].file = file;
-        match syn::parse_file(root_text) {
-            Ok(mut parsed) => {
-                cfg::strip(&mut parsed);
-                include::collect(
-                    &parsed,
-                    file,
-                    root_path,
-                    builder.loader,
-                    &mut builder.includes,
-                );
-                builder.scan =
-                    animate::scan(&parsed.items, root_path, builder.loader, &builder.described);
-                builder.collect_items(root, file, root_path, parsed.items)
-            }
-            Err(err) => builder.diags.error(
-                codes::PARSE,
-                Span::of(file, err.span()),
-                format!("parse error: {err}"),
-            ),
-        }
+        builder.collect_items(root, root_file, "", root_items);
         builder.expand_deferred();
 
         let mut blocks = blocks::BlockScopes::default();
@@ -355,7 +421,7 @@ impl Crate {
             .items;
         builder.collect_items(prelude, prelude_file, "<prelude>", prelude_items);
 
-        Crate {
+        Ok(Crate {
             sources: builder.sources,
             defs: builder.defs,
             root,
@@ -366,17 +432,338 @@ impl Crate {
             niches: builder.niche_defs,
             installed_niches: builder.niches.installed,
             views: builder.views,
+            meta,
+        })
+    }
+}
+
+struct ParsedMod {
+    prefix: String,
+    file: FileId,
+    file_path: String,
+    items: Vec<Item>,
+}
+
+enum ExternalMod {
+    Loaded(ParsedMod),
+    ParseError {
+        file: FileId,
+        span: proc_macro2::Span,
+        message: String,
+    },
+    Missing(Span),
+    Skipped,
+}
+
+fn join_prefix(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{prefix}::{name}")
+    }
+}
+
+fn canonical_key(path: &str) -> String {
+    std::path::Path::new(path)
+        .canonicalize()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| path.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_external_mods<E>(
+    prefix: &str,
+    file: FileId,
+    file_path: &str,
+    items: &[Item],
+    sources: &mut SourceMap,
+    loader: &mut dyn SourceLoader,
+    includes: &mut include::Includes,
+    externals: &mut BTreeMap<String, ExternalMod>,
+    visited_paths: &mut BTreeSet<String>,
+    check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
+    depth: u32,
+) -> Result<(), E> {
+    if depth > 32 {
+        return Ok(());
+    }
+    for item in items {
+        let Item::Mod(m) = item else { continue };
+        let name = m.ident.unraw().to_string();
+        let next_prefix = join_prefix(prefix, &name);
+        if let Some((_, inner)) = &m.content {
+            load_external_mods(
+                &next_prefix,
+                file,
+                file_path,
+                inner,
+                sources,
+                loader,
+                includes,
+                externals,
+                visited_paths,
+                check_file,
+                depth + 1,
+            )?;
+        } else {
+            if externals.contains_key(&next_prefix) {
+                continue;
+            }
+            let Some((sub_path, sub_text)) = loader.load_submodule(file_path, &name) else {
+                externals.insert(next_prefix, ExternalMod::Missing(Span::of_node(file, m)));
+                continue;
+            };
+            if !visited_paths.insert(canonical_key(&sub_path)) {
+                externals.insert(next_prefix, ExternalMod::Skipped);
+                continue;
+            }
+            let sub_file = sources.add(sub_path.clone());
+            match syn::parse_file(&sub_text) {
+                Ok(mut sub_parsed) => {
+                    cfg::strip(&mut sub_parsed);
+                    check_file(&sub_path, &sub_parsed)?;
+                    include::collect(&sub_parsed, sub_file, &sub_path, loader, includes);
+                    load_external_mods(
+                        &next_prefix,
+                        sub_file,
+                        &sub_path,
+                        &sub_parsed.items,
+                        sources,
+                        loader,
+                        includes,
+                        externals,
+                        visited_paths,
+                        check_file,
+                        depth + 1,
+                    )?;
+                    externals.insert(
+                        next_prefix.clone(),
+                        ExternalMod::Loaded(ParsedMod {
+                            prefix: next_prefix,
+                            file: sub_file,
+                            file_path: sub_path,
+                            items: sub_parsed.items,
+                        }),
+                    );
+                }
+                Err(err) => {
+                    externals.insert(
+                        next_prefix,
+                        ExternalMod::ParseError {
+                            file: sub_file,
+                            span: err.span(),
+                            message: err.to_string(),
+                        },
+                    );
+                }
+            }
         }
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_module_macros<E>(
+    prefix: &str,
+    file: FileId,
+    file_path: &str,
+    items: &mut Vec<Item>,
+    sources: &mut SourceMap,
+    loader: &mut dyn SourceLoader,
+    includes: &mut include::Includes,
+    externals: &mut BTreeMap<String, ExternalMod>,
+    visited_paths: &mut BTreeSet<String>,
+    macros: &mut macros::MacroTable,
+    diags: &mut Diagnostics,
+    check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
+    depth: u32,
+) -> Result<(), E> {
+    for item in items.iter() {
+        if let Item::Macro(mac) = item
+            && mac.mac.path.is_ident("macro_rules")
+            && let Some(ident) = &mac.ident
+        {
+            match macros::MacroDef::parse(ident.unraw().to_string(), &mac.mac.tokens) {
+                Ok(def) => macros.insert(def),
+                Err(msg) => diags.error(codes::MACRO_EXPANSION, Span::of_node(file, mac), msg),
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in std::mem::take(items) {
+        match item {
+            Item::Macro(m) if !m.mac.path.is_ident("macro_rules") => {
+                let name = m
+                    .mac
+                    .path
+                    .segments
+                    .last()
+                    .map(|s| s.ident.unraw().to_string())
+                    .unwrap_or_default();
+                if macros.get(&name).is_some() {
+                    let span = Span::of_node(file, &m);
+                    if depth > 32 {
+                        diags.error(
+                            codes::MACRO_EXPANSION,
+                            span,
+                            "macro expansion recursion limit reached",
+                        );
+                        continue;
+                    }
+                    match macros.expand_items(&name, &m.mac.tokens) {
+                        Ok(expanded_items) => {
+                            let mut temp = syn::File {
+                                shebang: None,
+                                attrs: Vec::new(),
+                                items: expanded_items,
+                            };
+                            cfg::strip(&mut temp);
+                            check_file(file_path, &temp)?;
+                            include::collect(&temp, file, file_path, loader, includes);
+                            load_external_mods(
+                                prefix,
+                                file,
+                                file_path,
+                                &temp.items,
+                                sources,
+                                loader,
+                                includes,
+                                externals,
+                                visited_paths,
+                                check_file,
+                                depth + 1,
+                            )?;
+                            expand_module_macros(
+                                prefix,
+                                file,
+                                file_path,
+                                &mut temp.items,
+                                sources,
+                                loader,
+                                includes,
+                                externals,
+                                visited_paths,
+                                macros,
+                                diags,
+                                check_file,
+                                depth + 1,
+                            )?;
+                            out.extend(temp.items);
+                        }
+                        Err(msg) => diags.error(codes::MACRO_EXPANSION, span, msg),
+                    }
+                } else {
+                    out.push(Item::Macro(m));
+                }
+            }
+            Item::Mod(mut m) => {
+                let name = m.ident.unraw().to_string();
+                let next_prefix = join_prefix(prefix, &name);
+                if let Some((_, inner)) = &mut m.content {
+                    expand_module_macros(
+                        &next_prefix,
+                        file,
+                        file_path,
+                        inner,
+                        sources,
+                        loader,
+                        includes,
+                        externals,
+                        visited_paths,
+                        macros,
+                        diags,
+                        check_file,
+                        depth,
+                    )?;
+                } else if let Some(ExternalMod::Loaded(mut sub)) = externals.remove(&next_prefix) {
+                    let res = expand_module_macros(
+                        &sub.prefix,
+                        sub.file,
+                        &sub.file_path,
+                        &mut sub.items,
+                        sources,
+                        loader,
+                        includes,
+                        externals,
+                        visited_paths,
+                        macros,
+                        diags,
+                        check_file,
+                        depth,
+                    );
+                    externals.insert(next_prefix, ExternalMod::Loaded(sub));
+                    res?;
+                }
+                out.push(Item::Mod(m));
+            }
+            other => out.push(other),
+        }
+    }
+    *items = out;
+    Ok(())
+}
+
+fn collect_meta_recursive(
+    prefix: &str,
+    file: FileId,
+    items: &[Item],
+    externals: &BTreeMap<String, ExternalMod>,
+    meta: &mut crate::module::ProgramMeta,
+    diags: &mut Diagnostics,
+    depth: u32,
+) {
+    if depth > 32 {
+        return;
+    }
+    meta.absorb_items(prefix, items, file, diags);
+    for item in items {
+        let Item::Mod(m) = item else { continue };
+        let name = m.ident.unraw().to_string();
+        let next_prefix = join_prefix(prefix, &name);
+        if let Some((_, inner)) = &m.content {
+            collect_meta_recursive(&next_prefix, file, inner, externals, meta, diags, depth + 1);
+        } else if let Some(ExternalMod::Loaded(sub)) = externals.get(&next_prefix) {
+            collect_meta_recursive(
+                &sub.prefix,
+                sub.file,
+                &sub.items,
+                externals,
+                meta,
+                diags,
+                depth + 1,
+            );
+        }
+    }
+}
+
+fn collect_module_slices<'a>(
+    prefix: &str,
+    items: &'a [Item],
+    externals: &'a BTreeMap<String, ExternalMod>,
+    out: &mut Vec<&'a [Item]>,
+    depth: u32,
+) {
+    if depth > 32 {
+        return;
+    }
+    for item in items {
+        let Item::Mod(m) = item else { continue };
+        let name = m.ident.unraw().to_string();
+        let next_prefix = join_prefix(prefix, &name);
+        if let Some((_, inner)) = &m.content {
+            collect_module_slices(&next_prefix, inner, externals, out, depth + 1);
+        } else if let Some(ExternalMod::Loaded(sub)) = externals.get(&next_prefix) {
+            collect_module_slices(&sub.prefix, &sub.items, externals, out, depth + 1);
+        }
+    }
+    out.push(items);
 }
 
 struct Builder<'a> {
     sources: SourceMap,
     defs: Vec<Def>,
-    loader: &'a mut dyn SourceLoader,
+    externals: BTreeMap<String, ExternalMod>,
     diags: &'a mut Diagnostics,
-    macros: macros::MacroTable,
-    depth: u32,
     rejected_generics: std::collections::BTreeSet<String>,
     /// `#[component]` struct names of the files being collected, innermost
     /// last.
@@ -566,23 +953,7 @@ impl Builder<'_> {
         ok
     }
 
-    fn collect_items(&mut self, module: DefId, file: FileId, file_path: &str, items: Vec<Item>) {
-        // Macro definitions first so invocations anywhere in the module can see them.
-        for item in &items {
-            if let Item::Macro(mac) = item
-                && mac.mac.path.is_ident("macro_rules")
-            {
-                if let Some(ident) = &mac.ident {
-                    match macros::MacroDef::parse(ident.to_string(), &mac.mac.tokens) {
-                        Ok(def) => self.macros.insert(def),
-                        Err(msg) => {
-                            self.diags
-                                .error(codes::MACRO_EXPANSION, Span::of_node(file, mac), msg)
-                        }
-                    }
-                }
-            }
-        }
+    fn collect_items(&mut self, module: DefId, file: FileId, prefix: &str, items: Vec<Item>) {
         let items = self.desugar_animations(items);
         // The module's own structs and the crate's components it imports:
         // `#[component]` structs and the animations typed code compiles.
@@ -597,17 +968,14 @@ impl Builder<'_> {
         self.components.push(locals);
         let mut derived = Vec::new();
         for item in items {
-            self.collect_item(module, file, file_path, item, &mut derived);
+            self.collect_item(module, file, prefix, item, &mut derived);
         }
         for item in derived {
-            self.collect_item(module, file, file_path, item, &mut Vec::new());
+            self.collect_item(module, file, prefix, item, &mut Vec::new());
         }
         self.components.pop();
     }
 
-    /// `items` with each `#[animate]` function whose desugared system
-    /// typed code compiles replaced by that system and its motion
-    /// component (see [`animate`]).
     /// `items` with each `#[animate]` function typed code compiles (see
     /// [`animate::scan`]) replaced by its system and motion component.
     fn desugar_animations(&self, mut items: Vec<Item>) -> Vec<Item> {
@@ -629,7 +997,7 @@ impl Builder<'_> {
         &mut self,
         module: DefId,
         file: FileId,
-        file_path: &str,
+        prefix: &str,
         item: Item,
         derived: &mut Vec<Item>,
     ) {
@@ -637,6 +1005,7 @@ impl Builder<'_> {
         match item {
             Item::Mod(m) => {
                 let name = m.ident.unraw().to_string();
+                let next_prefix = join_prefix(prefix, &name);
                 let id = self.add(
                     module,
                     module,
@@ -653,34 +1022,41 @@ impl Builder<'_> {
                 );
                 self.defs[id.0 as usize].module = id;
                 if let Some((_, items)) = m.content {
-                    self.collect_items(id, file, file_path, items);
-                } else if let Some((path, text)) = self.loader.load_submodule(file_path, &name) {
-                    let sub_file = self.sources.add(path.clone());
-                    self.defs[id.0 as usize].file = sub_file;
-                    match syn::parse_file(&text) {
-                        Ok(mut parsed) => {
-                            cfg::strip(&mut parsed);
-                            include::collect(
-                                &parsed,
-                                sub_file,
-                                &path,
-                                self.loader,
-                                &mut self.includes,
-                            );
-                            self.collect_items(id, sub_file, &path, parsed.items)
-                        }
-                        Err(err) => self.diags.error(
-                            codes::PARSE,
-                            Span::of(sub_file, err.span()),
-                            format!("parse error: {err}"),
-                        ),
-                    }
+                    self.collect_items(id, file, &next_prefix, items);
                 } else {
-                    self.diags.error(
-                        codes::MODULE_NOT_FOUND,
-                        span,
-                        format!("file for module `{name}` not found"),
-                    );
+                    match self.externals.remove(&next_prefix) {
+                        Some(ExternalMod::Loaded(sub)) => {
+                            self.defs[id.0 as usize].file = sub.file;
+                            self.collect_items(id, sub.file, &sub.prefix, sub.items);
+                        }
+                        Some(ExternalMod::ParseError {
+                            file: sub_file,
+                            span: err_span,
+                            message,
+                        }) => {
+                            self.defs[id.0 as usize].file = sub_file;
+                            self.diags.error(
+                                codes::PARSE,
+                                Span::of(sub_file, err_span),
+                                format!("parse error: {message}"),
+                            );
+                        }
+                        Some(ExternalMod::Missing(mspan)) => {
+                            self.diags.error(
+                                codes::MODULE_NOT_FOUND,
+                                mspan,
+                                format!("file for module `{name}` not found"),
+                            );
+                        }
+                        Some(ExternalMod::Skipped) => {}
+                        None => {
+                            self.diags.error(
+                                codes::MODULE_NOT_FOUND,
+                                span,
+                                format!("file for module `{name}` not found"),
+                            );
+                        }
+                    }
                 }
             }
             Item::Use(u) => {
@@ -1156,40 +1532,8 @@ impl Builder<'_> {
                     );
                     return;
                 }
-                let name = m
-                    .mac
-                    .path
-                    .segments
-                    .last()
-                    .map(|s| s.ident.unraw().to_string())
-                    .unwrap_or_default();
-                if self.macros.get(&name).is_some() {
-                    if self.depth > 32 {
-                        self.diags.error(
-                            codes::MACRO_EXPANSION,
-                            span,
-                            "macro expansion recursion limit reached",
-                        );
-                        return;
-                    }
-                    match self.macros.expand_items(&name, &m.mac.tokens) {
-                        Ok(items) => {
-                            self.depth += 1;
-                            let mut nested = Vec::new();
-                            for item in items {
-                                self.collect_item(module, file, file_path, item, &mut nested);
-                            }
-                            for item in nested {
-                                self.collect_item(module, file, file_path, item, &mut Vec::new());
-                            }
-                            self.depth -= 1;
-                        }
-                        Err(msg) => self.diags.error(codes::MACRO_EXPANSION, span, msg),
-                    }
-                }
-                // A `ui!(compose ..)` declaration expands where typed code
-                // uses it; other item macros belong to the DSL path
-                // (`style_sheet!`, ...).
+                // User item macros were already expanded before metadata extraction;
+                // a `ui!(compose ..)` declaration expands where typed code uses it.
                 if m.mac.path.is_ident("ui")
                     && let Some(decl) = compose::niche_declaration(&m)
                 {

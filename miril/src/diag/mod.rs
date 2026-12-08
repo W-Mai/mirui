@@ -58,6 +58,11 @@ impl SourceMap {
             .map(String::as_str)
             .unwrap_or("<unknown>")
     }
+
+    /// All source paths recorded in load order.
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -106,6 +106,8 @@ enum ConstState {
 pub struct FrontendOutput {
     /// Typed IR; `None` when any error was reported.
     pub program: Option<Program>,
+    /// Structural module metadata extracted during the single HIR parse pass.
+    pub meta: crate::module::ProgramMeta,
     pub diagnostics: Diagnostics,
     pub sources: crate::diag::SourceMap,
 }
@@ -117,6 +119,24 @@ pub fn check_source(
     loader: &mut dyn crate::hir::SourceLoader,
     catalog: &dyn ApiCatalog,
 ) -> FrontendOutput {
+    match check_source_with_file_check(root_path, root_text, loader, catalog, |_, _| {
+        Ok::<(), std::convert::Infallible>(())
+    }) {
+        Ok(out) => out,
+        Err(never) => match never {},
+    }
+}
+
+/// Parse, resolve and type-check the module rooted at `root_path`, running
+/// `check_file` once per parsed source file (after `#[cfg(test)]` stripping)
+/// before HIR lowering proceeds.
+pub fn check_source_with_file_check<E>(
+    root_path: &str,
+    root_text: &str,
+    loader: &mut dyn crate::hir::SourceLoader,
+    catalog: &dyn ApiCatalog,
+    mut check_file: impl FnMut(&str, &syn::File) -> Result<(), E>,
+) -> Result<FrontendOutput, E> {
     let mut diagnostics = Diagnostics::default();
     let described = crate::hir::system::Described {
         resources: catalog
@@ -167,13 +187,21 @@ pub fn check_source(
             .collect(),
         widgets: described_widgets(catalog),
     };
-    let krate = Crate::build(root_path, root_text, loader, described, &mut diagnostics);
+    let krate = Crate::build_with_file_check(
+        root_path,
+        root_text,
+        loader,
+        described,
+        &mut diagnostics,
+        &mut check_file,
+    )?;
     let program = check_crate(&krate, catalog, &mut diagnostics);
-    FrontendOutput {
+    Ok(FrontendOutput {
         program,
+        meta: krate.meta,
         diagnostics,
         sources: krate.sources,
-    }
+    })
 }
 
 /// The widgets of `catalog` by name (the first namespace that describes a

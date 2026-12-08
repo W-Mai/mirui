@@ -21,7 +21,6 @@ pub mod codegen;
 mod const_native;
 pub mod error;
 pub mod frontend;
-pub mod graph;
 pub mod layout;
 pub mod lower;
 #[cfg(feature = "pack")]
@@ -90,10 +89,9 @@ impl Compiler {
     /// Compile a single in-memory Rust module string into verified `MRVM` bytecode + `.bind.rs`.
     pub fn compile_str(&self, source: &str) -> Result<CompileOutput, CompileError> {
         let name = self.module_name.as_deref().unwrap_or("module");
-        let program = graph::load_program_str(name, source)?;
         let empty = BTreeMap::new();
         self.finish_compile(
-            &program,
+            name,
             frontend::Input::Virtual {
                 root: source,
                 submodules: &empty,
@@ -103,11 +101,14 @@ impl Compiler {
 
     /// Compile a root `.rs` file (resolving `mod sub;` files on disk) into `MRVM` + `.bind.rs`.
     pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<CompileOutput, CompileError> {
-        let mut program = graph::load_program_file(path.as_ref())?;
-        if let Some(name) = &self.module_name {
-            program.root_name = name.clone();
-        }
-        self.finish_compile(&program, frontend::Input::File(path.as_ref()))
+        let path = path.as_ref();
+        let name = self.module_name.clone().unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("module")
+                .to_string()
+        });
+        self.finish_compile(&name, frontend::Input::File(path))
     }
 
     /// Compile an in-memory multi-file module graph (`rs <-> rs`) into `MRVM` + `.bind.rs`.
@@ -117,9 +118,8 @@ impl Compiler {
         submodules: &BTreeMap<String, String>,
     ) -> Result<CompileOutput, CompileError> {
         let name = self.module_name.as_deref().unwrap_or("module");
-        let program = graph::load_program_virtual(name, root_source, submodules)?;
         self.finish_compile(
-            &program,
+            name,
             frontend::Input::Virtual {
                 root: root_source,
                 submodules,
@@ -148,22 +148,43 @@ impl Compiler {
         text: &str,
     ) -> Result<CompiledSummary, CompileError> {
         let path = path.as_ref();
-        let program = graph::load_program_text(path, text)?;
-        let out = self.finish_compile(&program, frontend::Input::Text { path, text })?;
+        let name = self.module_name.clone().unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("module")
+                .to_string()
+        });
+        let out = self.finish_compile(&name, frontend::Input::Text { path, text })?;
         Ok(out.summary)
     }
 
     fn finish_compile(
         &self,
-        program: &graph::ProgramIr,
+        root_name: &str,
         input: frontend::Input<'_>,
     ) -> Result<CompileOutput, CompileError> {
         let apis = frontend::catalog_apis(&self.native_apis);
-        let typed = frontend::program(&input, &apis)?;
+        let out = frontend::check_with_file_check(&input, &apis, subset::check_file_subset)?;
+        let Some(typed) = out
+            .program
+            .as_ref()
+            .filter(|_| !out.diagnostics.has_errors())
+        else {
+            return Err(frontend::diagnostics_error(&out));
+        };
+        let source_files: Vec<String> = out
+            .sources
+            .files()
+            .iter()
+            .filter(|f| f.as_str() != "<prelude>")
+            .cloned()
+            .collect();
         let lowered = lower::lower_program_typed(
-            program,
+            root_name,
+            &source_files,
+            &out.meta,
             lower::Typed {
-                program: &typed,
+                program: typed,
                 apis: &apis,
             },
         )?;

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use miril::hir::{FsLoader, SourceLoader, VirtualLoader};
-use miril::infer::{FrontendOutput, check_source};
+use miril::infer::{FrontendOutput, check_source_with_file_check};
 use miril::thir::Program;
 use mirui::api::{ApiDescription, NativeApi, SliceCatalog};
 
@@ -51,38 +51,50 @@ pub fn check(
     input: &Input<'_>,
     apis: &[&'static ApiDescription],
 ) -> Result<FrontendOutput, CompileError> {
+    check_with_file_check(input, apis, |_, _| Ok(()))
+}
+
+/// Run the front end once per source file, invoking `check_file` after
+/// `#[cfg(test)]` stripping and before HIR lowering.
+pub(crate) fn check_with_file_check(
+    input: &Input<'_>,
+    apis: &[&'static ApiDescription],
+    check_file: impl FnMut(&str, &syn::File) -> Result<(), CompileError>,
+) -> Result<FrontendOutput, CompileError> {
     let catalog = crate::const_native::ConstCatalog::new(apis);
-    Ok(match input {
+    match input {
         Input::File(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| CompileError::Io {
                 path: path.display().to_string(),
                 message: e.to_string(),
             })?;
             let mut loader = FsLoader;
-            check_source(
+            check_source_with_file_check(
                 &path.display().to_string(),
                 &text,
                 &mut loader as &mut dyn SourceLoader,
                 &catalog,
+                check_file,
             )
         }
         Input::Text { path, text } => {
             let mut loader = FsLoader;
-            check_source(
+            check_source_with_file_check(
                 &path.display().to_string(),
                 text,
                 &mut loader as &mut dyn SourceLoader,
                 &catalog,
+                check_file,
             )
         }
         Input::Virtual { root, submodules } => {
             let mut loader = VirtualLoader(submodules);
-            check_source("lib.rs", root, &mut loader, &catalog)
+            check_source_with_file_check("lib.rs", root, &mut loader, &catalog, check_file)
         }
-    })
+    }
 }
 
-fn diagnostics_error(out: &FrontendOutput) -> CompileError {
+pub(crate) fn diagnostics_error(out: &FrontendOutput) -> CompileError {
     CompileError::Diagnostics {
         count: out.diagnostics.error_count(),
         rendered: out.diagnostics.render(&out.sources),

@@ -188,19 +188,12 @@ pub struct Scan {
     pub typed: std::collections::BTreeSet<String>,
 }
 
-/// The components of the crate whose root file holds `items`, and the
+/// The components of the crate whose modules hold `modules`, and the
 /// animations typed code compiles (see the module docs).
-pub fn scan(
-    items: &[syn::Item],
-    path: &str,
-    loader: &mut dyn super::SourceLoader,
-    described: &super::system::Described,
-) -> Scan {
-    let mut modules = Vec::new();
-    modules_of(items.to_vec(), path, loader, &mut modules, 0);
+pub fn scan(modules: &[&[syn::Item]], described: &super::system::Described) -> Scan {
     let mut scan = Scan::default();
-    for items in &modules {
-        for item in items {
+    for items in modules {
+        for item in *items {
             match item {
                 syn::Item::Struct(s) if super::has_attr(&s.attrs, "component") => {
                     scan.components.insert(s.ident.to_string());
@@ -220,7 +213,7 @@ pub fn scan(
         .map(|items| module_locals(items, &scan.components, described))
         .collect();
     for (items, own) in modules.iter().zip(&locals) {
-        for item in items {
+        for item in *items {
             let syn::Item::Fn(f) = item else { continue };
             let Some(d) = desugar(f) else { continue };
             let name = d.component.ident.to_string();
@@ -283,39 +276,4 @@ pub fn module_locals(
     }
     locals.handlers = super::system::handlers(items, &locals, described);
     locals
-}
-
-/// The item lists of the module holding `items` (at `path`) and of its
-/// submodules, `#[cfg(test)]` items removed.
-fn modules_of(
-    mut items: Vec<syn::Item>,
-    path: &str,
-    loader: &mut dyn super::SourceLoader,
-    out: &mut Vec<Vec<syn::Item>>,
-    depth: u32,
-) {
-    if depth > 32 {
-        return;
-    }
-    let mut file = syn::File {
-        shebang: None,
-        attrs: Vec::new(),
-        items: std::mem::take(&mut items),
-    };
-    super::cfg::strip(&mut file);
-    for item in &file.items {
-        let syn::Item::Mod(m) = item else { continue };
-        match &m.content {
-            Some((_, inner)) => modules_of(inner.clone(), path, loader, out, depth + 1),
-            None => {
-                if let Some((sub, text)) = loader.load_submodule(path, &m.ident.to_string())
-                    && let Ok(mut parsed) = syn::parse_file(&text)
-                {
-                    super::cfg::strip(&mut parsed);
-                    modules_of(parsed.items, &sub, loader, out, depth + 1);
-                }
-            }
-        }
-    }
-    out.push(file.items);
 }

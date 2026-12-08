@@ -9,6 +9,7 @@ mod types;
 use std::collections::{BTreeMap, BTreeSet};
 
 use miril::compose::ComposeParamKind;
+use miril::module::ProgramMeta;
 use mirui_schema::api::{ApiCatalog, Caps};
 use mirui_schema::schema_abi_fingerprint;
 use mirvm::format::{
@@ -23,7 +24,6 @@ use self::types::{
     return_type_short_name, type_short_name,
 };
 use crate::error::CompileError;
-use crate::graph::ProgramIr;
 
 #[derive(Clone, Debug)]
 pub struct CompiledModelFieldInfo {
@@ -136,8 +136,13 @@ impl Lowerer {
         }
     }
 
-    fn lower_program(mut self, program: &ProgramIr) -> Result<LowerResult, CompileError> {
-        self.builder.set_module_name(&program.root_name);
+    fn lower_program(
+        mut self,
+        root_name: &str,
+        source_files: &[String],
+        program: &ProgramMeta,
+    ) -> Result<LowerResult, CompileError> {
+        self.builder.set_module_name(root_name);
 
         // 1. Register enums (unit enums and single-scalar-payload enums for schema metadata)
         for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
@@ -656,10 +661,10 @@ impl Lowerer {
         verify_module(&mrvm_bytes, &limits)?;
 
         let summary = CompiledSummary {
-            module_name: program.root_name.clone(),
+            module_name: root_name.to_string(),
             schema_abi_fingerprint: schema_abi_fingerprint(),
             capabilities: self.capabilities,
-            source_files: program.files.clone(),
+            source_files: source_files.to_vec(),
             models: self.compiled_models,
             composes: self.compiled_composes,
             scheduled: self.compiled_scheduled,
@@ -788,7 +793,7 @@ impl Lowerer {
     /// whether it is a root, and its `#[persist]` fields by stored name.
     fn persist_schema(
         &mut self,
-        program: &ProgramIr,
+        program: &ProgramMeta,
         model: &miril::model::ModelStructIr,
         model_idx: u16,
         field_map: &BTreeMap<String, (u16, ExprTy)>,
@@ -984,7 +989,7 @@ impl Lowerer {
 
     /// Generate the typed program with this module's model layouts and
     /// place its functions at `base`.
-    fn emit_typed(&mut self, program: &ProgramIr, base: u16) -> Result<(), CompileError> {
+    fn emit_typed(&mut self, program: &ProgramMeta, base: u16) -> Result<(), CompileError> {
         let (tp, apis) = &self.typed;
         let mut models = crate::codegen::Models {
             init_fns: true,
@@ -1233,7 +1238,7 @@ impl Lowerer {
 
     /// The descriptor index each animation (by its motion component),
     /// `#[system]` and `#[timer]` gets, by path, with whether it is a timer.
-    fn expected_scheduled(&self, program: &ProgramIr) -> BTreeMap<String, (u16, bool)> {
+    fn expected_scheduled(&self, program: &ProgramMeta) -> BTreeMap<String, (u16, bool)> {
         let mut out = BTreeMap::new();
         let mut next = 0u16;
         for (prefix, animation) in &program.animates {
@@ -1322,7 +1327,7 @@ fn expr_ty_wire_tag(ty: ExprTy) -> u8 {
 /// A `model!(owned FrameworkModel)` field (`TextDocument`, `NavigationPath<R>`,
 /// ...); a module model of that name wins.
 fn is_framework_model_field(
-    program: &ProgramIr,
+    program: &ProgramMeta,
     apis: &[&'static mirui_schema::api::ApiDescription],
     field: &miril::model::ModelFieldIr,
 ) -> bool {
@@ -1375,10 +1380,12 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
 
 /// Assemble and verify an `MRVM` module from a typed `miril` program.
 pub fn lower_program_typed(
-    program: &ProgramIr,
+    root_name: &str,
+    source_files: &[String],
+    meta: &ProgramMeta,
     typed: Typed<'_>,
 ) -> Result<LowerResult, CompileError> {
-    Lowerer::new(typed).lower_program(program)
+    Lowerer::new(typed).lower_program(root_name, source_files, meta)
 }
 
 fn ty_key_parts(

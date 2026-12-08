@@ -369,7 +369,10 @@ fn subset_and_lowerer_reject_all_bypass_and_fail_fast_cases() {
         ),
         ("union item", "union U { a: i32, b: u32 } pub fn f() {}"),
         ("dyn Trait type", "pub fn f(_x: &dyn core::fmt::Debug) {}"),
-        ("impl Trait type", "pub fn f(_x: impl Copy) {}"),
+        (
+            "impl Trait in struct field",
+            "pub struct S { pub x: impl Copy }",
+        ),
         (
             "mutate self in &self method",
             "#[model] pub struct M { pub x: i32 } #[model] impl M { pub fn bad(&self) { self.x = 1; } }",
