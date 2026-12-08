@@ -314,6 +314,25 @@ pub enum UiNode {
     Walk(UiWalk),
     ListWalk(UiListWalk),
     Compose(UiCompose),
+    NativeCompose(NativeComposeCall),
+}
+
+/// A call of a described native `#[compose(export)]` in a `ui!` tree, mounted
+/// via `CallableRef::ComposeMount` (`BlueprintOp::SpawnNative` + `PopWidget`)
+/// with any reactive `$` arguments forwarded via `CallableRef::ComposePropSet`
+/// (`BlueprintOp::BindStatefulProp`).
+#[derive(Clone, Debug)]
+pub struct NativeComposeCall {
+    pub mount: NativeRef,
+    pub args: Vec<NativeComposeArg>,
+}
+
+/// One positional argument to a [`NativeComposeCall`].
+#[derive(Clone, Debug)]
+pub struct NativeComposeArg {
+    pub value: Expr,
+    /// Present when passed reactively (`$`) to a `prop!(T)` parameter.
+    pub prop_set: Option<NativeRef>,
 }
 
 /// A call of a `#[compose]` of the module in a `ui!` tree, mounted under
@@ -574,6 +593,7 @@ impl UiTree {
                         go(&w.body, out);
                     }
                     UiNode::Compose(c) => out.extend(&c.args),
+                    UiNode::NativeCompose(nc) => out.extend(nc.args.iter().map(|a| &a.value)),
                 }
             }
         }
@@ -621,6 +641,9 @@ impl UiTree {
                         go(&mut w.body, out);
                     }
                     UiNode::Compose(c) => out.extend(&mut c.args),
+                    UiNode::NativeCompose(nc) => {
+                        out.extend(nc.args.iter_mut().map(|a| &mut a.value))
+                    }
                 }
             }
         }

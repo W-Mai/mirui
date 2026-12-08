@@ -21,11 +21,12 @@ use crate::hir::compose::{
 };
 use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
-use crate::resolve_names::Res;
+use crate::resolve_names::{ExternRes, Res};
 use crate::thir::{
-    Arm, Block, Callee, ConstructionKind, Expr, ExprKind, IntTy, LayoutDep, LocalId, NativeRef,
-    PageBuild, Pat, PatKind, PropApply, Stmt, StyleBind, TrapKind, Ty, UiBind, UiBranches,
-    UiCompose, UiEvent, UiHandler, UiListWalk, UiNode, UiProp, UiTree, UiWalk, WidgetNode,
+    Arm, Block, Callee, ConstructionKind, Expr, ExprKind, IntTy, LayoutDep, LocalId,
+    NativeComposeArg, NativeComposeCall, NativeRef, PageBuild, Pat, PatKind, PropApply, Stmt,
+    StyleBind, TrapKind, Ty, UiBind, UiBranches, UiCompose, UiEvent, UiHandler, UiListWalk, UiNode,
+    UiProp, UiTree, UiWalk, WidgetNode,
 };
 use crate::ui::{
     ComposeCallIr, EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WalkNodeIr, WidgetNodeIr,
@@ -1231,9 +1232,13 @@ impl FnCx<'_, '_> {
                 Diagnostic::error(
                     codes::UNSUPPORTED_EXPR,
                     at,
-                    format!("`{name}` (`{path}`) is a compose of another module or the host, which a typed `#[compose]` cannot call yet"),
+                    format!(
+                        "`{name}` (`{path}`) is not a local `#[compose]` or a described native `#[compose(export)]`"
+                    ),
                 )
-                .help("its signature is not known when this module is compiled; write what it shows in this module"),
+                .help(
+                    "register the host or extension crate's `NativeApi` description with the compiler for a native `#[compose(export)]`, or define the compose in this module",
+                ),
             );
             return Vec::new();
         }
@@ -1244,6 +1249,17 @@ impl FnCx<'_, '_> {
                     && self.cx.def(def).attrs.compose =>
             {
                 def
+            }
+            Some(ValueTarget::Res(Res::Extern(ExternRes::Callable(ns, id)))) => {
+                if let Some(CallableRef::ComposeMount(desc)) = self.cx.catalog.callable(ns, id) {
+                    return self.ui_native_compose(c, ns, id, desc, at);
+                }
+                self.error(
+                    codes::UNRESOLVED_NAME,
+                    at,
+                    format!("`{name}` is not a `#[compose]`"),
+                );
+                return Vec::new();
             }
             // Reported where the path failed to resolve.
             None => return Vec::new(),
@@ -1511,6 +1527,151 @@ impl FnCx<'_, '_> {
                 Ty::Unit,
                 span,
             ))],
+        })]
+    }
+
+    /// A call of a described native `#[compose(export)]` inside `ui!`.
+    fn ui_native_compose(
+        &mut self,
+        c: &ComposeCallIr,
+        namespace: &'static str,
+        id: u16,
+        desc: &'static mirui_schema::api::ComposeDesc,
+        at: Span,
+    ) -> Vec<UiNode> {
+        let name = c.function.to_string();
+        if !c.children.is_empty() {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    format!("the compose call `{name}` takes no children"),
+                )
+                .help(format!(
+                    "pass what it shows as arguments, or write the children inside `{name}`"
+                )),
+            );
+            return Vec::new();
+        }
+        if desc.params.len() != c.args.len() {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                at,
+                format!(
+                    "this function takes {} argument{} but {} argument{} supplied",
+                    desc.params.len(),
+                    if desc.params.len() == 1 { "" } else { "s" },
+                    c.args.len(),
+                    if c.args.len() == 1 { " was" } else { "s were" },
+                ),
+            );
+            return Vec::new();
+        }
+        let live: BTreeSet<String> = self
+            .inlined_composes
+            .last()
+            .map(|(_, live)| live.clone())
+            .unwrap_or_default();
+        let forwards_live = |arg: &crate::ui::ComposeArgIr| {
+            matches!(&arg.expr, syn::Expr::Path(p)
+                if p.path.get_ident().is_some_and(|i| live.contains(&i.to_string())))
+        };
+        let mut args = Vec::with_capacity(desc.params.len());
+        for (param, arg) in desc.params.iter().zip(&c.args) {
+            let arg_span = self.span(&arg.expr);
+            let is_live = arg.reactive || forwards_live(arg);
+            if let Some(inner_ref) = mirui_schema::api::prop_inner(&param.ty) {
+                let inner_ty = self.cx.ty_from_ref(inner_ref, arg_span);
+                let eval_expr = if arg.reactive {
+                    self.reactive_expr(&arg.expr)
+                } else {
+                    arg.expr.clone()
+                };
+                let value = self.expr(&eval_expr, Some(&inner_ty));
+                // `Prop<String>` implements `From<&str>` as well as `From<String>`.
+                let value = if inner_ty == Ty::String
+                    && matches!(self.shallow(&value.ty), Ty::Ref(_, inner) if *inner == Ty::Str)
+                {
+                    self.ui_value_of(value, &inner_ty)
+                } else {
+                    self.coerce(value, &inner_ty)
+                };
+                let value = match inner_ref {
+                    TyRef::String => super::expr::literal_string(value),
+                    _ => value,
+                };
+                let prop_set = if is_live {
+                    let Some(setter) = self
+                        .cx
+                        .catalog
+                        .find_compose_prop_set(namespace, desc.name, param.name)
+                    else {
+                        self.error(
+                            codes::UNRESOLVED_NAME,
+                            arg_span,
+                            format!(
+                                "prop setter for `{namespace}::{}::{}` is missing from the API catalog",
+                                desc.name, param.name
+                            ),
+                        );
+                        return Vec::new();
+                    };
+                    let Some(setter_id) = setter.id else {
+                        return Vec::new();
+                    };
+                    Some(NativeRef {
+                        namespace: setter.namespace,
+                        id: setter_id,
+                        item: setter.item,
+                    })
+                } else {
+                    None
+                };
+                args.push(NativeComposeArg { value, prop_set });
+            } else {
+                if is_live {
+                    self.push_diag(
+                        Diagnostic::error(
+                            codes::TYPE_MISMATCH,
+                            arg_span,
+                            format!(
+                                "`$` passes a live value, and `{}` is not a `prop!` parameter",
+                                param.name
+                            ),
+                        )
+                        .help(format!(
+                            "declare `{}: prop!(T)`, or pass the value without `$`",
+                            param.name
+                        )),
+                    );
+                    return Vec::new();
+                }
+                let value = if let TyRef::Into(target) = param.ty {
+                    self.native_into_arg(&arg.expr, target, arg_span)
+                } else {
+                    let mut t = self.cx.ty_from_ref(&param.ty, arg_span);
+                    if let (TyRef::Named(_), Ty::Model(m)) = (&param.ty, &mut t) {
+                        m.prepared = false;
+                    }
+                    let v = self.expr_coerce(&arg.expr, &t);
+                    match param.ty {
+                        TyRef::String => super::expr::literal_string(v),
+                        _ => v,
+                    }
+                };
+                args.push(NativeComposeArg {
+                    value,
+                    prop_set: None,
+                });
+            }
+        }
+        vec![UiNode::NativeCompose(NativeComposeCall {
+            mount: NativeRef {
+                namespace,
+                id,
+                item: CallableRef::ComposeMount(desc),
+            },
+            args,
         })]
     }
 
@@ -3888,7 +4049,9 @@ impl FnCx<'_, '_> {
                 Some(model) if matches!(ty, Ty::Ref(..)) => {
                     // A handler takes a reference to the handle it captured.
                     let model = match ty {
-                        Ty::Ref(_, inner) if matches!(**inner, Ty::Ref(..)) => format!("&{model}"),
+                        Ty::Ref(_, inner) if matches!(**inner, Ty::Ref(..) | Ty::Model(_)) => {
+                            format!("&{model}")
+                        }
                         _ => model,
                     };
                     let path: syn::Expr = syn::parse_str(&model).expect("an identifier");

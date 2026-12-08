@@ -7,9 +7,9 @@
 //! loads them back into the compose's own locals before evaluating a value.
 
 use miril::thir::{
-    Block, Expr, ExprKind, FnId, LocalId, PageBuild, PropApply, Stmt, StyleBind, Ty, UiBind,
-    UiBranches, UiCompose, UiEvent, UiHandler, UiListWalk, UiNode, UiProp, UiTree, UiWalk,
-    WidgetNode,
+    Block, Expr, ExprKind, FnId, LocalId, NativeComposeCall, PageBuild, PropApply, Stmt, StyleBind,
+    Ty, UiBind, UiBranches, UiCompose, UiEvent, UiHandler, UiListWalk, UiNode, UiProp, UiTree,
+    UiWalk, WidgetNode,
 };
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
@@ -502,6 +502,7 @@ fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintO
         UiNode::Walk(w) => walk_ops(m, id, w, ops),
         UiNode::ListWalk(w) => list_walk_ops(m, id, w, ops),
         UiNode::Compose(c) => compose_call_ops(m, id, c, ops),
+        UiNode::NativeCompose(nc) => native_compose_ops(m, id, nc, ops),
     }
 }
 
@@ -554,6 +555,73 @@ fn compose_call_ops(m: &mut ModCx<'_>, id: FnId, c: &UiCompose, ops: &mut Vec<Bl
         arg_count: count as u8,
         arg_fns,
     });
+    Ok(())
+}
+
+/// A call of a described native `#[compose(export)]`: `SpawnNative` invokes
+/// `ComposeMount(parent, args...) -> Entity`, any reactive `$` arguments to
+/// `prop!(T)` parameters follow as `BindStatefulProp` effects calling
+/// `ComposePropSet(entity, mode, slot, value) -> slot`, and `PopWidget`
+/// balances the parent stack.
+fn native_compose_ops(
+    m: &mut ModCx<'_>,
+    id: FnId,
+    nc: &NativeComposeCall,
+    ops: &mut Vec<BlueprintOp>,
+) -> R {
+    let fn_idx = {
+        let name = format!("{}#native_compose", m.program().func(id).name);
+        let mut cx = FnCx::compose_value(m, id, 1)?;
+        cx.ret_slots = 1;
+        cx.load_local(0, 1)?;
+        let mut arg_slots = 1u32;
+        for arg in &nc.args {
+            let n = cx.native_arg_slots(&arg.value.ty)?;
+            cx.native_arg(&arg.value, n)?;
+            arg_slots += u32::from(n);
+        }
+        let arg_slots =
+            u16::try_from(arg_slots).map_err(|_| "native compose call has too many arguments")?;
+        let import = cx.m.import(nc.mount.namespace, nc.mount.id, arg_slots, 1)?;
+        cx.emit(
+            Inst::new(Op::NativeCall, 0, import),
+            u32::from(arg_slots),
+            1,
+        )?;
+        cx.ret()?;
+        let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+        push(m, f)?
+    };
+    ops.push(BlueprintOp::SpawnNative { fn_idx });
+    for arg in &nc.args {
+        let Some(apply) = &arg.prop_set else {
+            continue;
+        };
+        let prop_fn_idx = {
+            let name = format!("{}#native_compose_prop", m.program().func(id).name);
+            let mut cx = FnCx::compose_value(m, id, 3)?;
+            cx.ret_slots = 1;
+            // Args: (entity, mode, slot, value...) -> slot
+            cx.load_local(0, 1)?;
+            cx.load_local(1, 1)?;
+            cx.load_local(2, 1)?;
+            let n = cx.native_arg_slots(&arg.value.ty)?;
+            cx.native_arg(&arg.value, n)?;
+            let total = u16::try_from(3u32 + u32::from(n))
+                .map_err(|_| "native compose prop has too many slots")?;
+            let import = cx.m.import(apply.namespace, apply.id, total, 1)?;
+            cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(total), 1)?;
+            cx.ret()?;
+            let f = cx.finish(name, id, SCOPED_STRINGS, 3)?;
+            push(m, f)?
+        };
+        ops.push(BlueprintOp::BindStatefulProp {
+            fn_idx: prop_fn_idx,
+            role: mirui_schema::prop::PropertyEffectRole::Display,
+            state_slots: 1,
+        });
+    }
+    ops.push(BlueprintOp::PopWidget);
     Ok(())
 }
 
@@ -1325,6 +1393,10 @@ fn args_record_fn(m: &mut ModCx<'_>, id: FnId, args: &[Expr], total: u16) -> R<u
     for arg in args {
         if cx.model_of(arg).is_some() {
             cx.emit_model_handle(arg)?;
+        } else if let ExprKind::Ref(_, inner) = &arg.kind
+            && matches!(inner.ty, Ty::Model(_))
+        {
+            cx.expr_n(inner, 1)?;
         } else {
             let n = cx.slots(&arg.ty)?;
             cx.expr_n(arg, n)?;
@@ -1391,6 +1463,10 @@ fn capture_fn(m: &mut ModCx<'_>, id: FnId, arg: &Expr) -> R<u16> {
     cx.ret_slots = 1;
     if cx.model_of(arg).is_some() {
         cx.emit_model_handle(arg)?;
+    } else if let ExprKind::Ref(_, inner) = &arg.kind
+        && matches!(inner.ty, Ty::Model(_))
+    {
+        cx.expr_n(inner, 1)?;
     } else {
         cx.expr_n(arg, 1)?;
     }
@@ -1419,17 +1495,32 @@ fn handler_fn(m: &mut ModCx<'_>, id: FnId, handler: FnId, record: Option<&[u16]>
         if is_entity(t) {
             cx.emit(Inst::op(Op::ReadSelfEntity), 0, 1)?;
             pushed += 1;
-        } else if let Some(slots) = record {
-            let n = slots[arg];
-            cx.load_local(slot, n)?;
-            slot += n;
-            arg += 1;
-            pushed += u32::from(n);
         } else {
-            let index = u8::try_from(arg).map_err(|_| "too many handler parameters")?;
-            cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
-            arg += 1;
-            pushed += 1;
+            let needs_model_ref = matches!(t, Ty::Ref(_, inner) if matches!(**inner, Ty::Model(_)));
+            if let Some(slots) = record {
+                let n = slots[arg];
+                cx.load_local(slot, n)?;
+                slot += n;
+                arg += 1;
+                if needs_model_ref {
+                    let tmp = cx.alloc_temp(1)?;
+                    cx.store_local(tmp, 1)?;
+                    cx.place_ref(super::Place::Local(tmp))?;
+                    pushed += 1;
+                } else {
+                    pushed += u32::from(n);
+                }
+            } else {
+                let index = u8::try_from(arg).map_err(|_| "too many handler parameters")?;
+                cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+                arg += 1;
+                if needs_model_ref {
+                    let tmp = cx.alloc_temp(1)?;
+                    cx.store_local(tmp, 1)?;
+                    cx.place_ref(super::Place::Local(tmp))?;
+                }
+                pushed += 1;
+            }
         }
     }
     cx.emit(Inst::new(Op::CallN, 0, target), pushed, u32::from(rets))?;

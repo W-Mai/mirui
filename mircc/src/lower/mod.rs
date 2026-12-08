@@ -1368,7 +1368,8 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         | C::ComponentField { write: true, .. }
         | C::ComponentAttach(_)
         | C::ModelAdopt(_)
-        | C::ComposeMount(_) => Caps::READ_WORLD.union(Caps::WRITE_WORLD),
+        | C::ComposeMount(_)
+        | C::ComposePropSet { .. } => Caps::READ_WORLD.union(Caps::WRITE_WORLD),
     }
 }
 

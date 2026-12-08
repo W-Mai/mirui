@@ -682,6 +682,11 @@ impl<'a> Resolver<'a> {
                     .find_fn(ns_name, &full)
                     .or_else(|| self.catalog.find_module_const(ns_name, &full))
                     .and_then(|e| Some(Res::Extern(ExternRes::Callable(e.namespace, e.id?))))
+                    .or_else(|| {
+                        self.catalog.find_compose(ns_name, name).and_then(|e| {
+                            Some(Res::Extern(ExternRes::Callable(e.namespace, e.id?)))
+                        })
+                    })
             }
         }
     }

@@ -2871,7 +2871,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
             ExprKind::Deref(inner) => match self.vars.shallow(&inner.ty) {
                 Ty::Ref(true, _) => None,
                 // A model changes through its handle's methods.
-                Ty::Ref(false, m) if self.cx.is_model_ty(&self.vars.shallow(&m)) => None,
+                Ty::Ref(false, m)
+                    if self.cx.is_model_ty(&self.vars.shallow(&m))
+                        || matches!(self.vars.shallow(&m), Ty::Model(m) if !m.prepared) =>
+                {
+                    None
+                }
                 Ty::Ref(false, _) => Some("cannot assign through a `&` reference".into()),
                 _ => None,
             },
@@ -4682,6 +4687,20 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Some(item @ mirui_schema::api::CallableRef::ModuleConst { .. }) => {
                         self.native_call(ns, id, item, None, &[], span)
                     }
+                    Some(mirui_schema::api::CallableRef::ComposeMount(desc)) => {
+                        self.push_diag(
+                            Diagnostic::error(
+                                codes::UNSUPPORTED_EXPR,
+                                span,
+                                format!(
+                                    "`{}` is a native `#[compose(export)]` and can only be called inside `ui!`",
+                                    desc.name
+                                ),
+                            )
+                            .help("move this call inside a `ui! { ... }` tree"),
+                        );
+                        err_expr(span)
+                    }
                     Some(item) => {
                         if let Some(e) = self.native_fn_value(None, ns, id, item, span) {
                             return e;
@@ -5600,6 +5619,20 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Some(item @ mirui_schema::api::CallableRef::Fn { .. }) => {
                         let turbofish = self.turbofish(path);
                         self.native_call_with(ns, id, item, None, args, turbofish, span)
+                    }
+                    Some(mirui_schema::api::CallableRef::ComposeMount(desc)) => {
+                        self.push_diag(
+                            Diagnostic::error(
+                                codes::UNSUPPORTED_EXPR,
+                                span,
+                                format!(
+                                    "`{}` is a native `#[compose(export)]` and can only be called inside `ui!`",
+                                    desc.name
+                                ),
+                            )
+                            .help("move this call inside a `ui! { ... }` tree"),
+                        );
+                        err_expr(span)
                     }
                     _ => {
                         self.error(codes::NOT_CALLABLE, span, "expected a function");
