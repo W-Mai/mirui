@@ -2516,15 +2516,15 @@ mod tests {
                 .clone();
             Rc::downcast::<T>(handle).map_err(|_| NativeTrap::InvalidHandle)
         }
-        fn world<'c>(_: &'c mut Cx) -> Result<&'c World, NativeTrap> {
+        fn world(_: &mut Cx) -> Result<&World, NativeTrap> {
             Err(NativeTrap::Unsupported)
         }
-        fn world_mut<'c>(_: &'c mut Cx) -> Result<&'c mut World, NativeTrap> {
+        fn world_mut(_: &mut Cx) -> Result<&mut World, NativeTrap> {
             Err(NativeTrap::Unsupported)
         }
-        fn commands<'c>(
-            _: &'c mut Cx,
-        ) -> Result<crate::__macro_support::DeferredCommands<'c>, NativeTrap> {
+        fn commands(
+            _: &mut Cx,
+        ) -> Result<crate::__macro_support::DeferredCommands<'_>, NativeTrap> {
             Err(NativeTrap::Unsupported)
         }
         fn entity(_: &Cx) -> Result<Entity, NativeTrap> {
