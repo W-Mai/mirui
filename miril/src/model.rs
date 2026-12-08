@@ -59,7 +59,15 @@ pub struct ModelImplIr {
 }
 
 pub fn has_attr(attrs: &[Attribute], name: &str) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident(name))
+    attrs
+        .iter()
+        .any(|attr| attr.path().segments.last().is_some_and(|s| s.ident == name))
+}
+
+/// Whether `path` names the `model!` type macro (`model!`, `crate::model!`,
+/// `mirui::model!`, etc.).
+pub fn is_model_macro_path(path: &syn::Path) -> bool {
+    path.segments.last().is_some_and(|s| s.ident == "model")
 }
 
 pub fn has_export_skip(attrs: &[Attribute]) -> bool {
@@ -78,7 +86,7 @@ fn parse_owned_child_type(ty: &Type) -> Option<Type> {
     let Type::Macro(mac) = ty else {
         return None;
     };
-    if !mac.mac.path.is_ident("model") {
+    if !is_model_macro_path(&mac.mac.path) {
         return None;
     }
     let tokens = mac.mac.tokens.clone();

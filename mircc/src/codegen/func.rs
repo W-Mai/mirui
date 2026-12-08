@@ -129,6 +129,8 @@ struct LoopCx {
     /// Query cursors open in the loop's body: those from this count on
     /// are closed when `break` or `continue` leaves it.
     queries: u8,
+    /// Pending mutable component-field write-backs open when entering the loop.
+    comp_writebacks: usize,
 }
 
 pub(super) struct FnCx<'m, 'p> {
@@ -153,6 +155,13 @@ pub(super) struct FnCx<'m, 'p> {
     /// addressing dynamic model handles when a large function's frame exceeds
     /// 126 slots.
     pub(super) dyn_scratch: Option<u16>,
+    /// Active mutable borrows of `Place::Component` / `Place::NativeComp`
+    /// copied into temp locals `(place, temp_local, slot_count)` to be written
+    /// back when the enclosing call or block exits.
+    comp_writebacks: Vec<(Place, u16, u16)>,
+    /// Whether `&mut` of a component place may copy-in / write-back in the
+    /// current call or non-ref-returning block.
+    can_writeback_comp_ref: bool,
 }
 
 pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
@@ -228,6 +237,8 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         model_self,
         queries: 0,
         dyn_scratch,
+        comp_writebacks: Vec::new(),
+        can_writeback_comp_ref: false,
     };
     cx.expr_n(&body.value, ret_slots)?;
     if cx.reachable {
@@ -277,6 +288,8 @@ pub(super) fn compile_role_entry(
         model_self: None,
         queries: 0,
         dyn_scratch: None,
+        comp_writebacks: Vec::new(),
+        can_writeback_comp_ref: false,
     };
     for (i, r) in params.iter().enumerate() {
         cx.load_local(i as u16, 1)?;
@@ -337,6 +350,8 @@ pub(super) fn compile_model_init(
         model_self: None,
         queries: 0,
         dyn_scratch: None,
+        comp_writebacks: Vec::new(),
+        can_writeback_comp_ref: false,
     };
     cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
     let t = cx.alloc_temp(n)?;
@@ -1545,6 +1560,7 @@ impl FnCx<'_, '_> {
                 }
                 let extra = self.depth.saturating_sub(self.loops[i].depth);
                 self.pop_slots(extra)?;
+                self.flush_comp_writebacks(self.loops[i].comp_writebacks)?;
                 self.close_queries(self.loops[i].queries)?;
                 let j = self.jump(Op::Jump)?;
                 self.loops[i].breaks.push(j);
@@ -1554,6 +1570,7 @@ impl FnCx<'_, '_> {
                 let i = self.loop_index(*label)?;
                 let extra = self.depth.saturating_sub(self.loops[i].depth);
                 self.pop_slots(extra)?;
+                self.flush_comp_writebacks(self.loops[i].comp_writebacks)?;
                 self.close_queries(self.loops[i].queries)?;
                 let start = self.loops[i].start;
                 self.emit(Inst::new(Op::Jump, 0, start), 0, 0)
@@ -1564,6 +1581,7 @@ impl FnCx<'_, '_> {
                 } else if self.ret_slots != 0 {
                     return Err("`return` without value in a function returning a value".into());
                 }
+                self.flush_comp_writebacks(0)?;
                 self.close_queries(0)?;
                 self.ret()
             }
@@ -1910,6 +1928,11 @@ impl FnCx<'_, '_> {
             return self.native_ref_call(namespace, *id, item, recv, rest, ret);
         }
         let native = matches!(callee, Callee::Native { .. });
+        let wb_base = self.comp_writebacks.len();
+        let saved_wb = self.can_writeback_comp_ref;
+        if !native {
+            self.can_writeback_comp_ref = true;
+        }
         let mut params = 0u32;
         // The places of `&mut T` arguments of a native callee, with the
         // local holding the reference of a place behind one.
@@ -1939,13 +1962,14 @@ impl FnCx<'_, '_> {
                 params += u32::from(pad);
             }
         }
+        self.can_writeback_comp_ref = saved_wb;
         let ret_pad = match erased {
             Some(desc) => self.erased_pad(&desc.ret, ret)?,
             None => 0,
         };
         let rets = rets + ret_pad;
         let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
-        match callee {
+        let res = match callee {
             Callee::Fn(id) => {
                 let i = self.m.fn_index(*id)?;
                 let def = self.m.program().func(*id);
@@ -2036,7 +2060,13 @@ impl FnCx<'_, '_> {
                     u32::from(rets),
                 )
             }
+        };
+        res?;
+        if self.reachable && self.comp_writebacks.len() > wb_base {
+            self.flush_comp_writebacks(wb_base)?;
         }
+        self.comp_writebacks.truncate(wb_base);
+        Ok(())
     }
 
     /// `animated!(transition, value)` (`read` empty) as the compose's entry
@@ -2293,6 +2323,15 @@ impl FnCx<'_, '_> {
         self.expr_n(a, n)
     }
 
+    fn flush_comp_writebacks(&mut self, down_to: usize) -> R {
+        let items: Vec<(Place, u16, u16)> = self.comp_writebacks[down_to..].to_vec();
+        for (place, temp, n) in items.into_iter().rev() {
+            self.load_local(temp, n)?;
+            self.store(place, n)?;
+        }
+        Ok(())
+    }
+
     fn reference(&mut self, x: &Expr, mutable: bool) -> R {
         match (&x.kind, &x.ty) {
             (ExprKind::Deref(inner), Ty::Str) => self.expr_n(inner, 1),
@@ -2300,11 +2339,16 @@ impl FnCx<'_, '_> {
             (_, Ty::Str | Ty::Slice(_)) => Err(format!("reference to unsized `{}`", x.ty)),
             _ => {
                 let p = self.place_in(x, mutable)?;
-                if !mutable && matches!(p, Place::Component { .. } | Place::NativeComp { .. }) {
+                if matches!(p, Place::Component { .. } | Place::NativeComp { .. })
+                    && (!mutable || self.can_writeback_comp_ref)
+                {
                     let n = self.slots(&x.ty)?;
                     self.load(p, n, 0)?;
                     let t = self.alloc_temp(n)?;
                     self.store_local(t, n)?;
+                    if mutable {
+                        self.comp_writebacks.push((p, t, n));
+                    }
                     return self.place_ref(Place::Local(t));
                 }
                 self.place_ref(p)
@@ -2486,6 +2530,12 @@ impl FnCx<'_, '_> {
 
     pub fn block(&mut self, b: &Block, ty: &Ty) -> R {
         let want = self.slots(ty)?;
+        let wb_base = self.comp_writebacks.len();
+        let saved_wb = self.can_writeback_comp_ref;
+        let returns_mut_ref = matches!(ty, Ty::Ref(true, _));
+        if !returns_mut_ref {
+            self.can_writeback_comp_ref = true;
+        }
         for s in &b.stmts {
             match s {
                 Stmt::Expr(x) => {
@@ -2501,14 +2551,24 @@ impl FnCx<'_, '_> {
                 } => self.let_stmt(pat, init.as_ref(), otherwise.as_deref())?,
             }
         }
-        match &b.tail {
+        if returns_mut_ref {
+            self.can_writeback_comp_ref = saved_wb;
+        }
+        let res = match &b.tail {
             Some(t) => self.expr_n(t, want),
             None if want == 0 || !self.reachable => {
                 self.depth += u32::from(want);
                 Ok(())
             }
             None => Err(format!("block of type `{ty}` has no value")),
+        };
+        self.can_writeback_comp_ref = saved_wb;
+        res?;
+        if self.reachable && self.comp_writebacks.len() > wb_base {
+            self.flush_comp_writebacks(wb_base)?;
         }
+        self.comp_writebacks.truncate(wb_base);
+        Ok(())
     }
 
     fn if_expr(&mut self, cond: &Expr, then: &Expr, otherwise: Option<&Expr>, ty: &Ty) -> R {
@@ -2687,6 +2747,7 @@ impl FnCx<'_, '_> {
             result: None,
             breaks: Vec::new(),
             queries: self.queries,
+            comp_writebacks: self.comp_writebacks.len(),
         });
         self.emit(Inst::new(Op::QueryNext, slot, 0), 0, 1)?;
         self.store_local(entity, 1)?;
@@ -2724,6 +2785,7 @@ impl FnCx<'_, '_> {
             result,
             breaks: Vec::new(),
             queries: self.queries,
+            comp_writebacks: self.comp_writebacks.len(),
         });
         let bn = self.slots(&body.ty)?;
         self.expr_n(body, bn)?;
@@ -2771,7 +2833,7 @@ fn by_value_ref(t: &Ty) -> Option<&Ty> {
 
 fn opaque(t: &Ty) -> bool {
     matches!(t, Ty::Extern(x) if matches!(x.desc.kind, mirui_schema::api::TypeKind::Opaque { .. }))
-        || matches!(t, Ty::Model(_))
+        || matches!(t, Ty::Model(m) if !m.prepared)
 }
 
 /// The description of an erased native callable: one with type

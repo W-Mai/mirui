@@ -747,6 +747,20 @@ impl FnCx<'_, '_> {
         };
         let a = |i: usize| args.get(i).copied();
         match name {
+            "map" if matches!(t, Ty::Array(_, _)) && args.len() == 1 => {
+                let Ty::Array(_, n) = t else { unreachable!() };
+                let f = a(0)?;
+                let arr = self.fresh_ident("arr");
+                let mut elems = Vec::with_capacity(*n as usize);
+                for i in 0..*n as usize {
+                    match inline_call(f, &[quote_spanned!(sp=> #arr[#i])], sp) {
+                        Ok(e) => elems.push(e),
+                        Err(m) => return Some(self.closure_arg_error(span, m)),
+                    }
+                }
+                let body: syn::Expr = syn::parse_quote_spanned!(sp=> [#(#elems),*]);
+                Some(self.with_bindings(vec![(arr, recv, false)], &body, expected, span))
+            }
             "len" if args.is_empty() => Some(mk(ExprKind::Len(Box::new(recv)), Ty::usize(), span)),
             "is_empty" if args.is_empty() => {
                 let len = mk(ExprKind::Len(Box::new(recv)), Ty::usize(), span);

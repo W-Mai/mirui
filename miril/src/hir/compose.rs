@@ -57,6 +57,14 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches
                 && p.path.segments.len() == 1
                 && locals.is_model(&p.path.segments[0].ident.to_string()));
         }
+        if let Some((_, item)) = crate::model::parse_model_map_type(ty) {
+            return matches!(&item, syn::Type::Path(p) if p.qself.is_none()
+                && p.path.segments.len() == 1
+                && locals.is_model(&p.path.segments[0].ident.to_string()));
+        }
+        if crate::model::parse_model_set_key_type(ty).is_some() {
+            return true;
+        }
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
             && ((p.path.segments.len() == 1
                 && locals.is_model(&p.path.segments[0].ident.to_string()))
@@ -116,23 +124,85 @@ struct Cx<'a> {
     in_arm: std::cell::Cell<u32>,
 }
 
-/// The tokens of the `ui!` the block ends in, after `let` statements
-/// with an initializer and no `else`, which run once when the compose is
-/// mounted.
-pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
-    let (stmt, lets) = block.stmts.split_last()?;
-    if !lets
-        .iter()
-        .all(|s| matches!(s, syn::Stmt::Local(l) if l.init.as_ref().is_some_and(|i| i.diverge.is_none())))
-    {
+/// The tokens of a `ui!` macro call (including path-qualified `mirui::ui!` /
+/// `crate::ui!`).
+fn ui_macro_tokens(mac: &syn::Macro) -> Option<proc_macro2::TokenStream> {
+    mac.path
+        .segments
+        .last()
+        .is_some_and(|s| s.ident == "ui")
+        .then(|| mac.tokens.clone())
+}
+
+/// Extract a `ui!` token stream from a block's tail expression: either a
+/// direct `ui! { ... }`, a nested single-statement block, or an `if` / `match`
+/// whose branches each evaluate to a `ui!` tree.
+fn ui_tail_tokens(expr: &syn::Expr) -> Option<proc_macro2::TokenStream> {
+    match expr {
+        syn::Expr::Macro(m) => ui_macro_tokens(&m.mac),
+        syn::Expr::Block(b) if b.label.is_none() && b.block.stmts.len() == 1 => {
+            match &b.block.stmts[0] {
+                syn::Stmt::Macro(m) => ui_macro_tokens(&m.mac),
+                syn::Stmt::Expr(e, _) => ui_tail_tokens(e),
+                _ => None,
+            }
+        }
+        syn::Expr::If(i) => {
+            let cond = &i.cond;
+            let then_tokens = ui_branch_tokens(&i.then_branch)?;
+            let else_part = match &i.else_branch {
+                Some((_, else_expr)) => {
+                    let et = ui_tail_tokens(else_expr)?;
+                    quote::quote!(else { #et })
+                }
+                None => quote::quote!(),
+            };
+            Some(quote::quote!(if #cond { #then_tokens } #else_part))
+        }
+        syn::Expr::Match(m) => {
+            let scrut = &m.expr;
+            let mut arms = Vec::with_capacity(m.arms.len());
+            for arm in &m.arms {
+                let pat = &arm.pat;
+                let guard = arm.guard.as_ref().map(|(_, g)| quote::quote!(if #g));
+                let body = ui_tail_tokens(&arm.body)?;
+                arms.push(quote::quote!(#pat #guard => { #body }));
+            }
+            Some(quote::quote!(match #scrut { #(#arms)* }))
+        }
+        _ => None,
+    }
+}
+
+fn ui_branch_tokens(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
+    if block.stmts.len() != 1 {
         return None;
     }
-    let mac = match stmt {
-        syn::Stmt::Macro(m) => &m.mac,
-        syn::Stmt::Expr(syn::Expr::Macro(m), _) => &m.mac,
-        _ => return None,
-    };
-    mac.path.is_ident("ui").then(|| mac.tokens.clone())
+    match &block.stmts[0] {
+        syn::Stmt::Macro(m) => ui_macro_tokens(&m.mac),
+        syn::Stmt::Expr(e, _) => ui_tail_tokens(e),
+        _ => None,
+    }
+}
+
+/// The tokens of the `ui!` the block ends in (directly or via `if`/`match`),
+/// after prelude `let` bindings (with an initializer and no `else`) and local
+/// items (`const`/`use`/`fn`/types), which run once when the compose is
+/// mounted.
+pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
+    let (stmt, prelude) = block.stmts.split_last()?;
+    if !prelude.iter().all(|s| match s {
+        syn::Stmt::Local(l) => l.init.as_ref().is_some_and(|i| i.diverge.is_none()),
+        syn::Stmt::Item(_) => true,
+        _ => false,
+    }) {
+        return None;
+    }
+    match stmt {
+        syn::Stmt::Macro(m) => ui_macro_tokens(&m.mac),
+        syn::Stmt::Expr(e, _) => ui_tail_tokens(e),
+        _ => None,
+    }
 }
 
 impl<'a> Cx<'a> {
@@ -381,7 +451,8 @@ impl<'a> Cx<'a> {
         let syn::Expr::Path(func) = call.func.as_ref() else {
             return false;
         };
-        let [handler, callback] = func.path.segments.iter().collect::<Vec<_>>()[..] else {
+        let segs: Vec<_> = func.path.segments.iter().collect();
+        let [.., handler, callback] = segs.as_slice() else {
             return false;
         };
         let Some(handler) = self.handlers.get(&handler.ident.to_string()) else {

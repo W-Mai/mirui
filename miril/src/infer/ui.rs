@@ -62,10 +62,10 @@ impl FnCx<'_, '_> {
         value.clone()
     }
 
-    /// The value of a `#[compose]` body (`let` statements and a `ui!`), of
-    /// type `ret`: the [`ExprKind::Ui`] tree, in a block after the
-    /// statements when there are any. Its `props` hold their values as they
-    /// were given.
+    /// The value of a `#[compose]` body (prelude statements/items and one
+    /// `ui!` tree, directly or via `if`/`match`), of type `ret`: the
+    /// [`ExprKind::Ui`] tree, in a block after the statements when there are
+    /// any. Its `props` hold their values as they were given.
     pub fn compose_body(&mut self, block: &syn::Block, ret: &Ty, props: &BTreeSet<String>) -> Expr {
         let span = self.span(block);
         let Some(tokens) = crate::hir::compose::ui_body(block) else {
@@ -76,31 +76,49 @@ impl FnCx<'_, '_> {
             );
             return err_expr(span);
         };
-        let lets = &block.stmts[..block.stmts.len() - 1];
-        // `let v = animated!(transition, value);`, read as `v.get()`.
-        let animated: BTreeSet<String> = lets
+        let outer_module = self.module;
+        if let Some(m) = self.cx.krate.block_module(span) {
+            self.module = m;
+        }
+        let prelude = &block.stmts[..block.stmts.len() - 1];
+        // Local items (`const`, `use`, `fn`, types) were collected into this
+        // block's hidden module by `blocks.rs`; filter them before rewriting
+        // runtime statements (rewriting changes spans).
+        let runtime_stmts: Vec<&syn::Stmt> = prelude
             .iter()
-            .filter_map(animated_let)
+            .filter(|s| {
+                !matches!(
+                    s,
+                    syn::Stmt::Item(item) if self.cx.krate.is_block_item(self.span(item))
+                )
+            })
+            .collect();
+        // `let v = animated!(transition, value);`, read as `v.get()`.
+        let animated: BTreeSet<String> = runtime_stmts
+            .iter()
+            .filter_map(|s| animated_let(s))
             .map(|(n, _)| n)
             .collect();
         let tokens = self.animated_reads(prop_reads(tokens, props), &animated);
         let tree = match crate::ui::parse_ui(tokens) {
             Ok(tree) => tree,
             Err(e) => {
+                self.module = outer_module;
                 let at = Span::of(self.file, e.span());
                 self.error(codes::MACRO_EXPANSION, at, e.to_string());
                 return err_expr(span);
             }
         };
         let saved_props = std::mem::replace(&mut self.compose_props, props.clone());
-        if lets.is_empty() {
+        if runtime_stmts.is_empty() {
             let nodes = self.ui_nodes(&tree.nodes);
             self.compose_props = saved_props;
+            self.module = outer_module;
             return mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
         }
         // `p.get()` of a `prop!` parameter reads its value here too.
-        let lets: Vec<syn::Stmt> = lets
-            .iter()
+        let lets: Vec<syn::Stmt> = runtime_stmts
+            .into_iter()
             .map(|s| {
                 let tokens = match animated_let(s) {
                     Some((name, mac)) => {
@@ -126,6 +144,7 @@ impl FnCx<'_, '_> {
         let nodes = self.ui_nodes(&tree.nodes);
         self.scopes.pop();
         self.compose_props = saved_props;
+        self.module = outer_module;
         let tree = mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
         mk(
             ExprKind::Block(Block {
@@ -1395,7 +1414,10 @@ impl FnCx<'_, '_> {
         let Some(tokens) = crate::hir::compose::ui_body(&block) else {
             return Vec::new();
         };
-        if block.stmts.len() > 1 {
+        let has_runtime_prelude = block.stmts[..block.stmts.len() - 1]
+            .iter()
+            .any(|s| !matches!(s, syn::Stmt::Item(_)));
+        if has_runtime_prelude {
             let at = self.span(&c.args[lives.iter().position(|l| *l).unwrap_or(0)].expr);
             self.push_diag(
                 Diagnostic::error(
@@ -1462,7 +1484,10 @@ impl FnCx<'_, '_> {
                 return Vec::new();
             }
         };
-        let (module, file) = (self.cx.def(def).module, self.cx.def(def).file);
+        let (mut module, file) = (self.cx.def(def).module, self.cx.def(def).file);
+        if let Some(m) = self.cx.krate.block_module(Span::of_node(file, &block)) {
+            module = m;
+        }
         let module = std::mem::replace(&mut self.module, module);
         let file = std::mem::replace(&mut self.file, file);
         let scopes = std::mem::replace(&mut self.scopes, vec![bound]);
@@ -2784,31 +2809,37 @@ impl FnCx<'_, '_> {
         let classes = authored(|c| matches!(c, Class::Classes));
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
         let mut fields = StepArg::Value(Box::new(syn::parse_quote!(#explicit)));
-        let preset = preset.map(|p| self.preset_kind(p.value, w));
-        if let Some((value, kind)) = preset
-            && let Some(applied) = self.native_step(
-                &format!("ui::style::apply_preset_{kind}"),
-                vec![
-                    StepArg::Widget,
-                    StepArg::Lowered(value),
-                    StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
-                ],
-                &[parent, entity],
-                span,
-            )
-        {
-            if classes.is_some() || labelled(w) {
-                let ty = applied.ty.clone();
-                let local = self.new_local("__mirui_style_fields", ty.clone(), false, span);
-                let place = mk(ExprKind::Local(local), ty, span);
-                out.push(mk(
-                    ExprKind::Assign(Box::new(place.clone()), Box::new(applied)),
-                    Ty::Unit,
+        let preset = preset.map(|p| self.preset_parts(p.value, w, &mut out, span));
+        if let Some(parts) = preset {
+            let need_final_mask = classes.is_some() || labelled(w);
+            let last_idx = parts.len().saturating_sub(1);
+            // Native `StyleInput<(A, B)>` / `(A, B, C)` applies right-to-left,
+            // threading `explicit | applied` so later elements take precedence.
+            for (step_idx, (value, kind)) in parts.into_iter().rev().enumerate() {
+                let explicit_arg = match &fields {
+                    StepArg::Typed(place) => StepArg::Typed(place.clone()),
+                    _ => StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+                };
+                if let Some(applied) = self.native_step(
+                    &format!("ui::style::apply_preset_{kind}"),
+                    vec![StepArg::Widget, StepArg::Lowered(value), explicit_arg],
+                    &[parent, entity],
                     span,
-                ));
-                fields = StepArg::Typed(place);
-            } else {
-                out.push(applied);
+                ) {
+                    if step_idx < last_idx || need_final_mask {
+                        let ty = applied.ty.clone();
+                        let local = self.new_local("__mirui_style_fields", ty.clone(), false, span);
+                        let place = mk(ExprKind::Local(local), ty, span);
+                        out.push(mk(
+                            ExprKind::Assign(Box::new(place.clone()), Box::new(applied)),
+                            Ty::Unit,
+                            span,
+                        ));
+                        fields = StepArg::Typed(place);
+                    } else {
+                        out.push(applied);
+                    }
+                }
             }
         }
         if labelled(w) {
@@ -2862,17 +2893,83 @@ impl FnCx<'_, '_> {
         out
     }
 
+    fn preset_kind_of(&self, ty: &Ty, w: &WidgetNodeIr) -> &'static str {
+        let common = matches!(
+            self.shallow(ty),
+            Ty::Extern(x) if x.desc.name == "StylePreset" && x.arg.is_none()
+        );
+        if common { "common" } else { style_kind(w) }
+    }
+
     /// The `style:` preset `value` of widget `w`, and the kind of style
     /// call it is applied with. A common `StylePreset` applies to any
     /// widget, as its generic `StyleInput<W>` impl does natively; a
     /// `StylePreset<Text>` or `StylePreset<Button>` only to its own.
     fn preset_kind(&mut self, value: &syn::Expr, w: &WidgetNodeIr) -> (Expr, &'static str) {
         let value = self.expr(value, None);
-        let common = matches!(
-            self.shallow(&value.ty),
-            Ty::Extern(x) if x.desc.name == "StylePreset" && x.arg.is_none()
-        );
-        (value, if common { "common" } else { style_kind(w) })
+        let kind = self.preset_kind_of(&value.ty, w);
+        (value, kind)
+    }
+
+    /// Lower a static `style:` value into one or more `(preset, kind)` parts
+    /// in authored (left-to-right) order, supporting `(A, B)` and `(A, B, C)`
+    /// tuples (matching native `StyleInput` impls). Multiple parts are bound
+    /// left-to-right into locals in `out` so evaluation order matches Rust
+    /// while application runs right-to-left for precedence.
+    fn preset_parts(
+        &mut self,
+        value: &syn::Expr,
+        w: &WidgetNodeIr,
+        out: &mut Vec<Expr>,
+        span: Span,
+    ) -> Vec<(Expr, &'static str)> {
+        if let syn::Expr::Tuple(tup) = value
+            && matches!(tup.elems.len(), 2 | 3)
+        {
+            let mut parts = Vec::with_capacity(tup.elems.len());
+            for elem in &tup.elems {
+                let (expr, kind) = self.preset_kind(elem, w);
+                let ty = expr.ty.clone();
+                let local = self.new_local("__mirui_style_part", ty.clone(), false, span);
+                let place = mk(ExprKind::Local(local), ty, span);
+                out.push(mk(
+                    ExprKind::Assign(Box::new(place.clone()), Box::new(expr)),
+                    Ty::Unit,
+                    span,
+                ));
+                parts.push((place, kind));
+            }
+            return parts;
+        }
+        let expr = self.expr(value, None);
+        let ty = self.shallow(&expr.ty);
+        if let Ty::Tuple(elems) = ty
+            && matches!(elems.len(), 2 | 3)
+        {
+            let tup_ty = expr.ty.clone();
+            let tup_local = self.new_local("__mirui_style_tuple", tup_ty.clone(), false, span);
+            let tup_place = mk(ExprKind::Local(tup_local), tup_ty, span);
+            out.push(mk(
+                ExprKind::Assign(Box::new(tup_place.clone()), Box::new(expr)),
+                Ty::Unit,
+                span,
+            ));
+            return elems
+                .into_iter()
+                .enumerate()
+                .map(|(i, ety)| {
+                    let kind = self.preset_kind_of(&ety, w);
+                    let field = mk(
+                        ExprKind::Field(Box::new(tup_place.clone()), i as u32),
+                        ety,
+                        span,
+                    );
+                    (field, kind)
+                })
+                .collect();
+        }
+        let kind = self.preset_kind_of(&expr.ty, w);
+        vec![(expr, kind)]
     }
 
     /// The run of a `style: $ ..` binding: applying the preset read over
@@ -4153,9 +4250,22 @@ impl FnCx<'_, '_> {
             }
         }
         let body = self.expr(&c.body, Some(&ret));
-        let body = self.coerce(body, &ret);
+        let mut body = self.coerce(body, &ret);
         let ret = match self.shallow(&ret) {
             Ty::Bool => Ty::Bool,
+            Ty::Extern(x) if consumable && x.desc.name == "BubbleControl" => {
+                let prevent_idx = match x.desc.kind {
+                    mirui_schema::api::TypeKind::Enum { variants } => variants
+                        .iter()
+                        .position(|v| v.name == "Prevent")
+                        .unwrap_or(0)
+                        as u32,
+                    _ => 0,
+                };
+                rewrite_bubble_returns(&mut body, x, prevent_idx);
+                body = bubble_is_prevent(body, x, prevent_idx);
+                Ty::Bool
+            }
             _ => Ty::Unit,
         };
         let body = self.coerce(body, &ret);
@@ -4419,7 +4529,133 @@ fn formatted(value: &syn::Expr) -> syn::Expr {
     syn::parse_quote!(format!("{}", #inner).as_str())
 }
 
-/// `handler` of `handler::callback(..)`.
+/// Convert a `BubbleControl` value to the VM's consumable event `bool`
+/// decision (`BubbleControl::Prevent` -> `true`, `BubbleControl::Allow` -> `false`).
+fn bubble_is_prevent(expr: Expr, bubble: crate::thir::ExternTy, prevent_idx: u32) -> Expr {
+    let span = expr.span;
+    let prevent = mk(
+        ExprKind::Adt {
+            ty: Ty::Extern(bubble),
+            variant: prevent_idx,
+            fields: Vec::new(),
+        },
+        Ty::Extern(bubble),
+        span,
+    );
+    mk(
+        ExprKind::Binary(crate::thir::BinOp::Eq, Box::new(expr), Box::new(prevent)),
+        Ty::Bool,
+        span,
+    )
+}
+
+/// Convert early `return <BubbleControl>` statements inside an inline event
+/// closure to `return <bool>` so early returns match the VM's `bool` ABI.
+fn rewrite_bubble_returns(expr: &mut Expr, bubble: crate::thir::ExternTy, prevent_idx: u32) {
+    match &mut expr.kind {
+        ExprKind::Return(Some(val)) => {
+            rewrite_bubble_returns(val, bubble, prevent_idx);
+            let span = val.span;
+            let taken = std::mem::replace(val.as_mut(), err_expr(span));
+            *val.as_mut() = bubble_is_prevent(taken, bubble, prevent_idx);
+        }
+        ExprKind::Block(b) => {
+            for s in &mut b.stmts {
+                match s {
+                    Stmt::Expr(e) => rewrite_bubble_returns(e, bubble, prevent_idx),
+                    Stmt::Let {
+                        init, otherwise, ..
+                    } => {
+                        if let Some(e) = init {
+                            rewrite_bubble_returns(e, bubble, prevent_idx);
+                        }
+                        if let Some(e) = otherwise {
+                            rewrite_bubble_returns(e, bubble, prevent_idx);
+                        }
+                    }
+                }
+            }
+            if let Some(t) = &mut b.tail {
+                rewrite_bubble_returns(t, bubble, prevent_idx);
+            }
+        }
+        ExprKind::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            rewrite_bubble_returns(cond, bubble, prevent_idx);
+            rewrite_bubble_returns(then, bubble, prevent_idx);
+            if let Some(o) = otherwise {
+                rewrite_bubble_returns(o, bubble, prevent_idx);
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            rewrite_bubble_returns(scrutinee, bubble, prevent_idx);
+            for arm in arms {
+                if let Some(g) = &mut arm.guard {
+                    rewrite_bubble_returns(g, bubble, prevent_idx);
+                }
+                rewrite_bubble_returns(&mut arm.body, bubble, prevent_idx);
+            }
+        }
+        ExprKind::Loop { body, .. } | ExprKind::Query { body, .. } => {
+            rewrite_bubble_returns(body, bubble, prevent_idx);
+        }
+        ExprKind::Break { value: Some(v), .. }
+        | ExprKind::Unary(_, v)
+        | ExprKind::Cast(v)
+        | ExprKind::Deref(v)
+        | ExprKind::Ref(_, v)
+        | ExprKind::Unsize(v)
+        | ExprKind::Field(v, _)
+        | ExprKind::VariantIndex(v)
+        | ExprKind::Len(v)
+        | ExprKind::Repeat(v, _)
+        | ExprKind::LangVariant { value: Some(v), .. }
+        | ExprKind::Trap(_, Some(v)) => rewrite_bubble_returns(v, bubble, prevent_idx),
+        ExprKind::Binary(_, a, b)
+        | ExprKind::Logic(_, a, b)
+        | ExprKind::Assign(a, b)
+        | ExprKind::AssignOp(_, a, b)
+        | ExprKind::Index(a, b)
+        | ExprKind::VecRepeat(a, b) => {
+            rewrite_bubble_returns(a, bubble, prevent_idx);
+            rewrite_bubble_returns(b, bubble, prevent_idx);
+        }
+        ExprKind::SubSlice {
+            base, start, end, ..
+        } => {
+            rewrite_bubble_returns(base, bubble, prevent_idx);
+            if let Some(s) = start {
+                rewrite_bubble_returns(s, bubble, prevent_idx);
+            }
+            if let Some(e) = end {
+                rewrite_bubble_returns(e, bubble, prevent_idx);
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            if let Callee::Indirect(f) = callee {
+                rewrite_bubble_returns(f, bubble, prevent_idx);
+            }
+            for a in args {
+                rewrite_bubble_returns(a, bubble, prevent_idx);
+            }
+        }
+        ExprKind::Adt { fields: xs, .. }
+        | ExprKind::Tuple(xs)
+        | ExprKind::Array(xs)
+        | ExprKind::VecLit(xs) => {
+            for x in xs {
+                rewrite_bubble_returns(x, bubble, prevent_idx);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `handler` of `handler::callback(..)` (including module-qualified paths like
+/// `super::handler::callback(..)`).
 fn handler_path(callback: &syn::Expr) -> Option<syn::Path> {
     let syn::Expr::Call(call) = callback else {
         return None;
@@ -4427,7 +4663,12 @@ fn handler_path(callback: &syn::Expr) -> Option<syn::Path> {
     let syn::Expr::Path(func) = call.func.as_ref() else {
         return None;
     };
-    Some(syn::Path::from(func.path.segments.first()?.ident.clone()))
+    let mut path = func.path.clone();
+    if path.segments.len() >= 2 && path.segments.last().is_some_and(|s| s.ident == "callback") {
+        path.segments.pop();
+        path.segments.pop_punct();
+    }
+    (!path.segments.is_empty()).then_some(path)
 }
 
 /// The event an `on` binding names, as its handler takes it.

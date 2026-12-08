@@ -26,6 +26,8 @@ pub(super) const SOURCES: &[&str] = &[
     "char_indices",
     "split",
     "drain",
+    "windows",
+    "chunks",
 ];
 pub(super) const ADAPTERS: &[&str] = &[
     "map",
@@ -95,6 +97,10 @@ pub(super) enum SourceKind {
     Entries,
     /// `ModelMap::values()` / `ModelSet::values()` yielding `&Item` / `K`.
     Values,
+    /// `slice.windows(size)` yielding `&[T]` windows.
+    Windows(syn::Expr),
+    /// `slice.chunks(size)` yielding `&[T]` chunks.
+    Chunks(syn::Expr),
     /// `str::split(pat)` with a `char` or `&str` pattern.
     Split(syn::Expr),
     /// `Vec::drain(range)` on the base, with these arguments: the drained
@@ -137,6 +143,14 @@ fn peel(e: &syn::Expr) -> &syn::Expr {
     }
 }
 
+fn is_source_call(name: &str, argc: usize) -> bool {
+    if matches!(name, "windows" | "chunks") {
+        argc == 1
+    } else {
+        SOURCES.contains(&name)
+    }
+}
+
 /// Split `e` into base and the method calls applied to it (innermost first),
 /// stopping at the first call that is not an iterator source or adapter.
 pub(super) fn split_chain(e: &syn::Expr) -> (&syn::Expr, Vec<Call<'_>>) {
@@ -144,7 +158,8 @@ pub(super) fn split_chain(e: &syn::Expr) -> (&syn::Expr, Vec<Call<'_>>) {
     let mut cur = peel(e);
     while let syn::Expr::MethodCall(m) = cur {
         let name = m.method.unraw().to_string();
-        if !SOURCES.contains(&name.as_str()) && !ADAPTERS.contains(&name.as_str()) {
+        let argc = m.args.len();
+        if !is_source_call(&name, argc) && !ADAPTERS.contains(&name.as_str()) {
             break;
         }
         calls.push(Call {
@@ -154,7 +169,7 @@ pub(super) fn split_chain(e: &syn::Expr) -> (&syn::Expr, Vec<Call<'_>>) {
             span: m.method.span(),
         });
         cur = peel(&m.receiver);
-        if SOURCES.contains(&calls.last().expect("call").name.as_str()) {
+        if is_source_call(&calls.last().expect("call").name, argc) {
             break;
         }
     }
@@ -175,7 +190,7 @@ impl FnCx<'_, '_> {
         let mut calls = calls.into_iter().peekable();
         let first_is_source = calls
             .peek()
-            .is_some_and(|c| SOURCES.contains(&c.name.as_str()));
+            .is_some_and(|c| is_source_call(&c.name, c.args.len()));
         let mut bound = Vec::new();
         let mut prefix: Vec<Call<'e>> = Vec::new();
         let shaped = if first_is_source {
@@ -250,6 +265,28 @@ impl FnCx<'_, '_> {
                     SourceKind::Split((*pat).clone())
                 }
                 "drain" => SourceKind::Drain(c.args.iter().map(|a| (*a).clone()).collect()),
+                "windows" => {
+                    let [size] = c.args.as_slice() else {
+                        self.error(
+                            codes::WRONG_ARG_COUNT,
+                            span,
+                            "`windows` takes 1 argument (the window size)",
+                        );
+                        return Some(Err(()));
+                    };
+                    SourceKind::Windows((*size).clone())
+                }
+                "chunks" => {
+                    let [size] = c.args.as_slice() else {
+                        self.error(
+                            codes::WRONG_ARG_COUNT,
+                            span,
+                            "`chunks` takes 1 argument (the chunk size)",
+                        );
+                        return Some(Err(()));
+                    };
+                    SourceKind::Chunks((*size).clone())
+                }
                 _ => SourceKind::Bytes,
             };
             Source {
@@ -1648,6 +1685,133 @@ impl FnCx<'_, '_> {
                 } else {
                     pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
                     quote_spanned!(sp=> if #i >= #len { break #seg; } let #e0 = #elem; #i += 1;)
+                };
+                Ok((head, quote!(#e0)))
+            }
+            SourceKind::Windows(size) => {
+                let base = src.base.expect("slice base");
+                let v = self.expr(base, None);
+                let vt = self.shallow(&v.ty);
+                let inner = match &vt {
+                    Ty::Ref(_, inner) => self.shallow(inner),
+                    other => other.clone(),
+                };
+                if !matches!(
+                    inner,
+                    Ty::Array(..) | Ty::Slice(_) | Ty::Vec(_) | Ty::Cow(_)
+                ) {
+                    if !vt.contains_error() {
+                        let shown = self.show(&vt);
+                        return Err(format!("`{shown}` does not support `windows`"));
+                    }
+                    return Err(String::new());
+                }
+                let seq = format_ident!("__mir_win_seq{}_{}", id, si, span = sp);
+                let w = format_ident!("__mir_win_sz{}_{}", id, si, span = sp);
+                let i = format_ident!("__mir_win_i{}_{}", id, si, span = sp);
+                let n = format_ident!("__mir_win_n{}_{}", id, si, span = sp);
+                let e0 = format_ident!("__mir_win_e{}_{}", id, si, span = sp);
+                let vspan = v.span;
+                match &vt {
+                    Ty::Cow(elem) => {
+                        let s = self.cow_as_slice(v, (**elem).clone(), vspan);
+                        bindings.push((seq.clone(), s, false));
+                    }
+                    Ty::Ref(_, inner) if matches!(self.shallow(inner), Ty::Cow(_)) => {
+                        let Ty::Cow(elem) = self.shallow(inner) else {
+                            unreachable!()
+                        };
+                        let s = self.cow_as_slice(v, (*elem).clone(), vspan);
+                        bindings.push((seq.clone(), s, false));
+                    }
+                    Ty::Ref(_, _) => bindings.push((seq.clone(), v, false)),
+                    _ => {
+                        let r = self.autoref(v, false);
+                        bindings.push((seq.clone(), r, false));
+                    }
+                }
+                let size_v = self.expr_coerce(size, &Ty::usize());
+                bindings.push((w.clone(), size_v, false));
+                pre.extend(quote_spanned!(sp=>
+                    if #w == 0 { panic!("window size must be non-zero"); }
+                    let #n: usize = if (*#seq).len() < #w { 0 } else { (*#seq).len() - #w + 1 };
+                ));
+                let head = if src.rev {
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = #n;));
+                    quote_spanned!(sp=> if #i == 0 { break #seg; } #i -= 1; let #e0 = &(*#seq)[#i..(#i + #w)];)
+                } else {
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                    quote_spanned!(sp=> if #i >= #n { break #seg; } let #e0 = &(*#seq)[#i..(#i + #w)]; #i += 1;)
+                };
+                Ok((head, quote!(#e0)))
+            }
+            SourceKind::Chunks(size) => {
+                let base = src.base.expect("slice base");
+                let v = self.expr(base, None);
+                let vt = self.shallow(&v.ty);
+                let inner = match &vt {
+                    Ty::Ref(_, inner) => self.shallow(inner),
+                    other => other.clone(),
+                };
+                if !matches!(
+                    inner,
+                    Ty::Array(..) | Ty::Slice(_) | Ty::Vec(_) | Ty::Cow(_)
+                ) {
+                    if !vt.contains_error() {
+                        let shown = self.show(&vt);
+                        return Err(format!("`{shown}` does not support `chunks`"));
+                    }
+                    return Err(String::new());
+                }
+                let seq = format_ident!("__mir_chk_seq{}_{}", id, si, span = sp);
+                let w = format_ident!("__mir_chk_sz{}_{}", id, si, span = sp);
+                let i = format_ident!("__mir_chk_i{}_{}", id, si, span = sp);
+                let end = format_ident!("__mir_chk_end{}_{}", id, si, span = sp);
+                let e0 = format_ident!("__mir_chk_e{}_{}", id, si, span = sp);
+                let vspan = v.span;
+                match &vt {
+                    Ty::Cow(elem) => {
+                        let s = self.cow_as_slice(v, (**elem).clone(), vspan);
+                        bindings.push((seq.clone(), s, false));
+                    }
+                    Ty::Ref(_, inner) if matches!(self.shallow(inner), Ty::Cow(_)) => {
+                        let Ty::Cow(elem) = self.shallow(inner) else {
+                            unreachable!()
+                        };
+                        let s = self.cow_as_slice(v, (*elem).clone(), vspan);
+                        bindings.push((seq.clone(), s, false));
+                    }
+                    Ty::Ref(_, _) => bindings.push((seq.clone(), v, false)),
+                    _ => {
+                        let r = self.autoref(v, false);
+                        bindings.push((seq.clone(), r, false));
+                    }
+                }
+                let size_v = self.expr_coerce(size, &Ty::usize());
+                bindings.push((w.clone(), size_v, false));
+                pre.extend(quote_spanned!(sp=>
+                    if #w == 0 { panic!("chunk size must be non-zero"); }
+                ));
+                let head = if src.rev {
+                    let count = format_ident!("__mir_chk_n{}_{}", id, si, span = sp);
+                    pre.extend(quote_spanned!(sp=>
+                        let mut #count: usize = (*#seq).len().div_ceil(#w);
+                    ));
+                    quote_spanned!(sp=>
+                        if #count == 0 { break #seg; }
+                        #count -= 1;
+                        let #i: usize = #count * #w;
+                        let #end: usize = if #i + #w < (*#seq).len() { #i + #w } else { (*#seq).len() };
+                        let #e0 = &(*#seq)[#i..#end];
+                    )
+                } else {
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                    quote_spanned!(sp=>
+                        if #i >= (*#seq).len() { break #seg; }
+                        let #end: usize = if #i + #w < (*#seq).len() { #i + #w } else { (*#seq).len() };
+                        let #e0 = &(*#seq)[#i..#end];
+                        #i = #end;
+                    )
                 };
                 Ok((head, quote!(#e0)))
             }

@@ -902,7 +902,7 @@ impl<'a> Cx<'a> {
                 }
                 self.lower_path_ty(module, self_ty, &p.path, file, vars)
             }
-            syn::Type::Macro(m) if m.mac.path.is_ident("model") => {
+            syn::Type::Macro(m) if crate::model::is_model_macro_path(&m.mac.path) => {
                 // `model!(owned Child)`: the model type itself, which its
                 // owner holds; `model!(Name)`: a handle to a registered
                 // instance, `&Name`; `model!(optional Name)`: `Option<&Name>`.
@@ -1673,7 +1673,7 @@ impl<'a> Cx<'a> {
                     let fspan = Span::of_node(def.file, &f.ty);
                     cx.reject_refs_in_field(&ty, fspan);
                     if matches!(ty, Ty::ModelList(_, false)) {
-                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if m.mac.path.is_ident("model"));
+                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if crate::model::is_model_macro_path(&m.mac.path));
                         if !is_model_struct || !is_owned_macro {
                             cx.error(
                                 codes::UNKNOWN_TYPE,
@@ -1683,7 +1683,7 @@ impl<'a> Cx<'a> {
                         }
                     }
                     if matches!(ty, Ty::ModelMap(_, _, false)) {
-                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if m.mac.path.is_ident("model"));
+                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if crate::model::is_model_macro_path(&m.mac.path));
                         if !is_model_struct || !is_owned_macro {
                             cx.error(
                                 codes::UNKNOWN_TYPE,
@@ -1693,7 +1693,7 @@ impl<'a> Cx<'a> {
                         }
                     }
                     if matches!(ty, Ty::ModelSet(_, false)) {
-                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if m.mac.path.is_ident("model"));
+                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if crate::model::is_model_macro_path(&m.mac.path));
                         if !is_model_struct || !is_owned_macro {
                             cx.error(
                                 codes::UNKNOWN_TYPE,

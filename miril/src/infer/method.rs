@@ -78,6 +78,76 @@ impl FnCx<'_, '_> {
                     return err_expr(span);
                 }
                 Ty::Infer(_) => {
+                    // For integer `min`/`max`/`clamp`, infer the concrete
+                    // integer type from `expected` or the arguments before
+                    // falling back to `i32` (matches rustc).
+                    if self.vars.is_int_var(&t)
+                        && ((matches!(name, "min" | "max") && args.len() == 1)
+                            || (name == "clamp" && args.len() == 2))
+                    {
+                        if let Some(e) = expected.map(|e| self.shallow(e))
+                            && matches!(e, Ty::Int(_))
+                        {
+                            self.vars.unify(&t, &e);
+                        }
+                        let lowered_args: Vec<Expr> =
+                            args.iter().map(|a| self.expr(a, Some(&t))).collect();
+                        for a in &lowered_args {
+                            let at = self.shallow(&a.ty);
+                            if matches!(at, Ty::Int(_)) {
+                                self.vars.unify(&t, &at);
+                            }
+                        }
+                        if self.vars.is_int_var(&self.shallow(&t)) {
+                            self.vars.unify(&t, &Ty::Int(IntTy::I32));
+                        }
+                        let ty = self.shallow(&t);
+                        if matches!(ty, Ty::Int(_)) {
+                            let cur = self.coerce(cur, &ty);
+                            let lowered_args: Vec<Expr> = lowered_args
+                                .into_iter()
+                                .map(|a| self.coerce(a, &ty))
+                                .collect();
+                            let v0 = self.fresh_ident("a");
+                            let v1 = self.fresh_ident("b");
+                            let (bindings, body): (Vec<_>, syn::Expr) = match name {
+                                "min" => (
+                                    vec![
+                                        (v0.clone(), cur, false),
+                                        (v1.clone(), lowered_args[0].clone(), false),
+                                    ],
+                                    syn::parse_quote!(if #v0 < #v1 { #v0 } else { #v1 }),
+                                ),
+                                "max" => (
+                                    vec![
+                                        (v0.clone(), cur, false),
+                                        (v1.clone(), lowered_args[0].clone(), false),
+                                    ],
+                                    syn::parse_quote!(if #v0 > #v1 { #v0 } else { #v1 }),
+                                ),
+                                _ => {
+                                    let v2 = self.fresh_ident("c");
+                                    (
+                                        vec![
+                                            (v0.clone(), cur, false),
+                                            (v1.clone(), lowered_args[0].clone(), false),
+                                            (v2.clone(), lowered_args[1].clone(), false),
+                                        ],
+                                        syn::parse_quote!(if #v1 > #v2 {
+                                            panic!("min > max")
+                                        } else if #v0 < #v1 {
+                                            #v1
+                                        } else if #v0 > #v2 {
+                                            #v2
+                                        } else {
+                                            #v0
+                                        }),
+                                    )
+                                }
+                            };
+                            return self.with_bindings(bindings, &body, Some(&ty), span);
+                        }
+                    }
                     // Trait methods (`Ord`, `PartialOrd`, `PartialEq`,
                     // `Clone`, `ToString`) do not need the type: the literal
                     // falls back to `i32` / `f64` as in rustc. Inherent ones
@@ -140,6 +210,22 @@ impl FnCx<'_, '_> {
                 t => cx.cx.is_copy(t),
             };
             if matches!(name, "clone" | "to_owned") && args.is_empty() {
+                // `handle.clone()` on a `model!(M)` handle returns another
+                // handle (`&M`), even when `M` derives `Clone` or `Copy`.
+                // Inside `impl M`, `&self` is the receiver itself, not a handle.
+                if name == "clone"
+                    && let Ty::Ref(false, inner) = &t
+                    && let inner = self.shallow(inner)
+                    && self.cx.is_model_ty(&inner)
+                    && !matches!(
+                        &cur.kind,
+                        ExprKind::Local(l)
+                            if self.locals[l.0 as usize].name == "self"
+                                && self.self_ty.as_ref() == Some(&inner)
+                    )
+                {
+                    return cur;
+                }
                 // A range is rebuilt from its bounds; moving it would leave
                 // the place empty.
                 let range = match &t {
@@ -357,6 +443,15 @@ impl FnCx<'_, '_> {
                 })
             {
                 return cur;
+            }
+            // Inherent methods declared on a generated `*Handle` alias
+            // (`impl ModelHandle { ... }`, which lowers to `impl &Model`).
+            if let Ty::Ref(false, inner) = &t
+                && self.cx.is_model_ty(&self.shallow(inner))
+                && let Some(item) = self.cx.inherent_item(&t, name)
+                && self.cx.def(item).kind == crate::hir::DefKind::Fn
+            {
+                return self.finish_method(cur, item, t.clone(), args, turbofish, span);
             }
             if !matches!(t, Ty::Ref(..)) {
                 let found = self

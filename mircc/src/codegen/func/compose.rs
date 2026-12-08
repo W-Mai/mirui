@@ -1466,6 +1466,8 @@ impl<'m, 'p> FnCx<'m, 'p> {
             model_self: None,
             queries: 0,
             dyn_scratch: None,
+            comp_writebacks: Vec::new(),
+            can_writeback_comp_ref: false,
         }
     }
 
@@ -1530,6 +1532,8 @@ impl<'m, 'p> FnCx<'m, 'p> {
             model_self: None,
             queries: 0,
             dyn_scratch: None,
+            comp_writebacks: Vec::new(),
+            can_writeback_comp_ref: false,
         })
     }
 

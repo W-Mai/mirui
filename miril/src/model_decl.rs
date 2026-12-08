@@ -352,18 +352,33 @@ pub fn parse_model_method(method: &ImplItemFn) -> syn::Result<ModelMethodRole> {
     let local_markers: Vec<_> = method
         .attrs
         .iter()
-        .filter(|attr| attr.path().is_ident("model"))
+        .filter(|attr| {
+            attr.path()
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "model")
+        })
         .collect();
     let markers: Vec<_> = method
         .attrs
         .iter()
-        .filter(|attr| attr.path().is_ident("observe"))
+        .filter(|attr| {
+            attr.path()
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "observe")
+        })
         .collect();
     let is_observed = !markers.is_empty();
     let effect_markers: Vec<_> = method
         .attrs
         .iter()
-        .filter(|attr| attr.path().is_ident("effects"))
+        .filter(|attr| {
+            attr.path()
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "effects")
+        })
         .collect();
     let is_effect = !effect_markers.is_empty();
     if local_markers.len() > 1 {
