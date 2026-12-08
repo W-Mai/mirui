@@ -24,6 +24,7 @@ fn scale(value: mirx::types::Fixed, numerator: u16, denominator: u16) -> crate::
     )
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum MirxFontError {
@@ -90,6 +91,7 @@ impl<'scratch> MirxFontStorage<'scratch> {
     }
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug)]
 pub struct MirxFontProvider {
     id: FontFaceId,
@@ -98,8 +100,10 @@ pub struct MirxFontProvider {
     selected: Cell<Option<(u16, mirx::font::FontRepresentationView<'static>)>>,
 }
 
+#[mirui::native]
 impl MirxFontProvider {
     /// Opens exactly one FONT face from a complete MIRX file.
+    #[native(no_panic = "chunk is pre-filtered to ChunkType::FONT")]
     pub fn from_mirx(bytes: &'static [u8], limits: &PayloadLimits) -> Result<Self, MirxFontError> {
         let reader = mirx::Reader::open(bytes).map_err(|_| MirxFontError::Container)?;
         let mut faces = reader
@@ -129,6 +133,7 @@ impl MirxFontProvider {
 
     /// Opens exactly one FONT face and reconstructs encoded surfaces into
     /// caller-owned persistent storage before returning the provider.
+    #[native(skip)]
     pub fn from_mirx_with_storage(
         bytes: &'static [u8],
         limits: &PayloadLimits,
@@ -152,6 +157,7 @@ impl MirxFontProvider {
 
     /// Opens one standalone FONT payload and reconstructs encoded surfaces into
     /// caller-owned persistent storage before returning the provider.
+    #[native(skip)]
     pub fn from_payload_with_storage(
         payload: &'static [u8],
         limits: &PayloadLimits,
@@ -281,6 +287,7 @@ impl MirxFontProvider {
         }
     }
 
+    #[native(skip)]
     pub const fn view(&self) -> FontView<'static> {
         self.face
     }
@@ -367,6 +374,7 @@ impl FontProvider for MirxFontProvider {
 ///
 /// Supports raw (uncompressed) MIRX FONT storage only; encoded glyph surfaces
 /// return [`MirxFontError::EncodedStorage`].
+#[mirui::native(opaque)]
 #[derive(Clone, Debug)]
 pub struct OwnedMirxFontProvider {
     id: FontFaceId,
@@ -377,8 +385,10 @@ pub struct OwnedMirxFontProvider {
     selected: Cell<Option<(u16, usize)>>,
 }
 
+#[mirui::native]
 impl OwnedMirxFontProvider {
     /// Opens exactly one raw FONT face from owned MIRX container bytes.
+    #[native(no_panic = "chunk is pre-filtered to ChunkType::FONT")]
     pub fn from_mirx(
         bytes: impl Into<Rc<[u8]>>,
         limits: &PayloadLimits,
@@ -438,6 +448,7 @@ impl OwnedMirxFontProvider {
         })
     }
 
+    #[native(skip)]
     pub fn view(&self) -> FontView<'_> {
         let payload = &self.bytes[self.payload_offset..self.payload_offset + self.payload_len];
         self.index
@@ -661,6 +672,7 @@ fn surface_id(face: FontFaceId, surface: u16) -> FontSurfaceId {
     FontSurfaceId::new(face.value().rotate_left(17) ^ u64::from(surface))
 }
 
+#[mirui::native(name = "Font_mirx")]
 impl Font {
     /// Opens a MIRX font at an explicit logical layout size.
     pub fn from_mirx(
@@ -723,6 +735,7 @@ impl Font {
     }
 
     /// Reconstructs encoded MIRX surfaces into caller-owned storage.
+    #[native(skip)]
     pub fn from_mirx_with_storage(
         family: impl Into<Cow<'static, str>>,
         size: u16,

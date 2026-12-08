@@ -21,12 +21,14 @@ impl From<Fixed> for mirx::types::Fixed {
     }
 }
 
+#[mirui::native(name = "From_MirxFixed64_for_Fixed64")]
 impl From<mirx::types::Fixed64> for Fixed64 {
     fn from(value: mirx::types::Fixed64) -> Self {
         storage::from_mirx64(value)
     }
 }
 
+#[mirui::native(name = "From_Fixed64_for_MirxFixed64")]
 impl From<Fixed64> for mirx::types::Fixed64 {
     fn from(value: Fixed64) -> Self {
         storage::to_mirx64(value)
@@ -53,6 +55,7 @@ impl From<Point> for mirx::types::Point {
     }
 }
 
+#[mirui::native(name = "From_MirxRect_for_Rect")]
 impl From<mirx::types::Rect> for Rect {
     fn from(r: mirx::types::Rect) -> Self {
         Self {
@@ -64,6 +67,7 @@ impl From<mirx::types::Rect> for Rect {
     }
 }
 
+#[mirui::native(name = "From_Rect_for_MirxRect")]
 impl From<Rect> for mirx::types::Rect {
     fn from(r: Rect) -> Self {
         Self {
@@ -103,6 +107,7 @@ impl From<Transform> for mirx::types::Transform {
     }
 }
 
+#[mirui::native(name = "From_MirxTransform3D_for_Transform3D")]
 impl From<mirx::types::Transform3D> for Transform3D {
     fn from(value: mirx::types::Transform3D) -> Self {
         Self {
@@ -119,6 +124,7 @@ impl From<mirx::types::Transform3D> for Transform3D {
     }
 }
 
+#[mirui::native(name = "From_Transform3D_for_MirxTransform3D")]
 impl From<Transform3D> for mirx::types::Transform3D {
     fn from(value: Transform3D) -> Self {
         Self {

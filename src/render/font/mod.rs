@@ -19,10 +19,12 @@ use crate::types::{Fixed, Point, Rect, Transform, fixed::to_textflow};
 
 pub use textflow::shaping::{FontId as FontFaceId, GlyphId};
 
+#[mirui::native]
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FontSurfaceId(u64);
 
+#[mirui::native]
 impl FontSurfaceId {
     pub const fn new(value: u64) -> Self {
         Self(value)
@@ -372,6 +374,7 @@ pub enum GlyphKind<'a> {
 ///
 /// All values in pixels. `line_height` is the recommended vertical
 /// advance between baselines.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FontMetrics {
     pub ascender: crate::types::Fixed,
@@ -554,6 +557,7 @@ impl<P: FontProvider + ?Sized> textflow::shaping::GlyphSource for ProviderGlyphS
 }
 
 /// A font resource with shared provider storage and logical pixel size.
+#[mirui::native(opaque)]
 #[derive(Clone)]
 pub struct Font {
     pub family: Cow<'static, str>,
@@ -571,8 +575,10 @@ impl core::fmt::Debug for Font {
     }
 }
 
+#[mirui::native]
 impl Default for Font {
     /// Opens the embedded ASCII MIRX font at 8 px; clones share its provider.
+    #[native(no_panic = "embedded font is validated during asset generation")]
     fn default() -> Self {
         Self::from_mirx(
             "default",
@@ -584,6 +590,7 @@ impl Default for Font {
     }
 }
 
+#[mirui::native]
 impl Font {
     pub fn face_id(&self) -> FontFaceId {
         self.provider.face_id()
@@ -627,6 +634,7 @@ impl Font {
         self.provider.glyph_advance(glyph, ppem)
     }
 
+    #[native(skip)]
     pub fn raster(&self, glyph: GlyphId, ppem: u16) -> Option<RasterGlyph<'_>> {
         self.provider.raster(glyph, ppem, ppem)
     }
@@ -640,6 +648,7 @@ impl Font {
         self.provider.raster(glyph, layout_ppem, output_ppem)
     }
 
+    #[native(skip)]
     pub fn glyph(&self, ch: char, requested_size: u16) -> Option<Glyph<'_>> {
         let glyph = self
             .provider
@@ -648,6 +657,7 @@ impl Font {
         self.glyph_by_id(glyph, requested_size)
     }
 
+    #[native(skip)]
     pub fn glyph_by_id(&self, glyph: GlyphId, requested_size: u16) -> Option<Glyph<'_>> {
         self.glyph_by_id_for_output(glyph, requested_size, requested_size)
     }
@@ -765,6 +775,7 @@ impl Font {
         self.provider.covers(cluster)
     }
 
+    #[native(skip)]
     pub fn shape_into(
         &self,
         ppem: u16,
@@ -1084,13 +1095,11 @@ impl FontStack {
         }
     }
 
-    #[native(skip)]
     pub fn with_fallbacks(mut self, fallbacks: impl Into<Cow<'static, [FontToken]>>) -> Self {
         self.fallbacks = fallbacks.into();
         self
     }
 
-    #[native(skip)]
     pub const fn primary(&self) -> &FontToken {
         &self.primary
     }
@@ -1153,6 +1162,7 @@ impl From<FontToken> for FontStack {
     }
 }
 
+#[mirui::native(name = "FontToken_extra")]
 impl FontToken {
     /// The face that backs every text stack: when a [`FontManager`] has a
     /// font registered under this token, each resolved stack draws glyphs

@@ -305,6 +305,26 @@ impl<T: ApiValue> ApiValue for alloc::vec::Vec<T> {
     }
 }
 
+/// Shared owned bytes: crosses the boundary as a `Vec<u8>`.
+impl ApiType for alloc::rc::Rc<[u8]> {
+    const TY: TyRef = <alloc::vec::Vec<u8> as ApiType>::TY;
+    const SLOTS: usize = 1;
+}
+
+impl ApiValue for alloc::rc::Rc<[u8]> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        A::get_vec::<u8>(cx, slots[0], base).map(Self::from)
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_vec::<u8>(cx, self.to_vec())?;
+        Ok(())
+    }
+}
+
 /// Borrowed or owned elements: `Borrowed` (tag 0) is a slice constant of
 /// the calling code, which crosses as its kept static copy (see
 /// [`NativeAbi::static_slice`]); `Owned` (tag 1) is a vector of the calling
@@ -618,3 +638,463 @@ described_wire_enum!(AnimSlotDesc = mirui_schema::anim::AnimSlot as "AnimSlot" a
 described_wire_enum!(PresencePhaseDesc = mirui_schema::anim::PresencePhase as "PresencePhase" at "anim" {
     Enter, Exit,
 });
+
+// ---------------------------------------------------------------------------
+// Foreign `textflow` value mirrors re-exported by `mirui::text` / `mirui::render::font`
+// ---------------------------------------------------------------------------
+
+/// `textflow::shaping::FontId`, re-exported as `mirui::render::font::FontFaceId`
+/// and `mirui::text::FontId`.
+#[doc(hidden)]
+#[mirui::native(name = "FontFaceId", path = "render::font")]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct FontFaceIdMirror(u64);
+
+impl From<textflow::shaping::FontId> for FontFaceIdMirror {
+    #[inline]
+    fn from(value: textflow::shaping::FontId) -> Self {
+        Self(value.value())
+    }
+}
+
+impl From<FontFaceIdMirror> for textflow::shaping::FontId {
+    #[inline]
+    fn from(value: FontFaceIdMirror) -> Self {
+        Self::new(value.0)
+    }
+}
+
+impl ApiType for textflow::shaping::FontId {
+    const TY: TyRef = <FontFaceIdMirror as ApiType>::TY;
+    const SLOTS: usize = <FontFaceIdMirror as ApiType>::SLOTS;
+}
+
+impl ApiValue for textflow::shaping::FontId {
+    #[inline]
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <FontFaceIdMirror as ApiValue>::read::<A>(cx, slots, base).map(Into::into)
+    }
+    #[inline]
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        FontFaceIdMirror::from(self).write::<A>(cx, out)
+    }
+}
+
+#[allow(clippy::new_ret_no_self)]
+#[mirui::native]
+impl FontFaceIdMirror {
+    pub const fn new(value: u64) -> textflow::shaping::FontId {
+        textflow::shaping::FontId::new(value)
+    }
+
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+/// `textflow::shaping::GlyphId`, re-exported as `mirui::render::font::GlyphId`
+/// and `mirui::text::GlyphId`.
+#[doc(hidden)]
+#[mirui::native(name = "GlyphId", path = "render::font")]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct GlyphIdMirror(u16);
+
+impl From<textflow::shaping::GlyphId> for GlyphIdMirror {
+    #[inline]
+    fn from(value: textflow::shaping::GlyphId) -> Self {
+        Self(value.value())
+    }
+}
+
+impl From<GlyphIdMirror> for textflow::shaping::GlyphId {
+    #[inline]
+    fn from(value: GlyphIdMirror) -> Self {
+        Self::new(value.0)
+    }
+}
+
+impl ApiType for textflow::shaping::GlyphId {
+    const TY: TyRef = <GlyphIdMirror as ApiType>::TY;
+    const SLOTS: usize = <GlyphIdMirror as ApiType>::SLOTS;
+}
+
+impl ApiValue for textflow::shaping::GlyphId {
+    #[inline]
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <GlyphIdMirror as ApiValue>::read::<A>(cx, slots, base).map(Into::into)
+    }
+    #[inline]
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        GlyphIdMirror::from(self).write::<A>(cx, out)
+    }
+}
+
+#[allow(clippy::new_ret_no_self)]
+#[mirui::native]
+impl GlyphIdMirror {
+    pub const fn new(value: u16) -> textflow::shaping::GlyphId {
+        textflow::shaping::GlyphId::new(value)
+    }
+
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+/// `textflow::shaping::FlowPoint`, re-exported as `mirui::text::FlowPoint`.
+#[doc(hidden)]
+#[mirui::native(name = "FlowPoint", path = "text")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FlowPointMirror {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl From<textflow::shaping::FlowPoint> for FlowPointMirror {
+    #[inline]
+    fn from(value: textflow::shaping::FlowPoint) -> Self {
+        let textflow::shaping::FlowPoint { x, y } = value;
+        Self { x, y }
+    }
+}
+
+impl From<FlowPointMirror> for textflow::shaping::FlowPoint {
+    #[inline]
+    fn from(value: FlowPointMirror) -> Self {
+        let FlowPointMirror { x, y } = value;
+        Self { x, y }
+    }
+}
+
+impl ApiType for textflow::shaping::FlowPoint {
+    const TY: TyRef = <FlowPointMirror as ApiType>::TY;
+    const SLOTS: usize = <FlowPointMirror as ApiType>::SLOTS;
+}
+
+impl ApiValue for textflow::shaping::FlowPoint {
+    #[inline]
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <FlowPointMirror as ApiValue>::read::<A>(cx, slots, base).map(Into::into)
+    }
+    #[inline]
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        FlowPointMirror::from(self).write::<A>(cx, out)
+    }
+}
+
+/// `textflow::shaping::TextRange`, re-exported as `mirui::text::TextRange`.
+#[doc(hidden)]
+#[mirui::native(name = "TextRange", path = "text")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TextRangeMirror {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl From<textflow::shaping::TextRange> for TextRangeMirror {
+    #[inline]
+    fn from(value: textflow::shaping::TextRange) -> Self {
+        let textflow::shaping::TextRange { start, end } = value;
+        Self { start, end }
+    }
+}
+
+impl From<TextRangeMirror> for textflow::shaping::TextRange {
+    #[inline]
+    fn from(value: TextRangeMirror) -> Self {
+        let TextRangeMirror { start, end } = value;
+        Self { start, end }
+    }
+}
+
+impl ApiType for textflow::shaping::TextRange {
+    const TY: TyRef = <TextRangeMirror as ApiType>::TY;
+    const SLOTS: usize = <TextRangeMirror as ApiType>::SLOTS;
+}
+
+impl ApiValue for textflow::shaping::TextRange {
+    #[inline]
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <TextRangeMirror as ApiValue>::read::<A>(cx, slots, base).map(Into::into)
+    }
+    #[inline]
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        TextRangeMirror::from(self).write::<A>(cx, out)
+    }
+}
+
+impl TextRangeMirror {
+    const fn into_foreign(self) -> textflow::shaping::TextRange {
+        textflow::shaping::TextRange {
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
+#[allow(clippy::new_ret_no_self)]
+#[mirui::native]
+impl TextRangeMirror {
+    pub const fn new(start: u32, end: u32) -> textflow::shaping::TextRange {
+        textflow::shaping::TextRange::new(start, end)
+    }
+
+    pub const fn len(self) -> u32 {
+        self.into_foreign().len()
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.into_foreign().is_empty()
+    }
+}
+
+/// `textflow::shaping::FontFeature`, re-exported as
+/// `mirui::ui::widgets::text::FontFeature` and `mirui::text::FontFeature`.
+#[doc(hidden)]
+#[mirui::native(name = "FontFeature", path = "ui::widgets::text")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FontFeatureMirror {
+    pub tag: [u8; 4],
+    pub value: u32,
+    pub range: textflow::shaping::TextRange,
+}
+
+impl From<textflow::shaping::FontFeature> for FontFeatureMirror {
+    #[inline]
+    fn from(v: textflow::shaping::FontFeature) -> Self {
+        let textflow::shaping::FontFeature { tag, value, range } = v;
+        Self { tag, value, range }
+    }
+}
+
+impl From<FontFeatureMirror> for textflow::shaping::FontFeature {
+    #[inline]
+    fn from(v: FontFeatureMirror) -> Self {
+        let FontFeatureMirror { tag, value, range } = v;
+        Self { tag, value, range }
+    }
+}
+
+impl ApiType for textflow::shaping::FontFeature {
+    const TY: TyRef = <FontFeatureMirror as ApiType>::TY;
+    const SLOTS: usize = <FontFeatureMirror as ApiType>::SLOTS;
+}
+
+impl ApiValue for textflow::shaping::FontFeature {
+    #[inline]
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <FontFeatureMirror as ApiValue>::read::<A>(cx, slots, base).map(Into::into)
+    }
+    #[inline]
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        FontFeatureMirror::from(self).write::<A>(cx, out)
+    }
+}
+
+impl FontFeatureMirror {
+    const fn into_foreign(self) -> textflow::shaping::FontFeature {
+        textflow::shaping::FontFeature {
+            tag: self.tag,
+            value: self.value,
+            range: self.range,
+        }
+    }
+}
+
+#[allow(clippy::new_ret_no_self)]
+#[mirui::native]
+impl FontFeatureMirror {
+    pub const fn new(tag: [u8; 4], value: u32) -> textflow::shaping::FontFeature {
+        textflow::shaping::FontFeature::new(tag, value)
+    }
+
+    pub const fn with_range(
+        self,
+        range: textflow::shaping::TextRange,
+    ) -> textflow::shaping::FontFeature {
+        self.into_foreign().with_range(range)
+    }
+}
+
+/// `textflow::shaping::PositionedGlyph`, re-exported as `mirui::text::PositionedGlyph`.
+#[doc(hidden)]
+#[mirui::native(name = "PositionedGlyph", path = "text")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PositionedGlyphMirror {
+    glyph_id: textflow::shaping::GlyphId,
+    pub cluster: textflow::shaping::TextRange,
+    pub origin: textflow::shaping::FlowPoint,
+    pub advance: textflow::shaping::FlowPoint,
+    pub offset: textflow::shaping::FlowPoint,
+    pub bidi_level: u8,
+}
+
+impl From<textflow::shaping::PositionedGlyph> for PositionedGlyphMirror {
+    #[inline]
+    fn from(value: textflow::shaping::PositionedGlyph) -> Self {
+        Self {
+            glyph_id: value.glyph_id(),
+            cluster: value.cluster,
+            origin: value.origin,
+            advance: value.advance,
+            offset: value.offset,
+            bidi_level: value.bidi_level,
+        }
+    }
+}
+
+impl From<PositionedGlyphMirror> for textflow::shaping::PositionedGlyph {
+    #[inline]
+    fn from(value: PositionedGlyphMirror) -> Self {
+        let mut glyph = Self::new(value.glyph_id, value.origin)
+            .with_cluster(value.cluster)
+            .with_advance(value.advance)
+            .with_offset(value.offset);
+        glyph.bidi_level = value.bidi_level;
+        glyph
+    }
+}
+
+impl ApiType for textflow::shaping::PositionedGlyph {
+    const TY: TyRef = <PositionedGlyphMirror as ApiType>::TY;
+    const SLOTS: usize = <PositionedGlyphMirror as ApiType>::SLOTS;
+}
+
+impl ApiValue for textflow::shaping::PositionedGlyph {
+    #[inline]
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <PositionedGlyphMirror as ApiValue>::read::<A>(cx, slots, base).map(Into::into)
+    }
+    #[inline]
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        PositionedGlyphMirror::from(self).write::<A>(cx, out)
+    }
+}
+
+impl PositionedGlyphMirror {
+    const fn into_foreign(self) -> textflow::shaping::PositionedGlyph {
+        let mut glyph = textflow::shaping::PositionedGlyph::new(self.glyph_id, self.origin)
+            .with_cluster(self.cluster)
+            .with_advance(self.advance)
+            .with_offset(self.offset);
+        glyph.bidi_level = self.bidi_level;
+        glyph
+    }
+}
+
+#[allow(clippy::new_ret_no_self)]
+#[mirui::native]
+impl PositionedGlyphMirror {
+    pub const fn new(
+        glyph_id: textflow::shaping::GlyphId,
+        origin: textflow::shaping::FlowPoint,
+    ) -> textflow::shaping::PositionedGlyph {
+        textflow::shaping::PositionedGlyph::new(glyph_id, origin)
+    }
+
+    pub const fn glyph_id(self) -> textflow::shaping::GlyphId {
+        self.glyph_id
+    }
+
+    pub const fn with_cluster(
+        self,
+        cluster: textflow::shaping::TextRange,
+    ) -> textflow::shaping::PositionedGlyph {
+        self.into_foreign().with_cluster(cluster)
+    }
+
+    pub const fn with_advance(
+        self,
+        advance: textflow::shaping::FlowPoint,
+    ) -> textflow::shaping::PositionedGlyph {
+        self.into_foreign().with_advance(advance)
+    }
+
+    pub const fn with_offset(
+        self,
+        offset: textflow::shaping::FlowPoint,
+    ) -> textflow::shaping::PositionedGlyph {
+        self.into_foreign().with_offset(offset)
+    }
+}
+
+/// `textflow::placement::GlyphFrame`, re-exported as `mirui::text::GlyphFrame`.
+#[doc(hidden)]
+#[mirui::native(name = "GlyphFrame", path = "text")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct GlyphFrameMirror {
+    pub local_origin: textflow::shaping::FlowPoint,
+    pub unit_tangent: textflow::shaping::FlowPoint,
+}
+
+impl From<textflow::placement::GlyphFrame> for GlyphFrameMirror {
+    #[inline]
+    fn from(value: textflow::placement::GlyphFrame) -> Self {
+        let textflow::placement::GlyphFrame {
+            local_origin,
+            unit_tangent,
+        } = value;
+        Self {
+            local_origin,
+            unit_tangent,
+        }
+    }
+}
+
+impl From<GlyphFrameMirror> for textflow::placement::GlyphFrame {
+    #[inline]
+    fn from(value: GlyphFrameMirror) -> Self {
+        let GlyphFrameMirror {
+            local_origin,
+            unit_tangent,
+        } = value;
+        Self {
+            local_origin,
+            unit_tangent,
+        }
+    }
+}
+
+impl ApiType for textflow::placement::GlyphFrame {
+    const TY: TyRef = <GlyphFrameMirror as ApiType>::TY;
+    const SLOTS: usize = <GlyphFrameMirror as ApiType>::SLOTS;
+}
+
+impl ApiValue for textflow::placement::GlyphFrame {
+    #[inline]
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        <GlyphFrameMirror as ApiValue>::read::<A>(cx, slots, base).map(Into::into)
+    }
+    #[inline]
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        GlyphFrameMirror::from(self).write::<A>(cx, out)
+    }
+}
