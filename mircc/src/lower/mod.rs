@@ -19,8 +19,8 @@ use mirvm::format::{
 use mirvm::val::Val;
 
 use self::types::{
-    EnumMeta, ExprTy, ModelMeta, default_val_for_ty, fnv1a64, ident_name, return_type_short_name,
-    type_short_name,
+    EnumMeta, ExprTy, ModelMeta, OwnedChildMeta, default_val_for_ty, fnv1a64, ident_name,
+    return_type_short_name, type_short_name,
 };
 use crate::error::CompileError;
 use crate::graph::ProgramIr;
@@ -209,11 +209,25 @@ impl Lowerer {
             let mut typed_only: Vec<Option<u16>> = Vec::new();
             let mut next_schema: u16 = 0;
             let mut field_map = BTreeMap::new();
-            let mut owned_children = BTreeMap::new();
+            let mut owned_children: Vec<OwnedChildMeta> = Vec::new();
             let mut field_infos = Vec::new();
 
             for field in &model.fields {
                 let fname = ident_name(&field.name);
+                if let Some(item_ty) = &field.owned_list_item_ty {
+                    let item_name = type_short_name(item_ty);
+                    if !program.models.iter().any(|m| m.name == item_name) {
+                        return Err(CompileError::UndefinedSymbol {
+                            name: format!("model!(owned ModelList<{item_name}>)"),
+                        });
+                    }
+                    owned_children.push(OwnedChildMeta {
+                        field_name: fname,
+                        model_name: item_name,
+                        is_list: true,
+                    });
+                    continue;
+                }
                 // Owned described framework models (`TextDocument`, `NavigationPath<R>`, ...)
                 // are 1-slot handles, and any field may have any type with a slot layout.
                 if is_framework_model_field(program, &self.typed.1, field)
@@ -261,7 +275,11 @@ impl Lowerer {
                             ),
                         });
                     }
-                    owned_children.insert(fname, child_name);
+                    owned_children.push(OwnedChildMeta {
+                        field_name: fname,
+                        model_name: child_name,
+                        is_list: false,
+                    });
                     continue;
                 }
                 let ty_name = type_short_name(&field.ty);
@@ -376,15 +394,27 @@ impl Lowerer {
                     .filter(|(_, slots)| slots.is_some())
                     .map(|(name, _)| name.as_str())
                     .collect();
-                let schema = self.persist_schema(program, model, model_idx, &field_map, &typed)?;
+                let schema = self.persist_schema(
+                    program,
+                    model,
+                    model_idx,
+                    &field_map,
+                    &owned_children,
+                    &typed,
+                )?;
                 self.builder.add_model_persist(schema);
             }
+            let schema_field_count =
+                u16::try_from(schema_fields.len()).map_err(|_| CompileError::Unsupported {
+                    detail: "model has too many field slots".into(),
+                })?;
             self.models.insert(
                 mname.clone(),
                 ModelMeta {
                     slot_index: slot_idx as u8,
                     fields: field_map,
                     owned_children,
+                    schema_field_count,
                 },
             );
             self.compiled_models.push(CompiledModelInfo {
@@ -400,30 +430,37 @@ impl Lowerer {
             let mut stack: Vec<(&str, Vec<&str>)> = vec![(start.as_str(), vec![start.as_str()])];
             while let Some((cur, path)) = stack.pop() {
                 if let Some(meta) = self.models.get(cur) {
-                    for child in meta.owned_children.values() {
-                        if path.contains(&child.as_str()) {
+                    for child in &meta.owned_children {
+                        if path.contains(&child.model_name.as_str()) {
                             return Err(CompileError::Unsupported {
                                 detail: format!(
-                                    "cyclic `model!(owned ...)` ownership involving `{child}`"
+                                    "cyclic `model!(owned ...)` ownership involving `{}`",
+                                    child.model_name
                                 ),
                             });
                         }
                         let mut next_path = path.clone();
-                        next_path.push(child.as_str());
-                        stack.push((child.as_str(), next_path));
+                        next_path.push(child.model_name.as_str());
+                        stack.push((child.model_name.as_str(), next_path));
                     }
                 }
             }
         }
 
-        // Each model's schema lists the models it owns, so the runtime builds
-        // the same tree of child nodes as native code.
+        // Each model's schema lists the models and owned lists it owns, so the
+        // runtime builds the same tree of child nodes as native code.
         for meta in self.models.values() {
             let children = meta
                 .owned_children
-                .values()
-                .filter_map(|child| self.models.get(child))
-                .map(|child| u16::from(child.slot_index))
+                .iter()
+                .filter_map(|child| {
+                    let idx = u16::from(self.models.get(&child.model_name)?.slot_index);
+                    Some(if child.is_list {
+                        mirvm::format::ModelSchema::CHILD_LIST | idx
+                    } else {
+                        idx
+                    })
+                })
                 .collect::<Vec<_>>();
             if !children.is_empty() {
                 self.builder
@@ -708,6 +745,7 @@ impl Lowerer {
         model: &miril::model::ModelStructIr,
         model_idx: u16,
         field_map: &BTreeMap<String, (u16, ExprTy)>,
+        owned_children: &[OwnedChildMeta],
         typed: &BTreeSet<&str>,
     ) -> Result<ModelPersistSchema, CompileError> {
         let owned = program.models.iter().any(|owner| {
@@ -716,6 +754,10 @@ impl Lowerer {
                     .owned_child_ty
                     .as_ref()
                     .is_some_and(|child| model.name == type_short_name(child))
+                    || field
+                        .owned_list_item_ty
+                        .as_ref()
+                        .is_some_and(|item| model.name == type_short_name(item))
             })
         });
         let mut fields = Vec::new();
@@ -731,7 +773,22 @@ impl Lowerer {
                 }
                 .at(field.name.span(), "")
             };
-            let (slot, form, ty) = if let Some(child) = &field.owned_child_ty {
+            let (slot, form, ty) = if let Some(item) = &field.owned_list_item_ty {
+                let name = type_short_name(item);
+                let index = program
+                    .models
+                    .iter()
+                    .position(|m| m.name == name)
+                    .filter(|&i| program.models[i].persistent)
+                    .ok_or_else(|| reject(format!("ModelListOwned<{name}>")))?;
+                let child_idx = owned_children
+                    .iter()
+                    .position(|c| c.is_list && c.field_name == fname)
+                    .ok_or_else(|| reject(format!("ModelListOwned<{name}>")))?;
+                let mut ty = vec![persist_ty::MODEL_LIST];
+                ty.extend_from_slice(&(index as u16).to_le_bytes());
+                (child_idx as u16, PersistForm::Value, ty)
+            } else if let Some(child) = &field.owned_child_ty {
                 let name = type_short_name(child);
                 let index = program
                     .models
@@ -887,11 +944,30 @@ impl Lowerer {
                     declared.chain(revisions).collect()
                 })
                 .unwrap_or_default();
+            let children = adt
+                .variants
+                .first()
+                .map(|v| {
+                    v.fields
+                        .iter()
+                        .map(|f| {
+                            let name = f.name.strip_prefix("r#").unwrap_or(&f.name);
+                            meta.owned_children
+                                .iter()
+                                .position(|c| c.field_name == name)
+                                .map(|i| i as u16)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             models.models.insert(
                 adt.name.clone(),
                 crate::codegen::ModelSlots {
                     selector: meta.slot_index,
+                    dynamic: adt.is_dynamic_model,
                     fields,
+                    children,
+                    schema_field_count: meta.schema_field_count,
                 },
             );
         }
@@ -946,7 +1022,12 @@ impl Lowerer {
             }
         }
         for (name, &index) in &module.model_inits {
-            if let Some(meta) = self.models.get(name) {
+            if let Some(meta) = self.models.get(name)
+                && !tp
+                    .adts
+                    .iter()
+                    .any(|a| a.is_model && a.name == *name && a.is_dynamic_model)
+            {
                 self.builder
                     .set_model_init(u16::from(meta.slot_index), base + index);
             }

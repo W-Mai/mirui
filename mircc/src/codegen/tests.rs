@@ -136,6 +136,7 @@ fn point_adt() -> AdtDef {
             discriminant: 0,
         }],
         is_model: false,
+        is_dynamic_model: false,
         watches: Vec::new(),
         is_copy: true,
     }
@@ -176,6 +177,7 @@ fn shape_adt() -> AdtDef {
             },
         ],
         is_model: false,
+        is_dynamic_model: false,
         watches: Vec::new(),
         is_copy: true,
     }

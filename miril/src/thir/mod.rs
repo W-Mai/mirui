@@ -312,6 +312,7 @@ pub enum UiNode {
     Widget(WidgetNode),
     Branches(UiBranches),
     Walk(UiWalk),
+    ListWalk(UiListWalk),
     Compose(UiCompose),
 }
 
@@ -336,6 +337,22 @@ pub struct UiWalk {
     pub reactive: bool,
     pub count: Expr,
     pub index: LocalId,
+    pub bind: Option<Expr>,
+    pub body: Vec<UiNode>,
+}
+
+/// A reactive `walk` of a `ui!` tree over a `ModelList<M>` field of a model,
+/// keyed by item identity via `BlueprintOp::BindListWalk`.
+/// `owner` evaluates to the owner's model handle, `(owner_adt, field)` names
+/// the `ModelList` field in the owner's schema, `item` is the local receiving
+/// the row's item handle (`var_arg_idx`), and `bind` (when walking `.entries()`)
+/// binds the `(ModelItemId, &Item)` tuple from `item`.
+#[derive(Clone, Debug)]
+pub struct UiListWalk {
+    pub owner: Expr,
+    pub owner_adt: DefId,
+    pub field: u32,
+    pub item: LocalId,
     pub bind: Option<Expr>,
     pub body: Vec<UiNode>,
 }
@@ -551,6 +568,11 @@ impl UiTree {
                         out.extend(&w.bind);
                         go(&w.body, out);
                     }
+                    UiNode::ListWalk(w) => {
+                        out.push(&w.owner);
+                        out.extend(&w.bind);
+                        go(&w.body, out);
+                    }
                     UiNode::Compose(c) => out.extend(&c.args),
                 }
             }
@@ -590,6 +612,11 @@ impl UiTree {
                     }
                     UiNode::Walk(w) => {
                         out.push(&mut w.count);
+                        out.extend(&mut w.bind);
+                        go(&mut w.body, out);
+                    }
+                    UiNode::ListWalk(w) => {
+                        out.push(&mut w.owner);
                         out.extend(&mut w.bind);
                         go(&mut w.body, out);
                     }
@@ -810,6 +837,10 @@ pub struct AdtDef {
     /// A struct has exactly one variant.
     pub variants: Vec<VariantDef>,
     pub is_model: bool,
+    /// `true` when this `#[model]` can have multiple live instances (an item
+    /// of a `ModelList<M>` or an owned child of one), so its handles carry
+    /// runtime `ModelSlot` identities and its methods take `self` as a slot.
+    pub is_dynamic_model: bool,
     /// `#[model(watch(..))]` names in declaration order: a typed
     /// `{name}_revision()` reads watch `i` as a `u64` held after the
     /// declared fields.

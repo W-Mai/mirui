@@ -10,6 +10,7 @@ use super::ops::{self, ArithOp, CmpOp, Inst, NumKind, Op, UnaryOp, trap};
 use super::{CodegenFn, ConstSlot, ModCx, SCOPED_STRINGS};
 
 pub(super) mod compose;
+mod model_list;
 
 pub(super) type R<T = ()> = Result<T, String>;
 
@@ -106,12 +107,14 @@ impl Place {
 }
 
 /// The receiver of a method of a `#[model]` struct the role lowering
-/// registered: it takes no slot; its fields are the model's fields.
+/// registered: singleton models take no slot; dynamic models (items of a
+/// `ModelList`) pass their 1-slot handle in local 0 (`selector = 0x80`).
 #[derive(Clone, Copy)]
 struct ModelSelf {
     local: LocalId,
     selector: u8,
     mutable: bool,
+    dynamic: bool,
     /// The method returns `Result`: an `Err` discards its transaction.
     result: bool,
 }
@@ -145,6 +148,10 @@ pub(super) struct FnCx<'m, 'p> {
     /// Query cursors open at this point (cursor `i` is the `i`-th
     /// enclosing query loop).
     queries: u8,
+    /// Optional low local slot (`< 127`) reserved right after parameters for
+    /// addressing dynamic model handles when a large function's frame exceeds
+    /// 126 slots.
+    pub(super) dyn_scratch: Option<u16>,
 }
 
 pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
@@ -154,25 +161,42 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     let mut next: u32 = 0;
     let model_self = m
         .model_receiver(def)
-        .map(|(_, selector, mutable)| ModelSelf {
+        .map(|(_, selector, mutable, dynamic)| ModelSelf {
             local: body.params[0],
             selector,
             mutable,
+            dynamic,
             result: matches!(def.ret, Ty::Result(..)),
         });
     let mut order: Vec<LocalId> = body.params.clone();
-    for i in 0..body.locals.len() as u32 {
-        if !body.params.contains(&LocalId(i)) {
-            order.push(LocalId(i));
-        }
+    let mut non_params: Vec<LocalId> = (0..body.locals.len() as u32)
+        .map(LocalId)
+        .filter(|l| !body.params.contains(l))
+        .collect();
+    // Place dynamic model handle locals early so they stay in slots 0..127.
+    if m.has_dynamic_models() {
+        non_params.sort_by_key(|l| {
+            let is_dyn_handle = body
+                .locals
+                .get(l.0 as usize)
+                .and_then(|d| m.handle_model(&d.ty))
+                .is_some_and(|a| m.model_slots(a).is_some_and(|s| s.dynamic));
+            u8::from(!is_dyn_handle)
+        });
     }
+    order.extend(non_params);
     let mut param_slots = 0u32;
+    let mut dyn_scratch = None;
     for (n, l) in order.iter().enumerate() {
+        if n == body.params.len() && m.has_dynamic_models() && next < 127 {
+            dyn_scratch = Some(next as u16);
+            next += 1;
+        }
         let decl = body
             .locals
             .get(l.0 as usize)
             .ok_or_else(|| format!("unknown local #{}", l.0))?;
-        let s = if model_self.is_some_and(|ms| ms.local == *l) {
+        let s = if model_self.is_some_and(|ms| ms.local == *l && !ms.dynamic) {
             0
         } else {
             u32::from(m.slots(&decl.ty)?)
@@ -183,6 +207,10 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         if n < body.params.len() {
             param_slots += s;
         }
+    }
+    if dyn_scratch.is_none() && m.has_dynamic_models() && next < 127 {
+        dyn_scratch = Some(next as u16);
+        next += 1;
     }
     let ret_slots = m.slots(&def.ret)?;
     let mut cx = FnCx {
@@ -198,6 +226,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         locals_ty: body.locals.iter().map(|l| l.ty.clone()).collect(),
         model_self,
         queries: 0,
+        dyn_scratch,
     };
     cx.expr_n(&body.value, ret_slots)?;
     if cx.reachable {
@@ -246,6 +275,7 @@ pub(super) fn compile_role_entry(
         locals_ty: Vec::new(),
         model_self: None,
         queries: 0,
+        dyn_scratch: None,
     };
     for (i, r) in params.iter().enumerate() {
         cx.load_local(i as u16, 1)?;
@@ -305,6 +335,7 @@ pub(super) fn compile_model_init(
         locals_ty: Vec::new(),
         model_self: None,
         queries: 0,
+        dyn_scratch: None,
     };
     cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
     let t = cx.alloc_temp(n)?;
@@ -330,6 +361,23 @@ pub(super) fn compile_model_init(
                 cx.emit(Inst::new(Op::ModelStoreField, selector, field), 1, 0)?;
             }
         }
+    }
+    // Populate any direct owned `ModelList` fields on this singleton model.
+    let has_direct_lists = (0..declared).any(|i| {
+        cx.m.model_slots(adt)
+            .and_then(|s| s.children.get(i).copied().flatten())
+            .is_some()
+            && matches!(cx.m.adt_field_ty(adt, i as u32), Some(Ty::ModelList(..)))
+    });
+    if has_direct_lists {
+        let t_owner = cx.alloc_temp(1)?;
+        cx.emit(
+            Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+            0,
+            1,
+        )?;
+        cx.store_local(t_owner, 1)?;
+        cx.populate_nested_lists(adt, t_owner, t, false)?;
     }
     cx.emit(Inst::op(Op::Ret), 0, 0)?;
     let local_slots = u16::try_from(cx.next_local.get())
@@ -894,10 +942,21 @@ impl FnCx<'_, '_> {
         if let ExprKind::Field(base, i) = &e.kind
             && let Some(adt) = self.model_of(base)
         {
-            self.model_effects(base)?;
-            let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
-            let selector = slots.selector;
-            return match slots.fields.get(*i as usize).copied().flatten() {
+            let (dynamic, static_selector, field_slot) = {
+                let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
+                (
+                    slots.dynamic,
+                    slots.selector,
+                    slots.fields.get(*i as usize).copied().flatten(),
+                )
+            };
+            let selector = if dynamic {
+                self.dynamic_selector(base)?
+            } else {
+                self.model_effects(base)?;
+                static_selector
+            };
+            return match field_slot {
                 Some(field) => match self.m.repr(&e.ty) {
                     Ok(super::boundary::Repr::Direct) | Err(_) => {
                         Ok(Place::Model { selector, field })
@@ -920,7 +979,10 @@ impl FnCx<'_, '_> {
                 )),
             };
         }
-        if self.model_of(e).is_some() {
+        if self
+            .model_of(e)
+            .is_some_and(|adt| !self.m.model_slots(adt).is_some_and(|s| s.dynamic))
+        {
             return Err("a model is not a value; use its fields and methods".into());
         }
         if let Some(p) = self.native_component_place(e)? {
@@ -1197,10 +1259,37 @@ impl FnCx<'_, '_> {
     }
 
     fn expr_kind(&mut self, e: &Expr) -> R {
+        // A live `ModelListHandle<M>` accessed from a model field (`owner.list`
+        // or `self.list`) is the 2-slot pair `(owner_handle, child_idx)`.
+        if matches!(e.ty, Ty::ModelList(_, true))
+            && let ExprKind::Field(base, i) = &e.kind
+            && let Some(owner_adt) = self.model_of(base)
+        {
+            let child_idx = self
+                .m
+                .model_slots(owner_adt)
+                .and_then(|s| s.children.get(*i as usize).copied().flatten())
+                .ok_or_else(|| {
+                    format!(
+                        "field #{i} of model `{}` is not an owned model list",
+                        self.m.adt_name(owner_adt)
+                    )
+                })?;
+            self.emit_model_handle(base)?;
+            return self.push_u32(u32::from(child_idx));
+        }
         // A model handle is the `ModelSlot` handle of the module's registered
-        // instance: storing it in a component field or `Option<&M>` lets
-        // Section 20 views resolve watched slots at runtime.
+        // instance (singleton via `ReadModelBinding`, dynamic via runtime
+        // handle or `Model::child`).
         if let Some(adt) = self.handle_model(&e.ty) {
+            let dynamic = self
+                .m
+                .model_slots(adt)
+                .ok_or("model without a schema")?
+                .dynamic;
+            if dynamic {
+                return self.emit_model_handle(e);
+            }
             self.model_effects(e)?;
             let selector = self
                 .m
@@ -1767,15 +1856,23 @@ impl FnCx<'_, '_> {
         {
             return self.emit(Inst::op(Op::ReadSelfEntity), 0, 1);
         }
+        if let Callee::Intrinsic(name) = callee
+            && name.starts_with("ModelList::")
+        {
+            return self.model_list_intrinsic(name, args, ret);
+        }
         let rets = self.slots(ret)?;
         if let Callee::Indirect(f) = callee {
             self.expr_n(f, 1)?;
         }
-        // A model method's receiver names a module model; it is not passed.
+        // A singleton model method's receiver names a module model; it is not
+        // passed. A dynamic model method passes its 1-slot handle in local 0.
         let skip = match callee {
-            Callee::Fn(id) => {
-                usize::from(self.m.model_receiver(self.m.program().func(*id)).is_some())
-            }
+            Callee::Fn(id) => usize::from(
+                self.m
+                    .model_receiver(self.m.program().func(*id))
+                    .is_some_and(|(_, _, _, dynamic)| !dynamic),
+            ),
             _ => 0,
         };
         if skip == 1

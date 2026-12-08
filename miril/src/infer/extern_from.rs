@@ -192,6 +192,16 @@ impl FnCx<'_, '_> {
             // `impl<T> From<T> for T`.
             return value;
         }
+        if x.desc.name == "ListItems" && matches!(t, Ty::ModelList(_, true)) {
+            return mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("ModelList::items".into()),
+                    args: vec![value],
+                },
+                Ty::Extern(*x),
+                span,
+            );
+        }
         let found = impls.into_iter().find(|(_, src)| {
             *src == t || matches!((src, &t), (Ty::Ref(false, a), Ty::Ref(_, b)) if a == b)
         });

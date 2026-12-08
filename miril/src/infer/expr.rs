@@ -1352,7 +1352,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     return self.packed_store(base, setter, value, span);
                 }
                 if matches!(place.kind, ExprKind::Field(..))
-                    && matches!(self.shallow(&place.ty), Ty::Model(_))
+                    && matches!(self.shallow(&place.ty), Ty::Model(_) | Ty::ModelList(..))
                 {
                     self.error(
                         codes::IMMUTABLE_ASSIGN,
@@ -4071,6 +4071,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         .unwrap_or_else(|| self.vars.general());
                     Ty::Vec(Box::new(elem))
                 }
+                Lang::ModelList => {
+                    let args = self.segment_generic_args(owner_seg);
+                    let elem = args
+                        .into_iter()
+                        .next()
+                        .unwrap_or_else(|| self.vars.general());
+                    Ty::ModelList(Box::new(elem), false)
+                }
                 Lang::Option => {
                     let args = self.segment_generic_args(owner_seg);
                     let elem = args
@@ -4365,7 +4373,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 _ => {}
             }
         }
-        if matches!(owner, Ty::Vec(_) | Ty::Option(_))
+        if matches!(owner, Ty::Vec(_) | Ty::Option(_) | Ty::ModelList(..))
             || matches!(owner, Ty::Int(_)) && matches!(name, "from" | "try_from")
             || matches!(owner, Ty::Float(_)) && name == "from"
         {

@@ -12,6 +12,8 @@ pub struct ModelFieldIr {
     pub persisted: bool,
     pub export_skipped: bool,
     pub owned_child_ty: Option<Type>,
+    /// For `model!(owned ModelList<Item>)`, the element model type `Item`.
+    pub owned_list_item_ty: Option<Type>,
 }
 
 #[derive(Clone)]
@@ -85,6 +87,35 @@ fn parse_owned_child_type(ty: &Type) -> Option<Type> {
     syn::parse2::<Type>(rest).ok()
 }
 
+/// Extract `Item` from `ModelList<Item>` (with any module prefix).
+pub fn parse_model_list_item_type(ty: &Type) -> Option<Type> {
+    let ty = match ty {
+        Type::Paren(p) => return parse_model_list_item_type(&p.elem),
+        Type::Group(g) => return parse_model_list_item_type(&g.elem),
+        other => other,
+    };
+    let Type::Path(tp) = ty else {
+        return None;
+    };
+    if tp.qself.is_some() {
+        return None;
+    }
+    let seg = tp.path.segments.last()?;
+    if seg.ident != "ModelList" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    if args.args.len() != 1 {
+        return None;
+    }
+    match args.args.first()? {
+        syn::GenericArgument::Type(item) => Some(item.clone()),
+        _ => None,
+    }
+}
+
 pub fn parse_model_struct(
     item: &ItemStruct,
     options: &crate::model_decl::ModelOptions,
@@ -101,13 +132,22 @@ pub fn parse_model_struct(
             .ident
             .clone()
             .ok_or_else(|| syn::Error::new_spanned(field, "expected named field"))?;
+        let owned = parse_owned_child_type(&field.ty);
+        let (owned_child_ty, owned_list_item_ty) = match owned {
+            Some(ty) => match parse_model_list_item_type(&ty) {
+                Some(item) => (None, Some(item)),
+                None => (Some(ty), None),
+            },
+            None => (None, None),
+        };
         fields.push(ModelFieldIr {
             name,
             ty: field.ty.clone(),
             observed: has_attr(&field.attrs, "observe"),
             persisted: has_attr(&field.attrs, "persist"),
             export_skipped: has_export_skip(&field.attrs),
-            owned_child_ty: parse_owned_child_type(&field.ty),
+            owned_child_ty,
+            owned_list_item_ty,
         });
     }
     Ok(ModelStructIr {

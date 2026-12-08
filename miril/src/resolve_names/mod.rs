@@ -42,6 +42,10 @@ pub enum Lang {
     Collection(&'static str),
     /// `core::ops::Range` (`false`) and `RangeInclusive` (`true`).
     Range(bool),
+    /// `mirui::core::model::ModelList<M>`.
+    ModelList,
+    /// `mirui::core::model::ModelListHandle<M>`.
+    ModelListHandle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -621,16 +625,23 @@ impl<'a> Resolver<'a> {
             return Some(res);
         }
         match ns {
-            Ns::Type => self
-                .catalog
-                .find_type(ns_name, name)
-                .map(|t| Res::Extern(ExternRes::Type(ns_name, t)))
-                .or_else(|| {
-                    self.catalog
-                        .find_model(ns_name, name)
-                        .map(|m| Res::Extern(ExternRes::Model(ns_name, m)))
-                })
-                .or_else(|| self.widget_event_type(ns_name, module, name)),
+            Ns::Type => {
+                if ns_name == FRAMEWORK_NAMESPACE && name == "ModelList" {
+                    return Some(Res::Lang(Lang::ModelList));
+                }
+                if ns_name == FRAMEWORK_NAMESPACE && name == "ModelListHandle" {
+                    return Some(Res::Lang(Lang::ModelListHandle));
+                }
+                self.catalog
+                    .find_type(ns_name, name)
+                    .map(|t| Res::Extern(ExternRes::Type(ns_name, t)))
+                    .or_else(|| {
+                        self.catalog
+                            .find_model(ns_name, name)
+                            .map(|m| Res::Extern(ExternRes::Model(ns_name, m)))
+                    })
+                    .or_else(|| self.widget_event_type(ns_name, module, name))
+            }
             Ns::Value => {
                 let base = self.module_path(module);
                 let full = if base.is_empty() {

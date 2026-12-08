@@ -202,7 +202,11 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                         QueryItemIr::Component { ty, .. } => queried(ty),
                     }) && q.filters.iter().all(|f| queried(&f.ty))
                 }
-                Ok(ComposeParamKind::ModelRead(ty)) => named(&ty, &locals.models),
+                Ok(ComposeParamKind::ModelRead(ty)) => {
+                    named(&ty, &locals.models)
+                        || crate::model::parse_model_list_item_type(&ty)
+                            .is_some_and(|item| named(&item, &locals.models))
+                }
                 Ok(
                     ComposeParamKind::ResourceRead(ty)
                     | ComposeParamKind::ResourceMut(ty)

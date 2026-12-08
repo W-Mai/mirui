@@ -23,9 +23,9 @@ use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Block, Callee, ConstructionKind, Expr, ExprKind, IntTy, LayoutDep, LocalId, NativeRef,
-    PageBuild, Pat, PatKind, PropApply, Stmt, StyleBind, Ty, UiBind, UiBranches, UiCompose,
-    UiEvent, UiHandler, UiNode, UiProp, UiTree, UiWalk, WidgetNode,
+    Arm, Block, Callee, ConstructionKind, Expr, ExprKind, IntTy, LayoutDep, LocalId, NativeRef,
+    PageBuild, Pat, PatKind, PropApply, Stmt, StyleBind, TrapKind, Ty, UiBind, UiBranches,
+    UiCompose, UiEvent, UiHandler, UiListWalk, UiNode, UiProp, UiTree, UiWalk, WidgetNode,
 };
 use crate::ui::{
     ComposeCallIr, EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WalkNodeIr, WidgetNodeIr,
@@ -186,7 +186,7 @@ impl FnCx<'_, '_> {
                 UiNodeIr::If(i) => out.push(UiNode::Branches(self.ui_if(i))),
                 UiNodeIr::Match(m) => out.push(UiNode::Branches(self.ui_match(m))),
                 UiNodeIr::Compose(c) => out.extend(self.ui_compose(c)),
-                UiNodeIr::Walk(w) => out.extend(self.ui_walk(w).map(UiNode::Walk)),
+                UiNodeIr::Walk(w) => out.extend(self.ui_walk(w)),
                 UiNodeIr::CodeBlock(tokens) => {
                     let at = self.span(tokens);
                     self.error(
@@ -397,12 +397,28 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A `walk` over an integer range: the rows' count and, when the loop
-    /// variable is not the row's index itself, the `let` giving it its
-    /// value from the index, as the native expansion iterates the range.
-    fn ui_walk(&mut self, w: &WalkNodeIr) -> Option<UiWalk> {
+    /// A `walk` over a `ModelList<M>` field (keyed by item identity via
+    /// `BindListWalk`) or over an integer range.
+    fn ui_walk(&mut self, w: &WalkNodeIr) -> Option<UiNode> {
         let at = self.span(&w.iterable);
         let variable = &w.variable;
+        let mut iterable = &w.iterable;
+        loop {
+            iterable = match iterable {
+                syn::Expr::Paren(p) => &p.expr,
+                syn::Expr::Group(g) => &g.expr,
+                syn::Expr::Block(b) => match &b.block.stmts[..] {
+                    [syn::Stmt::Expr(e, None)] => e,
+                    _ => break,
+                },
+                _ => break,
+            };
+        }
+        if !matches!(iterable, syn::Expr::Range(_))
+            && let Some(node) = self.try_ui_list_walk(w, iterable, at)
+        {
+            return node;
+        }
         if let Some(key) = &w.key
             && !matches!(key, syn::Expr::Path(p) if p.path.is_ident(variable))
         {
@@ -433,18 +449,6 @@ impl FnCx<'_, '_> {
                 .help("put the inner `walk $` or binding `match $` inside a widget of the row, e.g. `Column { walk $ .. }`"),
             );
             return None;
-        }
-        let mut iterable = &w.iterable;
-        loop {
-            iterable = match iterable {
-                syn::Expr::Paren(p) => &p.expr,
-                syn::Expr::Group(g) => &g.expr,
-                syn::Expr::Block(b) => match &b.block.stmts[..] {
-                    [syn::Stmt::Expr(e, None)] => e,
-                    _ => break,
-                },
-                _ => break,
-            };
         }
         let help = "walk a range of integers from a literal start, e.g. `0..rows.count()`; the rows are built by index";
         let range = match iterable {
@@ -537,13 +541,227 @@ impl FnCx<'_, '_> {
         };
         let body = self.ui_nodes(&w.body);
         self.scopes.pop();
-        Some(UiWalk {
+        Some(UiNode::Walk(UiWalk {
             reactive: w.reactive,
             count,
             index,
             bind,
             body,
-        })
+        }))
+    }
+
+    /// Try lowering `w` as a keyed `walk` over a `ModelList<M>` field:
+    /// `owner.items().entries() with entry by entry.0`, `owner.items().iter() with item`,
+    /// or `owner.items() with item`. Returns `None` when `iterable` is not a
+    /// `ModelList` expression (so the caller falls back to integer-range checks).
+    fn try_ui_list_walk(
+        &mut self,
+        w: &WalkNodeIr,
+        iterable: &syn::Expr,
+        at: Span,
+    ) -> Option<Option<UiNode>> {
+        let (list_syn, entries) = match iterable {
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "entries" => {
+                (m.receiver.as_ref(), true)
+            }
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "iter" => {
+                (m.receiver.as_ref(), false)
+            }
+            other => (other, false),
+        };
+        // Probe without emitting errors if it is not a `ModelList` at all.
+        let prev_diags = self.cx.diags.error_count();
+        let list_expr = self.expr(list_syn, None);
+        let list_ty = self.shallow(&list_expr.ty);
+        let Ty::ModelList(item_ty, true) = list_ty else {
+            if self.cx.diags.error_count() == prev_diags {
+                return None;
+            }
+            return Some(None);
+        };
+        let variable = &w.variable;
+        if let Some(key) = &w.key {
+            let valid_entry_key = entries
+                && matches!(
+                    key,
+                    syn::Expr::Field(f)
+                        if matches!(f.base.as_ref(), syn::Expr::Path(p) if p.path.is_ident(variable))
+                            && matches!(&f.member, syn::Member::Unnamed(i) if i.index == 0)
+                );
+            if !valid_entry_key {
+                let kat = self.span(key);
+                let msg = if entries {
+                    format!(
+                        "`walk` over `entries()` keys rows by item identity: write `by {variable}.0` or leave `by` out"
+                    )
+                } else {
+                    "`walk` over a `ModelList` keys rows by item identity automatically; omit `by`"
+                        .to_string()
+                };
+                self.error(codes::UNSUPPORTED_EXPR, kat, msg);
+                return Some(None);
+            }
+        }
+        if !matches!(&w.body[..], [UiNodeIr::Widget(_)])
+            && let Some(span) = replacing_roots(&w.body).map(|e| self.span(e))
+        {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::MACRO_EXPANSION,
+                    span,
+                    "reactive iteration directly inside a walk body needs a widget parent",
+                )
+                .help("put the inner `walk $` or binding `match $` inside a widget of the row, e.g. `Column { walk $ .. }`"),
+            );
+            return Some(None);
+        }
+        let ExprKind::Field(owner_box, field_idx) = list_expr.kind.clone() else {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    "a `walk` over a `ModelList` must name a model's owned list field (e.g. `owner.items().entries()`)",
+                )
+                .help("pass the owning model and walk `owner.items()` or `owner.items().entries()`"),
+            );
+            return Some(None);
+        };
+        let owner_ty = self.shallow(&owner_box.ty);
+        let owner_adt = match owner_ty.peel_refs() {
+            Ty::Adt(id) if self.cx.def(*id).attrs.model => *id,
+            _ => {
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    at,
+                    "a `walk` over a `ModelList` requires a `#[model]` owner",
+                );
+                return Some(None);
+            }
+        };
+        let owner_expr = match &owner_box.kind {
+            ExprKind::Deref(inner) if matches!(self.shallow(&inner.ty), Ty::Ref(_, _)) => {
+                (**inner).clone()
+            }
+            _ => mk(
+                ExprKind::Ref(false, owner_box),
+                Ty::Ref(false, Box::new(Ty::Adt(owner_adt))),
+                at,
+            ),
+        };
+        let var_span = self.span(variable);
+        let item_ref_ty = Ty::Ref(false, item_ty.clone());
+        self.scopes.push(Vec::new());
+        let (item_local, bind) = if !entries {
+            let local = self.new_local(&variable.to_string(), item_ref_ty, false, var_span);
+            self.bind_name(&variable.to_string(), local);
+            (local, None)
+        } else {
+            let item_local =
+                self.new_local("__mirui_walk_item", item_ref_ty.clone(), false, var_span);
+            let id_ty = self.mirui_extern_ty("ModelItemId", var_span);
+            let entry_ty = Ty::Tuple(vec![id_ty.clone(), item_ref_ty.clone()]);
+            let entry_local =
+                self.new_local(&variable.to_string(), entry_ty.clone(), false, var_span);
+            self.bind_name(&variable.to_string(), entry_local);
+            let id_local = self.new_local("__mirui_walk_id", id_ty.clone(), false, var_span);
+            let id_opt = mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("ModelList::id_of".into()),
+                    args: vec![
+                        list_expr,
+                        mk(ExprKind::Local(item_local), item_ref_ty.clone(), var_span),
+                    ],
+                },
+                Ty::Option(Box::new(id_ty.clone())),
+                var_span,
+            );
+            let id_val = mk(
+                ExprKind::Match {
+                    scrutinee: Box::new(id_opt),
+                    arms: vec![
+                        Arm {
+                            pat: Pat {
+                                kind: PatKind::LangVariant {
+                                    variant: 1,
+                                    value: Some(Box::new(Pat {
+                                        kind: PatKind::Binding {
+                                            local: id_local,
+                                            by_ref: None,
+                                            sub: None,
+                                        },
+                                        ty: id_ty.clone(),
+                                        span: var_span,
+                                    })),
+                                },
+                                ty: Ty::Option(Box::new(id_ty.clone())),
+                                span: var_span,
+                            },
+                            guard: None,
+                            body: mk(ExprKind::Local(id_local), id_ty.clone(), var_span),
+                        },
+                        Arm {
+                            pat: Pat {
+                                kind: PatKind::LangVariant {
+                                    variant: 0,
+                                    value: None,
+                                },
+                                ty: Ty::Option(Box::new(id_ty.clone())),
+                                span: var_span,
+                            },
+                            guard: None,
+                            body: mk(
+                                ExprKind::Trap(TrapKind::UnwrapNone, None),
+                                Ty::Never,
+                                var_span,
+                            ),
+                        },
+                    ],
+                },
+                id_ty,
+                var_span,
+            );
+            let tuple = mk(
+                ExprKind::Tuple(vec![
+                    id_val,
+                    mk(ExprKind::Local(item_local), item_ref_ty, var_span),
+                ]),
+                entry_ty.clone(),
+                var_span,
+            );
+            let bind_stmt = Stmt::Let {
+                pat: Pat {
+                    kind: PatKind::Binding {
+                        local: entry_local,
+                        by_ref: None,
+                        sub: None,
+                    },
+                    ty: entry_ty,
+                    span: var_span,
+                },
+                init: Some(tuple),
+                otherwise: None,
+                span: var_span,
+            };
+            let bind = mk(
+                ExprKind::Block(Block {
+                    stmts: vec![bind_stmt],
+                    tail: None,
+                }),
+                Ty::Unit,
+                var_span,
+            );
+            (item_local, Some(bind))
+        };
+        let body = self.ui_nodes(&w.body);
+        self.scopes.pop();
+        Some(Some(UiNode::ListWalk(UiListWalk {
+            owner: owner_expr,
+            owner_adt,
+            field: field_idx,
+            item: item_local,
+            bind,
+            body,
+        })))
     }
 
     /// A call of a `#[compose]` of the module. Given its arguments' values,
@@ -688,7 +906,15 @@ impl FnCx<'_, '_> {
             for (((param, kind), ty), arg) in params.iter().zip(&tys).zip(&c.args) {
                 let value = self.expr(&arg.expr, Some(ty));
                 let value = self.coerce(value, ty);
-                if matches!(kind, ComposeParamKind::ModelRead(_)) && !matches!(ty, Ty::Model(_)) {
+                let is_singleton_model = matches!(kind, ComposeParamKind::ModelRead(_))
+                    && match ty {
+                        Ty::Ref(_, inner) => match inner.as_ref() {
+                            Ty::Adt(id) => !self.cx.is_dynamic_model(*id),
+                            _ => false,
+                        },
+                        _ => false,
+                    };
+                if is_singleton_model {
                     // The module's one instance of the model, which
                     // `name` reads itself.
                     if !matches!(&value.kind, ExprKind::Local(_) | ExprKind::Error) {

@@ -233,8 +233,10 @@ pub fn check_crate(
         macros: krate.macro_table(),
         opaque: Default::default(),
         erased_args: Vec::new(),
+        dynamic_models: BTreeSet::new(),
     };
     cx.collect_impls();
+    cx.collect_dynamic_models();
     cx.check_items();
     while let Some(id) = cx.queue.pop_front() {
         cx.lower_fn_instance(id);
@@ -296,6 +298,9 @@ pub(crate) struct Cx<'a> {
     /// The types filling the erased type parameters of the native call
     /// being typed (`TyRef::Param(i)`), one inference variable each.
     pub(crate) erased_args: Vec<Ty>,
+    /// `#[model]` structs that can have multiple live instances (items of a
+    /// `ModelList<M>` or owned children of one).
+    dynamic_models: BTreeSet<DefId>,
 }
 
 impl<'a> Cx<'a> {
@@ -338,6 +343,8 @@ impl<'a> Cx<'a> {
             Ty::Ref(m, t) => format!("&{}{}", if *m { "mut " } else { "" }, self.ty_name(t)),
             Ty::Option(t) => format!("Option<{}>", self.ty_name(t)),
             Ty::Vec(t) => format!("Vec<{}>", self.ty_name(t)),
+            Ty::ModelList(t, true) => format!("ModelListHandle<{}>", self.ty_name(t)),
+            Ty::ModelList(t, false) => format!("ModelList<{}>", self.ty_name(t)),
             Ty::Result(a, b) => format!("Result<{}, {}>", self.ty_name(a), self.ty_name(b)),
             other => other.to_string(),
         }
@@ -515,6 +522,69 @@ impl<'a> Cx<'a> {
         matches!(ty, Ty::Adt(a) if self.krate.def(*a).attrs.model)
     }
 
+    /// Whether `id` is a `#[model]` struct that can have multiple live
+    /// instances (an item of a `ModelList<M>` or an owned child of one).
+    pub(crate) fn is_dynamic_model(&self, id: DefId) -> bool {
+        self.dynamic_models.contains(&id)
+    }
+
+    /// Build every `#[model]` struct's `AdtDef` and mark every model reachable
+    /// under a `ModelList<M>` as dynamic.
+    fn collect_dynamic_models(&mut self) {
+        let model_ids: Vec<DefId> = self
+            .krate
+            .ids()
+            .filter(|&id| {
+                let d = self.krate.def(id);
+                d.kind == DefKind::Struct && d.attrs.model
+            })
+            .collect();
+        for &id in &model_ids {
+            self.adt(id);
+        }
+        let mut queue = VecDeque::new();
+        for &id in &model_ids {
+            let Some(adt) = self.adts.get(&id).and_then(Option::as_ref) else {
+                continue;
+            };
+            for field in adt.variants.iter().flat_map(|v| &v.fields) {
+                if let Ty::ModelList(item, _) = &field.ty
+                    && let Ty::Adt(item_id) = **item
+                    && self.dynamic_models.insert(item_id)
+                {
+                    queue.push_back(item_id);
+                }
+            }
+        }
+        while let Some(id) = queue.pop_front() {
+            let children: Vec<DefId> = self
+                .adts
+                .get(&id)
+                .and_then(Option::as_ref)
+                .into_iter()
+                .flat_map(|adt| adt.variants.iter().flat_map(|v| &v.fields))
+                .filter_map(|f| match &f.ty {
+                    Ty::Adt(child) if self.krate.def(*child).attrs.model => Some(*child),
+                    Ty::ModelList(item, _) => match **item {
+                        Ty::Adt(child) if self.krate.def(child).attrs.model => Some(child),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            for child in children {
+                if self.dynamic_models.insert(child) {
+                    queue.push_back(child);
+                }
+            }
+        }
+        for &id in &self.dynamic_models {
+            if let Some(Some(adt)) = self.adts.get_mut(&id) {
+                adt.is_dynamic_model = true;
+            }
+        }
+    }
+
     pub(crate) fn is_copy(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Unit
@@ -532,6 +602,7 @@ impl<'a> Cx<'a> {
             Ty::Extern(e) => e.desc.derives.contains(mirui_schema::api::Derives::COPY),
             // A handle names a registered instance; a prepared local owns one.
             Ty::Model(m) => !m.prepared,
+            Ty::ModelList(_, handle) => *handle,
             Ty::Adt(_) | Ty::Generic(..) => self.implements(ty, "Copy"),
             Ty::Opaque(_) => self.bound_implements(ty, "Copy"),
             _ => false,
@@ -690,6 +761,15 @@ impl<'a> Cx<'a> {
                                 Ty::Option(Box::new(inner))
                             } else {
                                 inner
+                            };
+                        }
+                        if let Ty::ModelList(item, _) = ty {
+                            return if owned {
+                                Ty::ModelList(item, false)
+                            } else if optional {
+                                Ty::Option(Box::new(Ty::ModelList(item, true)))
+                            } else {
+                                Ty::ModelList(item, true)
                             };
                         }
                         if !matches!(&ty, Ty::Adt(a) if self.krate.def(*a).attrs.model)
@@ -870,6 +950,28 @@ impl<'a> Cx<'a> {
                     } else {
                         Ty::Error
                     }
+                }
+                Lang::ModelList | Lang::ModelListHandle => {
+                    if !want(1, self, &args) {
+                        return Ty::Error;
+                    }
+                    let item = args[0].clone();
+                    if !matches!(
+                        &item,
+                        Ty::Adt(a) if self.krate.def(*a).attrs.model
+                    ) && !matches!(
+                        &item,
+                        Ty::Error | Ty::Infer(_) | Ty::Param(_) | Ty::Opaque(_)
+                    ) {
+                        let shown = self.ty_name(&item);
+                        self.error(
+                            codes::UNKNOWN_TYPE,
+                            span,
+                            format!("`ModelList` element type `{shown}` must be a `#[model]` struct of this module"),
+                        );
+                        return Ty::Error;
+                    }
+                    Ty::ModelList(Box::new(item), matches!(lang, Lang::ModelListHandle))
                 }
                 Lang::Range(inclusive) => {
                     if want(1, self, &args) {
@@ -1279,6 +1381,7 @@ impl<'a> Cx<'a> {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::ModelList(t, _)
             | Ty::Range(t, _) => self.note_adts(t),
             Ty::Result(a, b) => {
                 self.note_adts(a);
@@ -1309,13 +1412,27 @@ impl<'a> Cx<'a> {
     fn build_adt(&mut self, id: DefId) -> Option<AdtDef> {
         let def = self.krate.def(id);
         let self_ty = self.template_ty(id);
-        let lower_fields = |cx: &mut Self, fields: &syn::Fields| -> Vec<FieldDef> {
+        let lower_fields = |cx: &mut Self,
+                            fields: &syn::Fields,
+                            is_model_struct: bool|
+         -> Vec<FieldDef> {
             fields
                 .iter()
                 .enumerate()
                 .map(|(i, f)| {
                     let ty = cx.lower_ty(def.module, Some(&self_ty), &f.ty, def.file, None);
-                    cx.reject_refs_in_field(&ty, Span::of_node(def.file, &f.ty));
+                    let fspan = Span::of_node(def.file, &f.ty);
+                    cx.reject_refs_in_field(&ty, fspan);
+                    if matches!(ty, Ty::ModelList(_, false)) {
+                        let is_owned_macro = matches!(&f.ty, syn::Type::Macro(m) if m.mac.path.is_ident("model"));
+                        if !is_model_struct || !is_owned_macro {
+                            cx.error(
+                                codes::UNKNOWN_TYPE,
+                                fspan,
+                                "`ModelList` fields must be declared as `model!(owned ModelList<Item>)` on a `#[model]` struct",
+                            );
+                        }
+                    }
                     FieldDef {
                         name: f
                             .ident
@@ -1329,7 +1446,7 @@ impl<'a> Cx<'a> {
         };
         match &def.node {
             ItemNode::Struct(s) => {
-                let fields = lower_fields(self, &s.fields);
+                let fields = lower_fields(self, &s.fields, def.attrs.model);
                 Some(AdtDef {
                     def: id,
                     name: def.name.clone(),
@@ -1340,6 +1457,7 @@ impl<'a> Cx<'a> {
                         discriminant: 0,
                     }],
                     is_model: def.attrs.model,
+                    is_dynamic_model: self.dynamic_models.contains(&id),
                     watches: if def.attrs.model {
                         crate::hir::watch::watch_names(&s.attrs)
                     } else {
@@ -1352,7 +1470,7 @@ impl<'a> Cx<'a> {
                 let mut variants = Vec::new();
                 let mut next: i128 = 0;
                 for v in &item.variants {
-                    let fields = lower_fields(self, &v.fields);
+                    let fields = lower_fields(self, &v.fields, false);
                     let discriminant = match &v.discriminant {
                         Some((_, expr)) => {
                             match self.eval_const_expr(
@@ -1381,6 +1499,7 @@ impl<'a> Cx<'a> {
                     kind: AdtKind::Enum,
                     variants,
                     is_model: false,
+                    is_dynamic_model: false,
                     watches: Vec::new(),
                     is_copy: false,
                 })

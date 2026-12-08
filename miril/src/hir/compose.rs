@@ -52,6 +52,11 @@ fn forwarded(ty: &syn::Type) -> bool {
 /// Whether `f` is a `#[compose]` typed code compiles (see the module docs).
 pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches) -> bool {
     let model = |ty: &syn::Type| {
+        if let Some(item) = crate::model::parse_model_list_item_type(ty) {
+            return matches!(&item, syn::Type::Path(p) if p.qself.is_none()
+                && p.path.segments.len() == 1
+                && locals.is_model(&p.path.segments[0].ident.to_string()));
+        }
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
             && ((p.path.segments.len() == 1
                 && locals.is_model(&p.path.segments[0].ident.to_string()))
@@ -390,7 +395,10 @@ impl<'a> Cx<'a> {
                 .iter()
                 .zip(&handler.installs)
                 .all(|(arg, model)| match model {
-                    Some(model) => model_arg(arg).and_then(|m| self.models.get(&m)) == Some(model),
+                    Some(model) => {
+                        self.locals.is_model(model)
+                            || model_arg(arg).and_then(|m| self.models.get(&m)) == Some(model)
+                    }
                     None => true,
                 })
     }

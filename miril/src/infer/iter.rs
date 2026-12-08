@@ -19,6 +19,7 @@ pub(super) const SOURCES: &[&str] = &[
     "iter",
     "iter_mut",
     "into_iter",
+    "entries",
     "chars",
     "bytes",
     "char_indices",
@@ -89,6 +90,8 @@ pub(super) enum SourceKind {
     },
     /// Elements by value (`into_iter()` on an owned array or `Vec`).
     SeqVal,
+    /// `ModelList::entries()` yielding `(ModelItemId, &Item)`.
+    Entries,
     /// `str::split(pat)` with a `char` or `&str` pattern.
     Split(syn::Expr),
     /// `Vec::drain(range)` on the base, with these arguments: the drained
@@ -228,6 +231,7 @@ impl FnCx<'_, '_> {
                 "iter" => SourceKind::SeqRef { mutable: false },
                 "iter_mut" => SourceKind::SeqRef { mutable: true },
                 "into_iter" => SourceKind::SeqVal,
+                "entries" => SourceKind::Entries,
                 "chars" => SourceKind::Chars,
                 "char_indices" => SourceKind::CharIndices,
                 "split" => {
@@ -1262,7 +1266,7 @@ impl FnCx<'_, '_> {
                 };
                 Ok((head, quote!(#e0)))
             }
-            SourceKind::SeqRef { .. } | SourceKind::SeqVal => {
+            SourceKind::SeqRef { .. } | SourceKind::SeqVal | SourceKind::Entries => {
                 let base = src.base.expect("seq base");
                 // `a[lo..hi].iter()`: the source borrows the sub-slice.
                 let v = match (base, &src.kind) {
@@ -1279,6 +1283,88 @@ impl FnCx<'_, '_> {
                 };
                 let vt = self.shallow(&v.ty);
                 let seq = format_ident!("__mir_seq{}_{}", id, si, span = sp);
+                // Live `ModelList<M>` / `ModelListHandle<M>` iteration (`iter()`, `iter_mut()`, `entries()`).
+                let list_info = match &vt {
+                    Ty::ModelList(item, handle) => Some(((**item).clone(), *handle, false)),
+                    Ty::Ref(m, inner) => match self.shallow(inner) {
+                        Ty::ModelList(item, handle) => Some(((*item).clone(), handle, !m)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some((item_ty, handle, immutable_ref)) = list_info {
+                    let is_live_field = !handle
+                        && matches!(&v.kind, ExprKind::Field(base, _) if self.cx.is_model_ty(&self.shallow(&base.ty)));
+                    if !handle && !is_live_field {
+                        return Err(
+                            "cannot iterate a staged `ModelList` before it is installed on a model"
+                                .into(),
+                        );
+                    }
+                    let mutable = matches!(src.kind, SourceKind::SeqRef { mutable: true });
+                    let entries = matches!(src.kind, SourceKind::Entries);
+                    if mutable {
+                        if immutable_ref {
+                            return Err("`iter_mut()` needs a mutable reference".into());
+                        }
+                        if !handle
+                            && let ExprKind::Field(base, _) = &v.kind
+                            && let Some(reason) = match &base.kind {
+                                ExprKind::Deref(inner)
+                                    if matches!(
+                                        self.vars.shallow(&inner.ty),
+                                        Ty::Ref(false, _)
+                                    ) =>
+                                {
+                                    Some(
+                                        "cannot mutate an owned model field through `&self`".into(),
+                                    )
+                                }
+                                _ => self.immutable_reason(base),
+                            }
+                        {
+                            return Err(format!(
+                                "cannot call mutating method `iter_mut` on owned model list: {reason}"
+                            ));
+                        }
+                    }
+                    let mut list_val = if let Ty::Ref(_, inner) = self.shallow(&v.ty) {
+                        super::expr::mk(ExprKind::Deref(Box::new(v)), *inner, self.span(base))
+                    } else {
+                        v
+                    };
+                    list_val.ty = Ty::ModelList(Box::new(item_ty), true);
+                    bindings.push((seq.clone(), list_val, false));
+                    let item_var = format_ident!("__mir_item{}_{}", id, si, span = sp);
+                    let id_var = format_ident!("__mir_id{}_{}", id, si, span = sp);
+                    let fetch = if entries {
+                        quote_spanned!(sp=>
+                            let Some(#item_var) = #seq.get(#i) else { break #seg; };
+                            let Some(#id_var) = #seq.id_of(#item_var) else { break #seg; };
+                            let #e0 = (#id_var, #item_var);
+                        )
+                    } else if mutable {
+                        quote_spanned!(sp=>
+                            let Some(#e0) = #seq.get_mut(#i) else { break #seg; };
+                        )
+                    } else {
+                        quote_spanned!(sp=>
+                            let Some(#e0) = #seq.get(#i) else { break #seg; };
+                        )
+                    };
+                    let head = if src.rev {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = #seq.len();));
+                        quote_spanned!(sp=> if #i == 0 { break #seg; } #i -= 1; #fetch)
+                    } else {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                        quote_spanned!(sp=> if #i >= #seq.len() { break #seg; } #fetch #i += 1;)
+                    };
+                    return Ok((head, quote!(#e0)));
+                }
+                if matches!(src.kind, SourceKind::Entries) {
+                    let shown = self.show(&vt);
+                    return Err(format!("`entries()` is not supported on `{shown}`"));
+                }
                 // A range value iterates like the literal range it holds.
                 if let (SourceKind::SeqVal, Ty::Range(_, inclusive)) = (&src.kind, &vt) {
                     let inclusive = *inclusive;

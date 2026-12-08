@@ -120,6 +120,11 @@ pub enum Ty {
     FnPtr(Vec<Ty>, Box<Ty>),
     Extern(ExternTy),
     Model(ModelTy),
+    /// Owned list of a module `#[model]` struct (`ModelList<M>`).
+    /// `handle == false` is a local staging value (constructed in `new()`
+    /// before `.into()`), `handle == true` is a registered list handle
+    /// (`parent.items()`, `model!(ModelList<M>)`).
+    ModelList(Box<Ty>, bool),
     /// Range value `a..b` / `a..=b` (only consumed by `for`, iterator chains, slicing).
     Range(Box<Ty>, bool),
     Infer(TyVar),
@@ -167,6 +172,7 @@ impl Ty {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::ModelList(t, _)
             | Ty::Range(t, _) => t.contains_infer(),
             Ty::Result(a, b) => a.contains_infer() || b.contains_infer(),
             _ => false,
@@ -185,6 +191,7 @@ impl Ty {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::ModelList(t, _)
             | Ty::Range(t, _) => t.contains_opaque(),
             Ty::Result(a, b) => a.contains_opaque() || b.contains_opaque(),
             _ => false,
@@ -202,6 +209,7 @@ impl Ty {
             | Ty::Ref(_, t)
             | Ty::Option(t)
             | Ty::Vec(t)
+            | Ty::ModelList(t, _)
             | Ty::Range(t, _) => t.contains_error(),
             Ty::Result(a, b) => a.contains_error() || b.contains_error(),
             _ => false,
@@ -287,6 +295,13 @@ impl fmt::Display for Ty {
                     write!(f, ")")?;
                 }
                 Ok(())
+            }
+            Ty::ModelList(t, handle) => {
+                if *handle {
+                    write!(f, "ModelListHandle<{t}>")
+                } else {
+                    write!(f, "ModelList<{t}>")
+                }
             }
             Ty::Range(t, incl) => write!(f, "Range{}<{t}>", if *incl { "Inclusive" } else { "" }),
             Ty::Infer(_) => write!(f, "_"),

@@ -60,6 +60,7 @@ pub(super) fn may_borrow(ty: &Ty) -> bool {
         | Ty::Slice(t)
         | Ty::Option(t)
         | Ty::Vec(t)
+        | Ty::ModelList(t, _)
         | Ty::ArrayParam(t, _)
         | Ty::Range(t, _) => may_borrow(t),
         Ty::Result(a, b) => may_borrow(a) || may_borrow(b),
@@ -545,7 +546,9 @@ impl Checker<'_, '_> {
 fn has_mut_ref(ty: &Ty) -> bool {
     match ty {
         Ty::Ref(m, t) => *m || has_mut_ref(t),
-        Ty::Option(t) | Ty::Vec(t) | Ty::Array(t, _) | Ty::Slice(t) => has_mut_ref(t),
+        Ty::Option(t) | Ty::Vec(t) | Ty::ModelList(t, _) | Ty::Array(t, _) | Ty::Slice(t) => {
+            has_mut_ref(t)
+        }
         Ty::Tuple(ts) => ts.iter().any(has_mut_ref),
         _ => false,
     }

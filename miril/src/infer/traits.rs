@@ -168,6 +168,7 @@ fn match_ty(pattern: &Ty, ty: &Ty, binds: &mut [Option<Ty>]) -> bool {
         (Ty::Slice(x), Ty::Slice(y))
         | (Ty::Option(x), Ty::Option(y))
         | (Ty::Vec(x), Ty::Vec(y)) => match_ty(x, y, binds),
+        (Ty::ModelList(x, h1), Ty::ModelList(y, h2)) => h1 == h2 && match_ty(x, y, binds),
         (Ty::Range(x, i), Ty::Range(y, j)) => i == j && match_ty(x, y, binds),
         (Ty::Result(a, b), Ty::Result(c, d)) => match_ty(a, c, binds) && match_ty(b, d, binds),
         (Ty::FnPtr(p1, r1), Ty::FnPtr(p2, r2)) => {
@@ -664,6 +665,7 @@ impl Cx<'_> {
                     _ => true,
                 },
                 Ty::Extern(_) => self.is_copy(ty),
+                Ty::ModelList(_, handle) => *handle,
                 Ty::Adt(_) | Ty::Generic(..) => return None,
                 _ => false,
             }),
@@ -688,6 +690,7 @@ impl Cx<'_> {
             }),
             "Default" => Some(match ty {
                 Ty::Float(_) | Ty::String | Ty::Option(_) | Ty::Vec(_) => true,
+                Ty::ModelList(_, false) => true,
                 Ty::Unit | Ty::Bool | Ty::Char | Ty::Int(_) => true,
                 Ty::Tuple(ts) => all(self, ts),
                 Ty::Array(t, _) => all(self, &[(**t).clone()]),

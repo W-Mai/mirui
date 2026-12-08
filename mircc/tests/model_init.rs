@@ -51,6 +51,7 @@ fn init_stores_what_new_returns() {
         ModelSlots {
             selector: 2,
             fields: vec![Some(0), Some(1), Some(2), Some(4)],
+            ..Default::default()
         },
     );
     let module = new_pipeline::codegen_with_models(&program, &apis, &models).expect("codegen");

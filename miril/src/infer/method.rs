@@ -197,6 +197,9 @@ impl FnCx<'_, '_> {
             if let Ty::Model(m) = t {
                 return self.model_method(cur, m, name, args, span);
             }
+            if let Ty::ModelList(item, handle) = t {
+                return self.model_list_method(cur, *item, handle, name, args, expected, span);
+            }
             if let Some(e) = self.lang_method(
                 cur.clone(),
                 &t,
@@ -257,6 +260,50 @@ impl FnCx<'_, '_> {
                     span,
                 );
             }
+            // `From<[M; N]>` / `From<Vec<M>>` for `ModelList<M>` via `.into()`.
+            if name == "into"
+                && args.is_empty()
+                && let Some(to) = expected.map(|e| self.shallow(e))
+                && let Ty::ModelList(elem, false) = to
+            {
+                match &t {
+                    Ty::Array(a, _) => {
+                        self.vars.unify(a, &elem);
+                        let vec_ty = Ty::Vec(elem.clone());
+                        let vec_expr = match cur.kind {
+                            ExprKind::Array(items) => mk(ExprKind::VecLit(items), vec_ty, span),
+                            _ => mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic("Vec::from_array".into()),
+                                    args: vec![cur],
+                                },
+                                vec_ty,
+                                span,
+                            ),
+                        };
+                        return mk(
+                            ExprKind::Call {
+                                callee: Callee::Intrinsic("ModelList::staged_from_vec".into()),
+                                args: vec![vec_expr],
+                            },
+                            Ty::ModelList(elem, false),
+                            span,
+                        );
+                    }
+                    Ty::Vec(a) => {
+                        self.vars.unify(a, &elem);
+                        return mk(
+                            ExprKind::Call {
+                                callee: Callee::Intrinsic("ModelList::staged_from_vec".into()),
+                                args: vec![cur],
+                            },
+                            Ty::ModelList(elem, false),
+                            span,
+                        );
+                    }
+                    _ => {}
+                }
+            }
             // `From<T> for T`: `x.into()` where the target is `x`'s own type.
             if name == "into"
                 && args.is_empty()
@@ -286,6 +333,13 @@ impl FnCx<'_, '_> {
                     && let Some(i) = adt.variants[0].fields.iter().position(|f| f.name == name)
                 {
                     let ty = adt.variants[0].fields[i].ty.clone();
+                    if let Ty::ModelList(item, _) = ty {
+                        return mk(
+                            ExprKind::Field(Box::new(cur), i as u32),
+                            Ty::ModelList(item, true),
+                            span,
+                        );
+                    }
                     let field = mk(ExprKind::Field(Box::new(cur), i as u32), ty.clone(), span);
                     if self.cx.is_model_ty(&ty) {
                         return mk(
@@ -507,6 +561,635 @@ impl FnCx<'_, '_> {
             ret,
             span,
         )
+    }
+
+    pub(super) fn mirui_extern_ty(&mut self, name: &str, span: Span) -> Ty {
+        match self.cx.catalog.find_type("mirui", name) {
+            Some(desc) => Ty::Extern(ExternTy {
+                namespace: "mirui",
+                desc,
+                arg: None,
+            }),
+            None => {
+                self.error(
+                    codes::UNKNOWN_TYPE,
+                    span,
+                    format!("`mirui::{name}` is not described in the API catalog"),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// Methods of `ModelList<M>` (live owned field or staged local) and
+    /// `ModelListHandle<M>` (`parent.items()`, `model!(ModelList<M>)`).
+    fn model_list_method(
+        &mut self,
+        recv: Expr,
+        item: Ty,
+        handle: bool,
+        name: &str,
+        args: &[&syn::Expr],
+        _expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let is_live_model_expr = |cx: &Self, e: &Expr| -> bool {
+            let ty = cx.shallow(&e.ty);
+            if matches!(ty, Ty::Ref(..)) && cx.cx.is_model_ty(ty.peel_refs()) {
+                return true;
+            }
+            if let ExprKind::Deref(inner) = &e.kind {
+                let ity = cx.shallow(&inner.ty);
+                return matches!(ity, Ty::Ref(..)) && cx.cx.is_model_ty(ity.peel_refs());
+            }
+            false
+        };
+        let field_base = match &recv.kind {
+            ExprKind::Field(base, _) if is_live_model_expr(self, base) => Some(base.as_ref()),
+            ExprKind::Deref(inner) => match &inner.kind {
+                ExprKind::Field(base, _) if is_live_model_expr(self, base) => Some(base.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let is_live_field = !handle && field_base.is_some();
+        let is_live = handle || is_live_field;
+
+        let check_mut = |cx: &mut Self, recv: &Expr, name: &str| -> bool {
+            if handle {
+                return true;
+            }
+            if is_live_field {
+                let reason = match &recv.kind {
+                    ExprKind::Deref(inner)
+                        if matches!(cx.vars.shallow(&inner.ty), Ty::Ref(false, _)) =>
+                    {
+                        Some("cannot mutate an owned model list through `&`".to_string())
+                    }
+                    ExprKind::Field(base, _) => match &base.kind {
+                        ExprKind::Deref(inner)
+                            if matches!(cx.vars.shallow(&inner.ty), Ty::Ref(false, _)) =>
+                        {
+                            Some("cannot mutate an owned model field through `&self`".to_string())
+                        }
+                        _ => cx.immutable_reason(base),
+                    },
+                    _ => cx.immutable_reason(recv),
+                };
+                if let Some(reason) = reason {
+                    cx.error(
+                        codes::IMMUTABLE_ASSIGN,
+                        span,
+                        format!(
+                            "cannot call mutating method `{name}` on owned model list: {reason}"
+                        ),
+                    );
+                    return false;
+                }
+                return true;
+            }
+            if let Some(reason) = cx.immutable_reason(recv) {
+                cx.error(
+                    codes::IMMUTABLE_ASSIGN,
+                    span,
+                    format!("cannot call mutating method `{name}` on `ModelList`: {reason}"),
+                );
+                return false;
+            }
+            true
+        };
+
+        let check_arity = |cx: &mut Self, want: usize| -> bool {
+            if args.len() != want {
+                cx.discard_args(args.iter().copied());
+                cx.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!(
+                        "`{name}` takes {want} argument{}, {} supplied",
+                        if want == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                );
+                false
+            } else {
+                true
+            }
+        };
+
+        if !is_live {
+            // Staged local `ModelList<M>` (e.g. inside `Model::new()`).
+            match name {
+                "into" if args.is_empty() => return recv,
+                "len" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_len".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                }
+                "is_empty" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    let len = mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_len".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                    let zero = mk(ExprKind::Lit(Lit::Int(0)), Ty::usize(), span);
+                    return mk(
+                        ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(zero)),
+                        Ty::Bool,
+                        span,
+                    );
+                }
+                "capacity" => {
+                    if !check_arity(self, 0) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, false);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_capacity".into()),
+                            args: vec![r],
+                        },
+                        Ty::usize(),
+                        span,
+                    );
+                }
+                "reserve" => {
+                    if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let r = self.autoref(recv, true);
+                    let add = self.expr_coerce(args[0], &Ty::usize());
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_reserve".into()),
+                            args: vec![r, add],
+                        },
+                        Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                        span,
+                    );
+                }
+                "try_push" => {
+                    if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                    let r = self.autoref(recv, true);
+                    let val = self.expr_coerce(args[0], &item);
+                    let item = self.shallow(&item);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_try_push".into()),
+                            args: vec![r, val],
+                        },
+                        Ty::Result(Box::new(id_ty), Box::new(Ty::Tuple(vec![err_ty, item]))),
+                        span,
+                    );
+                }
+                "try_insert" => {
+                    if !check_arity(self, 2) || !check_mut(self, &recv, name) {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                    let r = self.autoref(recv, true);
+                    let idx = self.expr_coerce(args[0], &Ty::usize());
+                    let val = self.expr_coerce(args[1], &item);
+                    let item = self.shallow(&item);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_try_insert".into()),
+                            args: vec![r, idx, val],
+                        },
+                        Ty::Result(Box::new(id_ty), Box::new(Ty::Tuple(vec![err_ty, item]))),
+                        span,
+                    );
+                }
+                "clear" => {
+                    if !check_arity(self, 0) || !check_mut(self, &recv, name) {
+                        return err_expr(span);
+                    }
+                    let r = self.autoref(recv, true);
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_clear".into()),
+                            args: vec![r],
+                        },
+                        Ty::Unit,
+                        span,
+                    );
+                }
+                "swap" => {
+                    if !check_arity(self, 2) || !check_mut(self, &recv, name) {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let r = self.autoref(recv, true);
+                    let a = self.expr_coerce(args[0], &Ty::usize());
+                    let b = self.expr_coerce(args[1], &Ty::usize());
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_swap".into()),
+                            args: vec![r, a, b],
+                        },
+                        Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                        span,
+                    );
+                }
+                "rotate_left" => {
+                    if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                        return err_expr(span);
+                    }
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    let r = self.autoref(recv, true);
+                    let amount = self.expr_coerce(args[0], &Ty::usize());
+                    return mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("ModelList::staged_rotate_left".into()),
+                            args: vec![r, amount],
+                        },
+                        Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                        span,
+                    );
+                }
+                _ => {
+                    let shown = self.show(&Ty::ModelList(Box::new(item), false));
+                    self.discard_args(args.iter().copied());
+                    self.error(
+                        codes::NO_METHOD,
+                        span,
+                        format!("no method named `{name}` found for `{shown}`"),
+                    );
+                    return err_expr(span);
+                }
+            }
+        }
+
+        // Live `ModelList` (either a registered `ModelListHandle<M>` or `self.items` on a live model).
+        let list_handle_ty = Ty::ModelList(Box::new(item.clone()), true);
+        let mut list_handle = recv.clone();
+        while let Ty::Ref(_, inner) = self.shallow(&list_handle.ty) {
+            let inner_ty = *inner;
+            let sp = list_handle.span;
+            list_handle = mk(ExprKind::Deref(Box::new(list_handle)), inner_ty, sp);
+        }
+        list_handle.ty = list_handle_ty.clone();
+        match name {
+            "clone" if handle => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                list_handle
+            }
+            "len" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::len".into()),
+                        args: vec![list_handle],
+                    },
+                    Ty::usize(),
+                    span,
+                )
+            }
+            "is_empty" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                let len = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::len".into()),
+                        args: vec![list_handle],
+                    },
+                    Ty::usize(),
+                    span,
+                );
+                let zero = mk(ExprKind::Lit(Lit::Int(0)), Ty::usize(), span);
+                mk(
+                    ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(zero)),
+                    Ty::Bool,
+                    span,
+                )
+            }
+            "reserve" => {
+                if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let add = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::reserve".into()),
+                        args: vec![list_handle, add],
+                    },
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                    span,
+                )
+            }
+            "get" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let idx = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::get".into()),
+                        args: vec![list_handle, idx],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(false, Box::new(item)))),
+                    span,
+                )
+            }
+            "get_mut" => {
+                if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let idx = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::get".into()),
+                        args: vec![list_handle, idx],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(true, Box::new(item)))),
+                    span,
+                )
+            }
+            "get_by_id" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let id = self.expr_coerce(args[0], &id_ty);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::get_by_id".into()),
+                        args: vec![list_handle, id],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(false, Box::new(item)))),
+                    span,
+                )
+            }
+            "get_by_id_mut" => {
+                if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let id = self.expr_coerce(args[0], &id_ty);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::get_by_id".into()),
+                        args: vec![list_handle, id],
+                    },
+                    Ty::Option(Box::new(Ty::Ref(true, Box::new(item)))),
+                    span,
+                )
+            }
+            "id_of" => {
+                if !check_arity(self, 1) {
+                    return err_expr(span);
+                }
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let item_ref = self.expr_coerce(args[0], &Ty::Ref(false, Box::new(item)));
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::id_of".into()),
+                        args: vec![list_handle, item_ref],
+                    },
+                    Ty::Option(Box::new(id_ty)),
+                    span,
+                )
+            }
+            "items" => {
+                if !check_arity(self, 0) {
+                    return err_expr(span);
+                }
+                let items_ty = self.mirui_extern_ty("ListItems", span);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::items".into()),
+                        args: vec![list_handle],
+                    },
+                    items_ty,
+                    span,
+                )
+            }
+            "try_push" => {
+                if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let val = self.expr_coerce(args[0], &item);
+                let item = self.shallow(&item);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::try_push".into()),
+                        args: vec![list_handle, val],
+                    },
+                    Ty::Result(Box::new(id_ty), Box::new(Ty::Tuple(vec![err_ty, item]))),
+                    span,
+                )
+            }
+            "try_insert" => {
+                if !check_arity(self, 2) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let idx = self.expr_coerce(args[0], &Ty::usize());
+                let val = self.expr_coerce(args[1], &item);
+                let item = self.shallow(&item);
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::try_insert".into()),
+                        args: vec![list_handle, idx, val],
+                    },
+                    Ty::Result(Box::new(id_ty), Box::new(Ty::Tuple(vec![err_ty, item]))),
+                    span,
+                )
+            }
+            "remove" => {
+                if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let id = self.expr_coerce(args[0], &id_ty);
+                let opt = Ty::Option(Box::new(item));
+                let ret = if handle {
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    Ty::Result(Box::new(opt), Box::new(err_ty))
+                } else {
+                    opt
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::remove".into()),
+                        args: vec![list_handle, id],
+                    },
+                    ret,
+                    span,
+                )
+            }
+            "clear" => {
+                if !check_arity(self, 0) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let ret = if handle {
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty))
+                } else {
+                    Ty::Unit
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::clear".into()),
+                        args: vec![list_handle],
+                    },
+                    ret,
+                    span,
+                )
+            }
+            "swap" => {
+                if !check_arity(self, 2) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let a = self.expr_coerce(args[0], &Ty::usize());
+                let b = self.expr_coerce(args[1], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::swap".into()),
+                        args: vec![list_handle, a, b],
+                    },
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                    span,
+                )
+            }
+            "move_to" => {
+                if !check_arity(self, 2) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let id_ty = self.mirui_extern_ty("ModelItemId", span);
+                let id = self.expr_coerce(args[0], &id_ty);
+                let idx = self.expr_coerce(args[1], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::move_to".into()),
+                        args: vec![list_handle, id, idx],
+                    },
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                    span,
+                )
+            }
+            "rotate_left" => {
+                if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let err_ty = self.mirui_extern_ty("CollectionError", span);
+                let amount = self.expr_coerce(args[0], &Ty::usize());
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::rotate_left".into()),
+                        args: vec![list_handle, amount],
+                    },
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty)),
+                    span,
+                )
+            }
+            "retain" => {
+                if !check_arity(self, 1) || !check_mut(self, &recv, name) {
+                    return err_expr(span);
+                }
+                let sp = proc_macro2::Span::call_site();
+                let item_ident = self.fresh_ident("item");
+                let pred =
+                    match super::builtin::inline_call(args[0], &[quote::quote!(#item_ident)], sp) {
+                        Ok(e) => e,
+                        Err(m) => return self.closure_arg_error(span, m),
+                    };
+                let list_ident = self.fresh_ident("list");
+                let keep_ty = Ty::Vec(Box::new(Ty::Bool));
+                let keep_syn: syn::Expr = match syn::parse2(quote::quote_spanned!(sp=> {
+                    let __len: usize = #list_ident.len();
+                    let mut __keep: Vec<bool> = Vec::with_capacity(__len);
+                    let mut __i: usize = 0;
+                    while __i < __len {
+                        if let Some(#item_ident) = #list_ident.get(__i) {
+                            let __ok: bool = #pred;
+                            __keep.push(__ok);
+                        }
+                        __i += 1;
+                    }
+                    __keep
+                })) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        self.error(
+                            codes::UNSUPPORTED_EXPR,
+                            span,
+                            format!("internal expansion error: {e}"),
+                        );
+                        return err_expr(span);
+                    }
+                };
+                let ret = if handle {
+                    let err_ty = self.mirui_extern_ty("CollectionError", span);
+                    Ty::Result(Box::new(Ty::Unit), Box::new(err_ty))
+                } else {
+                    Ty::Unit
+                };
+                self.scopes.push(Vec::new());
+                let (bind_list, list_local) = self.temp_stmt(&list_ident, list_handle, false);
+                let keep = self.expr_coerce(&keep_syn, &keep_ty);
+                self.scopes.pop();
+                let retain_call = mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::retain".into()),
+                        args: vec![mk(ExprKind::Local(list_local), list_handle_ty, span), keep],
+                    },
+                    ret.clone(),
+                    span,
+                );
+                mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![bind_list],
+                        tail: Some(Box::new(retain_call)),
+                    }),
+                    ret,
+                    span,
+                )
+            }
+            _ => {
+                let shown = self.show(&list_handle_ty);
+                self.discard_args(args.iter().copied());
+                self.error(
+                    codes::NO_METHOD,
+                    span,
+                    format!("no method named `{name}` found for `{shown}`"),
+                );
+                err_expr(span)
+            }
+        }
     }
 
     /// Strip `Ref(Deref(x))` to `x`.
@@ -956,6 +1639,14 @@ impl FnCx<'_, '_> {
                 span,
             ),
             Ty::Vec(_) => mk(ExprKind::VecLit(Vec::new()), t.clone(), span),
+            Ty::ModelList(_, false) => mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic("ModelList::staged_new".into()),
+                    args: Vec::new(),
+                },
+                t.clone(),
+                span,
+            ),
             Ty::Unit => mk(ExprKind::Lit(Lit::Unit), Ty::Unit, span),
             Ty::Tuple(ts) => {
                 let mut vals = Vec::new();
@@ -1193,6 +1884,88 @@ impl FnCx<'_, '_> {
                 }
                 let a = self.expr(args[0], None);
                 self.float_conversion(to, a, span)
+            }
+            (Ty::ModelList(_, false), "new") => {
+                if !args.is_empty() {
+                    self.error(codes::WRONG_ARG_COUNT, span, "`new` takes no arguments");
+                    return err_expr(span);
+                }
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::staged_new".into()),
+                        args: Vec::new(),
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::ModelList(_, false), "with_capacity" | "bounded") => {
+                if args.len() != 1 {
+                    self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");
+                    return err_expr(span);
+                }
+                let cap = self.expr_coerce(args[0], &Ty::usize());
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::staged_with_capacity".into()),
+                        args: vec![cap],
+                    },
+                    owner,
+                    span,
+                )
+            }
+            (Ty::ModelList(_, false), "from") if args.len() == 1 => {
+                let a = self.expr(args[0], None);
+                let elem = match self.shallow(&owner) {
+                    Ty::ModelList(e, _) => *e,
+                    _ => unreachable!(),
+                };
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                let vec_ty = Ty::Vec(Box::new(elem.clone()));
+                let vec_expr = match self.shallow(&a.ty) {
+                    Ty::Array(t, _) => {
+                        self.vars.unify(&t, &elem);
+                        match a.kind {
+                            ExprKind::Array(items) => mk(ExprKind::VecLit(items), vec_ty, span),
+                            _ => mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic("Vec::from_array".into()),
+                                    args: vec![a],
+                                },
+                                vec_ty,
+                                span,
+                            ),
+                        }
+                    }
+                    Ty::Vec(t) => {
+                        self.vars.unify(&t, &elem);
+                        a
+                    }
+                    _ => {
+                        self.error(
+                            codes::UNSUPPORTED_METHOD,
+                            span,
+                            "`ModelList::from` takes an array or `Vec`",
+                        );
+                        return err_expr(span);
+                    }
+                };
+                mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("ModelList::staged_from_vec".into()),
+                        args: vec![vec_expr],
+                    },
+                    owner,
+                    span,
+                )
             }
             (Ty::Vec(_), "new") | (Ty::Vec(_), "with_capacity") => {
                 if name == "with_capacity" {

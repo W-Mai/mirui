@@ -33,10 +33,18 @@ pub(super) struct EnumMeta {
     pub(super) variants: BTreeMap<String, (u32, Option<ExprTy>)>,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct OwnedChildMeta {
+    pub(super) field_name: String,
+    pub(super) model_name: String,
+    pub(super) is_list: bool,
+}
+
 pub(super) struct ModelMeta {
     pub(super) slot_index: u8,
     pub(super) fields: BTreeMap<String, (u16, ExprTy)>,
-    pub(super) owned_children: BTreeMap<String, String>,
+    pub(super) owned_children: Vec<OwnedChildMeta>,
+    pub(super) schema_field_count: u16,
 }
 
 pub(super) fn path_to_string(path: &syn::Path) -> String {

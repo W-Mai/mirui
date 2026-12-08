@@ -8,7 +8,8 @@
 
 use miril::thir::{
     Block, Expr, ExprKind, FnId, LocalId, PageBuild, PropApply, Stmt, StyleBind, Ty, UiBind,
-    UiBranches, UiCompose, UiEvent, UiHandler, UiNode, UiProp, UiTree, UiWalk, WidgetNode,
+    UiBranches, UiCompose, UiEvent, UiHandler, UiListWalk, UiNode, UiProp, UiTree, UiWalk,
+    WidgetNode,
 };
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
@@ -145,8 +146,9 @@ fn animated_kind(ty: &Ty) -> Option<mirvm::format::AnimatedKind> {
     })
 }
 
-/// The `model!` parameters of a compose: model handles typed code reads
-/// through the model's selector.
+/// The singleton `model!` parameters of a compose: module model handles typed
+/// code reads statically through the model's selector (dynamic list-item
+/// models are forwarded as 1-slot runtime handles).
 pub(super) fn model_params(m: &ModCx<'_>, id: FnId) -> Vec<(LocalId, miril::hir::DefId)> {
     let def = m.program().func(id);
     def.body
@@ -155,7 +157,7 @@ pub(super) fn model_params(m: &ModCx<'_>, id: FnId) -> Vec<(LocalId, miril::hir:
         .zip(&def.params)
         .filter_map(|(l, t)| match t {
             Ty::Ref(_, inner) => match **inner {
-                Ty::Adt(adt) if m.model_slots(adt).is_some() => Some((*l, adt)),
+                Ty::Adt(adt) if m.model_slots(adt).is_some_and(|s| !s.dynamic) => Some((*l, adt)),
                 _ => None,
             },
             _ => None,
@@ -295,43 +297,119 @@ fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintO
         UiNode::Widget(w) => widget_ops(m, id, w, ops),
         UiNode::Branches(b) => branch_ops(m, id, b, ops),
         UiNode::Walk(w) => walk_ops(m, id, w, ops),
+        UiNode::ListWalk(w) => list_walk_ops(m, id, w, ops),
         UiNode::Compose(c) => compose_call_ops(m, id, c, ops),
     }
 }
 
-/// A call of a compose of the module: a function per argument, evaluated
+/// A call of a compose of the module: a function per argument slot, evaluated
 /// once when the call is mounted, and the callee's entry, run under the
 /// enclosing node with their values.
 fn compose_call_ops(m: &mut ModCx<'_>, id: FnId, c: &UiCompose, ops: &mut Vec<BlueprintOp>) -> R {
     let callee = m.program().func(c.callee).name.clone();
     let mut arg_fns = [0u16; 4];
-    if c.args.len() > arg_fns.len() {
-        return Err(format!(
-            "a compose call passes at most {} values, `{callee}` takes {}",
-            arg_fns.len(),
-            c.args.len()
-        ));
-    }
-    for (slot, arg) in arg_fns.iter_mut().zip(&c.args) {
-        if m.slots(&arg.ty)? != 1 {
+    let mut count = 0usize;
+    for arg in &c.args {
+        let n = m.slots(&arg.ty)?;
+        if n == 0 {
+            continue;
+        }
+        if count + usize::from(n) > arg_fns.len() {
             return Err(format!(
-                "a compose call passes values of one slot, `{callee}` takes a `{}`",
-                arg.ty
+                "a compose call passes at most {} slots, `{callee}` exceeds that",
+                arg_fns.len()
             ));
         }
-        let name = format!("{}#compose_arg", m.program().func(id).name);
-        let mut cx = FnCx::compose_value(m, id, 0)?;
-        cx.ret_slots = 1;
-        cx.expr_n(arg, 1)?;
-        cx.ret()?;
-        let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
-        *slot = push(m, f)?;
+        if n == 1 {
+            let name = format!("{}#compose_arg", m.program().func(id).name);
+            let mut cx = FnCx::compose_value(m, id, 0)?;
+            cx.ret_slots = 1;
+            cx.expr_n(arg, 1)?;
+            cx.ret()?;
+            let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+            arg_fns[count] = push(m, f)?;
+            count += 1;
+        } else {
+            for j in 0..n {
+                let name = format!("{}#compose_arg", m.program().func(id).name);
+                let mut cx = FnCx::compose_value(m, id, 0)?;
+                cx.ret_slots = 1;
+                let t = cx.alloc_temp(n)?;
+                cx.expr_n(arg, n)?;
+                cx.store_local(t, n)?;
+                cx.load_local(t + j, 1)?;
+                cx.ret()?;
+                let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+                arg_fns[count] = push(m, f)?;
+                count += 1;
+            }
+        }
     }
     let name_idx = m.intern_str(&callee)?;
     ops.push(BlueprintOp::MountLocalCompose {
         name_idx,
-        arg_count: c.args.len() as u8,
+        arg_count: count as u8,
         arg_fns,
+    });
+    Ok(())
+}
+
+/// A reactive `walk` over an owned `ModelList`: binds the list's keyed rows
+/// via `BlueprintOp::BindListWalk`, passing each item's 1-slot handle in
+/// `var_arg_idx`.
+fn list_walk_ops(m: &mut ModCx<'_>, id: FnId, w: &UiListWalk, ops: &mut Vec<BlueprintOp>) -> R {
+    if m.compose_widgets == 0 {
+        return Err(format!(
+            "a `walk` over a `ModelList` of `{}` needs a widget around it in the compose's `ui!` tree, which keeps its rows",
+            m.program().func(id).name
+        ));
+    }
+    let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
+    let outer: u16 = m.compose_routes.iter().map(|(_, _, n)| n).sum();
+    let arg = forwarded + outer;
+    if arg >= MAX_FORWARDED {
+        return Err(format!(
+            "a `walk` row takes its item handle as a compose argument: `{}` forwards {arg} of the {MAX_FORWARDED} already",
+            m.program().func(id).name
+        ));
+    }
+    let list = m
+        .model_slots(w.owner_adt)
+        .and_then(|s| s.children.get(w.field as usize).copied().flatten())
+        .ok_or_else(|| {
+            format!(
+                "field #{} of model `{}` is not an owned model list",
+                w.field,
+                m.adt_name(w.owner_adt)
+            )
+        })?;
+    let name = format!("{}#list_owner", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = 1;
+    cx.emit_model_handle(&w.owner)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    let owner_fn_idx = push(m, f)?;
+
+    m.compose_routes.push((w.item, arg, 1));
+    let depth = m.compose_binds.len();
+    m.compose_binds.extend(w.bind.clone());
+    let mut row = Vec::new();
+    let built = w
+        .body
+        .iter()
+        .try_for_each(|node| node_ops(m, id, node, &mut row));
+    m.compose_binds.truncate(depth);
+    m.compose_routes.pop();
+    built?;
+    row.push(BlueprintOp::End);
+    let item_bp_idx = push_blueprints(m, vec![row])?;
+    let var_arg_idx = u8::try_from(arg).map_err(|_| "compose argument out of range")?;
+    ops.push(BlueprintOp::BindListWalk {
+        owner_fn_idx,
+        list,
+        item_bp_idx,
+        var_arg_idx,
     });
     Ok(())
 }
@@ -935,8 +1013,8 @@ fn forward_fn(m: &mut ModCx<'_>, id: FnId, arg: u16) -> R<u16> {
     push(m, f)
 }
 
-/// Whether `ty` is a handle to a module model (reached by its selector,
-/// never stored in a compose argument or capture slot).
+/// Whether `ty` is a handle to a singleton module model (reached by its
+/// static selector, never stored in a compose argument or capture slot).
 fn is_model_handle(m: &ModCx<'_>, ty: &Ty) -> bool {
     let Ty::Ref(_, inner) = ty else {
         return false;
@@ -945,7 +1023,7 @@ fn is_model_handle(m: &ModCx<'_>, ty: &Ty) -> bool {
     while let Ty::Ref(_, i) = inner {
         inner = i;
     }
-    matches!(inner, Ty::Adt(adt) if m.model_slots(*adt).is_some())
+    matches!(inner, Ty::Adt(adt) if m.model_slots(*adt).is_some_and(|s| !s.dynamic))
 }
 
 /// The non-model locals the `match` arms or `CreatePage` closures around
@@ -1031,13 +1109,8 @@ fn args_record_fn(m: &mut ModCx<'_>, id: FnId, args: &[Expr], total: u16) -> R<u
     let mut cx = FnCx::compose_value(m, id, 0)?;
     cx.ret_slots = total;
     for arg in args {
-        if let Some(adt) = cx.model_of(arg) {
-            let selector = cx.m.model_slots(adt).ok_or("not a module model")?.selector;
-            cx.emit(
-                Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
-                0,
-                1,
-            )?;
+        if cx.model_of(arg).is_some() {
+            cx.emit_model_handle(arg)?;
         } else {
             let n = cx.slots(&arg.ty)?;
             cx.expr_n(arg, n)?;
@@ -1102,13 +1175,8 @@ fn capture_fn(m: &mut ModCx<'_>, id: FnId, arg: &Expr) -> R<u16> {
     let name = format!("{}#capture", m.program().func(id).name);
     let mut cx = FnCx::compose_value(m, id, 0)?;
     cx.ret_slots = 1;
-    if let Some(adt) = cx.model_of(arg) {
-        let selector = cx.m.model_slots(adt).ok_or("not a module model")?.selector;
-        cx.emit(
-            Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
-            0,
-            1,
-        )?;
+    if cx.model_of(arg).is_some() {
+        cx.emit_model_handle(arg)?;
     } else {
         cx.expr_n(arg, 1)?;
     }
@@ -1183,6 +1251,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
             locals_ty: Vec::new(),
             model_self: None,
             queries: 0,
+            dyn_scratch: None,
         }
     }
 
@@ -1235,6 +1304,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
             locals_ty,
             model_self: None,
             queries: 0,
+            dyn_scratch: None,
         })
     }
 

@@ -70,6 +70,9 @@ impl<'a> Layout<'a> {
         Ok(match ty {
             Ty::Unit | Ty::Never => 0,
             Ty::Bool | Ty::Char | Ty::String | Ty::Vec(_) | Ty::FnPtr(..) | Ty::Model(_) => 1,
+            // Both a staged `ModelList<M>` (`(cap, Vec<M>)`) and a registered
+            // `ModelListHandle<M>` (`(owner, list_idx)`) occupy 2 slots.
+            Ty::ModelList(..) => 2,
             Ty::Int(i) => int_slots(*i)?,
             Ty::Float(f) => match f {
                 miril::thir::FloatTy::F32 => 1,
@@ -133,7 +136,7 @@ impl<'a> Layout<'a> {
             return Err(format!("type `{ty}` nests too deeply (recursive type?)"));
         }
         Ok(match ty {
-            Ty::String | Ty::Vec(_) => true,
+            Ty::String | Ty::Vec(_) | Ty::ModelList(_, false) => true,
             Ty::Array(t, _) => self.owns_heap_at(t, depth + 1)?,
             Ty::Tuple(_) | Ty::Range(..) | Ty::Option(_) | Ty::Result(..) | Ty::Adt(_) => {
                 for fields in self.variants(ty)? {
@@ -512,6 +515,7 @@ mod tests {
                 0,
             )],
             is_model: false,
+            is_dynamic_model: false,
             watches: Vec::new(),
             is_copy: true,
         };
@@ -529,6 +533,7 @@ mod tests {
                 ),
             ],
             is_model: false,
+            is_dynamic_model: false,
             watches: Vec::new(),
             is_copy: true,
         };
@@ -538,6 +543,7 @@ mod tests {
             kind: AdtKind::Struct,
             variants: vec![variant("Marker", vec![], 0)],
             is_model: false,
+            is_dynamic_model: false,
             watches: Vec::new(),
             is_copy: true,
         };

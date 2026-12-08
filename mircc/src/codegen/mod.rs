@@ -154,9 +154,18 @@ pub fn generate(program: &Program) -> Result<CodegenModule, Vec<String>> {
 pub struct ModelSlots {
     /// Model selector of `ModelLoadField` / `ModelRef` (the module model index).
     pub selector: u8,
+    /// Whether instances live in a `ModelList` (addressed by runtime handle,
+    /// not a singleton module slot).
+    pub dynamic: bool,
     /// Per declared field, the schema index of its first slot; `None` for a
-    /// field without schema slots (an owned child model).
+    /// field without schema slots (an owned child model or owned list).
+    /// Watch revisions follow the declared fields.
     pub fields: Vec<Option<u16>>,
+    /// Per declared field, its index in the model's schema `children` table
+    /// (`Some(child_idx)` for an owned child model or owned `ModelList`).
+    pub children: Vec<Option<u16>>,
+    /// Total number of schema fields on this model (including watch revisions).
+    pub schema_field_count: u16,
 }
 
 /// What the role lowering declares for the module the generated code joins.
@@ -247,8 +256,9 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         .collect();
     let mut inits: Vec<(DefId, FnId)> = if role.is_some_and(|r| r.init_fns) {
         models
-            .keys()
-            .filter_map(|&adt| Some((adt, model_new(program, adt)?)))
+            .iter()
+            .filter(|(_, slots)| !slots.dynamic)
+            .filter_map(|(&adt, _)| Some((adt, model_new(program, adt)?)))
             .collect()
     } else {
         Vec::new()
@@ -450,11 +460,14 @@ fn compile_view(cx: &mut ModCx<'_>, v: &miril::thir::ViewDef) -> Result<CodegenV
 /// no entry.
 fn add_role_entry(cx: &mut ModCx<'_>, id: FnId) -> Result<(), String> {
     let def = cx.program().func(id);
-    let method = cx.model_receiver(def).is_some();
+    let recv = cx.model_receiver(def);
+    let method = recv.is_some();
+    let dynamic_method = recv.is_some_and(|(_, _, _, dynamic)| dynamic);
     let is_view = cx.program().views.iter().any(|v| v.func == id);
     if def.prelude
         || def.compose
         || is_view
+        || dynamic_method
         || !(method || def.model.is_none() && def.self_ty.is_none())
     {
         return Ok(());
@@ -543,6 +556,10 @@ impl<'p> ModCx<'p> {
         self.models.get(&adt)
     }
 
+    pub fn has_dynamic_models(&self) -> bool {
+        self.models.values().any(|s| s.dynamic)
+    }
+
     /// The section index of an event the module declares.
     pub fn event_index(&self, adt: DefId) -> Result<u16, String> {
         self.events
@@ -611,8 +628,8 @@ impl<'p> ModCx<'p> {
         }
     }
 
-    /// `(model, selector, &mut self)` of a method of a laid-out model.
-    pub fn model_receiver(&self, def: &FnDef) -> Option<(DefId, u8, bool)> {
+    /// `(model, selector, &mut self, dynamic)` of a method of a laid-out model.
+    pub fn model_receiver(&self, def: &FnDef) -> Option<(DefId, u8, bool, bool)> {
         model_receiver(&self.models, def)
     }
 
@@ -902,11 +919,17 @@ impl<'p> ModCx<'p> {
 }
 
 /// Functions reachable from the non-prelude functions, in `FnId` order.
-fn model_receiver(models: &HashMap<DefId, ModelSlots>, def: &FnDef) -> Option<(DefId, u8, bool)> {
+fn model_receiver(
+    models: &HashMap<DefId, ModelSlots>,
+    def: &FnDef,
+) -> Option<(DefId, u8, bool, bool)> {
     let adt = def.model?;
     let slots = models.get(&adt)?;
+    let selector = if slots.dynamic { 0x80 } else { slots.selector };
     match def.params.first()? {
-        Ty::Ref(mutable, inner) if **inner == Ty::Adt(adt) => Some((adt, slots.selector, *mutable)),
+        Ty::Ref(mutable, inner) if **inner == Ty::Adt(adt) => {
+            Some((adt, selector, *mutable, slots.dynamic))
+        }
         _ => None,
     }
 }
@@ -1249,6 +1272,17 @@ fn relocate_blueprint(
                     var_arg_idx,
                 } => BlueprintOp::BindReactiveWalk {
                     count_fn_idx: fn_of(count_fn_idx)?,
+                    item_bp_idx: bp_of(item_bp_idx)?,
+                    var_arg_idx,
+                },
+                BlueprintOp::BindListWalk {
+                    owner_fn_idx,
+                    list,
+                    item_bp_idx,
+                    var_arg_idx,
+                } => BlueprintOp::BindListWalk {
+                    owner_fn_idx: fn_of(owner_fn_idx)?,
+                    list,
                     item_bp_idx: bp_of(item_bp_idx)?,
                     var_arg_idx,
                 },

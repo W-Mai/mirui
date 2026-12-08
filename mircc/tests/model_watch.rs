@@ -64,6 +64,7 @@ fn module() -> CodegenModule {
         ModelSlots {
             selector: 1,
             fields: vec![Some(0), Some(1), Some(3)],
+            ..Default::default()
         },
     );
     new_pipeline::codegen_with_models(&program, &apis, &models).expect("codegen")
