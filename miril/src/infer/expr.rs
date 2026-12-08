@@ -130,6 +130,10 @@ pub(crate) struct FnCx<'c, 'a> {
     pub n_params: usize,
     /// Statements binding the iterator values of the chain being expanded.
     pub iv_stmts: Vec<Stmt>,
+    /// Current expression-level `macro_rules!` expansion nesting depth.
+    pub macro_depth: u32,
+    /// Active non-tail expression-macro `block` re-entry depth on the Rust stack.
+    pub macro_stack_depth: u32,
 }
 
 /// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
@@ -489,6 +493,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             last_closure: None,
             n_params: 0,
             iv_stmts: Vec::new(),
+            macro_depth: 0,
+            macro_stack_depth: 0,
         }
     }
 
@@ -535,6 +541,49 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .flat_map(|s| s.iter().rev())
             .find(|(n, _)| n == name)
             .map(|(_, id)| *id)
+    }
+
+    /// If `place` denotes a live registered `#[model]` instance (reached by
+    /// dereferencing a model handle or via an owned child field), return its
+    /// ADT [`DefId`]. Plain local values of a model struct return `None`.
+    fn live_model_assign_target(&mut self, place: &Expr) -> Option<DefId> {
+        let Ty::Adt(adt_id) = self.shallow(&place.ty) else {
+            return None;
+        };
+        if !self.cx.adt(adt_id).is_some_and(|a| a.is_model) {
+            return None;
+        }
+        match &place.kind {
+            ExprKind::Deref(_) => Some(adt_id),
+            ExprKind::Field(base, _) if self.is_live_model_expr(base) => Some(adt_id),
+            _ => None,
+        }
+    }
+
+    fn is_live_model_expr(&mut self, expr: &Expr) -> bool {
+        let ty = self.shallow(&expr.ty);
+        if let Ty::Ref(_, inner) = &ty {
+            let mut cur = self.shallow(inner);
+            while let Ty::Ref(_, next) = cur {
+                cur = self.shallow(&next);
+            }
+            if let Ty::Adt(id) = cur
+                && self.cx.adt(id).is_some_and(|a| a.is_model)
+            {
+                return true;
+            }
+        }
+        match &expr.kind {
+            ExprKind::Deref(x) | ExprKind::Ref(_, x) => self.is_live_model_expr(x),
+            ExprKind::Field(base, _) => {
+                self.is_live_model_expr(base)
+                    && matches!(
+                        self.shallow(&expr.ty),
+                        Ty::Adt(id) if self.cx.adt(id).is_some_and(|a| a.is_model)
+                    )
+            }
+            _ => false,
+        }
     }
 
     /// The value of a substituted `const` body, its locals appended to
@@ -1381,6 +1430,57 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         "cannot reassign an owned `model!(owned ...)` field",
                     );
                     return err_expr(span);
+                }
+                if let Some(model_adt) = self.live_model_assign_target(&place)
+                    && let Some(adt) = self.cx.adt(model_adt).cloned()
+                {
+                    let owned_child = adt.variants.first().and_then(|v| {
+                        v.fields.iter().find(|f| match &f.ty {
+                            Ty::Adt(child) => self.cx.def(*child).attrs.model,
+                            Ty::Model(_)
+                            | Ty::ModelList(..)
+                            | Ty::ModelMap(..)
+                            | Ty::ModelSet(..) => true,
+                            _ => false,
+                        })
+                    });
+                    if let Some(field) = owned_child {
+                        self.push_diag(
+                            Diagnostic::error(
+                                codes::IMMUTABLE_ASSIGN,
+                                span,
+                                format!(
+                                    "cannot whole-assign `#[model]` `{}` because field `{}` is an \
+                                     owned child model or collection",
+                                    adt.name, field.name
+                                ),
+                            )
+                            .help(
+                                "update scalar fields individually and mutate owned children or \
+                                 collections through their own methods (`ModelList`, `ModelMap`, \
+                                 `ModelSet`)",
+                            ),
+                        );
+                        return err_expr(span);
+                    }
+                    if !adt.watches.is_empty() {
+                        self.push_diag(
+                            Diagnostic::error(
+                                codes::IMMUTABLE_ASSIGN,
+                                span,
+                                format!(
+                                    "cannot whole-assign `#[model]` `{}` because it declares \
+                                     `watch(...)` revisions",
+                                    adt.name
+                                ),
+                            )
+                            .help(
+                                "update fields individually inside `&mut self` methods so \
+                                 `watch(...)` revisions stay consistent",
+                            ),
+                        );
+                        return err_expr(span);
+                    }
                 }
                 if !self.initialises(&place) {
                     self.check_mutable_place(&place);

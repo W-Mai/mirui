@@ -7,6 +7,83 @@ use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::parse::{ParseBuffer, ParseStream, Parser};
 
+/// Default maximum macro expansion nesting depth.
+pub const DEFAULT_MAX_DEPTH: u32 = 64;
+/// Default maximum nested non-tail expression macro calls active on the
+/// compiler's Rust stack at once (protects debug 2 MiB stacks from `1 + m!()`).
+pub const DEFAULT_MAX_EXPR_STACK_DEPTH: u32 = 12;
+/// Default maximum macro matching/expansion/repetition steps per crate.
+pub const DEFAULT_MAX_STEPS: usize = 4096;
+/// Default maximum emitted token trees across all macro expansions per crate.
+pub const DEFAULT_MAX_EMITTED_TOKENS: usize = 65_536;
+
+/// Shared resource budget threaded across matching, transcription, item-level
+/// recursive expansion, and expression-level recursive expansion.
+#[derive(Clone, Debug)]
+pub struct MacroBudget {
+    pub max_depth: u32,
+    pub max_steps: usize,
+    pub max_emitted_tokens: usize,
+    pub steps: usize,
+    pub emitted_tokens: usize,
+}
+
+impl Default for MacroBudget {
+    fn default() -> Self {
+        Self {
+            max_depth: DEFAULT_MAX_DEPTH,
+            max_steps: DEFAULT_MAX_STEPS,
+            max_emitted_tokens: DEFAULT_MAX_EMITTED_TOKENS,
+            steps: 0,
+            emitted_tokens: 0,
+        }
+    }
+}
+
+impl MacroBudget {
+    pub fn enter_depth(&self, depth: u32, name: &str) -> Result<(), String> {
+        if depth >= self.max_depth {
+            return Err(format!(
+                "macro expansion recursion limit ({}) reached while expanding `{name}!`",
+                self.max_depth
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn charge_step(&mut self, name: &str) -> Result<(), String> {
+        self.steps = self.steps.saturating_add(1);
+        if self.steps > self.max_steps {
+            return Err(format!(
+                "macro expansion step budget ({}) exceeded while expanding `{name}!`",
+                self.max_steps
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn charge_tokens(&mut self, count: usize, name: &str) -> Result<(), String> {
+        self.emitted_tokens = self.emitted_tokens.saturating_add(count);
+        if self.emitted_tokens > self.max_emitted_tokens {
+            return Err(format!(
+                "macro expansion token budget ({}) exceeded while expanding `{name}!`",
+                self.max_emitted_tokens
+            ));
+        }
+        Ok(())
+    }
+
+    fn charge_token_stream(&mut self, stream: &TokenStream, name: &str) -> Result<(), String> {
+        for tt in stream.clone() {
+            self.charge_tokens(1, name)?;
+            if let TokenTree::Group(g) = tt {
+                self.charge_token_stream(&g.stream(), name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A parsed `macro_rules!` definition.
 #[derive(Clone, Debug)]
 pub struct MacroDef {
@@ -169,19 +246,35 @@ impl MacroDef {
         Ok(Self { name, arms })
     }
 
-    fn expand(&self, input: &TokenStream) -> Result<TokenStream, String> {
+    pub fn expand_with_budget(
+        &self,
+        input: &TokenStream,
+        budget: &mut MacroBudget,
+    ) -> Result<TokenStream, String> {
+        budget.charge_step(&self.name)?;
         for arm in &self.arms {
             let mut bindings = Bindings::new();
+            let mut fatal: Option<String> = None;
             let matched = |stream: ParseStream<'_>| -> syn::Result<()> {
-                match_seq(&arm.matcher, stream, &mut bindings)?;
+                let mut cx = MatchCx {
+                    name: &self.name,
+                    budget,
+                    fatal: &mut fatal,
+                    depth: 0,
+                };
+                match_seq(&arm.matcher, stream, &mut bindings, &mut cx)?;
                 if stream.is_empty() {
                     Ok(())
                 } else {
                     Err(stream.error("trailing tokens"))
                 }
             };
-            if matched.parse2(input.clone()).is_ok() {
-                return transcribe(&arm.body, &bindings)
+            let res = matched.parse2(input.clone());
+            if let Some(err) = fatal {
+                return Err(err);
+            }
+            if res.is_ok() {
+                return transcribe(&arm.body, &bindings, &self.name, budget, 0)
                     .map_err(|msg| format!("while expanding `{}!`: {msg}", self.name));
             }
         }
@@ -189,6 +282,22 @@ impl MacroDef {
             "no rules expected the tokens in invocation of `{}!`",
             self.name
         ))
+    }
+
+    pub fn expand_items_with_budget(
+        &self,
+        input: &TokenStream,
+        budget: &mut MacroBudget,
+    ) -> Result<Vec<syn::Item>, String> {
+        let tokens = self.expand_with_budget(input, budget)?;
+        syn::parse2::<syn::File>(tokens)
+            .map(|f| f.items)
+            .map_err(|e| format!("expansion of `{}!` is not a list of items: {e}", self.name))
+    }
+
+    fn expand(&self, input: &TokenStream) -> Result<TokenStream, String> {
+        let mut budget = MacroBudget::default();
+        self.expand_with_budget(input, &mut budget)
     }
 }
 
@@ -293,13 +402,21 @@ fn collect_var_names(matchers: &[Matcher], out: &mut Vec<String>) {
     }
 }
 
+struct MatchCx<'a> {
+    name: &'a str,
+    budget: &'a mut MacroBudget,
+    fatal: &'a mut Option<String>,
+    depth: u32,
+}
+
 fn match_seq(
     matchers: &[Matcher],
     input: ParseStream<'_>,
     bindings: &mut Bindings,
+    cx: &mut MatchCx<'_>,
 ) -> syn::Result<()> {
     for m in matchers {
-        match_one(m, input, bindings)?;
+        match_one(m, input, bindings, cx)?;
     }
     Ok(())
 }
@@ -308,7 +425,15 @@ fn match_one(
     matcher: &Matcher,
     input: ParseStream<'_>,
     bindings: &mut Bindings,
+    cx: &mut MatchCx<'_>,
 ) -> syn::Result<()> {
+    if cx.fatal.is_some() {
+        return Err(input.error("macro expansion aborted"));
+    }
+    if let Err(msg) = cx.budget.enter_depth(cx.depth, cx.name) {
+        *cx.fatal = Some(msg);
+        return Err(input.error("macro matcher recursion limit exceeded"));
+    }
     match matcher {
         Matcher::Var { name, frag } => {
             let ts = frag.parse_fragment(input)?;
@@ -317,7 +442,10 @@ fn match_one(
         }
         Matcher::Group { delim, inner } => {
             let content = parse_delimited(input, *delim)?;
-            match_seq(inner, &content, bindings)?;
+            cx.depth += 1;
+            let res = match_seq(inner, &content, bindings, cx);
+            cx.depth -= 1;
+            res?;
             if !content.is_empty() {
                 return Err(content.error("unexpected trailing tokens in group"));
             }
@@ -334,7 +462,12 @@ fn match_one(
                 if *kind == RepKind::ZeroOrOne && count == 1 {
                     break;
                 }
+                if let Err(msg) = cx.budget.charge_step(cx.name) {
+                    *cx.fatal = Some(msg);
+                    return Err(input.error("macro expansion step budget exceeded"));
+                }
                 let fork = input.fork();
+                let cursor_before = fork.cursor();
                 if count > 0
                     && let Some(sep_tt) = sep
                     && match_literal(sep_tt, &fork).is_err()
@@ -342,8 +475,21 @@ fn match_one(
                     break;
                 }
                 let mut iter_bindings = Bindings::new();
-                if match_seq(inner, &fork, &mut iter_bindings).is_err() {
+                cx.depth += 1;
+                let res = match_seq(inner, &fork, &mut iter_bindings, cx);
+                cx.depth -= 1;
+                if res.is_err() {
+                    if cx.fatal.is_some() {
+                        return Err(input.error("macro expansion aborted"));
+                    }
                     break;
+                }
+                if *kind != RepKind::ZeroOrOne && fork.cursor() == cursor_before {
+                    *cx.fatal = Some(format!(
+                        "zero-progress repetition in `{}!` matched empty input without advancing",
+                        cx.name
+                    ));
+                    return Err(input.error("zero-progress repetition"));
                 }
                 syn::parse::discouraged::Speculative::advance_to(input, &fork);
                 for name in &names {
@@ -417,7 +563,14 @@ fn match_literal(expected: &TokenTree, input: ParseStream<'_>) -> syn::Result<()
     }
 }
 
-fn transcribe(body: &TokenStream, bindings: &Bindings) -> Result<TokenStream, String> {
+fn transcribe(
+    body: &TokenStream,
+    bindings: &Bindings,
+    macro_name: &str,
+    budget: &mut MacroBudget,
+    depth: u32,
+) -> Result<TokenStream, String> {
+    budget.enter_depth(depth, macro_name)?;
     let tokens: Vec<TokenTree> = body.clone().into_iter().collect();
     let mut out = TokenStream::new();
     let mut i = 0;
@@ -427,13 +580,17 @@ fn transcribe(body: &TokenStream, bindings: &Bindings) -> Result<TokenStream, St
                 Some(TokenTree::Ident(ident)) => {
                     let name = ident.to_string();
                     if name == "crate" {
+                        budget.charge_tokens(1, macro_name)?;
                         out.extend([TokenTree::Ident(Ident::new("crate", ident.span()))]);
                         i += 2;
                         continue;
                     }
                     if let Some(binding) = bindings.get(&name) {
                         match binding {
-                            Binding::Single(ts) => out.extend(ts.clone()),
+                            Binding::Single(ts) => {
+                                budget.charge_token_stream(ts, macro_name)?;
+                                out.extend(ts.clone());
+                            }
                             Binding::Seq(_) => {
                                 return Err(format!(
                                     "variable `${name}` is still repeating at this depth"
@@ -451,13 +608,21 @@ fn transcribe(body: &TokenStream, bindings: &Bindings) -> Result<TokenStream, St
                         let inner_stream = group.stream();
                         let len = repetition_len(&inner_stream, bindings)?;
                         for idx in 0..len {
+                            budget.charge_step(macro_name)?;
                             if idx > 0
                                 && let Some(sep_tt) = &sep
                             {
+                                budget.charge_tokens(1, macro_name)?;
                                 out.extend([sep_tt.clone()]);
                             }
                             let child = slice_bindings(bindings, idx);
-                            out.extend(transcribe(&inner_stream, &child)?);
+                            out.extend(transcribe(
+                                &inner_stream,
+                                &child,
+                                macro_name,
+                                budget,
+                                depth + 1,
+                            )?);
                         }
                         i += 2 + consumed;
                         continue;
@@ -468,18 +633,23 @@ fn transcribe(body: &TokenStream, bindings: &Bindings) -> Result<TokenStream, St
         }
         match &tokens[i] {
             TokenTree::Group(group) => {
-                let inner = transcribe(&group.stream(), bindings)?;
+                budget.charge_tokens(1, macro_name)?;
+                let inner = transcribe(&group.stream(), bindings, macro_name, budget, depth + 1)?;
                 let mut rebuilt = Group::new(group.delimiter(), inner);
                 rebuilt.set_span(group.span());
                 out.extend([TokenTree::Group(rebuilt)]);
             }
             TokenTree::Punct(p) => {
+                budget.charge_tokens(1, macro_name)?;
                 // Keep punctuation spacing intact.
                 let mut punct = Punct::new(p.as_char(), p.spacing());
                 punct.set_span(p.span());
                 out.extend([TokenTree::Punct(punct)]);
             }
-            other => out.extend([other.clone()]),
+            other => {
+                budget.charge_tokens(1, macro_name)?;
+                out.extend([other.clone()]);
+            }
         }
         i += 1;
     }
@@ -562,6 +732,12 @@ impl MacroTable {
         self.defs.insert(def.name.clone(), def);
     }
 
+    pub fn extend_from(&mut self, other: &MacroTable) {
+        for (name, def) in &other.defs {
+            self.defs.insert(name.clone(), def.clone());
+        }
+    }
+
     pub fn get(&self, name: &str) -> Option<&MacroDef> {
         self.defs.get(name)
     }
@@ -573,12 +749,153 @@ impl MacroTable {
         def.expand(input)
     }
 
+    pub fn expand_with_budget(
+        &self,
+        name: &str,
+        input: &TokenStream,
+        budget: &mut MacroBudget,
+    ) -> Result<TokenStream, String> {
+        let Some(def) = self.defs.get(name) else {
+            return Err(format!("unknown macro `{name}!`"));
+        };
+        def.expand_with_budget(input, budget)
+    }
+
     pub fn expand_items(&self, name: &str, input: &TokenStream) -> Result<Vec<syn::Item>, String> {
         let tokens = self.expand(name, input)?;
         syn::parse2::<syn::File>(tokens)
             .map(|f| f.items)
             .map_err(|e| format!("expansion of `{name}!` is not a list of items: {e}"))
     }
+
+    pub fn expand_items_with_budget(
+        &self,
+        name: &str,
+        input: &TokenStream,
+        budget: &mut MacroBudget,
+    ) -> Result<Vec<syn::Item>, String> {
+        let tokens = self.expand_with_budget(name, input, budget)?;
+        syn::parse2::<syn::File>(tokens)
+            .map(|f| f.items)
+            .map_err(|e| format!("expansion of `{name}!` is not a list of items: {e}"))
+    }
+}
+
+/// Module-scoped `macro_rules!` tables plus crate-wide `#[macro_export]`
+/// definitions.
+#[derive(Clone, Debug, Default)]
+pub struct MacroScopes {
+    modules: BTreeMap<String, MacroTable>,
+    exported: MacroTable,
+}
+
+impl MacroScopes {
+    pub fn insert_module(&mut self, prefix: &str, table: MacroTable) {
+        self.modules.insert(prefix.to_string(), table);
+    }
+
+    pub fn insert_exported(&mut self, def: MacroDef) {
+        self.exported.insert(def);
+    }
+
+    pub fn exported(&self) -> &MacroTable {
+        &self.exported
+    }
+
+    pub fn module_table(&self, prefix: &str) -> Option<&MacroTable> {
+        self.modules.get(prefix)
+    }
+
+    /// Resolve a macro invocation path from module `module_prefix` (`""` for crate root).
+    pub fn resolve(&self, module_prefix: &str, path: &syn::Path) -> Option<&MacroDef> {
+        let segs: Vec<String> = path
+            .segments
+            .iter()
+            .map(|s| s.ident.unraw().to_string())
+            .collect();
+        let (name, mod_segs) = segs.split_last()?;
+        if mod_segs.is_empty() && path.leading_colon.is_none() {
+            return self
+                .modules
+                .get(module_prefix)
+                .and_then(|t| t.get(name))
+                .or_else(|| self.exported.get(name));
+        }
+        let target = resolve_mod_prefix(module_prefix, mod_segs)?;
+        if target.is_empty() {
+            self.exported
+                .get(name)
+                .or_else(|| self.modules.get("").and_then(|t| t.get(name)))
+        } else {
+            self.modules.get(&target).and_then(|t| t.get(name))
+        }
+    }
+
+    /// Resolve a macro invocation path during textual item expansion where the
+    /// current module's `scope` is still being built.
+    pub fn resolve_in_scope<'a>(
+        &'a self,
+        current_scope: &'a MacroTable,
+        module_prefix: &str,
+        path: &syn::Path,
+    ) -> Option<&'a MacroDef> {
+        let segs: Vec<String> = path
+            .segments
+            .iter()
+            .map(|s| s.ident.unraw().to_string())
+            .collect();
+        let (name, mod_segs) = segs.split_last()?;
+        if mod_segs.is_empty() && path.leading_colon.is_none() {
+            return current_scope.get(name).or_else(|| self.exported.get(name));
+        }
+        let target = resolve_mod_prefix(module_prefix, mod_segs)?;
+        if target == module_prefix {
+            return current_scope.get(name).or_else(|| {
+                (target.is_empty())
+                    .then(|| self.exported.get(name))
+                    .flatten()
+            });
+        }
+        if target.is_empty() {
+            self.exported
+                .get(name)
+                .or_else(|| self.modules.get("").and_then(|t| t.get(name)))
+        } else {
+            self.modules.get(&target).and_then(|t| t.get(name))
+        }
+    }
+}
+
+fn resolve_mod_prefix(current: &str, segs: &[String]) -> Option<String> {
+    let mut parts: Vec<String> = if current.is_empty() {
+        Vec::new()
+    } else {
+        current.split("::").map(ToString::to_string).collect()
+    };
+    let mut idx = 0;
+    if let Some(first) = segs.first() {
+        match first.as_str() {
+            "crate" => {
+                parts.clear();
+                idx = 1;
+            }
+            "self" => {
+                idx = 1;
+            }
+            _ => {}
+        }
+    }
+    while idx < segs.len() {
+        match segs[idx].as_str() {
+            "super" => {
+                parts.pop()?;
+            }
+            "self" => {}
+            seg => parts.push(seg.to_string()),
+        }
+        idx += 1;
+    }
+    Some(parts.join("::"))
 }
 
 #[cfg(test)]
@@ -670,5 +987,84 @@ mod tests {
         let rendered = quote::quote!(#(#items)*).to_string();
         assert!(rendered.contains("$ s . value"), "{rendered}");
         assert!(rendered.contains("\"hello\""), "{rendered}");
+    }
+
+    #[test]
+    fn rejects_zero_progress_vis_and_optional_repetitions() {
+        let t = table(
+            r#"
+            macro_rules! loop_vis {
+                ($($v:vis)*) => {};
+            }
+            macro_rules! opt_rep {
+                ($( $($x:ident)? )*) => {};
+            }
+            "#,
+        );
+        let err_vis = t
+            .expand("loop_vis", &quote::quote!())
+            .expect_err("zero-progress vis* must fail cleanly");
+        assert!(
+            err_vis.contains("zero-progress"),
+            "expected zero-progress error, got: {err_vis}"
+        );
+
+        let err_vis_pub = t
+            .expand("loop_vis", &quote::quote!(pub))
+            .expect_err("zero-progress vis* after pub must fail cleanly");
+        assert!(
+            err_vis_pub.contains("zero-progress"),
+            "expected zero-progress error, got: {err_vis_pub}"
+        );
+
+        let err_opt = t
+            .expand("opt_rep", &quote::quote!())
+            .expect_err("zero-progress optional-in-rep must fail cleanly");
+        assert!(
+            err_opt.contains("zero-progress"),
+            "expected zero-progress error, got: {err_opt}"
+        );
+
+        let err_opt_nonempty = t
+            .expand("opt_rep", &quote::quote!(a b))
+            .expect_err("zero-progress optional-in-rep at EOF must fail cleanly");
+        assert!(
+            err_opt_nonempty.contains("zero-progress"),
+            "expected zero-progress error, got: {err_opt_nonempty}"
+        );
+    }
+
+    #[test]
+    fn enforces_shared_step_and_token_budgets() {
+        let t = table(
+            r#"
+            macro_rules! dup {
+                ($($x:tt)*) => { $($x)* $($x)* };
+            }
+            "#,
+        );
+        let mut budget = MacroBudget {
+            max_depth: 16,
+            max_steps: 64,
+            max_emitted_tokens: 20,
+            steps: 0,
+            emitted_tokens: 0,
+        };
+        let mut tokens = quote::quote!(a b c);
+        let mut hit = None;
+        for _ in 0..10 {
+            match t.expand_with_budget("dup", &tokens, &mut budget) {
+                Ok(next) => tokens = next,
+                Err(err) => {
+                    hit = Some(err);
+                    break;
+                }
+            }
+        }
+        let err = hit.expect("shared token budget must stop exponential blowup");
+        assert!(
+            err.contains("token budget"),
+            "expected token budget error, got: {err}"
+        );
     }
 }

@@ -674,7 +674,15 @@ impl Cx<'_> {
                         _ => true,
                     }
                 }
-                Ty::Extern(_) => self.is_copy(ty),
+                Ty::Extern(x) => {
+                    if lang == "Clone" {
+                        self.is_copy(ty)
+                            || x.desc.derives.contains(mirui_schema::api::Derives::CLONE)
+                            || self.extern_method(x, "clone").is_some()
+                    } else {
+                        self.is_copy(ty)
+                    }
+                }
                 Ty::ModelList(_, handle) | Ty::ModelMap(_, _, handle) | Ty::ModelSet(_, handle) => {
                     *handle
                 }

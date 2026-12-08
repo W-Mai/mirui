@@ -3258,9 +3258,61 @@ impl FnCx<'_, '_> {
                     span,
                 ));
             }
+            let as_ref = |this: &mut Self, expr: Expr| match this.shallow(&expr.ty) {
+                Ty::Ref(..) => expr,
+                _ => this.autoref(expr, false),
+            };
             if let Ty::Cow(elem) = self_ty {
-                let r = self.autoref(r, false);
+                let r = as_ref(self, r);
                 return Some(self.cow_clone(r, (**elem).clone(), span));
+            }
+            if let Ty::Extern(x) = self_ty
+                && let Some(entry) = self.cx.extern_method(x, "clone")
+            {
+                let val = match self.shallow(&r.ty) {
+                    Ty::Ref(..) => mk(ExprKind::Deref(Box::new(r)), self_ty.clone(), span),
+                    _ => r,
+                };
+                return Some(self.native_call(
+                    entry.namespace,
+                    entry.id.unwrap_or(0),
+                    entry.item,
+                    Some(val),
+                    &[],
+                    span,
+                ));
+            }
+            if matches!(self_ty, Ty::Option(_)) {
+                let r = as_ref(self, r);
+                let tmp = self.fresh_ident("opt");
+                let body: syn::Expr = syn::parse_quote!(match #tmp {
+                    Some(x) => Some(Clone::clone(x)),
+                    None => None,
+                });
+                return Some(self.with_bindings(vec![(tmp, r, false)], &body, Some(self_ty), span));
+            }
+            if matches!(self_ty, Ty::Result(_, _)) {
+                let r = as_ref(self, r);
+                let tmp = self.fresh_ident("res");
+                let body: syn::Expr = syn::parse_quote!(match #tmp {
+                    Ok(x) => Ok(Clone::clone(x)),
+                    Err(e) => Err(Clone::clone(e)),
+                });
+                return Some(self.with_bindings(vec![(tmp, r, false)], &body, Some(self_ty), span));
+            }
+            if let Ty::Tuple(ts) = self_ty {
+                let r = as_ref(self, r);
+                let tmp = self.fresh_ident("tup");
+                let indices: Vec<syn::Index> = (0..ts.len()).map(syn::Index::from).collect();
+                let body: syn::Expr = syn::parse_quote!((#(Clone::clone(&#tmp.#indices),)*));
+                return Some(self.with_bindings(vec![(tmp, r, false)], &body, Some(self_ty), span));
+            }
+            if let Ty::Array(_, n) = self_ty {
+                let r = as_ref(self, r);
+                let tmp = self.fresh_ident("arr");
+                let indices: Vec<usize> = (0..*n as usize).collect();
+                let body: syn::Expr = syn::parse_quote!([#(Clone::clone(&#tmp[#indices])),*]);
+                return Some(self.with_bindings(vec![(tmp, r, false)], &body, Some(self_ty), span));
             }
         }
         if lang.as_deref() == Some("Default")

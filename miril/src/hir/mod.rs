@@ -168,14 +168,44 @@ pub trait SourceLoader {
 /// Loader for in-memory files keyed by `name.rs` or `name/mod.rs`.
 pub struct VirtualLoader<'a>(pub &'a BTreeMap<String, String>);
 
+fn module_dir_of_file(file_path: &str) -> std::path::PathBuf {
+    use std::path::Path;
+    let path = Path::new(file_path);
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if matches!(stem, "mod" | "lib" | "main" | "") {
+        dir.to_path_buf()
+    } else {
+        dir.join(stem)
+    }
+}
+
+fn loader_parent_for_dir(mod_dir: &std::path::Path) -> String {
+    if mod_dir.as_os_str().is_empty() {
+        "mod.rs".to_string()
+    } else {
+        mod_dir.join("mod.rs").display().to_string()
+    }
+}
+
 impl SourceLoader for VirtualLoader<'_> {
     fn load_file(&mut self, _from_file: &str, rel: &str) -> Option<Vec<u8>> {
         let key = rel.strip_prefix("./").unwrap_or(rel);
         self.0.get(key).map(|t| t.as_bytes().to_vec())
     }
 
-    fn load_submodule(&mut self, _parent: &str, name: &str) -> Option<(String, String)> {
-        for key in [format!("{name}.rs"), format!("{name}/mod.rs")] {
+    fn load_submodule(&mut self, parent: &str, name: &str) -> Option<(String, String)> {
+        let base = module_dir_of_file(parent);
+        let candidates = if base.as_os_str().is_empty() {
+            [format!("{name}.rs"), format!("{name}/mod.rs")]
+        } else {
+            let prefix = base.to_string_lossy().replace('\\', "/");
+            [
+                format!("{prefix}/{name}.rs"),
+                format!("{prefix}/{name}/mod.rs"),
+            ]
+        };
+        for key in candidates {
             if let Some(text) = self.0.get(&key) {
                 return Some((key, text.clone()));
             }
@@ -243,6 +273,10 @@ pub struct Crate {
     pub extern_traits: BTreeMap<(&'static str, &'static str), DefId>,
     /// Structural module metadata extracted during the single parse pass.
     pub meta: crate::module::ProgramMeta,
+    /// Scoped `macro_rules!` tables collected during item macro expansion.
+    pub macro_scopes: macros::MacroScopes,
+    /// Remaining crate-wide macro expansion budget after item expansion.
+    pub macro_budget: macros::MacroBudget,
 }
 
 /// A `ui!(compose Name ..)` declaration and the module that wrote it.
@@ -318,6 +352,13 @@ impl Crate {
 
         let root_file = sources.add(root_path);
         visited_paths.insert(canonical_key(root_path));
+        // The crate root's logical module directory is always its containing
+        // directory, regardless of whether the file is named `lib.rs`,
+        // `main.rs`, or a custom entry filename such as `entry.rs`.
+        let root_mod_dir = std::path::Path::new(root_path)
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
 
         let mut root_items = match syn::parse_file(root_text) {
             Ok(mut parsed) => {
@@ -327,7 +368,7 @@ impl Crate {
                 load_external_mods(
                     "",
                     root_file,
-                    root_path,
+                    &root_mod_dir,
                     &parsed.items,
                     &mut sources,
                     loader,
@@ -349,22 +390,28 @@ impl Crate {
             }
         };
 
-        let mut macros = macros::MacroTable::default();
+        let mut root_scope = macros::MacroTable::default();
+        let mut macro_scopes = macros::MacroScopes::default();
+        let mut macro_budget = macros::MacroBudget::default();
         expand_module_macros(
             "",
             root_file,
             root_path,
+            &root_mod_dir,
             &mut root_items,
             &mut sources,
             loader,
             &mut includes,
             &mut externals,
             &mut visited_paths,
-            &mut macros,
+            &mut root_scope,
+            &mut macro_scopes,
+            &mut macro_budget,
             diags,
             check_file,
             0,
         )?;
+        macro_scopes.insert_module("", root_scope);
 
         let mut meta = crate::module::ProgramMeta::default();
         collect_meta_recursive("", root_file, &root_items, &externals, &mut meta, diags, 0);
@@ -484,6 +531,8 @@ impl Crate {
             page_handlers: builder.page_handlers,
             extern_traits,
             meta,
+            macro_scopes,
+            macro_budget,
         })
     }
 }
@@ -492,6 +541,7 @@ struct ParsedMod {
     prefix: String,
     file: FileId,
     file_path: String,
+    mod_dir: std::path::PathBuf,
     items: Vec<Item>,
 }
 
@@ -525,7 +575,7 @@ fn canonical_key(path: &str) -> String {
 fn load_external_mods<E>(
     prefix: &str,
     file: FileId,
-    file_path: &str,
+    mod_dir: &std::path::Path,
     items: &[Item],
     sources: &mut SourceMap,
     loader: &mut dyn SourceLoader,
@@ -543,10 +593,11 @@ fn load_external_mods<E>(
         let name = m.ident.unraw().to_string();
         let next_prefix = join_prefix(prefix, &name);
         if let Some((_, inner)) = &m.content {
+            let next_mod_dir = mod_dir.join(&name);
             load_external_mods(
                 &next_prefix,
                 file,
-                file_path,
+                &next_mod_dir,
                 inner,
                 sources,
                 loader,
@@ -560,7 +611,8 @@ fn load_external_mods<E>(
             if externals.contains_key(&next_prefix) {
                 continue;
             }
-            let Some((sub_path, sub_text)) = loader.load_submodule(file_path, &name) else {
+            let loader_parent = loader_parent_for_dir(mod_dir);
+            let Some((sub_path, sub_text)) = loader.load_submodule(&loader_parent, &name) else {
                 externals.insert(next_prefix, ExternalMod::Missing(Span::of_node(file, m)));
                 continue;
             };
@@ -569,6 +621,7 @@ fn load_external_mods<E>(
                 continue;
             }
             let sub_file = sources.add(sub_path.clone());
+            let sub_mod_dir = module_dir_of_file(&sub_path);
             match syn::parse_file(&sub_text) {
                 Ok(mut sub_parsed) => {
                     cfg::strip(&mut sub_parsed);
@@ -577,7 +630,7 @@ fn load_external_mods<E>(
                     load_external_mods(
                         &next_prefix,
                         sub_file,
-                        &sub_path,
+                        &sub_mod_dir,
                         &sub_parsed.items,
                         sources,
                         loader,
@@ -593,6 +646,7 @@ fn load_external_mods<E>(
                             prefix: next_prefix,
                             file: sub_file,
                             file_path: sub_path,
+                            mod_dir: sub_mod_dir,
                             items: sub_parsed.items,
                         }),
                     );
@@ -618,32 +672,41 @@ fn expand_module_macros<E>(
     prefix: &str,
     file: FileId,
     file_path: &str,
+    mod_dir: &std::path::Path,
     items: &mut Vec<Item>,
     sources: &mut SourceMap,
     loader: &mut dyn SourceLoader,
     includes: &mut include::Includes,
     externals: &mut BTreeMap<String, ExternalMod>,
     visited_paths: &mut BTreeSet<String>,
-    macros: &mut macros::MacroTable,
+    scope: &mut macros::MacroTable,
+    macro_scopes: &mut macros::MacroScopes,
+    budget: &mut macros::MacroBudget,
     diags: &mut Diagnostics,
     check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
     depth: u32,
 ) -> Result<(), E> {
-    for item in items.iter() {
-        if let Item::Macro(mac) = item
-            && mac.mac.path.is_ident("macro_rules")
-            && let Some(ident) = &mac.ident
-        {
-            match macros::MacroDef::parse(ident.unraw().to_string(), &mac.mac.tokens) {
-                Ok(def) => macros.insert(def),
-                Err(msg) => diags.error(codes::MACRO_EXPANSION, Span::of_node(file, mac), msg),
-            }
-        }
-    }
     let mut out = Vec::with_capacity(items.len());
     for item in std::mem::take(items) {
         match item {
-            Item::Macro(m) if !m.mac.path.is_ident("macro_rules") => {
+            Item::Macro(mac) if mac.mac.path.is_ident("macro_rules") => {
+                if let Some(ident) = &mac.ident {
+                    let name = ident.unraw().to_string();
+                    match macros::MacroDef::parse(name, &mac.mac.tokens) {
+                        Ok(def) => {
+                            if has_attr(&mac.attrs, "macro_export") {
+                                macro_scopes.insert_exported(def.clone());
+                            }
+                            scope.insert(def);
+                        }
+                        Err(msg) => {
+                            diags.error(codes::MACRO_EXPANSION, Span::of_node(file, &mac), msg);
+                        }
+                    }
+                }
+                out.push(Item::Macro(mac));
+            }
+            Item::Macro(m) => {
                 let name = m
                     .mac
                     .path
@@ -651,17 +714,16 @@ fn expand_module_macros<E>(
                     .last()
                     .map(|s| s.ident.unraw().to_string())
                     .unwrap_or_default();
-                if macros.get(&name).is_some() {
+                if let Some(def) = macro_scopes
+                    .resolve_in_scope(scope, prefix, &m.mac.path)
+                    .cloned()
+                {
                     let span = Span::of_node(file, &m);
-                    if depth > 32 {
-                        diags.error(
-                            codes::MACRO_EXPANSION,
-                            span,
-                            "macro expansion recursion limit reached",
-                        );
+                    if let Err(msg) = budget.enter_depth(depth, &name) {
+                        diags.error(codes::MACRO_EXPANSION, span, msg);
                         continue;
                     }
-                    match macros.expand_items(&name, &m.mac.tokens) {
+                    match def.expand_items_with_budget(&m.mac.tokens, budget) {
                         Ok(expanded_items) => {
                             let mut temp = syn::File {
                                 shebang: None,
@@ -674,7 +736,7 @@ fn expand_module_macros<E>(
                             load_external_mods(
                                 prefix,
                                 file,
-                                file_path,
+                                mod_dir,
                                 &temp.items,
                                 sources,
                                 loader,
@@ -688,13 +750,16 @@ fn expand_module_macros<E>(
                                 prefix,
                                 file,
                                 file_path,
+                                mod_dir,
                                 &mut temp.items,
                                 sources,
                                 loader,
                                 includes,
                                 externals,
                                 visited_paths,
-                                macros,
+                                scope,
+                                macro_scopes,
+                                budget,
                                 diags,
                                 check_file,
                                 depth + 1,
@@ -710,38 +775,55 @@ fn expand_module_macros<E>(
             Item::Mod(mut m) => {
                 let name = m.ident.unraw().to_string();
                 let next_prefix = join_prefix(prefix, &name);
+                let is_macro_use = has_attr(&m.attrs, "macro_use");
+                let mut child_scope = scope.clone();
                 if let Some((_, inner)) = &mut m.content {
+                    let child_mod_dir = mod_dir.join(&name);
                     expand_module_macros(
                         &next_prefix,
                         file,
                         file_path,
+                        &child_mod_dir,
                         inner,
                         sources,
                         loader,
                         includes,
                         externals,
                         visited_paths,
-                        macros,
+                        &mut child_scope,
+                        macro_scopes,
+                        budget,
                         diags,
                         check_file,
                         depth,
                     )?;
+                    if is_macro_use {
+                        scope.extend_from(&child_scope);
+                    }
+                    macro_scopes.insert_module(&next_prefix, child_scope);
                 } else if let Some(ExternalMod::Loaded(mut sub)) = externals.remove(&next_prefix) {
                     let res = expand_module_macros(
                         &sub.prefix,
                         sub.file,
                         &sub.file_path,
+                        &sub.mod_dir,
                         &mut sub.items,
                         sources,
                         loader,
                         includes,
                         externals,
                         visited_paths,
-                        macros,
+                        &mut child_scope,
+                        macro_scopes,
+                        budget,
                         diags,
                         check_file,
                         depth,
                     );
+                    if is_macro_use {
+                        scope.extend_from(&child_scope);
+                    }
+                    macro_scopes.insert_module(&next_prefix, child_scope);
                     externals.insert(next_prefix, ExternalMod::Loaded(sub));
                     res?;
                 }

@@ -2351,10 +2351,21 @@ impl FnCx<'_, '_> {
             && opaque(inner)
         {
             return match &a.kind {
-                // `&*h` (a described `static` names its place this way) is
-                // the handle `h` itself.
+                // `&*h` where `h` is a described `static` (`Callee::Native`
+                // returning `&Opaque`) yields the handle directly; any other
+                // `&*x` (such as reborrowing a local `&Opaque`) dereferences
+                // the `Val::Ref` to load the handle.
                 ExprKind::Ref(_, place) => match &place.kind {
-                    ExprKind::Deref(handle) if matches!(handle.ty, Ty::Ref(..)) => {
+                    ExprKind::Deref(handle)
+                        if matches!(handle.ty, Ty::Ref(..))
+                            && matches!(
+                                handle.kind,
+                                ExprKind::Call {
+                                    callee: Callee::Native { .. },
+                                    ..
+                                }
+                            ) =>
+                    {
                         self.expr_n(handle, 1)
                     }
                     _ => self.expr_n(place, 1),
@@ -2707,8 +2718,29 @@ impl FnCx<'_, '_> {
     /// copy of its fields, as a shared borrow of a boxed model field reads
     /// an unpacked copy.
     fn assign_model_value(&mut self, lhs: &Expr, adt: miril::hir::DefId, rhs: &Expr) -> R {
+        if !self.model_self.is_some_and(|ms| ms.mutable) && !self.has_mut_model_param {
+            return Err("a model changes through its methods".into());
+        }
+        let declared = self.m.adt_field_count(adt);
         let (dynamic, static_selector, field_slots) = {
             let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
+            if slots.children.iter().any(Option::is_some)
+                || slots.fields.iter().take(declared).any(Option::is_none)
+            {
+                return Err(format!(
+                    "whole-model assignment to `{}` is not supported because it declares owned \
+                     child models or collections; update scalar fields individually and mutate \
+                     owned children through their own methods",
+                    self.m.adt_name(adt)
+                ));
+            }
+            if slots.fields.len() > declared {
+                return Err(format!(
+                    "whole-model assignment to `{}` is not supported because it declares \
+                     `watch(...)` revisions; update fields individually",
+                    self.m.adt_name(adt)
+                ));
+            }
             (slots.dynamic, slots.selector, slots.fields.clone())
         };
         let selector = if dynamic {
@@ -2721,30 +2753,64 @@ impl FnCx<'_, '_> {
         self.expr_n(rhs, total)?;
         let temp = self.alloc_temp(total)?;
         self.store_local(temp, total)?;
-        let declared = self.m.adt_field_count(adt);
+
+        // Phase 1: prepare and box ALL field values into temporaries BEFORE
+        // issuing ANY `Op::ModelStoreField` so a trap while boxing a later
+        // field cannot partially mutate earlier fields.
+        struct PreparedField {
+            field: u16,
+            local: u16,
+            slots: u16,
+            may_trap_on_store: bool,
+        }
+        let mut prepared = Vec::with_capacity(declared);
         for (i, slot) in field_slots.iter().enumerate().take(declared) {
             let Some(field) = *slot else {
-                continue;
+                return Err(format!(
+                    "field #{i} of model `{}` has no schema slot for whole-model assignment",
+                    self.m.adt_name(adt)
+                ));
             };
             let fty = self.m.adt_field_ty(adt, i as u32).ok_or("model field")?;
             let fn_slots = self.slots(&fty)?;
             let foff = self.m.layout.field_offset(&rhs.ty, 0, i as u32)?;
-            self.load(Place::Local(temp + foff), fn_slots, 0)?;
-            let dst = match self.m.repr(&fty) {
-                Ok(super::boundary::Repr::Direct) | Err(_) => Place::Model { selector, field },
-                Ok(r) => {
-                    let repr =
-                        u16::try_from(self.m.reprs.len()).map_err(|_| "too many boxed fields")?;
-                    self.m.reprs.push(r);
-                    Place::Boxed {
-                        selector,
+            let may_trap_on_store = self.m.layout.owns_heap(&fty).unwrap_or(false);
+            match self.m.repr(&fty) {
+                Ok(super::boundary::Repr::Direct) | Err(_) => {
+                    prepared.push(PreparedField {
                         field,
-                        repr,
-                        off: 0,
-                    }
+                        local: temp + foff,
+                        slots: fn_slots,
+                        may_trap_on_store,
+                    });
                 }
-            };
-            self.store(dst, fn_slots)?;
+                Ok(r) => {
+                    self.load(Place::Local(temp + foff), fn_slots, 0)?;
+                    self.boxed(&r)?;
+                    let boxed_local = self.alloc_temp(1)?;
+                    self.store_local(boxed_local, 1)?;
+                    prepared.push(PreparedField {
+                        field,
+                        local: boxed_local,
+                        slots: 1,
+                        may_trap_on_store,
+                    });
+                }
+            }
+        }
+
+        // Phase 2: commit prepared stores, emitting string/heap-carrying fields
+        // (which may check string budgets on in-place resize) before infallible
+        // scalar fields so a budget trap leaves scalars untouched.
+        for pf in prepared
+            .iter()
+            .filter(|pf| pf.may_trap_on_store)
+            .chain(prepared.iter().filter(|pf| !pf.may_trap_on_store))
+        {
+            self.load(Place::Local(pf.local), pf.slots, 0)?;
+            for j in (0..pf.slots).rev() {
+                self.emit(Inst::new(Op::ModelStoreField, selector, pf.field + j), 1, 0)?;
+            }
         }
         Ok(())
     }

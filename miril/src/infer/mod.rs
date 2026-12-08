@@ -214,7 +214,7 @@ pub fn check_source_with_file_check<E>(
         &mut diagnostics,
         &mut check_file,
     )?;
-    let program = check_crate(&krate, catalog, &mut diagnostics);
+    let program = check_crate_with_file_check(&krate, catalog, &mut diagnostics, &mut check_file)?;
     Ok(FrontendOutput {
         program,
         meta: krate.meta,
@@ -257,59 +257,97 @@ pub fn check_crate(
     catalog: &dyn ApiCatalog,
     diags: &mut Diagnostics,
 ) -> Option<Program> {
+    match check_crate_with_file_check(krate, catalog, diags, &mut |_, _| {
+        Ok::<(), std::convert::Infallible>(())
+    }) {
+        Ok(program) => program,
+        Err(never) => match never {},
+    }
+}
+
+/// Front-end entry: check a crate and produce THIR, invoking `check_file` on
+/// any expression-level `macro_rules!` expansion before lowering it.
+pub fn check_crate_with_file_check<E>(
+    krate: &Crate,
+    catalog: &dyn ApiCatalog,
+    diags: &mut Diagnostics,
+    check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
+) -> Result<Option<Program>, E> {
     let resolver = Resolver::new(krate, catalog, diags);
-    let mut cx = Cx {
-        krate,
-        res: resolver,
-        catalog,
-        diags: std::mem::take(diags),
-        impls: Vec::new(),
-        adts: BTreeMap::new(),
-        adts_in_progress: BTreeSet::new(),
-        instances: HashMap::new(),
-        instance_keys: Vec::new(),
-        generic_scopes: Vec::new(),
-        mono: mono::MonoState::default(),
-        fns: Vec::new(),
-        queue: VecDeque::new(),
-        deferred_row_fns: Vec::new(),
-        consts: HashMap::new(),
-        const_defs: Vec::new(),
-        views: Vec::new(),
-        next_promoted: krate.defs.len() as u32,
-        macros: krate.macro_table(),
-        opaque: Default::default(),
-        erased_args: Vec::new(),
-        dynamic_models: BTreeSet::new(),
+    let mut check_err: Option<E> = None;
+    let mut file_check = |path: &str, file: &syn::File| -> bool {
+        if check_err.is_some() {
+            return false;
+        }
+        match check_file(path, file) {
+            Ok(()) => true,
+            Err(err) => {
+                check_err = Some(err);
+                false
+            }
+        }
     };
-    cx.collect_impls();
-    cx.collect_dynamic_models();
-    cx.check_items();
-    while let Some(id) = cx.queue.pop_front() {
-        cx.lower_fn_instance(id);
-    }
-    cx.check_uninstantiated_row_helpers();
-    while let Some(id) = cx.queue.pop_front() {
-        cx.lower_fn_instance(id);
-    }
-    cx.check_moves();
-    *diags = std::mem::take(&mut cx.diags);
-    if diags.has_errors() {
-        return None;
-    }
-    let mut adts: Vec<AdtDef> = cx.adts.values().flatten().cloned().collect();
-    adts.sort_by_key(|a| a.def);
-    let mut program = Program {
-        adts,
-        fns: std::mem::take(&mut cx.fns)
-            .into_iter()
-            .map(|f| f.expect("lowered"))
-            .collect(),
-        consts: std::mem::take(&mut cx.const_defs),
-        views: std::mem::take(&mut cx.views),
+    let program = {
+        let mut cx = Cx {
+            krate,
+            res: resolver,
+            catalog,
+            diags: std::mem::take(diags),
+            impls: Vec::new(),
+            adts: BTreeMap::new(),
+            adts_in_progress: BTreeSet::new(),
+            instances: HashMap::new(),
+            instance_keys: Vec::new(),
+            generic_scopes: Vec::new(),
+            mono: mono::MonoState::default(),
+            fns: Vec::new(),
+            queue: VecDeque::new(),
+            deferred_row_fns: Vec::new(),
+            consts: HashMap::new(),
+            const_defs: Vec::new(),
+            views: Vec::new(),
+            next_promoted: krate.defs.len() as u32,
+            macros: krate.macro_scopes.clone(),
+            macro_budget: krate.macro_budget.clone(),
+            file_check: Some(&mut file_check),
+            opaque: Default::default(),
+            erased_args: Vec::new(),
+            dynamic_models: BTreeSet::new(),
+        };
+        cx.collect_impls();
+        cx.collect_dynamic_models();
+        cx.check_items();
+        while let Some(id) = cx.queue.pop_front() {
+            cx.lower_fn_instance(id);
+        }
+        cx.check_uninstantiated_row_helpers();
+        while let Some(id) = cx.queue.pop_front() {
+            cx.lower_fn_instance(id);
+        }
+        cx.check_moves();
+        *diags = std::mem::take(&mut cx.diags);
+        if diags.has_errors() {
+            None
+        } else {
+            let mut adts: Vec<AdtDef> = cx.adts.values().flatten().cloned().collect();
+            adts.sort_by_key(|a| a.def);
+            let mut program = Program {
+                adts,
+                fns: std::mem::take(&mut cx.fns)
+                    .into_iter()
+                    .map(|f| f.expect("lowered"))
+                    .collect(),
+                consts: std::mem::take(&mut cx.const_defs),
+                views: std::mem::take(&mut cx.views),
+            };
+            cx.finish_generics(&mut program);
+            Some(program)
+        }
     };
-    cx.finish_generics(&mut program);
-    Some(program)
+    if let Some(err) = check_err {
+        return Err(err);
+    }
+    Ok(program)
 }
 
 pub(crate) struct Cx<'a> {
@@ -340,7 +378,9 @@ pub(crate) struct Cx<'a> {
     /// The id the next promoted borrow takes as a constant of its own,
     /// past every item of the crate.
     next_promoted: u32,
-    pub macros: crate::hir::macros::MacroTable,
+    pub macros: crate::hir::macros::MacroScopes,
+    pub macro_budget: crate::hir::macros::MacroBudget,
+    file_check: Option<&'a mut dyn FnMut(&str, &syn::File) -> bool>,
     opaque: opaque::OpaqueReturns,
     /// The types filling the erased type parameters of the native call
     /// being typed (`TyRef::Param(i)`), one inference variable each.
@@ -351,6 +391,14 @@ pub(crate) struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
+    pub fn check_expanded_file(&mut self, file: FileId, parsed: &syn::File) -> bool {
+        let path = self.krate.sources.path(file).to_string();
+        match &mut self.file_check {
+            Some(f) => f(&path, parsed),
+            None => true,
+        }
+    }
+
     pub fn def(&self, id: DefId) -> &'a crate::hir::Def {
         self.krate.def(id)
     }

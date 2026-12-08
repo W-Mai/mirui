@@ -11,7 +11,7 @@ use syn::spanned::Spanned;
 
 use super::expr::{FnCx, err_expr, mk};
 use crate::compose::{ComposeParamKind, QueryItemIr, parse_role_type};
-use crate::diag::{Span, codes};
+use crate::diag::{Diagnostic, Span, codes};
 use crate::thir::*;
 
 /// One component item of a `query!` parameter.
@@ -911,6 +911,33 @@ impl FnCx<'_, '_> {
             return None;
         }
         let comp_ty = self.component_ty(item.comp);
+        if method == "copied" && !self.cx.is_copy(&comp_ty) {
+            let shown = self.show(&comp_ty);
+            self.push_diag(
+                Diagnostic::error(
+                    codes::TRAIT_BOUND,
+                    span,
+                    format!("`copied()` requires `{shown}: Copy`, which is not implemented"),
+                )
+                .help(
+                    "use `.cloned()` to clone non-`Copy` components, or derive `Copy` if all \
+                     fields are `Copy`",
+                ),
+            );
+            return Some(err_expr(span));
+        }
+        if method == "cloned" && !self.cx.implements(&comp_ty, "Clone") {
+            let shown = self.show(&comp_ty);
+            self.push_diag(
+                Diagnostic::error(
+                    codes::TRAIT_BOUND,
+                    span,
+                    format!("`cloned()` requires `{shown}: Clone`, which is not implemented"),
+                )
+                .help("derive `Clone` on the component struct"),
+            );
+            return Some(err_expr(span));
+        }
         let opt_ty = Ty::Option(Box::new(comp_ty.clone()));
         let row_ty = Ty::Ref(false, Box::new(comp_ty.clone()));
         let row_expr = mk(
@@ -935,10 +962,18 @@ impl FnCx<'_, '_> {
                 for (i, fty) in fields_info.into_iter().enumerate() {
                     let fexpr = mk(
                         ExprKind::Field(Box::new(row_expr.clone()), i as u32),
-                        fty,
+                        fty.clone(),
                         span,
                     );
-                    fields.push(fexpr);
+                    if method == "cloned" && !self.cx.is_copy(&fty) {
+                        let tmp = self.fresh_ident("comp_field");
+                        let body: syn::Expr = syn::parse_quote!(Clone::clone(&#tmp));
+                        let cloned =
+                            self.with_bindings(vec![(tmp, fexpr, false)], &body, Some(&fty), span);
+                        fields.push(cloned);
+                    } else {
+                        fields.push(fexpr);
+                    }
                 }
                 mk(
                     ExprKind::Adt {

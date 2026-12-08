@@ -298,8 +298,15 @@ impl FnCx<'_, '_> {
                         let o = a(0)?;
                         expand!(recv, false, match (#v, #o) { (Some(x), Some(y)) => Some((x, y)), _ => None })
                     }
-                    "copied" | "cloned" if want(0, self) => {
+                    "clone" if want(0, self) => {
+                        let r = self.reborrow(recv, false);
+                        expand!(r, false, match #v { Some(x) => Some(x.clone()), None => None })
+                    }
+                    "copied" if want(0, self) => {
                         expand!(recv, false, match #v { Some(x) => Some(*x), None => None })
+                    }
+                    "cloned" if want(0, self) => {
+                        expand!(recv, false, match #v { Some(x) => Some(x.clone()), None => None })
                     }
                     "as_ref" if want(0, self) => {
                         let r = self.autoref(recv, false);
@@ -485,8 +492,15 @@ impl FnCx<'_, '_> {
                             _ => None,
                         }
                     }
-                    "copied" | "cloned" if want(0, self) => {
+                    "clone" if want(0, self) => {
+                        let r = self.reborrow(recv, false);
+                        expand!(r, false, match #v { Ok(x) => Ok(x.clone()), Err(e) => Err(e.clone()) })
+                    }
+                    "copied" if want(0, self) => {
                         expand!(recv, false, match #v { Ok(x) => Ok(*x), Err(e) => Err(e) })
+                    }
+                    "cloned" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(x) => Ok(x.clone()), Err(e) => Err(e) })
                     }
                     _ => None,
                 }
@@ -1587,28 +1601,8 @@ impl FnCx<'_, '_> {
                 )
             }
             _ => {
-                if self.cx.macros.get(&name).is_some() {
-                    match self.cx.macros.expand(&name, &mac.tokens) {
-                        Ok(tokens) => {
-                            let block: syn::Result<syn::Block> =
-                                syn::parse2(quote::quote!({ #tokens }));
-                            match block {
-                                Ok(b) => return self.block(&b, expected),
-                                Err(e) => {
-                                    self.error(
-                                        codes::MACRO_EXPANSION,
-                                        span,
-                                        format!("expansion of `{name}!` is not an expression: {e}"),
-                                    );
-                                    return err_expr(span);
-                                }
-                            }
-                        }
-                        Err(msg) => {
-                            self.error(codes::MACRO_EXPANSION, span, msg);
-                            return err_expr(span);
-                        }
-                    }
+                if let Some(expanded) = self.expand_user_macro(mac, &name, expected, span) {
+                    return expanded;
                 }
                 let at = syn::spanned::Spanned::span(&mac.path);
                 let module_path = || self.module_path();
@@ -1654,6 +1648,128 @@ impl FnCx<'_, '_> {
                 err_expr(span)
             }
         }
+    }
+
+    #[inline(never)]
+    fn expand_user_macro_step(
+        &mut self,
+        mod_prefix: &str,
+        initial: &syn::Macro,
+        initial_name: &str,
+        span: Span,
+    ) -> Result<Option<Box<syn::Block>>, ()> {
+        let mut cur_mac = initial.clone();
+        let mut cur_name = initial_name.to_string();
+        loop {
+            let Some(def) = self.cx.macros.resolve(mod_prefix, &cur_mac.path).cloned() else {
+                return Ok(None);
+            };
+            if let Err(msg) = self
+                .cx
+                .macro_budget
+                .enter_depth(self.macro_depth, &cur_name)
+            {
+                self.error(codes::MACRO_EXPANSION, span, msg);
+                return Err(());
+            }
+            let tokens = match def.expand_with_budget(&cur_mac.tokens, &mut self.cx.macro_budget) {
+                Ok(tokens) => tokens,
+                Err(msg) => {
+                    self.error(codes::MACRO_EXPANSION, span, msg);
+                    return Err(());
+                }
+            };
+            let wrapped: syn::Result<syn::File> =
+                syn::parse2(quote::quote!(fn __miril_macro_expr() { #tokens }));
+            let mut temp = match wrapped {
+                Ok(temp) => temp,
+                Err(e) => {
+                    self.error(
+                        codes::MACRO_EXPANSION,
+                        span,
+                        format!("expansion of `{cur_name}!` is not an expression: {e}"),
+                    );
+                    return Err(());
+                }
+            };
+            crate::hir::cfg::strip(&mut temp);
+            if !self.cx.check_expanded_file(self.file, &temp) {
+                return Err(());
+            }
+            let Some(syn::Item::Fn(item_fn)) = temp.items.into_iter().next() else {
+                self.error(
+                    codes::MACRO_EXPANSION,
+                    span,
+                    format!("expansion of `{cur_name}!` is not an expression"),
+                );
+                return Err(());
+            };
+            self.macro_depth += 1;
+            // Iteratively follow direct tail-macro chains (`a!()` -> `b!()`)
+            // without growing the Rust call stack across `expr`/`block`.
+            if item_fn.block.stmts.len() == 1 {
+                let next = match &item_fn.block.stmts[0] {
+                    syn::Stmt::Expr(syn::Expr::Macro(m), None) => Some(&m.mac),
+                    syn::Stmt::Macro(m) if m.semi_token.is_none() => Some(&m.mac),
+                    _ => None,
+                };
+                if let Some(next_mac) = next
+                    && self.cx.macros.resolve(mod_prefix, &next_mac.path).is_some()
+                {
+                    cur_name = next_mac
+                        .path
+                        .segments
+                        .last()
+                        .map(|s| s.ident.to_string())
+                        .unwrap_or_default();
+                    cur_mac = next_mac.clone();
+                    continue;
+                }
+            }
+            return Ok(Some(item_fn.block));
+        }
+    }
+
+    #[inline(never)]
+    fn expand_user_macro(
+        &mut self,
+        initial: &syn::Macro,
+        initial_name: &str,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Option<Expr> {
+        let named_mod = self.cx.krate.named_module(self.module);
+        let mod_prefix = self.cx.krate.path_of(named_mod);
+        self.cx.macros.resolve(&mod_prefix, &initial.path)?;
+
+        if self.macro_stack_depth >= crate::hir::macros::DEFAULT_MAX_EXPR_STACK_DEPTH {
+            self.error(
+                codes::MACRO_EXPANSION,
+                span,
+                format!(
+                    "macro expansion recursion limit ({}) reached while expanding `{initial_name}!`",
+                    crate::hir::macros::DEFAULT_MAX_EXPR_STACK_DEPTH
+                ),
+            );
+            return Some(err_expr(span));
+        }
+        let saved_depth = self.macro_depth;
+        let block = match self.expand_user_macro_step(&mod_prefix, initial, initial_name, span) {
+            Ok(Some(block)) => block,
+            Ok(None) => {
+                self.macro_depth = saved_depth;
+                return None;
+            }
+            Err(()) => {
+                self.macro_depth = saved_depth;
+                return Some(err_expr(span));
+            }
+        };
+        self.macro_stack_depth += 1;
+        let out = self.block(&block, expected);
+        self.macro_stack_depth -= 1;
+        self.macro_depth = saved_depth;
+        Some(out)
     }
 
     /// Whether `ty` is the prelude's `Formatter` or a reference to it.

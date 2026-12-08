@@ -1735,7 +1735,7 @@ fn op_local_comp_field(
             .get_component(inst.imm)
             .and_then(|schema| schema.get_field(inst.aux))
             .ok_or(VmError::TypeMismatch)?;
-        if !schema.accepts(value) || schema.ty_tag == ValTag::Handle as u8 {
+        if !schema.accepts(value) {
             return Err(VmError::TypeMismatch);
         }
         if local_component(world.get()?, entity, module_id, inst.imm)
@@ -1772,12 +1772,20 @@ fn op_local_comp_field(
             (old, still_in_row)
         };
         note_string_moved(rt, orig_value);
-        if old != value
-            && VmRuntime::needs_drop(old)
-            && !still_in_row
-            && !rt.vstack[..frame.sp].contains(&old)
-        {
-            rt.drop_value(module_id, old);
+        rt.native_handles.keep_created(orig_value);
+        if old != value && VmRuntime::needs_drop(old) && !still_in_row {
+            if !rt.vstack[..frame.sp].contains(&old) {
+                rt.drop_value(module_id, old);
+            } else if at.scoped
+                && let Some(entry) = VmRuntime::scope_entry(old)
+                && !rt.string_scope.contains(&entry)
+            {
+                // The component no longer owns `old`, but a local on the value
+                // stack still holds a copy (e.g. a prior `if let Some(ref x)`).
+                // Adopt `old` into the current scoped frame so it stays valid
+                // for the remainder of the frame and is reclaimed on return.
+                rt.string_scope.push(entry);
+            }
         }
     } else {
         world.record_query_entity(entity);
