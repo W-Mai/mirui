@@ -568,60 +568,72 @@ impl FnCx<'_, '_> {
                 let comp = match vty {
                     Ty::Adt(id) if emit && self.cx.def(id).attrs.event => id,
                     Ty::Adt(id) if !emit && self.cx.def(id).attrs.component => id,
-                    // A described event: its own staged emit.
-                    Ty::Extern(x)
-                        if emit
-                            && let Some(entry) =
-                                self.cx.catalog.find_event(x.namespace, x.desc.name) =>
-                    {
-                        if !entry.item.emittable
-                            || entry.item.route != mirui_schema::api::RouteKind::Notification
+                    // A described event or component: its own staged emit / insert.
+                    Ty::Extern(x) => {
+                        if emit {
+                            if let Some(entry) =
+                                self.cx.catalog.find_event(x.namespace, x.desc.name)
+                            {
+                                if !entry.item.emittable
+                                    || entry.item.route
+                                        != mirui_schema::api::RouteKind::Notification
+                                {
+                                    self.error(
+                                        codes::UNSUPPORTED_ITEM,
+                                        value.span,
+                                        format!(
+                                            "event `{}` cannot be emitted; native code emits only notification events declared emittable",
+                                            entry.item.name
+                                        ),
+                                    );
+                                    return Some(err_expr(span));
+                                }
+                                let entity = self.expr(args[0], Some(&entity_ty));
+                                let entity = self.coerce(entity, &entity_ty);
+                                return Some(mk(
+                                    ExprKind::Call {
+                                        callee: Callee::Native {
+                                            namespace: entry.namespace,
+                                            id: entry.id.unwrap_or(0) + 1,
+                                            item: mirui_schema::api::CallableRef::EventEmit(
+                                                entry.item,
+                                            ),
+                                        },
+                                        args: vec![entity, value],
+                                    },
+                                    Ty::Unit,
+                                    span,
+                                ));
+                            }
+                        } else if let Some(entry) =
+                            self.cx.catalog.find_component(x.namespace, x.desc.name)
                         {
-                            self.error(
-                                codes::UNSUPPORTED_ITEM,
-                                value.span,
-                                format!(
-                                    "event `{}` cannot be emitted; native code emits only notification events declared emittable",
-                                    entry.item.name
-                                ),
-                            );
-                            return Some(err_expr(span));
+                            let c = NativeComp {
+                                namespace: entry.namespace,
+                                id: entry.id.unwrap_or(0),
+                                desc: entry.item,
+                            };
+                            let entity = self.expr(args[0], Some(&entity_ty));
+                            let entity = self.coerce(entity, &entity_ty);
+                            return Some(native_command(
+                                c,
+                                mirui_schema::api::CallableRef::ComponentInsert(c.desc),
+                                1,
+                                vec![entity, value],
+                                span,
+                            ));
                         }
-                        let entity = self.expr(args[0], Some(&entity_ty));
-                        let entity = self.coerce(entity, &entity_ty);
-                        return Some(mk(
-                            ExprKind::Call {
-                                callee: Callee::Native {
-                                    namespace: entry.namespace,
-                                    id: entry.id.unwrap_or(0) + 1,
-                                    item: mirui_schema::api::CallableRef::EventEmit(entry.item),
-                                },
-                                args: vec![entity, value],
+                        let shown = self.show(&Ty::Extern(x));
+                        self.error(
+                            codes::UNSUPPORTED_ITEM,
+                            value.span,
+                            if emit {
+                                format!("`{shown}` is not an `#[event]` struct of this module")
+                            } else {
+                                format!("`{shown}` is not a `#[component]` struct of this module")
                             },
-                            Ty::Unit,
-                            span,
-                        ));
-                    }
-                    // A described component: its own staged insert.
-                    Ty::Extern(x)
-                        if !emit
-                            && let Some(entry) =
-                                self.cx.catalog.find_component(x.namespace, x.desc.name) =>
-                    {
-                        let c = NativeComp {
-                            namespace: entry.namespace,
-                            id: entry.id.unwrap_or(0),
-                            desc: entry.item,
-                        };
-                        let entity = self.expr(args[0], Some(&entity_ty));
-                        let entity = self.coerce(entity, &entity_ty);
-                        return Some(native_command(
-                            c,
-                            mirui_schema::api::CallableRef::ComponentInsert(c.desc),
-                            1,
-                            vec![entity, value],
-                            span,
-                        ));
+                        );
+                        return Some(err_expr(span));
                     }
                     Ty::Error => return Some(err_expr(span)),
                     other => {
