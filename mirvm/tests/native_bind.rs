@@ -2306,14 +2306,12 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
     use mirui::ui::property::{apply_to_world, prop};
     use mirui::ui::widgets::Slider;
     use mirui_schema::prop::BUILTIN_PROPS;
-    use mirui_schema::widget::BUILTIN_WIDGETS;
+    use mirui_schema::widget::{BUILTIN_WIDGETS, WidgetId};
     let r = registry();
     let desc = mirui::api::Mirui::description();
-    let mut old = mirvm::linker::ModuleRegistry::default();
-    mirvm::builtins::register_default_widgets(&mut old);
 
     // Every built-in widget: same layout defaults as the schema table, and
-    // the spawned entity matches the one the existing spawner builds.
+    // the spawned entity matches the canonical widget scaffolding.
     assert_eq!(desc.widgets.len(), BUILTIN_WIDGETS.len());
     for schema in BUILTIN_WIDGETS {
         let w = r.find_widget("mirui", schema.name).unwrap();
@@ -2331,8 +2329,28 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
         )
         .unwrap();
         let dynamic = out[0].as_entity().unwrap();
-        let native =
-            old.find_widget_spawner(schema.id as u16).unwrap()(&mut world, parent).unwrap();
+        let native = mirvm::linker::spawn_widget_entity(
+            &mut world,
+            parent,
+            schema.default_direction,
+            schema.greedy_viewport,
+            schema.clips_children,
+            |w, e| {
+                if schema.scroll_container {
+                    mirui::__macro_support::init_scroll_container(w, e);
+                }
+                if matches!(
+                    schema.id,
+                    WidgetId::Button
+                        | WidgetId::Switch
+                        | WidgetId::Checkbox
+                        | WidgetId::Slider
+                        | WidgetId::TextInput
+                ) {
+                    w.insert(e, mirui::ui::HitTarget);
+                }
+            },
+        );
         let style = |e| format!("{:?}", world.get::<mirui::ui::Style>(e).unwrap());
         assert_eq!(style(dynamic), style(native), "{}", schema.name);
         assert_eq!(

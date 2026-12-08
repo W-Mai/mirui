@@ -11,7 +11,7 @@ extern crate alloc;
 extern crate std;
 
 #[cfg(feature = "builtins")]
-pub mod builtins;
+mod builtins;
 pub mod error;
 pub mod exec;
 pub mod format;
@@ -36,7 +36,7 @@ mod world_access;
 
 pub use error::{ReadOnlyWrite, TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
-pub use linker::{HostModelBridge, ModuleRegistry};
+pub use linker::ModuleRegistry;
 pub use model::ModelSlotId;
 pub use module_event::ModuleNotification;
 pub use package::{

@@ -18,7 +18,7 @@ use mirui_schema::{
     style::{STYLE_FIELDS, StyleFieldId},
     widget::{BUILTIN_WIDGETS, WidgetId},
 };
-use mirvm::linker::ModuleRegistry;
+use mirvm::VmRuntime;
 use quote::{format_ident, quote};
 
 #[path = "../../xtask/src/schema/audit.rs"]
@@ -151,17 +151,26 @@ fn ecs_resource_ids_match_schema_names() {
 
 #[test]
 fn vm_registers_each_builtin() {
-    let mut registry = ModuleRegistry::new();
-    mirvm::builtins::register_defaults(&mut registry);
+    use mirui::api::NativeApi;
+    use mirui_schema::api::ApiCatalog;
+
+    let rt = VmRuntime::new();
+    let natives = rt.registry.natives();
+    let api = mirui::api::Mirui::description();
+
     for desc in BUILTIN_WIDGETS {
         assert!(
-            registry.find_widget_spawner(desc.id as u16).is_some(),
+            natives.find_widget("mirui", desc.name).is_some(),
             "{}",
             desc.name
         );
     }
     for desc in BUILTIN_ENCHANTS {
-        assert!(registry.enchant_applier(desc.id).is_some(), "{}", desc.name);
+        assert!(
+            api.components.iter().any(|c| c.name == desc.name),
+            "{}",
+            desc.name
+        );
         assert!(
             !(desc.run_before_props && desc.supports_id_ref),
             "{}",
@@ -169,11 +178,28 @@ fn vm_registers_each_builtin() {
         );
     }
     for desc in BUILTIN_EVENTS {
-        assert!(
-            registry.find_event_binder(desc.id as u16).is_some(),
-            "{}",
-            desc.name
-        );
+        let described_names: &[&str] = match desc.id {
+            EventId::SingleTap | EventId::DoubleTap => &["Tap"],
+            EventId::Quitting => &["Quit"],
+            EventId::ValueChanged => &["SliderValueChanged", "ProgressBarValueChanged"],
+            EventId::Toggled => &["SwitchToggled", "CheckboxToggled"],
+            EventId::Submitted => &["TextEditingSubmitted"],
+            EventId::TextChanged => &["TextEditingChanged"],
+            EventId::SelectionChanged => &["TabBarSelectionChanged"],
+            EventId::DragStarted => &["SliderDragStarted"],
+            EventId::DragEnded => &["SliderDragEnded"],
+            // Generic `PageView<Route>` / `NavigationStack<Route>` page factory is
+            // bound directly by `VmRuntime` via `EventId::CreatePage`.
+            EventId::CreatePage => continue,
+            _ => &[desc.name],
+        };
+        for &name in described_names {
+            assert!(
+                api.events.iter().any(|e| e.name == name),
+                "{} -> {name}",
+                desc.name
+            );
+        }
     }
 }
 

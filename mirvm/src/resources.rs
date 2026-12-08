@@ -48,9 +48,7 @@ use mirui_schema::widget::DefaultDirection;
 
 use crate::error::VmError;
 use crate::format::{CapabilityMask, ExportKind, ModuleView, VerifyLimits, verify_module};
-use crate::linker::{
-    EventBinderFn, HostModelBridge, ModuleRegistry, PropApplierFn, spawn_widget_entity,
-};
+use crate::linker::{ModuleRegistry, spawn_widget_entity};
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{IntoVal, Val};
 
@@ -980,29 +978,6 @@ impl ModuleResourcesPlugin {
                 limits,
                 errors,
             });
-        }));
-        self
-    }
-
-    /// Register a host-exported `#[model(export)]` bridge accessible to modules.
-    pub fn with_host_model(mut self, bridge: impl HostModelBridge) -> Self {
-        self.registry_configs
-            .push(Box::new(move |reg| reg.register_host_model(bridge)));
-        self
-    }
-
-    /// Register a custom or extension event binder in `VmRuntime`'s [`ModuleRegistry`].
-    pub fn with_event_binder(mut self, event_id: u16, binder: EventBinderFn) -> Self {
-        self.registry_configs.push(Box::new(move |reg| {
-            reg.register_event_binder(event_id, binder);
-        }));
-        self
-    }
-
-    /// Register a custom or extension property applier in `VmRuntime`'s [`ModuleRegistry`].
-    pub fn with_prop_applier(mut self, prop_id: u16, applier: PropApplierFn) -> Self {
-        self.registry_configs.push(Box::new(move |reg| {
-            reg.register_prop_applier(prop_id, applier);
         }));
         self
     }

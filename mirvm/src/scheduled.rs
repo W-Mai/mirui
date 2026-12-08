@@ -24,8 +24,8 @@ use mirui::ui::{StyleSheet, UiScope};
 
 use crate::exec::ExecContext;
 use crate::format::{
-    ExportKind, INIT_HOST_MODEL, INIT_MODEL_SLOT, ModuleView, SystemDesc, TIMER_MODE_AFTER,
-    TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
+    ExportKind, INIT_MODEL_SLOT, ModuleView, SystemDesc, TIMER_MODE_AFTER, TIMER_MODE_EVERY,
+    TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
 };
 use crate::resources::sync_token_now;
 use crate::runtime::{LoadedModule, install_pending_effects, local_component_entities};
@@ -314,9 +314,6 @@ fn parameter_name(view: ModuleView<'_>, desc: SystemDesc, i: usize) -> Option<&s
             .nth(usize::from(index))
             .flatten()
             .and_then(|model| view.get_str(model.name_str_idx)),
-        INIT_HOST_MODEL => view
-            .get_import(index)
-            .and_then(|import| view.get_str(import.name_str_idx)),
         _ => None,
     }
 }
@@ -368,22 +365,6 @@ fn resolve(
                     if model.is_some() && provided != expected {
                         return Err(VmError::ModelSlotNotFound);
                     }
-                }
-                expected
-            }
-            INIT_HOST_MODEL => {
-                let provided = supplied.next().ok_or(VmError::TypeMismatch)?;
-                let expected = Val::handle(HandleKind::HostModel, u32::from(index));
-                let name = parameter_name(view, desc, i).ok_or(VmError::TypeMismatch)?;
-                if !is_handle(provided, HandleKind::HostModel)
-                    || (previous.is_none() && provided != expected)
-                {
-                    return Err(VmError::TypeMismatch);
-                }
-                if let Some((rt, _)) = runtime {
-                    rt.registry
-                        .find_host_model(name)
-                        .ok_or(VmError::ImportNotLinked { index })?;
                 }
                 expected
             }
@@ -1057,19 +1038,13 @@ pub(crate) fn cleanup_unloaded_module(world: &mut World, loaded: &mut LoadedModu
     }
 }
 
-#[derive(PartialEq, Eq)]
-enum InstalledArg {
-    Value(Val),
-    HostModel(Box<str>),
-}
-
 pub(crate) struct InstalledExport {
     installer: String,
     kind: ExportKind,
     name: String,
     signature: u64,
     slot: Option<SystemSlot>,
-    args: [InstalledArg; 4],
+    args: [Val; 4],
     len: u8,
     system_id: Option<SystemId>,
     timer_entity: Option<Entity>,
@@ -1093,15 +1068,7 @@ impl DynamicBinding {
             && export.name == self.name
             && export.signature == self.signature
             && export.len == len
-            && (0..usize::from(len)).all(|i| match &export.args[i] {
-                InstalledArg::Value(value) => {
-                    *value == resolved.args[i] && self.init_types[i] != INIT_HOST_MODEL
-                }
-                InstalledArg::HostModel(name) => {
-                    self.init_types[i] == INIT_HOST_MODEL
-                        && self.init_names[i].as_deref() == Some(name)
-                }
-            })
+            && (0..usize::from(len)).all(|i| export.args[i] == resolved.args[i])
     }
 
     fn installed_record(
@@ -1111,16 +1078,11 @@ impl DynamicBinding {
         system_id: Option<SystemId>,
         timer_entity: Option<Entity>,
     ) -> InstalledExport {
-        // Host-import indexes may move on reload.
         let argument = |i: usize| {
             if i >= usize::from(self.init_param_count) {
-                InstalledArg::Value(Val::UNIT)
-            } else if self.init_types[i] == INIT_HOST_MODEL {
-                InstalledArg::HostModel(Box::from(
-                    self.init_names[i].as_deref().expect("resolved host model"),
-                ))
+                Val::UNIT
             } else {
-                InstalledArg::Value(resolved.args[i])
+                resolved.args[i]
             }
         };
         InstalledExport {
@@ -1208,7 +1170,7 @@ fn apply_registrations(
                             name: String::new(),
                             signature: 0,
                             slot: None,
-                            args: core::array::from_fn(|_| InstalledArg::Value(Val::UNIT)),
+                            args: [Val::UNIT; 4],
                             len: 0,
                             system_id: None,
                             timer_entity: None,
@@ -1271,7 +1233,7 @@ fn apply_registrations(
                             name: String::new(),
                             signature: 0,
                             slot: None,
-                            args: core::array::from_fn(|_| InstalledArg::Value(Val::UNIT)),
+                            args: [Val::UNIT; 4],
                             len: 0,
                             system_id: None,
                             timer_entity: None,

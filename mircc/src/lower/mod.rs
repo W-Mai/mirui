@@ -12,9 +12,9 @@ use miril::compose::ComposeParamKind;
 use mirui_schema::api::{ApiCatalog, Caps};
 use mirui_schema::schema_abi_fingerprint;
 use mirvm::format::{
-    CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, KeyPart, ModelChildKind,
-    ModelFieldSchema, ModelPersistSchema, ModuleBuilder, PersistFieldSchema, PersistForm,
-    VerifyLimits, persist_ty, verify_module,
+    CapabilityMask, ExportKind, FunctionFlags, Inst, KeyPart, ModelChildKind, ModelFieldSchema,
+    ModelPersistSchema, ModuleBuilder, PersistFieldSchema, PersistForm, VerifyLimits, persist_ty,
+    verify_module,
 };
 use mirvm::val::Val;
 
@@ -108,7 +108,6 @@ struct Lowerer {
     enums: BTreeMap<String, EnumMeta>,
     models: BTreeMap<String, ModelMeta>,
     components: BTreeMap<String, enchant::LocalComponentMeta>,
-    host_model_imports: BTreeMap<String, u16>,
     /// `#[event]` structs, by name.
     module_events: BTreeMap<String, module_events::ModuleEventMeta>,
     compiled_models: Vec<CompiledModelInfo>,
@@ -129,7 +128,6 @@ impl Lowerer {
             enums: BTreeMap::new(),
             models: BTreeMap::new(),
             components: BTreeMap::new(),
-            host_model_imports: BTreeMap::new(),
             module_events: BTreeMap::new(),
             compiled_models: Vec::new(),
             compiled_composes: Vec::new(),
@@ -754,21 +752,6 @@ impl Lowerer {
 
     fn resolve_syn_ty(&self, ty: &syn::Type) -> ExprTy {
         self.resolve_expr_ty(&type_short_name(ty))
-    }
-
-    fn ensure_host_model_import(&mut self, model_name: &str) -> u16 {
-        if let Some(&idx) = self.host_model_imports.get(model_name) {
-            return idx;
-        }
-        self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
-        let idx = self.builder.add_import(
-            ImportKind::HostModel,
-            "host",
-            model_name,
-            fnv1a64(model_name.as_bytes()),
-        );
-        self.host_model_imports.insert(model_name.to_string(), idx);
-        idx
     }
 
     fn model_field_inner_ty(&self, ty: &syn::Type, expr_ty: ExprTy) -> (bool, ExprTy) {

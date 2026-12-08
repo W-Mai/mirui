@@ -1074,9 +1074,8 @@ pub const TIMER_MODE_EVERY: u8 = 1;
 pub const TIMER_MODE_REPEAT: u8 = 2;
 pub const TIMER_MODE_UNTIL: u8 = 3;
 
-/// Installation parameter tags that carry an index in the descriptor.
+/// Installation parameter tag carrying a module-local model slot index.
 pub const INIT_MODEL_SLOT: u8 = 0x80;
-pub const INIT_HOST_MODEL: u8 = 0x81;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SystemDesc {
@@ -2640,7 +2639,8 @@ fn verify_views(view: &ModuleView<'_>) -> Result<(), VerifyError> {
 }
 
 /// A `BindEvent` id in the module-event or native-binding range names an
-/// event the module declares or a native import it has.
+/// event the module declares or a native import it has; the only remaining
+/// legacy id is `EventId::CreatePage`.
 fn bind_event_id_ok(view: &ModuleView<'_>, event_id: u16) -> bool {
     if (ModuleEventSchema::BIND_BASE..ModuleEventSchema::BIND_LIMIT).contains(&event_id) {
         view.module_event(event_id - ModuleEventSchema::BIND_BASE)
@@ -2650,7 +2650,7 @@ fn bind_event_id_ok(view: &ModuleView<'_>, event_id: u16) -> bool {
     {
         event_id - ModuleEventSchema::NATIVE_BIND_BASE < view.native_import_count()
     } else {
-        true
+        event_id == mirui_schema::event::EventId::CreatePage as u16
     }
 }
 
@@ -3829,9 +3829,6 @@ pub fn verify_module<'a>(
             let idx = desc.init_param_models[n];
             let valid = match desc.init_param_types[n] {
                 INIT_MODEL_SLOT => idx < model_count,
-                INIT_HOST_MODEL => view
-                    .get_import(idx)
-                    .is_some_and(|import| import.kind == ImportKind::HostModel),
                 // Only installers take values; systems and timers take models.
                 tag => desc.install && SystemDesc::scalar_param(tag),
             };
@@ -3984,13 +3981,7 @@ pub fn verify_module<'a>(
                             && desc.init_param_count == inst.aux
                     })
                 }
-                Op::ReadModelBinding => match inst.aux {
-                    0 => inst.imm < model_count,
-                    1 => view
-                        .get_import(inst.imm)
-                        .is_some_and(|import| import.kind == ImportKind::HostModel),
-                    _ => false,
-                },
+                Op::ReadModelBinding => inst.aux == 0 && inst.imm < model_count,
                 Op::ReadSelfEntity | Op::CmdDespawn => inst.aux == 0 && inst.imm == 0,
                 Op::CmdInsertLocalComp => component_schemas
                     .get(usize::from(inst.imm))

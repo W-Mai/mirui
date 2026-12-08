@@ -401,12 +401,21 @@ fn event_handlers_see_the_dispatched_event() {
         mirui_desc.fingerprint,
     );
     let spawn_button = mirui_spawn_fn(&mut b, m_dep, "Button");
+    let tap_bind_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::EventBind(e) if e.name == "Tap" => Some(id),
+            _ => None,
+        })
+        .expect("missing EventBind for Tap");
+    let tap_bind_imp = b.add_native_import(m_dep, tap_bind_id, 1, 0);
+    let tap_event_id = mirvm::format::ModuleEventSchema::NATIVE_BIND_BASE + tap_bind_imp;
     let blueprint = b.add_blueprint(vec![
         BlueprintOp::SpawnNative {
             fn_idx: spawn_button,
         },
         BlueprintOp::BindEvent {
-            event_id: EventId::Tap as u16,
+            event_id: tap_event_id,
             captures: None,
             fn_idx: on_tap,
         },
@@ -415,7 +424,7 @@ fn event_handlers_see_the_dispatched_event() {
             fn_idx: spawn_button,
         },
         BlueprintOp::BindEvent {
-            event_id: EventId::Tap as u16,
+            event_id: tap_event_id,
             captures: None,
             fn_idx: on_doom,
         },

@@ -12,12 +12,11 @@ use mirui::ecs::Entity;
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::widgets::Text;
 use mirui::ui::{Children, ComputedRect, IdMap, Style};
-use mirui_schema::event::EventId;
 use mirui_schema::prop::{PropId, PropertyEffectRole};
 use mirvm::error::{VerifyError, VmError};
 use mirvm::format::{
     BlueprintOp, BundleAssetKind, CapabilityMask, ExportKind, FunctionFlags, FunctionSlots, Inst,
-    ModelFieldSchema, ModuleBuilder, Op, VerifyLimits, verify_module,
+    ModelFieldSchema, ModuleBuilder, ModuleEventSchema, Op, VerifyLimits, verify_module,
 };
 use mirvm::num::{ArithOp, NumKind};
 use mirvm::runtime::{FnId, VmRuntime};
@@ -193,6 +192,14 @@ fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
     let spawn_col = mirui_spawn_fn(&mut b, m_dep, "Column");
     let spawn_text = mirui_spawn_fn(&mut b, m_dep, "Text");
     let spawn_button = mirui_spawn_fn(&mut b, m_dep, "Button");
+    let tap_bind_id = mirui_desc
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::EventBind(e) if e.name == "Tap" => Some(id),
+            _ => None,
+        })
+        .expect("missing EventBind for Tap");
+    let tap_bind_imp = b.add_native_import(m_dep, tap_bind_id, 1, 0);
 
     let bp_idx = b.add_blueprint(vec![
         BlueprintOp::SpawnNative { fn_idx: spawn_col },
@@ -210,7 +217,7 @@ fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
             const_idx: c_btn_text,
         },
         BlueprintOp::BindEvent {
-            event_id: EventId::Tap as u16,
+            event_id: ModuleEventSchema::NATIVE_BIND_BASE + tap_bind_imp,
             captures: None,
             fn_idx: tap_fn,
         },
@@ -685,159 +692,6 @@ fn copackaged_i18n_overlay_scoped_to_module_lifecycle() {
             .resource::<I18n>()
             .and_then(|i| i.translate("vm.hello")),
         None
-    );
-}
-
-#[test]
-fn custom_plugin_prop_and_event_via_registry_without_builtins() {
-    use mirvm::format::CUSTOM_ID_BASE;
-    use mirvm::linker::EventBindTarget;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    struct CustomEventBound(u16);
-
-    mod custom_ext {
-        use mirui::ecs::{Entity, World};
-        use mirui_schema::widget::DefaultDirection;
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct CustomGauge(pub i32);
-
-        #[mirui::native(
-            namespace = "custom_ext",
-            path = "",
-            no_panic = "inserts component on freshly spawned test entity"
-        )]
-        pub fn spawn_gauge(world: &mut World, parent: Entity) -> Entity {
-            mirvm::linker::spawn_widget_entity(
-                world,
-                parent,
-                DefaultDirection::Column,
-                false,
-                false,
-                |world, e| {
-                    world.insert(e, CustomGauge(0));
-                },
-            )
-        }
-
-        mirui::native_manifest! {
-            pub CustomExt;
-            namespace = "custom_ext";
-            version = 1;
-            fns: [spawn_gauge];
-        }
-    }
-    use custom_ext::CustomGauge;
-
-    const CUSTOM_PROP_ID: u16 = CUSTOM_ID_BASE + 1;
-    const CUSTOM_EVENT_ID: u16 = CUSTOM_ID_BASE + 1;
-
-    fn apply_custom_prop(
-        world: &mut mirui::ecs::World,
-        entity: Entity,
-        val: Val,
-        _view: mirvm::format::ModuleView<'_>,
-        _arena: &TempArena,
-        _scratch: &ScratchBuf,
-    ) -> Result<(), VmError> {
-        let v = val.as_i32()?;
-        if let Some(g) = world.get_mut::<CustomGauge>(entity) {
-            g.0 = v;
-        }
-        Ok(())
-    }
-
-    fn bind_custom_event(
-        world: &mut mirui::ecs::World,
-        entity: Entity,
-        target: EventBindTarget,
-    ) -> Result<(), VmError> {
-        world.insert(entity, CustomEventBound(target.fn_id.0));
-        Ok(())
-    }
-
-    // Build a module using ONLY custom NativeApi spawn + extension prop + extension event!
-    let mut b_ext = ModuleBuilder::new()
-        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
-    let ext_desc = custom_ext::CustomExt::description();
-    let ext_dep =
-        b_ext.add_native_dependency(ext_desc.namespace, ext_desc.version, ext_desc.fingerprint);
-    let spawn_imp = b_ext.add_native_import(ext_dep, 0, 1, 1);
-    let spawn_fn = b_ext.add_function(
-        "spawn_gauge",
-        FunctionFlags::NONE,
-        1,
-        1,
-        2,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::NativeCall, 0, spawn_imp),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    let c42 = b_ext.add_const(Val::i32(42));
-    let on_custom = b_ext.add_function(
-        "on_custom",
-        FunctionFlags::NONE,
-        0,
-        0,
-        2,
-        vec![Inst::op(Op::Return)],
-    );
-    let bp_ext = b_ext.add_blueprint(vec![
-        BlueprintOp::SpawnNative { fn_idx: spawn_fn },
-        BlueprintOp::SetConstProp {
-            prop_id: CUSTOM_PROP_ID,
-            const_idx: c42,
-        },
-        BlueprintOp::BindEvent {
-            event_id: CUSTOM_EVENT_ID,
-            captures: None,
-            fn_idx: on_custom,
-        },
-        BlueprintOp::PopWidget,
-        BlueprintOp::End,
-    ]);
-    let fn_ext = b_ext.add_function(
-        "mount_ext",
-        FunctionFlags::COMPOSE,
-        1,
-        1,
-        4,
-        vec![
-            Inst::new(Op::LoadLocal, 0, 0),
-            Inst::new(Op::MountBlueprint, 0, bp_ext),
-            Inst::op(Op::ReturnVal),
-        ],
-    );
-    b_ext.add_export(ExportKind::Compose, "mount_ext", fn_ext, 0);
-
-    // Install VmRuntime::empty() (ZERO built-ins!) and register only the custom plugin.
-    let mut app = App::headless(160, 80);
-    let root = app.spawn_root().id();
-    let mut rt = VmRuntime::empty()
-        .with_native_api::<custom_ext::CustomExt>()
-        .unwrap();
-    rt.registry
-        .register_prop_applier(CUSTOM_PROP_ID, apply_custom_prop);
-    rt.registry
-        .register_event_binder(CUSTOM_EVENT_ID, bind_custom_event);
-    app.world.insert_resource(rt);
-
-    // Custom extension widget + prop + event work end-to-end with zero builtins!
-    let mod_ext = VmRuntime::instantiate_module(
-        &mut app.world,
-        &load_mirx_mod(Rc::from(b_ext.encode_mirx().unwrap())),
-    )
-    .unwrap();
-    VmRuntime::mount(&mut app.world, root, mod_ext, "mount_ext", &[]).expect("mount custom ext");
-
-    let gauge = app.world.get::<Children>(root).unwrap().0[0];
-    assert_eq!(app.world.get::<CustomGauge>(gauge), Some(&CustomGauge(42)));
-    assert_eq!(
-        app.world.get::<CustomEventBound>(gauge),
-        Some(&CustomEventBound(on_custom))
     );
 }
 

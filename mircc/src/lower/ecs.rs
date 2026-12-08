@@ -7,8 +7,8 @@ use miril::compose::{ComposeParamIr, ComposeParamKind, QueryItemIr};
 use miril::module::{TimerFnIr, TimerScheduleIr};
 use mirui_schema::ecs::BuiltinCompId;
 use mirvm::format::{
-    CapabilityMask, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT, Inst, Op, SystemDesc,
-    TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
+    CapabilityMask, FunctionFlags, INIT_MODEL_SLOT, Inst, Op, SystemDesc, TIMER_MODE_AFTER,
+    TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
 };
 use mirvm::val::ValTag;
 use syn::{Expr, Type};
@@ -304,14 +304,12 @@ impl super::Lowerer {
             match &param.kind {
                 ComposeParamKind::ModelRead(ty) => {
                     let model_name = type_short_name(ty);
-                    if let Some(model) = self.models.get(&model_name) {
-                        desc.init_param_types[i] = INIT_MODEL_SLOT;
-                        desc.init_param_models[i] = u16::from(model.slot_index);
-                    } else {
-                        let import = self.ensure_host_model_import(&model_name);
-                        desc.init_param_types[i] = INIT_HOST_MODEL;
-                        desc.init_param_models[i] = import;
-                    }
+                    let model = self
+                        .models
+                        .get(&model_name)
+                        .ok_or_else(|| invalid(format!("unknown model `{model_name}`")))?;
+                    desc.init_param_types[i] = INIT_MODEL_SLOT;
+                    desc.init_param_models[i] = u16::from(model.slot_index);
                     model_locals.push(next_local);
                     next_local += 1;
                 }

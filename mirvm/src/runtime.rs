@@ -8,9 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use mirui::__macro_support::{
-    LayoutBinding, ListenerId, remove_event_listener, with_world, with_world_scope,
-};
+use mirui::__macro_support::{LayoutBinding, with_world, with_world_scope};
 use mirui::anim::{AnimatedValue, Transition, mount_projection};
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
@@ -239,31 +237,6 @@ pub(crate) fn module_natives(
 #[derive(Default)]
 struct VmRuntimeCheckedOut(bool);
 
-/// Staging buffer for App-level `ListenerId`s registered while `VmRuntime` is checked out.
-#[derive(Default)]
-struct PendingAppListeners(Vec<(ModuleId, Entity, ListenerId)>);
-
-#[cfg(feature = "builtins")]
-pub(crate) fn record_app_listener(
-    world: &mut World,
-    module_id: ModuleId,
-    entity: Entity,
-    id: ListenerId,
-) {
-    if let Some(pending) = world.resource_mut::<PendingAppListeners>() {
-        pending.0.push((module_id, entity, id));
-    } else {
-        world.insert_resource(PendingAppListeners(alloc::vec![(module_id, entity, id)]));
-    }
-}
-
-fn drain_pending_app_listeners(world: &mut World) -> Vec<(ModuleId, Entity, ListenerId)> {
-    world
-        .resource_mut::<PendingAppListeners>()
-        .map(|pending| core::mem::take(&mut pending.0))
-        .unwrap_or_default()
-}
-
 struct ActiveMount {
     id: MountId,
     module_id: ModuleId,
@@ -370,7 +343,6 @@ pub(crate) struct LoadedModule {
     pub(crate) event_keys: Vec<u32>,
     /// Registration ids of the module's views in the `ViewRegistry`.
     views: Vec<u64>,
-    app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
 }
 
@@ -1250,11 +1222,7 @@ impl Default for VmRuntime {
 }
 
 impl VmRuntime {
-    /// Create a widget-agnostic runtime with an empty [`ModuleRegistry`].
-    ///
-    /// Register only the widgets, events, and extension properties needed via
-    /// `rt.registry.register_widget(...)` / `register_event_binder(...)`, or
-    /// call [`crate::builtins::register_defaults`] to install mirui's catalog.
+    /// Create a runtime populated with mirui's registered native APIs.
     pub fn empty() -> Self {
         Self {
             registry: {
@@ -2131,14 +2099,9 @@ impl VmRuntime {
             .map(|s| s.buf.as_str())
     }
 
-    /// Create a runtime pre-populated with mirui's default widget and event registrations
-    /// when the `builtins` feature is enabled (empty otherwise).
+    /// Create a runtime pre-populated with mirui's registered native APIs.
     pub fn new() -> Self {
-        #[allow(unused_mut)]
-        let mut rt = Self::empty();
-        #[cfg(feature = "builtins")]
-        crate::builtins::register_defaults(&mut rt.registry);
-        rt
+        Self::empty()
     }
 
     /// Find a co-packaged vector asset, preferring `preferred_module` when provided.
@@ -2189,9 +2152,6 @@ impl VmRuntime {
         arena: &TempArena,
         initial: Option<bool>,
     ) -> Result<(), VmError> {
-        if let Some(applier) = self.registry.find_prop_applier(prop_id) {
-            return applier(world, entity, val, view, arena, &self.scratch);
-        }
         let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
         if prop == PropId::ImageSource {
             let name = resolve_str_val(module_id, val, view, &self.scratch, &self.string_slots)?;
@@ -3185,7 +3145,6 @@ impl VmRuntime {
             views: Vec::new(),
             module,
             model_slots: model_slots.clone(),
-            app_listeners: Vec::new(),
             assets,
         });
         let created: Vec<(u16, ModelSlotId)> = (0u16..).zip(model_slots).collect();
@@ -3628,9 +3587,6 @@ impl VmRuntime {
                 });
             }
         }
-        for (_, lid) in self.modules[mod_pos].app_listeners.drain(..) {
-            let _ = remove_event_listener(world, lid);
-        }
         let old_local_components_snapshot =
             migrate_local_components(world, module_id, old_view, new_view);
 
@@ -3764,9 +3720,6 @@ impl VmRuntime {
                         }
                     }
                 }
-            }
-            for (_, lid) in self.modules[mod_pos].app_listeners.drain(..) {
-                let _ = remove_event_listener(world, lid);
             }
             for sid in newly_allocated_slots {
                 self.release_model_slot(sid);
@@ -4080,16 +4033,6 @@ impl VmRuntime {
                 despawn_subtree(world, root);
             }
         }
-        if let Some(loaded) = self.modules.iter_mut().find(|m| m.id == mount.module_id) {
-            loaded.app_listeners.retain(|&(entity, lid)| {
-                if !world.is_alive(entity) {
-                    let _ = remove_event_listener(world, lid);
-                    false
-                } else {
-                    true
-                }
-            });
-        }
         true
     }
 
@@ -4111,9 +4054,6 @@ impl VmRuntime {
         let mut loaded = self.modules.remove(pos);
         loaded.live.replace(None);
         crate::scheduled::cleanup_unloaded_module(world, &mut loaded);
-        for (_, lid) in loaded.app_listeners.drain(..) {
-            let _ = remove_event_listener(world, lid);
-        }
         for slot_id in &loaded.model_slots {
             self.release_model_slot(*slot_id);
         }
@@ -4130,17 +4070,6 @@ impl VmRuntime {
         true
     }
 
-    #[inline(never)]
-    fn absorb_pending_app_listeners(&mut self, world: &mut World) {
-        for (mid, entity, lid) in drain_pending_app_listeners(world) {
-            if let Some(loaded) = self.modules.iter_mut().find(|m| m.id == mid) {
-                loaded.app_listeners.push((entity, lid));
-            } else {
-                let _ = remove_event_listener(world, lid);
-            }
-        }
-    }
-
     /// Mount a compiled UI blueprint directly from `&[u8]` without allocating an AST,
     /// threading caller `fuel` and `depth` to prevent recursion/fuel bypass.
     #[allow(clippy::too_many_arguments)]
@@ -4154,10 +4083,7 @@ impl VmRuntime {
         fuel: &mut u32,
         depth: usize,
     ) -> Result<Entity, VmError> {
-        let result =
-            self.mount_blueprint_ops(world, module_id, parent, bp_idx, compose_args, fuel, depth);
-        self.absorb_pending_app_listeners(world);
-        result
+        self.mount_blueprint_ops(world, module_id, parent, bp_idx, compose_args, fuel, depth)
     }
 
     /// Run a blueprint's ops. An op that runs bytecode can mount another
@@ -4761,9 +4687,8 @@ impl VmRuntime {
                     arg_objects.push((position, object));
                     continue;
                 }
-                let model = value.tag == ValTag::Handle as u8
-                    && (value.aux == HandleKind::ModelSlot as u8
-                        || value.aux == HandleKind::HostModel as u8);
+                let model =
+                    value.tag == ValTag::Handle as u8 && value.aux == HandleKind::ModelSlot as u8;
                 if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
                     return Err(VmError::TypeMismatch);
                 }
@@ -4831,9 +4756,8 @@ impl VmRuntime {
                 objects.push((index, object));
                 continue;
             }
-            let model = value.tag == ValTag::Handle as u8
-                && (value.aux == HandleKind::ModelSlot as u8
-                    || value.aux == HandleKind::HostModel as u8);
+            let model =
+                value.tag == ValTag::Handle as u8 && value.aux == HandleKind::ModelSlot as u8;
             if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
                 return Err(VmError::TypeMismatch);
             }
@@ -4886,11 +4810,10 @@ impl VmRuntime {
         if !options.is_empty() || record.is_some() {
             return Err(VmError::TypeMismatch);
         }
-        let binder = self
-            .registry
-            .find_event_binder(event_id)
-            .ok_or(VmError::TypeMismatch)?;
-        binder(world, current, target)
+        if event_id == mirui_schema::event::EventId::CreatePage as u16 {
+            return bind_create_page(world, current, target);
+        }
+        Err(VmError::TypeMismatch)
     }
 
     /// Run the binding callable of a described event (`CallableRef::EventBind`),
@@ -6478,6 +6401,24 @@ fn described_event_handler(
     _record: Option<Rc<CaptureRecord>>,
 ) -> Option<mirui::api::EventHandler> {
     None
+}
+
+#[cfg(feature = "builtins")]
+fn bind_create_page(
+    world: &mut World,
+    entity: Entity,
+    target: EventBindTarget,
+) -> Result<(), VmError> {
+    crate::builtins::bind_create_page(world, entity, target)
+}
+
+#[cfg(not(feature = "builtins"))]
+fn bind_create_page(
+    _world: &mut World,
+    _entity: Entity,
+    _target: EventBindTarget,
+) -> Result<(), VmError> {
+    Err(VmError::TypeMismatch)
 }
 
 #[cfg(test)]

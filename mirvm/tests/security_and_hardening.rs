@@ -11,12 +11,11 @@ use mirui::ecs::{Entity, World};
 use mirui::types::Fixed;
 use mirui::ui::Children;
 use mirui::ui::widgets::Text;
-use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
 use mirvm::error::{TrapCode, VerifyError, VmError};
 use mirvm::format::{
-    BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, Inst, ModelSchema, ModuleBuilder, Op,
-    VerifyLimits, verify_module,
+    BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, Inst, ModelSchema, ModuleBuilder,
+    ModuleEventSchema, Op, VerifyLimits, verify_module,
 };
 use mirvm::num::{ArithOp, NumKind, UnaryOp};
 use mirvm::runtime::{FnId, MirvmAppExt, VmRuntime};
@@ -731,8 +730,18 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
             },
         ];
         if with_lifecycle {
+            let desc = mirui::api::Mirui::description();
+            let dep = b.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+            let tap_bind_id = desc
+                .callables()
+                .find_map(|(id, c)| match c {
+                    CallableRef::EventBind(e) if e.name == "Tap" => Some(id),
+                    _ => None,
+                })
+                .expect("missing EventBind for Tap");
+            let tap_imp = b.add_native_import(dep, tap_bind_id, 1, 0);
             ops.push(BlueprintOp::BindEvent {
-                event_id: EventId::Resumed as u16,
+                event_id: ModuleEventSchema::NATIVE_BIND_BASE + tap_imp,
                 captures: None,
                 fn_idx: on_life,
             });
@@ -775,9 +784,19 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
             .is_ok()
     );
 
-    // Fire Suspend -> Resume lifecycle transition -> increments ticks to 1
-    app.suspend();
-    app.resume();
+    // Fire Tap on V1 entity -> increments ticks to 1
+    let v1_lbl = app.world.get::<Children>(root).unwrap().0[0];
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &mirui::input::event::gesture::GestureEvent::Tap {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            target: v1_lbl,
+        },
+        1,
+    )
+    .unwrap();
+    mirui::__macro_support::flush_entity_events(&mut app.world).unwrap();
     app.step();
     assert_eq!(app.read_model_field(slot, "ticks"), Ok(Val::i32(1)));
 
@@ -795,9 +814,9 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
         "V1_OK"
     );
 
-    // Valid reload to V2 (without lifecycle listener):
+    // Valid reload to V2 (without tap listener):
     // 1. Live StringSlot + i32 fields survive!
-    // 2. Old Resumed listener is cleaned up so future events no longer fire!
+    // 2. Old entity and listener are cleaned up so future events no longer fire!
     app.reload_module(mod_id, &load_mrvm_mod(build_v("view", "V2_OK", false)))
         .expect("reload v2");
     app.step();
@@ -815,13 +834,23 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
     );
     assert_eq!(app.read_model_field(slot, "opt_v"), Ok(Val::i32(7)));
 
-    app.suspend();
-    app.resume();
+    for target in [v1_lbl, lbl] {
+        let _ = mirui::__macro_support::dispatch_entity_gesture(
+            &mut app.world,
+            &mirui::input::event::gesture::GestureEvent::Tap {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+                target,
+            },
+            2,
+        );
+    }
+    let _ = mirui::__macro_support::flush_entity_events(&mut app.world);
     app.step();
     assert_eq!(
         app.read_model_field(slot, "ticks"),
         Ok(Val::i32(1)),
-        "old Resumed listener must be unregistered on reload"
+        "old Tap listener must be unregistered on reload"
     );
 }
 

@@ -1626,16 +1626,14 @@ fn op_read_model_binding(
             frame.push(&mut rt.vstack, val)
         }};
     }
-    let value = if inst.aux == 0 {
-        let slot = rt
-            .module_model_slots(module_id)
-            .and_then(|slots| slots.get(usize::from(inst.imm)))
-            .ok_or(VmError::ModelSlotNotFound)?;
-        Val::handle(HandleKind::ModelSlot, slot.0)
-    } else {
-        Val::handle(HandleKind::HostModel, u32::from(inst.imm))
-    };
-    push!(value)?;
+    if inst.aux != 0 {
+        return Err(VmError::TypeMismatch);
+    }
+    let slot = rt
+        .module_model_slots(module_id)
+        .and_then(|slots| slots.get(usize::from(inst.imm)))
+        .ok_or(VmError::ModelSlotNotFound)?;
+    push!(Val::handle(HandleKind::ModelSlot, slot.0))?;
     Ok(())
 }
 
