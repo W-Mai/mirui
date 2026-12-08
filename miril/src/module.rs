@@ -617,19 +617,24 @@ mod component_tests {
     }
 
     #[test]
-    fn rejects_unsupported_component_fields() {
-        for (field, expected) in [
-            ("data: Vec<i32>", "scalar"),
-            ("data: Option<Option<bool>>", "scalar"),
-            ("data: f32", "scalar"),
-            (
-                "#[animate(Speed)] data: i32",
-                "not a component field attribute",
-            ),
+    fn parses_typed_component_fields_and_rejects_bad_attrs() {
+        for field in [
+            "data: Vec<i32>",
+            "data: Option<Option<bool>>",
+            "data: f32",
+            "theme: ThemeId",
         ] {
-            let source = format!("#[component] struct Bad {{ {field} }}");
-            let error = parse_module_str(&source).err().expect("rejected field");
-            assert!(error.to_string().contains(expected), "{error}");
+            let source = format!("#[component] struct OkComp {{ {field} }}");
+            let ir = parse_module_str(&source).expect("typed component field parses");
+            assert_eq!(ir.components.len(), 1);
         }
+        let bad = "#[component] struct Bad { #[animate(Speed)] data: i32 }";
+        let error = parse_module_str(bad).err().expect("rejected attr");
+        assert!(
+            error
+                .to_string()
+                .contains("not a component field attribute"),
+            "{error}"
+        );
     }
 }

@@ -52,25 +52,37 @@ fn param_slots(m: &ModCx<'_>, id: FnId) -> R<u16> {
     Ok(n)
 }
 
+/// A forwarded compose local: `(local, first_compose_arg_slot, slot_count)`.
+type ForwardedLocal = (LocalId, u16, u16);
+
 /// The locals a compose forwards, with the compose argument index of their
 /// first slot: its parameters other than models, then the locals its body's
 /// `let` statements bind that the tree uses.
-fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
+fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<ForwardedLocal>> {
+    Ok(forwarded_plan(m, id)?.0)
+}
+
+/// Pure, immutable compose-body `let` statements that do not fit in
+/// [`MAX_FORWARDED`] compose argument slots are re-evaluated in each compose
+/// helper's prologue instead of being forwarded across `MountBlueprint`.
+fn forwarded_plan(m: &ModCx<'_>, id: FnId) -> R<(Vec<ForwardedLocal>, Vec<Stmt>)> {
     let def = m.program().func(id);
     let models = model_params(m, id);
-    let mut out = Vec::new();
-    let mut next = 0u16;
+    let mut param_out = Vec::new();
+    let mut param_slots_total = 0u16;
     for (l, t) in def.body.params.iter().zip(&def.params) {
         if models.iter().any(|(m, _)| m == l) {
             continue;
         }
         let n = m.slots(t)?;
-        out.push((*l, next, n));
-        next += n;
+        param_out.push((*l, param_slots_total, n));
+        param_slots_total += n;
     }
     let (lets, tree) = body_parts(m, id)?;
     let mut used = std::collections::BTreeSet::new();
     let animated = animated_lets(&lets);
+    let animated_set: std::collections::BTreeSet<LocalId> =
+        animated.iter().map(|(l, _, _)| *l).collect();
     let reads = animated.iter().flat_map(|(_, t, v)| [*t, *v]);
     for e in tree.exprs().into_iter().chain(reads) {
         crate::codegen::walk_expr(e, &mut |x| {
@@ -80,9 +92,97 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
         });
     }
     // An animated signal is bound to a compose argument, read or not.
-    used.extend(animated.iter().map(|(l, _, _)| *l));
+    used.extend(animated_set.iter().copied());
+
+    // First try forwarding every used non-model `let` binding as before.
+    let mut out = param_out.clone();
+    let mut next = param_slots_total;
     for stmt in &lets {
         if let Stmt::Let { pat, .. } = stmt {
+            for l in pat.bindings().into_iter().filter(|l| {
+                used.contains(l) && !is_model_handle(m, &def.body.locals[l.0 as usize].ty)
+            }) {
+                let n = m.slots(&def.body.locals[l.0 as usize].ty)?;
+                out.push((l, next, n));
+                next += n;
+            }
+        }
+    }
+    if next <= MAX_FORWARDED {
+        return Ok((out, Vec::new()));
+    }
+
+    // Over budget: demote pure, immutable, non-animated `let` statements
+    // (e.g., local lookup tables `let items = [...];`) to helper-prologue
+    // re-evaluation so they do not consume compose argument slots.
+    let mut demoted = vec![false; lets.len()];
+    let mut recomputed_locals = std::collections::BTreeSet::new();
+    for (idx, stmt) in lets.iter().enumerate() {
+        let Stmt::Let {
+            pat,
+            init: Some(init),
+            otherwise: None,
+            ..
+        } = stmt
+        else {
+            continue;
+        };
+        let bindings = pat.bindings();
+        if bindings.is_empty()
+            || bindings
+                .iter()
+                .any(|l| animated_set.contains(l) || def.body.locals[l.0 as usize].mutable)
+        {
+            continue;
+        }
+        let mut visited = std::collections::BTreeSet::new();
+        if is_pure_compose_expr(m, init, &mut visited) {
+            demoted[idx] = true;
+            recomputed_locals.extend(bindings);
+        }
+    }
+    // Transitively mark any demoted `let` whose bindings are read by another
+    // demoted `let` that is used by the tree.
+    let mut needed = used.clone();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (idx, stmt) in lets.iter().enumerate() {
+            if !demoted[idx] {
+                continue;
+            }
+            if let Stmt::Let {
+                pat,
+                init: Some(init),
+                ..
+            } = stmt
+                && pat.bindings().iter().any(|l| needed.contains(l))
+            {
+                crate::codegen::walk_expr(init, &mut |x| {
+                    if let ExprKind::Local(l) = x.kind
+                        && recomputed_locals.contains(&l)
+                        && needed.insert(l)
+                    {
+                        changed = true;
+                    }
+                });
+            }
+        }
+    }
+
+    let mut out = param_out;
+    let mut next = param_slots_total;
+    let mut recomputed = Vec::new();
+    for (idx, stmt) in lets.into_iter().enumerate() {
+        if demoted[idx] {
+            if let Stmt::Let { pat, .. } = &stmt
+                && pat.bindings().iter().any(|l| needed.contains(l))
+            {
+                recomputed.push(stmt);
+            }
+            continue;
+        }
+        if let Stmt::Let { pat, .. } = &stmt {
             for l in pat.bindings().into_iter().filter(|l| {
                 used.contains(l) && !is_model_handle(m, &def.body.locals[l.0 as usize].ty)
             }) {
@@ -98,7 +198,110 @@ fn forwarded(m: &ModCx<'_>, id: FnId) -> R<Vec<(LocalId, u16, u16)>> {
             def.name
         ));
     }
-    Ok(out)
+    Ok((out, recomputed))
+}
+
+/// True when `expr` is side-effect-free and depends only on constants,
+/// statics, parameters, and immutable locals — safe to re-evaluate in a
+/// compose helper's prologue instead of forwarding across `MountBlueprint`.
+fn is_pure_compose_expr(
+    m: &ModCx<'_>,
+    expr: &Expr,
+    visited: &mut std::collections::BTreeSet<FnId>,
+) -> bool {
+    use miril::thir::Callee;
+    match &expr.kind {
+        ExprKind::Error
+        | ExprKind::Lit(_)
+        | ExprKind::Const(_)
+        | ExprKind::Static(_)
+        | ExprKind::Local(_)
+        | ExprKind::FnPtr(_) => true,
+        ExprKind::Tuple(xs) | ExprKind::Array(xs) | ExprKind::VecLit(xs) => {
+            xs.iter().all(|x| is_pure_compose_expr(m, x, visited))
+        }
+        ExprKind::Adt { fields, .. } => fields.iter().all(|x| is_pure_compose_expr(m, x, visited)),
+        ExprKind::LangVariant { value, .. } => value
+            .as_deref()
+            .is_none_or(|x| is_pure_compose_expr(m, x, visited)),
+        ExprKind::Unary(_, x)
+        | ExprKind::Cast(x)
+        | ExprKind::Field(x, _)
+        | ExprKind::Deref(x)
+        | ExprKind::Ref(false, x)
+        | ExprKind::Unsize(x) => is_pure_compose_expr(m, x, visited),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            is_pure_compose_expr(m, a, visited) && is_pure_compose_expr(m, b, visited)
+        }
+        ExprKind::SubSlice {
+            base, start, end, ..
+        } => {
+            is_pure_compose_expr(m, base, visited)
+                && start
+                    .as_deref()
+                    .is_none_or(|x| is_pure_compose_expr(m, x, visited))
+                && end
+                    .as_deref()
+                    .is_none_or(|x| is_pure_compose_expr(m, x, visited))
+        }
+        ExprKind::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            is_pure_compose_expr(m, cond, visited)
+                && is_pure_compose_expr(m, then, visited)
+                && otherwise
+                    .as_deref()
+                    .is_none_or(|x| is_pure_compose_expr(m, x, visited))
+        }
+        ExprKind::Block(b) => {
+            b.stmts.iter().all(|s| match s {
+                Stmt::Let {
+                    init, otherwise, ..
+                } => {
+                    init.as_ref()
+                        .is_none_or(|x| is_pure_compose_expr(m, x, visited))
+                        && otherwise
+                            .as_deref()
+                            .is_none_or(|x| is_pure_compose_expr(m, x, visited))
+                }
+                Stmt::Expr(e) => is_pure_compose_expr(m, e, visited),
+            }) && b
+                .tail
+                .as_deref()
+                .is_none_or(|x| is_pure_compose_expr(m, x, visited))
+        }
+        ExprKind::Call { callee, args } => {
+            if !args.iter().all(|a| is_pure_compose_expr(m, a, visited)) {
+                return false;
+            }
+            match callee {
+                Callee::Native { item, .. } => match item {
+                    CallableRef::Const { .. }
+                    | CallableRef::ModuleConst { .. }
+                    | CallableRef::ComponentNew(_) => true,
+                    CallableRef::Fn { item, .. } | CallableRef::Method { item, .. } => {
+                        item.caps.is_pure()
+                    }
+                    _ => false,
+                },
+                Callee::Fn(fid) => {
+                    if !visited.insert(*fid) {
+                        return false;
+                    }
+                    let f = m.program().func(*fid);
+                    let ok = f.model.is_none()
+                        && !f.params.iter().any(|t| is_model_handle(m, t))
+                        && is_pure_compose_expr(m, &f.body.value, visited);
+                    visited.remove(fid);
+                    ok
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
 }
 
 /// The `let v = animated!(transition, value);` statements of a compose's
@@ -1026,11 +1229,22 @@ fn is_model_handle(m: &ModCx<'_>, ty: &Ty) -> bool {
     matches!(inner, Ty::Adt(adt) if m.model_slots(*adt).is_some_and(|s| !s.dynamic))
 }
 
-/// The non-model locals the `match` arms or `CreatePage` closures around
-/// the blueprint being built bind.
+/// The non-model locals the `match` arms, `CreatePage` closures, or
+/// recomputed pure `let` statements around the blueprint being built bind.
 fn bound_locals(m: &ModCx<'_>, id: FnId) -> Vec<LocalId> {
     let locals = &m.program().func(id).body.locals;
     let mut out = Vec::new();
+    if let Ok((_, recomputed)) = forwarded_plan(m, id) {
+        for stmt in recomputed {
+            if let miril::thir::Stmt::Let { pat, .. } = stmt {
+                out.extend(
+                    pat.bindings()
+                        .into_iter()
+                        .filter(|l| !is_model_handle(m, &locals[l.0 as usize].ty)),
+                );
+            }
+        }
+    }
     for bind in &m.compose_binds {
         let miril::thir::ExprKind::Block(block) = &bind.kind else {
             continue;
@@ -1259,7 +1473,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
     /// of compose `id`: its locals follow, and the forwarded parameters are
     /// loaded from the compose arguments.
     fn compose_value(m: &'m mut ModCx<'p>, id: FnId, params: u16) -> R<Self> {
-        let forwarded = forwarded(m, id)?;
+        let (forwarded, recomputed) = forwarded_plan(m, id)?;
         let mut cx = Self::compose_frame(m, id, params)?;
         for (local, arg, n) in forwarded {
             for k in 0..n {
@@ -1276,6 +1490,17 @@ impl<'m, 'p> FnCx<'m, 'p> {
             }
             let (off, _) = cx.local(local)?;
             cx.store_local(off, n)?;
+        }
+        for stmt in &recomputed {
+            if let Stmt::Let {
+                pat,
+                init,
+                otherwise,
+                ..
+            } = stmt
+            {
+                cx.let_stmt(pat, init.as_ref(), otherwise.as_deref())?;
+            }
         }
         for bind in cx.m.compose_binds.clone() {
             cx.expr_n(&bind, 0)?;

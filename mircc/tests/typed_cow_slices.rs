@@ -94,9 +94,7 @@ mod native_ref {
     }
 
     pub fn owned_vec() -> (u32, bool) {
-        let mut v = Vec::new();
-        v.push(Fixed::from_int(4));
-        v.push(Fixed::from_int(5));
+        let v = vec![Fixed::from_int(4), Fixed::from_int(5)];
         cow_len(Cow::Owned(v))
     }
 

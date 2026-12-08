@@ -878,7 +878,7 @@ impl<'p> ModCx<'p> {
             }
             // A described value a framework `const fn` computed: its slots
             // are its value as native code wrote them.
-            (ConstValue::Native(slots), Ty::Extern(_) | Ty::Adt(_))
+            (ConstValue::Native(slots), Ty::Extern(_) | Ty::Adt(_) | Ty::Ref(false, _))
                 if slots.len() == usize::from(self.slots(ty)?) =>
             {
                 out.extend(slots.iter().copied().map(ConstSlot::Raw))

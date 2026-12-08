@@ -436,10 +436,18 @@ impl FnCx<'_, '_> {
                 _ => break,
             };
         }
-        if !matches!(iterable, syn::Expr::Range(_))
-            && let Some(node) = self.try_ui_list_walk(w, iterable, at)
-        {
-            return node;
+        let is_enumerate_or_into = matches!(
+            iterable,
+            syn::Expr::MethodCall(m)
+                if m.args.is_empty() && (m.method == "enumerate" || m.method == "into_iter")
+        );
+        if !matches!(iterable, syn::Expr::Range(_)) {
+            if !is_enumerate_or_into && let Some(node) = self.try_ui_list_walk(w, iterable, at) {
+                return node;
+            }
+            if let Some(node) = self.try_ui_slice_walk(w, iterable, at) {
+                return node;
+            }
         }
         if let Some(key) = &w.key
             && !matches!(key, syn::Expr::Path(p) if p.path.is_ident(variable))
@@ -572,6 +580,165 @@ impl FnCx<'_, '_> {
         }))
     }
 
+    /// Try lowering `w` as an index-driven `walk` over an array, slice, `Vec`,
+    /// or `Cow<'static, [T]>`, including `.iter()`, `.into_iter()`, and
+    /// `.iter().enumerate()`.
+    fn try_ui_slice_walk(
+        &mut self,
+        w: &WalkNodeIr,
+        iterable: &syn::Expr,
+        _at: Span,
+    ) -> Option<Option<UiNode>> {
+        let (rest, enumerated) = match iterable {
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "enumerate" => {
+                (m.receiver.as_ref(), true)
+            }
+            other => (other, false),
+        };
+        let (base_syn, explicit_iter, by_ref) = match rest {
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "iter" => {
+                (m.receiver.as_ref(), true, true)
+            }
+            syn::Expr::MethodCall(m) if m.args.is_empty() && m.method == "into_iter" => {
+                (m.receiver.as_ref(), true, false)
+            }
+            other => (other, false, false),
+        };
+        if enumerated && !explicit_iter {
+            return None;
+        }
+        // Borrow `base_syn` directly when it is an index expression so range
+        // slices (`a[lo..hi]`) hit `Expr::Reference`'s sub-slice path.
+        let ref_base = syn::Expr::Reference(syn::ExprReference {
+            attrs: Vec::new(),
+            and_token: Default::default(),
+            mutability: None,
+            expr: Box::new(if matches!(base_syn, syn::Expr::Index(_)) {
+                base_syn.clone()
+            } else {
+                syn::parse_quote_spanned!(base_syn.span()=> (#base_syn))
+            }),
+        });
+        let probe_syn = if by_ref { &ref_base } else { base_syn };
+        let prev_diags = self.cx.diags.error_count();
+        let probe = self.expr(probe_syn, None);
+        let mut inner = self.shallow(&probe.ty);
+        let mut ref_depth = 0usize;
+        while let Ty::Ref(_, next) = inner {
+            ref_depth += 1;
+            inner = self.shallow(&next);
+        }
+        let is_seq = matches!(
+            inner,
+            Ty::Array(..) | Ty::Slice(_) | Ty::Vec(_) | Ty::Cow(_)
+        );
+        if !is_seq {
+            if self.cx.diags.error_count() > prev_diags {
+                return Some(None);
+            }
+            return None;
+        }
+        let yields_ref = by_ref || ref_depth > 0;
+        let variable = &w.variable;
+        if let Some(key) = &w.key {
+            let valid_key = enumerated
+                && matches!(
+                    key,
+                    syn::Expr::Field(f)
+                        if matches!(f.base.as_ref(), syn::Expr::Path(p) if p.path.is_ident(variable))
+                            && matches!(&f.member, syn::Member::Unnamed(i) if i.index == 0)
+                );
+            if !valid_key {
+                let kat = self.span(key);
+                let (msg, help) = if enumerated {
+                    (
+                        format!(
+                            "dynamic modules reuse `walk` rows by index: `by` accepts only `{variable}.0` for `.enumerate()`"
+                        ),
+                        format!("write `by {variable}.0`, or leave `by` out"),
+                    )
+                } else {
+                    (
+                        "dynamic modules reuse `walk` rows by index: `by` accepts only the loop variable"
+                            .to_string(),
+                        "leave `by` out, or walk `.iter().enumerate()` with `by entry.0`"
+                            .to_string(),
+                    )
+                };
+                self.push_diag(Diagnostic::error(codes::UNSUPPORTED_EXPR, kat, msg).help(help));
+                return Some(None);
+            }
+        }
+        if w.reactive
+            && !matches!(&w.body[..], [UiNodeIr::Widget(_)])
+            && let Some(span) = replacing_roots(&w.body).map(|e| self.span(e))
+        {
+            self.push_diag(
+                Diagnostic::error(
+                    codes::MACRO_EXPANSION,
+                    span,
+                    "reactive iteration directly inside a walk body needs a widget parent",
+                )
+                .help("put the inner `walk $` or binding `match $` inside a widget of the row, e.g. `Column { walk $ .. }`"),
+            );
+            return Some(None);
+        }
+        let i32_ty = Ty::Int(IntTy::I32);
+        let count_syn: syn::Expr =
+            syn::parse_quote_spanned!(base_syn.span()=> (#ref_base).len() as i32);
+        let count = self.expr(&count_syn, Some(&i32_ty));
+        let count = self.coerce(count, &i32_ty);
+
+        let span = self.span(variable);
+        self.scopes.push(Vec::new());
+        let index = self.new_local("__mirui_walk_index", i32_ty, false, span);
+        self.bind_name("__mirui_walk_index", index);
+        let src_stmt: syn::Stmt = if yields_ref {
+            syn::parse_quote_spanned!(base_syn.span()=> let __mirui_walk_src = #ref_base;)
+        } else {
+            syn::parse_quote_spanned!(base_syn.span()=> let __mirui_walk_src = #base_syn;)
+        };
+        let var_stmt: syn::Stmt = match (yields_ref, enumerated) {
+            (true, true) => syn::parse_quote_spanned!(variable.span()=>
+                let #variable = (__mirui_walk_index as usize, &__mirui_walk_src[__mirui_walk_index as usize]);
+            ),
+            (true, false) => syn::parse_quote_spanned!(variable.span()=>
+                let #variable = &__mirui_walk_src[__mirui_walk_index as usize];
+            ),
+            (false, true) => syn::parse_quote_spanned!(variable.span()=>
+                let #variable = (__mirui_walk_index as usize, __mirui_walk_src[__mirui_walk_index as usize]);
+            ),
+            (false, false) => syn::parse_quote_spanned!(variable.span()=>
+                let #variable = __mirui_walk_src[__mirui_walk_index as usize];
+            ),
+        };
+        let syn::Stmt::Local(src_local) = src_stmt else {
+            unreachable!("a `let` parses as a local");
+        };
+        let syn::Stmt::Local(var_local) = var_stmt else {
+            unreachable!("a `let` parses as a local");
+        };
+        let src_bind = self.let_stmt(&src_local);
+        let var_bind = self.let_stmt(&var_local);
+        let bind = mk(
+            ExprKind::Block(Block {
+                stmts: vec![src_bind, var_bind],
+                tail: None,
+            }),
+            Ty::Unit,
+            span,
+        );
+        let body = self.ui_nodes(&w.body);
+        self.scopes.pop();
+        Some(Some(UiNode::Walk(UiWalk {
+            reactive: w.reactive,
+            count,
+            index,
+            bind: Some(bind),
+            body,
+        })))
+    }
+
     /// Try lowering `w` as a keyed `walk` over a `ModelList<M>` field:
     /// `owner.items().entries() with entry by entry.0`, `owner.items().iter() with item`,
     /// or `owner.items() with item`. Returns `None` when `iterable` is not a
@@ -592,6 +759,12 @@ impl FnCx<'_, '_> {
             other => (other, false),
         };
         // Probe without emitting errors if it is not a `ModelList` at all.
+        if matches!(
+            list_syn,
+            syn::Expr::Index(ix) if matches!(ix.index.as_ref(), syn::Expr::Range(_))
+        ) {
+            return None;
+        }
         let prev_diags = self.cx.diags.error_count();
         let list_expr = self.expr(list_syn, None);
         let list_ty = self.shallow(&list_expr.ty);
@@ -938,8 +1111,28 @@ impl FnCx<'_, '_> {
                     };
                 if is_singleton_model {
                     // The module's one instance of the model, which
-                    // `name` reads itself.
-                    if !matches!(&value.kind, ExprKind::Local(_) | ExprKind::Error) {
+                    // `name` reads itself (passed directly, via `.clone()`,
+                    // or through an owned child getter).
+                    fn is_singleton_model_expr(e: &Expr) -> bool {
+                        match &e.kind {
+                            ExprKind::Local(_) | ExprKind::Error => true,
+                            ExprKind::Ref(false, inner) | ExprKind::Deref(inner) => {
+                                is_singleton_model_expr(inner)
+                            }
+                            ExprKind::Field(base, _) => is_singleton_model_expr(base),
+                            ExprKind::Block(b) => {
+                                b.stmts.iter().all(|s| match s {
+                                    Stmt::Let {
+                                        init: Some(init), ..
+                                    } => is_singleton_model_expr(init),
+                                    Stmt::Let { init: None, .. } => true,
+                                    _ => false,
+                                }) && b.tail.as_deref().is_some_and(is_singleton_model_expr)
+                            }
+                            _ => false,
+                        }
+                    }
+                    if !is_singleton_model_expr(&value) {
                         let at = self.span(&arg.expr);
                         self.push_diag(
                             Diagnostic::error(

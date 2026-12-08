@@ -201,7 +201,7 @@ impl FnCx<'_, '_> {
             }
         };
         match t {
-            Ty::Option(_) => {
+            Ty::Option(inner) => {
                 let x = quote::quote!(__mir_x);
                 match name {
                     "is_some" if want(0, self) => {
@@ -309,6 +309,44 @@ impl FnCx<'_, '_> {
                         let r = self.autoref(recv, true);
                         expand!(r, false, match #v { Some(x) => Some(x), None => None })
                     }
+                    "as_deref" if want(0, self) => {
+                        let r = self.autoref(recv, false);
+                        match self.shallow(inner) {
+                            Ty::String => {
+                                expand!(r, false, match #v { Some(x) => Some(x.as_str()), None => None })
+                            }
+                            Ty::Vec(_) => {
+                                expand!(r, false, match #v { Some(x) => Some(&x[..]), None => None })
+                            }
+                            Ty::Cow(_) => {
+                                expand!(r, false, match #v { Some(x) => Some(x.as_ref()), None => None })
+                            }
+                            Ty::Ref(false, _) => {
+                                expand!(r, false, match #v { Some(x) => Some(*x), None => None })
+                            }
+                            Ty::Ref(true, target) => match self.shallow(&target) {
+                                Ty::Str | Ty::Slice(_) => {
+                                    expand!(r, false, match #v { Some(x) => Some(&**x), None => None })
+                                }
+                                _ => {
+                                    expand!(r, false, match #v { Some(x) => Some(&**x), None => None })
+                                }
+                            },
+                            _ => None,
+                        }
+                    }
+                    "as_deref_mut" if want(0, self) => {
+                        let r = self.autoref(recv, true);
+                        match self.shallow(inner) {
+                            Ty::Vec(_) => {
+                                expand!(r, false, match #v { Some(x) => Some(&mut x[..]), None => None })
+                            }
+                            Ty::Ref(true, _) => {
+                                expand!(r, false, match #v { Some(x) => Some(&mut **x), None => None })
+                            }
+                            _ => None,
+                        }
+                    }
                     "take" if want(0, self) => {
                         let r = self.autoref(recv, true);
                         expand!(r, false, { let old = *#v; *#v = None; old })
@@ -337,7 +375,7 @@ impl FnCx<'_, '_> {
                     _ => None,
                 }
             }
-            Ty::Result(..) => {
+            Ty::Result(ok, _) => {
                 let x = quote::quote!(__mir_x);
                 match name {
                     "is_ok" if want(0, self) => {
@@ -409,6 +447,43 @@ impl FnCx<'_, '_> {
                     "as_ref" if want(0, self) => {
                         let r = self.autoref(recv, false);
                         expand!(r, false, match #v { Ok(x) => Ok(x), Err(e) => Err(e) })
+                    }
+                    "as_mut" if want(0, self) => {
+                        let r = self.autoref(recv, true);
+                        expand!(r, false, match #v { Ok(x) => Ok(x), Err(e) => Err(e) })
+                    }
+                    "as_deref" if want(0, self) => {
+                        let r = self.autoref(recv, false);
+                        match self.shallow(ok) {
+                            Ty::String => {
+                                expand!(r, false, match #v { Ok(x) => Ok(x.as_str()), Err(e) => Err(e) })
+                            }
+                            Ty::Vec(_) => {
+                                expand!(r, false, match #v { Ok(x) => Ok(&x[..]), Err(e) => Err(e) })
+                            }
+                            Ty::Cow(_) => {
+                                expand!(r, false, match #v { Ok(x) => Ok(x.as_ref()), Err(e) => Err(e) })
+                            }
+                            Ty::Ref(false, _) => {
+                                expand!(r, false, match #v { Ok(x) => Ok(*x), Err(e) => Err(e) })
+                            }
+                            Ty::Ref(true, _) => {
+                                expand!(r, false, match #v { Ok(x) => Ok(&**x), Err(e) => Err(e) })
+                            }
+                            _ => None,
+                        }
+                    }
+                    "as_deref_mut" if want(0, self) => {
+                        let r = self.autoref(recv, true);
+                        match self.shallow(ok) {
+                            Ty::Vec(_) => {
+                                expand!(r, false, match #v { Ok(x) => Ok(&mut x[..]), Err(e) => Err(e) })
+                            }
+                            Ty::Ref(true, _) => {
+                                expand!(r, false, match #v { Ok(x) => Ok(&mut **x), Err(e) => Err(e) })
+                            }
+                            _ => None,
+                        }
                     }
                     "copied" | "cloned" if want(0, self) => {
                         expand!(recv, false, match #v { Ok(x) => Ok(*x), Err(e) => Err(e) })

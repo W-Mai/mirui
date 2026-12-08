@@ -30,6 +30,7 @@ pub(crate) struct PendingClosure {
     params: Vec<Ty>,
     ret: Ty,
     body: Body,
+    model: Option<crate::hir::DefId>,
 }
 
 /// A lifted closure in its caller: statements storing its environment, its
@@ -179,7 +180,7 @@ impl FnCx<'_, '_> {
                 self.mismatch(self.span(t), &ret, &declared);
             }
         }
-        let lifted = self.lift_closure(c, &arg_tys, ret, true, true);
+        let lifted = self.lift_closure(c, &arg_tys, ret, true, true, None);
         closures.captures.extend(lifted.captures.iter().cloned());
         let pair_ty = Ty::Tuple(vec![lifted.fn_ptr.ty.clone(), lifted.env.ty.clone()]);
         Some(lifted.wrap(ExprKind::Tuple, pair_ty, span))
@@ -196,6 +197,7 @@ impl FnCx<'_, '_> {
         ret: Ty,
         native: bool,
         env: bool,
+        model: Option<crate::hir::DefId>,
     ) -> Lifted {
         let span = self.span(c);
         let move_captures = c.capture.is_some();
@@ -342,18 +344,32 @@ impl FnCx<'_, '_> {
         // Without captures and without `env`, a plain function (a closure
         // coerced to a `fn` pointer); its unused environment local stays.
         let with_env = env || !captured.is_empty();
-        let lifted_params: Vec<LocalId> = with_env
-            .then_some(LocalId(0))
-            .into_iter()
-            .chain(params.iter().map(|p| LocalId(1 + p.0 - start)))
-            .collect();
-        let id = self.cx.reserve_closure_fn();
-        let mut fn_params = if with_env {
-            vec![env_param_ty.clone()]
+        let (lifted_params, fn_params) = if model.is_some() {
+            // A lifted `model.update` transaction takes `self: &mut Model` as
+            // parameter 0 (so codegen recognises `model_receiver` and emits
+            // `ModelCommit`), followed by the environment when it captures.
+            let mut lp: Vec<LocalId> = params.iter().map(|p| LocalId(1 + p.0 - start)).collect();
+            let mut fp = wire_tys;
+            if !captured.is_empty() {
+                lp.push(LocalId(0));
+                fp.push(env_param_ty.clone());
+            }
+            (lp, fp)
         } else {
-            Vec::new()
+            let lp: Vec<LocalId> = with_env
+                .then_some(LocalId(0))
+                .into_iter()
+                .chain(params.iter().map(|p| LocalId(1 + p.0 - start)))
+                .collect();
+            let mut fp = if with_env {
+                vec![env_param_ty.clone()]
+            } else {
+                Vec::new()
+            };
+            fp.extend(wire_tys);
+            (lp, fp)
         };
-        fn_params.extend(wire_tys);
+        let id = self.cx.reserve_closure_fn();
         self.closures.push(PendingClosure {
             id,
             params: fn_params.clone(),
@@ -363,6 +379,7 @@ impl FnCx<'_, '_> {
                 locals,
                 value: body,
             },
+            model,
         });
 
         // The function pointer and `&env` in the caller.
@@ -507,7 +524,7 @@ impl FnCx<'_, '_> {
                     ret,
                     body: c.body,
                     is_const: false,
-                    model: None,
+                    model: c.model,
                     public: false,
                     system: false,
                     compose: false,
@@ -1071,7 +1088,7 @@ impl FnCx<'_, '_> {
         };
         // Built once, so its instances can be laid out.
         let _ = self.cx.adt(cs);
-        let mut lifted = self.lift_closure(c, &arg_tys, ret, false, true);
+        let mut lifted = self.lift_closure(c, &arg_tys, ret, false, true, None);
         self.last_closure = Some((
             c.capture.is_some(),
             lifted.captures.iter().map(|p| p.local).collect(),
@@ -1112,7 +1129,7 @@ impl FnCx<'_, '_> {
             );
             return err_expr(span);
         }
-        let lifted = self.lift_closure(c, &ps, ret, false, false);
+        let lifted = self.lift_closure(c, &ps, ret, false, false, None);
         if !lifted.captures.is_empty() {
             self.error(
                 codes::TYPE_MISMATCH,
@@ -1249,5 +1266,176 @@ impl FnCx<'_, '_> {
                 self.vars.unify(&var, &t);
             }
         }
+    }
+
+    /// Lift a concrete described framework function or method used as a value
+    /// (e.g. `let rgb = Color::rgb;`, `.map(Color::from_hex)`) into a
+    /// zero-capture wrapper function returning a plain `fn(...) -> R` pointer.
+    pub(super) fn native_fn_value(
+        &mut self,
+        owner: Option<&Ty>,
+        namespace: &'static str,
+        id: u16,
+        item: mirui_schema::api::CallableRef,
+        span: Span,
+    ) -> Option<Expr> {
+        if self.in_const {
+            return None;
+        }
+        let desc = match item {
+            mirui_schema::api::CallableRef::Fn { item, .. }
+            | mirui_schema::api::CallableRef::Method { item, .. } => item,
+            _ => return None,
+        };
+        if !desc.erased.is_empty() {
+            return None;
+        }
+        fn is_concrete(tr: &TyRef) -> bool {
+            match tr {
+                TyRef::Closure(..)
+                | TyRef::Generic(_)
+                | TyRef::Param(_)
+                | TyRef::Into(_)
+                | TyRef::IntoIter(_) => false,
+                TyRef::Option(t)
+                | TyRef::Slice(t)
+                | TyRef::Ref(t)
+                | TyRef::RefMut(t)
+                | TyRef::Vec(t)
+                | TyRef::BoundedVec(t, _)
+                | TyRef::Cow(t)
+                | TyRef::Array(t, _) => is_concrete(t),
+                TyRef::Result(a, b) => is_concrete(a) && is_concrete(b),
+                TyRef::Tuple(ts) => ts.iter().all(is_concrete),
+                TyRef::FnPtr(ps, r) => ps.iter().all(is_concrete) && is_concrete(r),
+                _ => true,
+            }
+        }
+        if !desc.params.iter().all(|p| is_concrete(&p.ty)) || !is_concrete(&desc.ret) {
+            return None;
+        }
+        let mut param_tys = Vec::with_capacity(desc.params.len() + 1);
+        match desc.receiver {
+            Receiver::None => {}
+            Receiver::Value => param_tys.push(owner?.clone()),
+            Receiver::Ref => param_tys.push(Ty::Ref(false, Box::new(owner?.clone()))),
+            Receiver::RefMut => param_tys.push(Ty::Ref(true, Box::new(owner?.clone()))),
+        }
+        for p in desc.params {
+            param_tys.push(self.cx.ty_from_ref(&p.ty, span));
+        }
+        let ret = self.cx.ty_from_ref(&desc.ret, span);
+        if param_tys.iter().any(|t| matches!(t, Ty::Error)) || matches!(ret, Ty::Error) {
+            return None;
+        }
+        let mut locals = Vec::with_capacity(param_tys.len());
+        let mut lifted_params = Vec::with_capacity(param_tys.len());
+        let mut args = Vec::with_capacity(param_tys.len());
+        for (i, ty) in param_tys.iter().enumerate() {
+            let local = LocalId(i as u32);
+            locals.push(LocalDecl {
+                name: format!("__p{i}"),
+                ty: ty.clone(),
+                mutable: false,
+                span,
+            });
+            lifted_params.push(local);
+            args.push(mk(ExprKind::Local(local), ty.clone(), span));
+        }
+        let body = mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace,
+                    id,
+                    item,
+                },
+                args,
+            },
+            ret.clone(),
+            span,
+        );
+        let fid = self.cx.reserve_closure_fn();
+        self.closures.push(PendingClosure {
+            id: fid,
+            params: param_tys.clone(),
+            ret: ret.clone(),
+            body: Body {
+                params: lifted_params,
+                locals,
+                value: body,
+            },
+            model: None,
+        });
+        let fn_ty = Ty::FnPtr(param_tys, Box::new(ret));
+        Some(mk(ExprKind::FnPtr(fid), fn_ty, span))
+    }
+
+    /// Lift `model.update(|m| ...)` into a mutating method of `model` so VM
+    /// execution runs it inside a native model-update transaction and commits
+    /// field writes (`Op::ModelCommit`) on return.
+    pub(super) fn lift_model_update(
+        &mut self,
+        model: crate::hir::DefId,
+        recv_mut: Expr,
+        arg: &syn::Expr,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let mut inner = arg;
+        while let syn::Expr::Paren(p) = inner {
+            inner = &p.expr;
+        }
+        let synth;
+        let c = match inner {
+            syn::Expr::Closure(c) => c,
+            other => {
+                let sp = syn::spanned::Spanned::span(other);
+                synth = syn::parse_quote_spanned!(sp=> |__mirui_model| (#other)(__mirui_model));
+                let syn::Expr::Closure(c) = &synth else {
+                    unreachable!("closure syntax");
+                };
+                c
+            }
+        };
+        if c.inputs.len() != 1 {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                self.span(c),
+                format!(
+                    "expected a closure taking 1 argument, found {}",
+                    c.inputs.len()
+                ),
+            );
+            return err_expr(span);
+        }
+        let self_ty = Ty::Ref(true, Box::new(Ty::Adt(model)));
+        let ret = expected.cloned().unwrap_or_else(|| self.vars.general());
+        let lifted = self.lift_closure(c, &[self_ty], ret.clone(), false, false, Some(model));
+        let ExprKind::FnPtr(fid) = lifted.fn_ptr.kind else {
+            return err_expr(span);
+        };
+        let mut args = vec![recv_mut];
+        if !lifted.stmts.is_empty() {
+            args.push(lifted.env);
+        }
+        let call = mk(
+            ExprKind::Call {
+                callee: Callee::Fn(fid),
+                args,
+            },
+            ret.clone(),
+            span,
+        );
+        if lifted.stmts.is_empty() {
+            return call;
+        }
+        mk(
+            ExprKind::Block(Block {
+                stmts: lifted.stmts,
+                tail: Some(Box::new(call)),
+            }),
+            ret,
+            span,
+        )
     }
 }

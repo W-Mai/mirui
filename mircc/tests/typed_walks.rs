@@ -138,7 +138,7 @@ fn walks_native_code_cannot_run_alike_are_rejected() {
             "`by` accepts only the loop variable",
         ),
         (
-            "let items = [1, 2]; ui! { Column () { walk items with a { View () } } }",
+            "ui! { Column () { walk 42 with a { View () } } }",
             "iterates an integer range",
         ),
         (

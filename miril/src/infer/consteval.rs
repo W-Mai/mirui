@@ -66,6 +66,7 @@ struct Interp<'c, 'a> {
     frames: Vec<Vec<Val>>,
     steps: u64,
     bodies: HashMap<FnId, std::rc::Rc<Body>>,
+    allow_statics: bool,
 }
 
 /// Evaluation stopped at a framework function the catalog cannot run at
@@ -94,11 +95,23 @@ pub(crate) fn eval_body(
     body: &Body,
     args: Vec<ConstValue>,
 ) -> Result<ConstValue, ConstEvalError> {
+    eval_body_with_statics(cx, body, args, false)
+}
+
+/// Evaluate `body` with `args`, optionally allowing reads of immutable `static`
+/// items (permitted in `static` initialisers, disallowed in `const`).
+pub(crate) fn eval_body_with_statics(
+    cx: &mut Cx<'_>,
+    body: &Body,
+    args: Vec<ConstValue>,
+    allow_statics: bool,
+) -> Result<ConstValue, ConstEvalError> {
     let mut it = Interp {
         cx,
         frames: Vec::new(),
         steps: 0,
         bodies: HashMap::new(),
+        allow_statics,
     };
     let args = args.into_iter().map(from_const).collect();
     match it.run(body, args) {
@@ -478,7 +491,15 @@ impl Interp<'_, '_> {
                 Some((_, v)) => from_const(v),
                 None => return fail(sp, "constant could not be evaluated"),
             },
-            ExprKind::Static(_) => return fail(sp, "statics cannot be read in constants"),
+            ExprKind::Static(id) => {
+                if !self.allow_statics {
+                    return fail(sp, "statics cannot be read in constants");
+                }
+                match self.cx.const_value(*id) {
+                    Some((_, v)) => from_const(v),
+                    None => return fail(sp, "static could not be evaluated"),
+                }
+            }
             ExprKind::FnPtr(f) => Val::Fn(*f),
             ExprKind::Unary(op, x) => {
                 let v = self.expr(x)?;
@@ -581,6 +602,12 @@ impl Interp<'_, '_> {
                     }
                     _ => return fail(sp, "sub-slicing is only supported on arrays in constants"),
                 }
+            }
+            ExprKind::Ref(false, x) if matches!(x.kind, ExprKind::Deref(_)) => {
+                let ExprKind::Deref(inner) = &x.kind else {
+                    unreachable!()
+                };
+                self.expr(inner)?
             }
             ExprKind::Ref(_, x) => Val::Ptr(self.place(x)?),
             ExprKind::Unsize(x) => self.expr(x)?,
@@ -1091,7 +1118,7 @@ impl Interp<'_, '_> {
                 namespace,
                 id,
                 item,
-            } => self.native(namespace, *id, item, args, sp),
+            } => self.native(namespace, *id, item, args, ret, sp),
             Callee::Intrinsic(name) => {
                 let ty = ret.clone();
                 let float = |name: &str| -> Option<f64> {
@@ -1146,8 +1173,21 @@ impl Interp<'_, '_> {
         id: u16,
         item: &CallableRef,
         args: Vec<Val>,
+        ret: &Ty,
         sp: Span,
     ) -> R<Val> {
+        if let CallableRef::Method { item, .. } | CallableRef::Fn { item, .. } = item
+            && !item.caps.is_pure()
+        {
+            return fail(
+                sp,
+                format!(
+                    "`{}` needs the running app (World, IO, events or native objects), so it \
+                     cannot run in a constant; compute the value at run time, for example in `new()`",
+                    item.name
+                ),
+            );
+        }
         // A `&mut self` method returns the updated receiver, which is
         // written back to the place the receiver borrows.
         let write_back = match (item, args.first()) {
@@ -1176,7 +1216,16 @@ impl Interp<'_, '_> {
                     ConstNative::Float(f) => Val::Float(f),
                     ConstNative::Char(c) => Val::Char(c),
                     ConstNative::Str(s) => Val::Str(s),
-                    ConstNative::Raw(slots) => Val::Native(slots),
+                    ConstNative::Raw(slots) => match ret {
+                        Ty::Option(_) if !slots.is_empty() => {
+                            if slots[0].data == 0 {
+                                Val::Agg(Some(0), Vec::new())
+                            } else {
+                                Val::Agg(Some(1), vec![Val::Native(slots[1..].to_vec())])
+                            }
+                        }
+                        _ => Val::Native(slots),
+                    },
                 };
                 match write_back {
                     Some(p) => {

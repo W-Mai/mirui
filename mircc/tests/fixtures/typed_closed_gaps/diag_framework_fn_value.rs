@@ -1,11 +1,11 @@
-// Using a framework function as a value is rejected by design with M0314 and
-// an actionable closure-wrapper help.
+// Using a non-concrete framework function (taking `impl Into<...>`) as a value
+// is rejected with M0314 and an actionable closure-wrapper help.
 // expect-errors: 1
 // help-contains: wrap the call in a closure
-use mirui::types::Fixed;
+use mirui::prelude::ThemeId;
 
 pub fn probe() -> i32 {
-    let f = Fixed::from_int;
+    let f = ThemeId::from_owned;
     let _ = f;
     0
 }

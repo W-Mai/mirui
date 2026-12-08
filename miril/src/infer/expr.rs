@@ -407,10 +407,22 @@ pub(crate) fn lower_const_body(
     expr: &syn::Expr,
     expected: Option<Ty>,
 ) -> Option<Body> {
+    lower_const_body_with(cx, module, self_ty, file, expr, expected, true)
+}
+
+pub(crate) fn lower_const_body_with(
+    cx: &mut Cx<'_>,
+    module: DefId,
+    self_ty: Option<Ty>,
+    file: FileId,
+    expr: &syn::Expr,
+    expected: Option<Ty>,
+    in_const: bool,
+) -> Option<Body> {
     let before = cx.diags.error_count();
     let ret = expected.clone().unwrap_or(Ty::Error);
     let mut f = FnCx::new(cx, module, file, self_ty, ret);
-    f.in_const = true;
+    f.in_const = in_const;
     f.scopes.push(Vec::new());
     let mut value = f.expr(expr, expected.as_ref());
     if let Some(t) = &expected {
@@ -4513,7 +4525,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     },
                     DefKind::Static => match self.cx.const_value(id) {
                         Some((ty, _)) => mk(ExprKind::Static(id), ty, span),
-                        None => err_expr(span),
+                        None => match self.cx.const_inline(id) {
+                            Some(body) => self.inline_body(body),
+                            None => err_expr(span),
+                        },
                     },
                     DefKind::Fn => {
                         let gargs: Vec<Ty> = self
@@ -4609,7 +4624,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         )
                     }
                     _ => {
-                        let _ = owner;
+                        if let Some(e) = self.native_fn_value(Some(&owner), ns, id, item, span) {
+                            return e;
+                        }
                         self.framework_fn_value(path, span);
                         err_expr(span)
                     }
@@ -4637,7 +4654,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     Some(item @ mirui_schema::api::CallableRef::ModuleConst { .. }) => {
                         self.native_call(ns, id, item, None, &[], span)
                     }
-                    _ => {
+                    Some(item) => {
+                        if let Some(e) = self.native_fn_value(None, ns, id, item, span) {
+                            return e;
+                        }
+                        self.framework_fn_value(path, span);
+                        err_expr(span)
+                    }
+                    None => {
                         self.framework_fn_value(path, span);
                         err_expr(span)
                     }
@@ -4759,17 +4783,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
             if s.fields.is_empty() {
                 return self.expr(rest, Some(&ty));
             }
+            let base = self.expr_coerce(rest, &ty);
             let t = self.fresh_ident("fields");
             let sets = s.fields.iter().map(|f| {
                 let (m, e) = (&f.member, &f.expr);
                 quote::quote!(#t.#m = #e;)
             });
             let block: syn::Expr = syn::parse_quote!({
-                let mut #t = #rest;
                 #(#sets)*
                 #t
             });
-            return self.expr(&block, Some(&ty));
+            return self.with_bindings(vec![(t, base, true)], &block, Some(&ty), span);
         }
         let fields: Vec<FieldDef> = match &ty {
             Ty::Adt(_) | Ty::Generic(..) => match self.cx.adt_of(&ty) {

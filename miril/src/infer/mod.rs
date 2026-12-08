@@ -2110,9 +2110,10 @@ impl<'a> Cx<'a> {
             _ => return None,
         };
         let ty = self.lower_ty(def.module, self_ty.as_ref(), ty_syn, def.file, None);
-        if def.kind == DefKind::Const
-            && let Some(e) = expr
-            && let Some(inline) = self.inline_const(def.module, self_ty.as_ref(), e, def.file, &ty)
+        let is_static = def.kind == DefKind::Static;
+        if let Some(e) = expr
+            && let Some(inline) =
+                self.inline_const(def.module, self_ty.as_ref(), e, def.file, &ty, is_static)
         {
             self.consts.insert(id, ConstState::Inline(inline));
             return None;
@@ -2120,7 +2121,14 @@ impl<'a> Cx<'a> {
         let def = self.krate.def(id);
         let result = match expr {
             Some(e) => self
-                .eval_const_expr(def.module, self_ty.as_ref(), e, def.file, Some(ty.clone()))
+                .eval_const_expr_in(
+                    def.module,
+                    self_ty.as_ref(),
+                    e,
+                    def.file,
+                    Some(ty.clone()),
+                    is_static,
+                )
                 .map(|v| (ty.clone(), v)),
             None => None,
         };
@@ -2156,6 +2164,7 @@ impl<'a> Cx<'a> {
         expr: &syn::Expr,
         file: FileId,
         ty: &Ty,
+        allow_statics: bool,
     ) -> Option<crate::thir::Body> {
         let mut probe = Diagnostics::default();
         std::mem::swap(&mut probe, &mut self.diags);
@@ -2163,8 +2172,25 @@ impl<'a> Cx<'a> {
             expr::lower_const_body(self, module, self_ty.cloned(), file, expr, Some(ty.clone()));
         std::mem::swap(&mut probe, &mut self.diags);
         let body = body?;
-        match consteval::eval_body(self, &body, Vec::new()) {
-            Err(err) if err.message == consteval::NATIVE_CALL => Some(body),
+        match consteval::eval_body_with_statics(self, &body, Vec::new(), allow_statics) {
+            Err(err) if err.message == consteval::NATIVE_CALL => {
+                // Re-lower with `in_const = false` so `&[..]` arguments inside
+                // inlined runtime framework calls (e.g. `Path::from_static(&[..])`
+                // from `path!`) promote to `'static` constant data (`ConstRef`).
+                let mut probe2 = Diagnostics::default();
+                std::mem::swap(&mut probe2, &mut self.diags);
+                let promoted = expr::lower_const_body_with(
+                    self,
+                    module,
+                    self_ty.cloned(),
+                    file,
+                    expr,
+                    Some(ty.clone()),
+                    false,
+                );
+                std::mem::swap(&mut probe2, &mut self.diags);
+                promoted.or(Some(body))
+            }
             _ => None,
         }
     }
@@ -2214,8 +2240,20 @@ impl<'a> Cx<'a> {
         file: FileId,
         expected: Option<Ty>,
     ) -> Option<ConstValue> {
+        self.eval_const_expr_in(module, self_ty, expr, file, expected, false)
+    }
+
+    fn eval_const_expr_in(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        expr: &syn::Expr,
+        file: FileId,
+        expected: Option<Ty>,
+        allow_statics: bool,
+    ) -> Option<ConstValue> {
         let body = expr::lower_const_body(self, module, self_ty.cloned(), file, expr, expected)?;
-        match consteval::eval_body(self, &body, Vec::new()) {
+        match consteval::eval_body_with_statics(self, &body, Vec::new(), allow_statics) {
             Ok(v) => Some(v),
             Err(err) if err.message.is_empty() => None,
             Err(err) => {

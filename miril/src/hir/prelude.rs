@@ -585,6 +585,53 @@ impl {ty} {{
         {bits}
     }}
     pub const fn is_power_of_two(self) -> bool {{ self > 0 && (self & (self - 1)) == 0 }}
+    pub const fn checked_ilog2(self) -> Option<u32> {{
+        if self < 1 {{ None }} else {{ Some({bits} - 1 - self.leading_zeros()) }}
+    }}
+    pub const fn ilog2(self) -> u32 {{
+        match self.checked_ilog2() {{
+            Some(v) => v,
+            None => panic!("argument of integer logarithm must be positive"),
+        }}
+    }}
+    pub const fn checked_ilog10(self) -> Option<u32> {{
+        if self < 1 {{
+            None
+        }} else {{
+            let mut n = 0u32;
+            let mut v = self;
+            while v >= 10 {{
+                v = v / 10;
+                n += 1;
+            }}
+            Some(n)
+        }}
+    }}
+    pub const fn ilog10(self) -> u32 {{
+        match self.checked_ilog10() {{
+            Some(v) => v,
+            None => panic!("argument of integer logarithm must be positive"),
+        }}
+    }}
+    pub const fn checked_ilog(self, base: {ty}) -> Option<u32> {{
+        if self < 1 || base < 2 {{
+            None
+        }} else {{
+            let mut n = 0u32;
+            let mut v = self;
+            while v >= base {{
+                v = v / base;
+                n += 1;
+            }}
+            Some(n)
+        }}
+    }}
+    pub const fn ilog(self, base: {ty}) -> u32 {{
+        match self.checked_ilog(base) {{
+            Some(v) => v,
+            None => panic!("argument of integer logarithm must be positive"),
+        }}
+    }}
     pub const fn abs_diff(self, other: {ty}) -> {uty} {{
         if self < other {{ (other as {uty}).wrapping_sub(self as {uty}) }} else {{ (self as {uty}).wrapping_sub(other as {uty}) }}
     }}

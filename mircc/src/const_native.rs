@@ -263,6 +263,15 @@ impl<'a> ConstCatalog<'a> {
             | TyRef::Usize
             | TyRef::F32
             | TyRef::Str => 1,
+            TyRef::I64 | TyRef::U64 | TyRef::F64 => 2,
+            TyRef::Ref(TyRef::Named(p)) if p.namespace == "mirui" && p.name == "Easing" => 1,
+            TyRef::Option(t) => 1 + self.field_width(t)?,
+            TyRef::Result(a, b) => 1 + self.field_width(a)?.max(self.field_width(b)?),
+            TyRef::Tuple(ts) => ts
+                .iter()
+                .map(|t| self.field_width(t))
+                .sum::<Option<usize>>()?,
+            TyRef::Array(t, n) => self.field_width(t)?.checked_mul(*n as usize)?,
             TyRef::Into(t) => return self.width(t),
             _ => return None,
         })
@@ -315,12 +324,38 @@ impl<'a> ConstCatalog<'a> {
             (TyRef::U8 | TyRef::U16 | TyRef::U32 | TyRef::Usize, ConstNative::Int(n)) => {
                 Val::u32(u32::try_from(*n).ok()?)
             }
+            (TyRef::I64, ConstNative::Int(n)) => {
+                let bits = i64::try_from(*n).ok()? as u64;
+                out.push(Val::word(bits as u32));
+                out.push(Val::word((bits >> 32) as u32));
+                return Some(());
+            }
+            (TyRef::U64, ConstNative::Int(n)) => {
+                let bits = u64::try_from(*n).ok()?;
+                out.push(Val::word(bits as u32));
+                out.push(Val::word((bits >> 32) as u32));
+                return Some(());
+            }
+            (TyRef::F64, ConstNative::Float(f)) => {
+                let bits = f.to_bits();
+                out.push(Val::word(bits as u32));
+                out.push(Val::word((bits >> 32) as u32));
+                return Some(());
+            }
             (TyRef::F32, ConstNative::Float(f)) => Val::f32(*f as f32),
             (TyRef::Str, ConstNative::Str(s)) => {
                 cx.strings.push(s.clone());
                 str_slot(cx.strings.len() - 1)
             }
-            (TyRef::Named(_), ConstNative::Raw(slots)) if Some(slots.len()) == self.width(ty) => {
+            (
+                TyRef::Named(_)
+                | TyRef::Ref(_)
+                | TyRef::Option(_)
+                | TyRef::Result(..)
+                | TyRef::Tuple(_)
+                | TyRef::Array(..),
+                ConstNative::Raw(slots),
+            ) if Some(slots.len()) == self.width(ty) => {
                 out.extend(slots.iter().copied().map(val));
                 return Some(());
             }
@@ -344,13 +379,36 @@ impl<'a> ConstCatalog<'a> {
             TyRef::U8 | TyRef::U16 | TyRef::U32 | TyRef::Usize => {
                 ConstNative::Int(i128::from(one()?.as_u32().ok()?))
             }
+            TyRef::I64 => {
+                let lo = ConstAbi::get_word(*slots.first()?)?;
+                let hi = ConstAbi::get_word(*slots.get(1)?)?;
+                let bits = u64::from(lo) | (u64::from(hi) << 32);
+                ConstNative::Int(i128::from(bits as i64))
+            }
+            TyRef::U64 => {
+                let lo = ConstAbi::get_word(*slots.first()?)?;
+                let hi = ConstAbi::get_word(*slots.get(1)?)?;
+                let bits = u64::from(lo) | (u64::from(hi) << 32);
+                ConstNative::Int(i128::from(bits))
+            }
+            TyRef::F64 => {
+                let lo = ConstAbi::get_word(*slots.first()?)?;
+                let hi = ConstAbi::get_word(*slots.get(1)?)?;
+                let bits = u64::from(lo) | (u64::from(hi) << 32);
+                ConstNative::Float(f64::from_bits(bits))
+            }
             TyRef::F32 => ConstNative::Float(f64::from(one()?.as_f32().ok()?)),
             TyRef::Str => {
                 let slot = one()?;
                 (slot.tag == STR_TAG).then_some(())?;
                 ConstNative::Str(cx.strings.get(slot.data as usize)?.clone())
             }
-            TyRef::Named(_) => ConstNative::Raw(slots.iter().copied().map(raw).collect()),
+            TyRef::Named(_)
+            | TyRef::Ref(_)
+            | TyRef::Option(_)
+            | TyRef::Result(..)
+            | TyRef::Tuple(_)
+            | TyRef::Array(..) => ConstNative::Raw(slots.iter().copied().map(raw).collect()),
             _ => return None,
         })
     }
@@ -370,11 +428,22 @@ impl ApiCatalog for ConstCatalog<'_> {
     ) -> Option<Result<ConstNative, String>> {
         let (_, thunks) = self.linked.iter().find(|(ns, _)| *ns == namespace)?;
         let thunk = thunks.get(usize::from(id))?;
-        // Parameter and result types; only `const` callables run here.
+        let needs_app = |name: &str| {
+            format!(
+                "`{name}` needs the running app (World, IO, events or native objects), so it \
+                 cannot run in a constant; compute the value at run time, for example in `new()`"
+            )
+        };
+        if let CallableRef::Method { item, .. } | CallableRef::Fn { item, .. } = item
+            && !item.caps.is_pure()
+        {
+            return Some(Err(needs_app(item.name)));
+        }
+        // Parameter and result types; only `const` callables (and immutable
+        // framework statics whose value crosses as plain data, e.g. `ease::OUT_CUBIC`)
+        // run here.
         let (name, params, ret): (&str, Vec<TyRef>, TyRef) = match item {
-            CallableRef::Const { item, .. } | CallableRef::ModuleConst { item, .. }
-                if !item.is_static =>
-            {
+            CallableRef::Const { item, .. } | CallableRef::ModuleConst { item, .. } => {
                 (item.name, Vec::new(), item.ty)
             }
             CallableRef::Method { owner, item } if item.is_const => {
@@ -394,17 +463,6 @@ impl ApiCatalog for ConstCatalog<'_> {
         };
         if params.len() != args.len() {
             return None;
-        }
-        let needs_app = |name: &str| {
-            format!(
-                "`{name}` needs the running app (World, IO, events or native objects), so it \
-                 cannot run in a constant; compute the value at run time, for example in `new()`"
-            )
-        };
-        if let CallableRef::Method { item, .. } | CallableRef::Fn { item, .. } = item
-            && !item.caps.is_pure()
-        {
-            return Some(Err(needs_app(name)));
         }
         // A `&mut self` method writes its updated receiver to the first
         // result slots; with no result of its own that is the value returned.

@@ -414,6 +414,27 @@ impl FnCx<'_, '_> {
                         span,
                     );
                 }
+                // `model.read(|m| ...)` and `model.update(|m| ...)` on a
+                // module `#[model]` handle or owned child model.
+                if let Ty::Adt(id) = &t
+                    && matches!(name, "read" | "update")
+                    && args.len() == 1
+                    && self.cx.adt(*id).is_some_and(|a| a.is_model)
+                {
+                    if name == "update" {
+                        let r = self.reborrow(cur, true);
+                        return self.lift_model_update(*id, r, args[0], expected, span);
+                    }
+                    let r = self.reborrow(cur, false);
+                    let tmp = self.fresh_ident("model");
+                    let sp = proc_macro2::Span::call_site();
+                    return match super::builtin::inline_call(args[0], &[quote::quote!(#tmp)], sp) {
+                        Ok(body) => {
+                            self.with_bindings(vec![(tmp, r, false)], &body, expected, span)
+                        }
+                        Err(msg) => self.closure_arg_error(span, msg),
+                    };
+                }
                 if let Ty::Extern(x) = &t
                     && let Some(entry) = self.cx.extern_method(x, name)
                 {
