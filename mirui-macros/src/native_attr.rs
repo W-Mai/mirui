@@ -4387,6 +4387,12 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
 /// A fragment whose codecs are checked where a manifest lists it: the marker
 /// is generic over `__G` (defaulting to `()`), and every type that crosses
 /// the boundary is a `Defer<__G, T>: Deferred<Value = T>` bound.
+struct DeferredBounds<'a> {
+    types: &'a [Type],
+    handles: &'a [Type],
+    props: &'a [Type],
+}
+
 fn deferred_fragment(
     marker: &Ident,
     desc_ty: TokenStream,
@@ -4396,17 +4402,50 @@ fn deferred_fragment(
     handles: &[Type],
     inherent: Vec<TokenStream>,
 ) -> TokenStream {
+    deferred_fragment_with_bounds(
+        marker,
+        desc_ty,
+        desc,
+        thunks,
+        DeferredBounds {
+            types,
+            handles,
+            props: &[],
+        },
+        inherent,
+    )
+}
+
+fn deferred_fragment_with_bounds(
+    marker: &Ident,
+    desc_ty: TokenStream,
+    desc: TokenStream,
+    thunks: Vec<(Ident, TokenStream)>,
+    bounds: DeferredBounds<'_>,
+    inherent: Vec<TokenStream>,
+) -> TokenStream {
     let p = p();
     let mut seen = std::collections::BTreeSet::new();
-    let mut preds: Vec<_> = types
+    let mut preds: Vec<_> = bounds
+        .types
         .iter()
         .filter(|t| seen.insert(quote!(#t).to_string()))
         .map(|t| quote!(#p::__private::Defer<__G, #t>: #p::__private::Deferred<Value = #t>))
         .collect();
     preds.extend(
-        handles.iter().map(
+        bounds.handles.iter().map(
             |t| quote!(#p::__private::Defer<__G, #t>: #p::__private::DeferredHandle<Value = #t>),
         ),
+    );
+    let mut prop_seen = std::collections::BTreeSet::new();
+    preds.extend(
+        bounds
+            .props
+            .iter()
+            .filter(|t| prop_seen.insert(quote!(#t).to_string()))
+            .map(
+                |t| quote!(#p::__private::Defer<__G, #t>: #p::__private::DeferredProp<Value = #t>),
+            ),
     );
     let thunk_items = thunks
         .iter()
@@ -4753,7 +4792,8 @@ pub(crate) enum ComposeArg {
 }
 
 /// Native side of `#[compose(export)]`: a mount callable taking the parent
-/// entity followed by the compose parameters and returning the mounted root.
+/// entity followed by the compose parameters and returning the mounted root,
+/// plus one `ComposePropSet` thunk per `prop!(T)` parameter.
 pub(crate) fn compose_export(
     func: &Ident,
     block: &syn::Block,
@@ -4763,50 +4803,174 @@ pub(crate) fn compose_export(
     let name = func.to_string();
     let mut descs = Vec::new();
     let mut types = Vec::new();
+    let mut prop_types = Vec::new();
     let mut slots = vec![quote!(1usize)];
     let mut decode = Vec::new();
     let mut call = Vec::new();
+    let mut attach_props = Vec::new();
+    let mut after_call = Vec::new();
+    let mut prop_thunks = Vec::new();
     for (i, (pname, arg)) in params.iter().enumerate() {
         let var = format_ident!("__p{}", i);
-        let ty = match arg {
-            ComposeArg::Value(t) | ComposeArg::Prop(t) => t.clone(),
-            ComposeArg::Model {
-                handle,
-                optional: false,
-            } => handle.clone(),
-            ComposeArg::Model {
-                handle,
-                optional: true,
-            } => syn::parse_quote!(::core::option::Option<#handle>),
-        };
-        let tr = match ty_ref_of(&ty, true) {
-            Ok(t) => t,
-            Err(e) => return e.into_compile_error(),
-        };
-        descs.push(quote!(#p::ParamDesc { name: #pname, ty: #tr }));
-        let (cd, sl) = (codec(&ty, true), slots_of(&ty, true));
-        slots.push(sl.clone());
-        decode.push(quote! {
-            let #var: #ty = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
-            __at += #sl;
-        });
         match arg {
-            ComposeArg::Model {
-                optional: false, ..
-            } => decode.push(quote! {
-                if !::mirui::core::model::ModelHandle::ready(&#var, false) {
-                    return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+            ComposeArg::Value(ty) if is_static_str(ty) => {
+                descs.push(quote!(#p::ParamDesc { name: #pname, ty: #p::TyRef::Str }));
+                slots.push(quote!(1usize));
+                decode.push(quote! {
+                    let #var: &'static str = __A::get_static_str(__cx, __args[__at], __at)?;
+                    __at += 1;
+                });
+                call.push(quote!(#var));
+            }
+            ComposeArg::Value(ty) if is_str_ref(ty) => {
+                descs.push(quote!(#p::ParamDesc { name: #pname, ty: #p::TyRef::Str }));
+                slots.push(quote!(1usize));
+                decode.push(quote! {
+                    let #var: ::mirui::__alloc::string::String =
+                        __A::lend_str(__cx, __args[__at])?;
+                    __at += 1;
+                });
+                call.push(quote!(&#var));
+                after_call.push(quote!(__A::recycle_str(__cx, #var);));
+            }
+            ComposeArg::Value(Type::Reference(r))
+                if r.lifetime.is_none() && r.mutability.is_none() && !borrows(&r.elem) =>
+            {
+                let inner = (*r.elem).clone();
+                let inner_tr = match ty_ref_of(&inner, true) {
+                    Ok(t) => t,
+                    Err(e) => return e.into_compile_error(),
+                };
+                descs.push(quote!(#p::ParamDesc {
+                    name: #pname,
+                    ty: #p::TyRef::Ref(&#inner_tr),
+                }));
+                let (cd, sl) = (codec(&inner, true), slots_of(&inner, true));
+                slots.push(sl.clone());
+                decode.push(quote! {
+                    let #var: #inner = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
+                });
+                call.push(quote!(&#var));
+                types.push(inner);
+            }
+            ComposeArg::Value(ty) if into_target(ty).is_some() => {
+                let target = into_target(ty).expect("checked");
+                let inner_tr = match ty_ref_of(&target, true) {
+                    Ok(t) => t,
+                    Err(e) => return e.into_compile_error(),
+                };
+                descs.push(quote!(#p::ParamDesc {
+                    name: #pname,
+                    ty: #p::TyRef::Into(&#inner_tr),
+                }));
+                let (cd, sl) = (codec(&target, true), slots_of(&target, true));
+                slots.push(sl.clone());
+                decode.push(quote! {
+                    let #var: #target = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
+                });
+                call.push(quote!(#var));
+                types.push(target);
+            }
+            ComposeArg::Value(ty) => {
+                let tr = match ty_ref_of(ty, true) {
+                    Ok(t) => t,
+                    Err(e) => return e.into_compile_error(),
+                };
+                descs.push(quote!(#p::ParamDesc { name: #pname, ty: #tr }));
+                let (cd, sl) = (codec(ty, true), slots_of(ty, true));
+                slots.push(sl.clone());
+                decode.push(quote! {
+                    let #var: #ty = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
+                });
+                call.push(quote!(#var));
+                types.push(ty.clone());
+            }
+            ComposeArg::Prop(ty) => {
+                let tr = match ty_ref_of(ty, true) {
+                    Ok(t) => t,
+                    Err(e) => return e.into_compile_error(),
+                };
+                descs.push(quote!(#p::ParamDesc {
+                    name: #pname,
+                    ty: #p::TyRef::Named(#p::TypePath {
+                        namespace: "mirui",
+                        name: "Prop",
+                        args: &[#tr],
+                    }),
+                }));
+                let (cd, sl) = (codec(ty, true), slots_of(ty, true));
+                let prop_cd =
+                    quote!(<#p::__private::Defer<__G, #ty> as #p::__private::DeferredProp>);
+                let sig_var = format_ident!("__sig{}", i);
+                let param_index = i as u16;
+                slots.push(sl.clone());
+                decode.push(quote! {
+                    let __init: #ty = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
+                    let (#var, #sig_var) = #prop_cd::make(__init);
+                });
+                attach_props.push(quote! {
+                    #p::__private::push_compose_prop(__world, __e, #param_index, #sig_var);
+                });
+                call.push(quote!(#var));
+                types.push(ty.clone());
+                prop_types.push(ty.clone());
+
+                let setter_ident = format_ident!("__prop_set_{}", i);
+                let setter_body = quote! {
+                    #p::__check_slots::<__A>(3usize + #sl, __args.len())?;
+                    #p::__check_slots::<__A>(1, __out.len())?;
+                    let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+                    let __mode = <#p::PropMode as #p::ApiValue>::read::<__A>(__cx, &__args[1..2], 1)?;
+                    let __slot = if __mode == #p::PropMode::BindInitial {
+                        0u32
+                    } else {
+                        <u32 as #p::ApiValue>::read::<__A>(__cx, &__args[2..3], 2)?
+                    };
+                    let __val: #ty = #cd::read::<__A>(__cx, &__args[3..3 + #sl], 3)?;
+                    let __world = __A::world_mut(__cx)?;
+                    let __out_slot = #prop_cd::set(__world, __e, #param_index, __mode, __slot, __val);
+                    <u32 as #p::ApiValue>::write::<__A>(__out_slot, __cx, __out)
+                };
+                prop_thunks.push((setter_ident, setter_body));
+            }
+            ComposeArg::Model { handle, optional } => {
+                let ty: Type = if *optional {
+                    syn::parse_quote!(::core::option::Option<#handle>)
+                } else {
+                    handle.clone()
+                };
+                let tr = match ty_ref_of(&ty, true) {
+                    Ok(t) => t,
+                    Err(e) => return e.into_compile_error(),
+                };
+                descs.push(quote!(#p::ParamDesc { name: #pname, ty: #tr }));
+                let (cd, sl) = (codec(&ty, true), slots_of(&ty, true));
+                slots.push(sl.clone());
+                decode.push(quote! {
+                    let #var: #ty = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
+                });
+                if *optional {
+                    decode.push(quote! {
+                        if #var.as_ref().is_some_and(|h| !::mirui::core::model::ModelHandle::ready(h, false)) {
+                            return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+                        }
+                    });
+                } else {
+                    decode.push(quote! {
+                        if !::mirui::core::model::ModelHandle::ready(&#var, false) {
+                            return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+                        }
+                    });
                 }
-            }),
-            ComposeArg::Model { optional: true, .. } => decode.push(quote! {
-                if #var.as_ref().is_some_and(|h| !::mirui::core::model::ModelHandle::ready(h, false)) {
-                    return Err(__A::trap(#p::NativeTrap::InvalidHandle));
-                }
-            }),
-            _ => {}
+                call.push(quote!(#var));
+                types.push(ty);
+            }
         }
-        call.push(quote!(#var));
-        types.push(ty);
     }
     let args = Args::default();
     let mut inherent = Vec::new();
@@ -4822,26 +4986,46 @@ pub(crate) fn compose_export(
         #[allow(unused_mut, unused_assignments)]
         let mut __at = 1usize;
         #(#decode)*
-        let __build = #func(#(#call),*);
-        let __world = __A::world_mut(__cx)?;
-        if !__world.is_alive(__parent) {
-            return Err(__A::trap(#p::NativeTrap::MissingComponent));
-        }
-        let __r = {
-            let mut __scope = ::mirui::__macro_support::new_scope(__world, __parent);
-            __build(&mut __scope)
+        let __e = {
+            let __build = #func(#(#call),*);
+            let __world = __A::world_mut(__cx)?;
+            if !__world.is_alive(__parent) {
+                return Err(__A::trap(#p::NativeTrap::MissingComponent));
+            }
+            let __before = #p::__private::child_count(__world, __parent);
+            let __e = {
+                let mut __scope = ::mirui::__macro_support::new_scope(__world, __parent);
+                __scope.__begin_composed_root();
+                let __r = __build(&mut __scope);
+                let __first = #p::__private::first_child_from(
+                    ::mirui::__macro_support::ScopeWorldAccess::__mirui_world(&mut __scope),
+                    __parent,
+                    __before,
+                );
+                let __root = #p::__private::ComposeOutput::entity(__r, __parent, __first);
+                __scope.__finish_composed_root(__root);
+                __root
+            };
+            #(#attach_props)*
+            __e
         };
-        let __e = #p::__private::ComposeOutput::entity(__r, __parent);
+        #(#after_call)*
         <#p::__private::Entity as #p::ApiValue>::write::<__A>(__e, __cx, __out)
     };
+    let mut thunks = Vec::with_capacity(1 + prop_thunks.len());
+    thunks.push((format_ident!("__mount"), body));
+    thunks.extend(prop_thunks);
     let marker = format_ident!("__native_compose_{}", func);
-    deferred_fragment(
+    deferred_fragment_with_bounds(
         &marker,
         quote!(#p::ComposeDesc),
         quote!(#p::ComposeDesc { name: #name, params: &[#(#descs),*] }),
-        vec![(format_ident!("__mount"), body)],
-        &types,
-        &[],
+        thunks,
+        DeferredBounds {
+            types: &types,
+            handles: &[],
+            props: &prop_types,
+        },
         inherent,
     )
 }
@@ -4852,7 +5036,8 @@ pub(crate) fn take_method_args(attrs: &mut Vec<Attribute>) -> Result<Args> {
 }
 
 /// Whether a compose parameter of type `ty` can be decoded from slots and
-/// passed by value (role macros such as `model!(T)` are owned handles).
+/// passed to the compose function (role macros such as `prop!(T)` and
+/// `model!(T)`, owned values, `&str`, plain `&T`, and `impl Into<T>`).
 pub(crate) fn compose_passable(ty: &Type) -> bool {
-    matches!(ty, Type::Macro(_)) || !borrows(ty)
+    matches!(ty, Type::Macro(_)) || is_static_str(ty) || passable(ty)
 }

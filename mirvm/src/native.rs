@@ -1190,6 +1190,9 @@ pub struct NativeRegistry {
     thunks: Vec<NativeThunk>,
     /// What each callable needs from the World, by thunk index.
     accesses: Vec<crate::Access>,
+    /// Capability bits declared by each callable that require an upfront check
+    /// before invoking the thunk (e.g. `Caps::IO`).
+    required_caps: Vec<Caps>,
     /// Whether `args[0]` is an `Entity` whose component the callable reads
     /// (`ComponentGet` or a read-only `ComponentField`).
     reads_entity_arg: Vec<bool>,
@@ -1261,6 +1264,10 @@ impl NativeRegistry {
         self.thunks.extend(thunks);
         self.accesses
             .extend(desc.callables().map(|(_, callable)| access(callable)));
+        self.required_caps.extend(
+            desc.callables()
+                .map(|(_, callable)| callable_io_caps(callable)),
+        );
         self.reads_entity_arg
             .extend(desc.callables().map(|(_, callable)| {
                 matches!(
@@ -1378,6 +1385,15 @@ impl NativeRegistry {
             .unwrap_or(false)
     }
 
+    /// Upfront capability bits (such as `Caps::IO`) the callable at `index`
+    /// requires before its thunk may run.
+    pub(crate) fn required_caps(&self, index: u32) -> Caps {
+        self.required_caps
+            .get(index as usize)
+            .copied()
+            .unwrap_or(Caps::PURE)
+    }
+
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {
         self.thunks.get(index as usize).copied()
     }
@@ -1391,6 +1407,10 @@ impl NativeRegistry {
         out: &mut [Val],
     ) -> Result<(), Trap> {
         let thunk = self.thunk(index).ok_or(Trap::Unlinked)?;
+        let required = self.required_caps(index);
+        if !required.is_pure() {
+            cx.check(required)?;
+        }
         thunk(cx, args, out)
     }
 }
@@ -1398,6 +1418,28 @@ impl NativeRegistry {
 impl ApiCatalog for NativeRegistry {
     fn descriptions(&self) -> &[&'static ApiDescription] {
         &self.descriptions
+    }
+}
+
+/// Non-World capability bits declared on `callable` (such as `Caps::IO`) that
+/// must be checked before the thunk runs because the thunk itself may not call
+/// a `NativeAbi` World accessor.
+fn callable_io_caps(callable: mirui_schema::api::CallableRef) -> Caps {
+    use mirui_schema::api::CallableRef as C;
+    let caps = match callable {
+        C::Method { item, .. }
+        | C::Fn { item, .. }
+        | C::Command(item)
+        | C::ComponentBuilder { item, .. }
+        | C::ModelMethod { item, .. }
+        | C::ModelNew { item, .. }
+        | C::ModelPrepared { item, .. } => item.caps,
+        _ => Caps::PURE,
+    };
+    if caps.contains(Caps::IO) {
+        Caps::IO
+    } else {
+        Caps::PURE
     }
 }
 
@@ -1453,7 +1495,8 @@ pub(crate) fn access(callable: mirui_schema::api::CallableRef) -> crate::Access 
         | C::ComponentWrite(_)
         | C::ComponentAttach(_)
         | C::ComponentField { write: true, .. }
-        | C::ComposeMount(_) => World,
+        | C::ComposeMount(_)
+        | C::ComposePropSet { .. } => World,
     }
 }
 

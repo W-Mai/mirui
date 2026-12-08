@@ -2,7 +2,8 @@
 
 use super::{
     ApiDescription, ComponentDesc, ComposeDesc, ConstDesc, EventDesc, FieldDesc, FnDesc, ImplDesc,
-    ModelDesc, ModuleDesc, PropDesc, ResourceDesc, TyRef, TypeAliasDesc, TypeDesc, WidgetDesc,
+    ModelDesc, ModuleDesc, ParamDesc, PropDesc, ResourceDesc, TyRef, TypeAliasDesc, TypeDesc,
+    WidgetDesc,
 };
 
 /// One callable entry of a description. Its position in
@@ -129,6 +130,41 @@ pub enum CallableRef {
     /// Mounts the compose under a parent; arguments are the parent entity and
     /// the parameters, result is the root entity.
     ComposeMount(&'static ComposeDesc),
+    /// Updates a reactive `prop!(T)` parameter of a mounted compose; arguments
+    /// are `(entity, mode, slot, value)`, result is the claimed `slot` (`u32`).
+    ComposePropSet {
+        compose: &'static ComposeDesc,
+        param: &'static ParamDesc,
+    },
+}
+
+/// Inner type `T` when a compose parameter is encoded as `mirui::Prop<T>`.
+pub const fn prop_inner(ty: &TyRef) -> Option<&'static TyRef> {
+    match ty {
+        TyRef::Named(p)
+            if p.args.len() == 1
+                && const_str_eq(p.namespace, "mirui")
+                && const_str_eq(p.name, "Prop") =>
+        {
+            Some(&p.args[0])
+        }
+        _ => None,
+    }
+}
+
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, CallableRef)> + 'static {
@@ -229,7 +265,15 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
             )
             .chain(model.adoptable().then_some(CallableRef::ModelAdopt(model)))
     });
-    let composes = d.composes.iter().map(CallableRef::ComposeMount);
+    let composes = d.composes.iter().flat_map(|compose| {
+        core::iter::once(CallableRef::ComposeMount(compose)).chain(
+            compose
+                .params
+                .iter()
+                .filter(|param| prop_inner(&param.ty).is_some())
+                .map(move |param| CallableRef::ComposePropSet { compose, param }),
+        )
+    });
     impls
         .chain(modules)
         .chain(resources)
@@ -636,6 +680,27 @@ pub trait ApiCatalog {
                 id: Some(id),
                 item: x,
             }),
+            _ => None,
+        })
+    }
+
+    fn find_compose_prop_set(
+        &self,
+        namespace: &str,
+        compose_name: &str,
+        param_name: &str,
+    ) -> Option<CatalogEntry<CallableRef>> {
+        let d = self.description(namespace)?;
+        d.callables().find_map(|(id, c)| match c {
+            CallableRef::ComposePropSet { compose, param }
+                if compose.name == compose_name && param.name == param_name =>
+            {
+                Some(CatalogEntry {
+                    namespace: d.namespace,
+                    id: Some(id),
+                    item: c,
+                })
+            }
             _ => None,
         })
     }

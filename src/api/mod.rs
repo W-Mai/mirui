@@ -416,21 +416,134 @@ pub mod __private {
         }
     }
 
-    /// The root entity a mounted compose reports: its returned entity, or
-    /// the parent for a compose returning `()`.
+    /// The root entity a mounted compose reports: its returned entity, the
+    /// first child spawned under `parent` for a compose returning `()`, or
+    /// `parent` when it spawned no child.
     pub trait ComposeOutput {
-        fn entity(self, parent: Entity) -> Entity;
+        fn entity(self, parent: Entity, first_spawned: Option<Entity>) -> Entity;
     }
 
     impl ComposeOutput for Entity {
-        fn entity(self, _: Entity) -> Entity {
+        fn entity(self, _: Entity, _: Option<Entity>) -> Entity {
             self
         }
     }
 
     impl ComposeOutput for () {
-        fn entity(self, parent: Entity) -> Entity {
-            parent
+        fn entity(self, parent: Entity, first_spawned: Option<Entity>) -> Entity {
+            first_spawned.unwrap_or(parent)
+        }
+    }
+
+    /// Number of direct children `parent` currently holds.
+    #[inline]
+    pub fn child_count(world: &World, parent: Entity) -> usize {
+        world.get::<Children>(parent).map_or(0, |c| c.0.len())
+    }
+
+    /// First child added to `parent` at or after index `before`.
+    #[inline]
+    pub fn first_child_from(world: &World, parent: Entity, before: usize) -> Option<Entity> {
+        world
+            .get::<Children>(parent)
+            .and_then(|c| c.0.get(before))
+            .copied()
+    }
+
+    /// Signals backing `prop!(T)` parameters of a mounted described
+    /// `#[compose(export)]`, keyed by `(param_index, claimed, Signal<T>)`.
+    #[derive(Default)]
+    struct ForwardedComposeProps(
+        alloc::vec::Vec<(u16, bool, alloc::boxed::Box<dyn core::any::Any>)>,
+    );
+
+    impl crate::ecs::Component for ForwardedComposeProps {}
+
+    /// Deferred `prop!(T)` forwarding for described `#[compose(export)]`
+    /// thunks, requiring `T: ApiValue + Clone + 'static` only when listed in a
+    /// `native_manifest!`.
+    pub trait DeferredProp {
+        type Value;
+        fn make(
+            value: Self::Value,
+        ) -> (
+            crate::ui::Prop<Self::Value>,
+            alloc::boxed::Box<dyn core::any::Any>,
+        );
+        fn set(
+            world: &mut World,
+            entity: Entity,
+            param_index: u16,
+            mode: super::PropMode,
+            slot: u32,
+            value: Self::Value,
+        ) -> u32;
+    }
+
+    impl<G, T: super::ApiValue + Clone + 'static> DeferredProp for Defer<G, T> {
+        type Value = T;
+
+        fn make(value: T) -> (crate::ui::Prop<T>, alloc::boxed::Box<dyn core::any::Any>) {
+            let signal = crate::core::reactive::Signal::new(value);
+            let read = signal.clone();
+            let prop = crate::ui::Prop::new(move || read.get());
+            (prop, alloc::boxed::Box::new(signal))
+        }
+
+        fn set(
+            world: &mut World,
+            entity: Entity,
+            param_index: u16,
+            mode: super::PropMode,
+            slot: u32,
+            value: T,
+        ) -> u32 {
+            let Some(props) = world.get_mut::<ForwardedComposeProps>(entity) else {
+                return slot;
+            };
+            match mode {
+                super::PropMode::BindInitial => {
+                    for (idx, (p, claimed, sig)) in props.0.iter_mut().enumerate() {
+                        if *p == param_index
+                            && !*claimed
+                            && let Some(signal) =
+                                sig.downcast_ref::<crate::core::reactive::Signal<T>>()
+                        {
+                            *claimed = true;
+                            signal.set(value);
+                            return idx as u32;
+                        }
+                    }
+                    slot
+                }
+                super::PropMode::BindUpdate | super::PropMode::Set => {
+                    if let Some((_, _, sig)) = props.0.get(slot as usize)
+                        && let Some(signal) = sig.downcast_ref::<crate::core::reactive::Signal<T>>()
+                    {
+                        signal.set(value);
+                    }
+                    slot
+                }
+            }
+        }
+    }
+
+    /// Attach a forwarded `prop!(T)` signal created during `ComposeMount` to
+    /// the mounted root entity.
+    pub fn push_compose_prop(
+        world: &mut World,
+        entity: Entity,
+        param_index: u16,
+        signal: alloc::boxed::Box<dyn core::any::Any>,
+    ) {
+        if !world.is_alive(entity) {
+            return;
+        }
+        if world.get::<ForwardedComposeProps>(entity).is_none() {
+            world.insert(entity, ForwardedComposeProps::default());
+        }
+        if let Some(props) = world.get_mut::<ForwardedComposeProps>(entity) {
+            props.0.push((param_index, false, signal));
         }
     }
 

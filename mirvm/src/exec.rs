@@ -2213,6 +2213,12 @@ fn op_native_call(
     }
     let out = &mut rest[..rets];
     let granted = native_caps(view.capabilities);
+    let required = rt.native_required_caps(module_id, inst.imm);
+    if !required.is_pure() && !granted.contains(required) {
+        trap!(TrapCode::Native(crate::native::Trap::CapabilityDenied {
+            required: required.0 & !granted.0,
+        }));
+    }
     // SAFETY: `current_event` is set only while the event handler that owns
     // the event runs, and this call ends inside it.
     let event = rt.current_event.map(|event| unsafe { &*event });

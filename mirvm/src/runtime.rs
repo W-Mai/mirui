@@ -2091,6 +2091,22 @@ impl VmRuntime {
         self.native_handles.value_of(module, value)
     }
 
+    /// Lend a host native object (such as an exported `#[model(export)]`
+    /// handle) to `module` as an opaque handle `Val` suitable for passing into
+    /// [`Self::mount`] or [`Self::call`].
+    pub fn put_native_value<T: 'static>(
+        &mut self,
+        module: ModuleId,
+        value: T,
+    ) -> Result<Val, VmError> {
+        if self.get_module(module).is_none() {
+            return Err(VmError::ModuleNotFound);
+        }
+        self.native_handles
+            .lend(module, Rc::new(value))
+            .map_err(|_| VmError::ResourceLimitExceeded)
+    }
+
     /// Read a module's pooled dynamic string slot (for host inspection & tests).
     pub fn read_string_slot(&self, slot_id: u32) -> Option<&str> {
         self.string_slots
@@ -2460,6 +2476,19 @@ impl VmRuntime {
         self.registry
             .natives()
             .thunk(*links.get(usize::from(index))?)
+    }
+
+    pub(crate) fn native_required_caps(&self, module_id: ModuleId, index: u16) -> mirui::api::Caps {
+        let Some((_, links)) = self.native_links.iter().find(|(id, _)| *id == module_id) else {
+            return mirui::api::Caps::PURE;
+        };
+        let Some(&link) = links.get(usize::from(index)) else {
+            return mirui::api::Caps::PURE;
+        };
+        if link & crate::lang::LINK_BIT != 0 {
+            return mirui::api::Caps::PURE;
+        }
+        self.registry.natives().required_caps(link)
     }
 
     /// A value moved out of its creating frame stops being released with it.
@@ -4451,6 +4480,7 @@ impl VmRuntime {
             return Err(VmError::StackOverflow);
         }
         let module_id = st.module_id;
+        let before = world.get::<Children>(current).map_or(0, |c| c.0.len());
         st.enter(current);
         let entity = exec_function(
             self,
@@ -4465,9 +4495,20 @@ impl VmRuntime {
         .as_entity()
         .filter(|entity| world.is_alive(*entity))
         .ok_or(VmError::InvalidEntity)?;
-        world.insert(entity, VmEntityOwner(module_id));
-        if st.first_spawned.is_none() {
-            st.first_spawned = Some(entity);
+        if entity != current {
+            world.insert(entity, VmEntityOwner(module_id));
+            if st.first_spawned.is_none() {
+                st.first_spawned = Some(entity);
+            }
+        }
+        let spawned = slice_children_from(world, current, before);
+        for child in spawned {
+            if child != entity {
+                world.insert(child, VmEntityOwner(module_id));
+            }
+            if st.first_spawned.is_none() {
+                st.first_spawned = Some(child);
+            }
         }
         st.parent_stack[st.bp_depth] = entity;
         st.bp_depth += 1;

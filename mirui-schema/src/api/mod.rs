@@ -20,7 +20,7 @@ pub mod wire;
 #[cfg(feature = "alloc")]
 pub use catalog::ConstNative;
 pub use catalog::{
-    ApiCatalog, ApiPath, CallableRef, CatalogEntry, RawSlot, SliceCatalog, split_path,
+    ApiCatalog, ApiPath, CallableRef, CatalogEntry, RawSlot, SliceCatalog, prop_inner, split_path,
 };
 pub use fingerprint::description_fingerprint;
 

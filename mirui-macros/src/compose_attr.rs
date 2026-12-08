@@ -39,6 +39,15 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         && function.sig.inputs.iter().all(|input| {
             matches!(input, syn::FnArg::Typed(p) if crate::native_attr::compose_passable(&p.ty))
         });
+    let raw_param_tys: Vec<Option<syn::Type>> = function
+        .sig
+        .inputs
+        .iter()
+        .map(|input| match input {
+            syn::FnArg::Typed(p) => Some((*p.ty).clone()),
+            _ => None,
+        })
+        .collect();
     let mut native_params = Vec::new();
     for (index, parameter) in function.sig.inputs.iter_mut().enumerate() {
         if let syn::FnArg::Typed(parameter) = parameter {
@@ -69,7 +78,12 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         match &role {
             ComposeInput::Plain => native_params.push((
                 param_name,
-                crate::native_attr::ComposeArg::Value((*parameter.ty).clone()),
+                crate::native_attr::ComposeArg::Value(
+                    raw_param_tys
+                        .get(index)
+                        .and_then(|t| t.clone())
+                        .unwrap_or_else(|| (*parameter.ty).clone()),
+                ),
             )),
             ComposeInput::Prop { ty, .. } => native_params.push((
                 param_name,
