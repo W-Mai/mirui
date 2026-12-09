@@ -30,6 +30,21 @@ import {
   rgbToHsv,
   rgbToOklch,
 } from '../.vitepress/theme/mirvm-color.js';
+import {
+  STUDIO_STARTERS,
+  clearPresetDraft,
+  createStudioProject,
+  deleteStudioProject,
+  duplicateStudioProject,
+  loadLastStudioSession,
+  loadPresetDrafts,
+  loadStudioProjects,
+  saveLastStudioSession,
+  savePresetDraft,
+  setStudioLang,
+  studioLang,
+  updateStudioProject,
+} from '../.vitepress/theme/mirvm-studio.js';
 import { EditorState } from '@codemirror/state';
 import { indentUnit } from '@codemirror/language';
 import { CompletionContext } from '@codemirror/autocomplete';
@@ -493,4 +508,47 @@ test('findSourceLineForWidget resolves arbitrary custom/runtime widget kinds and
   ];
   expect(findSourceLineForWidget(src, nodes[1], nodes)).toBe(3);
   expect(findSourceLineForWidget(src, nodes[2], nodes)).toBe(4);
+});
+
+test('mirvm-studio manages multi-project localStorage drafts, forks, starters, and single-URL language toggle', () => {
+  const mem = new Map();
+  const fakeStorage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: k => mem.delete(k),
+  };
+
+  expect(STUDIO_STARTERS.length).toBeGreaterThanOrEqual(2);
+  expect(STUDIO_STARTERS[0].code).toContain('#[preview(');
+  expect(STUDIO_STARTERS[1].code).toContain('Canvas (');
+
+  // Create, rename, duplicate, update, and delete Studio projects
+  const { project: p1 } = createStudioProject({ name: 'My HUD', code: '// v1', theme: 'minimal' }, fakeStorage);
+  expect(loadStudioProjects(fakeStorage)).toHaveLength(1);
+  updateStudioProject(p1.id, { name: 'My HUD v2', code: '// v2' }, fakeStorage);
+  expect(loadStudioProjects(fakeStorage)[0].name).toBe('My HUD v2');
+  expect(loadStudioProjects(fakeStorage)[0].code).toBe('// v2');
+
+  const { project: p2 } = duplicateStudioProject(p1.id, ' Copy', fakeStorage);
+  expect(p2?.name).toBe('My HUD v2 Copy');
+  expect(loadStudioProjects(fakeStorage)).toHaveLength(2);
+
+  deleteStudioProject(p1.id, fakeStorage);
+  expect(loadStudioProjects(fakeStorage).map(p => p.id)).toEqual([p2.id]);
+
+  // Preset draft persistence and reset
+  savePresetDraft('telemetry', '// custom telemetry', fakeStorage);
+  expect(loadPresetDrafts(fakeStorage).telemetry.code).toBe('// custom telemetry');
+  clearPresetDraft('telemetry', fakeStorage);
+  expect(loadPresetDrafts(fakeStorage).telemetry).toBeUndefined();
+
+  // Last session restore
+  saveLastStudioSession({ projectId: p2.id, presetId: 'counter' }, fakeStorage);
+  expect(loadLastStudioSession(fakeStorage)).toEqual({ projectId: p2.id, presetId: 'counter' });
+
+  // Single-URL in-place language toggle
+  setStudioLang('zh');
+  expect(studioLang.value).toBe('zh');
+  setStudioLang('en');
+  expect(studioLang.value).toBe('en');
 });

@@ -189,6 +189,7 @@
 }
 
 /* ── Guides section & rotating rim-light cards ─────────── */
+.manual-playground,
 .manual-guides {
   margin-top: clamp(2.8rem, 4.5vw, 4.2rem);
   padding-top: 2.2rem;

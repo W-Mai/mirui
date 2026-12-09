@@ -239,6 +239,7 @@ function formatPadding(pad) {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
   font-size: 12px;
   color: var(--site-ink, inherit);
   --mv-fg: var(--site-ink, inherit);
@@ -658,6 +659,17 @@ function formatPadding(pad) {
   margin-left: auto;
   color: #c084fc;
   font-weight: 600;
+}
+
+@container (max-width: 440px) {
+  .mvi-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(110px, 36%) 1fr;
+  }
+  .mvi-tree {
+    border-right: none;
+    border-bottom: 1px solid var(--mv-border, rgba(128, 128, 128, 0.16));
+  }
 }
 
 @media (max-width: 640px) {

@@ -22,6 +22,7 @@ function navigation(zh: boolean) {
     { text: zh ? '教程' : 'Tutorial', link: zh ? '/zh/learn/' : '/learn/', activeMatch: '/learn/(?!recipes)' },
     { text: zh ? '常用写法' : 'Patterns', link: zh ? '/zh/learn/recipes' : '/learn/recipes', activeMatch: '/learn/recipes' },
     { text: zh ? '指南' : 'Guides', link: zh ? '/zh/#guides' : '/#guides', activeMatch: '^/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|testing|logging-features|ci)\\b' },
+    { text: 'Playground', link: '/playground/', activeMatch: '^/playground/' },
     { text: 'Gallery', link: 'https://mirui.rs/' },
     { text: 'API', link: api },
   ];

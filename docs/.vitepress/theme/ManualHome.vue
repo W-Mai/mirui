@@ -2,12 +2,14 @@
 import { computed } from 'vue';
 import { useData, withBase } from 'vitepress';
 import FrameCutaway from './FrameCutaway.vue';
+import MirvmPlayground from './MirvmPlayground.vue';
 import ReadingNotice from './ReadingNotice.vue';
 
 const { lang, theme } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
 const course = computed(() => withBase(zh.value ? '/zh/learn/window.html' : '/learn/window.html'));
 const patterns = computed(() => withBase(zh.value ? '/zh/learn/recipes.html' : '/learn/recipes.html'));
+const playgroundHref = computed(() => withBase('/playground/'));
 const guideHref = path => withBase(path === '/llms.txt' ? path : (zh.value ? `/zh${path}` : path));
 
 const featured = [
@@ -129,11 +131,25 @@ const catalog = computed(() => [
             <span>{{ zh ? '开始教程' : 'Start tutorial' }}</span>
             <span aria-hidden="true">→</span>
           </a>
-          <a class="site-cta" :href="patterns">{{ zh ? '常用写法' : 'Common patterns' }}</a>
+          <a class="site-cta" :href="playgroundHref">{{ zh ? '在线 Playground' : 'Open Playground' }}</a>
+          <a class="site-cta subtle" :href="patterns">{{ zh ? '常用写法' : 'Common patterns' }}</a>
           <a class="site-cta subtle" :href="guideHref('/quickstart.html')">{{ zh ? '环境与开发板' : 'Setup & boards' }}</a>
         </div>
       </div>
       <FrameCutaway />
+    </section>
+
+    <section class="manual-playground" :aria-label="zh ? '在线试写' : 'Playground'">
+      <header class="manual-section-head">
+        <div>
+          <span class="manual-eyebrow">PLAYGROUND</span>
+          <h2 id="playground">{{ zh ? '在线试写' : 'Try it live' }}</h2>
+        </div>
+        <p class="manual-section-note">
+          <a :href="playgroundHref"><code>Playground ↗</code></a>
+        </p>
+      </header>
+      <MirvmPlayground mode="compact" initial-preset="counter" />
     </section>
 
     <section class="manual-guides" :aria-label="zh ? '专题指南' : 'Reference guides'">

@@ -1,12 +1,15 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
-import { useData, useRouter } from 'vitepress';
+import { useData, useRoute, useRouter } from 'vitepress';
 import { chapterTarget, isRelease, versionBase } from '../lib/versions.mjs';
 import { pageMotion, togglePageMotion } from './reading-motion';
+import { setStudioLang, studioLang, syncStudioLangFromStorage } from './mirvm-studio';
 
 const { theme, lang, isDark } = useData();
+const route = useRoute();
 const router = useRouter();
-const chinese = computed(() => lang.value === 'zh-CN');
+const isPlaygroundRoute = computed(() => /\/playground(?:\/|\/index\.html)?$/.test(route.path));
+const chinese = computed(() => (isPlaygroundRoute.value ? studioLang.value === 'zh' : lang.value === 'zh-CN'));
 const currentVersion = computed(() => theme.value.version);
 const currentLanguage = computed(() => chinese.value ? 'zh' : 'en');
 const versions = ref([]);
@@ -17,6 +20,7 @@ const mounted = ref(false);
 
 onMounted(async () => {
   mounted.value = true;
+  syncStudioLangFromStorage();
   if (currentVersion.value === 'dev' && /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(window.location.hostname)) {
     return;
   }
@@ -34,6 +38,11 @@ const choices = computed(() => [...new Set([currentVersion.value, ...versions.va
 
 async function navigate(version, language) {
   if (pending.value) return;
+  // On the single-URL `/playground/` Studio route, toggle language in-place without reloading!
+  if (isPlaygroundRoute.value && version === currentVersion.value && language !== currentLanguage.value) {
+    setStudioLang(language);
+    return;
+  }
   const page = window.location.pathname.slice(versionBase(currentVersion.value).length);
   const hash = window.location.hash;
   pending.value = true;

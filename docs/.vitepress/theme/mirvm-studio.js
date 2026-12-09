@@ -1,0 +1,275 @@
+import { ref } from 'vue';
+
+const LANG_KEY = 'mirui-language';
+const PROJECTS_KEY = 'mirui-studio-projects-v1';
+const PRESET_DRAFTS_KEY = 'mirui-studio-preset-drafts-v1';
+const LAST_SESSION_KEY = 'mirui-studio-last-session-v1';
+
+export const STUDIO_STARTERS = [
+  {
+    id: 'blank',
+    theme: 'minimal',
+    en: 'Blank Starter',
+    zh: '空白起步',
+    descEn: 'Minimal 22-line #[preview] canvas ready for your own UI',
+    descZh: '最简 22 行 #[preview] 模板 · 直接开始写组件',
+    code: `use mirui::prelude::*;
+use mirui::ui::widgets::{Button, Text};
+
+#[model(export)]
+pub struct State {
+    #[observe]
+    pub count: i32,
+}
+
+#[model]
+impl State {
+    pub fn new() -> Self {
+        Self { count: 0 }
+    }
+
+    pub fn inc(&mut self) {
+        self.count += 1;
+    }
+}
+
+#[preview(name = "Default", size = (340, 220), theme = "dark")]
+#[preview(name = "Light", size = (340, 220), theme = "light")]
+pub fn starter(state: model!(State)) -> Entity {
+    ui! {
+        Column (
+            padding: 20,
+            gap: 12,
+            bg_color: ColorToken::Surface,
+            border_radius: 12,
+        ) {
+            Text (font_size: 18, text_color: ColorToken::OnSurface, "Hello MirUI")
+            Text (font_size: 13, text_color: ColorToken::OnSurfaceVariant, \${ format_args!("Count: {}", state.count()) })
+            Button (frame: (112, 34), border_radius: 8, "Tap me") on Tap {
+                state.inc();
+            }
+        }
+    }
+}`,
+  },
+  {
+    id: 'canvas-starter',
+    theme: 'minimal',
+    en: 'Canvas 2D Sketch',
+    zh: 'Canvas 2D 画板',
+    descEn: 'Minimal retained Canvas 2D surface with live paint system',
+    descZh: '极简保留式 Canvas 2D 绘图起步模板',
+    code: `use mirui::prelude::*;
+use mirui::ui::ComputedRect;
+use mirui::ui::widgets::{Canvas, Text};
+
+#[model(export)]
+pub struct Sketch {
+    #[observe]
+    pub phase: i32,
+}
+
+#[model]
+impl Sketch {
+    pub fn new() -> Self {
+        Self { phase: 0 }
+    }
+
+    pub fn tick(&mut self) {
+        self.phase = (self.phase + 4) % 360;
+    }
+}
+
+#[component]
+struct SketchScope;
+
+#[timer(every = 33, export)]
+fn step_sketch(state: model!(Sketch)) {
+    state.tick();
+}
+
+#[system(order = Animation, export)]
+fn paint_sketch(
+    state: model!(Sketch),
+    theme: res!(Theme),
+    rows: query!(mut Canvas, ComputedRect; with SketchScope;),
+) {
+    let angle = Fixed::from_int(state.phase());
+    let primary = theme.resolve(ColorToken::Primary);
+    let outline = theme.resolve(ColorToken::Outline);
+    let surface = theme.resolve(ColorToken::SurfaceVariant);
+
+    for (canvas, rect) in rows {
+        let w = rect.0.w;
+        let h = rect.0.h;
+        let cx = w / Fixed::from_int(2);
+        let cy = h / Fixed::from_int(2);
+        let r = Fixed::from_int(44);
+        let px = cx + Fixed::cos_deg(angle) * r;
+        let py = cy + Fixed::sin_deg(angle) * r;
+
+        canvas.clear();
+        canvas.fill_rounded_rect(0, 0, w, h, 10, surface);
+        canvas.stroke_circle(cx, cy, r, 1, outline);
+        canvas.line(cx, cy, px, py, 2, primary);
+        canvas.fill_circle(cx, cy, 5, outline);
+        canvas.fill_circle(px, py, 9, primary);
+    }
+}
+
+#[install(export)]
+fn setup(app: &mut Setup<'_>, state: model!(Sketch)) {
+    app.add_timer(step_sketch::timer(state.clone()));
+    app.add_system(paint_sketch::system(state));
+}
+
+#[preview(name = "Sketch · Dark", size = (320, 210), theme = "dark")]
+#[preview(name = "Sketch · Light", size = (320, 210), theme = "light")]
+pub fn canvas_preview() -> Entity {
+    ui! {
+        Column (padding: 16, gap: 10, bg_color: ColorToken::Surface) {
+            Text (font_size: 13, text_color: ColorToken::OnSurfaceVariant, "CANVAS 2D SKETCH")
+            Canvas (id: "sketch", width: 280, height: 140) [SketchScope]
+        }
+    }
+}`,
+  },
+];
+
+function detectInitialLang() {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const saved = window.localStorage.getItem(LANG_KEY);
+    if (saved === 'zh' || saved === 'en') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  const nav = (typeof navigator !== 'undefined' && navigator.language) || '';
+  return nav.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+}
+
+export const studioLang = ref(detectInitialLang());
+
+export function setStudioLang(next) {
+  const normalized = next === 'zh' ? 'zh' : 'en';
+  studioLang.value = normalized;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(LANG_KEY, normalized);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function syncStudioLangFromStorage() {
+  studioLang.value = detectInitialLang();
+}
+
+function getStorage(customStorage) {
+  if (customStorage) return customStorage;
+  if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+  return null;
+}
+
+function readJson(storage, key, fallback) {
+  if (!storage) return fallback;
+  try {
+    const raw = storage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(storage, key, value) {
+  if (!storage) return;
+  try {
+    storage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadStudioProjects(customStorage) {
+  const list = readJson(getStorage(customStorage), PROJECTS_KEY, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveStudioProjects(projects, customStorage) {
+  writeJson(getStorage(customStorage), PROJECTS_KEY, projects);
+}
+
+export function createStudioProject({ name, code, theme = 'minimal', basePreset = null }, customStorage) {
+  const projects = loadStudioProjects(customStorage);
+  const now = Date.now();
+  const id = `proj_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const project = {
+    id,
+    name: (name || 'Untitled Sketch').trim(),
+    code,
+    theme,
+    basePreset,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = [project, ...projects];
+  saveStudioProjects(next, customStorage);
+  return { project, projects: next };
+}
+
+export function updateStudioProject(id, patch, customStorage) {
+  const projects = loadStudioProjects(customStorage);
+  const now = Date.now();
+  const next = projects.map(p => (p.id === id ? { ...p, ...patch, updatedAt: now } : p));
+  saveStudioProjects(next, customStorage);
+  return next;
+}
+
+export function deleteStudioProject(id, customStorage) {
+  const projects = loadStudioProjects(customStorage).filter(p => p.id !== id);
+  saveStudioProjects(projects, customStorage);
+  return projects;
+}
+
+export function duplicateStudioProject(id, suffix = ' Copy', customStorage) {
+  const projects = loadStudioProjects(customStorage);
+  const src = projects.find(p => p.id === id);
+  if (!src) return { project: null, projects };
+  return createStudioProject(
+    {
+      name: `${src.name}${suffix}`,
+      code: src.code,
+      theme: src.theme,
+      basePreset: src.basePreset,
+    },
+    customStorage,
+  );
+}
+
+export function loadPresetDrafts(customStorage) {
+  const obj = readJson(getStorage(customStorage), PRESET_DRAFTS_KEY, {});
+  return obj && typeof obj === 'object' ? obj : {};
+}
+
+export function savePresetDraft(presetId, code, customStorage) {
+  const drafts = loadPresetDrafts(customStorage);
+  drafts[presetId] = { code, updatedAt: Date.now() };
+  writeJson(getStorage(customStorage), PRESET_DRAFTS_KEY, drafts);
+  return drafts;
+}
+
+export function clearPresetDraft(presetId, customStorage) {
+  const drafts = loadPresetDrafts(customStorage);
+  delete drafts[presetId];
+  writeJson(getStorage(customStorage), PRESET_DRAFTS_KEY, drafts);
+  return drafts;
+}
+
+export function loadLastStudioSession(customStorage) {
+  return readJson(getStorage(customStorage), LAST_SESSION_KEY, null);
+}
+
+export function saveLastStudioSession(session, customStorage) {
+  writeJson(getStorage(customStorage), LAST_SESSION_KEY, session);
+}

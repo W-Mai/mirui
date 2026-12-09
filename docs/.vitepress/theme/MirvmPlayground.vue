@@ -26,9 +26,31 @@ import {
   findSourceLineForWidget,
   scanSourceColorTokens,
 } from './mirvm-cm';
+import {
+  STUDIO_STARTERS,
+  clearPresetDraft,
+  createStudioProject,
+  deleteStudioProject,
+  duplicateStudioProject,
+  loadLastStudioSession,
+  loadPresetDrafts,
+  loadStudioProjects,
+  saveLastStudioSession,
+  savePresetDraft,
+  studioLang,
+  syncStudioLangFromStorage,
+  updateStudioProject,
+} from './mirvm-studio';
+
+const props = defineProps({
+  mode: { type: String, default: 'embedded' }, // 'studio' | 'embedded' | 'compact'
+  initialPreset: { type: String, default: '' },
+});
 
 const { lang, isDark } = useData();
-const zh = computed(() => lang.value === 'zh-CN');
+const isStudio = computed(() => props.mode === 'studio');
+const isCompact = computed(() => props.mode === 'compact');
+const zh = computed(() => (isStudio.value ? studioLang.value === 'zh' : lang.value === 'zh-CN'));
 
 const sourceByName = Object.fromEntries(
   Object.entries({
@@ -371,26 +393,54 @@ const stagePane = ref(null);
 
 const expanded = ref(false);
 const placeholderHeight = ref(0);
-const split = ref(52);
-const activePreset = ref('telemetry');
+const split = ref(props.mode === 'studio' ? 42 : 52);
+const initialPresetObj = PRESETS.find(p => p.id === props.initialPreset) || PRESETS[0];
+const activePreset = ref(initialPresetObj.id);
 const activeTab = ref('code'); // 'code' | 'bind' | 'diff'
-const source = ref(PRESETS[0].code);
-const bundleTheme = ref('telemetry');
+const source = ref(initialPresetObj.code);
+const bundleTheme = ref(initialPresetObj.theme);
 const localeZh = ref(false);
 const status = ref('loading');
 const faultMode = ref(false);
 const reloadCount = ref(0);
 const activeLine = ref(1);
 
+// Studio multi-project workspace state
+const studioProjects = ref([]);
+const activeProjectId = ref(null);
+const presetDrafts = ref({});
+const saveIndicator = ref('');
+const sharedBanner = ref(false);
+const renamingProjectId = ref(null);
+const renameDraft = ref('');
+const dragOverFile = ref(false);
+const studioDock = ref('right'); // 'right' (3-col IDE) | 'bottom' (2-col)
+const viewportWide = ref(typeof window === 'undefined' ? true : window.innerWidth >= 1120);
+const inspectorWidth = ref(340);
+
 // Preset command picker state
 const presetPickerOpen = ref(false);
 const presetQuery = ref('');
 
-// Resizable Runtime drawer (lives beneath the live canvas so Code + Canvas + State work together!)
-const drawerOpen = ref(false);
-const drawerTab = ref('state'); // 'state' | 'inspect'
+// Resizable Runtime drawer (bottom drawer in 2-col, right sidebar in 3-col Studio!)
+const drawerOpen = ref(props.mode === 'studio');
+const drawerTab = ref('state'); // 'state' | 'theme' | 'entity' | 'inspect'
 const drawerHeight = ref(210);
 const drawerResizing = ref(false);
+const isDockedRight = computed(() => isStudio.value && studioDock.value === 'right' && viewportWide.value);
+
+const COMPACT_PRESETS = [
+  { id: 'counter', zh: '计数器', en: 'Counter' },
+  { id: 'telemetry', zh: '遥测面板', en: 'Telemetry' },
+  { id: 'glass', zh: '毛玻璃 3D', en: 'Glass & 3D' },
+  { id: 'orbit', zh: '轨道 Canvas', en: 'Orbit' },
+];
+const compactPresets = computed(() =>
+  COMPACT_PRESETS.map(item => {
+    const preset = PRESETS.find(p => p.id === item.id);
+    return preset ? { ...preset, compactZh: item.zh, compactEn: item.en } : null;
+  }).filter(Boolean),
+);
 
 // Stage controls
 const autoReload = ref(true);
@@ -463,15 +513,45 @@ let dividerPointer;
 let drawerPointer;
 let drawerStartY = 0;
 let drawerStartH = 210;
+let drawerStartX = 0;
+let drawerStartW = 340;
 let expandAnim;
 let autoCompileTimer;
+let autoSaveTimer;
+let saveBadgeTimer;
 let pollTimer;
 let matrixTimer;
 let toastTimer;
+let bootObserver;
+let booted = false;
 
+const activeProjectObj = computed(() =>
+  activeProjectId.value ? (studioProjects.value.find(p => p.id === activeProjectId.value) || null) : null,
+);
 const currentPresetObj = computed(() => PRESETS.find(p => p.id === activePreset.value) || PRESETS[0]);
-const diffHunks = computed(() => computeLineDiff(currentPresetObj.value.code, source.value));
-const isDirty = computed(() => diffHunks.value.length > 0);
+const currentWorkspaceTitle = computed(() => {
+  if (activeProjectObj.value) return activeProjectObj.value.name;
+  return zh.value ? currentPresetObj.value.zh : currentPresetObj.value.en;
+});
+const filteredProjects = computed(() => {
+  const q = presetQuery.value.trim().toLowerCase();
+  if (!q) return studioProjects.value;
+  return studioProjects.value.filter(p => p.name.toLowerCase().includes(q));
+});
+const diffHunks = computed(() => {
+  const baseCode = activeProjectObj.value
+    ? (PRESETS.find(p => p.id === activeProjectObj.value.basePreset)?.code ?? activeProjectObj.value.code)
+    : currentPresetObj.value.code;
+  return computeLineDiff(baseCode, source.value);
+});
+const isDirty = computed(() => !activeProjectObj.value && diffHunks.value.length > 0);
+const studioLaunchUrl = computed(() => {
+  const base = withBase('/playground/');
+  if (isDirty.value) {
+    return `${base}#${encodeShareHash({ preset: activePreset.value, code: source.value })}`;
+  }
+  return `${base}?preset=${encodeURIComponent(activePreset.value)}`;
+});
 const hasMultiPreviews = computed(() => (report.value.previews?.length || 0) >= 2);
 const activeModelCount = computed(() => modelSlots.value.reduce((acc, s) => acc + (s.fields?.length || 0), 0));
 const localEnums = computed(() => extractLocalEnums(source.value));
@@ -605,7 +685,9 @@ function openPresetPicker() {
 
 function toggleDrawer(tab) {
   if (drawerOpen.value && drawerTab.value === tab) {
-    drawerOpen.value = false;
+    if (!isDockedRight.value) {
+      drawerOpen.value = false;
+    }
     return;
   }
   drawerTab.value = tab;
@@ -616,6 +698,158 @@ function toggleDrawer(tab) {
   } else if (tab === 'inspect') {
     if (activePreset.value === 'glass') challengeDone.value.add('glass');
   }
+}
+
+function toggleStudioDock() {
+  studioDock.value = studioDock.value === 'right' ? 'bottom' : 'right';
+  drawerOpen.value = true;
+  nextTick(() => {
+    syncStageCanvasSize();
+    if (playground && rafId === undefined) draw();
+  });
+}
+
+function scheduleStudioPersist() {
+  if (!isStudio.value) return;
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    if (activeProjectId.value) {
+      studioProjects.value = updateStudioProject(activeProjectId.value, { code: source.value });
+      saveLastStudioSession({ projectId: activeProjectId.value, presetId: activePreset.value });
+    } else if (source.value !== currentPresetObj.value.code) {
+      presetDrafts.value = savePresetDraft(activePreset.value, source.value);
+      saveLastStudioSession({ projectId: null, presetId: activePreset.value });
+    } else {
+      presetDrafts.value = clearPresetDraft(activePreset.value);
+      saveLastStudioSession({ projectId: null, presetId: activePreset.value });
+    }
+    saveIndicator.value = zh.value ? '已保存' : 'Saved';
+    clearTimeout(saveBadgeTimer);
+    saveBadgeTimer = setTimeout(() => {
+      saveIndicator.value = '';
+    }, 1800);
+  }, 350);
+}
+
+function openStudioProject(proj) {
+  if (!proj) return;
+  presetPickerOpen.value = false;
+  colorPicker.value = null;
+  sharedBanner.value = false;
+  activeProjectId.value = proj.id;
+  if (proj.basePreset) activePreset.value = proj.basePreset;
+  bundleTheme.value = proj.theme || 'minimal';
+  source.value = proj.code;
+  cmEditor?.setValue(proj.code);
+  activeLine.value = 1;
+  activePreviewIdx.value = 0;
+  deviceFrame.value = 'free';
+  userResized.value = false;
+  matrixMode.value = false;
+  if (isStudio.value) saveLastStudioSession({ projectId: proj.id, presetId: activePreset.value });
+  if (playground) {
+    playground.set_dark(isDark.value);
+    compileNow();
+    if (report.value.previews?.length) selectPreviewVariant(0);
+    else applyStageViewportSize(null, null);
+  } else {
+    faultMode.value = false;
+  }
+}
+
+function createProjectFromStarter(starter) {
+  const num = studioProjects.value.length + 1;
+  const label = zh.value ? `${starter.zh} ${num}` : `${starter.en} ${num}`;
+  const res = createStudioProject({
+    name: label,
+    code: starter.code,
+    theme: starter.theme,
+    basePreset: null,
+  });
+  studioProjects.value = res.projects;
+  openStudioProject(res.project);
+}
+
+function forkCurrentAsProject() {
+  const baseName = activeProjectObj.value
+    ? `${activeProjectObj.value.name} ${zh.value ? '副本' : 'Copy'}`
+    : (zh.value ? `${currentPresetObj.value.zh}（副本）` : `${currentPresetObj.value.en} (Fork)`);
+  const res = createStudioProject({
+    name: baseName,
+    code: source.value,
+    theme: bundleTheme.value,
+    basePreset: activePreset.value,
+  });
+  studioProjects.value = res.projects;
+  sharedBanner.value = false;
+  openStudioProject(res.project);
+}
+
+function startRenameProject(proj, event) {
+  event?.stopPropagation();
+  renamingProjectId.value = proj.id;
+  renameDraft.value = proj.name;
+}
+
+function commitRenameProject(proj) {
+  const nextName = renameDraft.value.trim();
+  renamingProjectId.value = null;
+  if (!nextName || nextName === proj.name) return;
+  studioProjects.value = updateStudioProject(proj.id, { name: nextName });
+}
+
+function cloneProjectItem(proj, event) {
+  event?.stopPropagation();
+  const res = duplicateStudioProject(proj.id, zh.value ? ' 副本' : ' Copy');
+  studioProjects.value = res.projects;
+  if (res.project) openStudioProject(res.project);
+}
+
+function removeProjectItem(proj, event) {
+  event?.stopPropagation();
+  studioProjects.value = deleteStudioProject(proj.id);
+  if (activeProjectId.value === proj.id) {
+    activeProjectId.value = null;
+    selectPreset(currentPresetObj.value);
+  }
+}
+
+function downloadSourceRs() {
+  const rawName = (activeProjectObj.value?.name || activePreset.value || 'module')
+    .toLowerCase()
+    .replace(/[^a-z0-9_\-\u4e00-\u9fff]+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'module';
+  const blob = new Blob([source.value], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${rawName}.rs`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function onEditorDragOver(e) {
+  if (!isStudio.value) return;
+  e.preventDefault();
+  dragOverFile.value = true;
+}
+
+function onEditorDragLeave() {
+  dragOverFile.value = false;
+}
+
+async function onEditorDrop(e) {
+  if (!isStudio.value) return;
+  e.preventDefault();
+  dragOverFile.value = false;
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  const text = await file.text();
+  if (!text.trim()) return;
+  const cleanName = file.name.replace(/\.rs$/i, '') || 'Imported Sketch';
+  const res = createStudioProject({ name: cleanName, code: text, theme: 'minimal' });
+  studioProjects.value = res.projects;
+  openStudioProject(res.project);
 }
 
 function parseJsonSafe(str, fallback) {
@@ -863,15 +1097,20 @@ function togglePreviewTheme() {
 function selectPreset(preset) {
   presetPickerOpen.value = false;
   colorPicker.value = null;
+  sharedBanner.value = false;
+  activeProjectId.value = null;
   activePreset.value = preset.id;
   bundleTheme.value = preset.theme;
-  source.value = preset.code;
-  cmEditor?.setValue(preset.code);
+  const savedDraft = isStudio.value ? presetDrafts.value?.[preset.id]?.code : null;
+  const nextCode = savedDraft ?? preset.code;
+  source.value = nextCode;
+  cmEditor?.setValue(nextCode);
   activeLine.value = 1;
   activePreviewIdx.value = 0;
   deviceFrame.value = 'free';
   userResized.value = false;
   matrixMode.value = false;
+  if (isStudio.value) saveLastStudioSession({ projectId: null, presetId: preset.id });
   if (playground) {
     playground.set_dark(isDark.value);
     compileNow();
@@ -886,6 +1125,9 @@ function selectPreset(preset) {
 }
 
 function resetPresetSource() {
+  if (isStudio.value && !activeProjectId.value) {
+    presetDrafts.value = clearPresetDraft(activePreset.value);
+  }
   source.value = currentPresetObj.value.code;
   cmEditor?.setValue(source.value);
   activeTab.value = 'code';
@@ -1142,19 +1384,27 @@ function startFieldScrub(slot, field, event) {
   window.addEventListener('mouseup', onUp);
 }
 
-/* Vertically Resizable Runtime Drawer */
+/* Resizable Runtime Inspector (vertical in bottom drawer, horizontal when docked right in Studio!) */
 function grabDrawerResizer(event) {
   if (event.button !== 0) return;
   if (!drawerOpen.value) drawerOpen.value = true;
   drawerPointer = event.pointerId;
   drawerStartY = event.clientY;
   drawerStartH = drawerHeight.value;
+  drawerStartX = event.clientX;
+  drawerStartW = inspectorWidth.value;
   drawerResizing.value = true;
   event.currentTarget.setPointerCapture(drawerPointer);
 }
 
 function moveDrawerResizer(event) {
   if (drawerPointer !== event.pointerId) return;
+  if (isDockedRight.value) {
+    const maxW = Math.max(280, Math.round((stagePane.value?.clientWidth || 720) * 0.62));
+    const next = drawerStartW + (drawerStartX - event.clientX);
+    inspectorWidth.value = Math.max(240, Math.min(maxW, Math.round(next)));
+    return;
+  }
   const maxH = Math.max(180, Math.round((stagePane.value?.clientHeight || 520) * 0.72));
   const next = drawerStartH + (drawerStartY - event.clientY);
   drawerHeight.value = Math.max(96, Math.min(maxH, Math.round(next)));
@@ -1167,7 +1417,11 @@ function endDrawerResizer(event) {
 }
 
 function resetDrawerHeight() {
-  drawerHeight.value = 210;
+  if (isDockedRight.value) {
+    inspectorWidth.value = 340;
+  } else {
+    drawerHeight.value = 210;
+  }
 }
 
 function toggleMatrixMode() {
@@ -1195,11 +1449,14 @@ function downloadMirxBundle() {
 
 async function copyShareLink() {
   const hash = encodeShareHash({ preset: activePreset.value, code: source.value });
-  const url = `${window.location.origin}${window.location.pathname}#${hash}`;
+  const targetPath = isStudio.value ? window.location.pathname : withBase('/playground/');
+  const url = `${window.location.origin}${targetPath}#${hash}`;
   try {
-    window.history.replaceState(null, '', `#${hash}`);
+    if (isStudio.value) {
+      window.history.replaceState(null, '', `#${hash}`);
+    }
     await navigator.clipboard?.writeText(url);
-    shareToast.value = zh.value ? '已复制' : 'Copied';
+    shareToast.value = zh.value ? '已复制 Studio 链接' : 'Studio URL copied';
   } catch {
     shareToast.value = zh.value ? '已更新 Hash' : 'Updated';
   }
@@ -1482,8 +1739,30 @@ watch(zh, isZh => {
   }
 });
 
+function onWindowResize() {
+  viewportWide.value = window.innerWidth >= 1120;
+}
+
+function triggerBootOnce() {
+  if (booted) return;
+  booted = true;
+  boot();
+}
+
 onMounted(() => {
-  const shared = decodeShareHash(window.location.hash);
+  if (isStudio.value) {
+    syncStudioLangFromStorage();
+    studioProjects.value = loadStudioProjects();
+    presetDrafts.value = loadPresetDrafts();
+  }
+  localeZh.value = zh.value;
+  viewportWide.value = window.innerWidth >= 1120;
+
+  const params = new URLSearchParams(window.location.search);
+  const queryPreset = params.get('preset');
+  const queryTab = params.get('tab');
+  const shared = !isCompact.value ? decodeShareHash(window.location.hash) : null;
+
   if (shared) {
     const matched = PRESETS.find(p => p.id === shared.preset);
     if (matched) {
@@ -1491,6 +1770,37 @@ onMounted(() => {
       bundleTheme.value = matched.theme;
     }
     source.value = shared.code;
+    if (isStudio.value) sharedBanner.value = true;
+  } else if (queryPreset && !isCompact.value) {
+    const matched = PRESETS.find(p => p.id === queryPreset);
+    if (matched) {
+      activePreset.value = matched.id;
+      bundleTheme.value = matched.theme;
+      source.value = (isStudio.value && presetDrafts.value?.[matched.id]?.code) || matched.code;
+    }
+  } else if (isStudio.value) {
+    const last = loadLastStudioSession();
+    if (last?.projectId) {
+      const proj = studioProjects.value.find(p => p.id === last.projectId);
+      if (proj) {
+        activeProjectId.value = proj.id;
+        bundleTheme.value = proj.theme || 'minimal';
+        if (proj.basePreset) activePreset.value = proj.basePreset;
+        source.value = proj.code;
+      }
+    } else if (last?.presetId) {
+      const matched = PRESETS.find(p => p.id === last.presetId);
+      if (matched) {
+        activePreset.value = matched.id;
+        bundleTheme.value = matched.theme;
+        source.value = presetDrafts.value?.[matched.id]?.code || matched.code;
+      }
+    }
+  }
+
+  if (queryTab && ['state', 'theme', 'entity', 'inspect'].includes(queryTab) && !isCompact.value) {
+    drawerTab.value = queryTab;
+    drawerOpen.value = true;
   }
 
   if (cmHost.value) {
@@ -1502,6 +1812,7 @@ onMounted(() => {
       getLivePalette: () => livePalette.value,
       onChange: val => {
         source.value = val;
+        scheduleStudioPersist();
         scheduleAutoCompile(260);
       },
       onCompile: () => compileNow(),
@@ -1509,6 +1820,7 @@ onMounted(() => {
         if (activePreset.value === 'track') {
           challengeDone.value.add('track');
         }
+        scheduleStudioPersist();
         scheduleAutoCompile(75);
       },
       onCursorLine: line => {
@@ -1532,16 +1844,37 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('keydown', onGlobalKeydown);
   window.addEventListener('pointerdown', onGlobalPointerDown);
-  boot();
+  window.addEventListener('resize', onWindowResize);
+
+  // Compact homepage demo pre-boots lazily as soon as user approaches it (600px margin)
+  if (isCompact.value && typeof IntersectionObserver !== 'undefined' && workspace.value) {
+    bootObserver = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          bootObserver?.disconnect();
+          bootObserver = undefined;
+          triggerBootOnce();
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    bootObserver.observe(workspace.value);
+  } else {
+    triggerBootOnce();
+  }
 });
 
 onBeforeUnmount(() => {
+  bootObserver?.disconnect();
   expandAnim?.cancel();
   setExpanded(false, false);
   clearTimeout(toastTimer);
+  clearTimeout(autoSaveTimer);
+  clearTimeout(saveBadgeTimer);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener('keydown', onGlobalKeydown);
   window.removeEventListener('pointerdown', onGlobalPointerDown);
+  window.removeEventListener('resize', onWindowResize);
   cmEditor?.destroy();
   detachFrame?.();
   release();
@@ -1549,181 +1882,384 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mv-host" :style="{ minHeight: placeholderHeight ? placeholderHeight + 'px' : undefined }">
+  <div
+    class="mv-host"
+    :class="{ 'mv-mode-studio': isStudio, 'mv-mode-compact': isCompact }"
+    :style="{ minHeight: placeholderHeight ? placeholderHeight + 'px' : undefined }"
+  >
     <Transition name="mv-scrim">
-      <div v-if="expanded" class="mv-scrim" aria-hidden="true"></div>
+      <div v-if="expanded && !isStudio" class="mv-scrim" aria-hidden="true"></div>
     </Transition>
     <section
       ref="workspace"
       class="lesson-workspace mv-studio"
-      :class="{ 'mv-expanded': expanded }"
+      :class="{
+        'mv-expanded': expanded && !isStudio,
+        'mv-mode-studio': isStudio,
+        'mv-mode-compact': isCompact,
+      }"
       :aria-label="zh ? 'mircc + mirvm 交互式沙箱' : 'Interactive mircc + mirvm Playground'"
     >
       <!-- Single clean top chrome bar -->
       <header class="mv-topbar">
         <div class="mv-topbar-left">
-          <!-- Scalable Preset Command Picker (handles 10 -> 100+ demos cleanly) -->
-          <div class="mv-preset-anchor">
-            <button
-              ref="presetMenuBtn"
-              type="button"
-              class="mv-preset-trigger"
-              :class="{ open: presetPickerOpen }"
-              :aria-expanded="presetPickerOpen"
-              @click="openPresetPicker"
-            >
-              <span class="mv-preset-dot"></span>
-              <span class="mv-preset-current">{{ zh ? currentPresetObj.zh : currentPresetObj.en }}</span>
-              <span class="mv-preset-count">{{ PRESETS.length }}</span>
-              <svg class="mv-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
+          <!-- COMPACT MODE (Homepage): 4 curated quick-switch pills -->
+          <template v-if="isCompact">
+            <div class="mv-compact-pills" role="tablist">
+              <button
+                v-for="preset in compactPresets"
+                :key="preset.id"
+                type="button"
+                role="tab"
+                class="mv-compact-pill"
+                :class="{ active: activePreset === preset.id }"
+                @click="selectPreset(preset)"
+              >
+                {{ zh ? preset.compactZh : preset.compactEn }}
+              </button>
+            </div>
+          </template>
 
-            <Transition name="mv-pop">
-              <div v-if="presetPickerOpen" class="mv-preset-popover" role="menu">
-                <div class="mv-preset-search-wrap">
-                  <input
-                    ref="presetSearchInput"
-                    v-model="presetQuery"
-                    type="text"
-                    class="mv-preset-search"
-                    :placeholder="zh ? '搜索示例（名称 / 特性）…' : 'Search presets…'"
-                  />
-                </div>
-                <div class="mv-preset-groups">
-                  <div v-for="group in groupedPresets" :key="group.id" class="mv-preset-group">
-                    <div class="mv-preset-group-title">{{ zh ? group.zh : group.en }}</div>
+          <!-- STUDIO & EMBEDDED MODE: Scalable Project & Preset Command Picker -->
+          <template v-else>
+            <div class="mv-preset-anchor">
+              <button
+                ref="presetMenuBtn"
+                type="button"
+                class="mv-preset-trigger"
+                :class="{ open: presetPickerOpen, project: Boolean(activeProjectObj) }"
+                :aria-expanded="presetPickerOpen"
+                @click="openPresetPicker"
+              >
+                <span class="mv-preset-dot" :class="{ project: Boolean(activeProjectObj) }"></span>
+                <span class="mv-preset-current">{{ currentWorkspaceTitle }}</span>
+                <span class="mv-preset-count">{{ isStudio ? studioProjects.length + PRESETS.length : PRESETS.length }}</span>
+                <svg class="mv-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+
+              <Transition name="mv-pop">
+                <div v-if="presetPickerOpen" class="mv-preset-popover" role="menu">
+                  <div class="mv-preset-search-wrap">
+                    <input
+                      ref="presetSearchInput"
+                      v-model="presetQuery"
+                      type="text"
+                      class="mv-preset-search"
+                      :placeholder="isStudio
+                        ? (zh ? '搜索项目或示例…' : 'Search projects or examples…')
+                        : (zh ? '搜索示例（名称 / 特性）…' : 'Search presets…')"
+                    />
+                  </div>
+
+                  <!-- Studio Quick Create / Fork Actions -->
+                  <div v-if="isStudio" class="mv-studio-quick">
                     <button
-                      v-for="preset in group.items"
-                      :key="preset.id"
+                      v-for="starter in STUDIO_STARTERS"
+                      :key="starter.id"
                       type="button"
-                      role="menuitem"
-                      class="mv-preset-option"
-                      :class="{ active: !faultMode && activePreset === preset.id }"
-                      @click="selectPreset(preset)"
+                      class="mv-studio-new-btn"
+                      :title="zh ? starter.descZh : starter.descEn"
+                      @click="createProjectFromStarter(starter)"
                     >
-                      <div class="mv-preset-opt-row">
-                        <span class="mv-preset-opt-name">{{ zh ? preset.zh : preset.en }}</span>
-                        <span v-if="challengeDone.has(preset.id)" class="mv-preset-done">✓</span>
-                      </div>
-                      <span class="mv-preset-opt-desc">{{ zh ? preset.descZh : preset.descEn }}</span>
+                      + {{ zh ? starter.zh : starter.en }}
+                    </button>
+                    <button
+                      type="button"
+                      class="mv-studio-new-btn fork"
+                      :title="zh ? '把当前代码另存为本地我的项目' : 'Fork current code into My Projects'"
+                      @click="forkCurrentAsProject"
+                    >
+                      {{ zh ? '另存副本' : 'Fork' }}
                     </button>
                   </div>
+
+                  <div class="mv-preset-groups">
+                    <!-- My Local Studio Projects -->
+                    <div v-if="isStudio && filteredProjects.length" class="mv-preset-group">
+                      <div class="mv-preset-group-title">
+                        {{ zh ? `我的项目（本地自动保存 · ${filteredProjects.length}）` : `My Projects (local auto-save · ${filteredProjects.length})` }}
+                      </div>
+                      <div
+                        v-for="proj in filteredProjects"
+                        :key="proj.id"
+                        class="mv-preset-option mv-proj-row"
+                        :class="{ active: activeProjectId === proj.id }"
+                        @click="renamingProjectId !== proj.id && openStudioProject(proj)"
+                      >
+                        <input
+                          v-if="renamingProjectId === proj.id"
+                          v-model="renameDraft"
+                          type="text"
+                          class="mv-proj-rename-input"
+                          @click.stop
+                          @keydown.enter.prevent="commitRenameProject(proj)"
+                          @keydown.esc.prevent="renamingProjectId = null"
+                          @blur="commitRenameProject(proj)"
+                        />
+                        <template v-else>
+                          <div class="mv-preset-opt-row">
+                            <span class="mv-preset-opt-name">{{ proj.name }}</span>
+                            <span class="mv-proj-actions">
+                              <button
+                                type="button"
+                                class="mv-proj-act"
+                                :title="zh ? '重命名' : 'Rename'"
+                                @click="startRenameProject(proj, $event)"
+                              >✎</button>
+                              <button
+                                type="button"
+                                class="mv-proj-act"
+                                :title="zh ? '复制项目' : 'Duplicate'"
+                                @click="cloneProjectItem(proj, $event)"
+                              >⧉</button>
+                              <button
+                                type="button"
+                                class="mv-proj-act danger"
+                                :title="zh ? '删除项目' : 'Delete'"
+                                @click="removeProjectItem(proj, $event)"
+                              >×</button>
+                            </span>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+
+                    <!-- Built-in Official Examples -->
+                    <div v-for="group in groupedPresets" :key="group.id" class="mv-preset-group">
+                      <div class="mv-preset-group-title">{{ zh ? group.zh : group.en }}</div>
+                      <button
+                        v-for="preset in group.items"
+                        :key="preset.id"
+                        type="button"
+                        role="menuitem"
+                        class="mv-preset-option"
+                        :class="{ active: !faultMode && !activeProjectId && activePreset === preset.id }"
+                        @click="selectPreset(preset)"
+                      >
+                        <div class="mv-preset-opt-row">
+                          <span class="mv-preset-opt-name">{{ zh ? preset.zh : preset.en }}</span>
+                          <span v-if="isStudio && presetDrafts[preset.id]" class="mv-preset-draft-dot" :title="zh ? '有本地修改草稿' : 'Has local draft'">●</span>
+                          <span v-else-if="challengeDone.has(preset.id)" class="mv-preset-done">✓</span>
+                        </div>
+                        <span class="mv-preset-opt-desc">{{ zh ? preset.descZh : preset.descEn }}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </Transition>
-          </div>
+              </Transition>
+            </div>
 
-          <span class="mv-top-sep" aria-hidden="true"></span>
+            <span class="mv-top-sep" aria-hidden="true"></span>
 
-          <!-- Code-only tabs on the left -->
-          <div class="mv-code-tabs" role="tablist">
-            <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'code' }" @click="activeTab = 'code'">
-              module.rs
-            </button>
-            <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'bind' }" @click="activeTab = 'bind'">
-              .bind.rs
-            </button>
-            <button v-if="isDirty" type="button" role="tab" class="mv-code-tab dirty" :class="{ active: activeTab === 'diff' }" @click="activeTab = 'diff'">
-              Diff <small>{{ diffHunks.length }}</small>
-            </button>
-          </div>
+            <!-- Code-only tabs on the left -->
+            <div class="mv-code-tabs" role="tablist">
+              <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'code' }" @click="activeTab = 'code'">
+                module.rs
+              </button>
+              <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'bind' }" @click="activeTab = 'bind'">
+                .bind.rs
+              </button>
+              <button v-if="isDirty" type="button" role="tab" class="mv-code-tab dirty" :class="{ active: activeTab === 'diff' }" @click="activeTab = 'diff'">
+                Diff <small>{{ diffHunks.length }}</small>
+              </button>
+            </div>
+
+            <span v-if="isStudio && saveIndicator" class="mv-saved-pill">{{ saveIndicator }}</span>
+          </template>
         </div>
 
         <div class="mv-topbar-right">
-          <button
-            type="button"
-            class="mv-btn subtle"
-            :disabled="status !== 'ready'"
-            :title="zh ? '切换示例模块国际化语言 (zh-CN / en-US)' : 'Toggle module i18n locale (zh-CN / en-US)'"
-            @click="toggleLocale"
-          >
-            {{ localeZh ? '中文' : 'EN' }}
-          </button>
-          <button
-            type="button"
-            class="mv-btn subtle mv-icon-btn"
-            :class="{ active: Boolean(shareToast) }"
-            :title="shareToast || (zh ? '复制当前代码分享链接' : 'Copy shareable URL')"
-            :aria-label="zh ? '分享链接' : 'Copy share link'"
-            @click="copyShareLink"
-          >
-            <svg v-if="shareToast" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M6.5 9.5L9.5 6.5M7 4.5l1.5-1.5a2.1 2.1 0 0 1 3 3L10 7.5M9 11.5L7.5 13a2.1 2.1 0 0 1-3-3L6 8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="mv-btn subtle mv-icon-btn"
-            :disabled="status !== 'ready'"
-            :title="zh ? '下载编译后的自包含 .mirx 模块包' : 'Download compiled self-contained .mirx bundle'"
-            :aria-label="zh ? '下载 .mirx' : 'Download .mirx'"
-            @click="downloadMirxBundle"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M3 12.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-
-          <!-- SwiftUI-style Auto-Sync toggle + Instant Hot-Reload split control (zero emoji!) -->
-          <div class="mv-reload-group" role="group">
+          <template v-if="isCompact">
             <button
+              v-if="isDirty"
               type="button"
-              class="mv-reload-auto"
-              :class="{ active: autoReload }"
-              :aria-pressed="autoReload"
-              :title="autoReload
-                ? (zh ? '实时预览自动同步中（编辑后 260ms 自动热更新，点击暂停为手动模式）' : 'Auto-sync active (hot-reloads 260ms after edit; click to pause)')
-                : (zh ? '已暂停自动同步（点击恢复编辑后自动热更新）' : 'Auto-sync paused (click to resume automatic hot-reload)')"
-              @click="autoReload = !autoReload"
+              class="mv-btn subtle"
+              @click="resetPresetSource"
             >
-              <span class="mv-auto-dot" :class="{ on: autoReload }"></span>
-              <svg v-if="autoReload" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect x="4" y="3.2" width="2.6" height="9.6" rx="0.8" fill="currentColor" />
-                <rect x="9.4" y="3.2" width="2.6" height="9.6" rx="0.8" fill="currentColor" />
-              </svg>
-              <svg v-else width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M4.5 3.2L12.5 8L4.5 12.8V3.2z" fill="currentColor" />
-              </svg>
+              {{ zh ? '重置' : 'Reset' }}
             </button>
             <button
               type="button"
-              class="mv-reload-run"
+              class="mv-btn subtle"
               :disabled="status !== 'ready'"
-              :title="zh ? '立即编译并原子热重载 (⌘↵ / Ctrl+Enter)' : 'Compile & atomic hot-reload (⌘↵ / Ctrl+Enter)'"
+              :title="zh ? '立即编译并热重载 (⌘↵)' : 'Compile & reload (⌘↵)'"
               @click="compileNow"
             >
-              <span>{{ zh ? '热重载' : 'Reload' }}</span>
-              <kbd>⌘↵</kbd>
+              {{ zh ? '运行' : 'Run' }} <kbd>⌘↵</kbd>
             </button>
-          </div>
+            <a class="mv-btn primary mv-studio-link" :href="studioLaunchUrl">
+              <span>{{ zh ? '完整版' : 'Full view' }}</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          </template>
 
-          <button
-            type="button"
-            class="mv-btn subtle mv-icon-btn"
-            :class="{ active: expanded }"
-            :aria-pressed="expanded"
-            :title="expanded ? (zh ? '退出全屏 (Esc)' : 'Exit fullscreen (Esc)') : (zh ? '全屏工作台' : 'Expand studio')"
-            :aria-label="expanded ? 'Exit fullscreen' : 'Expand studio'"
-            @click="toggleExpanded"
-          >
-            <svg v-if="expanded" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
+          <template v-else>
+            <button
+              v-if="isStudio"
+              type="button"
+              class="mv-btn subtle"
+              :title="zh ? '另存为我的本地项目' : 'Save a copy into My Projects'"
+              @click="forkCurrentAsProject"
+            >
+              {{ zh ? '存为项目' : 'Fork' }}
+            </button>
+            <button
+              type="button"
+              class="mv-btn subtle"
+              :disabled="status !== 'ready'"
+              :title="zh ? '切换示例模块国际化语言 (zh-CN / en-US)' : 'Toggle module i18n locale (zh-CN / en-US)'"
+              @click="toggleLocale"
+            >
+              {{ localeZh ? '中文' : 'EN' }}
+            </button>
+            <button
+              type="button"
+              class="mv-btn subtle mv-icon-btn"
+              :class="{ active: Boolean(shareToast) }"
+              :title="shareToast || (zh ? '复制 Studio 分享链接' : 'Copy shareable Studio URL')"
+              :aria-label="zh ? '分享链接' : 'Copy share link'"
+              @click="copyShareLink"
+            >
+              <svg v-if="shareToast" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M6.5 9.5L9.5 6.5M7 4.5l1.5-1.5a2.1 2.1 0 0 1 3 3L10 7.5M9 11.5L7.5 13a2.1 2.1 0 0 1-3-3L6 8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button
+              v-if="isStudio"
+              type="button"
+              class="mv-btn subtle mv-icon-btn"
+              :title="zh ? '下载 module.rs 源码（也支持拖入 .rs 文件）' : 'Download module.rs (or drag & drop a .rs file)'"
+              :aria-label="zh ? '下载 .rs' : 'Download .rs'"
+              @click="downloadSourceRs"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 2.5h5.5L12.5 5.5v8H4v-11z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                <path d="M9.5 2.5v3h3M6.2 9.2h3.6M6.2 11.2h2.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="mv-btn subtle mv-icon-btn"
+              :disabled="status !== 'ready'"
+              :title="zh ? '下载编译后的自包含 .mirx 模块包' : 'Download compiled self-contained .mirx bundle'"
+              :aria-label="zh ? '下载 .mirx' : 'Download .mirx'"
+              @click="downloadMirxBundle"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M3 12.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+
+            <!-- Studio 3-column / 2-column Inspector Dock Switch -->
+            <button
+              v-if="isStudio && viewportWide"
+              type="button"
+              class="mv-btn subtle mv-icon-btn"
+              :class="{ active: studioDock === 'right' && drawerOpen }"
+              :title="studioDock === 'right'
+                ? (zh ? '切换到底部抽屉布局（两栏模式）' : 'Switch Inspector to bottom drawer (2-column)')
+                : (zh ? '切换到右侧常驻面板（三栏 Studio 模式）' : 'Dock Inspector to right sidebar (3-column Studio)')"
+              @click="toggleStudioDock"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="2" y="2.5" width="12" height="11" rx="1.8" stroke="currentColor" stroke-width="1.35" />
+                <path v-if="studioDock === 'right'" d="M10.2 2.5v11" stroke="currentColor" stroke-width="1.35" />
+                <path v-else d="M2 9.5h12" stroke="currentColor" stroke-width="1.35" />
+              </svg>
+            </button>
+
+            <!-- SwiftUI-style Auto-Sync toggle + Instant Hot-Reload split control -->
+            <div class="mv-reload-group" role="group">
+              <button
+                type="button"
+                class="mv-reload-auto"
+                :class="{ active: autoReload }"
+                :aria-pressed="autoReload"
+                :title="autoReload
+                  ? (zh ? '实时预览自动同步中（编辑后 260ms 自动热更新，点击暂停为手动模式）' : 'Auto-sync active (hot-reloads 260ms after edit; click to pause)')
+                  : (zh ? '已暂停自动同步（点击恢复编辑后自动热更新）' : 'Auto-sync paused (click to resume automatic hot-reload)')"
+                @click="autoReload = !autoReload"
+              >
+                <span class="mv-auto-dot" :class="{ on: autoReload }"></span>
+                <svg v-if="autoReload" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="4" y="3.2" width="2.6" height="9.6" rx="0.8" fill="currentColor" />
+                  <rect x="9.4" y="3.2" width="2.6" height="9.6" rx="0.8" fill="currentColor" />
+                </svg>
+                <svg v-else width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M4.5 3.2L12.5 8L4.5 12.8V3.2z" fill="currentColor" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="mv-reload-run"
+                :disabled="status !== 'ready'"
+                :title="zh ? '立即编译并原子热重载 (⌘↵ / Ctrl+Enter)' : 'Compile & atomic hot-reload (⌘↵ / Ctrl+Enter)'"
+                @click="compileNow"
+              >
+                <span>{{ zh ? '热重载' : 'Reload' }}</span>
+                <kbd>⌘↵</kbd>
+              </button>
+            </div>
+
+            <!-- Embedded mode: open current code directly in dedicated /playground/ Studio -->
+            <a
+              v-if="!isStudio"
+              class="mv-btn subtle mv-studio-link"
+              :href="studioLaunchUrl"
+              :title="zh ? '携带当前代码在独立全屏 Studio 打开' : 'Open current code in dedicated MirUI Studio'"
+            >
+              <span>Studio</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+
+            <button
+              v-if="!isStudio"
+              type="button"
+              class="mv-btn subtle mv-icon-btn"
+              :class="{ active: expanded }"
+              :aria-pressed="expanded"
+              :title="expanded ? (zh ? '退出全屏 (Esc)' : 'Exit fullscreen (Esc)') : (zh ? '全屏工作台' : 'Expand studio')"
+              :aria-label="expanded ? 'Exit fullscreen' : 'Expand studio'"
+              @click="toggleExpanded"
+            >
+              <svg v-if="expanded" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </template>
         </div>
       </header>
 
+      <!-- Shared Snippet Save Banner (when opened via #vm=...) -->
+      <div v-if="isStudio && sharedBanner" class="mv-shared-bar">
+        <span>{{ zh ? '已从分享链接载入代码快照。' : 'Loaded code snapshot from shared URL.' }}</span>
+        <div class="mv-shared-actions">
+          <button type="button" class="mv-btn primary" @click="forkCurrentAsProject">
+            {{ zh ? '保存到我的项目' : 'Save to My Projects' }}
+          </button>
+          <button type="button" class="mv-btn subtle" @click="sharedBanner = false">
+            {{ zh ? '忽略' : 'Dismiss' }}
+          </button>
+        </div>
+      </div>
+
       <div ref="panes" class="mv-panes" :style="{ '--mv-split': split + '%' }">
-        <!-- LEFT PANE: Pure Code Editor -->
-        <div class="mv-left-pane">
+        <!-- LEFT PANE: Pure Code Editor (supports .rs drag-and-drop in Studio) -->
+        <div
+          class="mv-left-pane"
+          :class="{ 'mv-drop-active': dragOverFile }"
+          @dragover="onEditorDragOver"
+          @dragleave="onEditorDragLeave"
+          @drop="onEditorDrop"
+        >
           <div v-show="activeTab === 'code'" ref="cmHost" class="mv-cm-host"></div>
 
           <div v-show="activeTab === 'bind'" class="mv-editor-scroll">
@@ -1802,8 +2338,9 @@ onBeforeUnmount(() => {
           @dblclick="setSplit(52)"
         ></div>
 
-        <!-- RIGHT PANE: Full-width #[preview] Strip + Dot-Grid Stage + Floating Icon Dock + Resizable Drawer -->
-        <div ref="stagePane" class="mv-stage-pane" :data-status="status">
+        <!-- RIGHT PANE: Stage Main (Preview Strip + Canvas + Dock) + Inspector (Bottom Drawer OR Right Studio Sidebar!) -->
+        <div ref="stagePane" class="mv-stage-pane" :class="{ 'mv-dock-right': isDockedRight }" :data-status="status">
+          <div class="mv-stage-main">
           <!-- Full-width #[preview] Tab Strip (never floats!) -->
           <div class="mv-preview-strip">
             <div class="mv-preview-tabs" role="tablist">
@@ -1943,8 +2480,8 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- Icon-First Floating Frosted Stage Dock (Fixed-width icons, zero layout shift, rich hover tooltips) -->
-            <div v-if="!matrixMode" class="mv-stage-dock">
+            <!-- Icon-First Floating Frosted Stage Dock (hidden in compact homepage demo for clean focus) -->
+            <div v-if="!matrixMode && !isCompact" class="mv-stage-dock">
               <!-- Viewport Device Frame Icons -->
               <div class="mv-seg-group" role="group" :aria-label="zh ? '视口尺寸' : 'Viewport presets'">
                 <button
@@ -2094,31 +2631,37 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <Transition name="lesson-status">
-              <div v-if="status !== 'ready'" class="lesson-status" role="status">
-                <template v-if="status === 'loading'">
-                  <span>{{ zh ? '正在按需加载 mircc + mirvm WebAssembly 模块…' : 'Lazy-loading mircc + mirvm WebAssembly bundle…' }}</span>
-                </template>
-                <template v-else-if="status === 'unavailable'">
-                  <strong>{{ zh ? '本地尚未构建 /play-vm/ Wasm 产物' : 'Local /play-vm/ Wasm bundle not built yet' }}</strong>
-                  <span class="mv-unavail-sub">
-                    {{ zh ? '运行 `bun run --cwd docs playground` 即可启用实时画布。' : 'Run `bun run --cwd docs playground` to enable the live canvas.' }}
-                  </span>
-                </template>
-                <template v-else>
-                  <span>{{ zh ? '沙箱运行时异常' : 'Playground runtime halted' }}</span>
-                  <button type="button" class="site-cta" @click="boot">{{ zh ? '重新打开' : 'Reopen preview' }}</button>
-                </template>
-              </div>
-            </Transition>
+            <div v-if="status !== 'ready'" class="lesson-status" role="status">
+              <template v-if="status === 'loading'">
+                <span>{{ zh ? '正在按需加载 mircc + mirvm WebAssembly 模块…' : 'Lazy-loading mircc + mirvm WebAssembly bundle…' }}</span>
+              </template>
+              <template v-else-if="status === 'unavailable'">
+                <strong>{{ zh ? '本地尚未构建 /play-vm/ Wasm 产物' : 'Local /play-vm/ Wasm bundle not built yet' }}</strong>
+                <span class="mv-unavail-sub">
+                  {{ zh ? '运行 `bun run --cwd docs playground` 即可启用实时画布。' : 'Run `bun run --cwd docs playground` to enable the live canvas.' }}
+                </span>
+              </template>
+              <template v-else>
+                <span>{{ zh ? '沙箱运行时异常' : 'Playground runtime halted' }}</span>
+                <button type="button" class="site-cta" @click="boot">{{ zh ? '重新打开' : 'Reopen preview' }}</button>
+              </template>
+            </div>
+          </div>
           </div>
 
-          <!-- Vertically Resizable Runtime Inspector Drawer beneath Live Canvas -->
-          <div class="mv-drawer" :class="{ open: drawerOpen, resizing: drawerResizing }">
-            <!-- Drag Handle to Resize Drawer Height Up/Down -->
+          <!-- Resizable Runtime Inspector (Bottom Drawer in 2-col, Docked Right Sidebar in 3-col Studio; hidden in compact mode) -->
+          <div
+            v-if="!isCompact"
+            class="mv-drawer"
+            :class="{ open: drawerOpen, resizing: drawerResizing, 'dock-right': isDockedRight }"
+            :style="isDockedRight ? { width: drawerOpen ? inspectorWidth + 'px' : '38px' } : undefined"
+          >
+            <!-- Drag Handle (vertical in bottom drawer, horizontal when docked right) -->
             <div
               class="mv-drawer-resizer"
-              :title="zh ? '上下拖动调节抽屉高度（双击恢复默认）' : 'Drag up/down to resize drawer (double-click to reset)'"
+              :title="isDockedRight
+                ? (zh ? '左右拖动调节面板宽度（双击恢复默认）' : 'Drag left/right to resize sidebar (double-click to reset)')
+                : (zh ? '上下拖动调节抽屉高度（双击恢复默认）' : 'Drag up/down to resize drawer (double-click to reset)')"
               @pointerdown.prevent="grabDrawerResizer"
               @pointermove="moveDrawerResizer"
               @pointerup="endDrawerResizer"
@@ -2188,14 +2731,14 @@ onBeforeUnmount(() => {
                   :aria-label="drawerOpen ? 'Collapse inspector' : 'Expand inspector'"
                   @click="drawerOpen = !drawerOpen"
                 >
-                  {{ drawerOpen ? '▾' : '▴' }}
+                  {{ isDockedRight ? (drawerOpen ? '▸' : '◂') : (drawerOpen ? '▾' : '▴') }}
                 </button>
               </div>
             </div>
 
             <div
               class="mv-drawer-content"
-              :style="{ height: drawerOpen ? drawerHeight + 'px' : '0px' }"
+              :style="isDockedRight ? undefined : { height: drawerOpen ? drawerHeight + 'px' : '0px' }"
             >
               <div v-if="drawerOpen" class="mv-drawer-inner" :class="{ flush: drawerTab === 'entity' }">
                 <!-- Live Editable Model State with Type-Aware UX Controls -->
@@ -2419,7 +2962,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <footer class="lesson-footer mv-footer">
+      <footer v-if="!isStudio && !isCompact" class="lesson-footer mv-footer">
         <div class="lesson-exercise">
           <span class="lesson-try-dot" aria-hidden="true"></span>
           <p>{{ footerTip }}</p>
@@ -2463,9 +3006,179 @@ html.mv-lock-scroll {
 
 <style scoped>
 .mv-host { position: relative; margin: 22px 0 30px; }
+.mv-host.mv-mode-studio { margin: 0; }
+.mv-host.mv-mode-compact { margin: 0; }
 .mv-scrim { position: fixed; inset: 0; z-index: 199; background: rgba(10, 12, 18, 0.52); backdrop-filter: blur(6px); }
 .mv-studio { --preview-height: clamp(260px, 42vh, 380px); display: flex; flex-direction: column; margin: 0; overflow: visible; }
+.mv-studio.mv-mode-studio {
+  height: calc(100dvh - var(--vp-nav-height, 64px));
+  min-height: 540px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  --preview-height: clamp(280px, 54vh, 620px);
+}
+.mv-studio.mv-mode-studio .mv-topbar { border-radius: 0; }
+.mv-studio.mv-mode-studio .mv-panes { flex: 1 1 0; height: auto; min-height: 0; }
+.mv-studio.mv-mode-compact .mv-panes { height: 430px; min-height: 380px; }
 .mv-studio.mv-expanded { position: fixed; inset: 0; z-index: 200; width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; --preview-height: clamp(320px, 60vh, 660px); }
+
+/* Compact Mode Quick Pills & Studio Link */
+.mv-compact-pills { display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.mv-compact-pills::-webkit-scrollbar { display: none; }
+.mv-compact-pill {
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--site-muted);
+  font: 550 12px/1 var(--font-ui, sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.mv-compact-pill:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-compact-pill.active {
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  border-color: var(--site-rule-strong);
+}
+.mv-studio-link { text-decoration: none !important; }
+.mv-saved-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+  font: 600 10.5px/1.3 var(--font-ui, sans-serif);
+}
+.mv-preset-dot.project { background: #a855f7; }
+.mv-studio-quick {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--site-rule);
+  flex-wrap: wrap;
+}
+.mv-studio-new-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  font: 550 11px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.mv-studio-new-btn:hover { border-color: var(--vp-c-brand-1); background: var(--site-hover); }
+.mv-studio-new-btn.fork { margin-left: auto; color: var(--vp-c-brand-1); border-color: color-mix(in srgb, var(--vp-c-brand-1) 42%, transparent); }
+.mv-proj-row { cursor: pointer; }
+.mv-proj-actions { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; opacity: 0.72; }
+.mv-proj-row:hover .mv-proj-actions { opacity: 1; }
+.mv-proj-act {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--site-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mv-proj-act:hover { background: var(--site-hover); color: var(--site-ink); }
+.mv-proj-act.danger:hover { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
+.mv-proj-rename-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--vp-c-brand-1);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  font: 550 12px/1 var(--font-ui, sans-serif);
+  outline: none;
+}
+.mv-preset-draft-dot { color: var(--vp-c-brand-1); font-size: 9px; margin-left: auto; }
+.mv-shared-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--site-rule);
+  background: color-mix(in srgb, var(--vp-c-brand-1) 10%, var(--site-panel-2));
+  font: 500 12px/1.3 var(--font-ui, sans-serif);
+  color: var(--site-ink);
+}
+.mv-shared-actions { display: flex; align-items: center; gap: 6px; }
+.mv-left-pane.mv-drop-active { outline: 2px dashed var(--vp-c-brand-1); outline-offset: -4px; }
+
+/* Stage Main + Docked Right 3-Column Studio Inspector */
+.mv-stage-main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.mv-stage-pane.mv-dock-right {
+  flex-direction: row;
+}
+.mv-drawer.dock-right {
+  position: relative;
+  flex: 0 0 auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-top: 0;
+  border-left: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  transition: width 180ms ease;
+}
+.mv-drawer.dock-right.resizing { transition: none; }
+.mv-drawer.dock-right .mv-drawer-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  height: auto;
+  cursor: col-resize;
+  z-index: 8;
+}
+.mv-drawer.dock-right .mv-resizer-pill {
+  width: 3px;
+  height: 36px;
+}
+.mv-drawer.dock-right .mv-drawer-bar {
+  flex: 0 0 auto;
+  height: 36px;
+  border-bottom: 1px solid var(--site-rule);
+}
+.mv-drawer.dock-right:not(.open) .mv-drawer-bar {
+  height: 100%;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 8px 4px;
+  border-bottom: 0;
+}
+.mv-drawer.dock-right:not(.open) .mv-drawer-tabs,
+.mv-drawer.dock-right:not(.open) .mv-drawer-fault {
+  display: none;
+}
+.mv-drawer.dock-right .mv-drawer-content {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto !important;
+  overflow: hidden;
+  transition: none;
+}
+.mv-drawer.dock-right:not(.open) .mv-drawer-content {
+  display: none;
+}
 
 /* Single Top Bar */
 .mv-topbar {
