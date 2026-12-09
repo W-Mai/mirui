@@ -66,19 +66,18 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
         ) {
             Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::Center) {
-                    Icon (path: ICON_HOME, color: ColorToken::Primary, width: 16, height: 16)
+                    Icon (path: ICON_HOME, color: ColorToken::Primary, frame: 16)
                     Text (font_size: 13, text_color: ColorToken::OnSurface, "WIDGETS & TABBAR")
                 }
                 if ${ state.starred() } {
-                    Icon (path: ICON_STAR, color: ColorToken::Primary, width: 16, height: 16)
+                    Icon (path: ICON_STAR, color: ColorToken::Primary, frame: 16)
                 } else {
-                    Icon (path: ICON_HEART, color: ColorToken::Error, width: 16, height: 16)
+                    Icon (path: ICON_HEART, color: ColorToken::Error, frame: 16)
                 }
             }
             TabBar (
                 id: "lab_tabs",
-                width: Dimension::FULL,
-                height: 32,
+                frame: (Dimension::FULL, 32),
                 count: 3,
                 selected: ${ state.tab() },
                 indicator_color: ColorToken::Primary,
@@ -110,7 +109,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "Favorite Star")
                         Checkbox (
-                            frame: (20, 20),
+                            frame: 20,
                             border_radius: 5,
                             border: (ColorToken::Outline, 1),
                             unchecked_color: ColorToken::Surface,
@@ -120,8 +119,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                         }
                     }
                     Slider (
-                        width: Dimension::FULL,
-                        height: 18,
+                        frame: (Dimension::FULL, 18),
                         min: 0,
                         max: 100,
                         value: ${ state.level() }
@@ -129,8 +127,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                         state.set_level(event.new);
                     }
                     ProgressBar (
-                        width: Dimension::FULL,
-                        height: 8,
+                        frame: (Dimension::FULL, 8),
                         value: ${ state.level() / 100 }
                     )
                 }
@@ -140,11 +137,11 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [TabContent { tab_bar: id("lab_tabs"), index: 1 }] {
-                    Icon (path: ICON_HOME, color: ColorToken::Primary, width: 24, height: 24)
-                    Icon (path: ICON_STAR, color: ColorToken::Secondary, width: 24, height: 24)
-                    Icon (path: ICON_HEART, color: ColorToken::Error, width: 24, height: 24)
-                    Icon (path: ICON_PLAY, color: ColorToken::Success, width: 24, height: 24)
-                    Icon (path: ICON_CHECK, color: ColorToken::OnSurface, width: 24, height: 24)
+                    Icon (path: ICON_HOME, color: ColorToken::Primary, frame: 24)
+                    Icon (path: ICON_STAR, color: ColorToken::Secondary, frame: 24)
+                    Icon (path: ICON_HEART, color: ColorToken::Error, frame: 24)
+                    Icon (path: ICON_PLAY, color: ColorToken::Success, frame: 24)
+                    Icon (path: ICON_CHECK, color: ColorToken::OnSurface, frame: 24)
                 }
                 Column (padding: 12, gap: 6) [TabContent { tab_bar: id("lab_tabs"), index: 2 }] {
                     Text (

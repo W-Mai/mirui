@@ -292,7 +292,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
         ) {
             Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::Center) {
-                    Icon (path: ICON_STAR, color: ColorToken::Primary, width: 14, height: 14)
+                    Icon (path: ICON_STAR, color: ColorToken::Primary, frame: 14)
                     Text (
                         font: FontToken::custom("nearby_pixel"),
                         font_size: 13,
@@ -302,7 +302,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                 }
                 Button (
                     height: 24,
-                    padding: Padding::hv(8, 2),
+                    padding: (8, 2),
                     border_radius: 6,
                     font_size: 10,
                     normal_color: ColorToken::SurfaceVariant,
@@ -320,12 +320,11 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
             }
 
             Column (style: SCREEN_BEZEL, width: Dimension::FULL, grow: 1) {
-                Canvas (width: Dimension::FULL, height: 104) [SceneTag]
+                Canvas (frame: (Dimension::FULL, 104)) [SceneTag]
 
                 TabBar (
                     id: "nearby_tabs",
-                    width: Dimension::FULL,
-                    height: 26,
+                    frame: (Dimension::FULL, 26),
                     count: 3,
                     selected: ${ state.tab() },
                     indicator_color: ColorToken::Primary,
@@ -369,8 +368,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                             ${ format_args!("Peers nearby: {} ({})", state.room().peers(), if state.room().scanning() { "SCAN" } else { "IDLE" }) }
                         )
                         Button (
-                            width: Dimension::FULL,
-                            height: 26,
+                            frame: (Dimension::FULL, 26),
                             border_radius: 6,
                             font_size: 10,
                             ${ if state.room().scanning() { "Pause Radar [Space]" } else { "Resume Radar [Space]" } }

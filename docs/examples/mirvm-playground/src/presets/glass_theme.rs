@@ -97,7 +97,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                 Text (font_size: 13, text_color: ColorToken::OnSurface, "GLASS & 3D THEME")
                 Button (
                     height: 26,
-                    padding: Padding::hv(10, 2),
+                    padding: (10, 2),
                     border_radius: 6,
                     font_size: 10,
                     ${ if state.dark() { "Switch Light" } else { "Switch Dark" } }
@@ -138,14 +138,13 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     )
                 }
                 Column (
-                    width: Dimension::FULL,
-                    height: Dimension::FULL,
+                    frame: Dimension::FULL,
                     padding: 8,
                     align: AlignItems::Center,
                     justify: JustifyContent::FlexEnd
                 ) [IgnoreHitTest] {
                     Row (
-                        padding: Padding::hv(10, 4),
+                        padding: (10, 4),
                         border_radius: 8,
                         border: (ColorToken::Outline, 1)
                     ) [

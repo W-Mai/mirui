@@ -25,7 +25,7 @@ const SURFACE_WELL: StylePreset = style! {
 
 const MODE_CHIP: StylePreset<Button> = style! {
     height: 19,
-    padding: Padding::hv_px(7, 1),
+    padding: (7, 1),
     border_radius: 4,
     font_size: 9,
     pressed_color: ColorToken::Outline,
@@ -33,7 +33,7 @@ const MODE_CHIP: StylePreset<Button> = style! {
 
 const TOOLBAR_BTN: StylePreset<Button> = style! {
     height: 21,
-    padding: Padding::hv_px(7, 1),
+    padding: (7, 1),
     border_radius: 5,
     font_size: 9,
     pressed_color: ColorToken::Outline,
@@ -512,7 +512,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
             ) {
                 Row (gap: 6, align: AlignItems::Center) {
                     View (
-                        frame: (7, 7),
+                        frame: 7,
                         border_radius: 4,
                         bg_color: ${ if state.is_oscillating() { WARN_COLOR } else { SAFE_COLOR } }
                     )
@@ -523,7 +523,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                     )
                     if ${ !state.compact() } {
                         Row (
-                            padding: Padding::hv(6, 2),
+                            padding: (6, 2),
                             border_radius: 4,
                             bg_color: ColorToken::SurfaceVariant,
                             border: (ColorToken::Outline, 1)
@@ -543,7 +543,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                     if ${ state.compact() } {
                         Button (
                             style: TOOLBAR_BTN,
-                            padding: Padding::hv(6, 1),
+                            padding: (6, 1),
                             normal_color: ACCENT,
                             pressed_color: ColorToken::Secondary,
                             text_color: ColorToken::OnPrimary,
@@ -557,7 +557,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         }
                         Button (
                             style: TOOLBAR_BTN,
-                            padding: Padding::hv(6, 1),
+                            padding: (6, 1),
                             normal_color: ColorToken::SurfaceVariant,
                             text_color: ACCENT,
                             ${ if state.compact_scope() { "3D" } else { "PID" } }
@@ -566,7 +566,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         }
                     } else {
                         Row (
-                            padding: Padding::all(2),
+                            padding: 2,
                             gap: 2,
                             border_radius: 6,
                             bg_color: ColorToken::SurfaceVariant,
@@ -628,7 +628,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) {
-                Row (width: Dimension::FULL, height: Dimension::FULL, gap: 8) {
+                Row (frame: Dimension::FULL, gap: 8) {
                     if ${ !state.compact() || !state.compact_scope() } {
                         Column (height: Dimension::FULL, grow: 1.55, gap: 5) {
                             StackViewport (
@@ -644,7 +644,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             Row (
                                 style: SURFACE_WELL,
                                 width: Dimension::FULL,
-                                padding: Padding::hv(8, 4),
+                                padding: (8, 4),
                                 border_radius: 6,
                                 justify: JustifyContent::SpaceBetween,
                                 align: AlignItems::Center
@@ -696,7 +696,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             style: SURFACE_WELL,
                             height: Dimension::FULL,
                             grow: 1,
-                            padding: Padding::all(6),
+                            padding: 6,
                             gap: 4
                         ) {
                             Row (
@@ -752,7 +752,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
             Row (
                 style: SURFACE_WELL,
                 width: Dimension::FULL,
-                padding: Padding::hv(9, 6),
+                padding: (9, 6),
                 gap: 10,
                 align: AlignItems::Center
             ) {
@@ -761,7 +761,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "P · PROP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kp()) })
                     }
-                    Slider (id: "kp_slider", width: Dimension::FULL, height: 16, min: Fixed::from(0.4), max: 7, value: ${ state.kp() }) on ValueChanged {
+                    Slider (id: "kp_slider", frame: (Dimension::FULL, 16), min: Fixed::from(0.4), max: 7, value: ${ state.kp() }) on ValueChanged {
                         state.set_kp(event.new);
                     }
                 }
@@ -771,7 +771,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "I · INTG")
                             Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.ki()) })
                         }
-                        Slider (id: "ki_slider", width: Dimension::FULL, height: 16, min: 0, max: 3, value: ${ state.ki() }) on ValueChanged {
+                        Slider (id: "ki_slider", frame: (Dimension::FULL, 16), min: 0, max: 3, value: ${ state.ki() }) on ValueChanged {
                             state.set_ki(event.new);
                         }
                     }
@@ -781,7 +781,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "D · DAMP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kd()) })
                     }
-                    Slider (id: "kd_slider", width: Dimension::FULL, height: 16, min: 0, max: 3, value: ${ state.kd() }) on ValueChanged {
+                    Slider (id: "kd_slider", frame: (Dimension::FULL, 16), min: 0, max: 3, value: ${ state.kd() }) on ValueChanged {
                         state.set_kd(event.new);
                     }
                 }

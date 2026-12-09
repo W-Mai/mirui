@@ -128,8 +128,7 @@ pub fn panel() -> Entity {
                 }
             }
             Stack (
-                width: Dimension::FULL,
-                height: 78,
+                frame: (Dimension::FULL, 78),
                 border_radius: 10,
                 bg_color: ColorToken::SurfaceVariant,
                 align: AlignItems::Center,
@@ -141,7 +140,7 @@ pub fn panel() -> Entity {
                 ]
                 View (
                     id: "beacon",
-                    frame: (32, 32),
+                    frame: 32,
                     border_radius: 9,
                     bg_color: ColorToken::Primary
                 ) [
@@ -158,7 +157,7 @@ pub fn panel() -> Entity {
                 text_color: ColorToken::OnSurfaceVariant,
                 t!("ecs.caption")
             )
-            Button (height: 32, width: Dimension::FULL, t!("ecs.pulse")) on Tap(trigger_pulse::callback(1600))
+            Button (frame: (Dimension::FULL, 32), t!("ecs.pulse")) on Tap(trigger_pulse::callback(1600))
         }
     }
 }

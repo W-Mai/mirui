@@ -100,21 +100,21 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
         ) {
             Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 8, align: AlignItems::Center) {
-                    Image (src: "track_emblem", frame: (22, 22))
+                    Image (src: "track_emblem", frame: 22)
                     Column (gap: 1) {
                         Text (font_size: 14, text_color: ColorToken::OnSurface, t!("track.banner"))
                         Text (font_size: 10, text_color: ColorToken::Primary, "HOT-SWAPPED | STATE KEPT")
                     }
                 }
                 Row (
-                    padding: Padding::hv(9, 3),
+                    padding: (9, 3),
                     gap: 5,
                     border_radius: 10,
                     align: AlignItems::Center,
                     bg_color: ColorToken::SurfaceVariant,
                     border: (ColorToken::Primary, 1)
                 ) {
-                    View (frame: (6, 6), border_radius: 3, bg_color: ColorToken::Success)
+                    View (frame: 6, border_radius: 3, bg_color: ColorToken::Success)
                     Text (
                         capacity: 16,
                         font_size: 10,
@@ -158,8 +158,8 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Column (style: GAUGE_WELL, width: Dimension::FULL, height: 26) {
-                Row (width: Dimension::FULL, height: Dimension::FULL, gap: 3, align: AlignItems::Center) {
+            Column (style: GAUGE_WELL, frame: (Dimension::FULL, 26)) {
+                Row (frame: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
                         View (
                             grow: 1,
@@ -178,11 +178,11 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < 280 { Padding::px(0) } else { Padding::hv_px(4, 0) } }) {
+            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < 280 { Padding::ZERO } else { Padding::hv(4, 0) } }) {
                 Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+600 REV") on Tap {
                     state.rev(600);
                 }
-                Button (style: BTN_NEUTRAL, grow: 1.0, height: 32, capacity: 12, "Map") on Tap {
+                Button (style: BTN_NEUTRAL, grow: 1, height: 32, capacity: 12, "Map") on Tap {
                     state.cycle_mode();
                 }
                 Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Zero") on Tap {
@@ -192,7 +192,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
             Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::Center) {
-                    Image (src: "bolt_vec", frame: (14, 14), color: ColorToken::Success)
+                    Image (src: "bolt_vec", frame: 14, color: ColorToken::Success)
                     Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Apex Crest + hud_mono")
                 }
                 Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, t!("bundle.tag"))

@@ -157,10 +157,11 @@ const SCOPED_MEMBERS = {
     { label: 'Mono', insert: 'Mono', kind: 'token', detail: 'FontToken' },
   ],
   Padding: [
+    { label: 'ZERO', insert: 'ZERO', kind: 'token', detail: 'Zero padding on every edge' },
     { label: 'all(12)', insert: 'all(12)', kind: 'fn', detail: 'Uniform padding' },
     { label: 'hv(12, 8)', insert: 'hv(12, 8)', kind: 'fn', detail: 'Horizontal / vertical' },
-    { label: 'px(12)', insert: 'px(12)', kind: 'fn', detail: 'Uniform pixel padding' },
-    { label: 'hv_px(12, 8)', insert: 'hv_px(12, 8)', kind: 'fn', detail: 'Horizontal / vertical pixels' },
+    { label: 'horizontal(12)', insert: 'horizontal(12)', kind: 'fn', detail: 'Horizontal only' },
+    { label: 'vertical(8)', insert: 'vertical(8)', kind: 'fn', detail: 'Vertical only' },
   ],
   Dimension: [
     { label: 'FULL', insert: 'FULL', kind: 'const', detail: '100%' },

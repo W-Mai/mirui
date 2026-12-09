@@ -42,13 +42,13 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                     if width < 300 { FlexDirection::Column } else { FlexDirection::Row }
                 }
             ) {
-                Image (id: "pulse", src: "pulse_frames", frame: (32, 32))
+                Image (id: "pulse", src: "pulse_frames", frame: 32)
                 Text (font_size: 18, t!("motion.title"))
             }
             Row (gap: 12, align: AlignItems::Center) {
                 View (
                     id: "motion_tile",
-                    frame: (36, 36),
+                    frame: 36,
                     bg_color: ${ if state.alert_open() { ColorToken::Error } else { ColorToken::Primary } },
                     border_radius: ${ if state.alert_open() { 16 } else { 6 } },
                     scale: ${ if state.alert_open() { 1.12 } else { 1.0 } },
@@ -57,13 +57,12 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                 Text ("{:02}%", id: "motion_readout", font_size: 26, capacity: 8, smooth.get())
                 Button (height: 32, t!("motion.toggle")) on Tap { state.toggle_alert(); }
             }
-            Stack (width: Dimension::FULL, height: 46) {
+            Stack (frame: (Dimension::FULL, 46)) {
                 if ${ state.alert_open() } {
                     View (
                         id: "motion_alert",
-                        width: Dimension::FULL,
-                        height: 42,
-                        padding: Padding::hv_px(12, 8),
+                        frame: (Dimension::FULL, 42),
+                        padding: (12, 8),
                         border_radius: 8,
                         bg_color: ColorToken::SurfaceVariant,
                         enter: SNAPPY.slide_px(0, 12).scale(0.94.into()).fade(),
