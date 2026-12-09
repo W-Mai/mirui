@@ -12,11 +12,15 @@ import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_w
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
 import THREE_BODY from '../../examples/mirvm-playground/src/presets/three_body.rs?raw';
 import { highlightMirvmCode } from './mirvm-editor';
+import MirvmInspect3D from './MirvmInspect3D.vue';
+import MirvmMirxInspector from './MirvmMirxInspector.vue';
 import {
   computeLineDiff,
   createMirvmEditor,
   decodeShareHash,
   encodeShareHash,
+  extractLocalEnums,
+  extractModelFieldTypes,
   findSourceLineForWidget,
 } from './mirvm-cm';
 
@@ -360,6 +364,7 @@ const cmHost = ref(null);
 const matrixCanvases = ref([]);
 const presetMenuBtn = ref(null);
 const presetSearchInput = ref(null);
+const stagePane = ref(null);
 
 const expanded = ref(false);
 const placeholderHeight = ref(0);
@@ -378,9 +383,11 @@ const activeLine = ref(1);
 const presetPickerOpen = ref(false);
 const presetQuery = ref('');
 
-// Runtime drawer (lives beneath the live canvas so Code + Canvas + State work together!)
+// Resizable Runtime drawer (lives beneath the live canvas so Code + Canvas + State work together!)
 const drawerOpen = ref(false);
 const drawerTab = ref('state'); // 'state' | 'inspect'
+const drawerHeight = ref(210);
+const drawerResizing = ref(false);
 
 // Stage controls
 const autoReload = ref(true);
@@ -389,9 +396,12 @@ const userResized = ref(false);
 const shareToast = ref('');
 const activePreviewIdx = ref(0);
 const apiCatalog = ref(null);
+const previewDark = ref(isDark.value);
+const stageCanvasSize = ref({ w: 440, h: 260 });
 
-// V2 stage features
+// V2/V3 stage features
 const xrayEnabled = ref(false);
+const inspect3d = ref(false);
 const xrayNodes = ref([]);
 const xrayHovered = ref(null);
 const matrixMode = ref(false);
@@ -400,6 +410,8 @@ const timeScale = ref(1.0);
 const modelSlots = ref([]);
 const prevFieldVals = ref(new Map());
 const flashedFields = ref(new Set());
+const editingFieldKey = ref(null);
+const fieldDrafts = ref(new Map());
 const colorPicker = ref(null);
 const frameStats = ref({
   mirx_bytes: 0,
@@ -440,9 +452,13 @@ let rafId;
 let generation = 0;
 let detachFrame;
 let dividerPointer;
+let drawerPointer;
+let drawerStartY = 0;
+let drawerStartH = 210;
 let expandAnim;
 let autoCompileTimer;
 let pollTimer;
+let matrixTimer;
 let toastTimer;
 
 const currentPresetObj = computed(() => PRESETS.find(p => p.id === activePreset.value) || PRESETS[0]);
@@ -450,6 +466,8 @@ const diffHunks = computed(() => computeLineDiff(currentPresetObj.value.code, so
 const isDirty = computed(() => diffHunks.value.length > 0);
 const hasMultiPreviews = computed(() => (report.value.previews?.length || 0) >= 2);
 const activeModelCount = computed(() => modelSlots.value.reduce((acc, s) => acc + (s.fields?.length || 0), 0));
+const localEnums = computed(() => extractLocalEnums(source.value));
+const modelFieldTypes = computed(() => extractModelFieldTypes(source.value));
 
 const groupedPresets = computed(() => {
   const q = presetQuery.value.trim().toLowerCase();
@@ -490,12 +508,9 @@ const bindLines = computed(() => {
 });
 const highlightedBind = computed(() => highlightMirvmCode(bindLines.value.join('\n')));
 
-const isRoundViewport = computed(() => {
-  if (deviceFrame.value === 'watch') return true;
-  if (deviceFrame.value !== 'free' || userResized.value) return false;
-  const activePrev = report.value.previews?.[activePreviewIdx.value];
-  return Boolean(activePrev && activePrev.width === 240 && activePrev.height === 240);
-});
+// Only apply a circular watch bezel when the user explicitly selects the circular Watch frame.
+// Never guess circularity from preview name or `240×240` dimensions!
+const isRoundViewport = computed(() => deviceFrame.value === 'watch');
 
 const footerTip = computed(() => {
   if (faultMode.value) {
@@ -517,9 +532,19 @@ function applyStageViewportSize(w, h) {
   if (w && h) {
     el.style.setProperty('--preview-width', `${Math.round(w)}px`);
     el.style.setProperty('--preview-height', `${Math.round(h)}px`);
+    stageCanvasSize.value = { w: Math.round(w), h: Math.round(h) };
   } else {
     el.style.removeProperty('--preview-width');
     el.style.removeProperty('--preview-height');
+  }
+}
+
+function syncStageCanvasSize() {
+  const el = previewFrame.value || canvas.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.width > 40 && rect.height > 40) {
+    stageCanvasSize.value = { w: Math.round(rect.width), h: Math.round(rect.height) };
   }
 }
 
@@ -587,6 +612,7 @@ function release() {
   generation++;
   clearTimeout(autoCompileTimer);
   clearInterval(pollTimer);
+  clearInterval(matrixTimer);
   if (rafId !== undefined) {
     cancelAnimationFrame(rafId);
     rafId = undefined;
@@ -606,7 +632,7 @@ function onVisibilityChange() {
 function pollRuntimeTelemetry() {
   if (!playground || status.value !== 'ready') return;
   frameStats.value = parseJsonSafe(playground.frame_stats_json(), frameStats.value);
-  if (xrayEnabled.value) {
+  if (xrayEnabled.value || inspect3d.value) {
     xrayNodes.value = parseJsonSafe(playground.layout_tree_json(), []);
   }
   const nextSlots = parseJsonSafe(playground.model_state_json(), []);
@@ -618,6 +644,9 @@ function pollRuntimeTelemetry() {
       nextMap.set(key, field.value);
       if (prevFieldVals.value.has(key) && prevFieldVals.value.get(key) !== field.value) {
         newlyFlashed.add(key);
+        if (editingFieldKey.value !== key) {
+          fieldDrafts.value.delete(key);
+        }
       }
       if (activePreset.value === 'telemetry' && field.name === 'rpm' && Number(field.value) >= 6000) {
         challengeDone.value.add('telemetry');
@@ -653,6 +682,17 @@ async function renderMatrixTiles() {
     } catch (err) {
       console.warn('[mirvm-playground] matrix tile render error:', i, err);
     }
+  }
+}
+
+function syncMatrixLiveLoop() {
+  clearInterval(matrixTimer);
+  if (matrixMode.value && !paused.value) {
+    matrixTimer = setInterval(() => {
+      if (!document.hidden && matrixMode.value && !paused.value) {
+        renderMatrixTiles();
+      }
+    }, 480);
   }
 }
 
@@ -745,10 +785,23 @@ function selectPreviewVariant(idx) {
     if (p?.width && p?.height) {
       applyStageViewportSize(p.width, p.height);
     }
+    if (p?.theme === 'dark') {
+      previewDark.value = true;
+    } else if (p?.theme === 'light') {
+      previewDark.value = false;
+    }
     if (p?.locale) {
       localeZh.value = p.locale.toLowerCase().startsWith('zh');
     }
     pollRuntimeTelemetry();
+    if (rafId === undefined) draw();
+  }
+}
+
+function togglePreviewTheme() {
+  previewDark.value = !previewDark.value;
+  if (playground) {
+    playground.set_dark(previewDark.value);
     if (rafId === undefined) draw();
   }
 }
@@ -803,8 +856,22 @@ function setDeviceFrame(id) {
 
 function toggleXray() {
   xrayEnabled.value = !xrayEnabled.value;
-  xrayHovered.value = null;
   if (xrayEnabled.value) {
+    inspect3d.value = false;
+    matrixMode.value = false;
+    syncMatrixLiveLoop();
+    pollRuntimeTelemetry();
+  }
+  xrayHovered.value = null;
+}
+
+function toggleInspect3D() {
+  inspect3d.value = !inspect3d.value;
+  if (inspect3d.value) {
+    xrayEnabled.value = false;
+    matrixMode.value = false;
+    syncMatrixLiveLoop();
+    syncStageCanvasSize();
     pollRuntimeTelemetry();
   }
 }
@@ -828,10 +895,9 @@ function onXrayMove(event) {
   xrayHovered.value = best;
 }
 
-function onXrayClick() {
-  const node = xrayHovered.value;
+function jumpToInspectedNode(node) {
   if (!node) return;
-  const line = findSourceLineForWidget(source.value, node);
+  const line = findSourceLineForWidget(source.value, node, xrayNodes.value);
   if (line) {
     activeTab.value = 'code';
     nextTick(() => cmEditor?.jumpToLine(line, 1));
@@ -841,9 +907,14 @@ function onXrayClick() {
   }
 }
 
+function onXrayClick() {
+  jumpToInspectedNode(xrayHovered.value);
+}
+
 function togglePaused() {
   paused.value = !paused.value;
   playground?.set_paused(paused.value);
+  syncMatrixLiveLoop();
 }
 
 function setSpeed(scale) {
@@ -851,6 +922,7 @@ function setSpeed(scale) {
   paused.value = false;
   playground?.set_paused(false);
   playground?.set_time_scale(scale);
+  syncMatrixLiveLoop();
   if (scale < 1 && activePreset.value === 'motion') {
     challengeDone.value.add('motion');
   }
@@ -868,20 +940,166 @@ function stepSingleFrame() {
   pollRuntimeTelemetry();
 }
 
-function onEditModelField(slot, field, event) {
-  if (!playground) return;
-  const raw = event.target.value;
-  if (playground.set_model_field(slot.slot, field.index, raw)) {
+/* Type-aware Live Model State Controls (polling-safe!) */
+function fieldKey(slot, field) {
+  return `${slot.slot}:${field.index}`;
+}
+
+function isNumericKind(kind) {
+  return kind === 'i32' || kind === 'u32' || kind === 'Fixed' || kind === 'f32';
+}
+
+function getEnumVariants(slotName, fieldName) {
+  const typeName = modelFieldTypes.value.get(`${slotName}.${fieldName}`);
+  if (!typeName) return null;
+  return localEnums.value.get(typeName) || null;
+}
+
+function parseEnumDisc(val) {
+  return Number(String(val).replace(/^#/, '')) || 0;
+}
+
+function fieldDisplayValue(slot, field) {
+  const key = fieldKey(slot, field);
+  if (fieldDrafts.value.has(key)) return fieldDrafts.value.get(key);
+  return field.value;
+}
+
+function commitModelValue(slot, field, raw) {
+  if (!playground) return false;
+  const ok = playground.set_model_field(slot.slot, field.index, String(raw));
+  if (ok) {
     pollRuntimeTelemetry();
+    if (matrixMode.value) renderMatrixTiles();
     if (rafId === undefined) draw();
   }
+  return ok;
+}
+
+function onFieldFocus(slot, field) {
+  const key = fieldKey(slot, field);
+  editingFieldKey.value = key;
+  fieldDrafts.value.set(key, field.value);
+}
+
+function onFieldInput(slot, field, event) {
+  const key = fieldKey(slot, field);
+  fieldDrafts.value.set(key, event.target.value);
+}
+
+function onFieldCommit(slot, field, event) {
+  const key = fieldKey(slot, field);
+  const raw = event?.target?.value ?? fieldDrafts.value.get(key) ?? field.value;
+  editingFieldKey.value = null;
+  fieldDrafts.value.delete(key);
+  commitModelValue(slot, field, raw);
+}
+
+function onFieldKeydown(slot, field, event) {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    onFieldCommit(slot, field, event);
+    event.target.blur();
+  } else if (event.key === 'Escape') {
+    const key = fieldKey(slot, field);
+    editingFieldKey.value = null;
+    fieldDrafts.value.delete(key);
+    event.target.blur();
+  }
+}
+
+function fieldStepFor(field, shiftKey = false) {
+  const mult = shiftKey ? 10 : 1;
+  if (field.kind === 'Fixed' || field.kind === 'f32') return 0.25 * mult;
+  if (field.name === 'rpm') return 200 * mult;
+  return 1 * mult;
+}
+
+function nudgeNumericField(slot, field, dir, event) {
+  const step = fieldStepFor(field, event?.shiftKey);
+  const curr = Number(field.value);
+  if (!Number.isFinite(curr)) return;
+  let next = curr + dir * step;
+  if (field.kind === 'u32') next = Math.max(0, Math.round(next));
+  else if (field.kind === 'i32') next = Math.round(next);
+  else next = Number(next.toFixed(3));
+  const key = fieldKey(slot, field);
+  fieldDrafts.value.delete(key);
+  commitModelValue(slot, field, String(next));
+}
+
+function toggleBoolField(slot, field) {
+  const next = field.value === 'true' ? 'false' : 'true';
+  commitModelValue(slot, field, next);
+}
+
+function selectEnumField(slot, field, disc) {
+  const clamped = Math.max(0, Number(disc) || 0);
+  commitModelValue(slot, field, `#${clamped}`);
+}
+
+function startFieldScrub(slot, field, event) {
+  if (!field.editable || !isNumericKind(field.kind)) return;
+  event.preventDefault();
+  const startX = event.clientX;
+  const initial = Number(field.value);
+  if (!Number.isFinite(initial)) return;
+  document.body.style.cursor = 'ew-resize';
+  const onMove = me => {
+    const dx = me.clientX - startX;
+    const step = fieldStepFor(field, me.shiftKey);
+    const delta = Math.round(dx / 5) * step;
+    let next = initial + delta;
+    if (field.kind === 'u32') next = Math.max(0, Math.round(next));
+    else if (field.kind === 'i32') next = Math.round(next);
+    else next = Number(next.toFixed(2));
+    commitModelValue(slot, field, String(next));
+  };
+  const onUp = () => {
+    document.body.style.cursor = '';
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+}
+
+/* Vertically Resizable Runtime Drawer */
+function grabDrawerResizer(event) {
+  if (event.button !== 0) return;
+  if (!drawerOpen.value) drawerOpen.value = true;
+  drawerPointer = event.pointerId;
+  drawerStartY = event.clientY;
+  drawerStartH = drawerHeight.value;
+  drawerResizing.value = true;
+  event.currentTarget.setPointerCapture(drawerPointer);
+}
+
+function moveDrawerResizer(event) {
+  if (drawerPointer !== event.pointerId) return;
+  const maxH = Math.max(180, Math.round((stagePane.value?.clientHeight || 520) * 0.72));
+  const next = drawerStartH + (drawerStartY - event.clientY);
+  drawerHeight.value = Math.max(96, Math.min(maxH, Math.round(next)));
+}
+
+function endDrawerResizer(event) {
+  if (drawerPointer !== event.pointerId) return;
+  drawerPointer = undefined;
+  drawerResizing.value = false;
+}
+
+function resetDrawerHeight() {
+  drawerHeight.value = 210;
 }
 
 function toggleMatrixMode() {
   matrixMode.value = !matrixMode.value;
   if (matrixMode.value) {
+    inspect3d.value = false;
+    xrayEnabled.value = false;
     renderMatrixTiles();
   }
+  syncMatrixLiveLoop();
 }
 
 function downloadMirxBundle() {
@@ -1073,6 +1291,7 @@ function onGlobalKeydown(e) {
 
 watch(isDark, dark => {
   cmEditor?.setDark(dark);
+  previewDark.value = dark;
   if (playground) {
     playground.set_dark(dark);
     if (rafId === undefined) draw();
@@ -1244,27 +1463,67 @@ onBeforeUnmount(() => {
           >
             ⚡ Live
           </button>
-          <button type="button" class="mv-btn subtle" :disabled="status !== 'ready'" @click="toggleLocale">
+          <button
+            type="button"
+            class="mv-btn subtle"
+            :disabled="status !== 'ready'"
+            :title="zh ? '切换示例模块国际化语言 (zh-CN / en-US)' : 'Toggle module i18n locale (zh-CN / en-US)'"
+            @click="toggleLocale"
+          >
             {{ localeZh ? '中文' : 'EN' }}
           </button>
-          <button type="button" class="mv-btn subtle" @click="copyShareLink">
-            {{ shareToast || (zh ? '分享' : 'Share') }}
+          <button
+            type="button"
+            class="mv-btn subtle mv-icon-btn"
+            :class="{ active: Boolean(shareToast) }"
+            :title="shareToast || (zh ? '复制当前代码分享链接' : 'Copy shareable URL')"
+            :aria-label="zh ? '分享链接' : 'Copy share link'"
+            @click="copyShareLink"
+          >
+            <svg v-if="shareToast" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6.5 9.5L9.5 6.5M7 4.5l1.5-1.5a2.1 2.1 0 0 1 3 3L10 7.5M9 11.5L7.5 13a2.1 2.1 0 0 1-3-3L6 8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
           </button>
-          <button type="button" class="mv-btn subtle" :disabled="status !== 'ready'" @click="downloadMirxBundle">
-            .mirx ↓
+          <button
+            type="button"
+            class="mv-btn subtle mv-icon-btn"
+            :disabled="status !== 'ready'"
+            :title="zh ? '下载编译后的自包含 .mirx 模块包' : 'Download compiled self-contained .mirx bundle'"
+            :aria-label="zh ? '下载 .mirx' : 'Download .mirx'"
+            @click="downloadMirxBundle"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M3 12.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
           </button>
-          <button type="button" class="mv-btn primary" :disabled="status !== 'ready'" @click="compileNow">
+          <button
+            type="button"
+            class="mv-btn primary"
+            :disabled="status !== 'ready'"
+            :title="zh ? '立即编译并原子热重载 (⌘↵ / Ctrl+Enter)' : 'Compile & atomic hot-reload (⌘↵ / Ctrl+Enter)'"
+            @click="compileNow"
+          >
             <span>{{ zh ? '热重载' : 'Reload' }}</span>
             <kbd>⌘↵</kbd>
           </button>
           <button
             type="button"
-            class="mv-btn subtle"
+            class="mv-btn subtle mv-icon-btn"
             :class="{ active: expanded }"
             :aria-pressed="expanded"
+            :title="expanded ? (zh ? '退出全屏 (Esc)' : 'Exit fullscreen (Esc)') : (zh ? '全屏工作台' : 'Expand studio')"
+            :aria-label="expanded ? 'Exit fullscreen' : 'Expand studio'"
             @click="toggleExpanded"
           >
-            {{ expanded ? (zh ? '还原' : 'Exit') : (zh ? '全屏' : 'Expand') }}
+            <svg v-if="expanded" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
           </button>
         </div>
       </header>
@@ -1350,8 +1609,8 @@ onBeforeUnmount(() => {
           @dblclick="setSplit(52)"
         ></div>
 
-        <!-- RIGHT PANE: Full-width #[preview] Strip + Dot-Grid Stage + Floating Dock + Runtime Drawer -->
-        <div class="mv-stage-pane" :data-status="status">
+        <!-- RIGHT PANE: Full-width #[preview] Strip + Dot-Grid Stage + Floating Icon Dock + Resizable Drawer -->
+        <div ref="stagePane" class="mv-stage-pane" :data-status="status">
           <!-- Full-width #[preview] Tab Strip (never floats!) -->
           <div class="mv-preview-strip">
             <div class="mv-preview-tabs" role="tablist">
@@ -1362,7 +1621,7 @@ onBeforeUnmount(() => {
                 role="tab"
                 class="mv-preview-tab"
                 :class="{ active: !matrixMode && activePreviewIdx === idx }"
-                @click="matrixMode = false; selectPreviewVariant(idx)"
+                @click="matrixMode = false; syncMatrixLiveLoop(); selectPreviewVariant(idx)"
               >
                 <span>{{ p.name }}</span>
                 <span class="mv-preview-tab-dim">{{ p.width }}×{{ p.height }}</span>
@@ -1373,36 +1632,74 @@ onBeforeUnmount(() => {
               type="button"
               class="mv-matrix-toggle"
               :class="{ active: matrixMode }"
+              :title="zh ? '预览矩阵：同屏并排对比当前模块声明的所有 #[preview] 变体' : 'Preview Matrix: compare all #[preview] variants side-by-side'"
               @click="toggleMatrixMode"
             >
-              ⊞ {{ zh ? '矩阵' : 'Matrix' }}
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+                <rect x="9" y="2" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+                <rect x="2" y="9" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+                <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+              </svg>
+              <span>{{ report.previews.length }}</span>
             </button>
           </div>
 
-          <!-- Center Stage Area -->
+          <!-- Center Stage Area (smooth animated transitions between Single / 3D / Matrix) -->
           <div class="mv-stage-body">
-            <!-- Multi-Variant Matrix Grid -->
-            <div v-if="matrixMode && hasMultiPreviews" class="mv-matrix-grid">
-              <div
-                v-for="(p, idx) in report.previews"
-                :key="p.name + '-tile-' + idx"
-                class="mv-matrix-card"
-                @click="matrixMode = false; selectPreviewVariant(idx)"
-              >
-                <div class="mv-matrix-head">
-                  <strong>{{ p.name }}</strong>
-                  <span>{{ p.width }}×{{ p.height }} · {{ p.theme || 'dark' }}</span>
+            <!-- Animated Multi-Variant Matrix Grid -->
+            <Transition name="mv-stage-swap">
+              <div v-if="matrixMode && hasMultiPreviews" class="mv-matrix-overlay">
+                <div class="mv-matrix-basis">
+                  <span class="mv-basis-dot"></span>
+                  <span>
+                    {{ zh
+                      ? `基于当前模块声明的 ${report.previews.length} 个 #[preview] 变体（MRVM Previews 段）· 点击卡片切入实时交互`
+                      : `Driven by ${report.previews.length} declared #[preview] variants (MRVM Previews section) · click any tile to inspect` }}
+                  </span>
                 </div>
-                <canvas
-                  :ref="el => { if (el) matrixCanvases[idx] = el; }"
-                  class="mv-matrix-canvas"
-                  :class="{ round: p.width === 240 && p.height === 240 }"
-                ></canvas>
+                <div class="mv-matrix-grid">
+                  <div
+                    v-for="(p, idx) in report.previews"
+                    :key="p.name + '-tile-' + idx"
+                    class="mv-matrix-card"
+                    :class="{ active: activePreviewIdx === idx }"
+                    :style="{ '--tile-idx': idx }"
+                    @click="matrixMode = false; syncMatrixLiveLoop(); selectPreviewVariant(idx)"
+                  >
+                    <div class="mv-matrix-head">
+                      <strong>{{ p.name }}</strong>
+                      <span>{{ p.width }}×{{ p.height }} · {{ p.theme || 'dark' }}</span>
+                    </div>
+                    <canvas
+                      :ref="el => { if (el) matrixCanvases[idx] = el; }"
+                      class="mv-matrix-canvas"
+                    ></canvas>
+                  </div>
+                </div>
               </div>
-            </div>
+            </Transition>
 
-            <!-- Interactive Resizable Canvas with Smooth Resolution Transition -->
-            <div v-show="!matrixMode" class="mv-device-wrap">
+            <!-- Live 3D Exploded UI Inspector Overlay (uinspy style) -->
+            <Transition name="mv-stage-swap">
+              <MirvmInspect3D
+                v-if="inspect3d && !matrixMode"
+                class="mv-3d-overlay"
+                :nodes="xrayNodes"
+                :source-canvas="canvas"
+                :canvas-width="stageCanvasSize.w"
+                :canvas-height="stageCanvasSize.h"
+                :zh="zh"
+                :dark="previewDark"
+                @select-node="jumpToInspectedNode"
+              />
+            </Transition>
+
+            <!-- Interactive Resizable 2D Canvas (kept mounted so WASM WebCanvas surface stays alive!) -->
+            <div
+              class="mv-device-wrap"
+              :class="{ 'mv-stage-hidden': matrixMode || inspect3d }"
+            >
               <div
                 ref="previewFrame"
                 class="preview-frame mv-canvas-shell"
@@ -1434,7 +1731,7 @@ onBeforeUnmount(() => {
                       }"
                     >
                       <span class="mv-xray-tag">
-                        {{ xrayHovered.id ? `#${xrayHovered.id}` : xrayHovered.kind }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}
+                        {{ xrayHovered.kind }}{{ xrayHovered.id ? ` #${xrayHovered.id}` : '' }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}
                       </span>
                     </div>
                   </div>
@@ -1442,45 +1739,153 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- Floating Frosted Stage Dock (Viewport Presets + X-Ray + Motion) -->
+            <!-- Icon-First Floating Frosted Stage Dock (Fixed-width icons, zero layout shift, rich hover tooltips) -->
             <div v-if="!matrixMode" class="mv-stage-dock">
-              <div class="mv-seg-group" role="group">
+              <!-- Viewport Device Frame Icons -->
+              <div class="mv-seg-group" role="group" :aria-label="zh ? '视口尺寸' : 'Viewport presets'">
                 <button
-                  v-for="df in DEVICE_FRAMES"
-                  :key="df.id"
                   type="button"
-                  class="mv-seg-btn"
-                  :class="{ active: deviceFrame === df.id }"
-                  @click="setDeviceFrame(df.id)"
+                  class="mv-dock-icon"
+                  :class="{ active: deviceFrame === 'free' }"
+                  :title="zh ? '自由尺寸（拖动右下角手柄缩放）' : 'Free size (drag bottom-right handle)'"
+                  @click="setDeviceFrame('free')"
                 >
-                  {{ zh ? df.zh : df.en }}
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.5 2" />
+                    <path d="M9.5 11.5h2v-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="mv-dock-icon"
+                  :class="{ active: deviceFrame === 'watch' }"
+                  :title="zh ? '圆形表盘外壳 (240×240)' : 'Round watch bezel (240×240)'"
+                  @click="setDeviceFrame('watch')"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <circle cx="8" cy="8" r="5" stroke="currentColor" stroke-width="1.4" />
+                    <path d="M6.2 2.2h3.6M6.2 13.8h3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="mv-dock-icon"
+                  :class="{ active: deviceFrame === 'handheld' }"
+                  :title="zh ? '掌机屏幕 (320×240)' : 'Handheld screen (320×240)'"
+                  @click="setDeviceFrame('handheld')"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="2" y="3.5" width="12" height="9" rx="2" stroke="currentColor" stroke-width="1.4" />
+                    <circle cx="4.8" cy="8" r="0.9" fill="currentColor" />
+                    <circle cx="11.2" cy="8" r="0.9" fill="currentColor" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="mv-dock-icon"
+                  :class="{ active: deviceFrame === 'bar' }"
+                  :title="zh ? '车载 / 条形屏 (480×160)' : 'Wide bar display (480×160)'"
+                  @click="setDeviceFrame('bar')"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="1.5" y="5" width="13" height="6" rx="1.8" stroke="currentColor" stroke-width="1.4" />
+                  </svg>
                 </button>
               </div>
+
               <span class="mv-dock-sep" aria-hidden="true"></span>
+
+              <!-- Preview Canvas Theme Toggle (Dark / Light independently of docs site!) -->
               <button
                 type="button"
-                class="mv-dock-btn"
-                :class="{ active: xrayEnabled }"
-                :title="zh ? '盒模型透视：悬停看尺寸，点击跳源码' : 'Box-model X-Ray: hover bounds, click to jump to source'"
-                @click="toggleXray"
+                class="mv-dock-icon standalone"
+                :title="previewDark ? (zh ? '预览画布主题：深色（点击切浅色）' : 'Preview theme: Dark (click for Light)') : (zh ? '预览画布主题：浅色（点击切深色）' : 'Preview theme: Light (click for Dark)')"
+                @click="togglePreviewTheme"
               >
-                X-Ray
+                <svg v-if="previewDark" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M12.8 9.8A5.2 5.2 0 1 1 6.2 3.2a4.2 4.2 0 0 0 6.6 6.6z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                </svg>
+                <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4" />
+                  <path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                </svg>
               </button>
+
               <span class="mv-dock-sep" aria-hidden="true"></span>
-              <div class="mv-seg-group" role="group">
-                <button type="button" class="mv-seg-btn" :class="{ active: paused }" @click="togglePaused">
-                  {{ paused ? '▶' : '⏸' }}
+
+              <!-- 2D & 3D (uinspy) Live Inspect Icons -->
+              <div class="mv-seg-group" role="group" :aria-label="zh ? '元素检查' : 'Inspectors'">
+                <button
+                  type="button"
+                  class="mv-dock-icon inspect"
+                  :class="{ active: xrayEnabled }"
+                  :title="zh ? '2D 元素检查：悬停查看盒模型，点击任意控件跳转源码' : '2D Inspect: hover box-model, click any widget to jump to source'"
+                  @click="toggleXray"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M2.5 5.5V3.5a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+                    <path d="M6.8 6.8l4.2 1.6-1.9.7-.7 1.9-1.6-4.2z" fill="currentColor" />
+                  </svg>
                 </button>
                 <button
                   type="button"
-                  class="mv-seg-btn"
+                  class="mv-dock-icon inspect"
+                  :class="{ active: inspect3d }"
+                  :title="zh ? '3D 分层透视 (uinspy)：拖动旋转、滚轮缩放、点击任意层级跳转源码' : '3D Exploded View (uinspy): orbit, zoom, click any layer to jump'"
+                  @click="toggleInspect3D"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 2L14 5.2L8 8.4L2 5.2L8 2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                    <path d="M2 8.2L8 11.4L14 8.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M2 11.2L8 14.4L14 11.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" />
+                  </svg>
+                </button>
+              </div>
+
+              <span class="mv-dock-sep" aria-hidden="true"></span>
+
+              <!-- Motion & Time Icons (Fixed-width, zero shift: Play/Pause + Snail 0.25x + Step +16ms) -->
+              <div class="mv-seg-group" role="group" :aria-label="zh ? '动画时间轴' : 'Motion timeline'">
+                <button
+                  type="button"
+                  class="mv-dock-icon"
+                  :class="{ active: paused }"
+                  :title="paused ? (zh ? '继续运行动画' : 'Resume animations') : (zh ? '暂停动画' : 'Pause animations')"
+                  @click="togglePaused"
+                >
+                  <svg v-if="paused" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4.5 3.2L12.5 8L4.5 12.8V3.2z" fill="currentColor" />
+                  </svg>
+                  <svg v-else width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="4" y="3.2" width="2.8" height="9.6" rx="0.9" fill="currentColor" />
+                    <rect x="9.2" y="3.2" width="2.8" height="9.6" rx="0.9" fill="currentColor" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="mv-dock-icon slow"
                   :class="{ active: !paused && timeScale === 0.25 }"
+                  :title="timeScale === 0.25 ? (zh ? '慢动作 0.25× 已开启（点击恢复 1×）' : 'Slow-mo 0.25× active (click for 1×)') : (zh ? '开启 0.25× 慢动作观察弹簧与过渡曲线' : 'Enable 0.25× slow-motion')"
                   @click="setSpeed(timeScale === 0.25 ? 1.0 : 0.25)"
                 >
-                  {{ timeScale === 0.25 ? '0.25×' : '1×' }}
+                  <!-- Cute crisp Snail SVG icon (zero layout shift on/off!) -->
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M3 17h14.5c2 0 3.5-1.4 3.5-3.2 0-1.1-.6-2.1-1.5-2.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                    <circle cx="10.5" cy="12" r="5" stroke="currentColor" stroke-width="1.8" />
+                    <path d="M10.5 12a2 2 0 1 0-2-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                    <path d="M18.5 11.2L20.5 7.5M16.5 11.2L17.5 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  </svg>
                 </button>
-                <button type="button" class="mv-seg-btn" @click="stepSingleFrame">
-                  +16ms
+                <button
+                  type="button"
+                  class="mv-dock-icon"
+                  :title="zh ? '单步推进 1 帧 (+16ms)' : 'Step forward 1 frame (+16ms)'"
+                  @click="stepSingleFrame"
+                >
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M3.5 3.5L10 8L3.5 12.5V3.5z" fill="currentColor" />
+                    <rect x="11" y="3.5" width="1.8" height="9" rx="0.7" fill="currentColor" />
+                  </svg>
                 </button>
               </div>
             </div>
@@ -1504,8 +1909,22 @@ onBeforeUnmount(() => {
             </Transition>
           </div>
 
-          <!-- Runtime Inspector Drawer beneath Live Canvas (Code + Canvas + State simultaneously!) -->
-          <div class="mv-drawer" :class="{ open: drawerOpen }">
+          <!-- Vertically Resizable Runtime Inspector Drawer beneath Live Canvas -->
+          <div class="mv-drawer" :class="{ open: drawerOpen, resizing: drawerResizing }">
+            <!-- Drag Handle to Resize Drawer Height Up/Down -->
+            <div
+              class="mv-drawer-resizer"
+              :title="zh ? '上下拖动调节抽屉高度（双击恢复默认）' : 'Drag up/down to resize drawer (double-click to reset)'"
+              @pointerdown.prevent="grabDrawerResizer"
+              @pointermove="moveDrawerResizer"
+              @pointerup="endDrawerResizer"
+              @pointercancel="endDrawerResizer"
+              @lostpointercapture="endDrawerResizer"
+              @dblclick="resetDrawerHeight"
+            >
+              <span class="mv-resizer-pill"></span>
+            </div>
+
             <div class="mv-drawer-bar">
               <div class="mv-drawer-tabs">
                 <button
@@ -1523,7 +1942,7 @@ onBeforeUnmount(() => {
                   :class="{ active: drawerOpen && drawerTab === 'inspect' }"
                   @click="toggleDrawer('inspect')"
                 >
-                  {{ zh ? '.mirx 透视' : '.mirx X-Ray' }}
+                  {{ zh ? '.mirx 透视' : '.mirx Inspector' }}
                 </button>
               </div>
               <div class="mv-drawer-right">
@@ -1532,6 +1951,7 @@ onBeforeUnmount(() => {
                   class="mv-drawer-fault"
                   :class="{ active: faultMode }"
                   :disabled="status !== 'ready'"
+                  :title="zh ? '模拟缺失符号时的非 panic 安全故障画框' : 'Simulate non-panicking Mount Fault box'"
                   @click="triggerMountFault"
                 >
                   {{ zh ? 'Fault 演练' : 'Mount Fault' }}
@@ -1547,52 +1967,128 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div v-if="drawerOpen" class="mv-drawer-content">
-              <!-- Live Editable Model State -->
-              <div v-if="drawerTab === 'state'" class="mv-state-grid">
-                <div v-if="!modelSlots.length" class="mv-empty">
-                  {{ zh ? '当前模块无活跃的 #[model] 实例。' : 'No active #[model] slots in this module.' }}
-                </div>
-                <div v-for="slot in modelSlots" :key="slot.slot" class="mv-model-card">
-                  <div class="mv-model-title">
-                    <strong>{{ slot.name }}</strong>
-                    <span class="mv-chip">slot #{{ slot.slot }}</span>
+            <div
+              class="mv-drawer-content"
+              :style="{ height: drawerOpen ? drawerHeight + 'px' : '0px' }"
+            >
+              <div v-if="drawerOpen" class="mv-drawer-inner">
+                <!-- Live Editable Model State with Type-Aware UX Controls -->
+                <div v-if="drawerTab === 'state'" class="mv-state-grid">
+                  <div v-if="!modelSlots.length" class="mv-empty">
+                    {{ zh ? '当前模块无活跃的 #[model] 实例。' : 'No active #[model] slots in this module.' }}
                   </div>
-                  <div class="mv-field-list">
-                    <div
-                      v-for="field in slot.fields"
-                      :key="field.index"
-                      class="mv-field-row"
-                      :class="{ flashed: flashedFields.has(`${slot.slot}:${field.index}`) }"
-                    >
-                      <code class="mv-field-name">{{ field.name }}</code>
-                      <span class="mv-field-type">{{ field.kind }}</span>
-                      <input
-                        v-if="field.editable"
-                        class="mv-field-input"
-                        :value="field.value"
-                        @change="e => onEditModelField(slot, field, e)"
-                      />
-                      <code v-else class="mv-field-val">{{ field.value }}</code>
+                  <div v-for="slot in modelSlots" :key="slot.slot" class="mv-model-card">
+                    <div class="mv-model-title">
+                      <strong>{{ slot.name }}</strong>
+                      <span class="mv-chip">slot #{{ slot.slot }}</span>
+                    </div>
+                    <div class="mv-field-list">
+                      <div
+                        v-for="field in slot.fields"
+                        :key="field.index"
+                        class="mv-field-row"
+                        :class="{ flashed: flashedFields.has(fieldKey(slot, field)) }"
+                      >
+                        <code
+                          class="mv-field-name"
+                          :class="{ scrubbable: field.editable && isNumericKind(field.kind) }"
+                          :title="field.editable && isNumericKind(field.kind) ? (zh ? '左右拖动字段名可直接微调数值 (按住 Shift ×10)' : 'Drag horizontally to scrub value (Shift ×10)') : undefined"
+                          @mousedown="startFieldScrub(slot, field, $event)"
+                        >{{ field.name }}</code>
+                        <span class="mv-field-type">{{ field.kind }}</span>
+
+                        <!-- 1. Boolean -> Interactive Switch -->
+                        <button
+                          v-if="field.editable && field.kind === 'bool'"
+                          type="button"
+                          role="switch"
+                          class="mv-switch"
+                          :class="{ on: field.value === 'true' }"
+                          :aria-checked="field.value === 'true'"
+                          @click="toggleBoolField(slot, field)"
+                        >
+                          <span class="mv-switch-thumb"></span>
+                        </button>
+
+                        <!-- 2. Enum -> Named Variant Pills (parsed from source) or Discriminant Stepper -->
+                        <div
+                          v-else-if="field.editable && field.kind === 'enum'"
+                          class="mv-enum-ctrl"
+                        >
+                          <template v-if="getEnumVariants(slot.name, field.name)?.length">
+                            <button
+                              v-for="(vName, vIdx) in getEnumVariants(slot.name, field.name)"
+                              :key="vName"
+                              type="button"
+                              class="mv-enum-pill"
+                              :class="{ active: parseEnumDisc(field.value) === vIdx }"
+                              @click="selectEnumField(slot, field, vIdx)"
+                            >
+                              {{ vName }}
+                            </button>
+                          </template>
+                          <template v-else>
+                            <button type="button" class="mv-step-btn" @click="selectEnumField(slot, field, parseEnumDisc(field.value) - 1)">−</button>
+                            <code class="mv-enum-num">{{ field.value }}</code>
+                            <button type="button" class="mv-step-btn" @click="selectEnumField(slot, field, parseEnumDisc(field.value) + 1)">+</button>
+                          </template>
+                        </div>
+
+                        <!-- 3. Numeric (i32/u32/Fixed/f32) -> Stepper (− / input / +) -->
+                        <div
+                          v-else-if="field.editable && isNumericKind(field.kind)"
+                          class="mv-num-ctrl"
+                        >
+                          <button
+                            type="button"
+                            class="mv-step-btn"
+                            :title="zh ? '减少（按住 Shift ×10）' : 'Decrement (Shift ×10)'"
+                            @click="nudgeNumericField(slot, field, -1, $event)"
+                          >−</button>
+                          <input
+                            class="mv-field-input"
+                            :value="fieldDisplayValue(slot, field)"
+                            @focus="onFieldFocus(slot, field)"
+                            @input="e => onFieldInput(slot, field, e)"
+                            @blur="e => onFieldCommit(slot, field, e)"
+                            @keydown="e => onFieldKeydown(slot, field, e)"
+                          />
+                          <button
+                            type="button"
+                            class="mv-step-btn"
+                            :title="zh ? '增加（按住 Shift ×10）' : 'Increment (Shift ×10)'"
+                            @click="nudgeNumericField(slot, field, 1, $event)"
+                          >+</button>
+                        </div>
+
+                        <!-- 4. Other Editable Scalar -->
+                        <input
+                          v-else-if="field.editable"
+                          class="mv-field-input"
+                          :value="fieldDisplayValue(slot, field)"
+                          @focus="onFieldFocus(slot, field)"
+                          @input="e => onFieldInput(slot, field, e)"
+                          @blur="e => onFieldCommit(slot, field, e)"
+                          @keydown="e => onFieldKeydown(slot, field, e)"
+                        />
+
+                        <!-- 5. Read-only (Color swatch or handle) -->
+                        <span v-else class="mv-field-val">
+                          <i v-if="field.kind === 'Color'" class="mv-ro-swatch" :style="{ backgroundColor: field.value }"></i>
+                          <code>{{ field.value }}</code>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
 
-              <!-- .mirx Assets, Capabilities & MRVM Disassembly -->
-              <div v-else class="mv-xray-panel">
-                <div class="mv-chip-row">
-                  <code class="mv-chip">{{ report.mirx_bytes }} B .mirx</code>
-                  <code class="mv-chip">{{ report.mrvm_bytes }} B MRVM</code>
-                  <code class="mv-chip">{{ report.fn_count }} fns · {{ report.blueprint_count }} BPs</code>
-                  <code v-for="cap in report.capabilities" :key="cap" class="mv-chip">{{ cap }}</code>
-                </div>
-                <div v-if="report.mirx_assets?.length" class="mv-asset-strip">
-                  <span v-for="(a, idx) in report.mirx_assets" :key="idx" class="mv-asset-pill">
-                    <b>{{ a.kind }}</b> {{ a.name }} <small>{{ a.bytes }}B</small>
-                  </span>
-                </div>
-                <pre v-if="report.disasm" class="mv-disasm">{{ report.disasm }}</pre>
+                <!-- Redesigned .mirx Visual Container & MRVM Bytecode Inspector -->
+                <MirvmMirxInspector
+                  v-else
+                  :report="report"
+                  :zh="zh"
+                  @select-preview="idx => { matrixMode = false; inspect3d = false; syncMatrixLiveLoop(); selectPreviewVariant(idx); }"
+                />
               </div>
             </div>
           </div>
@@ -1765,7 +2261,8 @@ html.mv-lock-scroll {
 .mv-code-tab.dirty small { margin-left: 3px; color: var(--vp-c-brand-1); }
 
 /* Action Buttons */
-.mv-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border: 1px solid var(--site-rule-strong); border-radius: 8px; background: var(--site-panel); color: var(--site-ink); font: 550 11.5px/1 var(--font-ui, sans-serif); cursor: pointer; transition: background-color 130ms ease, border-color 130ms ease; }
+.mv-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 9px; border: 1px solid var(--site-rule-strong); border-radius: 8px; background: var(--site-panel); color: var(--site-ink); font: 550 11.5px/1 var(--font-ui, sans-serif); cursor: pointer; transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease; }
+.mv-btn.mv-icon-btn { width: 28px; padding: 0; }
 .mv-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .mv-btn.subtle:hover:not(:disabled) { background: var(--site-hover); }
 .mv-btn.subtle.active { border-color: color-mix(in srgb, var(--vp-c-brand-1) 50%, var(--site-rule-strong)); background: var(--site-blue-wash); color: var(--site-blue-ink); }
@@ -1859,22 +2356,25 @@ html.mv-lock-scroll {
 .mv-preview-tab-dim { display: none; font: 500 10px/1 var(--font-mono); opacity: 0.65; }
 .mv-preview-tab.active .mv-preview-tab-dim { display: inline; }
 .mv-matrix-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: 0 0 auto;
   align-self: center;
   height: 24px;
-  padding: 0 9px;
+  padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--site-rule-strong);
   background: var(--site-panel-2);
   color: var(--site-muted);
-  font: 550 11px/1 var(--font-ui, sans-serif);
+  font: 600 10.5px/1 var(--font-mono);
   cursor: pointer;
   transition: all 130ms ease;
 }
 .mv-matrix-toggle:hover { color: var(--site-ink); background: var(--site-hover); }
 .mv-matrix-toggle.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
 
-/* Stage Body + Floating Dock */
+/* Stage Body + Smooth Mode Swap + Icon-First Floating Dock */
 .mv-stage-body { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .mv-device-wrap {
   flex: 1 1 0;
@@ -1884,6 +2384,26 @@ html.mv-lock-scroll {
   justify-content: center;
   padding: 20px 20px 62px;
   overflow: auto;
+  transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mv-device-wrap.mv-stage-hidden {
+  opacity: 0;
+  transform: scale(0.96);
+  pointer-events: none;
+}
+
+.mv-stage-swap-enter-active, .mv-stage-swap-leave-active {
+  transition: opacity 220ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mv-stage-swap-enter-from, .mv-stage-swap-leave-to {
+  opacity: 0;
+  transform: scale(0.965);
+}
+
+.mv-3d-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
 }
 
 /* Smooth spring transition when switching preview size/preset; instant during drag-resize */
@@ -1911,16 +2431,16 @@ html.mv-lock-scroll {
 .mv-canvas-clip.round canvas { border-radius: 50%; box-shadow: none; }
 .mv-canvas-clip canvas { display: block; width: 100%; height: 100%; }
 
-/* Floating Frosted Stage Dock */
+/* Icon-First Floating Frosted Stage Dock (Fixed-width buttons -> ZERO layout shift!) */
 .mv-stage-dock {
   position: absolute;
   left: 50%;
   bottom: 12px;
   transform: translateX(-50%);
-  z-index: 8;
+  z-index: 14;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 4px 6px;
   border-radius: 11px;
   border: 1px solid var(--site-rule-strong);
@@ -1928,36 +2448,123 @@ html.mv-lock-scroll {
   backdrop-filter: blur(10px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
   max-width: calc(100% - 20px);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-.mv-stage-dock::-webkit-scrollbar { display: none; }
 .mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 40%, transparent); gap: 1px; flex: 0 0 auto; }
-.mv-seg-btn { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
-.mv-seg-btn:hover { color: var(--site-ink); }
-.mv-seg-btn.active { background: var(--site-panel); color: var(--site-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 .mv-dock-sep { width: 1px; height: 14px; background: var(--site-rule-strong); flex: 0 0 auto; }
-.mv-dock-btn { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: all 120ms ease; }
-.mv-dock-btn:hover { color: var(--site-ink); background: var(--site-hover); }
-.mv-dock-btn.active { border-color: #0284c7; background: rgba(2, 132, 199, 0.12); color: #0284c7; }
+.mv-dock-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--site-muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.mv-dock-icon:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-dock-icon.active {
+  background: var(--site-panel);
+  color: var(--site-ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+.mv-dock-icon.inspect.active {
+  border-color: rgba(2, 132, 199, 0.45);
+  background: rgba(2, 132, 199, 0.14);
+  color: #0284c7;
+  box-shadow: none;
+}
+.mv-dock-icon.slow.active {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+  box-shadow: none;
+}
+.mv-dock-icon.standalone { border-radius: 6px; }
 
 /* X-Ray Overlay */
 .mv-xray-layer { position: absolute; inset: 0; z-index: 6; cursor: crosshair; }
-.mv-xray-box { position: absolute; border: 1.5px solid #38bdf8; background: rgba(56, 189, 248, 0.14); pointer-events: none; box-sizing: border-box; }
+.mv-xray-box { position: absolute; border: 1.5px solid #38bdf8; background: rgba(56, 189, 248, 0.14); pointer-events: none; box-sizing: border-box; transition: left 60ms ease, top 60ms ease, width 60ms ease, height 60ms ease; }
 .mv-xray-tag { position: absolute; left: 0; top: -18px; padding: 1px 5px; border-radius: 4px; background: #0284c7; color: #fff; font: 600 10px/1.3 var(--font-mono); white-space: nowrap; }
 
-/* Matrix Grid */
+/* Animated Matrix Overlay */
+.mv-matrix-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: radial-gradient(circle, var(--dot) 1px, transparent 1px) 0 0 / 10px 10px var(--site-panel-2);
+}
+.mv-matrix-basis {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--site-rule);
+  background: color-mix(in srgb, var(--site-panel) 84%, transparent);
+  font: 500 11px/1.3 var(--font-ui, sans-serif);
+  color: var(--site-muted);
+  flex: 0 0 auto;
+}
+.mv-basis-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--vp-c-brand-1); flex: 0 0 auto; }
 .mv-matrix-grid { flex: 1 1 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; padding: 14px; overflow: auto; align-content: start; }
-.mv-matrix-card { border: 1px solid var(--site-rule-strong); border-radius: 12px; background: var(--site-panel); padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; transition: border-color 140ms ease, transform 140ms ease; }
-.mv-matrix-card:hover { border-color: var(--vp-c-brand-1); transform: translateY(-1px); }
+@keyframes mv-tile-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.mv-matrix-card {
+  border: 1px solid var(--site-rule-strong);
+  border-radius: 12px;
+  background: var(--site-panel);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  animation: mv-tile-in 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--tile-idx, 0) * 45ms);
+  transition: border-color 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+}
+.mv-matrix-card:hover { border-color: var(--vp-c-brand-1); transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.14); }
+.mv-matrix-card.active { border-color: var(--vp-c-brand-1); box-shadow: 0 0 0 2px color-mix(in srgb, var(--vp-c-brand-1) 24%, transparent); }
 .mv-matrix-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 11px/1.3 var(--font-mono); color: var(--site-ink); }
 .mv-matrix-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mv-matrix-head span { flex: 0 0 auto; color: var(--site-faint); font-weight: 500; font-size: 10px; }
 .mv-matrix-canvas { margin: auto 0; max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--site-rule-strong); }
-.mv-matrix-canvas.round { border-radius: 50%; }
 
-/* Runtime Inspector Drawer beneath Live Canvas */
-.mv-drawer { border-top: 1px solid var(--site-rule-strong); background: var(--site-panel); flex: 0 0 auto; display: flex; flex-direction: column; }
+/* Vertically Resizable Runtime Inspector Drawer beneath Live Canvas */
+.mv-drawer { position: relative; border-top: 1px solid var(--site-rule-strong); background: var(--site-panel); flex: 0 0 auto; display: flex; flex-direction: column; }
+.mv-drawer-resizer {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 9px;
+  z-index: 16;
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mv-resizer-pill {
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms ease, width 140ms ease;
+}
+.mv-drawer-resizer:hover .mv-resizer-pill,
+.mv-drawer.resizing .mv-resizer-pill {
+  width: 48px;
+  background: var(--vp-c-brand-1);
+}
 .mv-drawer-bar { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px; background: var(--site-panel-2); }
 .mv-drawer-tabs { display: flex; align-items: center; gap: 4px; }
 .mv-drawer-tab {
@@ -1983,25 +2590,90 @@ html.mv-lock-scroll {
 .mv-drawer-chev { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--site-muted); cursor: pointer; font-size: 12px; }
 .mv-drawer-chev:hover { background: var(--site-hover); color: var(--site-ink); }
 
-.mv-drawer-content { min-height: 74px; max-height: 188px; overflow: auto; padding: 10px 12px; border-top: 1px solid var(--site-rule); }
-.mv-state-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.mv-drawer-content {
+  overflow: hidden;
+  transition: height 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mv-drawer.resizing .mv-drawer-content { transition: none !important; }
+.mv-drawer.open .mv-drawer-content { border-top: 1px solid var(--site-rule); }
+.mv-drawer-inner { height: 100%; overflow: auto; padding: 10px 12px; box-sizing: border-box; }
+
+/* Type-aware Live State Controls */
+.mv-state-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }
 .mv-model-card { border: 1px solid var(--site-rule-strong); border-radius: 9px; background: var(--site-panel-2); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .mv-model-title { display: flex; align-items: center; justify-content: space-between; font: 600 12px/1.2 var(--font-mono); color: var(--site-ink); }
-.mv-field-list { display: flex; flex-direction: column; gap: 4px; }
-.mv-field-row { display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 5px; transition: background-color 320ms ease; }
+.mv-field-list { display: flex; flex-direction: column; gap: 5px; }
+.mv-field-row { display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 6px; transition: background-color 320ms ease; }
 .mv-field-row.flashed { background: rgba(64, 192, 104, 0.24); }
 .mv-field-name { font: 600 11.5px/1.3 var(--font-mono); color: var(--site-ink); }
+.mv-field-name.scrubbable { cursor: ew-resize; text-decoration: underline dotted color-mix(in srgb, var(--site-muted) 55%, transparent); text-underline-offset: 2px; }
 .mv-field-type { font: 500 10px/1.3 var(--font-mono); color: var(--site-faint); }
-.mv-field-input { margin-left: auto; width: 82px; padding: 2px 6px; border: 1px solid var(--site-rule-strong); border-radius: 5px; background: var(--site-panel); color: var(--site-ink); font: 600 11.5px/1.3 var(--font-mono); text-align: right; }
-.mv-field-val { margin-left: auto; font: 500 11.5px/1.3 var(--font-mono); color: var(--site-muted); }
 
-.mv-xray-panel { display: flex; flex-direction: column; gap: 8px; }
-.mv-chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
-.mv-chip { padding: 2px 7px; border-radius: 6px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); font: 600 10.5px/1.4 var(--font-mono); color: var(--site-blue-ink); }
-.mv-asset-strip { display: flex; flex-wrap: wrap; gap: 5px; }
-.mv-asset-pill { padding: 2px 7px; border-radius: 6px; background: var(--site-panel-2); border: 1px solid var(--site-rule); font: 500 10.5px/1.3 var(--font-mono); color: var(--site-muted); }
-.mv-asset-pill b { color: var(--site-ink); margin-right: 3px; }
-.mv-disasm { margin: 0; padding: 8px 10px; max-height: 112px; overflow: auto; border-radius: 7px; border: 1px solid var(--site-rule-strong); background: var(--code-bg); font: 450 10.5px/1.45 var(--font-mono); color: var(--code-ink); white-space: pre; }
+.mv-num-ctrl { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
+.mv-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--site-rule-strong);
+  border-radius: 5px;
+  background: var(--site-panel);
+  color: var(--site-muted);
+  font: 600 12px/1 var(--font-mono);
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.mv-step-btn:hover { background: var(--site-hover); color: var(--site-ink); }
+.mv-field-input { width: 68px; height: 22px; padding: 0 6px; border: 1px solid var(--site-rule-strong); border-radius: 5px; background: var(--site-panel); color: var(--site-ink); font: 600 11.5px/1 var(--font-mono); text-align: right; outline: none; }
+.mv-field-input:focus { border-color: var(--vp-c-brand-1); }
+
+.mv-switch {
+  margin-left: auto;
+  position: relative;
+  width: 34px;
+  height: 19px;
+  padding: 0;
+  border: 1px solid var(--site-rule-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--site-rule-strong) 65%, transparent);
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.mv-switch.on { background: var(--vp-c-brand-1); border-color: var(--vp-c-brand-1); }
+.mv-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mv-switch.on .mv-switch-thumb { transform: translateX(15px); }
+
+.mv-enum-ctrl { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; justify-content: flex-end; }
+.mv-enum-pill {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  color: var(--site-muted);
+  font: 550 10.5px/1 var(--font-mono);
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+.mv-enum-pill:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-enum-pill.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
+.mv-enum-num { min-width: 28px; text-align: center; font: 600 11px/1 var(--font-mono); color: var(--site-ink); }
+
+.mv-field-val { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font: 500 11.5px/1.3 var(--font-mono); color: var(--site-muted); }
+.mv-ro-swatch { width: 10px; height: 10px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.4); display: inline-block; }
+
+.mv-chip { padding: 2px 7px; border-radius: 6px; border: 1px solid var(--site-rule-strong); background: var(--site-panel); font: 600 10.5px/1.4 var(--font-mono); color: var(--site-blue-ink); }
 .mv-stat-k { font: 600 10px/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--site-muted); }
 .mv-empty { font: 500 11.5px/1.4 var(--font-mono); color: var(--site-muted); }
 

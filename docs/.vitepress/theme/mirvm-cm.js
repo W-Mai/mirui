@@ -1,4 +1,4 @@
-import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
+import { Compartment, EditorState, Prec, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -35,6 +35,7 @@ import {
   closeBrackets,
   closeBracketsKeymap,
   completionKeymap,
+  snippet,
   startCompletion,
 } from '@codemirror/autocomplete';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
@@ -60,22 +61,166 @@ const FALLBACK_COLOR_TOKENS = [
   { name: 'Shadow', dark: '#000000', light: '#000000' },
 ];
 
-const EXTRA_SNIPPETS = [
+const INTERACTIVE_SNIPPETS = [
+  {
+    label: 'Button',
+    template: 'Button (frame: (96, 32), border_radius: 8, "${1:Click}") on Tap {\n    ${2}\n}${}',
+    kind: 'widget',
+    detail: 'Interactive button snippet',
+    boost: 95,
+  },
+  {
+    label: 'Text',
+    template: 'Text (font_size: ${1:14}, text_color: ColorToken::${2:OnSurface}, "${3:Hello}")${}',
+    kind: 'widget',
+    detail: 'Text label snippet',
+    boost: 92,
+  },
+  {
+    label: 'Column',
+    template: 'Column (gap: ${1:8}) {\n    ${2}\n}${}',
+    kind: 'widget',
+    detail: 'Vertical flex snippet',
+    boost: 90,
+  },
+  {
+    label: 'Row',
+    template: 'Row (gap: ${1:8}, align: AlignItems::Center) {\n    ${2}\n}${}',
+    kind: 'widget',
+    detail: 'Horizontal flex snippet',
+    boost: 89,
+  },
+  {
+    label: 'Stack',
+    template: 'Stack () {\n    ${1}\n}${}',
+    kind: 'widget',
+    detail: 'Layered container snippet',
+    boost: 86,
+  },
+  {
+    label: 'Scroll',
+    template: 'Scroll (gap: ${1:6}) {\n    ${2}\n}${}',
+    kind: 'widget',
+    detail: 'Scroll container snippet',
+    boost: 84,
+  },
+  {
+    label: 'TabBar',
+    template: 'TabBar (id: "${1:tabs}", count: ${2:2}, height: 32) {\n    Text ("${3:One}")\n    Text ("${4:Two}")\n} on SelectionChanged {\n    ${5}\n}${}',
+    kind: 'widget',
+    detail: 'Horizontal tab strip snippet',
+    boost: 84,
+  },
+  {
+    label: 'PageView',
+    rawInsert: 'PageView (page: ${ 0 }) on CreatePage {\n    ui! { View () }\n}',
+    kind: 'widget',
+    detail: 'Animated page container snippet',
+    boost: 82,
+  },
+  {
+    label: 'Canvas',
+    template: 'Canvas (width: Dimension::FULL, height: ${1:120})${}',
+    kind: 'widget',
+    detail: '2D retained drawing surface',
+    boost: 82,
+  },
+  {
+    label: 'ProgressBar',
+    rawInsert: 'ProgressBar (value: ${ 0.5 })',
+    kind: 'widget',
+    detail: 'Progress bar snippet',
+    boost: 80,
+  },
+  {
+    label: 'Slider',
+    rawInsert: 'Slider (min: 0, max: 100, value: ${ 50 }) on ValueChanged {\n    \n}',
+    kind: 'widget',
+    detail: 'Range slider snippet',
+    boost: 80,
+  },
+  {
+    label: 'Switch',
+    rawInsert: 'Switch (on: ${ true }) on Toggled {\n    \n}',
+    kind: 'widget',
+    detail: 'Boolean switch snippet',
+    boost: 80,
+  },
+  {
+    label: 'Checkbox',
+    rawInsert: 'Checkbox (checked: ${ true }) on Toggled {\n    \n}',
+    kind: 'widget',
+    detail: 'Checkbox snippet',
+    boost: 78,
+  },
+  {
+    label: 'Icon',
+    template: 'Icon (path: ${1:ICON_STAR}, color: ColorToken::${2:Primary}, width: 16, height: 16)${}',
+    kind: 'widget',
+    detail: 'Vector icon snippet',
+    boost: 78,
+  },
+  {
+    label: 'Image',
+    template: 'Image (src: "${1:emblem_img}", frame: (${2:24}, ${3:24}))${}',
+    kind: 'widget',
+    detail: 'Raster / vector image snippet',
+    boost: 78,
+  },
+  {
+    label: 'View',
+    template: 'View (frame: (${1:48}, ${2:48}), bg_color: ColorToken::${3:SurfaceVariant}, border_radius: 8)${}',
+    kind: 'widget',
+    detail: 'Primitive view snippet',
+    boost: 76,
+  },
+  {
+    label: 'ui!',
+    template: 'ui! {\n    ${1}\n}${}',
+    kind: 'macro',
+    detail: 'Declarative UI tree snippet',
+    boost: 88,
+  },
+  {
+    label: 'style!',
+    template: 'style! {\n    ${1:padding: 12,}\n}${}',
+    kind: 'macro',
+    detail: 'Const StylePreset snippet',
+    boost: 85,
+  },
+  {
+    label: 'walk',
+    template: 'walk ${1:0..8} with ${2:idx} {\n    ${3}\n}${}',
+    kind: 'keyword',
+    detail: 'Range UI loop snippet',
+    boost: 86,
+  },
   {
     label: '#[preview]',
-    insert: '#[preview(name = "Default", size = (340, 220), theme = "dark")]\npub fn preview_card() -> Entity {\n    ui! {\n        Column (padding: 16, gap: 8) {\n            \n        }\n    }\n}',
+    template: '#[preview(name = "${1:Default}", size = (${2:340}, ${3:220}), theme = "${4:dark}")]\npub fn ${5:preview_card}() -> Entity {\n    ui! {\n        Column (padding: 16, gap: 8) {\n            ${6}\n        }\n    }\n}${}',
     kind: 'attr',
-    detail: 'Preview entry point',
-    boost: 25,
+    detail: 'Preview entry point snippet',
+    boost: 96,
   },
   {
     label: 'preview',
-    insert: '#[preview(name = "Variant", size = (340, 220), theme = "dark")]',
+    template: '#[preview(name = "${1:Variant}", size = (${2:340}, ${3:220}), theme = "${4:dark}")]$' + '{}',
     kind: 'attr',
     detail: 'Stack #[preview] variant',
-    boost: 15,
+    boost: 88,
+  },
+  {
+    label: 'on Tap',
+    template: 'on Tap {\n    ${1}\n}${}',
+    kind: 'keyword',
+    detail: 'Tap event handler snippet',
+    boost: 84,
   },
 ];
+
+const INTERACTIVE_SNIPPET_MAP = new Map(
+  INTERACTIVE_SNIPPETS.map(s => [s.label.toLowerCase(), s]),
+);
 
 const setFlashLineEffect = StateEffect.define();
 
@@ -397,16 +542,22 @@ function makeSnippetApply(insertText) {
   };
 }
 
+function snippetApplyFor(entry) {
+  if (entry.template) return snippet(entry.template);
+  return makeSnippetApply(entry.rawInsert || entry.insert || entry.label);
+}
+
 /**
- * Build a CodeMirror 6 completion source that preserves all curated snippets from
- * `mirvm-editor.js` (Button, Text, Column, Row, walk, etc.) at top priority,
- * then supplements with live `Mirui::description()` catalog metadata.
+ * Build a CodeMirror 6 completion source that ALWAYS serves curated interactive
+ * multi-stop snippets (`Button`, `Text`, `Column`, `Row`, `walk`, `#[preview]`, ...)
+ * from the very first keystroke without stale 1-char caching, then supplements
+ * with contextual `mirvm-editor` items and live `Mirui::description()` metadata.
  */
 export function buildMirvmCompletionSource(getCatalog, getDark) {
   return context => {
     const doc = context.state.doc.toString();
     const pos = context.pos;
-    const base = getMirvmCompletions(doc, pos, context.explicit);
+    const before = doc.slice(Math.max(0, pos - 64), pos);
     const catalog = getCatalog?.() || null;
     const dark = Boolean(getDark?.());
     const colorMap = new Map(
@@ -416,33 +567,29 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
     const seenLabels = new Set();
     const options = [];
 
-    // 1. Curated contextual completions & multi-line snippets (highest priority)
-    if (base?.items?.length) {
-      for (let i = 0; i < base.items.length; i++) {
-        const item = base.items[i];
-        const lowerKey = item.label.toLowerCase();
-        if (seenLabels.has(lowerKey)) continue;
-        seenLabels.add(lowerKey);
-        const swatch = colorMap.get(item.label);
-        const hasSnippet = item.insert && (item.insert.includes('\n') || item.insert !== item.label);
-        options.push({
-          label: item.label,
-          type: mapCompletionType(item.kind),
-          detail: swatch ? `${swatch} · ${item.detail}` : (hasSnippet ? `${item.detail} ⇥` : item.detail),
-          boost: 40 - i,
-          apply: makeSnippetApply(item.insert || item.label),
-        });
-      }
-    }
-
-    const before = doc.slice(Math.max(0, pos - 64), pos);
-
-    // 2. Scoped enum completions from live Mirui::description() (e.g. `ColorToken::`, `AlignItems::`)
+    // 1. Scoped enum completions (`ColorToken::`, `AlignItems::`, local enums)
     const enumMatch = before.match(/([A-Z][A-Za-z0-9_]*)::([A-Za-z0-9_]*)$/);
     if (enumMatch) {
       const enumName = enumMatch[1];
       const prefix = enumMatch[2];
       const from = pos - prefix.length;
+      const base = getMirvmCompletions(doc, pos, true);
+      if (base?.items?.length) {
+        for (let i = 0; i < base.items.length; i++) {
+          const item = base.items[i];
+          const key = item.label.toLowerCase();
+          if (seenLabels.has(key)) continue;
+          seenLabels.add(key);
+          const swatch = enumName === 'ColorToken' ? colorMap.get(item.label) : null;
+          options.push({
+            label: item.label,
+            type: mapCompletionType(item.kind),
+            detail: swatch ? `${swatch} · ${item.detail}` : item.detail,
+            boost: 40 - i,
+            apply: makeSnippetApply(item.insert || item.label),
+          });
+        }
+      }
       if (catalog?.enums?.[enumName]) {
         for (const variant of catalog.enums[enumName]) {
           if (prefix && !variant.toLowerCase().startsWith(prefix.toLowerCase())) continue;
@@ -461,73 +608,130 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
       return options.length ? { from, to: pos, options } : null;
     }
 
-    // 3. Attribute / `#[preview]` completions
-    const attrMatch = before.match(/(#\[[A-Za-z_]*)$/);
-    if (attrMatch) {
-      const from = pos - attrMatch[1].length;
-      const snippet = EXTRA_SNIPPETS[0];
-      options.unshift({
-        label: snippet.label,
-        type: 'keyword',
-        detail: `${snippet.detail} ⇥`,
-        boost: 50,
-        apply: makeSnippetApply(snippet.insert),
-      });
-      return { from, to: pos, options };
+    // 2. Member dot completions (`state.rpm()`, `state.add(...)`)
+    const dotMatch = before.match(/([A-Za-z_]\w*)\.([A-Za-z0-9_]*)$/);
+    if (dotMatch) {
+      const base = getMirvmCompletions(doc, pos, true);
+      if (!base?.items?.length) return null;
+      for (let i = 0; i < base.items.length; i++) {
+        const item = base.items[i];
+        options.push({
+          label: item.label,
+          type: mapCompletionType(item.kind),
+          detail: item.detail,
+          boost: 40 - i,
+          apply: makeSnippetApply(item.insert || item.label),
+        });
+      }
+      return { from: base.from, to: pos, options };
     }
 
-    // 4. General identifier completions: merge EXTRA_SNIPPETS + Mirui::description() catalog
-    const wordMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
-    const from = base ? base.from : (wordMatch ? pos - wordMatch[1].length : pos);
-    const prefix = wordMatch ? wordMatch[1].toLowerCase() : '';
-
-    if (prefix.length >= 1 || context.explicit) {
-      for (const snip of EXTRA_SNIPPETS) {
-        if (prefix && !snip.label.toLowerCase().includes(prefix)) continue;
-        const key = snip.label.toLowerCase();
+    // 3. Attribute / `#[preview]` completions
+    const attrMatch = before.match(/(#\[[A-Za-z0-9_]*)$/);
+    if (attrMatch) {
+      const from = pos - attrMatch[1].length;
+      const previewSnip = INTERACTIVE_SNIPPET_MAP.get('#[preview]');
+      if (previewSnip) {
+        seenLabels.add('#[preview]');
+        options.push({
+          label: previewSnip.label,
+          type: 'keyword',
+          detail: `${previewSnip.detail} ⇥`,
+          boost: 98,
+          apply: snippetApplyFor(previewSnip),
+        });
+      }
+      const base = getMirvmCompletions(doc, pos, true);
+      for (const item of base?.items || []) {
+        const key = item.label.toLowerCase();
         if (seenLabels.has(key)) continue;
         seenLabels.add(key);
         options.push({
-          label: snip.label,
+          label: item.label,
           type: 'keyword',
-          detail: `${snip.detail} ⇥`,
-          boost: snip.boost,
-          apply: makeSnippetApply(snip.insert),
+          detail: item.detail,
+          boost: 40,
+          apply: makeSnippetApply(item.insert || item.label),
         });
       }
+      return options.length ? { from, to: pos, options } : null;
+    }
 
-      if (catalog) {
-        for (const w of catalog.widgets || []) {
-          if (prefix && !w.name.toLowerCase().startsWith(prefix)) continue;
-          const key = w.name.toLowerCase();
-          if (seenLabels.has(key)) continue;
-          seenLabels.add(key);
-          options.push({
-            label: w.name,
-            type: 'class',
-            detail: `widget (${(w.props || []).slice(0, 3).join(', ')})`,
-            boost: 5,
-            apply: makeSnippetApply(`${w.name} ()`),
-          });
-        }
-        for (const p of catalog.common_props || []) {
-          if (prefix && !p.toLowerCase().startsWith(prefix)) continue;
-          const key = p.toLowerCase();
-          if (seenLabels.has(key)) continue;
-          seenLabels.add(key);
-          options.push({
-            label: p,
-            type: 'property',
-            detail: 'prop',
-            boost: 0,
-            apply: `${p}: `,
-          });
-        }
+    // 4. General identifier completions: interactive snippets ALWAYS win from the 1st char
+    const wordMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+    const prefix = wordMatch ? wordMatch[1].toLowerCase() : '';
+    if (!prefix && !context.explicit) return null;
+    const from = wordMatch ? pos - wordMatch[1].length : pos;
+
+    // 4a. Interactive multi-stop snippets first (highest priority, never overridden by catalog)
+    for (const snip of INTERACTIVE_SNIPPETS) {
+      const lbl = snip.label.toLowerCase();
+      if (prefix && !lbl.startsWith(prefix) && !lbl.includes(prefix)) continue;
+      if (seenLabels.has(lbl)) continue;
+      seenLabels.add(lbl);
+      const startsBonus = prefix && lbl.startsWith(prefix) ? 10 : 0;
+      options.push({
+        label: snip.label,
+        type: mapCompletionType(snip.kind),
+        detail: `${snip.detail} ⇥`,
+        boost: snip.boost + startsBonus,
+        apply: snippetApplyFor(snip),
+      });
+    }
+
+    // 4b. Curated `mirvm-editor` contextual completions (forced from 1 char so no 1-char miss)
+    const base = getMirvmCompletions(doc, pos, true);
+    if (base?.items?.length) {
+      for (let i = 0; i < base.items.length; i++) {
+        const item = base.items[i];
+        const key = item.label.toLowerCase();
+        if (seenLabels.has(key)) continue;
+        seenLabels.add(key);
+        const swatch = colorMap.get(item.label);
+        const hasSnippet = item.insert && (item.insert.includes('\n') || item.insert !== item.label);
+        options.push({
+          label: item.label,
+          type: mapCompletionType(item.kind),
+          detail: swatch ? `${swatch} · ${item.detail}` : (hasSnippet ? `${item.detail} ⇥` : item.detail),
+          boost: 45 - i,
+          apply: makeSnippetApply(item.insert || item.label),
+        });
+      }
+    }
+
+    // 4c. Live `Mirui::description()` catalog fallback for any widget/prop not in curated list
+    if (catalog) {
+      for (const w of catalog.widgets || []) {
+        if (prefix && !w.name.toLowerCase().startsWith(prefix)) continue;
+        const key = w.name.toLowerCase();
+        if (seenLabels.has(key)) continue;
+        seenLabels.add(key);
+        options.push({
+          label: w.name,
+          type: 'class',
+          detail: `widget (${(w.props || []).slice(0, 3).join(', ')})`,
+          boost: 10,
+          apply: makeSnippetApply(`${w.name} ()`),
+        });
+      }
+      for (const p of catalog.common_props || []) {
+        if (prefix && !p.toLowerCase().startsWith(prefix)) continue;
+        const key = p.toLowerCase();
+        if (seenLabels.has(key)) continue;
+        seenLabels.add(key);
+        options.push({
+          label: p,
+          type: 'property',
+          detail: 'prop',
+          boost: 0,
+          apply: `${p}: `,
+        });
       }
     }
 
     if (!options.length) return null;
-    return { from, to: pos, options, validFor: /^[A-Za-z0-9_#[\]]*$/ };
+    // Omit `validFor` so every keystroke re-ranks snippets cleanly without stale 1-char caches.
+    return { from, to: pos, options };
   };
 }
 
@@ -599,24 +803,28 @@ export function createMirvmEditor({
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     ]),
     readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
-    keymap.of([
-      {
-        key: 'Mod-Enter',
-        run: () => {
-          onCompile?.();
-          return true;
+    Prec.highest(
+      keymap.of([
+        {
+          key: 'Mod-Enter',
+          run: () => {
+            onCompile?.();
+            return true;
+          },
         },
-      },
-      {
-        key: 'Ctrl-Space',
-        run: startCompletion,
-      },
-      // Tab accepts active completion / snippet first, then falls back to 4-space indent
-      {
-        key: 'Tab',
-        run: acceptCompletion,
-      },
-      ...completionKeymap,
+        {
+          key: 'Ctrl-Space',
+          run: startCompletion,
+        },
+        // Highest priority: Tab accepts active completion / snippet before snippet-field or indentWithTab
+        {
+          key: 'Tab',
+          run: acceptCompletion,
+        },
+        ...completionKeymap,
+      ]),
+    ),
+    keymap.of([
       ...closeBracketsKeymap,
       ...defaultKeymap,
       ...searchKeymap,
@@ -731,23 +939,117 @@ export function createMirvmEditor({
   };
 }
 
+const WIDGET_DECL_RE = /\b(Column|Row|Stack|Button|Text|View|Image|Icon|Canvas|TabBar|PageView|ProgressBar|Slider|Switch|Checkbox|Scroll|Spacer)\s*\(/g;
+
 /**
- * Find the 1-based line number of a widget `id: "..."` or text literal in source code
- * for Canvas -> Code bidirectional X-Ray jump.
+ * Find the 1-based line number of ANY inspected widget in source code —
+ * works for widgets WITH `id`, static `Text`, AND widgets WITHOUT `id`
+ * (via child text matching and structural DFS widget-kind occurrence indexing).
  */
-export function findSourceLineForWidget(source, { id, text }) {
+export function findSourceLineForWidget(source, node, allNodes = []) {
+  if (!source || !node) return null;
   const lines = source.split('\n');
-  if (id) {
-    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  // 1. Exact `id: "..."` match
+  if (node.id) {
+    const escaped = node.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`\\bid\\s*:\\s*"${escaped}"`);
     const idx = lines.findIndex(l => re.test(l));
     if (idx >= 0) return idx + 1;
   }
-  if (text && text.length >= 2) {
-    const idx = lines.findIndex(l => l.includes(`"${text}"`));
+
+  // 2. Exact static string literal match (e.g. "LIVE MIRVM COUNTER", "-1", "+5")
+  if (node.text && node.text.length >= 1) {
+    const idx = lines.findIndex(l => l.includes(`"${node.text}"`));
     if (idx >= 0) return idx + 1;
   }
+
+  // 3. If a container/Button wraps a child Text with a static literal (e.g. Button(..., "+5")), locate its block
+  if (node.entity != null && allNodes.length) {
+    const childTexts = allNodes.filter(n => n.parent === node.entity && n.text);
+    for (const ct of childTexts) {
+      const idx = lines.findIndex(l => l.includes(`"${ct.text}"`));
+      if (idx >= 0) {
+        // Walk upward a few lines to land on the enclosing `Button (` declaration if present
+        for (let up = idx; up >= Math.max(0, idx - 12); up--) {
+          if (/\bButton\s*\(/.test(lines[up])) return up + 1;
+        }
+        return idx + 1;
+      }
+    }
+  }
+
+  // 4. Structural source widget occurrence match by `kind` (works for id-less Row/Column/Text/Button/Canvas/etc.)
+  const sourceWidgets = [];
+  for (let i = 0; i < lines.length; i++) {
+    WIDGET_DECL_RE.lastIndex = 0;
+    let m;
+    while ((m = WIDGET_DECL_RE.exec(lines[i])) !== null) {
+      sourceWidgets.push({ kind: m[1], line: i + 1 });
+    }
+  }
+
+  if (node.kind && sourceWidgets.length) {
+    const sameKindSource = sourceWidgets.filter(w => w.kind === node.kind);
+    if (sameKindSource.length) {
+      // Skip the outer stage_shell root wrapper (depth <= 1) when counting occurrences
+      const liveSameKind = allNodes.filter(n => n.kind === node.kind && (n.depth ?? 2) >= 2);
+      const liveIdx = liveSameKind.findIndex(n => n.entity === node.entity);
+      if (liveIdx >= 0) {
+        return sameKindSource[Math.min(liveIdx, sameKindSource.length - 1)].line;
+      }
+      return sameKindSource[0].line;
+    }
+  }
+
+  // 5. Fallback: walk up to nearest parent with a resolvable source line
+  if (node.parent && allNodes.length) {
+    const parent = allNodes.find(n => n.entity === node.parent);
+    if (parent && parent !== node) {
+      return findSourceLineForWidget(source, parent, allNodes);
+    }
+  }
+
   return null;
+}
+
+/**
+ * Extract local `enum Name { A, B, C }` definitions from Rust source
+ * so the Live State Inspector can render named enum variant pills instead of `#0/#1`.
+ */
+export function extractLocalEnums(source) {
+  const enums = new Map();
+  if (!source) return enums;
+  const re = /\benum\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
+  let m;
+  while ((m = re.exec(source)) !== null) {
+    const variants = [...m[2].matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)].map(v => v[1]);
+    if (variants.length) {
+      enums.set(m[1], [...new Set(variants)]);
+    }
+  }
+  return enums;
+}
+
+/**
+ * Map a model struct's field names to their declared Rust type names (`fieldName -> TypeName`)
+ * so the State Drawer knows which local enum belongs to which `#0/#1` field.
+ */
+export function extractModelFieldTypes(source) {
+  const map = new Map();
+  if (!source) return map;
+  const structRe = /#\[model[^\]]*\]\s*(?:pub\s+)?struct\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
+  let m;
+  while ((m = structRe.exec(source)) !== null) {
+    const structName = m[1];
+    const body = m[2];
+    const fieldRe = /(?:pub\s+)?([a-z_]\w*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)/g;
+    let fm;
+    while ((fm = fieldRe.exec(body)) !== null) {
+      map.set(`${structName}.${fm[1]}`, fm[2]);
+    }
+  }
+  return map;
 }
 
 /**

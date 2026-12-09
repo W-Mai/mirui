@@ -932,19 +932,25 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         )
     }
 
-    /// Snapshot the live widget tree layout rectangles for the X-Ray box-model inspector.
+    /// Snapshot the live widget tree layout rectangles for 2D & 3D X-Ray inspectors.
     pub fn layout_tree_json(&self) -> String {
-        use mirui::ui::{Children, ComputedRect, NamedId, Style, widgets::Text};
+        use mirui::ui::{
+            Children, ComputedRect, NamedId, Style,
+            widgets::{
+                Button, Canvas, Checkbox, Icon, Image, ProgressBar, Slider, Switch, TabBar, Text,
+            },
+        };
 
         let mut out = String::from("[");
-        let mut stack: Vec<(Entity, u16)> = vec![(self.root, 0)];
+        let mut stack: Vec<(Entity, u32, u16)> = vec![(self.root, 0, 0)];
         let i18n = self.app.world.resource::<I18n>();
+        let theme = self.app.theme();
         let mut first = true;
 
-        while let Some((entity, depth)) = stack.pop() {
+        while let Some((entity, parent_id, depth)) = stack.pop() {
             if let Some(children) = self.app.world.get::<Children>(entity) {
                 for &child in children.0.iter().rev() {
-                    stack.push((child, depth + 1));
+                    stack.push((child, entity.id, depth + 1));
                 }
             }
             if entity == self.root {
@@ -965,37 +971,61 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 .get::<Text>(entity)
                 .map(|t| t.resolve(i18n).into_owned());
             let style = self.app.world.get::<Style>(entity);
-            let (pad_t, pad_r, pad_b, pad_l, gap, dir) = match style {
-                Some(s) => (
-                    s.layout
-                        .padding
-                        .top
-                        .resolve_or(rect.h, Fixed::ZERO)
-                        .to_int(),
-                    s.layout
-                        .padding
-                        .right
-                        .resolve_or(rect.w, Fixed::ZERO)
-                        .to_int(),
-                    s.layout
-                        .padding
-                        .bottom
-                        .resolve_or(rect.h, Fixed::ZERO)
-                        .to_int(),
-                    s.layout
-                        .padding
-                        .left
-                        .resolve_or(rect.w, Fixed::ZERO)
-                        .to_int(),
-                    s.layout.row_gap.resolve_or(rect.h, Fixed::ZERO).to_int(),
-                    format!("{:?}", s.layout.direction),
-                ),
-                None => (0, 0, 0, 0, 0, String::from("Column")),
+            let (pad_t, pad_r, pad_b, pad_l, gap, radius, bg_hex, dir) = match style {
+                Some(s) => {
+                    let bg = s.bg_color.as_ref().map(|c| {
+                        let px = c.resolve(theme);
+                        format!("#{:02x}{:02x}{:02x}", px.r, px.g, px.b)
+                    });
+                    (
+                        s.layout
+                            .padding
+                            .top
+                            .resolve_or(rect.h, Fixed::ZERO)
+                            .to_int(),
+                        s.layout
+                            .padding
+                            .right
+                            .resolve_or(rect.w, Fixed::ZERO)
+                            .to_int(),
+                        s.layout
+                            .padding
+                            .bottom
+                            .resolve_or(rect.h, Fixed::ZERO)
+                            .to_int(),
+                        s.layout
+                            .padding
+                            .left
+                            .resolve_or(rect.w, Fixed::ZERO)
+                            .to_int(),
+                        s.layout.row_gap.resolve_or(rect.h, Fixed::ZERO).to_int(),
+                        s.border_radius.to_int(),
+                        bg,
+                        format!("{:?}", s.layout.direction),
+                    )
+                }
+                None => (0, 0, 0, 0, 0, 0, None, String::from("Column")),
             };
-            let kind = if text.is_some() {
+            let kind = if self.app.world.get::<Button>(entity).is_some() {
+                "Button"
+            } else if text.is_some() {
                 "Text"
-            } else if !id.is_empty() {
-                "Widget"
+            } else if self.app.world.get::<Canvas>(entity).is_some() {
+                "Canvas"
+            } else if self.app.world.get::<Image>(entity).is_some() {
+                "Image"
+            } else if self.app.world.get::<Icon>(entity).is_some() {
+                "Icon"
+            } else if self.app.world.get::<TabBar>(entity).is_some() {
+                "TabBar"
+            } else if self.app.world.get::<Slider>(entity).is_some() {
+                "Slider"
+            } else if self.app.world.get::<Switch>(entity).is_some() {
+                "Switch"
+            } else if self.app.world.get::<Checkbox>(entity).is_some() {
+                "Checkbox"
+            } else if self.app.world.get::<ProgressBar>(entity).is_some() {
+                "ProgressBar"
             } else {
                 dir.as_str()
             };
@@ -1005,15 +1035,15 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             first = false;
             let _ = write!(
                 out,
-                "{{\"entity\":{},\"depth\":{},\"id\":",
-                entity.id, depth
+                "{{\"entity\":{},\"parent\":{},\"depth\":{},\"id\":",
+                entity.id, parent_id, depth
             );
             push_json_str(&mut out, id);
             out.push_str(",\"kind\":");
             push_json_str(&mut out, kind);
             let _ = write!(
                 out,
-                ",\"x\":{:.1},\"y\":{:.1},\"w\":{:.1},\"h\":{:.1},\"pad\":[{},{},{},{}],\"gap\":{},\"text\":",
+                ",\"x\":{:.1},\"y\":{:.1},\"w\":{:.1},\"h\":{:.1},\"pad\":[{},{},{},{}],\"gap\":{},\"radius\":{},\"bg\":",
                 rect.x.to_f32(),
                 rect.y.to_f32(),
                 rect.w.to_f32(),
@@ -1023,7 +1053,13 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 pad_b,
                 pad_l,
                 gap,
+                radius,
             );
+            match bg_hex.as_deref() {
+                Some(hex) => push_json_str(&mut out, hex),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"text\":");
             match text {
                 Some(t) => push_json_str(&mut out, &t),
                 None => out.push_str("null"),
@@ -1146,6 +1182,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
     pub fn set_dark(&mut self, dark: bool) {
         self.app.with_theme(palette::studio(dark));
+        self.app.step();
+        let _ = self.app.render_dirty();
     }
 
     pub fn set_locale(&mut self, zh: bool) {
@@ -2114,13 +2152,19 @@ mod tests {
         let layout = host.layout_tree_json();
         assert!(layout.contains("\"hud\""), "layout: {layout}");
 
-        // Live Model state inspection & live field mutation
+        // Live Model state inspection & live field mutation (must notify reactive UI!)
         let state_before = host.model_state_json();
         assert!(state_before.contains("\"rpm\""), "state: {state_before}");
         assert!(state_before.contains("\"4800\""), "state: {state_before}");
         assert!(host.set_model_field(0, 0, "7200"));
         let state_after = host.model_state_json();
         assert!(state_after.contains("\"7200\""), "state: {state_after}");
+        assert!(
+            collect_texts(&host.app.world, host.root)
+                .iter()
+                .any(|t| t == "7200"),
+            "set_model_field must propagate reactively to live UI Text"
+        );
 
         // Switching preview variant updates theme while preserving live rpm = 7200
         assert!(host.select_preview(2)); // Daylight · Light

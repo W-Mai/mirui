@@ -115,6 +115,7 @@ impl MirvmPlayground {
 
     pub fn set_dark(&mut self, dark: bool) {
         self.host.set_dark(dark);
+        let _ = self.host.app.prepare_text_layout();
     }
 
     pub fn set_locale(&mut self, zh: bool) {

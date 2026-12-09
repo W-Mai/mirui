@@ -3433,23 +3433,30 @@ impl VmRuntime {
         field_idx: u16,
         value: Val,
     ) -> Result<bool, VmError> {
-        Self::with_runtime_checked(world, false, |rt, world| {
+        let (changed, signal) = Self::with_runtime_checked(world, false, |rt, _world| {
             let slot = rt
                 .model_slots
                 .get_mut(slot_id.0 as usize)
                 .ok_or(VmError::ModuleNotFound)?;
             let changed = slot.store(field_idx, value)?;
-            if changed
-                && let Some(field) = slot.fields.get(usize::from(field_idx))
-                && let Some(signal) = &field.signal
-            {
-                mirui::__macro_support::with_world_scope(world, || {
-                    signal.update(|rev| *rev = rev.wrapping_add(1));
-                });
-            }
+            let signal = if changed {
+                slot.fields
+                    .get(usize::from(field_idx))
+                    .and_then(|field| field.signal.clone())
+            } else {
+                None
+            };
             slot.clear_dirty();
-            Ok(changed)
-        })
+            Ok((changed, signal))
+        })?;
+        // Notify outside `with_runtime_checked` so subscribed reactive effects
+        // can re-enter `VmRuntime` to evaluate getters like `${ state.count() }`.
+        if let Some(signal) = signal {
+            mirui::__macro_support::with_world_scope(world, || {
+                signal.update(|rev| *rev = rev.wrapping_add(1));
+            });
+        }
+        Ok(changed)
     }
 
     fn load_module_inner(
