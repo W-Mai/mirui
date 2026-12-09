@@ -129,3 +129,9 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
         }
     }
 }
+
+#[preview(name = "Console · 380", size = (380, 280), theme = "dark")]
+#[preview(name = "Watch · 240", size = (240, 240), theme = "dark")]
+pub fn orbit_preview(state: model!(OrbitState)) -> Entity {
+    ui! { panel(state) }
+}

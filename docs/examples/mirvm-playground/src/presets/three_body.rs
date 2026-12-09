@@ -130,3 +130,9 @@ pub fn panel(state: model!(WaveState)) -> Entity {
         }
     }
 }
+
+#[preview(name = "Scope · Dark", size = (380, 260), theme = "dark")]
+#[preview(name = "Scope · Watch", size = (240, 240), theme = "dark")]
+pub fn scope_preview(state: model!(WaveState)) -> Entity {
+    ui! { panel(state) }
+}

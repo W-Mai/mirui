@@ -594,12 +594,12 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 }),
         );
 
-        let (initial_target, initial_preview_idx) =
-            if let Some(p) = initial_out.summary.previews.first() {
-                (format!("playground::{}", p.fn_name), Some(0))
-            } else {
-                (String::from("playground::panel"), None)
-            };
+        let initial_preview =
+            initial_out.summary.previews.first().ok_or_else(|| {
+                "initial preset must declare at least one `#[preview]`".to_owned()
+            })?;
+        let initial_target = format!("playground::{}", initial_preview.fn_name);
+        let initial_preview_idx = Some(0);
         let root = app.spawn_root().id();
         app.compose(root, stage_shell(initial_target.clone()));
         app.step();
@@ -721,23 +721,22 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 format!("playground::{}", compiled.summary.previews[idx].fn_name),
                 Some(idx),
             )
-        } else if compiled.summary.composes.iter().any(|c| c.name == "panel") {
-            (String::from("playground::panel"), None)
-        } else if let Some(first) = compiled.summary.composes.iter().find(|c| c.exported) {
-            (format!("playground::{}", first.name), None)
         } else {
             let msg = String::from(
-                "missing `#[preview]` or exported `#[compose(export)] pub fn panel(...)` entry point",
+                "missing `#[preview(...)]` entry point — Playground requires at least one `#[preview]` function",
             );
             let diag = StructuredDiagnostic {
                 file: "lib.rs".into(),
                 line: 1,
                 col: 1,
                 severity: "error",
-                code: "ENTRYPOINT".into(),
+                code: "PREVIEW".into(),
                 message: msg.clone(),
                 notes: Vec::new(),
-                help: Some("add `#[preview]` or `#[compose(export)] pub fn panel(...)`".into()),
+                help: Some(
+                    "add `#[preview(name = \"Default\", size = (320, 240))]` on a function returning `Entity`"
+                        .into(),
+                ),
             };
             return self.failed_report(msg, vec![diag], elapsed_ms);
         };
@@ -2159,5 +2158,19 @@ mod tests {
                 .iter()
                 .any(|t| t == "Solo Preview")
         );
+
+        // Module without #[preview] (even with `#[compose(export)] pub fn panel`) is rejected
+        let no_preview = r#"
+            use mirui::prelude::*;
+            use mirui::ui::widgets::Text;
+
+            #[compose(export)]
+            pub fn panel() -> Entity {
+                ui! { Text ("No Preview") }
+            }
+        "#;
+        let err_rep = host.compile_and_reload(no_preview, BundleTheme::Minimal, 1.0);
+        assert!(!err_rep.ok);
+        assert_eq!(err_rep.diagnostics[0].code, "PREVIEW");
     }
 }

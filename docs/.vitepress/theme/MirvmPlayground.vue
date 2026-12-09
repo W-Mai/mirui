@@ -290,9 +290,9 @@ pub fn panel(state: model!(Probe)) -> Entity {
 
 const DEVICE_FRAMES = [
   { id: 'free', en: 'Free', zh: '自由', w: null, h: null, round: false },
-  { id: 'watch', en: 'Watch 240', zh: '表盘 240', w: 240, h: 240, round: true },
-  { id: 'handheld', en: 'Handheld 320', zh: '掌机 320', w: 320, h: 240, round: false },
-  { id: 'bar', en: 'Bar 480×160', zh: '条屏 480', w: 480, h: 160, round: false },
+  { id: 'watch', en: 'Watch', zh: '表盘', w: 240, h: 240, round: true },
+  { id: 'handheld', en: '320×240', zh: '掌机', w: 320, h: 240, round: false },
+  { id: 'bar', en: '480×160', zh: '条屏', w: 480, h: 160, round: false },
 ];
 
 let vmModuleRequest;
@@ -420,27 +420,32 @@ const bindLines = computed(() => {
 });
 const highlightedBind = computed(() => highlightMirvmCode(bindLines.value.join('\n')));
 
-const previewFrameStyle = computed(() => {
-  const f = currentFrameObj.value;
-  if (f.w && f.h) {
-    return {
-      width: `${f.w}px`,
-      height: `${f.h}px`,
-      borderRadius: f.round ? '50%' : '14px',
-      overflow: 'hidden',
-    };
-  }
+const isRoundViewport = computed(() => {
+  if (deviceFrame.value === 'watch') return true;
+  if (deviceFrame.value !== 'free') return false;
   const activePrev = report.value.previews?.[activePreviewIdx.value];
-  if (deviceFrame.value === 'free' && activePrev && activePrev.width && activePrev.height) {
-    return {
-      width: `min(100%, ${activePrev.width}px)`,
-      height: `${activePrev.height}px`,
-      borderRadius: activePrev.width === 240 && activePrev.height === 240 ? '50%' : undefined,
-      overflow: activePrev.width === 240 && activePrev.height === 240 ? 'hidden' : undefined,
-    };
-  }
-  return {};
+  return Boolean(activePrev && activePrev.width === 240 && activePrev.height === 240 && !userResized.value);
 });
+const userResized = ref(false);
+
+function applyStageViewportSize(w, h) {
+  const el = workspace.value;
+  if (!el) return;
+  if (w && h) {
+    el.style.setProperty('--preview-width', `${Math.round(w)}px`);
+    el.style.setProperty('--preview-height', `${Math.round(h)}px`);
+  } else {
+    el.style.removeProperty('--preview-width');
+    el.style.removeProperty('--preview-height');
+  }
+}
+
+function onPreviewFramePointerDown(event) {
+  if (event.target?.closest?.('.device-grip') || event.target?.closest?.('.frame-dimensions')) {
+    userResized.value = true;
+    deviceFrame.value = 'free';
+  }
+}
 
 const footerTip = computed(() => {
   if (faultMode.value) {
@@ -634,8 +639,12 @@ function compileNow() {
 function selectPreviewVariant(idx) {
   activePreviewIdx.value = idx;
   deviceFrame.value = 'free';
+  userResized.value = false;
   if (playground && playground.select_preview(idx)) {
     const p = report.value.previews?.[idx];
+    if (p?.width && p?.height) {
+      applyStageViewportSize(p.width, p.height);
+    }
     if (p?.locale) {
       localeZh.value = p.locale.toLowerCase().startsWith('zh');
     }
@@ -652,6 +661,9 @@ function selectPreset(preset) {
   cmEditor?.setValue(preset.code);
   activeLine.value = 1;
   activePreviewIdx.value = 0;
+  deviceFrame.value = 'free';
+  userResized.value = false;
+  applyStageViewportSize(null, null);
   matrixMode.value = false;
   if (playground) {
     playground.set_dark(isDark.value);
@@ -670,6 +682,9 @@ function resetPresetSource() {
 
 function setDeviceFrame(id) {
   deviceFrame.value = id;
+  userResized.value = false;
+  const f = DEVICE_FRAMES.find(d => d.id === id);
+  applyStageViewportSize(f?.w ?? null, f?.h ?? null);
   if (id === 'watch' && activePreset.value === 'orbit') {
     challengeDone.value.add('orbit');
   }
@@ -1286,36 +1301,42 @@ onBeforeUnmount(() => {
         ></div>
 
         <div class="lesson-preview mv-preview" :data-status="status">
-          <!-- Stage Control Strip: #[preview] variants + Device Frame + X-Ray + Motion Time -->
-          <div class="mv-stage-bar">
-            <div v-if="report.previews?.length" class="mv-stage-group">
+          <!-- Tier 1: #[preview] variant tabs + Matrix toggle -->
+          <div v-if="report.previews?.length" class="mv-preview-strip">
+            <div class="mv-preview-tabs" role="tablist">
               <button
                 v-for="(p, idx) in report.previews"
                 :key="p.name + '-' + idx"
                 type="button"
-                class="mv-mini-pill"
+                role="tab"
+                class="mv-preview-tab"
                 :class="{ active: !matrixMode && activePreviewIdx === idx }"
                 @click="matrixMode = false; selectPreviewVariant(idx)"
               >
-                {{ p.name }} <small>{{ p.width }}×{{ p.height }}</small>
-              </button>
-              <button
-                v-if="hasMultiPreviews"
-                type="button"
-                class="mv-mini-pill accent"
-                :class="{ active: matrixMode }"
-                @click="toggleMatrixMode"
-              >
-                {{ zh ? '⊞ 矩阵' : '⊞ Matrix' }}
+                <span class="mv-preview-tab-name">{{ p.name }}</span>
+                <span class="mv-preview-tab-dim">{{ p.width }}×{{ p.height }}</span>
               </button>
             </div>
+            <button
+              v-if="hasMultiPreviews"
+              type="button"
+              class="mv-matrix-toggle"
+              :class="{ active: matrixMode }"
+              :title="zh ? '并排预览全部 #[preview] 变体' : 'Preview all #[preview] variants side-by-side'"
+              @click="toggleMatrixMode"
+            >
+              ⊞ {{ zh ? '矩阵' : 'Matrix' }}
+            </button>
+          </div>
 
-            <div class="mv-stage-group">
+          <!-- Tier 2: Compact aligned toolbar (Device segmented group + Debug/Motion controls) -->
+          <div class="mv-canvas-bar">
+            <div class="mv-seg-group" role="group" :aria-label="zh ? '设备尺寸预设' : 'Viewport frame presets'">
               <button
                 v-for="df in DEVICE_FRAMES"
                 :key="df.id"
                 type="button"
-                class="mv-mini-pill"
+                class="mv-seg-btn"
                 :class="{ active: !matrixMode && deviceFrame === df.id }"
                 @click="matrixMode = false; setDeviceFrame(df.id)"
               >
@@ -1323,19 +1344,45 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <div class="mv-stage-group">
-              <button type="button" class="mv-mini-pill" :class="{ active: xrayEnabled }" @click="toggleXray">
+            <div class="mv-tool-cluster">
+              <button
+                type="button"
+                class="mv-tool-btn"
+                :class="{ active: xrayEnabled }"
+                :title="zh ? '盒模型透视：悬停看尺寸，点击跳源码' : 'Box-model X-Ray: hover bounds, click to jump to source'"
+                @click="toggleXray"
+              >
                 X-Ray
               </button>
-              <button type="button" class="mv-mini-pill" :class="{ active: paused }" @click="togglePaused">
-                {{ paused ? '▶' : '⏸' }}
-              </button>
-              <button type="button" class="mv-mini-pill" :class="{ active: !paused && timeScale === 0.25 }" @click="setSpeed(timeScale === 0.25 ? 1.0 : 0.25)">
-                {{ timeScale === 0.25 ? '0.25×' : '1×' }}
-              </button>
-              <button type="button" class="mv-mini-pill" @click="stepSingleFrame">
-                +16ms
-              </button>
+              <span class="mv-tool-sep" aria-hidden="true"></span>
+              <div class="mv-seg-group" role="group" :aria-label="zh ? '动效时间控制' : 'Motion time controls'">
+                <button
+                  type="button"
+                  class="mv-seg-btn"
+                  :class="{ active: paused }"
+                  :title="paused ? (zh ? '继续播放' : 'Resume') : (zh ? '暂停动画' : 'Pause')"
+                  @click="togglePaused"
+                >
+                  {{ paused ? '▶' : '⏸' }}
+                </button>
+                <button
+                  type="button"
+                  class="mv-seg-btn"
+                  :class="{ active: !paused && timeScale === 0.25 }"
+                  :title="zh ? '切换 0.25× 慢放 / 1× 原速' : 'Toggle 0.25× slow-motion / 1× normal'"
+                  @click="setSpeed(timeScale === 0.25 ? 1.0 : 0.25)"
+                >
+                  {{ timeScale === 0.25 ? '0.25×' : '1×' }}
+                </button>
+                <button
+                  type="button"
+                  class="mv-seg-btn"
+                  :title="zh ? '单帧步进 +16ms' : 'Single-frame step +16ms'"
+                  @click="stepSingleFrame"
+                >
+                  +16ms
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1361,35 +1408,41 @@ onBeforeUnmount(() => {
 
           <!-- Primary Live Interactive Canvas -->
           <div v-show="!matrixMode" class="lesson-device mv-device-wrap">
-            <div ref="previewFrame" class="preview-frame mv-canvas-shell" :style="previewFrameStyle">
-              <canvas
-                ref="canvas"
-                tabindex="0"
-                :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
-                @pointerdown="canvas?.focus()"
-                @keydown="onCanvasKeydown"
-              ></canvas>
-              <!-- X-Ray Box-Model Interactive Overlay (V2) -->
-              <div
-                v-if="xrayEnabled && status === 'ready'"
-                class="mv-xray-layer"
-                @mousemove="onXrayMove"
-                @mouseleave="xrayHovered = null"
-                @click="onXrayClick"
-              >
+            <div
+              ref="previewFrame"
+              class="preview-frame mv-canvas-shell"
+              @pointerdown="onPreviewFramePointerDown"
+            >
+              <div class="mv-canvas-clip" :class="{ round: isRoundViewport }">
+                <canvas
+                  ref="canvas"
+                  tabindex="0"
+                  :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
+                  @pointerdown="canvas?.focus()"
+                  @keydown="onCanvasKeydown"
+                ></canvas>
+                <!-- X-Ray Box-Model Interactive Overlay (V2) -->
                 <div
-                  v-if="xrayHovered"
-                  class="mv-xray-box"
-                  :style="{
-                    left: xrayHovered.x + 'px',
-                    top: xrayHovered.y + 'px',
-                    width: xrayHovered.w + 'px',
-                    height: xrayHovered.h + 'px',
-                  }"
+                  v-if="xrayEnabled && status === 'ready'"
+                  class="mv-xray-layer"
+                  @mousemove="onXrayMove"
+                  @mouseleave="xrayHovered = null"
+                  @click="onXrayClick"
                 >
-                  <span class="mv-xray-tag">
-                    {{ xrayHovered.id ? `#${xrayHovered.id}` : xrayHovered.kind }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}
-                  </span>
+                  <div
+                    v-if="xrayHovered"
+                    class="mv-xray-box"
+                    :style="{
+                      left: xrayHovered.x + 'px',
+                      top: xrayHovered.y + 'px',
+                      width: xrayHovered.w + 'px',
+                      height: xrayHovered.h + 'px',
+                    }"
+                  >
+                    <span class="mv-xray-tag">
+                      {{ xrayHovered.id ? `#${xrayHovered.id}` : xrayHovered.kind }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1540,17 +1593,40 @@ html.mv-lock-scroll {
 .mv-dot.warn { background: #e67700; }
 .mv-dot.err { background: #e03131; }
 
-.mv-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
-.mv-stage-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--site-rule-strong); background: var(--site-panel); }
-.mv-stage-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.mv-mini-pill { padding: 3px 7px; border-radius: 6px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); color: var(--site-muted); font: 550 11px/1.25 var(--font-mono); cursor: pointer; transition: all 120ms ease; }
-.mv-mini-pill small { opacity: 0.7; font-size: 9.5px; }
-.mv-mini-pill:hover { color: var(--site-ink); background: var(--site-hover); }
-.mv-mini-pill.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
-.mv-mini-pill.accent { border-style: dashed; }
+.mv-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 
-.mv-device-wrap { flex: 1 1 0; display: flex; align-items: center; justify-content: center; padding: 12px; min-height: 0; }
-.mv-canvas-shell { position: relative; transition: width 180ms ease, height 180ms ease, border-radius 180ms ease; }
+/* Tier 1: Xcode-Canvas-style #[preview] tab strip */
+.mv-preview-strip { display: flex; align-items: stretch; gap: 6px; padding: 0 10px; height: 34px; border-bottom: 1px solid var(--site-rule); background: var(--site-panel); flex: 0 0 auto; }
+.mv-preview-tabs { display: flex; align-items: stretch; gap: 2px; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.mv-preview-tabs::-webkit-scrollbar { display: none; }
+.mv-preview-tab { position: relative; display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 0 9px; border: 0; background: transparent; color: var(--site-muted); font: 550 11.5px/1 var(--font-ui, sans-serif); cursor: pointer; white-space: nowrap; transition: color 120ms ease; }
+.mv-preview-tab:hover { color: var(--site-ink); }
+.mv-preview-tab.active { color: var(--vp-c-brand-1); font-weight: 600; }
+.mv-preview-tab.active::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--vp-c-brand-1); }
+.mv-preview-tab-dim { font: 500 10px/1 var(--font-mono); opacity: 0.62; }
+.mv-matrix-toggle { flex: 0 0 auto; align-self: center; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); color: var(--site-muted); font: 550 11px/1 var(--font-ui, sans-serif); cursor: pointer; white-space: nowrap; transition: all 120ms ease; }
+.mv-matrix-toggle:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-matrix-toggle.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
+
+/* Tier 2: Compact balanced viewport & debug toolbar */
+.mv-canvas-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--site-rule-strong); background: var(--site-panel-2); flex: 0 0 auto; overflow-x: auto; scrollbar-width: none; }
+.mv-canvas-bar::-webkit-scrollbar { display: none; }
+.mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 42%, transparent); gap: 1px; flex: 0 0 auto; }
+.mv-seg-btn { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease; }
+.mv-seg-btn:hover { color: var(--site-ink); }
+.mv-seg-btn.active { background: var(--site-panel); color: var(--site-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.mv-tool-cluster { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.mv-tool-btn { height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--site-rule-strong); background: var(--site-panel); color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: all 120ms ease; }
+.mv-tool-btn:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-tool-btn.active { border-color: #0284c7; background: rgba(2, 132, 199, 0.12); color: #0284c7; }
+.mv-tool-sep { width: 1px; height: 14px; background: var(--site-rule-strong); }
+
+.mv-device-wrap { flex: 1 1 0; display: flex; align-items: center; justify-content: center; padding: 18px 20px; min-height: 0; overflow: auto; }
+.mv-canvas-shell { position: relative; overflow: visible !important; }
+.mv-canvas-clip { position: relative; width: 100%; height: 100%; overflow: visible; }
+.mv-canvas-clip.round { border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px var(--site-rule-strong), 0 9px 24px -12px #0004; }
+.mv-canvas-clip.round canvas { border-radius: 50%; box-shadow: none; }
+.mv-canvas-clip canvas { display: block; width: 100%; height: 100%; }
 .mv-xray-layer { position: absolute; inset: 0; z-index: 6; cursor: crosshair; }
 .mv-xray-box { position: absolute; border: 1.5px solid #38bdf8; background: rgba(56, 189, 248, 0.14); pointer-events: none; box-sizing: border-box; }
 .mv-xray-tag { position: absolute; left: 0; top: -18px; padding: 1px 5px; border-radius: 4px; background: #0284c7; color: #fff; font: 600 10px/1.3 var(--font-mono); white-space: nowrap; }

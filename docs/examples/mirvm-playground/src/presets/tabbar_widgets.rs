@@ -154,3 +154,9 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
         }
     }
 }
+
+#[preview(name = "Widgets · Dark", size = (380, 260), theme = "dark")]
+#[preview(name = "Widgets · Light", size = (380, 260), theme = "light")]
+pub fn widgets_preview(state: model!(WidgetLab)) -> Entity {
+    ui! { panel(state) }
+}

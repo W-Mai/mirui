@@ -162,3 +162,9 @@ pub fn panel() -> Entity {
         }
     }
 }
+
+#[preview(name = "Beacon · Dark", size = (360, 260), theme = "dark")]
+#[preview(name = "Beacon · Light", size = (360, 260), theme = "light")]
+pub fn ecs_preview() -> Entity {
+    ui! { panel() }
+}

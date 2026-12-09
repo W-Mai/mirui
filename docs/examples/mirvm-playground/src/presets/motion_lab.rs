@@ -76,3 +76,10 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
         }
     }
 }
+
+#[preview(name = "Motion · Dark", size = (380, 220), theme = "dark")]
+#[preview(name = "Motion · Compact", size = (240, 220), theme = "dark")]
+#[preview(name = "Motion · Light", size = (380, 220), theme = "light")]
+pub fn motion_preview(state: model!(MotionLab)) -> Entity {
+    ui! { panel(state) }
+}

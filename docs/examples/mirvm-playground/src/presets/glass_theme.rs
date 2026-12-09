@@ -182,3 +182,9 @@ pub fn panel(state: model!(GlassState)) -> Entity {
         }
     }
 }
+
+#[preview(name = "Glass · Dark", size = (380, 260), theme = "dark")]
+#[preview(name = "Glass · Light", size = (380, 260), theme = "light")]
+pub fn glass_preview(state: model!(GlassState)) -> Entity {
+    ui! { panel(state) }
+}

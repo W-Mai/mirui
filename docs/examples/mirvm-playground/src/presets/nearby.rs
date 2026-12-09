@@ -421,3 +421,9 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
         }
     }
 }
+
+#[preview(name = "Handheld · 320", size = (320, 240), theme = "dark")]
+#[preview(name = "Wide · 440", size = (440, 260), theme = "dark")]
+pub fn nearby_preview(state: model!(NearbyState)) -> Entity {
+    ui! { panel(state) }
+}
