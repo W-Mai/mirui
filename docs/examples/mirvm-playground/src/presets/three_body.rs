@@ -61,23 +61,23 @@ fn paint_wave(
     for (canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
-        let cy = h / Fixed::from_int(2);
-        let amp = (h / Fixed::from_int(3)).max(Fixed::from_int(16));
-        let step_x = w / Fixed::from_int(count + 1);
+        let margin: Fixed = 8.into();
+        let cy = h / 2;
+        let amp = (h / 3).max(16.into());
+        let step_x = w / (count + 1);
 
         canvas.clear();
         canvas.fill_rounded_rect(0, 0, w, h, 8, surface);
-        canvas.line(8, cy, w - Fixed::from_int(8), cy, 1, outline);
+        canvas.line(margin, cy, w - margin, cy, 1, outline);
 
-        let mut i = 0;
         let mut prev_x = Fixed::ZERO;
         let mut prev_y = cy;
-        while i < count {
-            let x = step_x * Fixed::from_int(i + 1);
-            let a = Fixed::from_int((phase + i * 32) % 360);
-            let b = Fixed::from_int((phase * 2 + i * 48) % 360);
+        for i in 0..count {
+            let x = step_x * (i + 1);
+            let a: Fixed = ((phase + i * 32) % 360).into();
+            let b: Fixed = ((phase * 2 + i * 48) % 360).into();
             let y1 = cy + Fixed::sin_deg(a) * amp;
-            let y2 = cy + Fixed::cos_deg(b) * (amp / Fixed::from_int(2));
+            let y2 = cy + Fixed::cos_deg(b) * (amp / 2);
             if i > 0 {
                 canvas.line(prev_x, prev_y, x, y1, 2, primary);
             }
@@ -86,7 +86,6 @@ fn paint_wave(
             canvas.fill_circle(x, y2, 3, secondary);
             prev_x = x;
             prev_y = y1;
-            i = i + 1;
         }
     }
 }

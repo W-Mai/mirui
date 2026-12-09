@@ -93,7 +93,10 @@ const sourceByName = Object.fromEntries(
   }).map(([name, code]) => [name, code.trimEnd()]),
 );
 
-const COUNTER_PREVIEW_CODE = `#[model(export)]
+const COUNTER_PREVIEW_CODE = `use mirui::prelude::*;
+use mirui::ui::widgets::{Button, Text};
+
+#[model(export)]
 pub struct Counter {
     #[observe]
     pub count: i32,
@@ -134,8 +137,8 @@ pub fn panel(state: model!(Counter)) -> Entity {
                 id: "counter_value",
                 capacity: 12,
                 font_size: @(id(counter_card).width) {
-                    if counter_card.width < Fixed::from_int(260) { 30_u16 }
-                    else if counter_card.width > Fixed::from_int(420) { 54_u16 }
+                    if counter_card.width < 260 { 30_u16 }
+                    else if counter_card.width > 420 { 54_u16 }
                     else { 42_u16 }
                 },
                 text_color: \${ if state.count() < 0 { ColorToken::Error } else { ColorToken::Primary } },
@@ -365,7 +368,10 @@ const PRESETS = [
     tipZh: 'mircc 在编辑器内直接标红拦截 unsafe，同时右侧运行中的画布与 Model 状态毫发无损。',
     challengeEn: 'Remove the `unsafe { ... }` wrapper to turn the module green again.',
     challengeZh: '删掉 `unsafe { ... }` 包裹，让模块重新编译变绿。',
-    code: `#[model(export)]
+    code: `use mirui::prelude::*;
+use mirui::ui::widgets::Button;
+
+#[model(export)]
 pub struct Probe {
     #[observe]
     pub ok: bool,

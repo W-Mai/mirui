@@ -114,7 +114,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     bg_color: ColorToken::SurfaceVariant,
                     border: (ColorToken::Outline, 1)
                 ) {
-                    Column (
+                    View (
                         frame: (6, 6),
                         border_radius: 3,
                         bg_color: ${ match state.mode() {
@@ -122,7 +122,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                             DriveMode::Sport => ColorToken::Primary,
                             DriveMode::Boost => ColorToken::Error,
                         }}
-                    ) {}
+                    )
                     Text (
                         capacity: 12,
                         font_size: 10,
@@ -141,8 +141,8 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     Text (
                         capacity: 12,
                         font_size: @(id(hud).width) {
-                            if hud.width < Fixed::from_int(280) { 24_u16 }
-                            else if hud.width > Fixed::from_int(440) { 44_u16 }
+                            if hud.width < 280 { 24_u16 }
+                            else if hud.width > 440 { 44_u16 }
                             else { 34_u16 }
                         },
                         text_color: ColorToken::OnSurface,
@@ -169,7 +169,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
             Column (style: GAUGE_WELL, width: Dimension::FULL, height: 26) {
                 Row (width: Dimension::FULL, height: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
-                        Column (
+                        View (
                             grow: 1,
                             height: Dimension::FULL,
                             border_radius: 3,
@@ -181,12 +181,12 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                                     ColorToken::Surface
                                 }
                             }
-                        ) {}
+                        )
                     }
                 }
             }
 
-            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < Fixed::from_int(280) { Padding::px(0) } else { Padding::hv_px(4, 0) } }) {
+            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < 280 { Padding::px(0) } else { Padding::hv_px(4, 0) } }) {
                 Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+400 RPM") on Tap {
                     state.rev(400);
                 }

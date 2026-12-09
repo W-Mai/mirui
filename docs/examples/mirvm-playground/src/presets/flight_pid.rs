@@ -17,6 +17,35 @@ const CAMERA_PITCH_DEG: i32 = 25;
 const CAMERA_SCALE: f32 = 1.33;
 const STEP_SAMPLES: i32 = 22;
 
+const SURFACE_WELL: StylePreset = style! {
+    bg_color: ColorToken::SurfaceVariant,
+    border: (ColorToken::Outline, 1),
+    border_radius: 7,
+};
+
+const MODE_CHIP: StylePreset<Button> = style! {
+    height: 19,
+    padding: Padding::hv_px(7, 1),
+    border_radius: 4,
+    font_size: 9,
+    pressed_color: ColorToken::Outline,
+};
+
+const TOOLBAR_BTN: StylePreset<Button> = style! {
+    height: 21,
+    padding: Padding::hv_px(7, 1),
+    border_radius: 5,
+    font_size: 9,
+    pressed_color: ColorToken::Outline,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FlightMode {
+    Hover,
+    Cruise,
+    Acro,
+}
+
 #[model(export)]
 pub struct FlightDeck {
     // Inner Attitude Roll PID gains (tuned live via sliders)
@@ -51,7 +80,7 @@ pub struct FlightDeck {
     pub flight_z: Fixed,
     // Avionics mode & UI state
     #[observe]
-    pub mode: u8,
+    pub mode: FlightMode,
     #[observe]
     pub phase: i32,
     #[observe]
@@ -83,7 +112,7 @@ impl FlightDeck {
             pitch: 4.into(),
             altitude: 14.into(),
             flight_z: Fixed::ZERO,
-            mode: 1,
+            mode: FlightMode::Cruise,
             phase: 0,
             step_tick: 0,
             gust: Fixed::ZERO,
@@ -118,37 +147,45 @@ impl FlightDeck {
         self.step_tick = 0;
     }
 
-    pub fn select_mode(&mut self, idx: u8) {
-        self.mode = idx % 3;
+    pub fn select_mode(&mut self, mode: FlightMode) {
+        self.mode = mode;
         self.step_tick = 0;
-        if self.mode == 0 {
-            // HOV: dead-level runway hold under steady asymmetric wing-trim torque (tests Ki)
-            self.kp = 2.4.into();
-            self.ki = 0.75.into();
-            self.kd = 1.9.into();
-            self.target_x = Fixed::ZERO;
-            self.roll_rate = 55.into();
-            self.show_alert = false;
-        } else if self.mode == 1 {
-            // CRS: balanced cascaded S-lane autopilot tracking
-            self.kp = 3.2.into();
-            self.ki = 0.4.into();
-            self.kd = 1.5.into();
-            self.target_x = 10.into();
-            self.show_alert = false;
-        } else {
-            // ACR: underdamped high-P / low-D roll flutter & wide canyon overshoot
-            self.kp = 5.8.into();
-            self.ki = 0.9.into();
-            self.kd = 0.18.into();
-            self.target_x = (-13).into();
-            self.roll_rate = 140.into();
-            self.show_alert = true;
+        match mode {
+            FlightMode::Hover => {
+                // HOV: dead-level runway hold under steady asymmetric wing-trim torque (tests Ki)
+                self.kp = 2.4.into();
+                self.ki = 0.75.into();
+                self.kd = 1.9.into();
+                self.target_x = Fixed::ZERO;
+                self.roll_rate = 55.into();
+                self.show_alert = false;
+            }
+            FlightMode::Cruise => {
+                // CRS: balanced cascaded S-lane autopilot tracking
+                self.kp = 3.2.into();
+                self.ki = 0.4.into();
+                self.kd = 1.5.into();
+                self.target_x = 10.into();
+                self.show_alert = false;
+            }
+            FlightMode::Acro => {
+                // ACR: underdamped high-P / low-D roll flutter & wide canyon overshoot
+                self.kp = 5.8.into();
+                self.ki = 0.9.into();
+                self.kd = 0.18.into();
+                self.target_x = (-13).into();
+                self.roll_rate = 140.into();
+                self.show_alert = true;
+            }
         }
     }
 
     pub fn cycle_mode(&mut self) {
-        let next = (self.mode + 1) % 3;
+        let next = match self.mode {
+            FlightMode::Hover => FlightMode::Cruise,
+            FlightMode::Cruise => FlightMode::Acro,
+            FlightMode::Acro => FlightMode::Hover,
+        };
         self.select_mode(next);
     }
 
@@ -183,13 +220,19 @@ impl FlightDeck {
 
     pub fn tick(&mut self) {
         self.phase = (self.phase + 5) % 360;
-        self.step_tick = self.step_tick + 1;
+        self.step_tick += 1;
 
         // Periodic lane reversals in CRS & ACR so cascaded guidance + roll PID run continuously
-        let period = if self.mode == 2 { 64 } else { 88 };
-        if self.mode != 0 && self.step_tick >= period {
+        let period = match self.mode {
+            FlightMode::Acro => 64,
+            _ => 88,
+        };
+        if self.mode != FlightMode::Hover && self.step_tick >= period {
             self.step_tick = 0;
-            let span: Fixed = if self.mode == 2 { 13.into() } else { 10.into() };
+            let span: Fixed = match self.mode {
+                FlightMode::Acro => 13.into(),
+                _ => 10.into(),
+            };
             self.target_x = if self.target_x > Fixed::ZERO {
                 -span
             } else {
@@ -198,12 +241,10 @@ impl FlightDeck {
         }
 
         // Advance forward over the repeating 32x6=192-unit canyon runway
-        let speed: Fixed = if self.mode == 0 {
-            0.78.into()
-        } else if self.mode == 1 {
-            1.48.into()
-        } else {
-            2.19.into()
+        let speed: Fixed = match self.mode {
+            FlightMode::Hover => 0.78.into(),
+            FlightMode::Cruise => 1.48.into(),
+            FlightMode::Acro => 2.19.into(),
         };
         let next_z = self.flight_z + speed;
         self.flight_z = if next_z >= 192 {
@@ -223,10 +264,9 @@ impl FlightDeck {
         let roll_err = self.target_roll - self.roll;
         self.roll_int = (self.roll_int + roll_err * dt)
             .clamp((-18).into(), 18.into());
-        let trim_torque: Fixed = if self.mode == 0 {
-            (-32).into()
-        } else {
-            Fixed::ZERO
+        let trim_torque: Fixed = match self.mode {
+            FlightMode::Hover => (-32).into(),
+            _ => Fixed::ZERO,
         };
 
         // u = Kp * err + Ki * int - Kd * roll_rate (Betaflight/PX4 style: zero derivative kick)
@@ -358,8 +398,7 @@ fn paint_pid_scope(
         let inv_span = plot_w / (STEP_SAMPLES - 1);
         let scale_y = plot_h * Fixed::from(0.656);
 
-        let mut i = 0;
-        while i < STEP_SAMPLES {
+        for i in 0..STEP_SAMPLES {
             let x = pad_x + inv_span * i;
             let err = Fixed::ONE - y;
             integ = (integ + err * dt).clamp((-2).into(), 2.into());
@@ -384,7 +423,6 @@ fn paint_pid_scope(
             }
             prev_x = x;
             prev_py = py;
-            i = i + 1;
         }
 
         // Live Bank Angle Tracker (-60 deg .. 0 .. +60 deg): green = CMD, dot = ACTUAL roll
@@ -504,24 +542,23 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 Row (gap: 5, align: AlignItems::Center) {
                     if ${ state.compact() } {
                         Button (
-                            height: 21,
+                            style: TOOLBAR_BTN,
                             padding: Padding::hv(6, 1),
-                            border_radius: 5,
-                            font_size: 9,
                             normal_color: ACCENT,
                             pressed_color: ColorToken::Secondary,
                             text_color: ColorToken::OnPrimary,
-                            ${ if state.mode() == 0 { "HOV" } else if state.mode() == 1 { "CRS" } else { "ACR" } }
+                            ${ match state.mode() {
+                                FlightMode::Hover => "HOV",
+                                FlightMode::Cruise => "CRS",
+                                FlightMode::Acro => "ACR",
+                            }}
                         ) on Tap {
                             state.cycle_mode();
                         }
                         Button (
-                            height: 21,
+                            style: TOOLBAR_BTN,
                             padding: Padding::hv(6, 1),
-                            border_radius: 5,
-                            font_size: 9,
                             normal_color: ColorToken::SurfaceVariant,
-                            pressed_color: ColorToken::Outline,
                             text_color: ACCENT,
                             ${ if state.compact_scope() { "3D" } else { "PID" } }
                         ) on Tap {
@@ -536,51 +573,35 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             border: (ColorToken::Outline, 1)
                         ) {
                             Button (
-                                height: 19,
-                                padding: Padding::hv(7, 1),
-                                border_radius: 4,
-                                font_size: 9,
-                                normal_color: ${ if state.mode() == 0 { ACCENT } else { ColorToken::SurfaceVariant } },
-                                pressed_color: ColorToken::Outline,
-                                text_color: ${ if state.mode() == 0 { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                style: MODE_CHIP,
+                                normal_color: ${ if state.mode() == FlightMode::Hover { ACCENT } else { ColorToken::SurfaceVariant } },
+                                text_color: ${ if state.mode() == FlightMode::Hover { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
                                 "HOV"
                             ) on Tap {
-                                state.select_mode(0);
+                                state.select_mode(FlightMode::Hover);
                             }
                             Button (
-                                height: 19,
-                                padding: Padding::hv(7, 1),
-                                border_radius: 4,
-                                font_size: 9,
-                                normal_color: ${ if state.mode() == 1 { ACCENT } else { ColorToken::SurfaceVariant } },
-                                pressed_color: ColorToken::Outline,
-                                text_color: ${ if state.mode() == 1 { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                style: MODE_CHIP,
+                                normal_color: ${ if state.mode() == FlightMode::Cruise { ACCENT } else { ColorToken::SurfaceVariant } },
+                                text_color: ${ if state.mode() == FlightMode::Cruise { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
                                 "CRS"
                             ) on Tap {
-                                state.select_mode(1);
+                                state.select_mode(FlightMode::Cruise);
                             }
                             Button (
-                                height: 19,
-                                padding: Padding::hv(7, 1),
-                                border_radius: 4,
-                                font_size: 9,
-                                normal_color: ${ if state.mode() == 2 { WARN_COLOR } else { ColorToken::SurfaceVariant } },
-                                pressed_color: ColorToken::Outline,
-                                text_color: ${ if state.mode() == 2 { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                style: MODE_CHIP,
+                                normal_color: ${ if state.mode() == FlightMode::Acro { WARN_COLOR } else { ColorToken::SurfaceVariant } },
+                                text_color: ${ if state.mode() == FlightMode::Acro { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
                                 "ACR"
                             ) on Tap {
-                                state.select_mode(2);
+                                state.select_mode(FlightMode::Acro);
                             }
                         }
                     }
 
                     Button (
-                        height: 21,
-                        padding: Padding::hv(7, 1),
-                        border_radius: 5,
-                        font_size: 9,
+                        style: TOOLBAR_BTN,
                         normal_color: ColorToken::SurfaceVariant,
-                        pressed_color: ColorToken::Outline,
                         text_color: ColorToken::OnSurface,
                         "GUST"
                     ) on Tap {
@@ -588,12 +609,8 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                     }
                     if ${ !state.compact() } {
                         Button (
-                            height: 21,
-                            padding: Padding::hv(7, 1),
-                            border_radius: 5,
-                            font_size: 9,
+                            style: TOOLBAR_BTN,
                             normal_color: ${ if state.show_alert() { WARN_COLOR } else { ColorToken::SurfaceVariant } },
-                            pressed_color: ColorToken::Outline,
                             text_color: ${ if state.show_alert() { ColorToken::OnPrimary } else { ColorToken::OnSurface } },
                             "HUD"
                         ) on Tap {
@@ -625,11 +642,10 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             )
                             // Digital Avionics Telemetry Strip
                             Row (
+                                style: SURFACE_WELL,
                                 width: Dimension::FULL,
                                 padding: Padding::hv(8, 4),
                                 border_radius: 6,
-                                bg_color: ColorToken::SurfaceVariant,
-                                border: (ColorToken::Outline, 1),
                                 justify: JustifyContent::SpaceBetween,
                                 align: AlignItems::Center
                             ) {
@@ -677,13 +693,11 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
 
                     if ${ !state.compact() || state.compact_scope() } {
                         Column (
+                            style: SURFACE_WELL,
                             height: Dimension::FULL,
                             grow: 1,
                             padding: Padding::all(6),
-                            gap: 4,
-                            border_radius: 7,
-                            bg_color: ColorToken::SurfaceVariant,
-                            border: (ColorToken::Outline, 1)
+                            gap: 4
                         ) {
                             Row (
                                 width: Dimension::FULL,
@@ -736,12 +750,10 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
 
             // ── Recessed PID Gain Rack ───────────────────────────────────────
             Row (
+                style: SURFACE_WELL,
                 width: Dimension::FULL,
                 padding: Padding::hv(9, 6),
                 gap: 10,
-                border_radius: 7,
-                bg_color: ColorToken::SurfaceVariant,
-                border: (ColorToken::Outline, 1),
                 align: AlignItems::Center
             ) {
                 Column (grow: 1, gap: 2) {
@@ -749,7 +761,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "P · PROP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kp()) })
                     }
-                    Slider (id: "kp_slider", width: Dimension::FULL, height: 16, min: Fixed::from(0.4), max: Fixed::from(7.0), value: ${ state.kp() }) on ValueChanged {
+                    Slider (id: "kp_slider", width: Dimension::FULL, height: 16, min: Fixed::from(0.4), max: 7, value: ${ state.kp() }) on ValueChanged {
                         state.set_kp(event.new);
                     }
                 }
@@ -759,7 +771,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "I · INTG")
                             Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.ki()) })
                         }
-                        Slider (id: "ki_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from(3.0), value: ${ state.ki() }) on ValueChanged {
+                        Slider (id: "ki_slider", width: Dimension::FULL, height: 16, min: 0, max: 3, value: ${ state.ki() }) on ValueChanged {
                             state.set_ki(event.new);
                         }
                     }
@@ -769,7 +781,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "D · DAMP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kd()) })
                     }
-                    Slider (id: "kd_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from(3.0), value: ${ state.kd() }) on ValueChanged {
+                    Slider (id: "kd_slider", width: Dimension::FULL, height: 16, min: 0, max: 3, value: ${ state.kd() }) on ValueChanged {
                         state.set_kd(event.new);
                     }
                 }

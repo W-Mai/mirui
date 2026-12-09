@@ -17,7 +17,7 @@ impl OrbitState {
     pub fn new() -> Self {
         Self {
             angle: 24,
-            speed: Fixed::from_int(3),
+            speed: 3.into(),
             paused: false,
         }
     }
@@ -29,7 +29,7 @@ impl OrbitState {
     }
 
     pub fn set_speed(&mut self, v: Fixed) {
-        self.speed = v.clamp(Fixed::ONE, Fixed::from_int(12));
+        self.speed = v.clamp(Fixed::ONE, 12.into());
     }
 
     pub fn set_paused(&mut self, p: bool) {
@@ -51,8 +51,8 @@ fn paint_orbit(
     theme: res!(Theme),
     rows: query!(mut Canvas, ComputedRect; with OrbitScope;),
 ) {
-    let a = Fixed::from_int(state.angle());
-    let b = Fixed::from_int((state.angle() * 2 + 120) % 360);
+    let a: Fixed = state.angle().into();
+    let b: Fixed = ((state.angle() * 2 + 120) % 360).into();
     let primary = theme.resolve(ColorToken::Primary);
     let secondary = theme.resolve(ColorToken::Secondary);
     let outline = theme.resolve(ColorToken::Outline);
@@ -61,10 +61,10 @@ fn paint_orbit(
     for (canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
-        let cx = w / Fixed::from_int(2);
-        let cy = h / Fixed::from_int(2);
-        let r1 = Fixed::from_int(38);
-        let r2 = Fixed::from_int(62);
+        let cx = w / 2;
+        let cy = h / 2;
+        let r1: Fixed = 38.into();
+        let r2: Fixed = 62.into();
         let x1 = cx + Fixed::cos_deg(a) * r1;
         let y1 = cy + Fixed::sin_deg(a) * r1;
         let x2 = cx + Fixed::cos_deg(b) * r2;
@@ -74,7 +74,7 @@ fn paint_orbit(
         canvas.fill_rounded_rect(0, 0, w, h, 8, surface);
         canvas.stroke_circle(cx, cy, r1, 1, outline);
         canvas.stroke_circle(cx, cy, r2, 1, outline);
-        canvas.arc(cx, cy, r2, a, a + Fixed::from_int(75), 3, primary);
+        canvas.arc(cx, cy, r2, a, a + Fixed::from(75), 3, primary);
         canvas.line(cx, cy, x1, y1, 1, outline);
         canvas.line(x1, y1, x2, y2, 2, secondary);
         canvas.fill_circle(cx, cy, 8, primary);
@@ -116,8 +116,8 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
                 Slider (
                     grow: 1,
                     height: 20,
-                    min: Fixed::ONE,
-                    max: Fixed::from_int(12),
+                    min: 1,
+                    max: 12,
                     value: ${ state.speed() }
                 ) on ValueChanged {
                     state.set_speed(event.new);

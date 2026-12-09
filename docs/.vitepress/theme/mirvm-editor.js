@@ -170,8 +170,9 @@ const SCOPED_MEMBERS = {
     { label: 'ZERO', insert: 'ZERO', kind: 'const', detail: '0 px' },
   ],
   Fixed: [
-    { label: 'from_int(0)', insert: 'from_int(0)', kind: 'fn', detail: 'Q24.8 Fixed' },
-    { label: 'from_bits(0)', insert: 'from_bits(0)', kind: 'fn', detail: 'Raw Q24.8 bits' },
+    { label: 'from(0)', insert: 'from(0)', kind: 'fn', detail: 'Semantic int / f32 to Fixed' },
+    { label: 'from_f32(1.0)', insert: 'from_f32(1.0)', kind: 'fn', detail: 'Const f32 to Fixed' },
+    { label: 'from_int(0)', insert: 'from_int(0)', kind: 'fn', detail: 'Const i32 to Fixed' },
     { label: 'sin_deg(angle)', insert: 'sin_deg(angle)', kind: 'fn', detail: 'Fixed sine in degrees' },
     { label: 'cos_deg(angle)', insert: 'cos_deg(angle)', kind: 'fn', detail: 'Fixed cosine in degrees' },
     { label: 'ZERO', insert: 'ZERO', kind: 'const', detail: '0.0' },
@@ -192,8 +193,8 @@ const SCOPED_MEMBERS = {
   ].map(name => ({ label: name, insert: name, kind: 'enum', detail: 'CompositeMode' })),
   Transform3D: [
     { label: 'IDENTITY', insert: 'IDENTITY', kind: 'const', detail: 'Identity homography' },
-    { label: 'rotate_y_perspective(deg, dist)', insert: 'rotate_y_perspective(Fixed::from_int(14), Fixed::from_int(220))', kind: 'fn', detail: '3D Y-axis perspective' },
-    { label: 'rotate_x_perspective(deg, dist)', insert: 'rotate_x_perspective(Fixed::from_int(14), Fixed::from_int(220))', kind: 'fn', detail: '3D X-axis perspective' },
+    { label: 'rotate_y_perspective(deg, dist)', insert: 'rotate_y_perspective(14.into(), 220.into())', kind: 'fn', detail: '3D Y-axis perspective' },
+    { label: 'rotate_x_perspective(deg, dist)', insert: 'rotate_x_perspective(14.into(), 220.into())', kind: 'fn', detail: '3D X-axis perspective' },
   ],
 };
 

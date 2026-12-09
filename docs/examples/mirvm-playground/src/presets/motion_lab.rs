@@ -39,7 +39,7 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                 gap: 10,
                 align: AlignItems::Center,
                 direction: @width {
-                    if width < Fixed::from_int(300) { FlexDirection::Column } else { FlexDirection::Row }
+                    if width < 300 { FlexDirection::Column } else { FlexDirection::Row }
                 }
             ) {
                 Image (id: "pulse", src: "pulse_frames", frame: (32, 32))
@@ -66,8 +66,8 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                         padding: Padding::hv_px(12, 8),
                         border_radius: 8,
                         bg_color: ColorToken::SurfaceVariant,
-                        enter: SNAPPY.slide_px(0, 12).scale(Fixed::from_f32(0.94)).fade(),
-                        exit: INTERACTIVE.scale(Fixed::from_f32(0.92)).fade()
+                        enter: SNAPPY.slide_px(0, 12).scale(0.94.into()).fade(),
+                        exit: INTERACTIVE.scale(0.92.into()).fade()
                     ) [OffscreenRender::new()] {
                         Text (t!("motion.alert"))
                     }

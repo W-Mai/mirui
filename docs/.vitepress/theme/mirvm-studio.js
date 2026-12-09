@@ -12,8 +12,8 @@ export const STUDIO_STARTERS = [
     theme: 'minimal',
     en: 'Blank Starter',
     zh: '空白起步',
-    descEn: 'Minimal 22-line #[preview] canvas ready for your own UI',
-    descZh: '最简 22 行 #[preview] 模板 · 直接开始写组件',
+    descEn: 'Minimal #[preview] starter ready for your own UI',
+    descZh: '最简 #[preview] 模板 · 直接开始写组件',
     code: `use mirui::prelude::*;
 use mirui::ui::widgets::{Button, Text};
 
@@ -105,7 +105,7 @@ fn paint_sketch(
     theme: res!(Theme),
     rows: query!(mut Canvas, ComputedRect; with SketchScope;),
 ) {
-    let angle = Fixed::from_int(state.phase());
+    let angle: Fixed = state.phase().into();
     let primary = theme.resolve(ColorToken::Primary);
     let outline = theme.resolve(ColorToken::Outline);
     let surface = theme.resolve(ColorToken::SurfaceVariant);
@@ -113,9 +113,9 @@ fn paint_sketch(
     for (canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
-        let cx = w / Fixed::from_int(2);
-        let cy = h / Fixed::from_int(2);
-        let r = (w.min(h) / Fixed::from_int(3)).max(Fixed::from_int(20));
+        let cx = w / 2;
+        let cy = h / 2;
+        let r = (w.min(h) / 3).max(20.into());
         let px = cx + Fixed::cos_deg(angle) * r;
         let py = cy + Fixed::sin_deg(angle) * r;
 

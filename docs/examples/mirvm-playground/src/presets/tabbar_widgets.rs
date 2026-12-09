@@ -29,7 +29,7 @@ impl WidgetLab {
     pub fn new() -> Self {
         Self {
             tab: 0,
-            level: Fixed::from_int(64),
+            level: 64.into(),
             enabled: true,
             starred: true,
         }
@@ -40,7 +40,7 @@ impl WidgetLab {
     }
 
     pub fn set_level(&mut self, v: Fixed) {
-        self.level = v.clamp(Fixed::ZERO, Fixed::from_int(100));
+        self.level = v.clamp(Fixed::ZERO, 100.into());
     }
 
     pub fn set_enabled(&mut self, on: bool) {
@@ -82,7 +82,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                 count: 3,
                 selected: ${ state.tab() },
                 indicator_color: ColorToken::Primary,
-                indicator_height: Fixed::from_int(3)
+                indicator_height: 3
             ) {
                 Text ("Controls", style: TAB_ITEM)
                 Text ("Icons", style: TAB_ITEM)
@@ -122,8 +122,8 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     Slider (
                         width: Dimension::FULL,
                         height: 18,
-                        min: Fixed::ZERO,
-                        max: Fixed::from_int(100),
+                        min: 0,
+                        max: 100,
                         value: ${ state.level() }
                     ) on ValueChanged {
                         state.set_level(event.new);
@@ -131,7 +131,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     ProgressBar (
                         width: Dimension::FULL,
                         height: 8,
-                        value: ${ state.level() / Fixed::from_int(100) }
+                        value: ${ state.level() / 100 }
                     )
                 }
                 Row (

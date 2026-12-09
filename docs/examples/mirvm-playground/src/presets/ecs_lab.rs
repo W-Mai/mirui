@@ -30,7 +30,7 @@ impl Pace {
     }
 
     pub fn beat(&mut self) {
-        self.beats = self.beats + 1;
+        self.beats += 1;
     }
 }
 
@@ -48,11 +48,11 @@ fn charge(
     commands: commands!(),
 ) {
     for (entity, beacon) in rows {
-        beacon.elapsed = beacon.elapsed + dt.0 as i32;
+        beacon.elapsed += dt.0 as i32;
         if beacon.elapsed >= 1600 {
             beacon.elapsed = 0;
-            beacon.pulses = beacon.pulses + 1;
-            commands.insert(entity, Pulse(SNAPPY.motion(Fixed::from_int(32), Fixed::from_int(192))));
+            beacon.pulses += 1;
+            commands.insert(entity, Pulse(SNAPPY.motion(32.into(), 192.into())));
         }
     }
 }
@@ -72,7 +72,7 @@ fn show_beat(pace: model!(Pace), rows: query!(mut Beat, mut Style)) {
     for (beat, style) in rows {
         if beat.count != pace.beats() {
             beat.count = pace.beats();
-            style.layout.width = Dimension::Px(Fixed::from_int(8 + (beat.count % 4) * 8));
+            style.layout.width = Dimension::Px((8 + (beat.count % 4) * 8).into());
         }
     }
 }
@@ -148,7 +148,7 @@ pub fn panel() -> Entity {
                     Beacon { elapsed: 1600, pulses: 0 },
                     TransformOrigin::CENTRE,
                     WidgetTransform3D(
-                        Transform3D::rotate_y_perspective(Fixed::from_int(12), Fixed::from_int(160)),
+                        Transform3D::rotate_y_perspective(12.into(), 160.into()),
                     ),
                     HitTarget,
                 ] on Tap(trigger_pulse::callback(1600))

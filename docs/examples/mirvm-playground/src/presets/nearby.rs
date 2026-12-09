@@ -55,7 +55,7 @@ impl Launcher {
             selected: 0,
             palette: PaletteKind::Forest,
             sound: true,
-            volume: Fixed::from_int(72),
+            volume: 72.into(),
         }
     }
 
@@ -76,7 +76,7 @@ impl Launcher {
     }
 
     pub fn set_volume(&mut self, v: Fixed) {
-        self.volume = v.clamp(Fixed::ZERO, Fixed::from_int(100));
+        self.volume = v.clamp(Fixed::ZERO, 100.into());
     }
 }
 
@@ -238,7 +238,7 @@ fn paint_nearby(
             let sy = 10 + ((sx * 7 + t) % 28);
             let sz = if (sx + t / 4) % 2 == 0 { 3 } else { 2 };
             canvas.fill_rect(sx, sy, sz, sz, secondary);
-            sx = sx + 34;
+            sx += 34;
         }
 
         // Radar signal pulse rings bounded inside the handheld bezel
@@ -329,7 +329,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     count: 3,
                     selected: ${ state.tab() },
                     indicator_color: ColorToken::Primary,
-                    indicator_height: Fixed::from_int(2)
+                    indicator_height: 2
                 ) {
                     Text ("Shelf", style: TAB_LABEL)
                     Text ("Radar", style: TAB_LABEL)
@@ -400,8 +400,8 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                             Slider (
                                 grow: 1,
                                 height: 18,
-                                min: Fixed::ZERO,
-                                max: Fixed::from_int(100),
+                                min: 0,
+                                max: 100,
                                 value: ${ state.launcher().volume() }
                             ) on ValueChanged {
                                 state.launcher().set_volume(event.new);

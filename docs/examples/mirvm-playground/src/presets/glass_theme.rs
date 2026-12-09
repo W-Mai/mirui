@@ -2,7 +2,7 @@ use mirui::prelude::*;
 use mirui::types::Transform3D;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::widgets::{
-    BackgroundBlur, Button, DropShadow, Slider, Switch, Text, TransformOrigin, WidgetTransform3D,
+    BackgroundBlur, Button, DropShadow, Slider, Text, TransformOrigin, WidgetTransform3D,
 };
 
 #[model(export)]
@@ -20,8 +20,8 @@ impl GlassState {
     pub fn new() -> Self {
         Self {
             dark: true,
-            tilt: Fixed::from_int(14),
-            blur: Fixed::from_int(6),
+            tilt: 14.into(),
+            blur: 6.into(),
         }
     }
 
@@ -30,11 +30,11 @@ impl GlassState {
     }
 
     pub fn set_tilt(&mut self, v: Fixed) {
-        self.tilt = v.clamp(Fixed::from_int(-32), Fixed::from_int(32));
+        self.tilt = v.clamp((-32).into(), 32.into());
     }
 
     pub fn set_blur(&mut self, v: Fixed) {
-        self.blur = v.clamp(Fixed::ZERO, Fixed::from_int(16));
+        self.blur = v.clamp(Fixed::ZERO, 16.into());
     }
 }
 
@@ -69,7 +69,7 @@ fn sync_glass(
     let angle = state.tilt();
     let radius = state.blur();
     for xform in cards {
-        xform.0 = Transform3D::rotate_y_perspective(angle, Fixed::from_int(220));
+        xform.0 = Transform3D::rotate_y_perspective(angle, 220.into());
     }
     for blur in pills {
         blur.radius = radius;
@@ -150,7 +150,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                         border: (ColorToken::Outline, 1)
                     ) [
                         FrostedPill,
-                        BackgroundBlur::new(Fixed::from_int(6)),
+                        BackgroundBlur::new(6.into()),
                         IgnoreHitTest,
                     ] {
                         Text (font_size: 10, text_color: ColorToken::OnSurface, "FROSTED GLASS")
@@ -162,8 +162,8 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                 Slider (
                     grow: 1,
                     height: 18,
-                    min: Fixed::from_int(-32),
-                    max: Fixed::from_int(32),
+                    min: -32,
+                    max: 32,
                     value: ${ state.tilt() }
                 ) on ValueChanged {
                     state.set_tilt(event.new);
@@ -172,8 +172,8 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                 Slider (
                     grow: 1,
                     height: 18,
-                    min: Fixed::ZERO,
-                    max: Fixed::from_int(16),
+                    min: 0,
+                    max: 16,
                     value: ${ state.blur() }
                 ) on ValueChanged {
                     state.set_blur(event.new);
