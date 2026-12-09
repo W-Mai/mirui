@@ -406,8 +406,8 @@ pub(crate) struct LoadedModule {
     pub(crate) model_slots: Vec<ModelSlotId>,
     /// Pre-indexed `ModelMap`/`ModelSet` schemas sorted by `(model, child)`.
     pub(crate) model_collections: alloc::boxed::Box<[ModelCollectionMeta]>,
-    /// Predecoded bytecode and superinstructions built once per module revision.
-    pub(crate) fast_fns: Rc<[crate::fast::FastFn]>,
+    /// Flat predecoded bytecode and superinstructions built once per module revision.
+    pub(crate) fast_mod: Rc<crate::fast::FastModule>,
     /// Per function, the instance its `ModelCommit` addresses: set for the
     /// mutating methods of a Model, which run as an update of that
     /// instance's native root.
@@ -3439,7 +3439,7 @@ impl VmRuntime {
 
         let event_keys = self.alloc_event_keys(view);
         let model_collections = index_model_collections(view);
-        let fast_fns: Rc<[crate::fast::FastFn]> = Rc::from(crate::fast::compile_module(view));
+        let fast_mod = Rc::new(crate::fast::FastModule::new(view));
         local_components::register_module_components(world, id, view);
         self.modules.push(LoadedModule {
             revision: 1,
@@ -3450,7 +3450,7 @@ impl VmRuntime {
             installed_classes: Vec::new(),
             timer_bindings: Vec::new(),
             model_collections,
-            fast_fns,
+            fast_mod,
             commit_selectors: commit_selectors(view),
             event_keys,
             views: Vec::new(),
@@ -3936,9 +3936,9 @@ impl VmRuntime {
         self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].live.replace(Some(new_module.clone()));
         self.modules[mod_pos].commit_selectors = commit_selectors(new_view);
-        let old_fast_fns = core::mem::replace(
-            &mut self.modules[mod_pos].fast_fns,
-            Rc::from(crate::fast::compile_module(new_view)),
+        let old_fast_mod = core::mem::replace(
+            &mut self.modules[mod_pos].fast_mod,
+            Rc::new(crate::fast::FastModule::new(new_view)),
         );
         let old_model_collections = core::mem::replace(
             &mut self.modules[mod_pos].model_collections,
@@ -4073,7 +4073,7 @@ impl VmRuntime {
             self.modules[mod_pos].live.replace(Some(old_module.clone()));
             self.modules[mod_pos].commit_selectors =
                 commit_selectors(old_module.view().expect("verified module"));
-            self.modules[mod_pos].fast_fns = old_fast_fns;
+            self.modules[mod_pos].fast_mod = old_fast_mod;
             self.modules[mod_pos].model_collections = old_model_collections;
             self.modules[mod_pos].event_keys = old_event_keys;
             self.modules[mod_pos].module = old_module;

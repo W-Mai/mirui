@@ -15,7 +15,7 @@ use mirui_schema::api::Caps;
 
 use crate::WorldAccess;
 use crate::error::{TrapCode, TrapInfo, VmError};
-use crate::fast::{FastFn, op as fop};
+use crate::fast::{FastFnMeta, op as fop};
 use crate::format::{FunctionHeader, Inst, ModuleView, Op};
 use crate::model::ModelSlotId;
 use crate::native::NativeCx;
@@ -621,11 +621,11 @@ fn call_frame_plain(
 }
 
 /// Claim `fn_idx`'s window above the value-stack top and copy its arguments
-/// into the first locals using predecoded [`FastFn`] metadata.
+/// into the first locals using predecoded [`FastFnMeta`] metadata.
 #[inline(always)]
 fn enter_frame_fast(
     rt: &mut VmRuntime,
-    fast: &FastFn,
+    fast: FastFnMeta,
     module_id: ModuleId,
     fn_idx: u16,
     args: Args<'_>,
@@ -972,13 +972,13 @@ fn interpret(
 ) -> Result<(usize, bool), VmError> {
     let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
     let module = loaded.module.clone();
-    let fast_fns = loaded.fast_fns.clone();
+    let fast_mod = loaded.fast_mod.clone();
     let has_commits = loaded.commit_selectors.iter().any(Option::is_some);
     let Some(view) = module.view() else {
         return Err(VmError::ModuleNotFound);
     };
-    let entry_fast = fast_fns
-        .get(usize::from(entry.fn_idx))
+    let entry_fast = fast_mod
+        .meta(entry.fn_idx)
         .ok_or(VmError::FunctionNotFound)?;
     let mut act = Activation {
         frame: enter_frame_fast(rt, entry_fast, module_id, entry.fn_idx, args)?,
@@ -986,6 +986,7 @@ fn interpret(
     };
     let preparing_installer = rt.pending_install.is_some();
     let restricted = !world.is_write();
+    let switch_targets = fast_mod.switch_targets();
     let mut rem_fuel = *fuel;
     let res = (|| -> Result<(usize, bool), VmError> {
         loop {
@@ -997,12 +998,9 @@ fn interpret(
                 cursor_base,
             } = act;
             rt.reentry_depth = depth + 1;
-            let fast = fast_fns
-                .get(usize::from(fn_idx))
-                .ok_or(VmError::FunctionNotFound)?;
-            let code = &*fast.code;
-            let orig_pc = &*fast.orig_pc;
-            let switch_targets = &*fast.switch_targets;
+            let fast = fast_mod.meta(fn_idx).ok_or(VmError::FunctionNotFound)?;
+            let code = fast_mod.code(fast);
+            let orig_pc = fast_mod.orig_pc(fast);
             let scoped = fast.scoped;
             let base = frame.base;
             let limit = frame.limit;
@@ -1845,7 +1843,7 @@ fn interpret(
                             trap!(TrapCode::BadOperand);
                         }
                         let callee = pointer.data as u16;
-                        let Some(callee_fast) = fast_fns.get(usize::from(callee)) else {
+                        let Some(callee_fast) = fast_mod.meta(callee) else {
                             trap!(TrapCode::BadOperand);
                         };
                         if callee_fast.param_slots != u16::from(inst.a)
@@ -1967,9 +1965,7 @@ fn interpret(
                             continue;
                         }
                     }
-                    let callee_fast = fast_fns
-                        .get(usize::from(callee))
-                        .ok_or(VmError::FunctionNotFound)?;
+                    let callee_fast = fast_mod.meta(callee).ok_or(VmError::FunctionNotFound)?;
                     let string_base = rt.string_scope.len();
                     let borrow_base = rt.borrow_arena.len();
                     let callee_cursor_base = rt.query_cursors.len();

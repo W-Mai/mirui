@@ -217,7 +217,7 @@ pub mod __private {
         if A::world(cx)?.resource::<T>().is_none() {
             return Err(A::trap(super::NativeTrap::MissingResource));
         }
-        out[0] = A::put_handle(cx, BorrowedResource::<T>::new())?;
+        out[0] = A::put_kept_handle(cx, (0, 0), BorrowedResource::<T>::new)?;
         Ok(())
     }
 
@@ -228,7 +228,7 @@ pub mod __private {
     ) -> Result<(), A::Trap> {
         if A::world(cx)?.resource::<T>().is_some() {
             out[0] = A::put_u32(1);
-            out[1] = A::put_handle(cx, BorrowedResource::<T>::new())?;
+            out[1] = A::put_kept_handle(cx, (0, 0), BorrowedResource::<T>::new)?;
         } else {
             out[0] = A::put_u32(0);
             out[1] = A::Slot::default();

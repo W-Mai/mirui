@@ -1,12 +1,13 @@
 //! Load-time predecoded bytecode and superinstruction fusion for `mirvm`.
 //!
 //! Converts verified `.mrvm` function bytecode into compact 8-byte [`FastInst`]
-//! words once at module load / hot-reload time. Zero `unsafe`, `#![no_std]`
-//! compatible, and preserves bit-exact fuel accounting and trap PCs via the
-//! per-instruction [`FastFn::orig_pc`] table.
+//! words once at module load / hot-reload time into a flat [`FastModule`]
+//! (4 contiguous allocations per module, zero per-function heap headers, and
+//! strictly 0 allocations on every call including the first). Zero `unsafe`,
+//! `#![no_std]` compatible, and preserves bit-exact fuel accounting and trap
+//! PCs via the per-instruction [`FastModule::orig_pc`] table.
 
 use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::format::{FunctionFlags, Inst, ModuleView, Op};
@@ -38,7 +39,7 @@ pub(crate) mod op {
     pub const JUMP_IF_FALSE: u8 = 11;
     /// `b = target_fast_pc`.
     pub const JUMP_IF_TRUE: u8 = 12;
-    /// `b = cases, c = switch_targets offset`.
+    /// `b = cases, c = module-wide switch_targets offset`.
     pub const SWITCH: u8 = 13;
     /// `a = ArithOp << 4 | NumKind`.
     pub const ARITH: u8 = 14;
@@ -153,15 +154,13 @@ impl FastInst {
     }
 }
 
-/// Predecoded representation of one verified MRVM function.
-#[derive(Debug)]
-pub(crate) struct FastFn {
-    pub(crate) code: Box<[FastInst]>,
-    /// Original MRVM instruction index for each [`FastInst`], plus a trailing
-    /// sentinel equal to the original instruction count (`orig_pc.len() == code.len() + 1`).
-    pub(crate) orig_pc: Box<[u16]>,
-    /// Pre-resolved `fast_pc` jump targets for every `Switch` table in this function.
-    pub(crate) switch_targets: Box<[u16]>,
+/// Per-function slice offsets and header metadata inside [`FastModule`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FastFnMeta {
+    pub(crate) code_start: u32,
+    pub(crate) code_len: u16,
+    /// Start index in [`FastModule::orig_pc`]; length is `code_len + 1`.
+    pub(crate) orig_start: u32,
     pub(crate) local_slots: u16,
     pub(crate) max_stack: u16,
     pub(crate) param_slots: u16,
@@ -169,326 +168,394 @@ pub(crate) struct FastFn {
     pub(crate) scoped: bool,
 }
 
-/// Compile every function in `view` into its predecoded [`FastFn`].
-pub(crate) fn compile_module(view: ModuleView<'_>) -> Box<[FastFn]> {
-    let fn_count = view.function_count();
-    let mut fns = Vec::with_capacity(usize::from(fn_count));
-    for idx in 0..fn_count {
-        fns.push(compile_function(view, idx));
-    }
-    fns.into_boxed_slice()
+/// Flat module-wide predecoded instruction stream.
+///
+/// Built once per module load / reload using reusable scratch buffers so the
+/// finalized representation occupies at most 4 contiguous allocations and
+/// guarantees 0 allocations on every function call (including the first).
+pub(crate) struct FastModule {
+    fns: Box<[FastFnMeta]>,
+    code: Box<[FastInst]>,
+    orig_pc: Box<[u16]>,
+    switch_targets: Box<[u16]>,
 }
 
-fn compile_function(view: ModuleView<'_>, fn_idx: u16) -> FastFn {
-    let Some(hdr) = view.get_function(fn_idx) else {
-        return FastFn {
-            code: Box::new([]),
-            orig_pc: Box::new([0]),
-            switch_targets: Box::new([]),
-            local_slots: 0,
-            max_stack: 0,
-            param_slots: 0,
-            ret_slots: 0,
-            scoped: false,
-        };
-    };
-    let raw_code = view.function_code(hdr).unwrap_or(&[]);
-    let inst_count = raw_code.len() / 4;
-    let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
-
-    let mut raw_bytes: Vec<[u8; 4]> = Vec::with_capacity(inst_count);
-    let mut insts: Vec<Option<Inst>> = Vec::with_capacity(inst_count);
-    let mut is_target = vec![false; inst_count];
-    for i in 0..inst_count {
-        let off = i * 4;
-        let b = [
-            raw_code[off],
-            raw_code[off + 1],
-            raw_code[off + 2],
-            raw_code[off + 3],
-        ];
-        let decoded = Inst::from_bytes(b);
-        if let Some(inst) = decoded
-            && matches!(
-                inst.op,
-                Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue | Op::CaseTarget
-            )
-        {
-            let t = usize::from(inst.imm);
-            if t < inst_count {
-                is_target[t] = true;
+impl FastModule {
+    pub(crate) fn new(view: ModuleView<'_>) -> Self {
+        let fn_count = usize::from(view.function_count());
+        let mut total_insts = 0usize;
+        for idx in 0..fn_count {
+            if let Some(hdr) = view.get_function(idx as u16)
+                && let Some(raw) = view.function_code(hdr)
+            {
+                total_insts += raw.len() / 4;
             }
         }
-        raw_bytes.push(b);
-        insts.push(decoded);
-    }
 
-    let mut fast_code: Vec<FastInst> = Vec::with_capacity(inst_count);
-    let mut orig_pc: Vec<u16> = Vec::with_capacity(inst_count + 1);
-    let mut orig_to_fast: Vec<u16> = vec![0; inst_count + 1];
-    let mut switch_targets_orig: Vec<u16> = Vec::new();
-    let local_slots = hdr.local_slots;
+        let mut fns = Vec::with_capacity(fn_count);
+        let mut all_code = Vec::with_capacity(total_insts);
+        let mut all_orig_pc = Vec::with_capacity(total_insts + fn_count);
+        let mut all_switch_targets = Vec::new();
 
-    let mut i = 0usize;
-    while i < inst_count {
-        let fast_idx = fast_code.len() as u16;
-        orig_to_fast[i] = fast_idx;
-        orig_pc.push(i as u16);
+        // Reusable per-function scratch buffers (allocated once for the whole module).
+        let mut insts: Vec<Option<Inst>> = Vec::new();
+        let mut is_target: Vec<bool> = Vec::new();
+        let mut orig_to_fast: Vec<u16> = Vec::new();
 
-        if let Some((fused, consumed)) =
-            try_fuse(view, local_slots, &insts, &is_target, i, inst_count)
-        {
-            fast_code.push(fused);
-            for k in 1..consumed {
-                orig_to_fast[i + k] = fast_idx;
-            }
-            i += consumed;
-            continue;
-        }
+        for idx in 0..fn_count {
+            let fn_idx = idx as u16;
+            let code_start = all_code.len() as u32;
+            let orig_start = all_orig_pc.len() as u32;
+            let Some(hdr) = view.get_function(fn_idx) else {
+                all_orig_pc.push(0);
+                fns.push(FastFnMeta {
+                    code_start,
+                    code_len: 0,
+                    orig_start,
+                    local_slots: 0,
+                    max_stack: 0,
+                    param_slots: 0,
+                    ret_slots: 0,
+                    scoped: false,
+                });
+                continue;
+            };
+            let raw_code = view.function_code(hdr).unwrap_or(&[]);
+            let inst_count = raw_code.len() / 4;
+            let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
+            let local_slots = hdr.local_slots;
 
-        let Some(inst) = insts[i] else {
-            fast_code.push(FastInst::cold(raw_bytes[i]));
-            i += 1;
-            continue;
-        };
-
-        match inst.op {
-            Op::Nop | Op::QueryWith | Op::QueryWithout => {
-                fast_code.push(FastInst::new(op::NOP, 0, 0, 0));
-                i += 1;
-            }
-            Op::PushUnit => {
-                fast_code.push(FastInst::push_val(Val::UNIT));
-                i += 1;
-            }
-            Op::PushTrue => {
-                fast_code.push(FastInst::push_val(Val::bool(true)));
-                i += 1;
-            }
-            Op::PushFalse => {
-                fast_code.push(FastInst::push_val(Val::bool(false)));
-                i += 1;
-            }
-            Op::PushNone => {
-                fast_code.push(FastInst::push_val(Val::NONE));
-                i += 1;
-            }
-            Op::PushSmallI32 => {
-                fast_code.push(FastInst::push_val(Val::i32(i32::from(inst.imm as i16))));
-                i += 1;
-            }
-            Op::PushFn => {
-                fast_code.push(FastInst::push_val(Val::fn_ref(inst.imm)));
-                i += 1;
-            }
-            Op::PushConst => {
-                if let Some(val) = view.get_const(inst.imm)
-                    && val.aux == 0
+            insts.clear();
+            is_target.clear();
+            is_target.resize(inst_count, false);
+            for i in 0..inst_count {
+                let off = i * 4;
+                let b = [
+                    raw_code[off],
+                    raw_code[off + 1],
+                    raw_code[off + 2],
+                    raw_code[off + 3],
+                ];
+                let decoded = Inst::from_bytes(b);
+                if let Some(inst) = decoded
+                    && matches!(
+                        inst.op,
+                        Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue | Op::CaseTarget
+                    )
                 {
-                    fast_code.push(FastInst::push_val(val));
-                } else {
-                    fast_code.push(FastInst::new(op::PUSH_CONST, 0, inst.imm, 0));
-                }
-                i += 1;
-            }
-            Op::Pop => {
-                fast_code.push(FastInst::new(op::POP, 0, 0, 0));
-                i += 1;
-            }
-            Op::Dup => {
-                fast_code.push(FastInst::new(op::DUP, 0, 0, 0));
-                i += 1;
-            }
-            Op::LoadLocal => {
-                fast_code.push(FastInst::new(op::LOAD_LOCAL, 0, u16::from(inst.aux), 0));
-                i += 1;
-            }
-            Op::StoreLocal => {
-                fast_code.push(FastInst::new(op::STORE_LOCAL, 0, u16::from(inst.aux), 0));
-                i += 1;
-            }
-            Op::LoadSlots => {
-                if inst.aux == 1 && inst.imm < local_slots {
-                    fast_code.push(FastInst::new(op::LOAD_LOCAL, 0, inst.imm, 0));
-                } else {
-                    fast_code.push(FastInst::new(op::LOAD_SLOTS, inst.aux, inst.imm, 0));
-                }
-                i += 1;
-            }
-            Op::StoreSlots => {
-                if inst.aux == 1 && inst.imm < local_slots {
-                    fast_code.push(FastInst::new(op::STORE_LOCAL, 0, inst.imm, 0));
-                } else {
-                    fast_code.push(FastInst::new(op::STORE_SLOTS, inst.aux, inst.imm, 0));
-                }
-                i += 1;
-            }
-            Op::PopSlots if inst.aux == 1 => {
-                fast_code.push(FastInst::new(op::POP, 0, 0, 0));
-                i += 1;
-            }
-            Op::DupSlots if inst.aux == 1 => {
-                fast_code.push(FastInst::new(op::DUP, 0, 0, 0));
-                i += 1;
-            }
-            Op::Not => {
-                fast_code.push(FastInst::new(op::NOT, 0, 0, 0));
-                i += 1;
-            }
-            Op::Jump => {
-                fast_code.push(FastInst::new(op::JUMP, 0, inst.imm, 0));
-                i += 1;
-            }
-            Op::JumpIfFalse => {
-                fast_code.push(FastInst::new(op::JUMP_IF_FALSE, 0, inst.imm, 0));
-                i += 1;
-            }
-            Op::JumpIfTrue => {
-                fast_code.push(FastInst::new(op::JUMP_IF_TRUE, 0, inst.imm, 0));
-                i += 1;
-            }
-            Op::Switch => {
-                let cases = inst.imm;
-                let table_len = usize::from(cases) + 1;
-                let can_inline = i + 1 + table_len <= inst_count
-                    && (0..table_len)
-                        .all(|k| insts[i + 1 + k].is_some_and(|entry| entry.op == Op::CaseTarget));
-                if can_inline {
-                    let table_off = switch_targets_orig.len() as u32;
-                    for k in 0..table_len {
-                        let target = insts[i + 1 + k].expect("checked CaseTarget").imm;
-                        switch_targets_orig.push(target);
-                        orig_to_fast[i + 1 + k] = fast_idx;
+                    let t = usize::from(inst.imm);
+                    if t < inst_count {
+                        is_target[t] = true;
                     }
-                    fast_code.push(FastInst::new(op::SWITCH, 0, cases, table_off));
-                    i += 1 + table_len;
-                } else {
-                    fast_code.push(FastInst::cold(raw_bytes[i]));
+                }
+                insts.push(decoded);
+            }
+
+            let raw_at = |k: usize| -> [u8; 4] {
+                let off = k * 4;
+                [
+                    raw_code[off],
+                    raw_code[off + 1],
+                    raw_code[off + 2],
+                    raw_code[off + 3],
+                ]
+            };
+
+            orig_to_fast.clear();
+            orig_to_fast.resize(inst_count + 1, 0);
+            let switch_start = all_switch_targets.len();
+
+            let mut i = 0usize;
+            while i < inst_count {
+                let fast_idx = (all_code.len() - code_start as usize) as u16;
+                orig_to_fast[i] = fast_idx;
+                all_orig_pc.push(i as u16);
+
+                if let Some((fused, consumed)) =
+                    try_fuse(view, local_slots, &insts, &is_target, i, inst_count)
+                {
+                    all_code.push(fused);
+                    for k in 1..consumed {
+                        orig_to_fast[i + k] = fast_idx;
+                    }
+                    i += consumed;
+                    continue;
+                }
+
+                let Some(inst) = insts[i] else {
+                    all_code.push(FastInst::cold(raw_at(i)));
                     i += 1;
+                    continue;
+                };
+
+                match inst.op {
+                    Op::Nop | Op::QueryWith | Op::QueryWithout => {
+                        all_code.push(FastInst::new(op::NOP, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::PushUnit => {
+                        all_code.push(FastInst::push_val(Val::UNIT));
+                        i += 1;
+                    }
+                    Op::PushTrue => {
+                        all_code.push(FastInst::push_val(Val::bool(true)));
+                        i += 1;
+                    }
+                    Op::PushFalse => {
+                        all_code.push(FastInst::push_val(Val::bool(false)));
+                        i += 1;
+                    }
+                    Op::PushNone => {
+                        all_code.push(FastInst::push_val(Val::NONE));
+                        i += 1;
+                    }
+                    Op::PushSmallI32 => {
+                        all_code.push(FastInst::push_val(Val::i32(i32::from(inst.imm as i16))));
+                        i += 1;
+                    }
+                    Op::PushFn => {
+                        all_code.push(FastInst::push_val(Val::fn_ref(inst.imm)));
+                        i += 1;
+                    }
+                    Op::PushConst => {
+                        if let Some(val) = view.get_const(inst.imm)
+                            && val.aux == 0
+                        {
+                            all_code.push(FastInst::push_val(val));
+                        } else {
+                            all_code.push(FastInst::new(op::PUSH_CONST, 0, inst.imm, 0));
+                        }
+                        i += 1;
+                    }
+                    Op::Pop => {
+                        all_code.push(FastInst::new(op::POP, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::Dup => {
+                        all_code.push(FastInst::new(op::DUP, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::LoadLocal => {
+                        all_code.push(FastInst::new(op::LOAD_LOCAL, 0, u16::from(inst.aux), 0));
+                        i += 1;
+                    }
+                    Op::StoreLocal => {
+                        all_code.push(FastInst::new(op::STORE_LOCAL, 0, u16::from(inst.aux), 0));
+                        i += 1;
+                    }
+                    Op::LoadSlots => {
+                        if inst.aux == 1 && inst.imm < local_slots {
+                            all_code.push(FastInst::new(op::LOAD_LOCAL, 0, inst.imm, 0));
+                        } else {
+                            all_code.push(FastInst::new(op::LOAD_SLOTS, inst.aux, inst.imm, 0));
+                        }
+                        i += 1;
+                    }
+                    Op::StoreSlots => {
+                        if inst.aux == 1 && inst.imm < local_slots {
+                            all_code.push(FastInst::new(op::STORE_LOCAL, 0, inst.imm, 0));
+                        } else {
+                            all_code.push(FastInst::new(op::STORE_SLOTS, inst.aux, inst.imm, 0));
+                        }
+                        i += 1;
+                    }
+                    Op::PopSlots if inst.aux == 1 => {
+                        all_code.push(FastInst::new(op::POP, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::DupSlots if inst.aux == 1 => {
+                        all_code.push(FastInst::new(op::DUP, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::Not => {
+                        all_code.push(FastInst::new(op::NOT, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::Jump => {
+                        all_code.push(FastInst::new(op::JUMP, 0, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::JumpIfFalse => {
+                        all_code.push(FastInst::new(op::JUMP_IF_FALSE, 0, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::JumpIfTrue => {
+                        all_code.push(FastInst::new(op::JUMP_IF_TRUE, 0, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::Switch => {
+                        let cases = inst.imm;
+                        let table_len = usize::from(cases) + 1;
+                        let can_inline = i + 1 + table_len <= inst_count
+                            && (0..table_len).all(|k| {
+                                insts[i + 1 + k].is_some_and(|entry| entry.op == Op::CaseTarget)
+                            });
+                        if can_inline {
+                            let table_off = all_switch_targets.len() as u32;
+                            for k in 0..table_len {
+                                let target = insts[i + 1 + k].expect("checked CaseTarget").imm;
+                                all_switch_targets.push(target);
+                                orig_to_fast[i + 1 + k] = fast_idx;
+                            }
+                            all_code.push(FastInst::new(op::SWITCH, 0, cases, table_off));
+                            i += 1 + table_len;
+                        } else {
+                            all_code.push(FastInst::cold(raw_at(i)));
+                            i += 1;
+                        }
+                    }
+                    Op::Arith => {
+                        all_code.push(FastInst::new(op::ARITH, inst.aux, 0, 0));
+                        i += 1;
+                    }
+                    Op::Cmp => {
+                        all_code.push(FastInst::new(op::CMP, inst.aux, 0, 0));
+                        i += 1;
+                    }
+                    Op::Unary => {
+                        all_code.push(FastInst::new(op::UNARY, inst.aux, 0, 0));
+                        i += 1;
+                    }
+                    Op::Cast => {
+                        all_code.push(FastInst::new(op::CAST, inst.aux, 0, 0));
+                        i += 1;
+                    }
+                    Op::LocalRef => {
+                        all_code.push(FastInst::new(op::LOCAL_REF, 0, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::RefLoad => {
+                        all_code.push(FastInst::new(op::REF_LOAD, inst.aux, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::RefStore => {
+                        all_code.push(FastInst::new(op::REF_STORE, inst.aux, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::IndexRef => {
+                        all_code.push(FastInst::new(op::INDEX_REF, inst.aux, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::IndexRefDyn => {
+                        all_code.push(FastInst::new(op::INDEX_REF_DYN, inst.aux, 0, 0));
+                        i += 1;
+                    }
+                    Op::Call => {
+                        all_code.push(FastInst::new(op::CALL, inst.aux, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::CallN => {
+                        let param_slots = view
+                            .get_function(inst.imm)
+                            .map_or(u32::MAX, |callee| u32::from(callee.param_slots));
+                        all_code.push(FastInst::new(op::CALL_N, 0, inst.imm, param_slots));
+                        i += 1;
+                    }
+                    Op::CallIndirect => {
+                        all_code.push(FastInst::new(op::CALL_INDIRECT, inst.aux, inst.imm, 0));
+                        i += 1;
+                    }
+                    Op::Return => {
+                        all_code.push(FastInst::new(op::RETURN, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::ReturnVal => {
+                        all_code.push(FastInst::new(op::RETURN_VAL, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::Ret => {
+                        all_code.push(FastInst::new(op::RET, 0, 0, 0));
+                        i += 1;
+                    }
+                    Op::ConstRef => {
+                        let _ = RefRegion::Const;
+                        all_code.push(FastInst::cold(raw_at(i)));
+                        i += 1;
+                    }
+                    _ => {
+                        all_code.push(FastInst::cold(raw_at(i)));
+                        i += 1;
+                    }
                 }
             }
-            Op::Arith => {
-                fast_code.push(FastInst::new(op::ARITH, inst.aux, 0, 0));
-                i += 1;
+
+            let code_len = (all_code.len() - code_start as usize) as u16;
+            orig_to_fast[inst_count] = code_len;
+            all_orig_pc.push(inst_count as u16);
+
+            let remap = |orig: u16| -> u16 {
+                orig_to_fast
+                    .get(usize::from(orig))
+                    .copied()
+                    .unwrap_or(code_len)
+            };
+            for inst in &mut all_code[code_start as usize..] {
+                if matches!(
+                    inst.op,
+                    op::JUMP
+                        | op::JUMP_IF_FALSE
+                        | op::JUMP_IF_TRUE
+                        | op::CMP_JF
+                        | op::CMP_JT
+                        | op::CMP_LOC_LOC_JF
+                        | op::CMP_STK_IMM_JF_I32
+                        | op::CMP_STK_LOC_JF
+                        | op::CMP_LOC_IMM_JF_I32_EQ
+                        | op::CMP_LOC_IMM_JF_I32_NE
+                        | op::CMP_LOC_IMM_JF_I32_LT
+                        | op::CMP_LOC_IMM_JF_I32_LE
+                        | op::CMP_LOC_IMM_JF_I32_GT
+                        | op::CMP_LOC_IMM_JF_I32_GE
+                        | op::CMP_LOC_IMM_JF_U32_LT
+                        | op::CMP_LOC_IMM_JF_U32_LE
+                ) {
+                    inst.b = remap(inst.b);
+                }
             }
-            Op::Cmp => {
-                fast_code.push(FastInst::new(op::CMP, inst.aux, 0, 0));
-                i += 1;
+            for target in &mut all_switch_targets[switch_start..] {
+                *target = remap(*target);
             }
-            Op::Unary => {
-                fast_code.push(FastInst::new(op::UNARY, inst.aux, 0, 0));
-                i += 1;
-            }
-            Op::Cast => {
-                fast_code.push(FastInst::new(op::CAST, inst.aux, 0, 0));
-                i += 1;
-            }
-            Op::LocalRef => {
-                fast_code.push(FastInst::new(op::LOCAL_REF, 0, inst.imm, 0));
-                i += 1;
-            }
-            Op::RefLoad => {
-                fast_code.push(FastInst::new(op::REF_LOAD, inst.aux, inst.imm, 0));
-                i += 1;
-            }
-            Op::RefStore => {
-                fast_code.push(FastInst::new(op::REF_STORE, inst.aux, inst.imm, 0));
-                i += 1;
-            }
-            Op::IndexRef => {
-                fast_code.push(FastInst::new(op::INDEX_REF, inst.aux, inst.imm, 0));
-                i += 1;
-            }
-            Op::IndexRefDyn => {
-                fast_code.push(FastInst::new(op::INDEX_REF_DYN, inst.aux, 0, 0));
-                i += 1;
-            }
-            Op::Call => {
-                fast_code.push(FastInst::new(op::CALL, inst.aux, inst.imm, 0));
-                i += 1;
-            }
-            Op::CallN => {
-                let param_slots = view
-                    .get_function(inst.imm)
-                    .map_or(u32::MAX, |callee| u32::from(callee.param_slots));
-                fast_code.push(FastInst::new(op::CALL_N, 0, inst.imm, param_slots));
-                i += 1;
-            }
-            Op::CallIndirect => {
-                fast_code.push(FastInst::new(op::CALL_INDIRECT, inst.aux, inst.imm, 0));
-                i += 1;
-            }
-            Op::Return => {
-                fast_code.push(FastInst::new(op::RETURN, 0, 0, 0));
-                i += 1;
-            }
-            Op::ReturnVal => {
-                fast_code.push(FastInst::new(op::RETURN_VAL, 0, 0, 0));
-                i += 1;
-            }
-            Op::Ret => {
-                fast_code.push(FastInst::new(op::RET, 0, 0, 0));
-                i += 1;
-            }
-            Op::ConstRef => {
-                // ConstRef carries RefRegion::Const in `aux`; encode via COLD/exec_data or PushConst?
-                // Keep ConstRef as COLD unless needed, or handle directly via `RefRegion::Const`!
-                let _ = RefRegion::Const;
-                fast_code.push(FastInst::cold(raw_bytes[i]));
-                i += 1;
-            }
-            _ => {
-                fast_code.push(FastInst::cold(raw_bytes[i]));
-                i += 1;
-            }
+
+            fns.push(FastFnMeta {
+                code_start,
+                code_len,
+                orig_start,
+                local_slots: hdr.local_slots,
+                max_stack: hdr.max_stack,
+                param_slots: hdr.param_slots,
+                ret_slots: hdr.ret_slots,
+                scoped,
+            });
+        }
+
+        Self {
+            fns: fns.into_boxed_slice(),
+            code: all_code.into_boxed_slice(),
+            orig_pc: all_orig_pc.into_boxed_slice(),
+            switch_targets: all_switch_targets.into_boxed_slice(),
         }
     }
 
-    let fast_len = fast_code.len() as u16;
-    orig_to_fast[inst_count] = fast_len;
-    orig_pc.push(inst_count as u16);
-
-    // Remap all jump targets from original MRVM PC to `fast_pc`.
-    let remap = |orig: u16| -> u16 {
-        orig_to_fast
-            .get(usize::from(orig))
-            .copied()
-            .unwrap_or(fast_len)
-    };
-    for inst in &mut fast_code {
-        if matches!(
-            inst.op,
-            op::JUMP
-                | op::JUMP_IF_FALSE
-                | op::JUMP_IF_TRUE
-                | op::CMP_JF
-                | op::CMP_JT
-                | op::CMP_LOC_LOC_JF
-                | op::CMP_STK_IMM_JF_I32
-                | op::CMP_STK_LOC_JF
-                | op::CMP_LOC_IMM_JF_I32_EQ
-                | op::CMP_LOC_IMM_JF_I32_NE
-                | op::CMP_LOC_IMM_JF_I32_LT
-                | op::CMP_LOC_IMM_JF_I32_LE
-                | op::CMP_LOC_IMM_JF_I32_GT
-                | op::CMP_LOC_IMM_JF_I32_GE
-                | op::CMP_LOC_IMM_JF_U32_LT
-                | op::CMP_LOC_IMM_JF_U32_LE
-        ) {
-            inst.b = remap(inst.b);
-        }
+    #[inline(always)]
+    pub(crate) fn meta(&self, fn_idx: u16) -> Option<FastFnMeta> {
+        self.fns.get(usize::from(fn_idx)).copied()
     }
-    let switch_targets: Box<[u16]> = switch_targets_orig.into_iter().map(remap).collect();
 
-    FastFn {
-        code: fast_code.into_boxed_slice(),
-        orig_pc: orig_pc.into_boxed_slice(),
-        switch_targets,
-        local_slots: hdr.local_slots,
-        max_stack: hdr.max_stack,
-        param_slots: hdr.param_slots,
-        ret_slots: hdr.ret_slots,
-        scoped,
+    #[inline(always)]
+    pub(crate) fn code(&self, meta: FastFnMeta) -> &[FastInst] {
+        let s = meta.code_start as usize;
+        &self.code[s..s + usize::from(meta.code_len)]
+    }
+
+    #[inline(always)]
+    pub(crate) fn orig_pc(&self, meta: FastFnMeta) -> &[u16] {
+        let s = meta.orig_start as usize;
+        &self.orig_pc[s..s + usize::from(meta.code_len) + 1]
+    }
+
+    #[inline(always)]
+    pub(crate) fn switch_targets(&self) -> &[u16] {
+        &self.switch_targets
     }
 }
 
