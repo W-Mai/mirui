@@ -1,6 +1,7 @@
 use crate::render::command::{CompositeMode, DrawCommand};
 use crate::render::sw::blur::{alpha_for_radius, iir_blur_inplace};
-use crate::types::{Fixed, Point, Transform};
+use crate::render::texture::Texture;
+use crate::types::{Fixed, Point, Rect, Transform};
 
 #[crate::component]
 #[mirui::native(component)]
@@ -25,7 +26,7 @@ impl BackgroundBlur {
     }
 }
 
-#[crate::view(component = BackgroundBlur, name = "BackgroundBlur", priority = 60)]
+#[crate::view(component = BackgroundBlur, name = "BackgroundBlur", priority = 45)]
 fn background_blur_render(bg: component!(), paint: paint!()) {
     if bg.radius <= Fixed::ZERO {
         return;
@@ -36,44 +37,107 @@ fn background_blur_render(bg: component!(), paint: paint!()) {
 
     let radius = bg.radius.clamp(Fixed::ZERO, Fixed::from_int(256));
     let spread = bg.spread.clamp(Fixed::ZERO, Fixed::from_int(256));
-    let padding = radius + spread;
-    let sample_rect = if padding > Fixed::ZERO {
-        base_rect.inflate(padding)
+    let output_rect = if spread > Fixed::ZERO {
+        base_rect.inflate(spread)
     } else {
         base_rect
     };
+    let sample_rect = output_rect.inflate(radius);
 
     let mut tmp = match paint.sample_target_region(sample_rect) {
         Some(texture) => texture,
         None => return,
     };
-    {
-        let r = crate::types::Rect::new(
-            crate::types::Fixed::ZERO,
-            crate::types::Fixed::ZERO,
-            crate::types::Fixed::from_int(tmp.width as i32),
-            crate::types::Fixed::from_int(tmp.height as i32),
+    let format = tmp.format;
+    let bpp = usize::from(format.bytes_per_pixel());
+    let (crop_x, crop_y, crop_w, crop_h) = {
+        let r = Rect::new(
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(tmp.width as i32),
+            Fixed::from_int(tmp.height as i32),
         );
         match tmp.pixels_mut() {
-            Ok(mut pixels) => iir_blur_inplace(&mut pixels, alpha, r),
+            Ok(mut pixels) => {
+                iir_blur_inplace(&mut pixels, alpha, r);
+                let src_w = usize::from(pixels.width());
+                let src_h = usize::from(pixels.height());
+                if src_w == 0
+                    || src_h == 0
+                    || sample_rect.w <= Fixed::ZERO
+                    || sample_rect.h <= Fixed::ZERO
+                {
+                    return;
+                }
+                let map_px = |delta: Fixed, total: Fixed, px: usize| -> usize {
+                    let scaled = (delta * Fixed::from_int(px as i32)) / total;
+                    scaled.round().to_int().clamp(0, px as i32) as usize
+                };
+                let cx = map_px(output_rect.x - sample_rect.x, sample_rect.w, src_w)
+                    .min(src_w.saturating_sub(1));
+                let cy = map_px(output_rect.y - sample_rect.y, sample_rect.h, src_h)
+                    .min(src_h.saturating_sub(1));
+                let cw = map_px(output_rect.w, sample_rect.w, src_w).clamp(1, src_w - cx);
+                let ch = map_px(output_rect.h, sample_rect.h, src_h).clamp(1, src_h - cy);
+
+                // Compact the inner output_rect rows in-place to the start of `tmp` (zero heap allocs).
+                if cx != 0 || cy != 0 || cw != src_w || ch != src_h {
+                    let src_stride = pixels.stride();
+                    let dst_stride = cw * bpp;
+                    let buf = pixels.bytes_mut();
+                    for y in 0..ch {
+                        let src_start = (cy + y) * src_stride + cx * bpp;
+                        let dst_start = y * dst_stride;
+                        if src_start != dst_start {
+                            buf.copy_within(src_start..src_start + dst_stride, dst_start);
+                        }
+                    }
+                }
+                (cx, cy, cw as u16, ch as u16)
+            }
             Err(error) => {
                 paint.fail(error);
                 return;
             }
         }
-    }
+    };
 
-    // sample_rect already has the paint transform baked in; applying it again would double-translate.
-    paint.draw(&DrawCommand::Blit {
-        pos: Point::new(sample_rect.x, sample_rect.y),
-        size: Point::new(sample_rect.w, sample_rect.h),
-        transform: Transform::IDENTITY,
-        quad: None,
-        texture: &tmp,
-        opa: 255,
-        radius: Fixed::ZERO,
-        composite: CompositeMode::SourceOver,
-    });
+    let corner_radius = paint.style().border_radius;
+    // output_rect already has the paint transform baked in; applying it again would double-translate.
+    if crop_x != 0 || crop_y != 0 || crop_w != tmp.width || crop_h != tmp.height {
+        let Ok(Some(pixels)) = tmp.pixels() else {
+            return;
+        };
+        let byte_len = usize::from(crop_w) * usize::from(crop_h) * bpp;
+        let Ok(mut cropped) =
+            Texture::from_ref(&pixels.bytes()[..byte_len], crop_w, crop_h, format)
+        else {
+            return;
+        };
+        cropped.alpha_mode = tmp.alpha_mode;
+        cropped.transient = true;
+        paint.draw(&DrawCommand::Blit {
+            pos: Point::new(output_rect.x, output_rect.y),
+            size: Point::new(output_rect.w, output_rect.h),
+            transform: Transform::IDENTITY,
+            quad: None,
+            texture: &cropped,
+            opa: 255,
+            radius: corner_radius,
+            composite: CompositeMode::SourceOver,
+        });
+    } else {
+        paint.draw(&DrawCommand::Blit {
+            pos: Point::new(output_rect.x, output_rect.y),
+            size: Point::new(output_rect.w, output_rect.h),
+            transform: Transform::IDENTITY,
+            quad: None,
+            texture: &tmp,
+            opa: 255,
+            radius: corner_radius,
+            composite: CompositeMode::SourceOver,
+        });
+    }
 }
 
 pub use background_blur_render::view;
@@ -151,7 +215,8 @@ mod tests {
         use core::cell::{Cell, RefCell};
 
         struct PreparedReadback {
-            bounds: Rect,
+            sample_bounds: Rect,
+            output_bounds: Rect,
             texture: RefCell<Option<Texture<'static>>>,
             prepared: Cell<bool>,
             draws: usize,
@@ -168,7 +233,7 @@ mod tests {
             }
 
             fn prepare_readback(&mut self, region: &Rect) -> Result<(), RenderError> {
-                assert_eq!(*region, self.bounds);
+                assert_eq!(*region, self.sample_bounds);
                 assert!(!self.prepared.replace(true));
                 Ok(())
             }
@@ -178,7 +243,7 @@ mod tests {
                 region: &Rect,
             ) -> Result<Option<Texture<'static>>, RenderError> {
                 assert!(self.prepared.get());
-                assert_eq!(*region, self.bounds);
+                assert_eq!(*region, self.sample_bounds);
                 Ok(self.texture.borrow_mut().take())
             }
 
@@ -192,16 +257,21 @@ mod tests {
                     size,
                     transform,
                     texture,
+                    radius,
                     ..
                 } = request.command
                 else {
                     panic!("background blur submits one sampled texture");
                 };
-                assert_eq!(*pos, Point::new(self.bounds.x, self.bounds.y));
-                assert_eq!(*size, Point::new(self.bounds.w, self.bounds.h));
+                assert_eq!(*pos, Point::new(self.output_bounds.x, self.output_bounds.y));
+                assert_eq!(
+                    *size,
+                    Point::new(self.output_bounds.w, self.output_bounds.h)
+                );
                 assert_eq!(*transform, Transform::IDENTITY);
-                assert_eq!(texture.width, 38);
-                assert_eq!(texture.height, 38);
+                assert_eq!(*radius, Fixed::from_int(6));
+                assert_eq!(texture.width, 30);
+                assert_eq!(texture.height, 30);
                 assert_eq!(request.clip, Rect::new(0, 0, 100, 100));
                 self.draws += 1;
                 Ok(())
@@ -217,14 +287,17 @@ mod tests {
             descriptor.component_filter(),
             Some(crate::ecs::ComponentKey::of::<BackgroundBlur>())
         );
-        assert_eq!(descriptor.priority(), Some(60));
+        assert_eq!(descriptor.priority(), Some(45));
         assert_eq!(descriptor.invalidation(), ViewInvalidation::Visual);
         assert!(descriptor.auto_attach().is_none());
         assert!(descriptor.inputs().is_none());
         let render = descriptor.render().unwrap();
         let mut world = World::new();
         let entity = world.spawn(BackgroundBlur::new(4).with_spread(3));
-        let style = Style::default();
+        let style = Style {
+            border_radius: Fixed::from_int(6),
+            ..Style::default()
+        };
         let rect = Rect::new(4, 4, 12, 12);
         let clip = Rect::new(0, 0, 100, 100);
         let transform = Transform::translate(Fixed::from_int(10), Fixed::from_int(20))
@@ -232,7 +305,8 @@ mod tests {
 
         for _ in 0..2 {
             let mut renderer = PreparedReadback {
-                bounds: Rect::new(11, 21, 38, 38),
+                sample_bounds: Rect::new(11, 21, 38, 38),
+                output_bounds: Rect::new(15, 25, 30, 30),
                 texture: RefCell::new(Some(
                     Texture::owned(38, 38, ColorFormat::RGBA8888).expect("valid pixel storage"),
                 )),
