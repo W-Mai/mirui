@@ -72,6 +72,18 @@ impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
         self.redraw_strategy = strategy;
         self
     }
+
+    /// Resize the physical backing framebuffer. No-op when dimensions match.
+    pub fn resize(&mut self, physical_w: u16, physical_h: u16) {
+        if self.width == physical_w && self.height == physical_h {
+            return;
+        }
+        let len = physical_w as usize * physical_h as usize * self.format.bytes_per_pixel();
+        self.buf.clear();
+        self.buf.resize(len, 0);
+        self.width = physical_w;
+        self.height = physical_h;
+    }
 }
 
 impl<F: FnMut(&[u8], PhysicalRect)> crate::core::cache::InspectCaches for FramebufSurface<F> {}

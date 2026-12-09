@@ -103,6 +103,7 @@ pub mod audio;
 pub mod core;
 pub mod ecs;
 pub mod input;
+pub mod preview;
 pub mod render;
 pub mod surface;
 pub mod text;
@@ -134,6 +135,36 @@ macro_rules! __mirui_persistence {
     (state;) => {
         type Persistence = ();
     };
+    ($($item:item)*) => {};
+}
+
+#[cfg(feature = "preview")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __mirui_preview_gate {
+    ($($item:item)*) => { $($item)* };
+}
+
+#[cfg(not(feature = "preview"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __mirui_preview_gate {
+    ($($item:item)*) => {
+        $(#[cfg(test)] $item)*
+    };
+}
+
+#[cfg(all(feature = "preview-registry", not(target_arch = "wasm32")))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __mirui_preview_register {
+    ($($item:item)*) => { $($item)* };
+}
+
+#[cfg(not(all(feature = "preview-registry", not(target_arch = "wasm32"))))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __mirui_preview_register {
     ($($item:item)*) => {};
 }
 
@@ -283,8 +314,8 @@ pub mod __macro_support {
 pub mod gallery;
 
 pub use mirui_macros::{
-    animate, com, component, compose, event, install, model, module, path, resource, scene, style,
-    system, timer, trace_fn, trace_span, ui, view,
+    animate, com, component, compose, event, install, model, module, path, preview, resource,
+    scene, style, system, timer, trace_fn, trace_span, ui, view,
 };
 
 /// Glob-imports the types and macros nearly every application file
@@ -324,6 +355,8 @@ pub mod prelude {
     pub use crate::input::event::scroll::{
         ScrollChanged, ScrollEndReason, ScrollEnded, ScrollSelectors, ScrollStarted,
     };
+    pub use crate::input::event::sim::{SimAction, SimAnchor, SimTimeline};
+    pub use crate::preview::{PreviewApp, PreviewSpec};
     pub use crate::render::font::FontToken;
     pub use crate::render::path::{Path, PathId};
     pub use crate::surface::{SafeAreaInsets, Surface};
@@ -349,8 +382,8 @@ pub mod prelude {
     pub use crate::ui::{WidgetMut, property};
 
     pub use mirui_macros::{
-        animate, com, component, compose, event, install, model, path, scene, style, system, timer,
-        trace_fn, trace_span, ui, view,
+        animate, com, component, compose, event, install, model, path, preview, scene, style,
+        system, timer, trace_fn, trace_span, ui, view,
     };
 
     /// Surface integration — picking and wiring a backend.

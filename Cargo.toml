@@ -62,6 +62,8 @@ linux-fb = ["dep:memmap2", "dep:evdev", "dep:libc", "dep:signal-hook", "std"]
 linux-drm = ["dep:drm", "dep:drm-ffi", "dep:evdev", "dep:libc", "dep:signal-hook", "std"]
 nuttx = ["dep:libc", "std", "log-nuttx-syslog"]
 perf = []
+preview = []
+preview-registry = ["preview", "std", "dep:linkme"]
 sync = []
 persistence = ["dep:serde", "dep:postcard"]
 # Anti-aliasing for 3D-transformed quads. On `std` this uses a Fixed64
@@ -182,6 +184,9 @@ optional = true
 version = "0.1"
 default-features = false
 optional = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+linkme = { version = "0.3", optional = true }
 
 # wasm32-only deps for the web-canvas backend.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -9,11 +9,44 @@ use super::input::InputEvent;
 use crate::types::Point;
 use crate::ui::ComputedRect;
 
+/// Target anchor for simulated pointer/gesture actions.
+///
+/// Accepts either a resolved [`Entity`] or a static widget id (`&'static str`),
+/// resolved lazily against the live [`World`] on each frame so actions targeting
+/// lazily mounted widgets retry until layout completes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimAnchor {
+    Entity(Entity),
+    Id(&'static str),
+}
+
+impl SimAnchor {
+    fn resolve(self, world: &World) -> Option<Entity> {
+        match self {
+            Self::Entity(entity) => Some(entity),
+            Self::Id(id) => world.find_by_id(id),
+        }
+    }
+}
+
+impl From<Entity> for SimAnchor {
+    fn from(entity: Entity) -> Self {
+        Self::Entity(entity)
+    }
+}
+
+impl From<&'static str> for SimAnchor {
+    fn from(id: &'static str) -> Self {
+        Self::Id(id)
+    }
+}
+
 /// `None` when the entity isn't in the live layout (Hidden, detached,
 /// not yet mounted). Caller treats this as "retry next frame".
-fn resolve_dim_point(world: &World, p: DimPoint, anchor: Option<Entity>) -> Option<Point> {
+fn resolve_dim_point(world: &World, p: DimPoint, anchor: Option<SimAnchor>) -> Option<Point> {
     let (origin, parent_w, parent_h) = match anchor {
-        Some(e) => {
+        Some(anchor) => {
+            let e = anchor.resolve(world)?;
             let rect = world.get::<ComputedRect>(e)?.0;
             (
                 Point {
@@ -40,8 +73,10 @@ fn resolve_dim_point(world: &World, p: DimPoint, anchor: Option<Entity>) -> Opti
     })
 }
 
-fn anchored_center(world: &World, anchor: Option<Entity>, center: Point) -> Point {
-    let Some(e) = anchor else { return center };
+fn anchored_center(world: &World, anchor: Option<SimAnchor>, center: Point) -> Point {
+    let Some(e) = anchor.and_then(|a| a.resolve(world)) else {
+        return center;
+    };
     let Some(rect) = world.get::<ComputedRect>(e).map(|r| r.0) else {
         return center;
     };
@@ -59,8 +94,15 @@ fn anchored_center(world: &World, anchor: Option<Entity>, center: Point) -> Poin
     }
 }
 
-fn anchored_pinch_dist(world: &World, anchor: Option<Entity>, center: Point, dist: Fixed) -> Fixed {
-    let Some(e) = anchor else { return dist };
+fn anchored_pinch_dist(
+    world: &World,
+    anchor: Option<SimAnchor>,
+    center: Point,
+    dist: Fixed,
+) -> Fixed {
+    let Some(e) = anchor.and_then(|a| a.resolve(world)) else {
+        return dist;
+    };
     let Some(rect) = world.get::<ComputedRect>(e).map(|r| r.0) else {
         return dist;
     };
@@ -77,11 +119,13 @@ fn anchored_pinch_dist(world: &World, anchor: Option<Entity>, center: Point, dis
 
 fn anchored_rotate_radius(
     world: &World,
-    anchor: Option<Entity>,
+    anchor: Option<SimAnchor>,
     center: Point,
     radius: Fixed,
 ) -> Fixed {
-    let Some(e) = anchor else { return radius };
+    let Some(e) = anchor.and_then(|a| a.resolve(world)) else {
+        return radius;
+    };
     let Some(rect) = world.get::<ComputedRect>(e).map(|r| r.0) else {
         return radius;
     };
@@ -282,7 +326,7 @@ pub(crate) fn set_sim_root(world: &mut World, root: Entity) {
 #[derive(Clone, Copy)]
 pub struct TapAction {
     pub point: DimPoint,
-    pub anchor: Option<Entity>,
+    pub anchor: Option<SimAnchor>,
 }
 
 #[derive(Clone, Copy)]
@@ -291,7 +335,7 @@ pub struct DragAction {
     pub to: DimPoint,
     pub duration_ms: u16,
     pub ease: EaseFn,
-    pub anchor: Option<Entity>,
+    pub anchor: Option<SimAnchor>,
 }
 
 /// Animated cursor move without pressing — emits `PointerMove` along
@@ -302,7 +346,7 @@ pub struct MoveAction {
     pub to: DimPoint,
     pub duration_ms: u16,
     pub ease: EaseFn,
-    pub anchor: Option<Entity>,
+    pub anchor: Option<SimAnchor>,
 }
 
 /// Encoder / Digital Crown rotation. `ticks` is the signed total
@@ -329,7 +373,7 @@ pub struct PinchAction {
     pub to_dist: Fixed,
     pub duration_ms: u16,
     pub ease: EaseFn,
-    pub anchor: Option<Entity>,
+    pub anchor: Option<SimAnchor>,
 }
 
 #[derive(Clone, Copy)]
@@ -340,7 +384,7 @@ pub struct RotateGestureAction {
     pub to_angle: Fixed,
     pub duration_ms: u16,
     pub ease: EaseFn,
-    pub anchor: Option<Entity>,
+    pub anchor: Option<SimAnchor>,
 }
 
 #[derive(Clone, Copy)]
@@ -361,6 +405,11 @@ impl SimAction {
             point: point.into(),
             anchor: None,
         })
+    }
+
+    /// Tap the center (`50%, 50%`) of an anchored target.
+    pub fn tap_center() -> Self {
+        Self::tap(DimPoint::CENTER)
     }
 
     pub fn drag(
@@ -458,15 +507,16 @@ impl SimAction {
         Self::Wait(ms)
     }
 
-    /// Anchor the action's coordinates to an entity's `ComputedRect`.
+    /// Anchor the action's coordinates to an entity or widget id's `ComputedRect`.
     /// No-op on actions without coordinates.
-    pub fn on(mut self, e: Entity) -> Self {
+    pub fn on(mut self, target: impl Into<SimAnchor>) -> Self {
+        let anchor = Some(target.into());
         match &mut self {
-            Self::Tap(t) => t.anchor = Some(e),
-            Self::Drag(d) => d.anchor = Some(e),
-            Self::MoveTo(m) => m.anchor = Some(e),
-            Self::Pinch(p) => p.anchor = Some(e),
-            Self::RotateGesture(r) => r.anchor = Some(e),
+            Self::Tap(t) => t.anchor = anchor,
+            Self::Drag(d) => d.anchor = anchor,
+            Self::MoveTo(m) => m.anchor = anchor,
+            Self::Pinch(p) => p.anchor = anchor,
+            Self::RotateGesture(r) => r.anchor = anchor,
             Self::Rotate(_) | Self::RotaryClick | Self::Wait(_) => {}
         }
         self

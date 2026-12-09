@@ -185,6 +185,7 @@ fn clear_hidden_root(
 pub struct App<B: Surface, F: RendererFactory<B> = SwRendererFactory> {
     pub world: World,
     property_animation_registered: bool,
+    sim_timeline_registered: bool,
     pub backend: B,
     pub factory: F,
     pub root: Option<Entity>,
@@ -217,7 +218,7 @@ impl<B: FramebufferAccess> App<B, SwRendererFactory> {
     }
 }
 
-type HeadlessFlush = fn(&[u8], PhysicalRect);
+pub type HeadlessFlush = fn(&[u8], PhysicalRect);
 
 impl App<crate::surface::framebuf::FramebufSurface<HeadlessFlush>, SwRendererFactory> {
     /// In-memory `App` for tests and snapshots. No-op flush, no
@@ -227,6 +228,14 @@ impl App<crate::surface::framebuf::FramebufSurface<HeadlessFlush>, SwRendererFac
         Self::new(crate::surface::framebuf::FramebufSurface::new(
             width, height, cb,
         ))
+    }
+
+    /// Resize the headless framebuffer and synchronize viewport geometry.
+    pub fn resize(&mut self, width: u16, height: u16) -> &mut Self {
+        self.backend.resize(width, height);
+        let viewport = self.backend.viewport();
+        self.sync_surface_geometry(viewport);
+        self
     }
 }
 
@@ -377,6 +386,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         Self {
             world,
             property_animation_registered: false,
+            sim_timeline_registered: false,
             backend,
             factory,
             root: None,
@@ -681,6 +691,36 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub fn with_i18n(&mut self, i18n: crate::core::i18n::I18n) -> &mut Self {
         self.world.insert_resource(i18n);
         self
+    }
+
+    /// Update the active locale on the installed [`I18n`][crate::core::i18n::I18n] resource.
+    pub fn set_locale(&mut self, locale: crate::core::i18n::Locale) -> &mut Self {
+        if let Some(i18n) = self.world.resource::<crate::core::i18n::I18n>() {
+            i18n.set_locale(locale);
+        } else {
+            self.world
+                .insert_resource(crate::core::i18n::I18n::new(locale));
+        }
+        self
+    }
+
+    /// Look up a mounted widget by its declared `id: "..."`.
+    pub fn find_by_id(&self, id: &str) -> Option<Entity> {
+        self.world.find_by_id(id)
+    }
+
+    /// Read the most recently computed layout rectangle of `entity`.
+    pub fn rect_of(&self, entity: Entity) -> Option<crate::types::Rect> {
+        self.world
+            .get::<crate::ui::ComputedRect>(entity)
+            .map(|r| r.0)
+    }
+
+    /// Read the resolved text content of a `Text` widget, honoring active `I18n`.
+    pub fn text_of(&self, entity: Entity) -> Option<alloc::borrow::Cow<'_, str>> {
+        let text = self.world.get::<crate::ui::widgets::Text>(entity)?;
+        let i18n = self.world.resource::<crate::core::i18n::I18n>();
+        Some(text.resolve(i18n))
     }
 
     /// Set the widget output storage's byte budget. The budget must cover concurrently needed current outputs, retained history, writable slots, and the shared Mirror/Shadow/Glow/TemporalMix workspace. A 128×64 RGBA texture occupies 32 KiB. Pass `0` to disable output storage; explicit `OffscreenRender` entities then fall through to inline rendering.

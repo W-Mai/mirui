@@ -38,6 +38,7 @@ mod model_attr;
 mod module_attr;
 mod native_attr;
 mod native_panic;
+mod preview_attr;
 mod system_attr;
 mod timer_attr;
 
@@ -164,6 +165,16 @@ pub fn com(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn compose(attr: TokenStream, item: TokenStream) -> TokenStream {
     compose_attr::expand(attr.into(), item.into()).into()
+}
+
+/// Declare a preview entry point with a companion module for unit tests, snapshots,
+/// dynamic `.mrvm` export, and optional native `preview-registry` discovery.
+///
+/// Multiple `#[preview(...)]` attributes may be stacked on the same function to
+/// declare viewport / theme / locale variants without duplicating the widget tree.
+#[proc_macro_attribute]
+pub fn preview(attr: TokenStream, item: TokenStream) -> TokenStream {
+    preview_attr::expand(attr.into(), item.into()).into()
 }
 
 /// Build widget trees, call composition functions, or declare Niche widgets.

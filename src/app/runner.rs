@@ -184,6 +184,123 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         false
     }
 
+    /// Advance the application's manual [`MonoClock`][crate::ecs::MonoClock] by `ms`
+    /// milliseconds in 16 ms frame steps, executing [`Self::step`] on each slice.
+    ///
+    /// If no `MonoClock` resource is installed, inserts `MonoClock::manual(0)` first.
+    /// Passing `0` executes a single frame step without advancing the clock.
+    pub fn advance_ms(&mut self, ms: u32) -> &mut Self {
+        const FRAME_MS: u32 = 16;
+        if self.world.resource::<crate::ecs::MonoClock>().is_none() {
+            self.world.insert_resource(crate::ecs::MonoClock::manual(0));
+        }
+        if ms == 0 {
+            self.step();
+            return self;
+        }
+        let mut remaining = ms;
+        while remaining > 0 {
+            let slice = remaining.min(FRAME_MS);
+            if let Some(clock) = self.world.resource_mut::<crate::ecs::MonoClock>() {
+                clock.advance_ms(slice);
+            }
+            remaining -= slice;
+            if self.step() {
+                break;
+            }
+        }
+        self
+    }
+
+    /// Deliver one synthetic [`InputEvent`] directly through the normal app input pipeline.
+    pub fn send_input(&mut self, event: InputEvent) -> &mut Self {
+        if self.quitting {
+            return self;
+        }
+        self.ensure_started();
+        let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
+        if let Err(error) = self.prepare_text_layout() {
+            crate::warn!(target: "mirui::app", "input layout preparation failed: {:?}", error);
+        }
+        self.sync_surface_geometry(self.backend.viewport());
+        match event {
+            InputEvent::Quit => {
+                self.finish_quit();
+                return self;
+            }
+            InputEvent::Clipboard(response) => {
+                crate::ui::clipboard::complete(&mut self.world, &response);
+                self.flush_event_notifications();
+                self.apply_suspend_request();
+            }
+            event => {
+                let consumed = self.notify_raw_input(&event);
+                if !event.is_user_input()
+                    && self
+                        .world
+                        .resource::<crate::app::lifecycle::SuspendRequest>()
+                        .is_some()
+                {
+                    self.apply_suspend_request();
+                } else if (!consumed || !event.is_user_input()) && !self.suspended {
+                    let info = self.backend.display_info();
+                    let (lw, lh) = (info.width, info.height);
+                    let now_ms = (self.clock_ns() / 1_000_000) as u32;
+                    crate::input::event::deliver_input(
+                        &mut self.world,
+                        self.root,
+                        &event,
+                        now_ms,
+                        lw,
+                        lh,
+                    );
+                }
+                self.dispatch_gestures();
+                self.flush_event_notifications();
+                self.apply_suspend_request();
+            }
+        }
+        self.sync_platform_input();
+        self
+    }
+
+    /// Install a [`SimTimeline`][crate::input::event::sim::SimTimeline] and step the manual
+    /// clock until the timeline completes (or a bounded frame cap is reached for looping/unresolved timelines).
+    pub fn run_timeline(&mut self, timeline: crate::input::event::sim::SimTimeline) -> &mut Self {
+        const FRAME_MS: u32 = 16;
+        if self.world.resource::<crate::ecs::MonoClock>().is_none() {
+            self.world.insert_resource(crate::ecs::MonoClock::manual(0));
+        }
+        if !self.sim_timeline_registered {
+            self.add_system(crate::input::event::sim::sim_timeline_system::system());
+            self.sim_timeline_registered = true;
+        }
+        let max_frames = (timeline.total_ms / FRAME_MS).saturating_add(256).max(512);
+        self.world.insert_resource(timeline);
+        // Ensure layout rects are ready before stepping timeline actions.
+        if self.step() {
+            return self;
+        }
+        for _ in 0..max_frames {
+            let running = self
+                .world
+                .resource::<crate::input::event::sim::SimTimeline>()
+                .is_some_and(crate::input::event::sim::SimTimeline::is_running);
+            if !running {
+                break;
+            }
+            if let Some(clock) = self.world.resource_mut::<crate::ecs::MonoClock>() {
+                clock.advance_ms(FRAME_MS);
+            }
+            if self.step() {
+                break;
+            }
+        }
+        // Final settle frame so reactive/layout changes from the last action render.
+        self.step();
+        self
+    }
+
     /// One frame. Returns `true` on `Quit` (after `on_quit` hooks).
     pub fn tick(&mut self) -> bool {
         let quit = self.with_timing(FrameOperation::Tick, |app| {
