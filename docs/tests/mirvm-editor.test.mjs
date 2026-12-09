@@ -6,6 +6,12 @@ import {
   getMirvmCompletions,
   highlightMirvmCode,
 } from '../.vitepress/theme/mirvm-editor.js';
+import {
+  computeLineDiff,
+  decodeShareHash,
+  encodeShareHash,
+  findSourceLineForWidget,
+} from '../.vitepress/theme/mirvm-cm.js';
 
 test('highlightMirvmCode highlights Rust and mirui DSL tokens safely', () => {
   const html = highlightMirvmCode('#[model(export)]\npub fn panel() { ui! { Text(${ state.rpm() }) } } // note');
@@ -103,4 +109,34 @@ test('applyMirvmNewline and applyMirvmClosingBracket align closing delimiters', 
   const dedented = applyMirvmClosingBracket(dedentSrc, dedentSrc.length, dedentSrc.length, '}');
   expect(dedented?.value).toBe('        Column () {\n        }');
   expect(dedented?.caret).toBe(dedented?.value.length);
+});
+
+test('share hash round-trips preset and code safely', () => {
+  const payload = { preset: 'counter', code: '#[preview(name = "A")]\npub fn p() {}' };
+  const hash = encodeShareHash(payload);
+  expect(hash.startsWith('vm=')).toBe(true);
+  expect(decodeShareHash(`#${hash}`)).toEqual(payload);
+  expect(decodeShareHash('#invalid')).toBeNull();
+});
+
+test('findSourceLineForWidget locates widget ids and text literals for X-Ray jump', () => {
+  const src = [
+    'ui! {',
+    '    Column (id: "hud") {',
+    '        Text ("Hello")',
+    '    }',
+    '}',
+  ].join('\n');
+  expect(findSourceLineForWidget(src, { id: 'hud', text: null })).toBe(2);
+  expect(findSourceLineForWidget(src, { id: '', text: 'Hello' })).toBe(3);
+  expect(findSourceLineForWidget(src, { id: 'missing', text: null })).toBeNull();
+});
+
+test('computeLineDiff reports added and removed lines', () => {
+  const diff = computeLineDiff('a\nb\nc', 'a\nb2\nc\nd');
+  expect(diff).toEqual([
+    { kind: 'del', line: 2, text: 'b' },
+    { kind: 'add', line: 2, text: 'b2' },
+    { kind: 'add', line: 4, text: 'd' },
+  ]);
 });
