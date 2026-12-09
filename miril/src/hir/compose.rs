@@ -69,10 +69,10 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches
                     .is_some_and(|s| described.models.contains(&s.ident.to_string()))))
     };
     let entity = |ty: &syn::Type| matches!(ty, syn::Type::Path(p) if p.qself.is_none() && p.path.is_ident("Entity"));
-    super::has_attr(&f.attrs, "compose")
+    (super::has_attr(&f.attrs, "compose") || super::has_attr(&f.attrs, "preview"))
         && super::ROLE_ATTRS
             .iter()
-            .filter(|r| **r != "compose")
+            .filter(|r| **r != "compose" && **r != "preview")
             .all(|r| !super::has_attr(&f.attrs, r))
         && f.sig.generics.params.is_empty()
         && match &f.sig.output {

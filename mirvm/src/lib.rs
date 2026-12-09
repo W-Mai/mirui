@@ -36,7 +36,7 @@ pub mod val;
 mod world_access;
 
 pub use error::{ReadOnlyWrite, TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
-pub use format::{CapabilityMask, VerifyLimits, verify_module};
+pub use format::{CapabilityMask, PreviewDesc, VerifyLimits, verify_module};
 pub use linker::ModuleRegistry;
 pub use model::ModelSlotId;
 pub use module_event::ModuleNotification;
@@ -47,7 +47,7 @@ pub use package::{
 pub use paint::{MAX_PAINT_ARGS, PaintVm, VmPaintHost};
 pub use resources::{
     ComposeTarget, Module, ModuleBytes, ModuleLoader, ModuleMeta, ModuleResourcesPlugin,
-    ModuleSyncEvent, MountSpec, SourceModuleLoader, mount, try_mount,
+    ModuleSyncEvent, MountSpec, PreviewSummary, SourceModuleLoader, mount, try_mount,
 };
 pub use runtime::{FnId, MirvmAppExt, ModuleId, MountId, VmLimits, VmRuntime};
 pub use scheduled::{InstallSpec, ModuleHandle, PendingModule};

@@ -264,6 +264,179 @@ pub fn validate_preview_signature(function: &ItemFn) -> syn::Result<()> {
     Ok(())
 }
 
+/// Lightweight preview metadata discovered directly from source text (for IDE CodeLens / CLI).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredPreview {
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
+    pub fn_name: String,
+    pub name: String,
+    pub width: u16,
+    pub height: u16,
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub install: Option<String>,
+}
+
+/// Discover all `#[preview(...)]` declarations in `source` without running full type inference.
+///
+/// Uses `syn::parse_file` when the file is syntactically valid and falls back to a fast
+/// fault-tolerant attribute scanner when the user is mid-edit so IDE CodeLens does not disappear.
+pub fn discover_previews_in_str(file: &str, source: &str) -> Vec<DiscoveredPreview> {
+    if let Ok(parsed) = syn::parse_file(source) {
+        let mut out = Vec::new();
+        collect_previews_from_items(file, &parsed.items, &mut out);
+        return out;
+    }
+    discover_previews_tolerant(file, source)
+}
+
+fn collect_previews_from_items(file: &str, items: &[syn::Item], out: &mut Vec<DiscoveredPreview>) {
+    for item in items {
+        match item {
+            syn::Item::Fn(item_fn) => {
+                let fn_name = item_fn.sig.ident.to_string();
+                for attr in &item_fn.attrs {
+                    if !is_preview_attr(attr) {
+                        continue;
+                    }
+                    let tokens = match &attr.meta {
+                        syn::Meta::Path(_) => TokenStream::new(),
+                        syn::Meta::List(list) => list.tokens.clone(),
+                        syn::Meta::NameValue(_) => continue,
+                    };
+                    let Ok(spec) = parse_preview_attr(&tokens) else {
+                        continue;
+                    };
+                    let start = attr.span().start();
+                    out.push(DiscoveredPreview {
+                        file: file.to_string(),
+                        line: start.line as u32,
+                        col: start.column as u32 + 1,
+                        fn_name: fn_name.clone(),
+                        name: spec.name.unwrap_or_else(|| fn_name.clone()),
+                        width: spec.width,
+                        height: spec.height,
+                        theme: spec.theme,
+                        locale: spec.locale,
+                        install: spec.install.map(|p| {
+                            p.segments
+                                .iter()
+                                .map(|s| s.ident.to_string())
+                                .collect::<Vec<_>>()
+                                .join("::")
+                        }),
+                    });
+                }
+            }
+            syn::Item::Mod(item_mod) => {
+                if let Some((_, sub_items)) = &item_mod.content {
+                    collect_previews_from_items(file, sub_items, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Fault-tolerant fallback scanner for files currently containing syntax errors mid-edit.
+fn discover_previews_tolerant(file: &str, source: &str) -> Vec<DiscoveredPreview> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut out = Vec::new();
+    let mut pending: Vec<(u32, u32, PreviewAttrSpec)> = Vec::new();
+
+    for (idx, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim_start();
+        let col = (raw.len() - trimmed.len()) as u32 + 1;
+        let line_no = idx as u32 + 1;
+
+        if let Some(after_hash) = trimmed.strip_prefix("#[") {
+            if let Some(rest) = after_hash
+                .strip_prefix("preview")
+                .or_else(|| after_hash.strip_prefix("mirui::preview"))
+                .or_else(|| after_hash.strip_prefix("mirui::prelude::preview"))
+            {
+                let rest = rest.trim_start();
+                if rest.starts_with(']') {
+                    pending.push((line_no, col, PreviewAttrSpec::default()));
+                    continue;
+                }
+                if let Some(inner_start) = rest.strip_prefix('(')
+                    && let Some(end) = inner_start.rfind(")]")
+                {
+                    let inner = &inner_start[..end];
+                    let spec = inner
+                        .parse::<TokenStream>()
+                        .ok()
+                        .and_then(|ts| parse_preview_attr(&ts).ok())
+                        .unwrap_or_default();
+                    pending.push((line_no, col, spec));
+                    continue;
+                }
+            }
+            continue;
+        }
+
+        if pending.is_empty() || trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+
+        if let Some(fn_name) = extract_fn_ident_from_line(trimmed) {
+            for (attr_line, attr_col, spec) in pending.drain(..) {
+                out.push(DiscoveredPreview {
+                    file: file.to_string(),
+                    line: attr_line,
+                    col: attr_col,
+                    fn_name: fn_name.clone(),
+                    name: spec.name.unwrap_or_else(|| fn_name.clone()),
+                    width: spec.width,
+                    height: spec.height,
+                    theme: spec.theme,
+                    locale: spec.locale,
+                    install: spec.install.map(|p| {
+                        p.segments
+                            .iter()
+                            .map(|s| s.ident.to_string())
+                            .collect::<Vec<_>>()
+                            .join("::")
+                    }),
+                });
+            }
+        } else {
+            pending.clear();
+        }
+    }
+
+    out
+}
+
+fn extract_fn_ident_from_line(trimmed: &str) -> Option<String> {
+    let mut rest = trimmed;
+    loop {
+        if let Some(r) = rest.strip_prefix("pub") {
+            let r = r.trim_start();
+            if let Some(after_vis) = r.strip_prefix('(')
+                && let Some(close) = after_vis.find(')')
+            {
+                rest = after_vis[close + 1..].trim_start();
+                continue;
+            }
+            rest = r;
+            continue;
+        }
+        if let Some(r) = rest.strip_prefix("fn ") {
+            let ident: String = r
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            return (!ident.is_empty()).then_some(ident);
+        }
+        return None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -59,6 +59,18 @@ pub struct CompiledComposeInfo {
     pub plain_params: Vec<(String, String)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompiledPreviewInfo {
+    pub name: String,
+    pub fn_name: String,
+    pub fn_idx: u16,
+    pub width: u16,
+    pub height: u16,
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub install: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CompiledScheduledInfo {
     pub name: String,
@@ -74,6 +86,7 @@ pub struct CompiledSummary {
     pub source_files: Vec<String>,
     pub models: Vec<CompiledModelInfo>,
     pub composes: Vec<CompiledComposeInfo>,
+    pub previews: Vec<CompiledPreviewInfo>,
     pub scheduled: Vec<CompiledScheduledInfo>,
     pub function_count: usize,
     pub blueprint_count: usize,
@@ -112,6 +125,7 @@ struct Lowerer {
     module_events: BTreeMap<String, module_events::ModuleEventMeta>,
     compiled_models: Vec<CompiledModelInfo>,
     compiled_composes: Vec<CompiledComposeInfo>,
+    compiled_previews: Vec<CompiledPreviewInfo>,
     compiled_scheduled: Vec<CompiledScheduledInfo>,
     fn_count: usize,
 }
@@ -131,6 +145,7 @@ impl Lowerer {
             module_events: BTreeMap::new(),
             compiled_models: Vec::new(),
             compiled_composes: Vec::new(),
+            compiled_previews: Vec::new(),
             compiled_scheduled: Vec::new(),
             fn_count: 0,
         }
@@ -616,6 +631,53 @@ impl Lowerer {
             });
         }
 
+        // 4b. Register #[preview] exports and variant metadata (all stacked variants share one fn_idx)
+        for (prefix, preview) in &program.previews {
+            self.capabilities = self.capabilities.union(CapabilityMask::UI_TREE);
+            let name = preview.name.to_string();
+            let export_name = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}::{name}")
+            };
+            let fn_idx = self.typed_compose(&export_name).ok_or_else(|| {
+                CompileError::Unsupported {
+                    detail: format!(
+                        "`#[preview]` `{export_name}` was not lowered by the typed pipeline"
+                    ),
+                }
+                .at(preview.name.span(), prefix)
+            })?;
+            self.builder.add_export(
+                ExportKind::Preview,
+                &export_name,
+                fn_idx,
+                fnv1a64(export_name.as_bytes()),
+            );
+            for variant in &preview.variants {
+                self.builder.add_preview(
+                    &variant.name,
+                    &export_name,
+                    fn_idx,
+                    variant.width,
+                    variant.height,
+                    variant.theme.as_deref(),
+                    variant.locale.as_deref(),
+                    variant.install.as_deref(),
+                );
+                self.compiled_previews.push(CompiledPreviewInfo {
+                    name: variant.name.clone(),
+                    fn_name: export_name.clone(),
+                    fn_idx,
+                    width: variant.width,
+                    height: variant.height,
+                    theme: variant.theme.clone(),
+                    locale: variant.locale.clone(),
+                    install: variant.install.clone(),
+                });
+            }
+        }
+
         // 5. Register animations, systems, timers, and installers
         for (prefix, animation) in &program.animates {
             self.lower_animation(prefix, animation)
@@ -670,6 +732,7 @@ impl Lowerer {
             source_files: source_files.to_vec(),
             models: self.compiled_models,
             composes: self.compiled_composes,
+            previews: self.compiled_previews,
             scheduled: self.compiled_scheduled,
             function_count: self.fn_count,
             blueprint_count: usize::from(self.builder.next_blueprint()),

@@ -97,6 +97,19 @@ impl ModuleHandle {
         self.id
     }
 
+    /// Return all `#[preview(...)]` descriptors exported by this loaded module.
+    pub fn previews(&self) -> Vec<crate::resources::PreviewSummary> {
+        self.live
+            .borrow()
+            .as_ref()
+            .and_then(|module| {
+                module
+                    .view()
+                    .map(crate::resources::PreviewSummary::from_view)
+            })
+            .unwrap_or_default()
+    }
+
     /// Mount an exported compose entry in the owning application.
     pub fn mount<E: Into<Cow<'static, str>>>(
         &self,

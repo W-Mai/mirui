@@ -135,16 +135,30 @@ pub fn check_source_with_file_check<E>(
     root_text: &str,
     loader: &mut dyn crate::hir::SourceLoader,
     catalog: &dyn ApiCatalog,
+    check_file: impl FnMut(&str, &syn::File) -> Result<(), E>,
+) -> Result<FrontendOutput, E> {
+    check_source_with_options(root_path, root_text, loader, catalog, false, check_file)
+}
+
+/// Same as [`check_source_with_file_check`], optionally stripping `#[preview]` functions
+/// before HIR lowering and type checking.
+pub fn check_source_with_options<E>(
+    root_path: &str,
+    root_text: &str,
+    loader: &mut dyn crate::hir::SourceLoader,
+    catalog: &dyn ApiCatalog,
+    strip_previews: bool,
     mut check_file: impl FnMut(&str, &syn::File) -> Result<(), E>,
 ) -> Result<FrontendOutput, E> {
     let mut diagnostics = Diagnostics::default();
     let described = cached_described(catalog);
-    let krate = Crate::build_with_file_check(
+    let krate = Crate::build_with_options(
         root_path,
         root_text,
         loader,
         &described,
         &mut diagnostics,
+        strip_previews,
         &mut check_file,
     )?;
     let program = check_crate_with_file_check(&krate, catalog, &mut diagnostics, &mut check_file)?;

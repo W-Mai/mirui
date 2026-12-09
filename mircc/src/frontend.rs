@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use miril::hir::{FsLoader, SourceLoader, VirtualLoader};
-use miril::infer::{FrontendOutput, check_source_with_file_check};
+use miril::infer::{FrontendOutput, check_source_with_options};
 use miril::thir::Program;
 use mirui::api::{ApiDescription, NativeApi};
 
@@ -66,6 +66,15 @@ pub(crate) fn check_with_file_check(
     apis: &[&'static ApiDescription],
     check_file: impl FnMut(&str, &syn::File) -> Result<(), CompileError>,
 ) -> Result<FrontendOutput, CompileError> {
+    check_with_options(input, apis, false, check_file)
+}
+
+pub(crate) fn check_with_options(
+    input: &Input<'_>,
+    apis: &[&'static ApiDescription],
+    strip_previews: bool,
+    check_file: impl FnMut(&str, &syn::File) -> Result<(), CompileError>,
+) -> Result<FrontendOutput, CompileError> {
     let catalog = crate::const_native::ConstCatalog::new(apis);
     match input {
         Input::File(path) => {
@@ -74,35 +83,62 @@ pub(crate) fn check_with_file_check(
                 message: e.to_string(),
             })?;
             let mut loader = FsLoader;
-            check_source_with_file_check(
+            check_source_with_options(
                 &path.display().to_string(),
                 &text,
                 &mut loader as &mut dyn SourceLoader,
                 &catalog,
+                strip_previews,
                 check_file,
             )
         }
         Input::Text { path, text } => {
             let mut loader = FsLoader;
-            check_source_with_file_check(
+            check_source_with_options(
                 &path.display().to_string(),
                 text,
                 &mut loader as &mut dyn SourceLoader,
                 &catalog,
+                strip_previews,
                 check_file,
             )
         }
         Input::Virtual { root, submodules } => {
             let mut loader = VirtualLoader(submodules);
-            check_source_with_file_check("lib.rs", root, &mut loader, &catalog, check_file)
+            check_source_with_options(
+                "lib.rs",
+                root,
+                &mut loader,
+                &catalog,
+                strip_previews,
+                check_file,
+            )
         }
     }
 }
 
 pub(crate) fn diagnostics_error(out: &FrontendOutput) -> CompileError {
+    let items = out
+        .diagnostics
+        .iter()
+        .map(|d| crate::error::StructuredDiagnostic {
+            file: out.sources.path(d.span.file).to_string(),
+            line: d.span.line.max(1),
+            col: d.span.col.max(1),
+            severity: match d.severity {
+                miril::diag::Severity::Error => "error",
+                miril::diag::Severity::Warning => "warning",
+            },
+            code: d.code.as_str().to_string(),
+            message: d.message.clone(),
+            notes: d.notes.clone(),
+            help: d.help.clone(),
+        })
+        .collect();
     CompileError::Diagnostics {
         count: out.diagnostics.error_count(),
         rendered: out.diagnostics.render(&out.sources),
+        items,
     }
 }
 

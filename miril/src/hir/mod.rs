@@ -362,6 +362,21 @@ impl Crate {
         diags: &mut Diagnostics,
         check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
     ) -> Result<Self, E> {
+        Self::build_with_options(
+            root_path, root_text, loader, described, diags, false, check_file,
+        )
+    }
+
+    /// Build from a root file with optional `#[preview]` stripping for production bundles.
+    pub fn build_with_options<E>(
+        root_path: &str,
+        root_text: &str,
+        loader: &mut dyn SourceLoader,
+        described: &system::Described,
+        diags: &mut Diagnostics,
+        strip_previews: bool,
+        check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
+    ) -> Result<Self, E> {
         let mut sources = SourceMap::default();
         let mut includes = include::Includes::new();
         let mut externals: BTreeMap<String, ExternalMod> = BTreeMap::new();
@@ -383,6 +398,9 @@ impl Crate {
         let mut root_items = match syn::parse_file(root_text) {
             Ok(mut parsed) => {
                 cfg::strip(&mut parsed);
+                if strip_previews {
+                    cfg::strip_previews(&mut parsed);
+                }
                 check_file(root_path, &parsed)?;
                 include::collect(&parsed, root_file, root_path, loader, &mut includes);
                 load_external_mods(
@@ -395,6 +413,7 @@ impl Crate {
                     &mut includes,
                     &mut externals,
                     &mut visited_paths,
+                    strip_previews,
                     check_file,
                     0,
                 )?;
@@ -428,6 +447,7 @@ impl Crate {
             &mut macro_scopes,
             &mut macro_budget,
             diags,
+            strip_previews,
             check_file,
             0,
         )?;
@@ -659,6 +679,7 @@ fn load_external_mods<E>(
     includes: &mut include::Includes,
     externals: &mut BTreeMap<String, ExternalMod>,
     visited_paths: &mut BTreeSet<String>,
+    strip_previews: bool,
     check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
     depth: u32,
 ) -> Result<(), E> {
@@ -681,6 +702,7 @@ fn load_external_mods<E>(
                 includes,
                 externals,
                 visited_paths,
+                strip_previews,
                 check_file,
                 depth + 1,
             )?;
@@ -702,6 +724,9 @@ fn load_external_mods<E>(
             match syn::parse_file(&sub_text) {
                 Ok(mut sub_parsed) => {
                     cfg::strip(&mut sub_parsed);
+                    if strip_previews {
+                        cfg::strip_previews(&mut sub_parsed);
+                    }
                     check_file(&sub_path, &sub_parsed)?;
                     include::collect(&sub_parsed, sub_file, &sub_path, loader, includes);
                     load_external_mods(
@@ -714,6 +739,7 @@ fn load_external_mods<E>(
                         includes,
                         externals,
                         visited_paths,
+                        strip_previews,
                         check_file,
                         depth + 1,
                     )?;
@@ -760,6 +786,7 @@ fn expand_module_macros<E>(
     macro_scopes: &mut macros::MacroScopes,
     budget: &mut macros::MacroBudget,
     diags: &mut Diagnostics,
+    strip_previews: bool,
     check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
     depth: u32,
 ) -> Result<(), E> {
@@ -808,6 +835,9 @@ fn expand_module_macros<E>(
                                 items: expanded_items,
                             };
                             cfg::strip(&mut temp);
+                            if strip_previews {
+                                cfg::strip_previews(&mut temp);
+                            }
                             check_file(file_path, &temp)?;
                             include::collect(&temp, file, file_path, loader, includes);
                             load_external_mods(
@@ -820,6 +850,7 @@ fn expand_module_macros<E>(
                                 includes,
                                 externals,
                                 visited_paths,
+                                strip_previews,
                                 check_file,
                                 depth + 1,
                             )?;
@@ -838,6 +869,7 @@ fn expand_module_macros<E>(
                                 macro_scopes,
                                 budget,
                                 diags,
+                                strip_previews,
                                 check_file,
                                 depth + 1,
                             )?;
@@ -871,6 +903,7 @@ fn expand_module_macros<E>(
                         macro_scopes,
                         budget,
                         diags,
+                        strip_previews,
                         check_file,
                         depth,
                     )?;
@@ -894,6 +927,7 @@ fn expand_module_macros<E>(
                         macro_scopes,
                         budget,
                         diags,
+                        strip_previews,
                         check_file,
                         depth,
                     );
@@ -1065,6 +1099,7 @@ fn is_public(vis: &syn::Visibility) -> bool {
 
 const ROLE_ATTRS: &[&str] = &[
     "compose",
+    "preview",
     "system",
     "event",
     "timer",
@@ -1493,7 +1528,7 @@ impl Builder<'_> {
                         None => (f, false),
                     };
                 let has_catalog = !self.described.widgets.is_empty();
-                let is_compose = has_attr(&f.attrs, "compose");
+                let is_compose = has_attr(&f.attrs, "compose") || has_attr(&f.attrs, "preview");
                 let is_scheduled_role = has_attr(&f.attrs, "system")
                     || has_attr(&f.attrs, "timer")
                     || has_attr(&f.attrs, "event");

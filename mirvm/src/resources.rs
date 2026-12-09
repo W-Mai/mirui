@@ -92,6 +92,47 @@ impl From<Rc<[u8]>> for ModuleBytes {
 }
 
 /// Lightweight metadata probed from a `.mirx` `ChunkType::MODULE` payload
+/// Decoded summary of one `#[preview(...)]` variant in a loaded module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewSummary {
+    pub name: String,
+    pub fn_name: String,
+    pub fn_idx: u16,
+    pub width: u16,
+    pub height: u16,
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub install: Option<String>,
+}
+
+impl PreviewSummary {
+    pub fn from_view(view: ModuleView<'_>) -> Vec<Self> {
+        view.iter_previews()
+            .filter_map(|desc| {
+                let name = view.get_str(desc.name_str_idx)?;
+                let fn_name = view.get_str(desc.fn_name_str_idx)?;
+                let opt_str = |idx: u16| {
+                    if idx == crate::format::PREVIEW_NONE_STR {
+                        None
+                    } else {
+                        view.get_str(idx).map(String::from)
+                    }
+                };
+                Some(Self {
+                    name: String::from(name),
+                    fn_name: String::from(fn_name),
+                    fn_idx: desc.fn_idx,
+                    width: desc.width,
+                    height: desc.height,
+                    theme: opt_str(desc.theme_str_idx),
+                    locale: opt_str(desc.locale_str_idx),
+                    install: opt_str(desc.install_str_idx),
+                })
+            })
+            .collect()
+    }
+}
+
 /// without instantiating any runtime state or assuming UI exports.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleMeta {
@@ -99,6 +140,7 @@ pub struct ModuleMeta {
     pub abi_fingerprint: u64,
     pub capabilities: CapabilityMask,
     pub composes: Vec<String>,
+    pub previews: Vec<PreviewSummary>,
     pub installs: Vec<String>,
     pub systems: Vec<String>,
     pub timers: Vec<String>,
@@ -115,6 +157,7 @@ impl ModuleMeta {
             abi_fingerprint: 0,
             capabilities: CapabilityMask::NONE,
             composes: Vec::new(),
+            previews: Vec::new(),
             installs: Vec::new(),
             systems: Vec::new(),
             timers: Vec::new(),
@@ -144,12 +187,13 @@ impl ModuleMeta {
                 ExportKind::Install => &mut installs,
                 ExportKind::System => &mut systems,
                 ExportKind::Timer => &mut timers,
-                ExportKind::Model => continue,
+                ExportKind::Model | ExportKind::Preview => continue,
             };
             if let Some(name) = view.get_str(export.name_str_idx) {
                 names.push(String::from(name));
             }
         }
+        let previews = PreviewSummary::from_view(view);
         let mut models = Vec::new();
         for model in view.iter_models().flatten() {
             if let Some(name) = view.get_str(model.name_str_idx) {
@@ -161,6 +205,7 @@ impl ModuleMeta {
             abi_fingerprint: view.abi_fingerprint,
             capabilities: view.capabilities,
             composes,
+            previews,
             installs,
             systems,
             timers,
@@ -171,9 +216,9 @@ impl ModuleMeta {
         }
     }
 
-    /// Returns `true` if the module exports at least one `#[compose]` entry.
+    /// Returns `true` if the module exports at least one `#[compose]` or `#[preview]` entry.
     pub fn has_ui(&self) -> bool {
-        !self.composes.is_empty()
+        !self.composes.is_empty() || !self.previews.is_empty()
     }
 
     pub fn has_compose(&self, name: &str) -> bool {

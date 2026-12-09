@@ -30,8 +30,9 @@ pub mod subset;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub use error::CompileError;
-pub use lower::CompiledSummary;
+pub use error::{CompileError, StructuredDiagnostic};
+pub use lower::{CompiledPreviewInfo, CompiledSummary};
+pub use miril::preview_decl::{DiscoveredPreview, discover_previews_in_str};
 
 /// Output of compiling a Rust module with [`Compiler`].
 #[derive(Debug)]
@@ -49,6 +50,7 @@ pub struct CompileOutput {
 pub struct Compiler {
     module_name: Option<String>,
     native_apis: Vec<&'static mirui_schema::api::ApiDescription>,
+    strip_previews: bool,
 }
 
 impl Compiler {
@@ -60,6 +62,12 @@ impl Compiler {
     /// Override the module namespace written into the compiled `MRVM` header.
     pub fn with_module_name(mut self, name: impl Into<String>) -> Self {
         self.module_name = Some(name.into());
+        self
+    }
+
+    /// Strip all `#[preview]` functions and metadata from compiled bytecode (for production MCU builds).
+    pub fn with_strip_previews(mut self, strip: bool) -> Self {
+        self.strip_previews = strip;
         self
     }
 
@@ -164,7 +172,12 @@ impl Compiler {
         input: frontend::Input<'_>,
     ) -> Result<CompileOutput, CompileError> {
         let apis = frontend::catalog_apis(&self.native_apis);
-        let out = frontend::check_with_file_check(&input, &apis, subset::check_file_subset)?;
+        let out = frontend::check_with_options(
+            &input,
+            &apis,
+            self.strip_previews,
+            subset::check_file_subset,
+        )?;
         let Some(typed) = out
             .program
             .as_ref()

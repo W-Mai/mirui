@@ -129,6 +129,8 @@ pub enum SectionKind {
     /// Key ordering schemas for owned `ModelMap` and `ModelSet` children, see
     /// [`ModelCollectionSchema`].
     ModelCollections = 21,
+    /// `#[preview(...)]` viewport/theme/locale metadata descriptors, see [`PreviewDesc`].
+    Previews = 22,
 }
 
 impl SectionKind {
@@ -156,6 +158,7 @@ impl SectionKind {
             19 => Self::ModuleEvents,
             20 => Self::Views,
             21 => Self::ModelCollections,
+            22 => Self::Previews,
             _ => return None,
         })
     }
@@ -1067,6 +1070,54 @@ pub enum ExportKind {
     Timer = 2,
     System = 3,
     Install = 4,
+    Preview = 5,
+}
+
+/// Sentinel string index meaning an optional [`PreviewDesc`] string field is absent.
+pub const PREVIEW_NONE_STR: u16 = u16::MAX;
+
+/// Fixed-size wire descriptor for one `#[preview(...)]` variant in [`SectionKind::Previews`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewDesc {
+    pub name_str_idx: u16,
+    pub fn_name_str_idx: u16,
+    pub fn_idx: u16,
+    pub width: u16,
+    pub height: u16,
+    pub theme_str_idx: u16,
+    pub locale_str_idx: u16,
+    pub install_str_idx: u16,
+}
+
+impl PreviewDesc {
+    pub const LEN: usize = 16;
+
+    fn encode(self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.name_str_idx.to_le_bytes());
+        out.extend_from_slice(&self.fn_name_str_idx.to_le_bytes());
+        out.extend_from_slice(&self.fn_idx.to_le_bytes());
+        out.extend_from_slice(&self.width.to_le_bytes());
+        out.extend_from_slice(&self.height.to_le_bytes());
+        out.extend_from_slice(&self.theme_str_idx.to_le_bytes());
+        out.extend_from_slice(&self.locale_str_idx.to_le_bytes());
+        out.extend_from_slice(&self.install_str_idx.to_le_bytes());
+    }
+
+    fn decode(slice: &[u8]) -> Option<Self> {
+        if slice.len() < Self::LEN {
+            return None;
+        }
+        Some(Self {
+            name_str_idx: read_u16(slice, 0)?,
+            fn_name_str_idx: read_u16(slice, 2)?,
+            fn_idx: read_u16(slice, 4)?,
+            width: read_u16(slice, 6)?,
+            height: read_u16(slice, 8)?,
+            theme_str_idx: read_u16(slice, 10)?,
+            locale_str_idx: read_u16(slice, 12)?,
+            install_str_idx: read_u16(slice, 14)?,
+        })
+    }
 }
 
 pub const TIMER_MODE_AFTER: u8 = 0;
@@ -1509,6 +1560,7 @@ pub struct ModuleView<'a> {
     module_events: &'a [u8],
     views: &'a [u8],
     model_collections: &'a [u8],
+    previews: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1952,6 +2004,7 @@ impl<'a> ModuleView<'a> {
             2 => ExportKind::Timer,
             3 => ExportKind::System,
             4 => ExportKind::Install,
+            5 => ExportKind::Preview,
             _ => return None,
         };
         Some(ExportEntry {
@@ -1960,6 +2013,61 @@ impl<'a> ModuleView<'a> {
             target_idx: read_u16(slice, 4)?,
             sig_hash: read_u64(slice, 8)?,
         })
+    }
+
+    /// Number of `#[preview(...)]` variant descriptors in [`SectionKind::Previews`].
+    pub fn preview_count(&self) -> u16 {
+        u16::try_from(self.previews.len() / PreviewDesc::LEN).unwrap_or(u16::MAX)
+    }
+
+    /// Read one [`PreviewDesc`] by index without allocating.
+    pub fn get_preview(&self, index: u16) -> Option<PreviewDesc> {
+        let off = usize::from(index).checked_mul(PreviewDesc::LEN)?;
+        let end = off.checked_add(PreviewDesc::LEN)?;
+        PreviewDesc::decode(self.previews.get(off..end)?)
+    }
+
+    /// Zero-allocation iterator over all [`PreviewDesc`] entries in this module.
+    pub fn iter_previews(&self) -> impl ExactSizeIterator<Item = PreviewDesc> + '_ {
+        let count = self.preview_count();
+        (0..count).map(|idx| self.get_preview(idx).expect("verified preview entry"))
+    }
+
+    /// Render human-readable MRVM bytecode disassembly for inspection and debugging tools.
+    pub fn disassemble(&self) -> String {
+        use core::fmt::Write as _;
+        let mut out = String::new();
+        let mod_name = self.module_name().unwrap_or("<anonymous>");
+        let _ = writeln!(
+            out,
+            "; MRVM module `{mod_name}` — {} functions, {} blueprints, {} previews",
+            self.function_count(),
+            self.blueprint_count(),
+            self.preview_count()
+        );
+        for fn_idx in 0..self.function_count() {
+            let Some(hdr) = self.get_function(fn_idx) else {
+                continue;
+            };
+            let name = self.get_str(hdr.name_str_idx).unwrap_or("<unnamed>");
+            let _ = writeln!(
+                out,
+                "\nfn #{fn_idx} `{name}` (params={}, locals={}, max_stack={}):",
+                hdr.param_slots, hdr.local_slots, hdr.max_stack
+            );
+            if let Some(code) = self.function_code(hdr) {
+                for (pc, chunk) in code.chunks_exact(4).enumerate() {
+                    if let Some(inst) = Inst::from_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) {
+                        let _ = writeln!(
+                            out,
+                            "  {:04}: {:?}  aux={} imm={}",
+                            pc, inst.op, inst.aux, inst.imm
+                        );
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub fn model_count(&self) -> u16 {
@@ -2451,6 +2559,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut module_events: &[u8] = &[];
     let mut views: &[u8] = &[];
     let mut model_collections: &[u8] = &[];
+    let mut previews: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2480,6 +2589,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             19 => module_events = slice,
             20 => views = slice,
             21 => model_collections = slice,
+            22 => previews = slice,
             _ => {}
         }
     }
@@ -2511,6 +2621,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         module_events,
         views,
         model_collections,
+        previews,
     }
 }
 
@@ -3425,6 +3536,7 @@ pub fn verify_module<'a>(
     let mut module_events: &'a [u8] = &[];
     let mut views: &'a [u8] = &[];
     let mut model_collections: &'a [u8] = &[];
+    let mut previews: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -3476,6 +3588,7 @@ pub fn verify_module<'a>(
             19 => module_events = slice,
             20 => views = slice,
             21 => model_collections = slice,
+            22 => previews = slice,
             _ => unreachable!(),
         }
     }
@@ -3496,6 +3609,11 @@ pub fn verify_module<'a>(
         return Err(VerifyError::InvalidSectionTable);
     }
     if exports.len() % 16 != 0 || u16::try_from(exports.len() / 16).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if previews.len() % PreviewDesc::LEN != 0
+        || u16::try_from(previews.len() / PreviewDesc::LEN).is_err()
+    {
         return Err(VerifyError::InvalidSectionTable);
     }
     if bundle_assets.len() % 8 != 0 || u16::try_from(bundle_assets.len() / 8).is_err() {
@@ -3549,6 +3667,7 @@ pub fn verify_module<'a>(
         module_events,
         views,
         model_collections,
+        previews,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -3896,7 +4015,7 @@ pub fn verify_module<'a>(
                 }
                 required_caps = required_caps.union(CapabilityMask::MODELS);
             }
-            ExportKind::Compose => {
+            ExportKind::Compose | ExportKind::Preview => {
                 if exp.target_idx >= fn_count {
                     return Err(VerifyError::InvalidExport { index: i });
                 }
@@ -3912,6 +4031,36 @@ pub fn verify_module<'a>(
                 }
             }
         }
+    }
+
+    // Validate SectionKind::Previews descriptors.
+    for idx in 0..view.preview_count() {
+        let desc = view.get_preview(idx).ok_or(VerifyError::Truncated)?;
+        if view.get_str(desc.name_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: desc.name_str_idx,
+            });
+        }
+        if view.get_str(desc.fn_name_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: desc.fn_name_str_idx,
+            });
+        }
+        if desc.fn_idx >= fn_count || desc.width == 0 || desc.height == 0 {
+            return Err(VerifyError::InvalidSectionTable);
+        }
+        for opt_idx in [
+            desc.theme_str_idx,
+            desc.locale_str_idx,
+            desc.install_str_idx,
+        ] {
+            if opt_idx != PREVIEW_NONE_STR && view.get_str(opt_idx).is_none() {
+                return Err(VerifyError::InvalidUtf8 {
+                    string_index: opt_idx,
+                });
+            }
+        }
+        required_caps = required_caps.union(CapabilityMask::UI_TREE);
     }
 
     let mut stack_heights: Vec<Option<u16>> = Vec::new();
@@ -4713,6 +4862,7 @@ pub struct ModuleBuilder {
     module_events: Vec<ModuleEventSchema>,
     views: Vec<ViewSchema>,
     model_collections: Vec<ModelCollectionSchema>,
+    previews: Vec<PreviewDesc>,
 }
 
 impl Default for ModuleBuilder {
@@ -4739,6 +4889,7 @@ impl Default for ModuleBuilder {
             module_events: Vec::new(),
             views: Vec::new(),
             model_collections: Vec::new(),
+            previews: Vec::new(),
         }
     }
 }
@@ -5140,6 +5291,36 @@ impl ModuleBuilder {
         });
     }
 
+    /// Record one `#[preview(...)]` variant descriptor in [`SectionKind::Previews`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_preview(
+        &mut self,
+        name: &str,
+        fn_name: &str,
+        fn_idx: u16,
+        width: u16,
+        height: u16,
+        theme: Option<&str>,
+        locale: Option<&str>,
+        install: Option<&str>,
+    ) {
+        let name_str_idx = self.add_str(name);
+        let fn_name_str_idx = self.add_str(fn_name);
+        let theme_str_idx = theme.map_or(PREVIEW_NONE_STR, |s| self.add_str(s));
+        let locale_str_idx = locale.map_or(PREVIEW_NONE_STR, |s| self.add_str(s));
+        let install_str_idx = install.map_or(PREVIEW_NONE_STR, |s| self.add_str(s));
+        self.previews.push(PreviewDesc {
+            name_str_idx,
+            fn_name_str_idx,
+            fn_idx,
+            width,
+            height,
+            theme_str_idx,
+            locale_str_idx,
+            install_str_idx,
+        });
+    }
+
     /// The index the next [`Self::add_blueprint`] returns.
     pub fn next_blueprint(&self) -> u16 {
         self.blueprints.len() as u16
@@ -5214,6 +5395,10 @@ impl ModuleBuilder {
         for desc in &self.systems {
             desc.encode(&mut systems_sec);
         }
+        let mut previews_sec = Vec::with_capacity(self.previews.len() * PreviewDesc::LEN);
+        for desc in &self.previews {
+            desc.encode(&mut previews_sec);
+        }
 
         let sections = [
             (SectionKind::Strings, strings_sec.as_slice()),
@@ -5240,6 +5425,7 @@ impl ModuleBuilder {
                 SectionKind::ModelCollections,
                 &self.encode_model_collections(),
             ),
+            (SectionKind::Previews, &previews_sec),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -5733,6 +5919,7 @@ fn reencode_module_sections(
         (SectionKind::ModuleEvents, view.module_events),
         (SectionKind::Views, views),
         (SectionKind::ModelCollections, view.model_collections),
+        (SectionKind::Previews, view.previews),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;

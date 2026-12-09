@@ -101,7 +101,7 @@ pub fn locals(items: &[Item]) -> Locals {
             locals.events.insert(name);
         }
         if let Item::Fn(f) = item
-            && super::has_attr(&f.attrs, "compose")
+            && (super::has_attr(&f.attrs, "compose") || super::has_attr(&f.attrs, "preview"))
         {
             locals.composes.insert(f.sig.ident.to_string(), f.clone());
         }

@@ -4,6 +4,19 @@ use std::fmt;
 
 use mirvm::error::VerifyError;
 
+/// Structured source diagnostic for editors, LSPs, and CLI JSON output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructuredDiagnostic {
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
+    pub severity: &'static str,
+    pub code: String,
+    pub message: String,
+    pub notes: Vec<String>,
+    pub help: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum CompileError {
     Parse {
@@ -29,10 +42,11 @@ pub enum CompileError {
         detail: String,
     },
     Verify(VerifyError),
-    /// Front-end diagnostics, already rendered with file:line:col.
+    /// Front-end diagnostics, already rendered with file:line:col and structured records.
     Diagnostics {
         count: usize,
         rendered: String,
+        items: Vec<StructuredDiagnostic>,
     },
 }
 
@@ -59,6 +73,51 @@ impl fmt::Display for CompileError {
 }
 
 impl CompileError {
+    /// Structured diagnostics suitable for editor squiggles, hover popups, and JSON export.
+    pub fn structured_diagnostics(&self) -> Vec<StructuredDiagnostic> {
+        match self {
+            Self::Diagnostics { items, .. } if !items.is_empty() => items.clone(),
+            Self::Parse { file, message } => vec![StructuredDiagnostic {
+                file: file.clone(),
+                line: 1,
+                col: 1,
+                severity: "error",
+                code: "PARSE".to_string(),
+                message: message.clone(),
+                notes: Vec::new(),
+                help: None,
+            }],
+            Self::Denylist {
+                file,
+                feature,
+                guidance,
+            } => vec![StructuredDiagnostic {
+                file: file.clone(),
+                line: 1,
+                col: 1,
+                severity: "error",
+                code: "SUBSET".to_string(),
+                message: format!("disallowed subset feature `{feature}`"),
+                notes: Vec::new(),
+                help: Some((*guidance).to_string()),
+            }],
+            other => {
+                let text = other.to_string();
+                let (line, col) = extract_line_col(&text).unwrap_or((1, 1));
+                vec![StructuredDiagnostic {
+                    file: "lib.rs".to_string(),
+                    line,
+                    col,
+                    severity: "error",
+                    code: "COMPILE".to_string(),
+                    message: text,
+                    notes: Vec::new(),
+                    help: None,
+                }]
+            }
+        }
+    }
+
     /// Append the source position of `span` to a diagnostic that has none yet.
     pub(crate) fn at(mut self, span: proc_macro2::Span, module: &str) -> Self {
         let start = span.start();
@@ -94,4 +153,18 @@ impl From<VerifyError> for CompileError {
     fn from(value: VerifyError) -> Self {
         Self::Verify(value)
     }
+}
+
+fn extract_line_col(msg: &str) -> Option<(u32, u32)> {
+    let idx = msg.find("(line ")?;
+    let rest = &msg[idx + 6..];
+    let comma = rest.find(", column ")?;
+    let line = rest[..comma].trim().parse::<u32>().ok()?;
+    let col_rest = &rest[comma + 9..];
+    let col_digits: String = col_rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let col = col_digits.parse::<u32>().ok().unwrap_or(1);
+    Some((line, col))
 }

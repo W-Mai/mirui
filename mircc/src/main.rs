@@ -8,10 +8,11 @@ use mirvm::{CapabilityMask, ModulePackage, inspect_mirx, inspect_mrvm};
 fn print_usage() {
     eprintln!(
         "Usage:\n  \
-         mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--extension <api.mrapi>]...\n  \
+         mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--strip-previews] [--name <module>] [--extension <api.mrapi>]...\n  \
          mircc pack <mirvm.toml> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--icu <bin>] [--cache-dir <dir>] [--no-cache] [--offline]\n  \
          mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--frames <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
          mircc check <input.rs> [--extension <api.mrapi>]...\n  \
+         mircc previews <path.rs|dir> [--json]\n  \
          mircc inspect <input.mirx|input.mrvm>\n  \
          mircc --version"
     );
@@ -28,6 +29,7 @@ fn main() -> ExitCode {
         "compile" => run_compile(&args[1..]),
         "pack" => run_pack(&args[1..]),
         "check" => run_check(&args[1..]),
+        "previews" => run_previews(&args[1..]),
         "inspect" => run_inspect(&args[1..]),
         "-V" | "--version" => {
             println!("mircc {}", env!("CARGO_PKG_VERSION"));
@@ -80,6 +82,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut out_mrvm: Option<PathBuf> = None;
     let mut out_bind: Option<PathBuf> = None;
     let mut no_bind = false;
+    let mut strip_previews = false;
     let mut module_name: Option<String> = None;
     let mut extensions: Vec<PathBuf> = Vec::new();
 
@@ -110,6 +113,9 @@ fn run_compile(args: &[String]) -> ExitCode {
             },
             "--no-bind" => {
                 no_bind = true;
+            }
+            "--strip-previews" => {
+                strip_previews = true;
             }
             "--name" => match take_flag_value(args, &mut i, flag) {
                 Ok(v) => module_name = Some(v.to_string()),
@@ -161,7 +167,7 @@ fn run_compile(args: &[String]) -> ExitCode {
         Some(p)
     };
 
-    let mut compiler = Compiler::new();
+    let mut compiler = Compiler::new().with_strip_previews(strip_previews);
     if let Some(name) = module_name {
         compiler = compiler.with_module_name(name);
     }
@@ -556,4 +562,146 @@ fn run_inspect(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_previews(args: &[String]) -> ExitCode {
+    let mut target: Option<&str> = None;
+    let mut as_json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => as_json = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("unknown option `{flag}`");
+                return ExitCode::FAILURE;
+            }
+            path => {
+                if target.replace(path).is_some() {
+                    eprintln!("mircc previews accepts a single <path.rs|dir>");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+    }
+    let Some(target) = target else {
+        eprintln!("mircc previews requires <path.rs|dir>");
+        return ExitCode::FAILURE;
+    };
+    let mut files = Vec::new();
+    collect_rs_files(Path::new(target), &mut files);
+    files.sort();
+
+    let mut discovered = Vec::new();
+    for path in files {
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let display = path.display().to_string();
+        discovered.extend(mircc::discover_previews_in_str(&display, &source));
+    }
+
+    if as_json {
+        println!("{}", format_previews_json(&discovered));
+    } else if discovered.is_empty() {
+        println!("No #[preview] declarations found.");
+    } else {
+        for item in &discovered {
+            println!(
+                "{}:{}:{}  {}  \"{}\"  {}x{}{}{}",
+                item.file,
+                item.line,
+                item.col,
+                item.fn_name,
+                item.name,
+                item.width,
+                item.height,
+                item.theme
+                    .as_deref()
+                    .map(|t| format!("  theme={t}"))
+                    .unwrap_or_default(),
+                item.locale
+                    .as_deref()
+                    .map(|l| format!("  locale={l}"))
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn collect_rs_files(path: &Path, out: &mut Vec<PathBuf>) {
+    if path.is_file() {
+        out.push(path.to_path_buf());
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let child = entry.path();
+        if child.is_dir() {
+            let skip = child
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| matches!(n, "target" | ".git" | "node_modules"));
+            if !skip {
+                collect_rs_files(&child, out);
+            }
+        } else if child.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(child);
+        }
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_opt_str(val: Option<&str>) -> String {
+    match val {
+        Some(s) => json_escape(s),
+        None => "null".to_string(),
+    }
+}
+
+fn format_previews_json(items: &[mircc::DiscoveredPreview]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("[");
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"file\":{},\"line\":{},\"col\":{},\"fn_name\":{},\"name\":{},\"width\":{},\"height\":{},\"theme\":{},\"locale\":{},\"install\":{}}}",
+            json_escape(&item.file),
+            item.line,
+            item.col,
+            json_escape(&item.fn_name),
+            json_escape(&item.name),
+            item.width,
+            item.height,
+            json_opt_str(item.theme.as_deref()),
+            json_opt_str(item.locale.as_deref()),
+            json_opt_str(item.install.as_deref()),
+        );
+    }
+    out.push(']');
+    out
 }

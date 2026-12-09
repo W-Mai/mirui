@@ -98,6 +98,25 @@ pub struct ComponentStructIr {
     pub fields: syn::Fields,
 }
 
+/// One `#[preview(...)]` variant attached to a preview function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewVariantIr {
+    pub name: String,
+    pub width: u16,
+    pub height: u16,
+    pub theme: Option<String>,
+    pub locale: Option<String>,
+    pub install: Option<String>,
+}
+
+/// Preview function with one or more stacked `#[preview(...)]` variants.
+#[derive(Clone)]
+pub struct PreviewFnIr {
+    pub name: Ident,
+    pub params: Vec<ComposeParamIr>,
+    pub variants: Vec<PreviewVariantIr>,
+}
+
 /// Structural module metadata collected during the single HIR parse pass
 /// for bytecode lowering (`mircc::lower`).
 #[derive(Clone, Default)]
@@ -112,6 +131,7 @@ pub struct ProgramMeta {
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<(String, ComposeFnIr)>,
+    pub previews: Vec<(String, PreviewFnIr)>,
     pub animates: Vec<(String, AnimateFnIr)>,
     pub systems: Vec<(String, SystemFnIr)>,
     pub timers: Vec<(String, TimerFnIr)>,
@@ -200,6 +220,45 @@ impl ProgramMeta {
                     validate_compose_declaration(item_fn)?;
                     self.composes
                         .push((prefix.to_string(), parse_compose_fn(item_fn, exported)?));
+                } else if item_fn
+                    .attrs
+                    .iter()
+                    .any(crate::preview_decl::is_preview_attr)
+                {
+                    crate::preview_decl::validate_preview_signature(item_fn)?;
+                    let fn_name_str = item_fn.sig.ident.to_string();
+                    let mut variants = Vec::new();
+                    for attr in item_fn
+                        .attrs
+                        .iter()
+                        .filter(|a| crate::preview_decl::is_preview_attr(a))
+                    {
+                        let spec =
+                            crate::preview_decl::parse_preview_attr(&attribute_arguments(attr))?;
+                        variants.push(PreviewVariantIr {
+                            name: spec.name.unwrap_or_else(|| fn_name_str.clone()),
+                            width: spec.width,
+                            height: spec.height,
+                            theme: spec.theme,
+                            locale: spec.locale,
+                            install: spec.install.map(|p| {
+                                p.segments
+                                    .iter()
+                                    .map(|s| s.ident.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("::")
+                            }),
+                        });
+                    }
+                    let parsed = parse_compose_fn(item_fn, true)?;
+                    self.previews.push((
+                        prefix.to_string(),
+                        PreviewFnIr {
+                            name: parsed.name,
+                            params: parsed.params,
+                            variants,
+                        },
+                    ));
                 } else if let Some(timer_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "timer"))
                 {
                     self.timers
@@ -385,7 +444,7 @@ fn check_declaration_target(item: &Item) -> syn::Result<()> {
             continue;
         };
         let target = match name.as_str() {
-            "compose" | "system" | "timer" | "install" | "animate" => {
+            "compose" | "preview" | "system" | "timer" | "install" | "animate" => {
                 (!matches!(item, Item::Fn(_))).then_some("a function")
             }
             // `#[event] struct` declares the module's own event type.

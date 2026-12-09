@@ -3372,6 +3372,13 @@ impl VmRuntime {
         .unwrap_or(false)
     }
 
+    /// Return all `#[preview(...)]` descriptors exported by a loaded module.
+    pub fn module_previews(&self, module_id: ModuleId) -> Vec<crate::resources::PreviewSummary> {
+        self.get_module(module_id)
+            .map(|loaded| crate::resources::PreviewSummary::from_view(loaded.view()))
+            .unwrap_or_default()
+    }
+
     fn load_module_inner(
         &mut self,
         world: &mut World,
@@ -3430,7 +3437,10 @@ impl VmRuntime {
 
         for i in 0..view.export_count() {
             if let Some(exp) = view.get_export(i)
-                && exp.kind == crate::format::ExportKind::Compose
+                && matches!(
+                    exp.kind,
+                    crate::format::ExportKind::Compose | crate::format::ExportKind::Preview
+                )
                 && let Some(ename) = view.get_str(exp.name_str_idx)
             {
                 self.registry.register_module_compose(&namespace, ename, id);
@@ -3925,7 +3935,10 @@ impl VmRuntime {
         self.registry.unregister_module_exports(module_id);
         for i in 0..new_view.export_count() {
             if let Some(exp) = new_view.get_export(i)
-                && exp.kind == crate::format::ExportKind::Compose
+                && matches!(
+                    exp.kind,
+                    crate::format::ExportKind::Compose | crate::format::ExportKind::Preview
+                )
                 && let Some(ename) = new_view.get_str(exp.name_str_idx)
             {
                 self.registry
@@ -4085,7 +4098,10 @@ impl VmRuntime {
             let restored_view = self.modules[mod_pos].view();
             for i in 0..restored_view.export_count() {
                 if let Some(exp) = restored_view.get_export(i)
-                    && exp.kind == crate::format::ExportKind::Compose
+                    && matches!(
+                        exp.kind,
+                        crate::format::ExportKind::Compose | crate::format::ExportKind::Preview
+                    )
                     && let Some(ename) = restored_view.get_str(exp.name_str_idx)
                 {
                     self.registry

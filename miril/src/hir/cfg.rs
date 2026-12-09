@@ -14,6 +14,34 @@ pub fn strip(file: &mut syn::File) {
     Strip.visit_file_mut(file);
 }
 
+/// Remove all `#[preview(...)]` functions from `file` (used for `--strip-previews` production builds).
+pub fn strip_previews(file: &mut syn::File) {
+    StripPreviews.visit_file_mut(file);
+}
+
+struct StripPreviews;
+
+impl VisitMut for StripPreviews {
+    fn visit_file_mut(&mut self, file: &mut syn::File) {
+        file.items.retain(|item| !is_preview_fn(item));
+        visit_mut::visit_file_mut(self, file);
+    }
+
+    fn visit_item_mod_mut(&mut self, module: &mut syn::ItemMod) {
+        if let Some((_, items)) = &mut module.content {
+            items.retain(|item| !is_preview_fn(item));
+        }
+        visit_mut::visit_item_mod_mut(self, module);
+    }
+}
+
+fn is_preview_fn(item: &Item) -> bool {
+    matches!(
+        item,
+        Item::Fn(func) if func.attrs.iter().any(crate::preview_decl::is_preview_attr)
+    )
+}
+
 struct Strip;
 
 fn retain_punctuated<T, P: Default>(list: &mut Punctuated<T, P>, mut keep: impl FnMut(&T) -> bool) {
