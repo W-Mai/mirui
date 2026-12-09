@@ -1568,14 +1568,21 @@ fn bench_9_adversarial_traps() {
         .insert_resource(VmRuntime::new().with_vm_limits(limits));
     let id = app.load_module(&module).expect("load").id();
 
+    // Warm up each trap path outside measure_allocs so one-time runtime
+    // high-water buffer allocations (vstack, call_stack, heap Vec) are
+    // separated from per-trap leak detection over 500 steady-state traps.
+    for _ in 0..50 {
+        let err = VmRuntime::call_named(&mut app.world, id, "spin_forever", &[]).unwrap_err();
+        assert!(matches!(err, VmError::OutOfFuel), "got {err:?}");
+    }
     let (fuel_stats, fuel_allocs) = measure_allocs(|| {
-        bench_latency(10, 300, || {
+        bench_latency(0, 500, || {
             let err = VmRuntime::call_named(&mut app.world, id, "spin_forever", &[]).unwrap_err();
             assert!(matches!(err, VmError::OutOfFuel), "got {err:?}");
         })
     });
     print_row(
-        "trap: OutOfFuel (10k fuel)",
+        "trap: OutOfFuel (10k fuel, 500x)",
         fuel_stats,
         &format!(
             "net_live={:+} ({:+}B)",
@@ -1583,8 +1590,19 @@ fn bench_9_adversarial_traps() {
         ),
     );
 
+    for _ in 0..50 {
+        let err =
+            VmRuntime::call_named(&mut app.world, id, "oob_read", &[Val::u32(99)]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                VmError::Trap(ref info) if matches!(info.code, TrapCode::OutOfBounds { .. })
+            ),
+            "got {err:?}"
+        );
+    }
     let (oob_stats, oob_allocs) = measure_allocs(|| {
-        bench_latency(10, 500, || {
+        bench_latency(0, 500, || {
             let err =
                 VmRuntime::call_named(&mut app.world, id, "oob_read", &[Val::u32(99)]).unwrap_err();
             assert!(
@@ -1597,7 +1615,7 @@ fn bench_9_adversarial_traps() {
         })
     });
     print_row(
-        "trap: OutOfBounds",
+        "trap: OutOfBounds (500x)",
         oob_stats,
         &format!(
             "net_live={:+} ({:+}B)",
@@ -1605,8 +1623,19 @@ fn bench_9_adversarial_traps() {
         ),
     );
 
+    for _ in 0..50 {
+        let err = VmRuntime::call_named(&mut app.world, id, "blow_heap", &[Val::u32(100_000)])
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                VmError::Trap(ref info) if matches!(info.code, TrapCode::HeapBudget)
+            ),
+            "got {err:?}"
+        );
+    }
     let (heap_stats, heap_allocs) = measure_allocs(|| {
-        bench_latency(10, 300, || {
+        bench_latency(0, 500, || {
             let err = VmRuntime::call_named(&mut app.world, id, "blow_heap", &[Val::u32(100_000)])
                 .unwrap_err();
             assert!(
@@ -1619,7 +1648,7 @@ fn bench_9_adversarial_traps() {
         })
     });
     print_row(
-        "trap: HeapBudget (4KB cap)",
+        "trap: HeapBudget (4KB cap, 500x)",
         heap_stats,
         &format!(
             "net_live={:+} ({:+}B)",
