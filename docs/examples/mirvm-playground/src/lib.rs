@@ -11,16 +11,25 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent};
+use mirui_sprite_stack::SpriteStackApi;
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module};
 use mirvm::{
     BundleFont, CapabilityMask, MirvmAppExt, ModelSlotId, Module, ModuleId, ModulePackage,
     ModuleResourcesPlugin, Val, VmRuntime, mount,
 };
 
+pub(crate) mod flight_stage;
 mod palette;
 pub mod presets;
 #[cfg(target_arch = "wasm32")]
 mod web;
+
+pub(crate) fn playground_compiler() -> Compiler {
+    Compiler::new()
+        .with_module_name("playground")
+        .with_api(SpriteStackApi::description())
+        .with_api(flight_stage::PlaygroundFlightApi::description())
+}
 
 const UI_FONT_MIRX: &[u8] = include_bytes!("../../../../src/gallery/demos/assets/ui_geist.mirx");
 const FALLBACK_CJK_MIRX: &[u8] =
@@ -555,9 +564,9 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         fonts.add_static(FontToken::FALLBACK, fallback_font);
         app.with_fonts(fonts);
         app.add_resource(MonoClock::manual(0));
+        flight_stage::install_flight_stage(&mut app)?;
 
-        let initial_out = Compiler::new()
-            .with_module_name("playground")
+        let initial_out = playground_compiler()
             .compile_str(presets::TELEMETRY_HUD)
             .map_err(|err| err.to_string())?;
         let disasm = verify_module(&initial_out.mrvm_bytes, &VerifyLimits::default())
@@ -576,6 +585,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         let observed_sync = Rc::clone(&pending.sync);
         app.add_plugin(
             ModuleResourcesPlugin::new()
+                .with_native_api::<SpriteStackApi>()
+                .with_native_api::<flight_stage::PlaygroundFlightApi>()
                 .with_byte_loader(move |token| {
                     if token != "playground" {
                         return None;
@@ -705,10 +716,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         theme: BundleTheme,
         elapsed_ms: f64,
     ) -> CompileReport {
-        let compiled = match Compiler::new()
-            .with_module_name("playground")
-            .compile_str(source)
-        {
+        let compiled = match playground_compiler().compile_str(source) {
             Ok(out) => out,
             Err(err) => {
                 let diags = err.structured_diagnostics();
@@ -1695,36 +1703,45 @@ fn parse_vm_val_like(prev: Val, raw: &str) -> Option<Val> {
     }
 }
 
-/// Auto-generated editor completion & color swatch catalog derived from `Mirui::description()`.
+/// Auto-generated editor completion & color swatch catalog derived from `Mirui` + `SpriteStackApi`.
 pub fn api_catalog_json() -> String {
-    let api = mirui::api::Mirui::description();
+    let apis = [
+        mirui::api::Mirui::description(),
+        SpriteStackApi::description(),
+        flight_stage::PlaygroundFlightApi::description(),
+    ];
     let dark = palette::studio(true);
     let light = palette::studio(false);
 
     let mut out = String::with_capacity(4096);
     out.push_str("{\"widgets\":[");
-    for (i, w) in api.widgets.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"name\":");
-        push_json_str(&mut out, w.name);
-        out.push_str(",\"props\":[");
-        for (pi, p) in w.props.iter().enumerate() {
-            if pi > 0 {
+    let mut first_widget = true;
+    for api in &apis {
+        for w in api.widgets {
+            if !first_widget {
                 out.push(',');
             }
-            push_json_str(&mut out, p.name);
-        }
-        out.push_str("],\"events\":[");
-        for (ei, e) in w.events.iter().enumerate() {
-            if ei > 0 {
-                out.push(',');
+            first_widget = false;
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, w.name);
+            out.push_str(",\"props\":[");
+            for (pi, p) in w.props.iter().enumerate() {
+                if pi > 0 {
+                    out.push(',');
+                }
+                push_json_str(&mut out, p.name);
             }
-            push_json_str(&mut out, e);
+            out.push_str("],\"events\":[");
+            for (ei, e) in w.events.iter().enumerate() {
+                if ei > 0 {
+                    out.push(',');
+                }
+                push_json_str(&mut out, e);
+            }
+            out.push_str("]}");
         }
-        out.push_str("]}");
     }
+    let api = apis[0];
     out.push_str("],\"common_props\":[");
     for (i, p) in api.common_props.iter().enumerate() {
         if i > 0 {
@@ -1815,6 +1832,13 @@ pub fn render_preview_variant_rgba(
         app.with_fonts(fonts);
     }
     app.add_resource(MonoClock::manual(0));
+    flight_stage::install_flight_stage(&mut app)?;
+    let vm_runtime = VmRuntime::new()
+        .with_native_api::<SpriteStackApi>()
+        .map_err(|e| format!("{e:?}"))?
+        .with_native_api::<flight_stage::PlaygroundFlightApi>()
+        .map_err(|e| format!("{e:?}"))?;
+    app.add_resource(vm_runtime);
     if let Some(tag) = preview.locale.as_deref() {
         app.set_locale(Locale::from_tag(tag).unwrap_or(Locale::EnUs));
     }
@@ -1830,7 +1854,8 @@ pub fn render_preview_variant_rgba(
     let _ = VmRuntime::install_scheduler_exports(&mut app, handle.id());
     let root = app.spawn_root().id();
     app.compose(root, handle.mount(preview.fn_name.clone()));
-    // Step 1 mounts & resolves layout ComputedRect; Step 2 runs paint/theme systems (Canvas, Glass, Nearby).
+    // Step 1 mounts & populates flight stage; Step 2 binds StackViewport & runs animation/paint; Step 3 paints 2.5D scene.
+    app.step();
     app.step();
     app.step();
     let tex = app
@@ -2566,10 +2591,20 @@ mod tests {
                     );
                 }
                 "flight_pid" => {
+                    let vp_count = host
+                        .app
+                        .world
+                        .query::<mirui_sprite_stack::StackViewport>()
+                        .iter()
+                        .count();
+                    assert_eq!(
+                        vp_count, 1,
+                        "`flight_pid` should mount 1 live 2.5D StackViewport"
+                    );
                     let canvas_count = host.app.world.query::<Canvas>().iter().count();
                     assert_eq!(
-                        canvas_count, 2,
-                        "`flight_pid` should mount 2 live Canvas instruments"
+                        canvas_count, 1,
+                        "`flight_pid` should mount 1 live PID oscilloscope Canvas"
                     );
                     let total_ops: usize = host
                         .app
@@ -2579,8 +2614,8 @@ mod tests {
                         .map(|(_, c)| c.ops.len())
                         .sum();
                     assert!(
-                        total_ops >= 20,
-                        "`flight_pid` should paint horizon & PID curve ops, got {total_ops}"
+                        total_ops >= 15,
+                        "`flight_pid` should paint PID curve ops, got {total_ops}"
                     );
                 }
                 "orbit_console" | "three_body" => {

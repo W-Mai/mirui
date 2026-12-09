@@ -9,6 +9,7 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 mirui = { path = "../../..", features = ["std"] }
+mirui-sprite-stack = { path = "../../../extensions/sprite-stack", features = ["widget"] }
 mirvm = { path = "../../../mirvm", features = ["std"] }
 mircc = { path = "../../../mircc", default-features = false }
 mirx = { path = "../../../mirx" }
