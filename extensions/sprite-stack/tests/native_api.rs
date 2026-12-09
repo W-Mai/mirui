@@ -54,6 +54,7 @@ fn description_lists_widget_props_and_value_types() {
         .iter()
         .find(|m| m.name == "HeightField")
         .expect("HeightField model");
+    assert!(height_field.constructors.iter().any(|c| c.name == "empty"));
     for method in [
         "revision",
         "grid",
@@ -61,6 +62,7 @@ fn description_lists_widget_props_and_value_types() {
         "color",
         "height_at",
         "set_cell",
+        "fill_rect",
     ] {
         assert!(
             height_field.methods.iter().any(|m| m.name == method),
@@ -68,7 +70,7 @@ fn description_lists_widget_props_and_value_types() {
         );
     }
 
-    for cmd in ["stage.attach", "stage.transfer"] {
+    for cmd in ["stage.attach", "stage.transfer", "stage.set_pose"] {
         assert!(
             desc.commands.iter().any(|c| c.name == cmd),
             "missing command {cmd}"

@@ -49,7 +49,7 @@ fn background_blur_render(bg: component!(), paint: paint!()) {
         None => return,
     };
     let format = tmp.format;
-    let bpp = usize::from(format.bytes_per_pixel());
+    let bpp = format.bytes_per_pixel();
     let (crop_x, crop_y, crop_w, crop_h) = {
         let r = Rect::new(
             Fixed::ZERO,

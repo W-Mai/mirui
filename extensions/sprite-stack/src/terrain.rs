@@ -119,7 +119,7 @@ pub struct HeightField {
     #[export(skip)]
     materials: Cow<'static, [u8]>,
     #[export(skip)]
-    colors: &'static [Color],
+    colors: Cow<'static, [Color]>,
     #[export(skip)]
     coordinate_map: Option<fn([Fixed; 2]) -> [Fixed; 2]>,
     #[export(skip)]
@@ -142,7 +142,7 @@ impl HeightField {
             max_level: levels.iter().copied().max().unwrap_or(0),
             levels,
             materials,
-            colors: &[],
+            colors: Cow::Borrowed(&[]),
             coordinate_map: None,
             revision: 0,
         })
@@ -159,7 +159,7 @@ impl HeightField {
         {
             return Err(TerrainError::InvalidMaterial);
         }
-        self.colors = colors;
+        self.colors = Cow::Borrowed(colors);
         Ok(self)
     }
 
@@ -212,6 +212,24 @@ impl HeightField {
 
 #[mirui::model]
 impl HeightField {
+    /// Create a writable height field initialized to level 0, material 0 with an owned palette.
+    pub fn empty(grid: TerrainGrid, mut colors: Vec<Color>) -> Self {
+        let [cols, rows] = grid.size;
+        let len = usize::from(cols) * usize::from(rows);
+        colors.truncate(256);
+        let levels = alloc::vec![0; len];
+        let materials = alloc::vec![0; len];
+        Self {
+            grid,
+            levels: Cow::Owned(levels),
+            max_level: 0,
+            materials: Cow::Owned(materials),
+            colors: Cow::Owned(colors),
+            coordinate_map: None,
+            revision: 0,
+        }
+    }
+
     /// Returns the shared plane index for a local point. Height and material may be sampled independently.
     pub fn address_at(&self, x: Fixed, z: Fixed) -> Option<usize> {
         let [x, z] = self.coordinate_map.map_or([x, z], |map| map([x, z]));
@@ -261,6 +279,59 @@ impl HeightField {
         }
         materials[i] = value.material;
         self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Fill an axis-aligned rectangle of cells on an owned height field.
+    #[native(no_panic = "bounds are clamped to grid.size, which matches levels and materials")]
+    pub fn fill_rect(
+        &mut self,
+        origin: [u16; 2],
+        size: [u16; 2],
+        value: TerrainCell,
+    ) -> Result<(), TerrainError> {
+        if !self.colors.is_empty() && usize::from(value.material) >= self.colors.len() {
+            return Err(TerrainError::InvalidMaterial);
+        }
+        let [cols, rows] = self.grid.size;
+        let [ox, oy] = origin;
+        let [sw, sh] = size;
+        let x0 = usize::from(ox);
+        let y0 = usize::from(oy);
+        let x1 = x0.saturating_add(usize::from(sw)).min(usize::from(cols));
+        let y1 = y0.saturating_add(usize::from(sh)).min(usize::from(rows));
+        if x0 >= x1 || y0 >= y1 {
+            return Ok(());
+        }
+        let (Cow::Owned(levels), Cow::Owned(materials)) = (&mut self.levels, &mut self.materials)
+        else {
+            return Err(TerrainError::ReadOnly);
+        };
+        let stride = usize::from(cols);
+        let mut changed = false;
+        let mut lowered_peak = false;
+        for row in y0..y1 {
+            let base = row * stride;
+            for col in x0..x1 {
+                let i = base + col;
+                if levels[i] != value.level || materials[i] != value.material {
+                    if levels[i] == self.max_level && value.level < self.max_level {
+                        lowered_peak = true;
+                    }
+                    levels[i] = value.level;
+                    materials[i] = value.material;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            if value.level > self.max_level {
+                self.max_level = value.level;
+            } else if lowered_peak {
+                self.max_level = levels.iter().copied().max().unwrap_or(0);
+            }
+            self.revision = self.revision.wrapping_add(1);
+        }
         Ok(())
     }
 }

@@ -3,19 +3,80 @@ use mirui::prelude::*;
 use mirui::types::Color;
 use mirui::ui::{ComputedRect, IgnoreHitTest};
 use mirui::ui::widgets::{BackgroundBlur, Button, Canvas, Slider, Text};
-use mirui_playground::FlightStage;
-use mirui_sprite_stack::{Camera, Pose, Resolution, StackViewport};
+use mirui_playground::FlightAssets;
+use mirui_sprite_stack::{
+    Camera, HeightField, Pose, Resolution, StackStage, StackViewport, StackVisual, TerrainCell,
+    TerrainGrid,
+};
 
 // Cascaded Flight Control System (FCS-01):
 // Outer runway guidance -> target_roll -> Inner Kp/Ki/Kd Roll PID -> sin(roll) lift -> jet_x
-// Alt+Drag camera constants or tune P/I/D live to watch wing rock, damping & lateral tracking!
+// Terrain palette, canyon HeightField, StackStage, camera & pose all compile live in mircc!
 const ACCENT: ColorToken = ColorToken::Primary;
 const SAFE_COLOR: ColorToken = ColorToken::Success;
 const WARN_COLOR: ColorToken = ColorToken::Error;
 const CAMERA_YAW_DEG: i32 = 8;
 const CAMERA_PITCH_DEG: i32 = 25;
 const CAMERA_SCALE: f32 = 1.33;
+const TERRAIN_COLS: u16 = 32;
+const TERRAIN_ROWS: u16 = 16;
+const TERRAIN_CELL_SIZE: i32 = 6;
 const STEP_SAMPLES: i32 = 22;
+
+fn terrain_palette() -> Vec<Color> {
+    vec![
+        Color::rgb(18, 42, 68),    // 0: deep ocean / river water
+        Color::rgb(26, 62, 92),    // 1: coastal shallows
+        Color::rgb(46, 54, 66),    // 2: runway asphalt
+        Color::rgb(198, 214, 234), // 3: runway centerline stripe
+        Color::rgb(245, 168, 52),  // 4: amber runway edge beacon
+        Color::rgb(34, 88, 64),    // 5: pine lowland
+        Color::rgb(48, 114, 78),   // 6: sunlit meadow / ridge
+        Color::rgb(78, 92, 108),   // 7: alpine slate rock
+        Color::rgb(112, 128, 146), // 8: high canyon crest
+        Color::rgb(218, 228, 240), // 9: snow-capped peak
+    ]
+}
+
+fn build_flight_terrain() -> HeightField {
+    let grid = TerrainGrid::repeating([TERRAIN_COLS, TERRAIN_ROWS], TERRAIN_CELL_SIZE.into())
+        .unwrap()
+        .with_elevation((-16).into(), 3.into())
+        .unwrap();
+    let mut field = HeightField::empty(grid, terrain_palette());
+    let rows = TERRAIN_ROWS;
+
+    // 1. Coastal river shallows + central runway asphalt (wraps around col 0)
+    let _ = field.fill_rect([3, 0], [1, rows], TerrainCell { level: 0, material: 1 });
+    let _ = field.fill_rect([28, 0], [1, rows], TerrainCell { level: 0, material: 1 });
+    let _ = field.fill_rect([0, 0], [3, rows], TerrainCell { level: 1, material: 2 });
+    let _ = field.fill_rect([30, 0], [2, rows], TerrainCell { level: 1, material: 2 });
+
+    // 2. Stepped canyon walls: pine foothills -> meadow -> alpine slate -> snow crests
+    let _ = field.fill_rect([6, 0], [2, rows], TerrainCell { level: 3, material: 5 });
+    let _ = field.fill_rect([24, 0], [2, rows], TerrainCell { level: 3, material: 5 });
+    let _ = field.fill_rect([8, 0], [2, rows], TerrainCell { level: 5, material: 6 });
+    let _ = field.fill_rect([22, 0], [2, rows], TerrainCell { level: 5, material: 6 });
+    let _ = field.fill_rect([10, 0], [2, rows], TerrainCell { level: 7, material: 7 });
+    let _ = field.fill_rect([20, 0], [2, rows], TerrainCell { level: 7, material: 7 });
+    let _ = field.fill_rect([12, 0], [2, rows], TerrainCell { level: 9, material: 8 });
+    let _ = field.fill_rect([18, 0], [2, rows], TerrainCell { level: 9, material: 8 });
+    let _ = field.fill_rect([14, 0], [4, rows], TerrainCell { level: 11, material: 9 });
+
+    // 3. Runway centerline dashes, amber edge beacons, and staggered canyon ridges
+    for band in 0..4 {
+        let r = (band * 4) as u16;
+        let _ = field.fill_rect([0, r], [1, 2], TerrainCell { level: 1, material: 3 });
+        let _ = field.set_cell([2, r], TerrainCell { level: 1, material: 4 });
+        let _ = field.set_cell([30, r], TerrainCell { level: 1, material: 4 });
+        let _ = field.fill_rect([7, r], [2, 2], TerrainCell { level: 5, material: 6 });
+        let _ = field.fill_rect([23, r + 2], [2, 2], TerrainCell { level: 5, material: 6 });
+        let _ = field.fill_rect([11, r + 1], [2, 2], TerrainCell { level: 9, material: 8 });
+        let _ = field.fill_rect([19, r], [2, 2], TerrainCell { level: 9, material: 8 });
+        let _ = field.fill_rect([13, r + 2], [2, 2], TerrainCell { level: 11, material: 9 });
+    }
+    field
+}
 
 const SURFACE_WELL: StylePreset = style! {
     bg_color: ColorToken::SurfaceVariant,
@@ -48,6 +109,9 @@ pub enum FlightMode {
 
 #[model(export)]
 pub struct FlightDeck {
+    // Live 2.5D scene models (owned directly by this dynamic module)
+    pub stage: model!(owned StackStage),
+    pub terrain: model!(owned HeightField),
     // Inner Attitude Roll PID gains (tuned live via sliders)
     #[observe]
     pub kp: Fixed,
@@ -99,6 +163,8 @@ pub struct FlightDeck {
 impl FlightDeck {
     pub fn new() -> Self {
         Self {
+            stage: StackStage::bounded(4).into(),
+            terrain: build_flight_terrain().into(),
             kp: 3.2.into(),
             ki: 0.4.into(),
             kd: 1.5.into(),
@@ -240,15 +306,16 @@ impl FlightDeck {
             };
         }
 
-        // Advance forward over the repeating 32x6=192-unit canyon runway
+        // Advance forward over the repeating canyon runway (TERRAIN_ROWS * TERRAIN_CELL_SIZE)
         let speed: Fixed = match self.mode {
             FlightMode::Hover => 0.78.into(),
             FlightMode::Cruise => 1.48.into(),
             FlightMode::Acro => 2.19.into(),
         };
+        let loop_len = (TERRAIN_ROWS as i32) * TERRAIN_CELL_SIZE;
         let next_z = self.flight_z + speed;
-        self.flight_z = if next_z >= 192 {
-            next_z - Fixed::from(192)
+        self.flight_z = if next_z >= loop_len {
+            next_z - Fixed::from(loop_len)
         } else {
             next_z
         };
@@ -309,6 +376,16 @@ impl FlightDeck {
 struct FlightDeckRoot;
 
 #[component]
+struct TerrainActor {
+    mounted: bool,
+}
+
+#[component]
+struct JetActor {
+    mounted: bool,
+}
+
+#[component]
 struct PidScopeCanvas;
 
 #[timer(every = 33, export)]
@@ -319,23 +396,45 @@ fn flight_tick(state: model!(FlightDeck)) {
 #[system(order = Animation, export)]
 fn drive_flight(
     state: model!(FlightDeck),
-    stage: res!(FlightStage),
+    assets: res!(FlightAssets),
     decks: query!(ComputedRect; with FlightDeckRoot;),
+    terrains: query!(Entity, mut TerrainActor),
+    jets: query!(Entity, mut JetActor),
+    commands: commands!(),
 ) {
     for rect in decks {
         if rect.0.w > 40 {
             state.set_compact(rect.0.w < 400);
         }
     }
+    let stage = state.stage();
+    for (entity, actor) in terrains {
+        if !actor.mounted {
+            actor.mounted = true;
+            commands
+                .stage(&stage)
+                .attach(entity, StackVisual::new(state.terrain()).at(Pose::default()));
+        }
+    }
     let yaw_crab = (state.vel_x() * Fixed::from(0.55))
         .clamp((-22).into(), 22.into());
-    stage.set_jet_pose(Pose {
+    let jet_pose = Pose {
         position: [state.jet_x(), state.altitude(), state.flight_z()],
         yaw: yaw_crab,
         pitch: state.pitch(),
         // StackViewport +roll tilts left wing down; negate so +roll = right wing down (+x turn)
         roll: -state.roll(),
-    });
+    };
+    for (entity, actor) in jets {
+        if !actor.mounted {
+            actor.mounted = true;
+            commands
+                .stage(&stage)
+                .attach(entity, StackVisual::new(assets.jet()).at(jet_pose));
+        } else {
+            commands.stage(&stage).set_pose(entity, jet_pose);
+        }
+    }
 }
 
 #[system(order = Animation, export)]
@@ -628,11 +727,14 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) {
+                View (frame: 0) [TerrainActor { mounted: false }, IgnoreHitTest]
+                View (frame: 0) [JetActor { mounted: false }, IgnoreHitTest]
                 Row (frame: Dimension::FULL, gap: 8) {
                     if ${ !state.compact() || !state.compact_scope() } {
                         Column (height: Dimension::FULL, grow: 1.55, gap: 5) {
                             StackViewport (
                                 id: "flight_viewport",
+                                stage: ${ state.stage() },
                                 camera: ${ chase_camera(state.jet_x(), state.flight_z(), state.altitude()) },
                                 resolution: viewport_resolution(),
                                 width: Dimension::FULL,

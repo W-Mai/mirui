@@ -1,5 +1,5 @@
 use super::{Members, Membership, StackStageHandle, members};
-use crate::{StackVisual, StackVisualInput, visual::OnModelRetirement};
+use crate::{Pose, StackVisual, StackVisualInput, visual::OnModelRetirement};
 use alloc::rc::Rc;
 use mirui::{
     __macro_support::DeferredCommands,
@@ -57,6 +57,15 @@ impl StageCommands<'_, '_> {
             entity,
         });
     }
+
+    /// Update the pose of an existing stage member in place and notify the stage to redraw.
+    pub fn set_pose(&mut self, entity: Entity, pose: Pose) {
+        self.commands.enqueue(SetPose {
+            stage: self.stage.clone(),
+            entity,
+            pose,
+        });
+    }
 }
 
 /// Native command fragment exposing `stage.attach` and `stage.transfer`.
@@ -112,6 +121,33 @@ impl __native_commands_StageCommands {
         commands.stage(&stage).transfer(entity);
         Ok(())
     }
+
+    fn set_pose<A: mirui::api::NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        args: &[A::Slot],
+        out: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        use mirui::api::{ApiType, ApiValue};
+        let stage_slots = <StackStageHandle as ApiType>::SLOTS;
+        let entity_slots = <Entity as ApiType>::SLOTS;
+        let pose_slots = <Pose as ApiType>::SLOTS;
+        mirui::api::__check_slots::<A>(stage_slots + entity_slots + pose_slots, args.len())?;
+        mirui::api::__check_slots::<A>(0, out.len())?;
+        let stage = <StackStageHandle as ApiValue>::read::<A>(cx, &args[..stage_slots], 0)?;
+        let entity = <Entity as ApiValue>::read::<A>(
+            cx,
+            &args[stage_slots..stage_slots + entity_slots],
+            stage_slots,
+        )?;
+        let pose = <Pose as ApiValue>::read::<A>(
+            cx,
+            &args[stage_slots + entity_slots..],
+            stage_slots + entity_slots,
+        )?;
+        let mut commands = A::commands(cx)?;
+        commands.stage(&stage).set_pose(entity, pose);
+        Ok(())
+    }
 }
 
 impl mirui::api::NativeFragment for __native_commands_StageCommands {
@@ -157,6 +193,28 @@ impl mirui::api::NativeFragment for __native_commands_StageCommands {
             is_const: false,
             erased: &[],
         },
+        mirui::api::FnDesc {
+            name: "stage.set_pose",
+            receiver: mirui::api::Receiver::None,
+            params: &[
+                mirui::api::ParamDesc {
+                    name: "stage",
+                    ty: mirui::api::TyRef::Ref(&<StackStageHandle as mirui::api::ApiType>::TY),
+                },
+                mirui::api::ParamDesc {
+                    name: "entity",
+                    ty: <Entity as mirui::api::ApiType>::TY,
+                },
+                mirui::api::ParamDesc {
+                    name: "pose",
+                    ty: <Pose as mirui::api::ApiType>::TY,
+                },
+            ],
+            ret: mirui::api::TyRef::Unit,
+            caps: mirui::api::Caps::COMMANDS,
+            is_const: false,
+            erased: &[],
+        },
     ];
 
     fn thunks<A: mirui::api::NativeAbi>() -> &'static [mirui::api::Thunk<A>] {
@@ -164,6 +222,7 @@ impl mirui::api::NativeFragment for __native_commands_StageCommands {
             &[
                 Self::attach::<A> as mirui::api::Thunk<A>,
                 Self::transfer::<A>,
+                Self::set_pose::<A>,
             ]
         }
     }
@@ -281,6 +340,42 @@ impl DeferredOperation for Transfer {
         stage.insert(entity, owner);
         previous.publish();
         stage.publish();
+        Ok(())
+    }
+}
+
+struct SetPose {
+    stage: StackStageHandle,
+    entity: Entity,
+    pose: Pose,
+}
+
+impl DeferredOperation for SetPose {
+    fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
+        let entity = self.entity;
+        if !world.is_alive(entity) {
+            return Err(CommandCommitError::MissingTarget { entity });
+        }
+        let (stage, _) = members(&self.stage, world)?;
+        let Some(visual) = world.get_mut::<StackVisual>(entity) else {
+            return Err(CommandCommitError::MissingSource {
+                entity,
+                source: "stack stage member",
+            });
+        };
+        let Some(membership) = visual.membership.as_ref() else {
+            return Err(CommandCommitError::MissingSource {
+                entity,
+                source: "stack stage member",
+            });
+        };
+        if !Rc::ptr_eq(&stage, &membership.members) {
+            return Err(CommandCommitError::MissingSource {
+                entity,
+                source: "stack stage member",
+            });
+        }
+        visual.set_pose(self.pose);
         Ok(())
     }
 }

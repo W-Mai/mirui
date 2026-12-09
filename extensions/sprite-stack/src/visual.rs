@@ -147,6 +147,16 @@ impl StackVisual {
         self.pose
     }
 
+    /// Update the live pose of an attached visual and notify its stage to redraw.
+    pub fn set_pose(&mut self, pose: Pose) {
+        if self.pose != pose {
+            self.pose = pose;
+            if let Some(membership) = &self.membership {
+                membership.members.publish();
+            }
+        }
+    }
+
     /// Bind a visual description to the observed fields read from a registered model. Retirement removes an attached visual or despawns an entity created by the stage.
     #[native(skip)]
     pub fn from_model<H, V>(model: &H, visual: impl Fn(&H) -> V + 'static) -> StackVisualInput
