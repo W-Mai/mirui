@@ -29,6 +29,9 @@ const DEFAULT_ROT_X = -24;
 const DEFAULT_ROT_Y = 26;
 
 let draggingMode = null; // 'orbit' | 'pan'
+let activePointerId = null;
+let pointerCaptured = false;
+let downEntityId = null;
 let lastX = 0;
 let lastY = 0;
 let movedDistance = 0;
@@ -157,20 +160,27 @@ function onPointerDown(e) {
     cancelAnimationFrame(animId);
     animId = null;
   }
+  const layerEl = e.target?.closest?.('.mv3d-layer');
+  downEntityId = layerEl ? Number(layerEl.dataset.entity) : null;
   draggingMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+  activePointerId = e.pointerId;
+  pointerCaptured = false;
   lastX = e.clientX;
   lastY = e.clientY;
   movedDistance = 0;
-  e.currentTarget.setPointerCapture(e.pointerId);
 }
 
 function onPointerMove(e) {
-  if (!draggingMode) return;
+  if (!draggingMode || e.pointerId !== activePointerId) return;
   const dx = e.clientX - lastX;
   const dy = e.clientY - lastY;
   lastX = e.clientX;
   lastY = e.clientY;
   movedDistance += Math.hypot(dx, dy);
+  if (!pointerCaptured && movedDistance > 4) {
+    pointerCaptured = true;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }
   if (draggingMode === 'orbit') {
     rotY.value += dx * 0.45;
     rotX.value = Math.max(-85, Math.min(85, rotX.value - dy * 0.45));
@@ -181,10 +191,22 @@ function onPointerMove(e) {
 }
 
 function onPointerUp(e) {
-  if (!draggingMode) return;
+  if (!draggingMode || e.pointerId !== activePointerId) return;
+  const wasClick = movedDistance <= 5;
+  const clickedEntity = downEntityId;
   draggingMode = null;
-  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+  activePointerId = null;
+  downEntityId = null;
+  if (pointerCaptured && e.currentTarget.hasPointerCapture?.(e.pointerId)) {
     e.currentTarget.releasePointerCapture(e.pointerId);
+  }
+  pointerCaptured = false;
+  if (wasClick && clickedEntity != null) {
+    const node = props.nodes.find(n => n.entity === clickedEntity);
+    if (node) {
+      selectedId.value = node.entity;
+      emit('select-node', node);
+    }
   }
 }
 
@@ -192,12 +214,6 @@ function onWheel(e) {
   e.preventDefault();
   const factor = Math.exp(-e.deltaY * 0.0018);
   zoom.value = Math.max(0.35, Math.min(3.2, zoom.value * factor));
-}
-
-function onLayerClick(node) {
-  if (movedDistance > 5) return;
-  selectedId.value = node.entity;
-  emit('select-node', node);
 }
 
 onMounted(() => {
@@ -317,6 +333,7 @@ watch(() => [props.canvasWidth, props.canvasHeight], () => {
       <div
         v-for="layer in visibleLayers"
         :key="layer.entity"
+        :data-entity="layer.entity"
         class="mv3d-layer"
         :class="{
           wireframe,
@@ -335,7 +352,6 @@ watch(() => [props.canvasWidth, props.canvasHeight], () => {
         }"
         @pointerenter.stop="hoveredId = layer.entity"
         @pointerleave.stop="hoveredId === layer.entity && (hoveredId = null)"
-        @click.stop="onLayerClick(layer)"
       >
         <span
           v-if="hoveredId === layer.entity || selectedId === layer.entity"

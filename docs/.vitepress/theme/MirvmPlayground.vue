@@ -171,8 +171,8 @@ const PRESETS = [
     descZh: '热切换并保留当前 Telemetry::rpm · 支持 Alt+拖拽调数值',
     tipEn: 'Hot-swapped with live Telemetry::rpm preserved — hold Alt and drag any number, or click a ColorToken swatch to tune live.',
     tipZh: '已热切换并保留 Telemetry::rpm — 按住 Alt 拖动任意数字，或点击代码中的色块实时调色。',
-    challengeEn: 'Alt+Drag any number (like border_radius or padding) with Live mode on.',
-    challengeZh: '开启 ⚡ Live 后，按住 Alt 拖动任意数字（如 border_radius 或 padding）观察即时重绘。',
+    challengeEn: 'With auto-sync active, Alt+Drag any number (like border_radius or padding) to watch live repaint.',
+    challengeZh: '保持自动更新开启，按住 Alt 拖动任意数字（如 border_radius 或 padding）观察即时重绘。',
     code: sourceByName.TRACK_HUD,
   },
   {
@@ -1457,15 +1457,6 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="mv-btn subtle"
-            :class="{ active: autoReload }"
-            :title="zh ? '输入后 260ms 自动热重载（报错保活旧画布）' : 'Auto-reload 260ms after edits (keeps canvas alive on error)'"
-            @click="autoReload = !autoReload"
-          >
-            ⚡ Live
-          </button>
-          <button
-            type="button"
-            class="mv-btn subtle"
             :disabled="status !== 'ready'"
             :title="zh ? '切换示例模块国际化语言 (zh-CN / en-US)' : 'Toggle module i18n locale (zh-CN / en-US)'"
             @click="toggleLocale"
@@ -1499,16 +1490,40 @@ onBeforeUnmount(() => {
               <path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M3 12.5h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
-          <button
-            type="button"
-            class="mv-btn primary"
-            :disabled="status !== 'ready'"
-            :title="zh ? '立即编译并原子热重载 (⌘↵ / Ctrl+Enter)' : 'Compile & atomic hot-reload (⌘↵ / Ctrl+Enter)'"
-            @click="compileNow"
-          >
-            <span>{{ zh ? '热重载' : 'Reload' }}</span>
-            <kbd>⌘↵</kbd>
-          </button>
+
+          <!-- SwiftUI-style Auto-Sync toggle + Instant Hot-Reload split control (zero emoji!) -->
+          <div class="mv-reload-group" role="group">
+            <button
+              type="button"
+              class="mv-reload-auto"
+              :class="{ active: autoReload }"
+              :aria-pressed="autoReload"
+              :title="autoReload
+                ? (zh ? '实时预览自动同步中（编辑后 260ms 自动热更新，点击暂停为手动模式）' : 'Auto-sync active (hot-reloads 260ms after edit; click to pause)')
+                : (zh ? '已暂停自动同步（点击恢复编辑后自动热更新）' : 'Auto-sync paused (click to resume automatic hot-reload)')"
+              @click="autoReload = !autoReload"
+            >
+              <span class="mv-auto-dot" :class="{ on: autoReload }"></span>
+              <svg v-if="autoReload" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="4" y="3.2" width="2.6" height="9.6" rx="0.8" fill="currentColor" />
+                <rect x="9.4" y="3.2" width="2.6" height="9.6" rx="0.8" fill="currentColor" />
+              </svg>
+              <svg v-else width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4.5 3.2L12.5 8L4.5 12.8V3.2z" fill="currentColor" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="mv-reload-run"
+              :disabled="status !== 'ready'"
+              :title="zh ? '立即编译并原子热重载 (⌘↵ / Ctrl+Enter)' : 'Compile & atomic hot-reload (⌘↵ / Ctrl+Enter)'"
+              @click="compileNow"
+            >
+              <span>{{ zh ? '热重载' : 'Reload' }}</span>
+              <kbd>⌘↵</kbd>
+            </button>
+          </div>
+
           <button
             type="button"
             class="mv-btn subtle mv-icon-btn"
@@ -2269,6 +2284,58 @@ html.mv-lock-scroll {
 .mv-btn.warn { color: #d9534f; border-color: rgba(217, 83, 79, 0.36); }
 .mv-btn.primary { background: var(--vp-c-brand-1); border-color: var(--vp-c-brand-1); color: #fff; }
 .mv-btn kbd { padding: 1px 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); font: 600 10px/1.3 var(--font-mono); }
+
+/* SwiftUI-style Auto-Sync Play/Pause + Instant Reload Split Pill */
+.mv-reload-group {
+  display: inline-flex;
+  align-items: stretch;
+  height: 28px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--vp-c-brand-1) 65%, var(--site-rule-strong));
+}
+.mv-reload-auto {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 34px;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid color-mix(in srgb, var(--vp-c-brand-1) 30%, var(--site-rule-strong));
+  background: var(--site-panel-2);
+  color: var(--site-muted);
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+.mv-reload-auto:hover { background: var(--site-hover); color: var(--site-ink); }
+.mv-reload-auto.active { color: var(--site-ink); }
+.mv-auto-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--site-faint);
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+.mv-auto-dot.on {
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.24);
+}
+.mv-reload-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 0;
+  background: var(--vp-c-brand-1);
+  color: #fff;
+  font: 550 11.5px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+  transition: filter 130ms ease;
+}
+.mv-reload-run:hover:not(:disabled) { filter: brightness(1.08); }
+.mv-reload-run:disabled { opacity: 0.45; cursor: not-allowed; }
+.mv-reload-run kbd { padding: 1px 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); font: 600 10px/1.3 var(--font-mono); }
 
 /* Main Split Panes */
 .mv-panes {
