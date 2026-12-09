@@ -52,6 +52,8 @@
     <link data-trunk rel="copy-file" href="../../docs/data/showcase.json" />
     <link data-trunk rel="copy-dir" href="../../docs/assets/showcase" />
     <link data-trunk rel="copy-dir" href="../../target/gallery-site/demo-previews" />
+    <link data-trunk rel="copy-dir" href="../../target/gallery-site/live-studio" />
+    <link rel="stylesheet" href="/live-studio/live-studio.css" />
     <link data-trunk rel="copy-dir" href="fonts" />
     <link rel="preload" href="/fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
     <script>
@@ -1100,9 +1102,11 @@
         <nav class="site-nav" aria-label="Primary navigation">
           <a href="#play" data-i18n="nav.play">Play</a>
           <a href="#demos" data-i18n="nav.demos">Demos</a>
+          <a href="#live" data-i18n="nav.live">Live</a>
           <a href="#how" data-i18n="nav.how">How it works</a>
           <a href="#targets" data-i18n="nav.targets">Targets</a>
           <a href="#start" data-i18n="nav.start">Get started</a>
+          <a href="/docs/dev/playground/" data-i18n="nav.playground">Playground</a>
           <a href="/docs/" data-i18n="nav.docs">Docs</a>
         </nav>
         <div class="site-actions">
@@ -1131,9 +1135,11 @@
       <nav class="site-mobile-menu" id="site-mobile-menu" aria-label="Mobile navigation">
         <a href="#play" data-i18n="nav.play">Play</a>
         <a href="#demos" data-i18n="nav.demos">Demos</a>
+        <a href="#live" data-i18n="nav.live">Live</a>
         <a href="#how" data-i18n="nav.how">How it works</a>
         <a href="#targets" data-i18n="nav.targets">Targets</a>
         <a href="#start" data-i18n="nav.start">Get started</a>
+        <a href="/docs/dev/playground/" data-i18n="nav.playground">Playground</a>
         <a href="/docs/" data-i18n="nav.docs">Docs</a>
         <a href="https://github.com/W-Mai/mirui" target="_blank" rel="noopener">GitHub</a>
       </nav>
@@ -1496,6 +1502,17 @@
           <nav class="catalog-nav" id="catalog-nav" role="tablist" aria-label="Demo categories"></nav>
           <div class="catalog-groups" id="catalog-groups"></div>
           <p class="home-empty" id="catalog-empty" hidden data-i18n="catalog.empty">No demos match this search.</p>
+        </section>
+
+        <section class="home-section live-studio-section" id="live">
+          <div class="section-head">
+            <div>
+              <div class="section-kicker" data-i18n="live.kicker">Live module</div>
+              <h2 class="section-title"><span data-i18n-html="live.title">Edit live<i class="dot-see">.</i></span></h2>
+              <p class="section-intro" data-i18n="live.intro">Compile #[model], #[compose], #[preview] and retained Canvas 2D to .mirx bytecode in your browser — state stays intact across hot-reloads.</p>
+            </div>
+          </div>
+          <div class="live-studio-mount" id="live-studio-root"></div>
         </section>
 
         <section class="build-section" id="how">
@@ -2086,7 +2103,7 @@ fn counter_panel(counter: model!(Counter)) {
       (function () {
         const copy = {
           en: {
-            "nav.play": "Play", "nav.demos": "Demos", "nav.how": "How it works", "nav.targets": "Targets", "nav.start": "Get started", "nav.docs": "Docs",
+            "nav.play": "Play", "nav.demos": "Demos", "nav.live": "Live", "nav.how": "How it works", "nav.targets": "Targets", "nav.start": "Get started", "nav.playground": "Playground", "nav.docs": "Docs",
             "hero.small": 'Small screens<i class="dot-see">.</i>', "hero.play": 'Big play<i class="dot-ui">.</i>',
             "hero.smallSub": "One ui! tree, from a 128 × 160 panel to a desktop window.",
             "hero.playSub": "Games written with mirui. Play one right here.",
@@ -2107,6 +2124,8 @@ fn counter_panel(counter: model!(Counter)) {
             "catalog.kicker": "Demos", "catalog.title": 'Explore<i class="dot-ui">.</i>',
             "catalog.intro": "Components, rendering, motion, effects, state and scrolling, each with its Rust source.",
             "catalog.empty": "No demos match this search.", "catalog.count": "{n} demos",
+            "live.kicker": "Live module", "live.title": 'Edit live<i class="dot-see">.</i>',
+            "live.intro": "Compile #[model], #[compose], #[preview] and retained Canvas 2D to .mirx bytecode in your browser — state stays intact across hot-reloads.",
             "filter.all": "All", "filter.puzzle": "Puzzle", "filter.strategy": "Strategy", "filter.creative": "Creative",
             "genre.puzzle": "Puzzle", "genre.strategy": "Strategy", "genre.creative": "Creative",
             "game.flight": "Pixel Flight", "game.flux": "Flux Run", "game.continuum": "Continuum", "game.marble": "Marble Playground", "game.twin": "Twin Beacons", "game.tidal": "Tidal Atlas", "game.echo": "Echo Walker",
@@ -2148,7 +2167,7 @@ fn counter_panel(counter: model!(Counter)) {
             "gallery.noSource": "No source available for"
           },
           zh: {
-            "nav.play": "游戏", "nav.demos": "示例", "nav.how": "工作原理", "nav.targets": "平台", "nav.start": "开始使用", "nav.docs": "文档",
+            "nav.play": "游戏", "nav.demos": "示例", "nav.live": "试写", "nav.how": "工作原理", "nav.targets": "平台", "nav.start": "开始使用", "nav.playground": "Playground", "nav.docs": "文档",
             "hero.small": '小屏幕<i class="dot-see">。</i>', "hero.play": '大游戏<i class="dot-ui">。</i>',
             "hero.smallSub": "同一棵 ui! 组件树，从 128 × 160 小屏到桌面窗口。",
             "hero.playSub": "用 mirui 写的小游戏，在这里就能玩。",
@@ -2169,6 +2188,8 @@ fn counter_panel(counter: model!(Counter)) {
             "catalog.kicker": "Demo", "catalog.title": '继续看<i class="dot-ui">。</i>',
             "catalog.intro": "组件、渲染、动效、特效、状态与滚动，每个都附带 Rust 源码。",
             "catalog.empty": "没有匹配的 Demo。", "catalog.count": "{n} 个",
+            "live.kicker": "动态模块", "live.title": '实时试写<i class="dot-see">。</i>',
+            "live.intro": "在浏览器里把 #[model]、#[compose]、#[preview] 与常驻 Canvas 2D 编成 .mirx 字节码，热重载不丢状态。",
             "filter.all": "全部", "filter.puzzle": "解谜", "filter.strategy": "策略", "filter.creative": "创作",
             "genre.puzzle": "解谜", "genre.strategy": "策略", "genre.creative": "创作",
             "game.flight": "像素飞行", "game.flux": "磁暴港", "game.continuum": "无限遛弯", "game.marble": "弹珠游乐场", "game.twin": "双子信标", "game.tidal": "潮汐群岛", "game.echo": "回声行者",
@@ -5520,7 +5541,7 @@ fn counter_panel(counter: model!(Counter)) {
 
         // Seed history without rewriting the canonical landing URL.
         if (siteMode === "home") {
-          const sectionHash = ["#home", "#play", "#demos", "#how", "#targets", "#start"].includes(location.hash) ? location.hash : "";
+          const sectionHash = ["#home", "#play", "#demos", "#live", "#how", "#targets", "#start"].includes(location.hash) ? location.hash : "";
           history.replaceState({ mode: "home", demo: activeSlug, scrollY: 0 }, "", location.pathname + sectionHash);
           applySiteMode("home", false);
           if (sectionHash) {
@@ -5532,5 +5553,6 @@ fn counter_panel(counter: model!(Counter)) {
         }
       });
     </script>
+    <script type="module" src="/live-studio/live-studio.js"></script>
   </body>
 </html>

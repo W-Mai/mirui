@@ -1,0 +1,736 @@
+/* Standalone Landing Live Studio (mircc + mirvm) — inherits shared-theme.css variables */
+
+.ls-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r4, 14px);
+  border: 1px solid var(--line, #20262f);
+  background: var(--panel, #0e1116);
+  box-shadow: var(--lift-hero);
+  overflow: hidden;
+  font-family: var(--font-ui);
+  color: var(--ink, #e3e8ee);
+}
+
+/* ── Top Header Bar ─────────────────────────────────────────────────────── */
+.ls-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line, #20262f);
+  background: var(--panel-2, #12161d);
+  flex-wrap: wrap;
+}
+
+.ls-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ls-preset-pill {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-dim, #9aa4b2);
+  font: 500 12.5px/1 var(--font-ui);
+  padding: 7px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.ls-preset-pill:hover {
+  color: var(--ink, #e3e8ee);
+  background: var(--raised, #171c25);
+}
+
+.ls-preset-pill.is-active {
+  color: var(--signal, #46e5d0);
+  background: var(--signal-wash, rgba(70, 229, 208, 0.10));
+  border-color: var(--signal-edge, rgba(70, 229, 208, 0.42));
+}
+
+.ls-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ls-sync-group {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong, #303845);
+  overflow: hidden;
+  background: var(--raised, #171c25);
+}
+
+.ls-sync-toggle {
+  appearance: none;
+  border: 0;
+  border-right: 1px solid var(--line, #20262f);
+  background: transparent;
+  color: var(--ink-dim, #9aa4b2);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  height: 30px;
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.ls-sync-toggle:hover {
+  color: var(--ink, #e3e8ee);
+  background: var(--raised-2, #1f2632);
+}
+
+.ls-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ink-faint, #616c7b);
+}
+
+.ls-sync-toggle.is-live .ls-sync-dot {
+  background: #3dd68c;
+  box-shadow: 0 0 0 3px rgba(61, 214, 140, 0.18);
+}
+
+.ls-sync-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ls-reload-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink, #e3e8ee);
+  font: 500 12px/1 var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  height: 30px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.ls-reload-btn:hover {
+  background: var(--raised-2, #1f2632);
+}
+
+.ls-reload-btn kbd {
+  font: 500 10.5px/1 var(--font-mono);
+  color: var(--ink-dim, #9aa4b2);
+  opacity: 0.85;
+}
+
+.ls-icon-btn {
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong, #303845);
+  background: var(--raised, #171c25);
+  color: var(--ink-dim, #9aa4b2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.ls-icon-btn:hover {
+  color: var(--ink, #e3e8ee);
+  border-color: var(--signal-edge, rgba(70, 229, 208, 0.42));
+}
+
+.ls-studio-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--signal-edge, rgba(70, 229, 208, 0.42));
+  background: var(--signal-wash, rgba(70, 229, 208, 0.10));
+  color: var(--signal, #46e5d0);
+  font: 600 12px/1 var(--font-ui);
+  text-decoration: none;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
+}
+
+.ls-studio-cta:hover {
+  background: var(--signal, #46e5d0);
+  color: var(--signal-on, #04130f);
+}
+
+/* ── Main 2-Column Workbench Body ───────────────────────────────────────── */
+.ls-body {
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  height: 540px;
+  min-height: 460px;
+}
+
+.ls-editor-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line, #20262f);
+  background: var(--well, #06080b);
+}
+
+.ls-cm-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.ls-cm-host .cm-editor {
+  height: 100%;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.ls-cm-host .cm-scroller {
+  overflow: auto;
+}
+
+/* Inline diagnostics tray */
+.ls-diag-tray {
+  border-top: 1px solid rgba(240, 88, 96, 0.35);
+  background: rgba(240, 88, 96, 0.09);
+  max-height: 96px;
+  overflow: auto;
+}
+
+.ls-diag-row {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--error, #ffb8a6);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  font: 500 11.5px/1.4 var(--font-mono);
+  cursor: pointer;
+}
+
+.ls-diag-row:hover {
+  background: rgba(240, 88, 96, 0.14);
+}
+
+.ls-diag-loc {
+  flex: none;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.ls-diag-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Right Interactive Preview Stage ────────────────────────────────────── */
+.ls-stage-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background:
+    radial-gradient(circle at 1px 1px, var(--line, #20262f) 1px, transparent 0) 0 0 / 16px 16px,
+    var(--panel, #0e1116);
+}
+
+.ls-variant-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  height: 36px;
+  border-bottom: 1px solid var(--line, #20262f);
+  background: var(--panel-2, #12161d);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ls-variant-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.ls-variant-tab {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-dim, #9aa4b2);
+  font: 500 12px/1 var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.ls-variant-tab small {
+  font: 500 10.5px/1 var(--font-mono);
+  opacity: 0.65;
+}
+
+.ls-variant-tab:hover {
+  color: var(--ink, #e3e8ee);
+}
+
+.ls-variant-tab.is-active {
+  color: var(--signal, #46e5d0);
+  border-bottom-color: var(--signal, #46e5d0);
+}
+
+.ls-stage-area {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px 18px 60px;
+  overflow: hidden;
+}
+
+.ls-canvas-box {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--line-strong, #303845);
+  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+
+:root[data-theme="light"] .ls-canvas-box {
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14), 0 0 0 1px var(--line-strong, #c2cbd5);
+}
+
+.ls-canvas-box.is-hidden-for-3d {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ls-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  touch-action: none;
+}
+
+.ls-xray-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+}
+
+/* ── 3D Exploded Layer Inspector ────────────────────────────────────────── */
+.ls-3d-viewport[hidden],
+.ls-3d-hud[hidden],
+.ls-inspect-readout[hidden],
+.ls-diag-tray[hidden],
+.ls-variant-strip[hidden],
+.ls-xray-svg[hidden] {
+  display: none !important;
+}
+
+.ls-3d-viewport {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  perspective: 1100px;
+  cursor: grab;
+  user-select: none;
+}
+
+.ls-3d-viewport:active {
+  cursor: grabbing;
+}
+
+.ls-3d-scene {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.06s linear;
+}
+
+.ls-3d-base {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line-strong, #303845);
+  opacity: 0.92;
+}
+
+.ls-3d-layer {
+  position: absolute;
+  border: 1.5px solid;
+  border-radius: 4px;
+  cursor: pointer;
+  transform-style: preserve-3d;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ls-3d-layer.is-hover {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+  background: rgba(70, 229, 208, 0.24) !important;
+}
+
+.ls-3d-tag {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font: 600 9px/1.1 var(--font-mono);
+  color: #fff;
+  background: rgba(9, 11, 15, 0.78);
+  padding: 2px 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.ls-3d-hud {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong, #303845);
+  background: var(--panel-2, #12161d);
+  font: 500 11px/1 var(--font-mono);
+  color: var(--ink-dim, #9aa4b2);
+  z-index: 4;
+}
+
+.ls-3d-range {
+  width: 68px;
+  accent-color: var(--signal, #46e5d0);
+}
+
+.ls-3d-reset {
+  appearance: none;
+  border: 1px solid var(--line, #20262f);
+  background: var(--raised, #171c25);
+  color: var(--ink, #e3e8ee);
+  font: 500 10.5px/1 var(--font-ui);
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ls-inspect-readout {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--signal-edge, rgba(70, 229, 208, 0.42));
+  background: var(--panel-2, #12161d);
+  color: var(--ink, #e3e8ee);
+  font: 500 11px/1.2 var(--font-mono);
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* ── Floating Stage Dock ────────────────────────────────────────────────── */
+.ls-stage-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong, #303845);
+  background: var(--panel-2, #12161d);
+  box-shadow: var(--lift-pop);
+  z-index: 6;
+}
+
+.ls-dock-btn {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-dim, #9aa4b2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.ls-dock-btn:hover {
+  color: var(--ink, #e3e8ee);
+  background: var(--raised, #171c25);
+}
+
+.ls-dock-btn.is-active {
+  color: var(--signal, #46e5d0);
+  background: var(--signal-wash, rgba(70, 229, 208, 0.12));
+}
+
+.ls-dock-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line, #20262f);
+}
+
+/* ── Boot Mask ──────────────────────────────────────────────────────────── */
+.ls-boot-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--panel, #0e1116);
+  color: var(--ink-dim, #9aa4b2);
+  font: 500 12.5px/1.4 var(--font-ui);
+  z-index: 8;
+}
+
+.ls-boot-mask[hidden] {
+  display: none;
+}
+
+.ls-spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid var(--line-strong, #303845);
+  border-top-color: var(--signal, #46e5d0);
+  animation: ls-spin 0.8s linear infinite;
+}
+
+.ls-boot-err {
+  color: var(--error, #ffb8a6);
+  max-width: 340px;
+  text-align: center;
+  padding: 0 16px;
+}
+
+@keyframes ls-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Footer Telemetry Bar ───────────────────────────────────────────────── */
+.ls-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line, #20262f);
+  background: var(--panel-2, #12161d);
+  font: 500 11.5px/1 var(--font-mono);
+  color: var(--ink-dim, #9aa4b2);
+  flex-wrap: wrap;
+}
+
+.ls-footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ls-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ink-faint, #616c7b);
+}
+
+.ls-status-dot.is-ok {
+  background: #3dd68c;
+}
+
+.ls-status-dot.is-err {
+  background: #f05860;
+}
+
+.ls-alloc-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong, #303845);
+  background: var(--raised, #171c25);
+  color: var(--signal, #46e5d0);
+  font-size: 10.5px;
+}
+
+.ls-hint-text {
+  opacity: 0.78;
+  font-family: var(--font-ui);
+}
+
+/* ── Lightweight Color Swatch Popover ───────────────────────────────────── */
+.ls-color-popover {
+  position: absolute;
+  z-index: 20;
+  width: 260px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong, #303845);
+  background: var(--panel-2, #12161d);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ls-color-popover[hidden] {
+  display: none;
+}
+
+.ls-cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 11px/1 var(--font-mono);
+  color: var(--ink-dim, #9aa4b2);
+}
+
+.ls-cp-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-dim, #9aa4b2);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ls-cp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ls-cp-preview {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong, #303845);
+  flex: none;
+}
+
+.ls-cp-native {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  flex: none;
+}
+
+.ls-cp-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong, #303845);
+  background: var(--well, #06080b);
+  color: var(--ink, #e3e8ee);
+  font: 500 11.5px/1 var(--font-mono);
+}
+
+.ls-cp-apply {
+  appearance: none;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--signal-edge, rgba(70, 229, 208, 0.42));
+  background: var(--signal-wash, rgba(70, 229, 208, 0.12));
+  color: var(--signal, #46e5d0);
+  font: 600 11px/1 var(--font-ui);
+  cursor: pointer;
+  flex: none;
+}
+
+/* ── CodeMirror Swatch & Scrubber Styling inside Landing Studio ─────────── */
+.ls-cm-host .cm-color-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  vertical-align: -1px;
+  cursor: pointer;
+}
+
+:root[data-theme="light"] .ls-cm-host .cm-color-swatch {
+  border-color: rgba(15, 23, 42, 0.25);
+}
+
+.ls-cm-host .cm-dsl-widget { color: #7df4e4; font-weight: 600; }
+.ls-cm-host .cm-dsl-prop { color: #93c5fd; }
+.ls-cm-host .cm-dsl-macro { color: #c4b5fd; font-weight: 600; }
+.ls-cm-host .cm-dsl-event { color: #f9a8d4; font-weight: 600; }
+.ls-cm-host .cm-dsl-expr { color: #fcd34d; font-weight: 600; }
+
+:root[data-theme="light"] .ls-cm-host .cm-dsl-widget { color: #0f766e; }
+:root[data-theme="light"] .ls-cm-host .cm-dsl-prop { color: #1d4ed8; }
+:root[data-theme="light"] .ls-cm-host .cm-dsl-macro { color: #6d28d9; }
+:root[data-theme="light"] .ls-cm-host .cm-dsl-event { color: #be185d; }
+:root[data-theme="light"] .ls-cm-host .cm-dsl-expr { color: #b45309; }
+
+/* ── Responsive Stacking ────────────────────────────────────────────────── */
+@media (max-width: 980px) {
+  .ls-body {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .ls-editor-pane {
+    height: 360px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line, #20262f);
+  }
+  .ls-stage-pane {
+    min-height: 410px;
+  }
+  .ls-hint-text {
+    display: none;
+  }
+}

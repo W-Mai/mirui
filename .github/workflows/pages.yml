@@ -29,6 +29,9 @@ jobs:
           bun-version: 1.3.14
       - name: Check chord control protocol
         run: bun test gallery/web/tests/chord-prompter.test.js
+      - name: Install live-studio dependencies
+        working-directory: docs
+        run: bun install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@1.97.0
         with:
           targets: wasm32-unknown-unknown
@@ -66,6 +69,8 @@ jobs:
           test -s gallery/web/dist/chord-prompter/app.js
           test -s gallery/web/dist/chord-prompter/protocol.js
           test -s gallery/web/dist/chord-prompter/style.css
+          test -s gallery/web/dist/live-studio/live-studio.js
+          test -s gallery/web/dist/live-studio/live-studio.css
           test -s gallery/web/dist/chord-practice.md
           test -s gallery/web/dist/orbit-console.png
           grep --fixed-strings --quiet '<link rel="canonical" href="https://mirui.rs/"' gallery/web/dist/index.html

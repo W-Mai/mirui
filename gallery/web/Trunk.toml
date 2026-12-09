@@ -7,6 +7,11 @@ stage = "pre_build"
 command = "sh"
 command_arguments = ["./generate-demo-previews.sh"]
 
+[[hooks]]
+stage = "pre_build"
+command = "sh"
+command_arguments = ["./build-live-studio.sh"]
+
 [serve]
 addresses = ["127.0.0.1"]
 port = 8080

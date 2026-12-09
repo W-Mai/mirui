@@ -3304,3 +3304,12 @@ html.site-motion-off .showcase-spotlight {
   .showcase-card:hover .showcase-arrow { transform: none; }
   .showcase-spotlight { display: none; }
 }
+
+/* ── Live module studio section ─────────────────────────── */
+.live-studio-section {
+  padding-bottom: clamp(24px, 4vw, 48px);
+}
+
+.live-studio-mount {
+  margin-top: 24px;
+}
