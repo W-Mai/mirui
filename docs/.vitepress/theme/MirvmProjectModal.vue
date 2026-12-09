@@ -46,6 +46,7 @@ const emit = defineEmits([
 const searchInput = ref(null);
 const query = ref('');
 const activeFilter = ref('all'); // 'all' | 'projects' | category.id
+const modalView = ref('gallery'); // 'gallery' | 'templates'
 const renamingId = ref(null);
 const renameDraft = ref('');
 const thumbMap = ref(new Map());
@@ -90,8 +91,18 @@ const filteredPresets = computed(() => {
   });
 });
 
+const showMyProjectsSection = computed(() => {
+  if (!props.isStudio) return false;
+  if (activeFilter.value !== 'all' && activeFilter.value !== 'projects') return false;
+  return !query.value.trim() || filteredProjects.value.length > 0;
+});
+
 function thumbKeyForProject(proj) {
   return hashSource(proj.theme || 'minimal', proj.code);
+}
+
+function thumbKeyForStarter(starter) {
+  return hashSource(starter.theme || 'minimal', starter.code);
 }
 
 function thumbKeyForPreset(preset) {
@@ -148,23 +159,32 @@ function scheduleThumbnails() {
   if (!props.open || !props.ready || typeof props.renderThumb !== 'function') return;
   queueCancel = false;
 
-  // Build ordered render queue: visible projects first, then visible presets
+  // Build ordered render queue: visible templates (if in template view), then projects, then presets
   const jobs = [];
-  for (const proj of filteredProjects.value) {
-    const key = thumbKeyForProject(proj);
-    if (!THUMB_CACHE.has(key) && !thumbFailed.value.has(key)) {
-      jobs.push({ key, code: proj.code, theme: proj.theme || 'minimal' });
+  if (modalView.value === 'templates') {
+    for (const starter of props.starters) {
+      const key = thumbKeyForStarter(starter);
+      if (!THUMB_CACHE.has(key) && !thumbFailed.value.has(key)) {
+        jobs.push({ key, code: starter.code, theme: starter.theme || 'minimal' });
+      }
     }
-  }
-  for (const preset of filteredPresets.value) {
-    const code = (props.isStudio && props.presetDrafts?.[preset.id]?.code) || preset.code;
-    const key = hashSource(preset.theme || 'minimal', code);
-    if (preset.id === 'unsafe') {
-      thumbFailed.value.add(key);
-      continue;
+  } else {
+    for (const proj of filteredProjects.value) {
+      const key = thumbKeyForProject(proj);
+      if (!THUMB_CACHE.has(key) && !thumbFailed.value.has(key)) {
+        jobs.push({ key, code: proj.code, theme: proj.theme || 'minimal' });
+      }
     }
-    if (!THUMB_CACHE.has(key) && !thumbFailed.value.has(key)) {
-      jobs.push({ key, code, theme: preset.theme || 'minimal' });
+    for (const preset of filteredPresets.value) {
+      const code = (props.isStudio && props.presetDrafts?.[preset.id]?.code) || preset.code;
+      const key = hashSource(preset.theme || 'minimal', code);
+      if (preset.id === 'unsafe') {
+        thumbFailed.value.add(key);
+        continue;
+      }
+      if (!THUMB_CACHE.has(key) && !thumbFailed.value.has(key)) {
+        jobs.push({ key, code, theme: preset.theme || 'minimal' });
+      }
     }
   }
 
@@ -198,8 +218,21 @@ function scheduleThumbnails() {
     queueTimer = setTimeout(runNext, 24);
   };
 
-  // Let modal paint at full opacity first before starting WASM thumbnail renders
-  queueTimer = setTimeout(runNext, 90);
+  // Wait for the 180ms modal enter animation to finish before running WASM thumbnail renders
+  queueTimer = setTimeout(runNext, 200);
+}
+
+function openTemplatePicker() {
+  modalView.value = 'templates';
+  nextTick(() => scheduleThumbnails());
+}
+
+function backToGallery() {
+  modalView.value = 'gallery';
+  nextTick(() => {
+    searchInput.value?.focus();
+    scheduleThumbnails();
+  });
 }
 
 function onKeydown(e) {
@@ -207,6 +240,11 @@ function onKeydown(e) {
   if (e.key === 'Escape') {
     if (renamingId.value) {
       renamingId.value = null;
+      return;
+    }
+    if (modalView.value === 'templates') {
+      e.preventDefault();
+      backToGallery();
       return;
     }
     e.preventDefault();
@@ -218,6 +256,7 @@ watch(() => props.open, isOpen => {
   if (isOpen) {
     query.value = '';
     activeFilter.value = 'all';
+    modalView.value = 'gallery';
     renamingId.value = null;
     // Sync already-cached thumbnails into reactive map
     thumbMap.value = new Map(THUMB_CACHE);
@@ -230,7 +269,7 @@ watch(() => props.open, isOpen => {
   }
 });
 
-watch([filteredProjects, filteredPresets, () => props.ready], () => {
+watch([filteredProjects, filteredPresets, modalView, () => props.ready], () => {
   if (props.open && props.ready) scheduleThumbnails();
 });
 
@@ -246,54 +285,68 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div
-      v-if="open"
-      class="mvg-backdrop"
-      :class="{ light: !dark }"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="zh ? '项目与示例库' : 'Projects & Examples Gallery'"
-      @pointerdown.self="emit('close')"
-    >
+    <Transition name="mv-gal" :duration="{ enter: 180, leave: 140 }">
+      <div
+        v-if="open"
+        class="mvg-backdrop"
+        :class="{ light: !dark }"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="zh ? '项目与示例库' : 'Projects & Examples Gallery'"
+        @pointerdown.self="emit('close')"
+      >
         <div class="mvg-modal">
-          <!-- Top Search + Studio Create Bar -->
+          <!-- Top Bar: Gallery Search OR Template Picker Breadcrumb -->
           <header class="mvg-head">
-            <div class="mvg-search-box">
-              <svg class="mvg-search-ic" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.5" />
-                <path d="M11 11l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-              </svg>
-              <input
-                ref="searchInput"
-                v-model="query"
-                type="text"
-                class="mvg-search-input"
-                :placeholder="isStudio
-                  ? (zh ? '搜索项目、示例或特性（如 Canvas、3D、ECS）…' : 'Search projects, examples, or features (Canvas, 3D, ECS)…')
-                  : (zh ? '搜索示例（如 Canvas、3D、ECS、TabBar）…' : 'Search examples (Canvas, 3D, ECS, TabBar)…')"
-              />
-              <button
-                v-if="query"
-                type="button"
-                class="mvg-clear-btn"
-                aria-label="Clear search"
-                @click="query = ''"
-              >×</button>
-            </div>
-
-            <div class="mvg-head-actions">
-              <template v-if="isStudio">
-                <button
-                  v-for="starter in starters"
-                  :key="starter.id"
-                  type="button"
-                  class="mvg-action-btn"
-                  :title="zh ? starter.descZh : starter.descEn"
-                  @click="emit('create-starter', starter)"
-                >
-                  + {{ zh ? starter.zh : starter.en }}
+            <template v-if="modalView === 'templates'">
+              <div class="mvg-tpl-head">
+                <button type="button" class="mvg-back-btn" @click="backToGallery">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <span>{{ zh ? '返回' : 'Back' }}</span>
                 </button>
+                <span class="mvg-tpl-sep" aria-hidden="true">/</span>
+                <strong class="mvg-tpl-title">{{ zh ? '选择起步模板' : 'Choose a starter template' }}</strong>
+              </div>
+              <div class="mvg-head-actions">
                 <button
+                  type="button"
+                  class="mvg-close-btn"
+                  :title="zh ? '关闭 (Esc)' : 'Close (Esc)'"
+                  aria-label="Close"
+                  @click="emit('close')"
+                >×</button>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="mvg-search-box">
+                <svg class="mvg-search-ic" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.5" />
+                  <path d="M11 11l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <input
+                  ref="searchInput"
+                  v-model="query"
+                  type="text"
+                  class="mvg-search-input"
+                  :placeholder="isStudio
+                    ? (zh ? '搜索项目、示例或特性（如 Canvas、3D、ECS）…' : 'Search projects, examples, or features (Canvas, 3D, ECS)…')
+                    : (zh ? '搜索示例（如 Canvas、3D、ECS、TabBar）…' : 'Search examples (Canvas, 3D, ECS, TabBar)…')"
+                />
+                <button
+                  v-if="query"
+                  type="button"
+                  class="mvg-clear-btn"
+                  aria-label="Clear search"
+                  @click="query = ''"
+                >×</button>
+              </div>
+
+              <div class="mvg-head-actions">
+                <button
+                  v-if="isStudio"
                   type="button"
                   class="mvg-action-btn accent"
                   :title="zh ? '将当前代码另存为我的项目' : 'Fork current code to My Projects'"
@@ -301,19 +354,19 @@ onBeforeUnmount(() => {
                 >
                   {{ zh ? '另存副本' : 'Fork' }}
                 </button>
-              </template>
-              <button
-                type="button"
-                class="mvg-close-btn"
-                :title="zh ? '关闭 (Esc)' : 'Close (Esc)'"
-                aria-label="Close"
-                @click="emit('close')"
-              >×</button>
-            </div>
+                <button
+                  type="button"
+                  class="mvg-close-btn"
+                  :title="zh ? '关闭 (Esc)' : 'Close (Esc)'"
+                  aria-label="Close"
+                  @click="emit('close')"
+                >×</button>
+              </div>
+            </template>
           </header>
 
-          <!-- Category Filter Strip -->
-          <div class="mvg-filters" role="tablist">
+          <!-- Category Filter Strip (gallery view only) -->
+          <div v-if="modalView === 'gallery'" class="mvg-filters" role="tablist">
             <button
               v-for="tab in filterTabs"
               :key="tab.id"
@@ -328,136 +381,221 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <!-- Scrollable Card Gallery -->
+          <!-- Modal Body with smooth view switch between Gallery & Template Picker -->
           <div class="mvg-body">
-            <!-- Section 1: My Local Studio Projects -->
-            <section v-if="isStudio && filteredProjects.length" class="mvg-section">
-              <div class="mvg-sec-head">
-                <span class="mvg-sec-dot project"></span>
-                <h3>{{ zh ? '我的项目' : 'My Projects' }}</h3>
-                <span class="mvg-sec-sub">{{ zh ? '浏览器本地自动保存' : 'Auto-saved in browser' }}</span>
-              </div>
-              <div class="mvg-grid">
-                <div
-                  v-for="proj in filteredProjects"
-                  :key="proj.id"
-                  class="mvg-card project"
-                  :class="{ active: activeProjectId === proj.id }"
-                  @click="renamingId !== proj.id && emit('select-project', proj)"
-                >
-                  <div class="mvg-thumb">
-                    <img
-                      v-if="getThumbUrl(thumbKeyForProject(proj))"
-                      :src="getThumbUrl(thumbKeyForProject(proj))"
-                      :alt="proj.name"
-                      class="mvg-thumb-img"
-                    />
-                    <div v-else-if="thumbFailed.has(thumbKeyForProject(proj))" class="mvg-thumb-fallback">
-                      <span class="mvg-fb-badge">DRAFT</span>
-                      <small>{{ zh ? '存在语法错误或无 #[preview]' : 'Syntax error or no #[preview]' }}</small>
-                    </div>
-                    <div v-else class="mvg-thumb-shimmer"></div>
-
-                    <div class="mvg-card-tools">
-                      <button
-                        type="button"
-                        class="mvg-tool-btn"
-                        :title="zh ? '重命名' : 'Rename'"
-                        @click="startRename(proj, $event)"
-                      >✎</button>
-                      <button
-                        type="button"
-                        class="mvg-tool-btn"
-                        :title="zh ? '复制' : 'Duplicate'"
-                        @click.stop="emit('duplicate-project', proj)"
-                      >⧉</button>
-                      <button
-                        type="button"
-                        class="mvg-tool-btn danger"
-                        :title="zh ? '删除' : 'Delete'"
-                        @click.stop="emit('delete-project', proj)"
-                      >×</button>
-                    </div>
+            <Transition name="mv-view" mode="out-in" :duration="140">
+              <!-- VIEW A: Starter Template Picker (opened by clicking the '+' New Project card) -->
+              <div v-if="modalView === 'templates'" key="templates" class="mvg-view-wrap">
+                <section class="mvg-section">
+                  <div class="mvg-sec-head">
+                    <span class="mvg-sec-dot project"></span>
+                    <h3>{{ zh ? '从模板新建本地项目' : 'Start a new local project' }}</h3>
+                    <span class="mvg-sec-sub">{{ zh ? '均采用 #[compose] + #[preview] 标准结构' : 'Built with idiomatic #[compose] + #[preview]' }}</span>
                   </div>
-
-                  <div class="mvg-card-meta">
-                    <input
-                      v-if="renamingId === proj.id"
-                      v-model="renameDraft"
-                      type="text"
-                      class="mvg-rename-input"
-                      @click.stop
-                      @keydown.enter.prevent="commitRename(proj)"
-                      @keydown.esc.prevent="renamingId = null"
-                      @blur="commitRename(proj)"
-                    />
-                    <template v-else>
-                      <div class="mvg-card-title-row">
-                        <strong class="mvg-card-title">{{ proj.name }}</strong>
-                        <span class="mvg-card-time">{{ formatRelativeTime(proj.updatedAt) }}</span>
+                  <div class="mvg-grid mvg-tpl-grid">
+                    <button
+                      v-for="starter in starters"
+                      :key="starter.id"
+                      type="button"
+                      class="mvg-card mvg-tpl-card"
+                      @click="emit('create-starter', starter)"
+                    >
+                      <div class="mvg-thumb">
+                        <img
+                          v-if="getThumbUrl(thumbKeyForStarter(starter))"
+                          :src="getThumbUrl(thumbKeyForStarter(starter))"
+                          :alt="zh ? starter.zh : starter.en"
+                          class="mvg-thumb-img"
+                        />
+                        <div v-else class="mvg-thumb-shimmer"></div>
                       </div>
-                      <span class="mvg-card-desc">{{ zh ? '本地 Studio 项目' : 'Local Studio project' }}</span>
-                    </template>
+                      <div class="mvg-card-meta">
+                        <div class="mvg-card-title-row">
+                          <strong class="mvg-card-title">{{ zh ? starter.zh : starter.en }}</strong>
+                        </div>
+                        <span class="mvg-card-desc">{{ zh ? starter.descZh : starter.descEn }}</span>
+                      </div>
+                    </button>
+
+                    <!-- Fork Current Editor Buffer as New Project -->
+                    <button
+                      type="button"
+                      class="mvg-card mvg-tpl-card mvg-fork-card"
+                      @click="emit('fork-current')"
+                    >
+                      <div class="mvg-thumb mvg-fork-thumb">
+                        <span class="mvg-fork-icon" aria-hidden="true">
+                          <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                            <circle cx="7" cy="6" r="2.2" stroke="currentColor" stroke-width="1.6" />
+                            <circle cx="17" cy="6" r="2.2" stroke="currentColor" stroke-width="1.6" />
+                            <circle cx="12" cy="18" r="2.2" stroke="currentColor" stroke-width="1.6" />
+                            <path d="M7 8.2v2.3a3 3 0 0 0 3 3h4a3 3 0 0 0 3-3V8.2M12 13.5v2.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                          </svg>
+                        </span>
+                      </div>
+                      <div class="mvg-card-meta">
+                        <div class="mvg-card-title-row">
+                          <strong class="mvg-card-title">{{ zh ? '复制当前编辑内容' : 'Fork current editor' }}</strong>
+                        </div>
+                        <span class="mvg-card-desc">
+                          {{ zh ? '基于你正在编辑的源码创建一份独立的本地项目副本' : 'Create an independent local project from your current code' }}
+                        </span>
+                      </div>
+                    </button>
                   </div>
+                </section>
+              </div>
+
+              <!-- VIEW B: Main Gallery (My Projects with '+' Placeholder Card + Official Examples) -->
+              <div v-else key="gallery" class="mvg-view-wrap">
+                <!-- Section 1: My Local Studio Projects -->
+                <section v-if="showMyProjectsSection" class="mvg-section">
+                  <div class="mvg-sec-head">
+                    <span class="mvg-sec-dot project"></span>
+                    <h3>{{ zh ? '我的项目' : 'My Projects' }}</h3>
+                    <span class="mvg-sec-sub">{{ zh ? '浏览器本地自动保存' : 'Auto-saved in browser' }}</span>
+                  </div>
+                  <div class="mvg-grid">
+                    <!-- '+' New Project Placeholder Card -->
+                    <button
+                      type="button"
+                      class="mvg-card mvg-new-card"
+                      @click="openTemplatePicker"
+                    >
+                      <div class="mvg-new-inner">
+                        <span class="mvg-new-plus" aria-hidden="true">
+                          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                            <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                          </svg>
+                        </span>
+                        <strong class="mvg-new-title">{{ zh ? '新建项目' : 'New Project' }}</strong>
+                        <span class="mvg-new-sub">{{ zh ? '选择起步模板或 Fork 当前代码' : 'Pick a template or fork current' }}</span>
+                      </div>
+                    </button>
+
+                    <div
+                      v-for="proj in filteredProjects"
+                      :key="proj.id"
+                      class="mvg-card project"
+                      :class="{ active: activeProjectId === proj.id }"
+                      @click="renamingId !== proj.id && emit('select-project', proj)"
+                    >
+                      <div class="mvg-thumb">
+                        <img
+                          v-if="getThumbUrl(thumbKeyForProject(proj))"
+                          :src="getThumbUrl(thumbKeyForProject(proj))"
+                          :alt="proj.name"
+                          class="mvg-thumb-img"
+                        />
+                        <div v-else-if="thumbFailed.has(thumbKeyForProject(proj))" class="mvg-thumb-fallback">
+                          <span class="mvg-fb-badge">DRAFT</span>
+                          <small>{{ zh ? '存在语法错误或无 #[preview]' : 'Syntax error or no #[preview]' }}</small>
+                        </div>
+                        <div v-else class="mvg-thumb-shimmer"></div>
+
+                        <div class="mvg-card-tools">
+                          <button
+                            type="button"
+                            class="mvg-tool-btn"
+                            :title="zh ? '重命名' : 'Rename'"
+                            @click="startRename(proj, $event)"
+                          >✎</button>
+                          <button
+                            type="button"
+                            class="mvg-tool-btn"
+                            :title="zh ? '复制' : 'Duplicate'"
+                            @click.stop="emit('duplicate-project', proj)"
+                          >⧉</button>
+                          <button
+                            type="button"
+                            class="mvg-tool-btn danger"
+                            :title="zh ? '删除' : 'Delete'"
+                            @click.stop="emit('delete-project', proj)"
+                          >×</button>
+                        </div>
+                      </div>
+
+                      <div class="mvg-card-meta">
+                        <input
+                          v-if="renamingId === proj.id"
+                          v-model="renameDraft"
+                          type="text"
+                          class="mvg-rename-input"
+                          @click.stop
+                          @keydown.enter.prevent="commitRename(proj)"
+                          @keydown.esc.prevent="renamingId = null"
+                          @blur="commitRename(proj)"
+                        />
+                        <template v-else>
+                          <div class="mvg-card-title-row">
+                            <strong class="mvg-card-title">{{ proj.name }}</strong>
+                            <span class="mvg-card-time">{{ formatRelativeTime(proj.updatedAt) }}</span>
+                          </div>
+                          <span class="mvg-card-desc">{{ zh ? '本地 Studio 项目' : 'Local Studio project' }}</span>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Section 2: Official Examples -->
+                <section v-if="filteredPresets.length" class="mvg-section">
+                  <div class="mvg-sec-head">
+                    <span class="mvg-sec-dot"></span>
+                    <h3>{{ zh ? '官方示例' : 'Examples' }}</h3>
+                    <span class="mvg-sec-sub">{{ zh ? '由 mircc + mirvm 实时渲染缩略图' : 'Live thumbnails rendered by mircc + mirvm' }}</span>
+                  </div>
+                  <div class="mvg-grid">
+                    <button
+                      v-for="preset in filteredPresets"
+                      :key="preset.id"
+                      type="button"
+                      class="mvg-card"
+                      :class="{ active: !faultMode && !activeProjectId && activePresetId === preset.id }"
+                      @click="emit('select-preset', preset)"
+                    >
+                      <div class="mvg-thumb">
+                        <img
+                          v-if="getThumbUrl(thumbKeyForPreset(preset))"
+                          :src="getThumbUrl(thumbKeyForPreset(preset))"
+                          :alt="zh ? preset.zh : preset.en"
+                          class="mvg-thumb-img"
+                        />
+                        <div v-else-if="preset.id === 'unsafe'" class="mvg-thumb-fallback unsafe">
+                          <span class="mvg-fb-badge warn">SANDBOX DENYLIST</span>
+                          <code>unsafe { ... }</code>
+                          <small>{{ zh ? '编译期拦截 · 零 panic 隔离' : 'Blocked at compile time' }}</small>
+                        </div>
+                        <div v-else-if="thumbFailed.has(thumbKeyForPreset(preset))" class="mvg-thumb-fallback">
+                          <span class="mvg-fb-badge">PREVIEW</span>
+                        </div>
+                        <div v-else class="mvg-thumb-shimmer"></div>
+
+                        <span v-if="isStudio && presetDrafts[preset.id]" class="mvg-status-pill draft">
+                          {{ zh ? '已修改' : 'Edited' }}
+                        </span>
+                        <span v-else-if="challengeDone.has(preset.id)" class="mvg-status-pill done">✓</span>
+                      </div>
+
+                      <div class="mvg-card-meta">
+                        <div class="mvg-card-title-row">
+                          <strong class="mvg-card-title">{{ zh ? preset.zh : preset.en }}</strong>
+                        </div>
+                        <span class="mvg-card-desc">{{ zh ? preset.descZh : preset.descEn }}</span>
+                      </div>
+                    </button>
+                  </div>
+                </section>
+
+                <div v-if="!showMyProjectsSection && !filteredPresets.length" class="mvg-empty">
+                  {{ zh ? '没有匹配的项目或示例。' : 'No matching projects or examples.' }}
                 </div>
               </div>
-            </section>
-
-            <!-- Section 2: Official Examples -->
-            <section v-if="filteredPresets.length" class="mvg-section">
-              <div class="mvg-sec-head">
-                <span class="mvg-sec-dot"></span>
-                <h3>{{ zh ? '官方示例' : 'Examples' }}</h3>
-                <span class="mvg-sec-sub">{{ zh ? '由 mircc + mirvm 实时渲染缩略图' : 'Live thumbnails rendered by mircc + mirvm' }}</span>
-              </div>
-              <div class="mvg-grid">
-                <button
-                  v-for="preset in filteredPresets"
-                  :key="preset.id"
-                  type="button"
-                  class="mvg-card"
-                  :class="{ active: !faultMode && !activeProjectId && activePresetId === preset.id }"
-                  @click="emit('select-preset', preset)"
-                >
-                  <div class="mvg-thumb">
-                    <img
-                      v-if="getThumbUrl(thumbKeyForPreset(preset))"
-                      :src="getThumbUrl(thumbKeyForPreset(preset))"
-                      :alt="zh ? preset.zh : preset.en"
-                      class="mvg-thumb-img"
-                    />
-                    <div v-else-if="preset.id === 'unsafe'" class="mvg-thumb-fallback unsafe">
-                      <span class="mvg-fb-badge warn">SANDBOX DENYLIST</span>
-                      <code>unsafe { ... }</code>
-                      <small>{{ zh ? '编译期拦截 · 零 panic 隔离' : 'Blocked at compile time' }}</small>
-                    </div>
-                    <div v-else-if="thumbFailed.has(thumbKeyForPreset(preset))" class="mvg-thumb-fallback">
-                      <span class="mvg-fb-badge">PREVIEW</span>
-                    </div>
-                    <div v-else class="mvg-thumb-shimmer"></div>
-
-                    <span v-if="isStudio && presetDrafts[preset.id]" class="mvg-status-pill draft">
-                      {{ zh ? '已修改' : 'Edited' }}
-                    </span>
-                    <span v-else-if="challengeDone.has(preset.id)" class="mvg-status-pill done">✓</span>
-                  </div>
-
-                  <div class="mvg-card-meta">
-                    <div class="mvg-card-title-row">
-                      <strong class="mvg-card-title">{{ zh ? preset.zh : preset.en }}</strong>
-                    </div>
-                    <span class="mvg-card-desc">{{ zh ? preset.descZh : preset.descEn }}</span>
-                  </div>
-                </button>
-              </div>
-            </section>
-
-            <div v-if="!filteredProjects.length && !filteredPresets.length" class="mvg-empty">
-              {{ zh ? '没有匹配的项目或示例。' : 'No matching projects or examples.' }}
-            </div>
+            </Transition>
           </div>
         </div>
       </div>
+    </Transition>
   </Teleport>
 </template>
 
@@ -934,14 +1072,137 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.mv-gal-enter-active,
-.mv-gal-leave-active {
-  transition: opacity 160ms ease;
+.mvg-view-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
-.mv-gal-enter-active .mvg-modal,
+.mvg-tpl-head {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+}
+
+.mvg-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--g-border);
+  background: var(--g-bg-2);
+  color: var(--g-ink);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.mvg-back-btn:hover {
+  border-color: var(--g-accent);
+}
+
+.mvg-tpl-sep {
+  color: var(--g-muted);
+  opacity: 0.5;
+}
+
+.mvg-tpl-title {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--g-ink);
+}
+
+/* Dashed '+' New Project Placeholder Card */
+.mvg-new-card {
+  border: 1.5px dashed color-mix(in srgb, var(--g-accent) 42%, var(--g-border));
+  background: color-mix(in srgb, var(--g-accent) 4%, var(--g-bg-2));
+  justify-content: center;
+  align-items: center;
+  min-height: 178px;
+}
+
+.mvg-new-card:hover {
+  border-style: solid;
+  border-color: var(--g-accent);
+  background: color-mix(in srgb, var(--g-accent) 10%, var(--g-bg-2));
+}
+
+.mvg-new-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 18px 14px;
+  text-align: center;
+}
+
+.mvg-new-plus {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--g-accent) 16%, transparent);
+  color: var(--g-accent);
+  transition: transform 160ms ease, background-color 160ms ease;
+}
+
+.mvg-new-card:hover .mvg-new-plus {
+  transform: scale(1.07);
+  background: color-mix(in srgb, var(--g-accent) 24%, transparent);
+}
+
+.mvg-new-title {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--g-ink);
+}
+
+.mvg-new-sub {
+  font-size: 11px;
+  color: var(--g-muted);
+}
+
+.mvg-tpl-grid {
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+}
+
+.mvg-fork-thumb {
+  color: var(--g-accent);
+}
+
+.mvg-fork-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--g-accent) 14%, transparent);
+}
+
+/* Modal Open & Close Smooth Transitions */
+.mv-gal-enter-active {
+  transition: opacity 180ms ease;
+}
+
+.mv-gal-leave-active {
+  transition: opacity 140ms ease;
+}
+
+.mv-gal-enter-active .mvg-modal {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
 .mv-gal-leave-active .mvg-modal {
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+  transition: transform 140ms cubic-bezier(0.4, 0, 1, 1), opacity 140ms ease;
 }
 
 .mv-gal-enter-from,
@@ -949,9 +1210,29 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
-.mv-gal-enter-from .mvg-modal,
+.mv-gal-enter-from .mvg-modal {
+  opacity: 0;
+  transform: scale(0.96) translateY(8px);
+}
+
 .mv-gal-leave-to .mvg-modal {
   opacity: 0;
-  transform: scale(0.96) translateY(6px);
+  transform: scale(0.97) translateY(4px);
+}
+
+/* In-Modal View Drill-Down Transition (Gallery <-> Template Picker) */
+.mv-view-enter-active,
+.mv-view-leave-active {
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.mv-view-enter-from {
+  opacity: 0;
+  transform: translateX(10px);
+}
+
+.mv-view-leave-to {
+  opacity: 0;
+  transform: translateX(-10px);
 }
 </style>
