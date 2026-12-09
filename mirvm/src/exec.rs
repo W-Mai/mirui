@@ -15,7 +15,8 @@ use mirui_schema::api::Caps;
 
 use crate::WorldAccess;
 use crate::error::{TrapCode, TrapInfo, VmError};
-use crate::format::{FunctionFlags, FunctionHeader, Inst, ModuleView, Op};
+use crate::fast::{FastFn, op as fop};
+use crate::format::{FunctionHeader, Inst, ModuleView, Op};
 use crate::model::ModelSlotId;
 use crate::native::NativeCx;
 use crate::num::{ArithOp, CmpOp, Num, NumFault, NumKind, UnaryOp};
@@ -620,20 +621,19 @@ fn call_frame_plain(
 }
 
 /// Claim `fn_idx`'s window above the value-stack top and copy its arguments
-/// into the first locals.
-fn enter_frame(
+/// into the first locals using predecoded [`FastFn`] metadata.
+#[inline(always)]
+fn enter_frame_fast(
     rt: &mut VmRuntime,
-    view: &ModuleView<'_>,
+    fast: &FastFn,
     module_id: ModuleId,
     fn_idx: u16,
     args: Args<'_>,
 ) -> Result<Frame, VmError> {
-    let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
-    view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
     let base = rt.vstack_top;
-    let local_slots = usize::from(hdr.local_slots);
-    let limit = base + local_slots + usize::from(hdr.max_stack);
-    let window_end = limit.max(base + usize::from(hdr.ret_slots));
+    let local_slots = usize::from(fast.local_slots);
+    let limit = base + local_slots + usize::from(fast.max_stack);
+    let window_end = limit.max(base + usize::from(fast.ret_slots));
     if window_end > rt.vstack.len() {
         return Err(trap_error(
             module_id.0,
@@ -647,7 +647,13 @@ fn enter_frame(
     let copied = args.len().min(local_slots);
     match args {
         Args::Slice(args) => rt.vstack[base..base + copied].copy_from_slice(&args[..copied]),
-        Args::Stack(start, _) => rt.vstack.copy_within(start..start + copied, base),
+        Args::Stack(start, _) => {
+            if copied == 1 {
+                rt.vstack[base] = rt.vstack[start];
+            } else if copied > 1 {
+                rt.vstack.copy_within(start..start + copied, base);
+            }
+        }
         Args::Env(env, args) => {
             if copied > 0 {
                 rt.vstack[base] = env;
@@ -710,11 +716,249 @@ const fn is_num_word(val: Val) -> bool {
     val.tag < 32 && ((NUM_WORD_TAG_MASK >> val.tag) & 1) != 0
 }
 
-/// The dispatch loop. Runs `entry` with `args`; a bytecode call suspends the
-/// caller on `rt.call_stack` (above `record_base`) and switches to the
-/// callee, a return resumes the caller. Hot stack, numeric, reference and
-/// control-flow ops execute inline with basic-block fuel accounting; cold ops
-/// run in `#[inline(never)]` helpers so their locals stay out of this frame.
+#[inline(always)]
+fn hot_arith_i32(sub: u8, x: i32, y: i32) -> Result<Val, TrapCode> {
+    Ok(Val::i32(match sub {
+        0 => x.wrapping_add(y),
+        1 => x.wrapping_sub(y),
+        2 => x.wrapping_mul(y),
+        3 => {
+            if y == 0 {
+                return Err(TrapCode::DivideByZero);
+            }
+            x.checked_div(y).ok_or(TrapCode::Overflow)?
+        }
+        4 => {
+            if y == 0 {
+                return Err(TrapCode::DivideByZero);
+            }
+            x.checked_rem(y).ok_or(TrapCode::Overflow)?
+        }
+        5 => x & y,
+        6 => x | y,
+        7 => x ^ y,
+        8 => x.wrapping_shl(y as u32),
+        9 => x.wrapping_shr(y as u32),
+        _ => return Err(TrapCode::BadOperand),
+    }))
+}
+
+#[inline(always)]
+fn hot_arith_u32(sub: u8, x: u32, y: u32) -> Result<Val, TrapCode> {
+    Ok(Val::u32(match sub {
+        0 => x.wrapping_add(y),
+        1 => x.wrapping_sub(y),
+        2 => x.wrapping_mul(y),
+        3 => {
+            if y == 0 {
+                return Err(TrapCode::DivideByZero);
+            }
+            x / y
+        }
+        4 => {
+            if y == 0 {
+                return Err(TrapCode::DivideByZero);
+            }
+            x % y
+        }
+        5 => x & y,
+        6 => x | y,
+        7 => x ^ y,
+        8 => x.wrapping_shl(y),
+        9 => x.wrapping_shr(y),
+        _ => return Err(TrapCode::BadOperand),
+    }))
+}
+
+#[inline(always)]
+fn hot_arith_fixed(sub: u8, x: i32, y: i32) -> Result<Val, TrapCode> {
+    let a = Fixed::from_bits(x);
+    let b = Fixed::from_bits(y);
+    Ok(Val::fixed(match sub {
+        0 => Fixed::from_bits(x.wrapping_add(y)),
+        1 => Fixed::from_bits(x.wrapping_sub(y)),
+        2 => a * b,
+        3 => {
+            if y == 0 {
+                return Err(TrapCode::DivideByZero);
+            }
+            a / b
+        }
+        _ => return Err(TrapCode::BadOperand),
+    }))
+}
+
+#[inline(always)]
+fn hot_arith_val(aux: u8, a: Val, b: Val) -> Result<Val, TrapCode> {
+    if !is_num_word(a) || !is_num_word(b) {
+        return Err(TrapCode::BadOperand);
+    }
+    let sub = aux >> 4;
+    match aux & 0x0f {
+        2 => hot_arith_i32(sub, a.data as i32, b.data as i32),
+        6 => hot_arith_u32(sub, a.data, b.data),
+        10 => hot_arith_fixed(sub, a.data as i32, b.data as i32),
+        _ => Err(TrapCode::BadOperand),
+    }
+}
+
+#[inline(always)]
+fn hot_cmp_i32(sub: u8, x: i32, y: i32) -> bool {
+    match sub {
+        0 => x == y,
+        1 => x != y,
+        2 => x < y,
+        3 => x <= y,
+        4 => x > y,
+        _ => x >= y,
+    }
+}
+
+#[inline(always)]
+fn hot_cmp_u32(sub: u8, x: u32, y: u32) -> bool {
+    match sub {
+        0 => x == y,
+        1 => x != y,
+        2 => x < y,
+        3 => x <= y,
+        4 => x > y,
+        _ => x >= y,
+    }
+}
+
+#[inline(always)]
+fn hot_cmp_val(aux: u8, a: Val, b: Val) -> Result<bool, TrapCode> {
+    if !is_num_word(a) || !is_num_word(b) {
+        return Err(TrapCode::BadOperand);
+    }
+    let sub = aux >> 4;
+    if (aux & 0x0f) == 6 {
+        Ok(hot_cmp_u32(sub, a.data, b.data))
+    } else {
+        // I32 and Fixed both compare as signed 32-bit values.
+        Ok(hot_cmp_i32(sub, a.data as i32, b.data as i32))
+    }
+}
+
+/// Out-of-line builder for [`At`] used only on slow/cold instructions so hot
+/// function calls never touch [`ModuleView`] headers or raw bytecode slices.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_cold_op(
+    rt: &mut VmRuntime,
+    world: &mut WorldAccess<'_>,
+    view: &ModuleView<'_>,
+    module_id: ModuleId,
+    fn_idx: u16,
+    ctx: &ExecContext,
+    depth: usize,
+    scoped: bool,
+    cursor_base: usize,
+    frame: &mut Frame,
+    inst: Inst,
+    fuel: &mut u32,
+    orig_pc_after: usize,
+    preparing_installer: bool,
+    restricted: bool,
+) -> Result<(), VmError> {
+    let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
+    let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
+    let at = At {
+        module_id,
+        fn_idx,
+        view,
+        hdr,
+        code,
+        ctx,
+        depth,
+        scoped,
+        cursor_base,
+    };
+    exec_cold(
+        rt,
+        world,
+        &at,
+        frame,
+        inst,
+        fuel,
+        orig_pc_after,
+        preparing_installer,
+        restricted,
+    )
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_integer_slow(
+    rt: &mut VmRuntime,
+    view: &ModuleView<'_>,
+    module_id: ModuleId,
+    fn_idx: u16,
+    ctx: &ExecContext,
+    depth: usize,
+    scoped: bool,
+    cursor_base: usize,
+    frame: &mut Frame,
+    inst: Inst,
+    orig_pc_after: usize,
+) -> Result<(), VmError> {
+    let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
+    let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
+    let at = At {
+        module_id,
+        fn_idx,
+        view,
+        hdr,
+        code,
+        ctx,
+        depth,
+        scoped,
+        cursor_base,
+    };
+    exec_integer(rt, &at, frame, inst, orig_pc_after)
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_data_slow(
+    rt: &mut VmRuntime,
+    world: &mut WorldAccess<'_>,
+    view: &ModuleView<'_>,
+    module_id: ModuleId,
+    fn_idx: u16,
+    ctx: &ExecContext,
+    depth: usize,
+    scoped: bool,
+    cursor_base: usize,
+    frame: &mut Frame,
+    inst: Inst,
+    fuel: &mut u32,
+    orig_pc_after: usize,
+) -> Result<(), VmError> {
+    let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
+    let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
+    let at = At {
+        module_id,
+        fn_idx,
+        view,
+        hdr,
+        code,
+        ctx,
+        depth,
+        scoped,
+        cursor_base,
+    };
+    exec_data(rt, world, &at, frame, inst, fuel, orig_pc_after)
+}
+
+/// The dispatch loop. Runs `entry` with `args` over load-time predecoded
+/// 8-byte [`crate::fast::FastInst`] superinstructions and a frame-local slice
+/// `&mut rt.vstack[base..limit]`. Basic-block fuel accounting uses
+/// [`FastFn::orig_pc`] so fuel consumption and trap PCs match the raw MRVM
+/// instruction stream bit-for-bit.
 #[allow(clippy::too_many_arguments)]
 fn interpret(
     rt: &mut VmRuntime,
@@ -728,12 +972,16 @@ fn interpret(
 ) -> Result<(usize, bool), VmError> {
     let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
     let module = loaded.module.clone();
+    let fast_fns = loaded.fast_fns.clone();
     let has_commits = loaded.commit_selectors.iter().any(Option::is_some);
     let Some(view) = module.view() else {
         return Err(VmError::ModuleNotFound);
     };
+    let entry_fast = fast_fns
+        .get(usize::from(entry.fn_idx))
+        .ok_or(VmError::FunctionNotFound)?;
     let mut act = Activation {
-        frame: enter_frame(rt, &view, module_id, entry.fn_idx, args)?,
+        frame: enter_frame_fast(rt, entry_fast, module_id, entry.fn_idx, args)?,
         ..entry
     };
     let preparing_installer = rt.pending_install.is_some();
@@ -749,31 +997,23 @@ fn interpret(
                 cursor_base,
             } = act;
             rt.reentry_depth = depth + 1;
-            let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
-            let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
-            let inst_count = code.len() / 4;
-            let code = &code[..inst_count * 4];
-            let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
+            let fast = fast_fns
+                .get(usize::from(fn_idx))
+                .ok_or(VmError::FunctionNotFound)?;
+            let code = &*fast.code;
+            let orig_pc = &*fast.orig_pc;
+            let switch_targets = &*fast.switch_targets;
+            let scoped = fast.scoped;
             let base = frame.base;
-            let stack_base = frame.stack_base;
-            let local_slots = stack_base - base;
             let limit = frame.limit;
-            let mut sp = frame.sp;
-            let mut block_start = pc;
-            let at = At {
-                module_id,
-                fn_idx,
-                view: &view,
-                hdr,
-                code,
-                ctx,
-                depth,
-                scoped,
-                cursor_base,
-            };
+            let local_slots = frame.stack_base - base;
+            let mut sp = frame.sp - base;
+            let mut block_orig_start = orig_pc[pc.min(code.len())];
+            let mut slots = &mut rt.vstack[base..limit];
+
             macro_rules! charge_fuel {
                 () => {{
-                    let used = (pc - block_start) as u32;
+                    let used = u32::from(orig_pc[pc]) - u32::from(block_orig_start);
                     if used > rem_fuel {
                         rem_fuel = 0;
                         return Err(VmError::OutOfFuel);
@@ -781,296 +1021,559 @@ fn interpret(
                     rem_fuel -= used;
                 }};
             }
+            macro_rules! trap_at {
+                ($orig:expr, $code:expr) => {
+                    return Err(trap_error(module_id.0, fn_idx, $orig, $code, None))
+                };
+            }
             macro_rules! trap {
                 ($code:expr) => {
-                    return Err(trap_error(
-                        module_id.0,
-                        fn_idx,
-                        (pc - 1) as u16,
-                        $code,
-                        None,
-                    ))
+                    trap_at!(orig_pc[pc - 1], $code)
                 };
             }
 
             let exit = loop {
-                let off = pc * 4;
-                let Some(bytes) = code.get(off..off + 4) else {
+                let Some(&inst) = code.get(pc) else {
                     charge_fuel!();
-                    let count = usize::from(hdr.ret_slots);
-                    if sp - stack_base >= count {
-                        rt.vstack.copy_within(sp - count..sp, base);
+                    let count = usize::from(fast.ret_slots);
+                    let abs_sp = base + sp;
+                    if sp >= local_slots + count {
+                        rt.vstack.copy_within(abs_sp - count..abs_sp, base);
                     } else {
                         rt.vstack[base..base + count].fill(Val::UNIT);
                     }
                     break Exit::Return(count);
                 };
-                let [raw_op, aux, imm_lo, imm_hi] = [bytes[0], bytes[1], bytes[2], bytes[3]];
-                let imm = u16::from_le_bytes([imm_lo, imm_hi]);
                 pc += 1;
 
-                match raw_op {
-                    // --- Hot stack & local ops (Op::Nop..Op::StoreLocal) ---
-                    0 | 99 | 100 => {} // Nop | QueryWith | QueryWithout
-                    8 => {
-                        // LoadLocal
-                        let idx = usize::from(aux);
+                match inst.op {
+                    // --- Basic predecoded ops ---
+                    fop::NOP => {}
+                    fop::PUSH_VAL => {
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        slots[sp] = Val {
+                            tag: inst.a,
+                            aux: 0,
+                            flags: inst.b,
+                            data: inst.c,
+                        };
+                        sp += 1;
+                    }
+                    fop::PUSH_CONST => {
+                        let val = view.get_const(inst.b).ok_or(VmError::TypeMismatch)?;
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        slots[sp] = val;
+                        sp += 1;
+                    }
+                    fop::POP => {
+                        if sp <= local_slots {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                    }
+                    fop::DUP => {
+                        if sp <= local_slots {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        slots[sp] = slots[sp - 1];
+                        sp += 1;
+                    }
+                    fop::LOAD_LOCAL => {
+                        let idx = usize::from(inst.b);
                         if idx >= local_slots {
-                            return Err(VmError::InvalidLocal { index: aux });
+                            return Err(VmError::InvalidLocal { index: idx as u8 });
                         }
-                        if sp >= limit {
+                        if sp >= slots.len() {
                             return Err(VmError::StackOverflow);
                         }
-                        let val = rt.vstack[base + idx];
-                        rt.vstack[sp] = val;
+                        slots[sp] = slots[idx];
                         sp += 1;
                     }
-                    9 => {
-                        // StoreLocal
-                        let idx = usize::from(aux);
+                    fop::STORE_LOCAL => {
+                        let idx = usize::from(inst.b);
                         if idx >= local_slots {
-                            return Err(VmError::InvalidLocal { index: aux });
+                            return Err(VmError::InvalidLocal { index: idx as u8 });
                         }
-                        if sp <= stack_base {
+                        if sp <= local_slots {
                             return Err(VmError::StackUnderflow);
                         }
                         sp -= 1;
-                        let val = rt.vstack[sp];
-                        rt.vstack[base + idx] = val;
+                        slots[idx] = slots[sp];
                     }
-                    5 => {
-                        // PushSmallI32
-                        if sp >= limit {
+                    fop::LOAD_SLOTS => {
+                        let count = usize::from(inst.a);
+                        let offset = usize::from(inst.b);
+                        if offset + count > local_slots {
+                            trap!(TrapCode::BadReference);
+                        }
+                        if sp + count > slots.len() {
                             return Err(VmError::StackOverflow);
                         }
-                        rt.vstack[sp] = Val::i32(i32::from(imm as i16));
-                        sp += 1;
+                        slots.copy_within(offset..offset + count, sp);
+                        sp += count;
                     }
-                    1 => {
-                        // PushConst
-                        let val = view.get_const(imm).ok_or(VmError::TypeMismatch)?;
-                        if sp >= limit {
-                            return Err(VmError::StackOverflow);
+                    fop::STORE_SLOTS => {
+                        let count = usize::from(inst.a);
+                        let offset = usize::from(inst.b);
+                        if offset + count > local_slots {
+                            trap!(TrapCode::BadReference);
                         }
-                        rt.vstack[sp] = val;
-                        sp += 1;
+                        let Some(start) = sp.checked_sub(count).filter(|&s| s >= local_slots)
+                        else {
+                            return Err(VmError::StackUnderflow);
+                        };
+                        sp = start;
+                        slots.copy_within(start..start + count, offset);
                     }
-                    2 => {
-                        // PushUnit
-                        if sp >= limit {
-                            return Err(VmError::StackOverflow);
-                        }
-                        rt.vstack[sp] = Val::UNIT;
-                        sp += 1;
-                    }
-                    3 => {
-                        // PushTrue
-                        if sp >= limit {
-                            return Err(VmError::StackOverflow);
-                        }
-                        rt.vstack[sp] = Val::bool(true);
-                        sp += 1;
-                    }
-                    4 => {
-                        // PushFalse
-                        if sp >= limit {
-                            return Err(VmError::StackOverflow);
-                        }
-                        rt.vstack[sp] = Val::bool(false);
-                        sp += 1;
-                    }
-                    6 => {
-                        // Pop
-                        if sp <= stack_base {
+                    fop::NOT => {
+                        if sp <= local_slots {
                             return Err(VmError::StackUnderflow);
                         }
-                        sp -= 1;
+                        let a = slots[sp - 1].as_bool()?;
+                        slots[sp - 1] = Val::bool(!a);
                     }
-                    7 => {
-                        // Dup
-                        if sp <= stack_base {
-                            return Err(VmError::StackUnderflow);
-                        }
-                        if sp >= limit {
-                            return Err(VmError::StackOverflow);
-                        }
-                        let val = rt.vstack[sp - 1];
-                        rt.vstack[sp] = val;
-                        sp += 1;
-                    }
-                    33 => {
-                        // Not
-                        if sp <= stack_base {
-                            return Err(VmError::StackUnderflow);
-                        }
-                        let a = rt.vstack[sp - 1].as_bool()?;
-                        rt.vstack[sp - 1] = Val::bool(!a);
-                    }
-                    // --- Hot control flow (batch-charges basic-block fuel) ---
-                    34 => {
-                        // Jump
+                    fop::JUMP => {
                         charge_fuel!();
-                        pc = usize::from(imm);
-                        block_start = pc;
+                        pc = usize::from(inst.b);
+                        block_orig_start = orig_pc[pc.min(code.len())];
                     }
-                    35 => {
-                        // JumpIfFalse
+                    fop::JUMP_IF_FALSE => {
                         charge_fuel!();
-                        if sp <= stack_base {
+                        if sp <= local_slots {
                             return Err(VmError::StackUnderflow);
                         }
                         sp -= 1;
-                        if !rt.vstack[sp].as_bool()? {
-                            pc = usize::from(imm);
+                        if !slots[sp].as_bool()? {
+                            pc = usize::from(inst.b);
                         }
-                        block_start = pc;
+                        block_orig_start = orig_pc[pc.min(code.len())];
                     }
-                    36 => {
-                        // JumpIfTrue
+                    fop::JUMP_IF_TRUE => {
                         charge_fuel!();
-                        if sp <= stack_base {
+                        if sp <= local_slots {
                             return Err(VmError::StackUnderflow);
                         }
                         sp -= 1;
-                        if rt.vstack[sp].as_bool()? {
-                            pc = usize::from(imm);
+                        if slots[sp].as_bool()? {
+                            pc = usize::from(inst.b);
                         }
-                        block_start = pc;
+                        block_orig_start = orig_pc[pc.min(code.len())];
                     }
-                    // --- Hot numeric fast paths (I32 / U32 / Fixed) ---
-                    137 => {
-                        // Arith
-                        let kind = aux & 0x0f;
-                        let sub = aux >> 4;
-                        let mut handled = false;
-                        if sp >= stack_base + 2 && (kind == 2 || kind == 6 || kind == 10) {
-                            let a = rt.vstack[sp - 2];
-                            let b = rt.vstack[sp - 1];
-                            if is_num_word(a) && is_num_word(b) {
-                                let out = match kind {
-                                    2 => {
-                                        // I32
-                                        let x = a.data as i32;
-                                        let y = b.data as i32;
-                                        match sub {
-                                            0 => Some(Val::i32(x.wrapping_add(y))),
-                                            1 => Some(Val::i32(x.wrapping_sub(y))),
-                                            2 => Some(Val::i32(x.wrapping_mul(y))),
-                                            3 if y != 0 && !(x == i32::MIN && y == -1) => {
-                                                Some(Val::i32(x.wrapping_div(y)))
-                                            }
-                                            4 if y != 0 && !(x == i32::MIN && y == -1) => {
-                                                Some(Val::i32(x.wrapping_rem(y)))
-                                            }
-                                            5 => Some(Val::i32(x & y)),
-                                            6 => Some(Val::i32(x | y)),
-                                            7 => Some(Val::i32(x ^ y)),
-                                            8 => Some(Val::i32(x.wrapping_shl(b.data))),
-                                            9 => Some(Val::i32(x.wrapping_shr(b.data))),
-                                            _ => None,
-                                        }
-                                    }
-                                    6 => {
-                                        // U32
-                                        let x = a.data;
-                                        let y = b.data;
-                                        match sub {
-                                            0 => Some(Val::u32(x.wrapping_add(y))),
-                                            1 => Some(Val::u32(x.wrapping_sub(y))),
-                                            2 => Some(Val::u32(x.wrapping_mul(y))),
-                                            3 if y != 0 => Some(Val::u32(x / y)),
-                                            4 if y != 0 => Some(Val::u32(x % y)),
-                                            5 => Some(Val::u32(x & y)),
-                                            6 => Some(Val::u32(x | y)),
-                                            7 => Some(Val::u32(x ^ y)),
-                                            8 => Some(Val::u32(x.wrapping_shl(y))),
-                                            9 => Some(Val::u32(x.wrapping_shr(y))),
-                                            _ => None,
-                                        }
-                                    }
-                                    _ => {
-                                        // Fixed (kind == 10)
-                                        let x = Fixed::from_bits(a.data as i32);
-                                        let y = Fixed::from_bits(b.data as i32);
-                                        match sub {
-                                            0 => Some(Val::fixed(Fixed::from_bits(
-                                                x.to_bits().wrapping_add(y.to_bits()),
-                                            ))),
-                                            1 => Some(Val::fixed(Fixed::from_bits(
-                                                x.to_bits().wrapping_sub(y.to_bits()),
-                                            ))),
-                                            2 => Some(Val::fixed(x * y)),
-                                            3 if y != Fixed::ZERO => Some(Val::fixed(x / y)),
-                                            _ => None,
-                                        }
-                                    }
-                                };
-                                if let Some(val) = out {
-                                    rt.vstack[sp - 2] = val;
-                                    sp -= 1;
-                                    handled = true;
+                    fop::SWITCH => {
+                        // Switch itself consumes 1 original instruction, not its CaseTarget table.
+                        let used = u32::from(orig_pc[pc - 1]) + 1 - u32::from(block_orig_start);
+                        if used > rem_fuel {
+                            rem_fuel = 0;
+                            return Err(VmError::OutOfFuel);
+                        }
+                        rem_fuel -= used;
+                        if sp <= local_slots {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        let tag = slots[sp];
+                        let tag = match tag.tag_enum() {
+                            Some(ValTag::I32 | ValTag::U32 | ValTag::Enum) => tag.data,
+                            _ => trap!(TrapCode::BadOperand),
+                        };
+                        let idx = (inst.c as usize) + tag.min(u32::from(inst.b)) as usize;
+                        pc = usize::from(switch_targets[idx]);
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    // --- Superinstructions ---
+                    fop::INC_LOCAL_I32 => {
+                        let idx = usize::from(inst.a);
+                        let v = slots[idx];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        slots[idx] = Val::i32((v.data as i32).wrapping_add(inst.c as i32));
+                    }
+                    fop::INC_LOCAL_U32 => {
+                        let idx = usize::from(inst.a);
+                        let v = slots[idx];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        slots[idx] = Val::u32(v.data.wrapping_add(inst.c));
+                    }
+                    fop::CMP_JF => {
+                        charge_fuel!();
+                        if sp < local_slots + 2 {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        let a = slots[sp - 2];
+                        let b = slots[sp - 1];
+                        sp -= 2;
+                        let cond = match hot_cmp_val(inst.a, a, b) {
+                            Ok(v) => v,
+                            Err(code) => trap!(code),
+                        };
+                        if !cond {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_JT => {
+                        charge_fuel!();
+                        if sp < local_slots + 2 {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        let a = slots[sp - 2];
+                        let b = slots[sp - 1];
+                        sp -= 2;
+                        let cond = match hot_cmp_val(inst.a, a, b) {
+                            Ok(v) => v,
+                            Err(code) => trap!(code),
+                        };
+                        if cond {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_LOC_JF => {
+                        charge_fuel!();
+                        let x = (inst.c & 0xffff) as usize;
+                        let y = (inst.c >> 16) as usize;
+                        let cond = match hot_cmp_val(inst.a, slots[x], slots[y]) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                        };
+                        if !cond {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_STK_IMM_JF_I32 => {
+                        charge_fuel!();
+                        if sp <= local_slots {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        let a = slots[sp];
+                        if !is_num_word(a) {
+                            trap_at!(orig_pc[pc - 1] + 1, TrapCode::BadOperand);
+                        }
+                        if !hot_cmp_i32(inst.a, a.data as i32, inst.c as i32) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_STK_LOC_JF => {
+                        charge_fuel!();
+                        if sp <= local_slots {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        let a = slots[sp];
+                        let b = slots[inst.c as usize];
+                        let cond = match hot_cmp_val(inst.a, a, b) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 1, code),
+                        };
+                        if !cond {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_I32_EQ => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if (v.data as i32) != (inst.c as i32) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_I32_NE => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if (v.data as i32) == (inst.c as i32) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_I32_LT => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if !((v.data as i32) < (inst.c as i32)) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_I32_LE => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if !((v.data as i32) <= (inst.c as i32)) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_I32_GT => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if !((v.data as i32) > (inst.c as i32)) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_I32_GE => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if !((v.data as i32) >= (inst.c as i32)) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_U32_LT => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if !(v.data < inst.c) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::CMP_LOC_IMM_JF_U32_LE => {
+                        charge_fuel!();
+                        let v = slots[usize::from(inst.a)];
+                        if !is_num_word(v) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        if !(v.data <= inst.c) {
+                            pc = usize::from(inst.b);
+                        }
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                    }
+                    fop::ARITH_LOC_LOC_TO_LOC => {
+                        let x = (inst.c & 0xffff) as usize;
+                        let y = (inst.c >> 16) as usize;
+                        let val = match hot_arith_val(inst.a, slots[x], slots[y]) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                        };
+                        slots[usize::from(inst.b)] = val;
+                    }
+                    fop::ARITH_LOC_LOC => {
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        let val = match hot_arith_val(
+                            inst.a,
+                            slots[usize::from(inst.b)],
+                            slots[inst.c as usize],
+                        ) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                        };
+                        slots[sp] = val;
+                        sp += 1;
+                    }
+                    fop::ARITH_LOC_IMM_I32 => {
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        let a = slots[usize::from(inst.b)];
+                        if !is_num_word(a) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        let val = match hot_arith_i32(inst.a, a.data as i32, inst.c as i32) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                        };
+                        slots[sp] = val;
+                        sp += 1;
+                    }
+                    fop::ARITH_LOC_IMM_FIXED => {
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        let a = slots[usize::from(inst.b)];
+                        if !is_num_word(a) {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                        }
+                        let val = match hot_arith_fixed(inst.a, a.data as i32, inst.c as i32) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                        };
+                        slots[sp] = val;
+                        sp += 1;
+                    }
+                    fop::ARITH_STK_IMM_I32 => {
+                        if sp <= local_slots {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        let a = slots[sp - 1];
+                        if !is_num_word(a) {
+                            trap_at!(orig_pc[pc - 1] + 1, TrapCode::BadOperand);
+                        }
+                        let val = match hot_arith_i32(inst.a, a.data as i32, inst.c as i32) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 1, code),
+                        };
+                        slots[sp - 1] = val;
+                    }
+                    fop::ARITH_STK_LOC => {
+                        if sp <= local_slots {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        let a = slots[sp - 1];
+                        let b = slots[usize::from(inst.b)];
+                        let val = match hot_arith_val(inst.a, a, b) {
+                            Ok(v) => v,
+                            Err(code) => trap_at!(orig_pc[pc - 1] + 1, code),
+                        };
+                        slots[sp - 1] = val;
+                    }
+                    fop::LOAD_LOCAL_ARR1 => {
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        let idx_v = slots[usize::from(inst.a)];
+                        let idx_val =
+                            if idx_v.tag == ValTag::I32 as u8 || idx_v.tag == ValTag::U32 as u8 {
+                                idx_v.data
+                            } else {
+                                trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            };
+                        let len = inst.c;
+                        if idx_val >= len {
+                            trap_at!(
+                                orig_pc[pc - 1] + 2,
+                                TrapCode::OutOfBounds {
+                                    index: idx_val,
+                                    len
                                 }
-                            }
+                            );
                         }
-                        if !handled {
-                            frame.sp = sp;
-                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Arith, aux, imm), pc)?;
-                            sp = frame.sp;
+                        let elem = usize::from(inst.b) + idx_val as usize;
+                        if elem >= local_slots {
+                            trap_at!(orig_pc[pc - 1] + 3, TrapCode::BadReference);
                         }
+                        slots[sp] = slots[elem];
+                        sp += 1;
                     }
-                    138 => {
-                        // Cmp
-                        let kind = aux & 0x0f;
-                        let sub = aux >> 4;
-                        let mut handled = false;
-                        if sp >= stack_base + 2 && (kind == 2 || kind == 6 || kind == 10) {
-                            let a = rt.vstack[sp - 2];
-                            let b = rt.vstack[sp - 1];
-                            if is_num_word(a) && is_num_word(b) {
-                                let res = if kind == 6 {
-                                    let (x, y) = (a.data, b.data);
-                                    match sub {
-                                        0 => Some(x == y),
-                                        1 => Some(x != y),
-                                        2 => Some(x < y),
-                                        3 => Some(x <= y),
-                                        4 => Some(x > y),
-                                        5 => Some(x >= y),
-                                        _ => None,
-                                    }
-                                } else {
-                                    // I32 and Fixed both compare as signed i32 bits.
-                                    let (x, y) = (a.data as i32, b.data as i32);
-                                    match sub {
-                                        0 => Some(x == y),
-                                        1 => Some(x != y),
-                                        2 => Some(x < y),
-                                        3 => Some(x <= y),
-                                        4 => Some(x > y),
-                                        5 => Some(x >= y),
-                                        _ => None,
-                                    }
-                                };
-                                if let Some(bval) = res {
-                                    rt.vstack[sp - 2] = Val::bool(bval);
-                                    sp -= 1;
-                                    handled = true;
+                    fop::INDEX_LOCAL_ARR1 => {
+                        if sp >= slots.len() {
+                            return Err(VmError::StackOverflow);
+                        }
+                        let idx_v = slots[usize::from(inst.a)];
+                        let idx_val =
+                            if idx_v.tag == ValTag::I32 as u8 || idx_v.tag == ValTag::U32 as u8 {
+                                idx_v.data
+                            } else {
+                                trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            };
+                        let len = inst.c;
+                        if idx_val >= len {
+                            trap_at!(
+                                orig_pc[pc - 1] + 2,
+                                TrapCode::OutOfBounds {
+                                    index: idx_val,
+                                    len
                                 }
-                            }
+                            );
                         }
-                        if !handled {
-                            frame.sp = sp;
-                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Cmp, aux, imm), pc)?;
-                            sp = frame.sp;
+                        let Some(abs_slot) =
+                            ((base + usize::from(inst.b)) as u32).checked_add(idx_val)
+                        else {
+                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadReference);
+                        };
+                        slots[sp] = Val::reference(RefRegion::Stack, 0, abs_slot);
+                        sp += 1;
+                    }
+                    // --- General numeric fast paths (I32 / U32 / Fixed) ---
+                    fop::ARITH => {
+                        let aux = inst.a;
+                        let kind = aux & 0x0f;
+                        if sp >= local_slots + 2 && (kind == 2 || kind == 6 || kind == 10) {
+                            let val = match hot_arith_val(aux, slots[sp - 2], slots[sp - 1]) {
+                                Ok(v) => v,
+                                Err(code) => trap!(code),
+                            };
+                            slots[sp - 2] = val;
+                            sp -= 1;
+                        } else {
+                            frame.sp = base + sp;
+                            run_integer_slow(
+                                rt,
+                                &view,
+                                module_id,
+                                fn_idx,
+                                ctx,
+                                depth,
+                                scoped,
+                                cursor_base,
+                                &mut frame,
+                                Inst::new(Op::Arith, aux, 0),
+                                usize::from(orig_pc[pc - 1]) + 1,
+                            )?;
+                            slots = &mut rt.vstack[base..limit];
+                            sp = frame.sp - base;
                         }
                     }
-                    139 => {
-                        // Unary
+                    fop::CMP => {
+                        let aux = inst.a;
+                        let kind = aux & 0x0f;
+                        if sp >= local_slots + 2 && (kind == 2 || kind == 6 || kind == 10) {
+                            let bval = match hot_cmp_val(aux, slots[sp - 2], slots[sp - 1]) {
+                                Ok(v) => v,
+                                Err(code) => trap!(code),
+                            };
+                            slots[sp - 2] = Val::bool(bval);
+                            sp -= 1;
+                        } else {
+                            frame.sp = base + sp;
+                            run_integer_slow(
+                                rt,
+                                &view,
+                                module_id,
+                                fn_idx,
+                                ctx,
+                                depth,
+                                scoped,
+                                cursor_base,
+                                &mut frame,
+                                Inst::new(Op::Cmp, aux, 0),
+                                usize::from(orig_pc[pc - 1]) + 1,
+                            )?;
+                            slots = &mut rt.vstack[base..limit];
+                            sp = frame.sp - base;
+                        }
+                    }
+                    fop::UNARY => {
+                        let aux = inst.a;
                         let kind = aux & 0x0f;
                         let sub = aux >> 4;
                         let mut handled = false;
-                        if sp > stack_base && (kind == 2 || kind == 6 || kind == 10) {
-                            let a = rt.vstack[sp - 1];
+                        if sp > local_slots && (kind == 2 || kind == 6 || kind == 10) {
+                            let a = slots[sp - 1];
                             if is_num_word(a) {
                                 let out = match (kind, sub) {
                                     (2, 0) => Some(Val::i32((a.data as i32).wrapping_neg())),
@@ -1082,26 +1585,39 @@ fn interpret(
                                     _ => None,
                                 };
                                 if let Some(val) = out {
-                                    rt.vstack[sp - 1] = val;
+                                    slots[sp - 1] = val;
                                     handled = true;
                                 }
                             }
                         }
                         if !handled {
-                            frame.sp = sp;
-                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Unary, aux, imm), pc)?;
-                            sp = frame.sp;
+                            frame.sp = base + sp;
+                            run_integer_slow(
+                                rt,
+                                &view,
+                                module_id,
+                                fn_idx,
+                                ctx,
+                                depth,
+                                scoped,
+                                cursor_base,
+                                &mut frame,
+                                Inst::new(Op::Unary, aux, 0),
+                                usize::from(orig_pc[pc - 1]) + 1,
+                            )?;
+                            slots = &mut rt.vstack[base..limit];
+                            sp = frame.sp - base;
                         }
                     }
-                    140 => {
-                        // Cast
+                    fop::CAST => {
+                        let aux = inst.a;
                         let to = aux & 0x0f;
                         let from = aux >> 4;
                         let mut handled = false;
-                        if sp > stack_base && (from == 2 || from == 6) && (to == 2 || to == 6) {
-                            let a = rt.vstack[sp - 1];
+                        if sp > local_slots && (from == 2 || from == 6) && (to == 2 || to == 6) {
+                            let a = slots[sp - 1];
                             if is_num_word(a) {
-                                rt.vstack[sp - 1] = if to == 2 {
+                                slots[sp - 1] = if to == 2 {
                                     Val::i32(a.data as i32)
                                 } else {
                                     Val::u32(a.data)
@@ -1110,115 +1626,122 @@ fn interpret(
                             }
                         }
                         if !handled {
-                            frame.sp = sp;
-                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Cast, aux, imm), pc)?;
-                            sp = frame.sp;
+                            frame.sp = base + sp;
+                            run_integer_slow(
+                                rt,
+                                &view,
+                                module_id,
+                                fn_idx,
+                                ctx,
+                                depth,
+                                scoped,
+                                cursor_base,
+                                &mut frame,
+                                Inst::new(Op::Cast, aux, 0),
+                                usize::from(orig_pc[pc - 1]) + 1,
+                            )?;
+                            slots = &mut rt.vstack[base..limit];
+                            sp = frame.sp - base;
                         }
                     }
-                    // --- Hot slot & stack-reference ops ---
-                    128 => {
-                        // LoadSlots
-                        let count = usize::from(aux);
-                        let offset = usize::from(imm);
-                        if offset + count > local_slots {
-                            trap!(TrapCode::BadReference);
-                        }
-                        if sp + count > limit {
+                    // --- Reference ops ---
+                    fop::LOCAL_REF => {
+                        if sp >= slots.len() {
                             return Err(VmError::StackOverflow);
                         }
-                        rt.vstack
-                            .copy_within(base + offset..base + offset + count, sp);
-                        sp += count;
-                    }
-                    129 => {
-                        // StoreSlots
-                        let count = usize::from(aux);
-                        let offset = usize::from(imm);
-                        if offset + count > local_slots {
-                            trap!(TrapCode::BadReference);
-                        }
-                        let Some(start) = sp.checked_sub(count).filter(|&s| s >= stack_base) else {
-                            return Err(VmError::StackUnderflow);
-                        };
-                        sp = start;
-                        rt.vstack.copy_within(start..start + count, base + offset);
-                    }
-                    130 => {
-                        // LocalRef
-                        if sp >= limit {
-                            return Err(VmError::StackOverflow);
-                        }
-                        rt.vstack[sp] =
-                            Val::reference(RefRegion::Stack, 0, (base + usize::from(imm)) as u32);
+                        slots[sp] = Val::reference(
+                            RefRegion::Stack,
+                            0,
+                            (base + usize::from(inst.b)) as u32,
+                        );
                         sp += 1;
                     }
-                    131 => {
-                        // RefLoad (fast path: 1-slot Stack ref)
-                        if aux == 1 && sp > stack_base {
-                            let reference = rt.vstack[sp - 1];
+                    fop::REF_LOAD => {
+                        if inst.a == 1 && sp > local_slots {
+                            let reference = slots[sp - 1];
                             if reference.tag == ValTag::Ref as u8
                                 && reference.aux == RefRegion::Stack as u8
-                                && let Some(at_slot) = reference.data.checked_add(u32::from(imm))
-                                && (at_slot as usize) < stack_base
+                                && let Some(at_slot) = reference.data.checked_add(u32::from(inst.b))
                             {
-                                rt.vstack[sp - 1] = rt.vstack[at_slot as usize];
-                                continue;
+                                let at_idx = at_slot as usize;
+                                if at_idx >= base && at_idx < base + local_slots {
+                                    slots[sp - 1] = slots[at_idx - base];
+                                    continue;
+                                } else if at_idx < base {
+                                    let val = rt.vstack[at_idx];
+                                    slots = &mut rt.vstack[base..limit];
+                                    slots[sp - 1] = val;
+                                    continue;
+                                }
                             }
                         }
-                        frame.sp = sp;
-                        exec_data(
+                        frame.sp = base + sp;
+                        run_data_slow(
                             rt,
                             world,
-                            &at,
+                            &view,
+                            module_id,
+                            fn_idx,
+                            ctx,
+                            depth,
+                            scoped,
+                            cursor_base,
                             &mut frame,
-                            Inst::new(Op::RefLoad, aux, imm),
+                            Inst::new(Op::RefLoad, inst.a, inst.b),
                             &mut rem_fuel,
-                            pc,
+                            usize::from(orig_pc[pc - 1]) + 1,
                         )?;
-                        sp = frame.sp;
+                        slots = &mut rt.vstack[base..limit];
+                        sp = frame.sp - base;
                     }
-                    132 => {
-                        // RefStore (fast path: 1-slot current-frame Stack ref)
-                        if aux == 1 && sp >= stack_base + 2 {
-                            let value = rt.vstack[sp - 1];
-                            let reference = rt.vstack[sp - 2];
+                    fop::REF_STORE => {
+                        if inst.a == 1 && sp >= local_slots + 2 {
+                            let value = slots[sp - 1];
+                            let reference = slots[sp - 2];
                             if reference.tag == ValTag::Ref as u8
                                 && reference.aux == RefRegion::Stack as u8
-                                && let Some(at_slot) = reference.data.checked_add(u32::from(imm))
-                                && (at_slot as usize) >= base
-                                && (at_slot as usize) < stack_base
+                                && let Some(at_slot) = reference.data.checked_add(u32::from(inst.b))
                             {
-                                rt.vstack[at_slot as usize] = value;
-                                sp -= 2;
-                                continue;
+                                let at_idx = at_slot as usize;
+                                if at_idx >= base && at_idx < base + local_slots {
+                                    slots[at_idx - base] = value;
+                                    sp -= 2;
+                                    continue;
+                                }
                             }
                         }
-                        frame.sp = sp;
-                        exec_data(
+                        frame.sp = base + sp;
+                        run_data_slow(
                             rt,
                             world,
-                            &at,
+                            &view,
+                            module_id,
+                            fn_idx,
+                            ctx,
+                            depth,
+                            scoped,
+                            cursor_base,
                             &mut frame,
-                            Inst::new(Op::RefStore, aux, imm),
+                            Inst::new(Op::RefStore, inst.a, inst.b),
                             &mut rem_fuel,
-                            pc,
+                            usize::from(orig_pc[pc - 1]) + 1,
                         )?;
-                        sp = frame.sp;
+                        slots = &mut rt.vstack[base..limit];
+                        sp = frame.sp - base;
                     }
-                    135 => {
-                        // IndexRef
-                        if sp < stack_base + 2 {
+                    fop::INDEX_REF => {
+                        if sp < local_slots + 2 {
                             return Err(VmError::StackUnderflow);
                         }
-                        let index = rt.vstack[sp - 1];
-                        let reference = rt.vstack[sp - 2];
+                        let index = slots[sp - 1];
+                        let reference = slots[sp - 2];
                         let idx_val =
                             if index.tag == ValTag::I32 as u8 || index.tag == ValTag::U32 as u8 {
                                 index.data
                             } else {
                                 trap!(TrapCode::BadOperand);
                             };
-                        let len = u32::from(imm);
+                        let len = u32::from(inst.b);
                         if idx_val >= len {
                             trap!(TrapCode::OutOfBounds {
                                 index: idx_val,
@@ -1229,22 +1752,21 @@ fn interpret(
                             trap!(TrapCode::BadOperand);
                         };
                         let Some(new_offset) = idx_val
-                            .checked_mul(u32::from(aux))
+                            .checked_mul(u32::from(inst.a))
                             .and_then(|step| offset.checked_add(step))
                         else {
                             trap!(TrapCode::BadReference);
                         };
-                        rt.vstack[sp - 2] = Val::reference(region, key, new_offset);
+                        slots[sp - 2] = Val::reference(region, key, new_offset);
                         sp -= 1;
                     }
-                    136 => {
-                        // IndexRefDyn
-                        if sp < stack_base + 3 {
+                    fop::INDEX_REF_DYN => {
+                        if sp < local_slots + 3 {
                             return Err(VmError::StackUnderflow);
                         }
-                        let index = rt.vstack[sp - 1];
-                        let len_val = rt.vstack[sp - 2];
-                        let reference = rt.vstack[sp - 3];
+                        let index = slots[sp - 1];
+                        let len_val = slots[sp - 2];
+                        let reference = slots[sp - 3];
                         let len = if len_val.tag == ValTag::I32 as u8
                             || len_val.tag == ValTag::U32 as u8
                         {
@@ -1268,143 +1790,136 @@ fn interpret(
                             trap!(TrapCode::BadOperand);
                         };
                         let Some(new_offset) = idx_val
-                            .checked_mul(u32::from(aux))
+                            .checked_mul(u32::from(inst.a))
                             .and_then(|step| offset.checked_add(step))
                         else {
                             trap!(TrapCode::BadReference);
                         };
-                        rt.vstack[sp - 3] = Val::reference(region, key, new_offset);
+                        slots[sp - 3] = Val::reference(region, key, new_offset);
                         sp -= 2;
                     }
                     // --- Calls & Returns ---
-                    37 => {
-                        // Call
+                    fop::CALL => {
                         charge_fuel!();
-                        let argc = usize::from(aux);
-                        let Some(start) = sp.checked_sub(argc).filter(|&s| s >= stack_base) else {
+                        let argc = usize::from(inst.a);
+                        let Some(start) = sp.checked_sub(argc).filter(|&s| s >= local_slots) else {
                             return Err(VmError::StackUnderflow);
                         };
                         sp = start;
-                        frame.sp = sp;
-                        break Exit::Call(imm, start, argc, ResultsTo::First);
+                        frame.sp = base + sp;
+                        break Exit::Call(inst.b, base + start, argc, ResultsTo::First);
                     }
-                    143 => {
-                        // CallN
+                    fop::CALL_N => {
                         charge_fuel!();
-                        let callee = view.get_function(imm).ok_or(VmError::FunctionNotFound)?;
-                        let param_slots = usize::from(callee.param_slots);
-                        let Some(start) = sp.checked_sub(param_slots).filter(|&s| s >= stack_base)
+                        if inst.c == u32::MAX {
+                            return Err(VmError::FunctionNotFound);
+                        }
+                        let param_slots = inst.c as usize;
+                        let Some(start) = sp.checked_sub(param_slots).filter(|&s| s >= local_slots)
                         else {
                             return Err(VmError::StackUnderflow);
                         };
                         sp = start;
-                        frame.sp = sp;
-                        break Exit::Call(imm, start, param_slots, ResultsTo::Slots(start));
+                        frame.sp = base + sp;
+                        let abs_start = base + start;
+                        break Exit::Call(
+                            inst.b,
+                            abs_start,
+                            param_slots,
+                            ResultsTo::Slots(abs_start),
+                        );
                     }
-                    145 => {
-                        // CallIndirect
+                    fop::CALL_INDIRECT => {
                         charge_fuel!();
-                        let argc = usize::from(aux);
-                        let Some(start) = sp.checked_sub(argc).filter(|&s| s >= stack_base) else {
+                        let argc = usize::from(inst.a);
+                        let Some(start) = sp.checked_sub(argc).filter(|&s| s >= local_slots) else {
                             return Err(VmError::StackUnderflow);
                         };
                         sp = start;
-                        if sp <= stack_base {
+                        if sp <= local_slots {
                             return Err(VmError::StackUnderflow);
                         }
                         sp -= 1;
-                        let pointer = rt.vstack[sp];
+                        let pointer = slots[sp];
                         if pointer.tag != ValTag::FnRef as u8 {
                             trap!(TrapCode::BadOperand);
                         }
                         let callee = pointer.data as u16;
-                        let Some(callee_hdr) = view.get_function(callee) else {
+                        let Some(callee_fast) = fast_fns.get(usize::from(callee)) else {
                             trap!(TrapCode::BadOperand);
                         };
-                        if callee_hdr.param_slots != u16::from(aux) || callee_hdr.ret_slots != imm {
+                        if callee_fast.param_slots != u16::from(inst.a)
+                            || callee_fast.ret_slots != inst.b
+                        {
                             trap!(TrapCode::BadOperand);
                         }
-                        let dest = sp;
-                        frame.sp = sp;
+                        let dest = base + sp;
+                        frame.sp = dest;
                         break Exit::Call(
                             callee,
-                            start,
-                            usize::from(callee_hdr.param_slots),
+                            base + start,
+                            usize::from(callee_fast.param_slots),
                             ResultsTo::Slots(dest),
                         );
                     }
-                    39 => {
-                        // Return
+                    fop::RETURN => {
                         charge_fuel!();
-                        let count = usize::from(hdr.ret_slots);
+                        let count = usize::from(fast.ret_slots);
                         rt.vstack[base..base + count].fill(Val::UNIT);
                         break Exit::Return(count);
                     }
-                    40 => {
-                        // ReturnVal
+                    fop::RETURN_VAL => {
                         charge_fuel!();
-                        if sp <= stack_base {
+                        if sp <= local_slots {
                             return Err(VmError::StackUnderflow);
                         }
                         sp -= 1;
-                        rt.vstack[base] = rt.vstack[sp];
+                        slots[0] = slots[sp];
                         break Exit::Return(1);
                     }
-                    146 => {
-                        // Ret
+                    fop::RET => {
                         charge_fuel!();
-                        let count = usize::from(hdr.ret_slots);
-                        let Some(start) = sp.checked_sub(count).filter(|&s| s >= stack_base) else {
+                        let count = usize::from(fast.ret_slots);
+                        let Some(start) = sp.checked_sub(count).filter(|&s| s >= local_slots)
+                        else {
                             return Err(VmError::StackUnderflow);
                         };
                         if count == 1 {
-                            rt.vstack[base] = rt.vstack[start];
+                            slots[0] = slots[start];
                         } else if count > 1 {
-                            rt.vstack.copy_within(start..start + count, base);
+                            slots.copy_within(start..start + count, 0);
                         }
                         break Exit::Return(count);
                     }
-                    141 => {
-                        // Switch
-                        charge_fuel!();
-                        if sp <= stack_base {
-                            return Err(VmError::StackUnderflow);
-                        }
-                        sp -= 1;
-                        let tag = rt.vstack[sp];
-                        let tag = match tag.tag_enum() {
-                            Some(ValTag::I32 | ValTag::U32 | ValTag::Enum) => tag.data,
-                            _ => trap!(TrapCode::BadOperand),
-                        };
-                        let cases = u32::from(imm);
-                        let entry = pc + tag.min(cases) as usize;
-                        let target = instruction_at(code, entry)
-                            .filter(|entry| entry.op == Op::CaseTarget)
-                            .ok_or(VmError::TypeMismatch)?;
-                        pc = usize::from(target.imm);
-                        block_start = pc;
-                    }
-                    142 => return Err(VmError::TypeMismatch), // CaseTarget
                     // --- Cold / side-effecting ops ---
                     _ => {
                         charge_fuel!();
-                        block_start = pc;
-                        let inst = Inst::from_bytes([raw_op, aux, imm_lo, imm_hi])
-                            .ok_or(VmError::TypeMismatch)?;
-                        frame.sp = sp;
-                        exec_cold(
+                        block_orig_start = orig_pc[pc.min(code.len())];
+                        let raw = inst.c.to_le_bytes();
+                        let raw_inst = Inst::from_bytes(raw).ok_or(VmError::TypeMismatch)?;
+                        if raw_inst.op == Op::CaseTarget {
+                            return Err(VmError::TypeMismatch);
+                        }
+                        frame.sp = base + sp;
+                        run_cold_op(
                             rt,
                             world,
-                            &at,
+                            &view,
+                            module_id,
+                            fn_idx,
+                            ctx,
+                            depth,
+                            scoped,
+                            cursor_base,
                             &mut frame,
-                            inst,
+                            raw_inst,
                             &mut rem_fuel,
-                            pc,
+                            usize::from(orig_pc[pc - 1]) + 1,
                             preparing_installer,
                             restricted,
                         )?;
-                        sp = frame.sp;
-                        let _ = inst_count;
+                        slots = &mut rt.vstack[base..limit];
+                        sp = frame.sp - base;
                     }
                 }
             };
@@ -1424,7 +1939,7 @@ fn interpret(
                             parent_scoped: scoped,
                         };
                         if let Some(update) = opening_update(rt, &call)? {
-                            let trap_at = (fn_idx, pc.saturating_sub(1) as u16);
+                            let trap_at = (fn_idx, orig_pc[pc.saturating_sub(1)]);
                             let (from, count) =
                                 call_in_update(rt, world, call, &mut rem_fuel, update, trap_at)?;
                             match results {
@@ -1452,11 +1967,19 @@ fn interpret(
                             continue;
                         }
                     }
+                    let callee_fast = fast_fns
+                        .get(usize::from(callee))
+                        .ok_or(VmError::FunctionNotFound)?;
                     let string_base = rt.string_scope.len();
                     let borrow_base = rt.borrow_arena.len();
                     let callee_cursor_base = rt.query_cursors.len();
-                    let callee_frame =
-                        enter_frame(rt, &view, module_id, callee, Args::Stack(start, argc))?;
+                    let callee_frame = enter_frame_fast(
+                        rt,
+                        callee_fast,
+                        module_id,
+                        callee,
+                        Args::Stack(start, argc),
+                    )?;
                     rt.call_stack.push(CallRecord {
                         caller: Activation {
                             fn_idx,

@@ -14,6 +14,7 @@ extern crate std;
 mod builtins;
 pub mod error;
 pub mod exec;
+pub(crate) mod fast;
 pub mod format;
 mod frames;
 mod handles;
