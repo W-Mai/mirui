@@ -33,9 +33,8 @@ impl State {
     }
 }
 
-#[preview(name = "Default", size = (340, 220), theme = "dark")]
-#[preview(name = "Light", size = (340, 220), theme = "light")]
-pub fn starter(state: model!(State)) -> Entity {
+#[compose(export)]
+pub fn panel(state: model!(State)) -> Entity {
     ui! {
         Column (
             width: Dimension::FULL,
@@ -55,6 +54,12 @@ pub fn starter(state: model!(State)) -> Entity {
             }
         }
     }
+}
+
+#[preview(name = "Default", size = (340, 220), theme = "dark")]
+#[preview(name = "Light", size = (340, 220), theme = "light")]
+pub fn starter_preview(state: model!(State)) -> Entity {
+    ui! { panel(state) }
 }`,
   },
   {
@@ -128,9 +133,8 @@ fn setup(app: &mut Setup<'_>, state: model!(Sketch)) {
     app.add_system(paint_sketch::system(state));
 }
 
-#[preview(name = "Sketch · Dark", size = (320, 220), theme = "dark")]
-#[preview(name = "Sketch · Light", size = (320, 220), theme = "light")]
-pub fn canvas_preview() -> Entity {
+#[compose(export)]
+pub fn panel() -> Entity {
     ui! {
         Column (
             width: Dimension::FULL,
@@ -145,6 +149,12 @@ pub fn canvas_preview() -> Entity {
             Canvas (id: "sketch", width: Dimension::FULL, grow: 1) [SketchScope]
         }
     }
+}
+
+#[preview(name = "Sketch · Dark", size = (320, 220), theme = "dark")]
+#[preview(name = "Sketch · Light", size = (320, 220), theme = "light")]
+pub fn canvas_preview() -> Entity {
+    ui! { panel() }
 }`,
   },
 ];

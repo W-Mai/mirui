@@ -344,7 +344,7 @@ impl Probe {
     }
 }
 
-#[preview(name = "Sandbox Probe", size = (320, 180), theme = "dark")]
+#[compose(export)]
 pub fn panel(state: model!(Probe)) -> Entity {
     ui! {
         Column (padding: 16) {
@@ -353,6 +353,11 @@ pub fn panel(state: model!(Probe)) -> Entity {
             }
         }
     }
+}
+
+#[preview(name = "Sandbox Probe", size = (320, 180), theme = "dark")]
+pub fn probe_preview(state: model!(Probe)) -> Entity {
+    ui! { panel(state) }
 }`,
   },
 ];

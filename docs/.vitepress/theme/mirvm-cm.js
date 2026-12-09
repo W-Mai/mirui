@@ -197,9 +197,9 @@ const INTERACTIVE_SNIPPETS = [
   },
   {
     label: '#[preview]',
-    template: '#[preview(name = "${1:Default}", size = (${2:340}, ${3:220}), theme = "${4:dark}")]\npub fn ${5:preview_card}() -> Entity {\n    ui! {\n        Column (padding: 16, gap: 8) {\n            ${6}\n        }\n    }\n}${}',
+    template: '#[preview(name = "${1:Default}", size = (${2:340}, ${3:220}), theme = "${4:dark}")]\npub fn ${5:panel_preview}(state: model!(${6:State})) -> Entity {\n    ui! { ${7:panel}(state) }\n}${}',
     kind: 'attr',
-    detail: 'Preview entry point snippet',
+    detail: 'Preview harness calling #[compose] UI',
     boost: 96,
   },
   {
