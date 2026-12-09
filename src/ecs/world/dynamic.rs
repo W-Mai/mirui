@@ -115,6 +115,27 @@ impl DynComponents {
         self.slots.len()
     }
 
+    #[cfg(feature = "std")]
+    pub(super) fn collect_entity_components(
+        &self,
+        entity: Entity,
+        out: &mut Vec<super::EntityComponentInfo>,
+    ) {
+        for (index, slot) in self.slots.iter().enumerate() {
+            let Some(slot) = slot.as_deref() else {
+                continue;
+            };
+            if slot.storage.contains_entity(entity) {
+                let type_path = slot.storage.type_name();
+                out.push(super::EntityComponentInfo {
+                    key: ComponentKey::Dynamic(DynComponentId(index as u32)),
+                    type_path,
+                    short_name: super::short_type_name(type_path),
+                });
+            }
+        }
+    }
+
     /// Record a change of `id` on `entity`, if the type is watched.
     pub(super) fn record_change(
         &mut self,

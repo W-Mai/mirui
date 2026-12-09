@@ -561,6 +561,14 @@ impl<Systems> View<Systems> {
     pub fn name(&self) -> &'static str {
         self.definition.name
     }
+    /// The paint priority of this View, if it participates in the paint pass.
+    pub fn paint_priority(&self) -> Option<u8> {
+        self.definition.paint.map(|paint| paint.priority)
+    }
+    /// The primary [`ComponentKey`] filter that activates this View on an entity.
+    pub fn component_key(&self) -> Option<ComponentKey> {
+        self.definition.component_filter
+    }
     pub(crate) fn priority(&self) -> Option<u8> {
         self.definition.paint.map(|paint| paint.priority)
     }

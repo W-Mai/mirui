@@ -13,6 +13,7 @@ import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme
 import THREE_BODY from '../../examples/mirvm-playground/src/presets/three_body.rs?raw';
 import { highlightMirvmCode } from './mirvm-editor';
 import MirvmColorPicker from './MirvmColorPicker.vue';
+import MirvmEntityInspector from './MirvmEntityInspector.vue';
 import MirvmInspect3D from './MirvmInspect3D.vue';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
 import {
@@ -406,6 +407,7 @@ const xrayEnabled = ref(false);
 const inspect3d = ref(false);
 const xrayNodes = ref([]);
 const xrayHovered = ref(null);
+const selectedEntityId = ref(null);
 const matrixMode = ref(false);
 const paused = ref(false);
 const timeScale = ref(1.0);
@@ -608,8 +610,8 @@ function toggleDrawer(tab) {
   }
   drawerTab.value = tab;
   drawerOpen.value = true;
-  if (tab === 'state') {
-    if (activePreset.value === 'widgets') challengeDone.value.add('widgets');
+  if (tab === 'state' || tab === 'entity') {
+    if (tab === 'state' && activePreset.value === 'widgets') challengeDone.value.add('widgets');
     pollRuntimeTelemetry();
   } else if (tab === 'inspect') {
     if (activePreset.value === 'glass') challengeDone.value.add('glass');
@@ -684,7 +686,7 @@ function pollRuntimeTelemetry() {
   if (!playground || status.value !== 'ready') return;
   syncLivePalette();
   frameStats.value = parseJsonSafe(playground.frame_stats_json(), frameStats.value);
-  if (xrayEnabled.value || inspect3d.value) {
+  if (xrayEnabled.value || inspect3d.value || (drawerOpen.value && drawerTab.value === 'entity')) {
     xrayNodes.value = parseJsonSafe(playground.layout_tree_json(), []);
   }
   const nextSlots = parseJsonSafe(playground.model_state_json(), []);
@@ -959,8 +961,32 @@ function jumpToInspectedNode(node) {
   }
 }
 
+function selectInspectedNode(node, openDrawer = true) {
+  if (!node) return;
+  selectedEntityId.value = node.entity;
+  if (openDrawer) {
+    drawerTab.value = 'entity';
+    drawerOpen.value = true;
+  }
+  jumpToInspectedNode(node);
+}
+
+function selectEntityFromTree(entityId) {
+  selectedEntityId.value = entityId;
+}
+
 function onXrayClick() {
-  jumpToInspectedNode(xrayHovered.value);
+  selectInspectedNode(xrayHovered.value, true);
+}
+
+const xraySelectedNode = computed(() => {
+  if (selectedEntityId.value == null) return null;
+  return xrayNodes.value.find(n => n.entity === selectedEntityId.value) || null;
+});
+
+function visibleCompCount(node) {
+  if (!node?.components?.length) return 0;
+  return node.components.filter(c => !c.internal).length;
 }
 
 function togglePaused() {
@@ -1856,9 +1882,10 @@ onBeforeUnmount(() => {
                 :source-canvas="canvas"
                 :canvas-width="stageCanvasSize.w"
                 :canvas-height="stageCanvasSize.h"
+                :selected-entity="selectedEntityId"
                 :zh="zh"
                 :dark="previewDark"
-                @select-node="jumpToInspectedNode"
+                @select-node="node => selectInspectedNode(node, true)"
               />
             </Transition>
 
@@ -1888,6 +1915,16 @@ onBeforeUnmount(() => {
                     @click="onXrayClick"
                   >
                     <div
+                      v-if="xraySelectedNode && (!xrayHovered || xrayHovered.entity !== xraySelectedNode.entity)"
+                      class="mv-xray-box mv-xray-selected"
+                      :style="{
+                        left: xraySelectedNode.x + 'px',
+                        top: xraySelectedNode.y + 'px',
+                        width: xraySelectedNode.w + 'px',
+                        height: xraySelectedNode.h + 'px',
+                      }"
+                    ></div>
+                    <div
                       v-if="xrayHovered"
                       class="mv-xray-box"
                       :style="{
@@ -1898,7 +1935,7 @@ onBeforeUnmount(() => {
                       }"
                     >
                       <span class="mv-xray-tag">
-                        {{ xrayHovered.kind }}{{ xrayHovered.id ? ` #${xrayHovered.id}` : '' }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}
+                        {{ xrayHovered.kind }}{{ xrayHovered.id ? ` #${xrayHovered.id}` : '' }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}<template v-if="visibleCompCount(xrayHovered)"> · {{ visibleCompCount(xrayHovered) }}c</template>
                       </span>
                     </div>
                   </div>
@@ -2098,27 +2135,40 @@ onBeforeUnmount(() => {
                   type="button"
                   class="mv-drawer-tab"
                   :class="{ active: drawerOpen && drawerTab === 'state' }"
+                  :title="zh ? '实时编辑 #[model] 响应式状态' : 'Live #[model] state inspector'"
                   @click="toggleDrawer('state')"
                 >
-                  <span>{{ zh ? 'State 状态' : 'State' }}</span>
+                  <span>{{ zh ? '状态' : 'State' }}</span>
                   <span v-if="activeModelCount" class="mv-drawer-badge">{{ activeModelCount }}</span>
                 </button>
                 <button
                   type="button"
                   class="mv-drawer-tab"
                   :class="{ active: drawerOpen && drawerTab === 'theme' }"
+                  :title="zh ? '切换 ThemeId 与实时注入 ColorToken' : 'Switch ThemeId & inject live ColorTokens'"
                   @click="toggleDrawer('theme')"
                 >
-                  <span>{{ zh ? 'Theme 主题' : 'Theme' }}</span>
+                  <span>{{ zh ? '主题' : 'Theme' }}</span>
                   <span v-if="scannedColorTokens.length" class="mv-drawer-badge">{{ scannedColorTokens.length }}</span>
                 </button>
                 <button
                   type="button"
                   class="mv-drawer-tab"
+                  :class="{ active: drawerOpen && drawerTab === 'entity' }"
+                  :title="zh ? '实体层级、匹配 Views 与完整 1-to-1 Components 面板' : 'Entity hierarchy, matched Views & 1-to-1 Components'"
+                  @click="toggleDrawer('entity')"
+                >
+                  <span>{{ zh ? '节点' : 'Entity' }}</span>
+                  <span v-if="frameStats.entity_count" class="mv-drawer-badge">{{ frameStats.entity_count }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="mv-drawer-tab"
                   :class="{ active: drawerOpen && drawerTab === 'inspect' }"
+                  :title="zh ? '.mirx 容器段与 MRVM 字节码反汇编' : '.mirx container sections & MRVM disassembly'"
                   @click="toggleDrawer('inspect')"
                 >
-                  {{ zh ? '.mirx 透视' : '.mirx Inspector' }}
+                  .mirx
                 </button>
               </div>
               <div class="mv-drawer-right">
@@ -2130,7 +2180,7 @@ onBeforeUnmount(() => {
                   :title="zh ? '模拟缺失符号时的非 panic 安全故障画框' : 'Simulate non-panicking Mount Fault box'"
                   @click="triggerMountFault"
                 >
-                  {{ zh ? 'Fault 演练' : 'Mount Fault' }}
+                  {{ zh ? 'Fault' : 'Fault' }}
                 </button>
                 <button
                   type="button"
@@ -2147,7 +2197,7 @@ onBeforeUnmount(() => {
               class="mv-drawer-content"
               :style="{ height: drawerOpen ? drawerHeight + 'px' : '0px' }"
             >
-              <div v-if="drawerOpen" class="mv-drawer-inner">
+              <div v-if="drawerOpen" class="mv-drawer-inner" :class="{ flush: drawerTab === 'entity' }">
                 <!-- Live Editable Model State with Type-Aware UX Controls -->
                 <div v-if="drawerTab === 'state'" class="mv-state-grid">
                   <div v-if="!modelSlots.length" class="mv-empty">
@@ -2346,6 +2396,16 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
+                <!-- Full Entity / View / 1-to-1 Component Inspector -->
+                <MirvmEntityInspector
+                  v-else-if="drawerTab === 'entity'"
+                  :nodes="xrayNodes"
+                  :selected-entity="selectedEntityId"
+                  :zh="zh"
+                  @select-entity="selectEntityFromTree"
+                  @jump-source="jumpToInspectedNode"
+                />
+
                 <!-- Redesigned .mirx Visual Container & MRVM Bytecode Inspector -->
                 <MirvmMirxInspector
                   v-else
@@ -2462,8 +2522,8 @@ html.mv-lock-scroll {
   flex-direction: column;
   border-radius: 12px;
   border: 1px solid var(--site-rule-strong);
-  background: var(--site-panel);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
+  background: var(--vp-c-bg-elv, #181a20);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.34);
   overflow: hidden;
 }
 .mv-pop-enter-active, .mv-pop-leave-active { transition: opacity 140ms ease, transform 140ms ease; }
@@ -2802,6 +2862,7 @@ html.mv-lock-scroll {
 /* X-Ray Overlay */
 .mv-xray-layer { position: absolute; inset: 0; z-index: 6; cursor: crosshair; }
 .mv-xray-box { position: absolute; border: 1.5px solid #38bdf8; background: rgba(56, 189, 248, 0.14); pointer-events: none; box-sizing: border-box; transition: left 60ms ease, top 60ms ease, width 60ms ease, height 60ms ease; }
+.mv-xray-box.mv-xray-selected { border: 1.5px dashed #818cf8; background: rgba(129, 140, 248, 0.10); }
 .mv-xray-tag { position: absolute; left: 0; top: -18px; padding: 1px 5px; border-radius: 4px; background: #0284c7; color: #fff; font: 600 10px/1.3 var(--font-mono); white-space: nowrap; }
 
 /* Animated Matrix Overlay */
@@ -2878,27 +2939,30 @@ html.mv-lock-scroll {
   width: 48px;
   background: var(--vp-c-brand-1);
 }
-.mv-drawer-bar { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px; background: var(--site-panel-2); }
-.mv-drawer-tabs { display: flex; align-items: center; gap: 4px; }
+.mv-drawer-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 32px; padding: 0 8px; background: var(--site-panel-2); }
+.mv-drawer-tabs { display: flex; align-items: center; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.mv-drawer-tabs::-webkit-scrollbar { display: none; }
 .mv-drawer-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  flex: 0 0 auto;
   height: 24px;
-  padding: 0 9px;
+  padding: 0 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--site-muted);
   font: 550 11px/1 var(--font-ui, sans-serif);
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 .mv-drawer-tab:hover { color: var(--site-ink); background: var(--site-hover); }
 .mv-drawer-tab.active { background: var(--site-panel); color: var(--vp-c-brand-1); box-shadow: inset 0 0 0 1px var(--site-rule-strong); }
 .mv-drawer-badge { padding: 0 5px; border-radius: 999px; background: var(--site-blue-wash); color: var(--site-blue-ink); font: 600 9.5px/1.4 var(--font-mono); }
-.mv-drawer-right { display: flex; align-items: center; gap: 6px; }
-.mv-drawer-fault { height: 22px; padding: 0 7px; border-radius: 5px; border: 1px solid rgba(217, 83, 79, 0.3); background: transparent; color: #d9534f; font: 550 10.5px/1 var(--font-ui, sans-serif); cursor: pointer; }
+.mv-drawer-right { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.mv-drawer-fault { height: 22px; padding: 0 7px; border-radius: 5px; border: 1px solid rgba(217, 83, 79, 0.3); background: transparent; color: #d9534f; font: 550 10.5px/1 var(--font-ui, sans-serif); white-space: nowrap; cursor: pointer; }
 .mv-drawer-fault:hover, .mv-drawer-fault.active { background: rgba(217, 83, 79, 0.12); }
 .mv-drawer-chev { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--site-muted); cursor: pointer; font-size: 12px; }
 .mv-drawer-chev:hover { background: var(--site-hover); color: var(--site-ink); }
@@ -2910,6 +2974,7 @@ html.mv-lock-scroll {
 .mv-drawer.resizing .mv-drawer-content { transition: none !important; }
 .mv-drawer.open .mv-drawer-content { border-top: 1px solid var(--site-rule); }
 .mv-drawer-inner { height: 100%; overflow: auto; padding: 10px 12px; box-sizing: border-box; }
+.mv-drawer-inner.flush { padding: 0; overflow: hidden; }
 
 /* Type-aware Live State Controls */
 .mv-state-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }

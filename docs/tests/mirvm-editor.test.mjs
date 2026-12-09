@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  analyzeMirvmScope,
   applyMirvmClosingBracket,
   applyMirvmCompletion,
   applyMirvmNewline,
@@ -8,6 +9,7 @@ import {
 } from '../.vitepress/theme/mirvm-editor.js';
 import {
   buildMirvmCompletionSource,
+  collectDslHighlightTokens,
   computeLineDiff,
   decodeShareHash,
   detectCursorUiContext,
@@ -314,4 +316,181 @@ test('scanSourceColorTokens discovers builtin and custom ColorTokens with usage 
     ['accent_glow', 1, true],
     ['Surface', 1, false],
   ]);
+});
+
+test('collectDslHighlightTokens highlights widgets, props, keywords, events, and reactive braces inside ui! and style!', () => {
+  const src = `
+const CARD: StylePreset = style! {
+    padding: 12,
+    bg_color: ColorToken::Surface,
+};
+pub fn view(state: model!(Counter)) -> Entity {
+    ui! {
+        Column (gap: 8) {
+            walk 0..4 with idx {
+                Button ("Go") on Tap {
+                    if idx > 0 { state.inc(); } else { let x = 1; }
+                }
+            }
+            Text (text_color: ColorToken::Primary, "\${state.count()}")
+            Text (\${ state.count() }) // live
+        }
+    }
+}
+`;
+  const tokens = collectDslHighlightTokens(src).map(tok => ({
+    text: src.slice(tok.from, tok.to),
+    cls: tok.cls,
+  }));
+  const has = (text, cls) => tokens.some(t => t.text === text && t.cls === cls);
+  expect(has('padding', 'cm-dsl-prop')).toBe(true);
+  expect(has('bg_color', 'cm-dsl-prop')).toBe(true);
+  expect(has('ColorToken', 'cm-dsl-type')).toBe(true);
+  expect(has('Surface', 'cm-dsl-enum')).toBe(true);
+  expect(has('Column', 'cm-dsl-widget')).toBe(true);
+  expect(has('Button', 'cm-dsl-widget')).toBe(true);
+  expect(has('walk', 'cm-dsl-dsl-kw')).toBe(true);
+  expect(has('with', 'cm-dsl-dsl-kw')).toBe(true);
+  expect(has('on', 'cm-dsl-dsl-kw')).toBe(true);
+  expect(has('Tap', 'cm-dsl-event')).toBe(true);
+  expect(has('if', 'cm-dsl-kw')).toBe(true);
+  expect(has('else', 'cm-dsl-kw')).toBe(true);
+  expect(has('let', 'cm-dsl-kw')).toBe(true);
+  expect(has('${', 'cm-dsl-reactive')).toBe(true);
+  expect(has('0', 'cm-dsl-number')).toBe(true);
+  expect(has('4', 'cm-dsl-number')).toBe(true);
+  expect(has('// live', 'cm-dsl-comment')).toBe(true);
+  // Must stay strictly sorted and non-overlapping for CodeMirror RangeSetBuilder
+  const raw = collectDslHighlightTokens(src);
+  for (let i = 1; i < raw.length; i++) {
+    expect(raw[i].from).toBeGreaterThanOrEqual(raw[i - 1].to);
+  }
+});
+
+test('keyword, local variable, and type-aware nested model / self / event completions resolve accurately', () => {
+  const src = `
+#[model]
+pub struct Launcher {
+    #[observe]
+    pub volume: i32,
+}
+#[model]
+impl Launcher {
+    pub fn set_volume(&mut self, v: i32) {}
+}
+
+#[model(export)]
+pub struct Telemetry {
+    #[observe]
+    pub rpm: i32,
+    pub launcher: model!(owned Launcher),
+}
+#[model]
+impl Telemetry {
+    pub fn rev_up(&mut self) {
+        let step = 200;
+        self.
+    }
+}
+
+#[preview(name = "HUD", size = (320, 200))]
+pub fn hud(state: model!(Telemetry)) -> Entity {
+    let audio = state.launcher();
+    ui! {
+        Column (gap: 8) {
+            walk 0..4 with slot_idx {
+                Button ("Key") on Key {
+                    if event.p
+                    el
+                    let a = state.;
+                    let b = state.launcher().;
+                    let c = audio.;
+                    let d = slot_i;
+                }
+            }
+            let outside = slot_i;
+        }
+    }
+}
+`;
+  const source = buildMirvmCompletionSource(() => null, () => true);
+
+  // 1. `if` / `else` keyword completion works!
+  const elPos = src.indexOf('\n                    el\n') + '\n                    el'.length;
+  const elRes = source(new CompletionContext(EditorState.create({ doc: src }), elPos, false));
+  expect(elRes?.options.map(o => o.label)).toContain('else');
+
+  // 2. `state.` resolves strictly to Telemetry (rpm, launcher, rev_up) — NOT Launcher's volume!
+  const stateDotPos = src.indexOf('let a = state.;') + 'let a = state.'.length;
+  const stateDot = getMirvmCompletions(src, stateDotPos, true);
+  const stateLabels = stateDot?.items.map(i => i.label) ?? [];
+  expect(stateLabels).toContain('rpm()');
+  expect(stateLabels).toContain('launcher()');
+  expect(stateLabels).toContain('rev_up()');
+  expect(stateLabels).not.toContain('volume()');
+
+  // 3. Chained `state.launcher().` resolves to Launcher (volume, set_volume)!
+  const chainPos = src.indexOf('state.launcher().;') + 'state.launcher().'.length;
+  const chainDot = getMirvmCompletions(src, chainPos, true);
+  const chainLabels = chainDot?.items.map(i => i.label) ?? [];
+  expect(chainLabels).toContain('volume()');
+  expect(chainLabels).toContain('set_volume(...)');
+  expect(chainLabels).not.toContain('rpm()');
+
+  // 4. Local `let audio = state.launcher(); audio.` infers Launcher!
+  const audioPos = src.indexOf('let c = audio.;') + 'let c = audio.'.length;
+  const audioDot = getMirvmCompletions(src, audioPos, true);
+  expect(audioDot?.items.map(i => i.label)).toContain('volume()');
+
+  // 5. `self.` inside `impl Telemetry` exposes raw fields (`rpm`, `launcher`) + methods (`rev_up`)!
+  const selfPos = src.indexOf('self.\n') + 'self.'.length;
+  const selfDot = getMirvmCompletions(src, selfPos, true);
+  const selfLabels = selfDot?.items.map(i => i.label) ?? [];
+  expect(selfLabels).toContain('rpm');
+  expect(selfLabels).toContain('launcher');
+  expect(selfLabels).toContain('rev_up()');
+
+  // 6. `event.` inside `on Key { ... }` exposes `pressed`, `key`, `repeat`!
+  const evPos = src.indexOf('if event.p') + 'if event.p'.length;
+  const evDot = getMirvmCompletions(src, evPos, true);
+  expect(evDot?.items.map(i => i.label)).toContain('pressed');
+
+  // 7. `slot_idx` from `walk 0..4 with slot_idx` is in scope inside the block, NOT outside!
+  const insideWalkPos = src.indexOf('let d = slot_i;') + 'let d = slot_i'.length;
+  const insideScope = analyzeMirvmScope(src, insideWalkPos);
+  expect(insideScope.locals.has('slot_idx')).toBe(true);
+  expect(insideScope.locals.has('audio')).toBe(true);
+  expect(insideScope.locals.has('state')).toBe(true);
+  const insideComp = getMirvmCompletions(src, insideWalkPos, true);
+  expect(insideComp?.items[0]?.label).toBe('slot_idx');
+
+  const outsideWalkPos = src.indexOf('let outside = slot_i;') + 'let outside = slot_i'.length;
+  const outsideScope = analyzeMirvmScope(src, outsideWalkPos);
+  expect(outsideScope.locals.has('slot_idx')).toBe(false);
+});
+
+test('findSourceLineForWidget resolves arbitrary custom/runtime widget kinds and components without whitelist', () => {
+  const src = [
+    'ui! {',
+    '    Column (gap: 8) {',
+    '        RadarScope (width: 120, height: 120)',
+    '        View (frame: (40, 40), Pulse::default())',
+    '    }',
+    '}',
+  ].join('\n');
+  const nodes = [
+    { entity: 1, parent: 0, depth: 1, id: '', kind: 'Column', text: null, components: [] },
+    { entity: 2, parent: 1, depth: 2, id: '', kind: 'RadarScope', text: null, components: [] },
+    {
+      entity: 3,
+      parent: 1,
+      depth: 2,
+      id: '',
+      kind: 'Pulse',
+      text: null,
+      components: [{ name: 'Pulse', internal: false, origin: 'vm' }],
+    },
+  ];
+  expect(findSourceLineForWidget(src, nodes[1], nodes)).toBe(3);
+  expect(findSourceLineForWidget(src, nodes[2], nodes)).toBe(4);
 });

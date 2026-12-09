@@ -951,6 +951,24 @@ pub struct ModelSlotSnapshot {
     pub fields: Vec<ModelFieldSnapshot>,
 }
 
+/// Snapshot of one field in a live VM module-local `#[component]` attached to an entity.
+#[derive(Clone, Debug)]
+pub struct VmComponentFieldSnapshot {
+    pub index: u8,
+    pub name: String,
+    pub value: Val,
+}
+
+/// Snapshot of one live VM module-local `#[component]` attached to an entity,
+/// keyed 1-to-1 by its World [`mirui::ecs::DynComponentId`].
+#[derive(Clone, Debug)]
+pub struct VmEntityComponentSnapshot {
+    pub key: mirui::ecs::DynComponentId,
+    pub type_id: u16,
+    pub name: String,
+    pub fields: Vec<VmComponentFieldSnapshot>,
+}
+
 pub struct VmRuntime {
     pub registry: ModuleRegistry,
     pub limits: VerifyLimits,
@@ -3420,6 +3438,59 @@ impl VmRuntime {
             out.push(ModelSlotSnapshot {
                 slot: slot_id,
                 name: slot.name.clone(),
+                fields,
+            });
+        }
+        out
+    }
+
+    /// Snapshot every module-local `#[component]` currently attached to `entity`
+    /// for `module_id`, keyed 1-to-1 by each type's [`mirui::ecs::DynComponentId`].
+    pub fn inspect_entity_components(
+        &self,
+        world: &World,
+        module_id: ModuleId,
+        entity: Entity,
+    ) -> Vec<VmEntityComponentSnapshot> {
+        let Some(loaded) = self.get_module(module_id) else {
+            return Vec::new();
+        };
+        let Some(keys) = world.resource::<VmComponentKeys>() else {
+            return Vec::new();
+        };
+        let view = loaded.view();
+        let mut out = Vec::new();
+        for &dyn_key in keys.module(module_id) {
+            let Some(instance) = world.get_dynamic::<VmComponentInstance>(entity, dyn_key) else {
+                continue;
+            };
+            let schema = view.get_component(instance.type_id);
+            let name = schema
+                .and_then(|s| view.get_str(s.name_str_idx))
+                .unwrap_or("Component")
+                .into();
+            let fields = instance
+                .fields
+                .as_slice()
+                .iter()
+                .enumerate()
+                .map(|(fidx, &value)| {
+                    let fname = schema
+                        .and_then(|s| s.get_field(fidx as u8))
+                        .and_then(|f| view.get_str(f.name_str_idx))
+                        .unwrap_or("field")
+                        .into();
+                    VmComponentFieldSnapshot {
+                        index: fidx as u8,
+                        name: fname,
+                        value,
+                    }
+                })
+                .collect();
+            out.push(VmEntityComponentSnapshot {
+                key: dyn_key,
+                type_id: instance.type_id,
+                name,
                 fields,
             });
         }

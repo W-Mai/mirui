@@ -216,6 +216,55 @@ const INTERACTIVE_SNIPPETS = [
     detail: 'Tap event handler snippet',
     boost: 84,
   },
+  {
+    label: 'if',
+    template: 'if ${1:cond} {\n    ${2}\n}${}',
+    kind: 'keyword',
+    detail: 'if branch snippet',
+    boost: 87,
+  },
+  {
+    label: 'if else',
+    template: 'if ${1:cond} {\n    ${2}\n} else {\n    ${3}\n}${}',
+    kind: 'keyword',
+    detail: 'if / else branch snippet',
+    boost: 85,
+  },
+  {
+    label: 'else',
+    template: 'else {\n    ${1}\n}${}',
+    kind: 'keyword',
+    detail: 'else branch snippet',
+    boost: 86,
+  },
+  {
+    label: 'match',
+    template: 'match ${1:expr} {\n    ${2:_} => ${3},\n}${}',
+    kind: 'keyword',
+    detail: 'match expression snippet',
+    boost: 84,
+  },
+  {
+    label: 'for',
+    template: 'for ${1:item} in ${2:0..8} {\n    ${3}\n}${}',
+    kind: 'keyword',
+    detail: 'for loop snippet',
+    boost: 82,
+  },
+  {
+    label: 'let',
+    template: 'let ${1:name} = ${2:value};${}',
+    kind: 'keyword',
+    detail: 'Immutable binding snippet',
+    boost: 83,
+  },
+  {
+    label: 'let mut',
+    template: 'let mut ${1:name} = ${2:value};${}',
+    kind: 'keyword',
+    detail: 'Mutable binding snippet',
+    boost: 82,
+  },
 ];
 
 const INTERACTIVE_SNIPPET_MAP = new Map(
@@ -417,6 +466,277 @@ function buildSwatchPlugin(getColorMap, onPick) {
   );
 }
 
+const DSL_RUST_KEYWORDS = new Set([
+  'as', 'async', 'await', 'break', 'const', 'continue', 'crate', 'dyn',
+  'else', 'enum', 'extern', 'false', 'fn', 'for', 'if', 'impl', 'in',
+  'let', 'loop', 'match', 'mod', 'move', 'mut', 'pub', 'ref', 'return',
+  'self', 'Self', 'static', 'struct', 'super', 'trait', 'true', 'type',
+  'unsafe', 'use', 'where', 'while',
+]);
+
+const DSL_SPECIAL_KEYWORDS = new Set(['walk', 'with', 'on']);
+
+/**
+ * Scan `ui! { ... }` and `style! { ... }` macro bodies and emit sorted,
+ * non-overlapping semantic token ranges for MirUI DSL syntax highlighting.
+ */
+export function collectDslHighlightTokens(src) {
+  if (!src) return [];
+  const ranges = [];
+  const n = src.length;
+  const blocks = [];
+
+  // 1. Find top-level `ui! { ... }` and `style! { ... }` brace spans
+  let i = 0;
+  let inStr = false;
+  while (i < n) {
+    const c = src[i];
+    const c2 = src[i + 1];
+    if (!inStr && c === '/' && c2 === '/') {
+      while (i < n && src[i] !== '\n') i++;
+      continue;
+    }
+    if (!inStr && c === '/' && c2 === '*') {
+      i += 2;
+      let d = 1;
+      while (i < n && d > 0) {
+        if (src[i] === '/' && src[i + 1] === '*') { d++; i += 2; }
+        else if (src[i] === '*' && src[i + 1] === '/') { d--; i += 2; }
+        else i++;
+      }
+      continue;
+    }
+    if (c === '"' && src[i - 1] !== '\\') {
+      inStr = !inStr;
+      i++;
+      continue;
+    }
+    if (inStr) { i++; continue; }
+
+    if ((c === 'u' || c === 's') && (i === 0 || !/[A-Za-z0-9_]/.test(src[i - 1]))) {
+      const m = src.slice(i).match(/^(ui|style)!\s*\{/);
+      if (m) {
+        const openIdx = i + m[0].length - 1;
+        let depth = 1;
+        let j = openIdx + 1;
+        let bStr = false;
+        while (j < n && depth > 0) {
+          const ch = src[j];
+          const ch2 = src[j + 1];
+          if (!bStr && ch === '/' && ch2 === '/') {
+            while (j < n && src[j] !== '\n') j++;
+            continue;
+          }
+          if (!bStr && ch === '/' && ch2 === '*') {
+            j += 2;
+            let bd = 1;
+            while (j < n && bd > 0) {
+              if (src[j] === '/' && src[j + 1] === '*') { bd++; j += 2; }
+              else if (src[j] === '*' && src[j + 1] === '/') { bd--; j += 2; }
+              else j++;
+            }
+            continue;
+          }
+          if (ch === '"' && src[j - 1] !== '\\') {
+            bStr = !bStr;
+            j++;
+            continue;
+          }
+          if (!bStr) {
+            if (ch === '{') depth++;
+            else if (ch === '}') depth--;
+          }
+          j++;
+        }
+        blocks.push({ from: openIdx + 1, to: Math.max(openIdx + 1, j - 1), kind: m[1] });
+        i = j;
+        continue;
+      }
+    }
+    i++;
+  }
+
+  // 2. Tokenize inside every `ui! { ... }` / `style! { ... }` block
+  for (const blk of blocks) {
+    let p = blk.from;
+    const end = blk.to;
+    let prevWord = '';
+    let prevPunct = '';
+    while (p < end) {
+      const c = src[p];
+      const c2 = src[p + 1];
+
+      // Line comment
+      if (c === '/' && c2 === '/') {
+        let q = p + 2;
+        while (q < end && src[q] !== '\n') q++;
+        ranges.push({ from: p, to: q, cls: 'cm-dsl-comment' });
+        p = q;
+        continue;
+      }
+      // Block comment
+      if (c === '/' && c2 === '*') {
+        let q = p + 2;
+        let d = 1;
+        while (q < end && d > 0) {
+          if (src[q] === '/' && src[q + 1] === '*') { d++; q += 2; }
+          else if (src[q] === '*' && src[q + 1] === '/') { d--; q += 2; }
+          else q++;
+        }
+        ranges.push({ from: p, to: q, cls: 'cm-dsl-comment' });
+        p = q;
+        continue;
+      }
+      // String literal
+      if (c === '"') {
+        let q = p + 1;
+        while (q < end) {
+          if (src[q] === '\\') { q += 2; continue; }
+          if (src[q] === '"') { q++; break; }
+          q++;
+        }
+        ranges.push({ from: p, to: Math.min(q, end), cls: 'cm-dsl-string' });
+        prevWord = '';
+        prevPunct = '';
+        p = q;
+        continue;
+      }
+      // Reactive `${` or anchor `@(` / `@{`
+      if ((c === '$' && c2 === '{') || (c === '@' && (c2 === '(' || c2 === '{'))) {
+        ranges.push({ from: p, to: p + 2, cls: 'cm-dsl-reactive' });
+        prevWord = '';
+        prevPunct = c + c2;
+        p += 2;
+        continue;
+      }
+      // Numeric literal
+      if (/[0-9]/.test(c) && (p === blk.from || !/[A-Za-z0-9_]/.test(src[p - 1]))) {
+        let q = p + 1;
+        while (q < end && /[0-9a-fA-FxXoObB_.eE]/.test(src[q])) {
+          if (src[q] === '.' && src[q + 1] === '.') break; // preserve `0..8` range operator
+          q++;
+        }
+        ranges.push({ from: p, to: q, cls: 'cm-dsl-number' });
+        prevWord = '';
+        prevPunct = '';
+        p = q;
+        continue;
+      }
+      // Identifier / keyword / widget / prop / macro / enum / fn call
+      if (/[A-Za-z_]/.test(c)) {
+        let q = p + 1;
+        while (q < end && /[A-Za-z0-9_]/.test(src[q])) q++;
+        const word = src.slice(p, q);
+        let ws = q;
+        while (ws < end && (src[ws] === ' ' || src[ws] === '\t')) ws++;
+        const nextCh = src[ws];
+        const nextTwo = src.slice(ws, ws + 2);
+
+        if (src[q] === '!') {
+          ranges.push({ from: p, to: q + 1, cls: 'cm-dsl-macro' });
+          prevWord = word + '!';
+          prevPunct = '';
+          p = q + 1;
+          continue;
+        }
+
+        let cls = null;
+        if (prevWord === 'on' && /^[A-Z]/.test(word)) {
+          cls = 'cm-dsl-event';
+        } else if (DSL_SPECIAL_KEYWORDS.has(word)) {
+          cls = 'cm-dsl-dsl-kw';
+        } else if (DSL_RUST_KEYWORDS.has(word)) {
+          cls = 'cm-dsl-kw';
+        } else if (nextCh === ':' && nextTwo !== '::') {
+          cls = 'cm-dsl-prop';
+        } else if (prevPunct === '::') {
+          cls = /^[A-Z][A-Z0-9_]*$/.test(word) ? 'cm-dsl-const' : (/^[A-Z]/.test(word) ? 'cm-dsl-enum' : 'cm-dsl-fn');
+        } else if (nextTwo === '::') {
+          cls = 'cm-dsl-type';
+        } else if (/^[A-Z][A-Z0-9_]{2,}$/.test(word)) {
+          cls = 'cm-dsl-const';
+        } else if (/^[A-Z]/.test(word)) {
+          if (nextCh === '(' || nextCh === '{') {
+            cls = (word === 'Some' || word === 'Ok' || word === 'Err') ? 'cm-dsl-type' : 'cm-dsl-widget';
+          } else {
+            cls = 'cm-dsl-type';
+          }
+        } else if (prevPunct === '.' && nextCh === '(') {
+          cls = 'cm-dsl-fn';
+        } else if (nextCh === '(') {
+          cls = 'cm-dsl-fn';
+        }
+
+        if (cls) {
+          ranges.push({ from: p, to: q, cls });
+        }
+        prevWord = word;
+        prevPunct = '';
+        p = q;
+        continue;
+      }
+      // Track `::` and `.`
+      if (c === ':' && c2 === ':') {
+        prevPunct = '::';
+        p += 2;
+        continue;
+      }
+      if (c === '.') {
+        prevPunct = '.';
+        p += 1;
+        continue;
+      }
+      if (!/\s/.test(c)) {
+        prevWord = '';
+        prevPunct = c;
+      }
+      p += 1;
+    }
+  }
+  return ranges;
+}
+
+function buildDslHighlightPlugin() {
+  const markCache = new Map();
+  const getMark = cls => {
+    let m = markCache.get(cls);
+    if (!m) {
+      m = Decoration.mark({ class: cls });
+      markCache.set(cls, m);
+    }
+    return m;
+  };
+
+  function buildDecos(view) {
+    const tokens = collectDslHighlightTokens(view.state.doc.toString());
+    if (!tokens.length) return Decoration.none;
+    const builder = new RangeSetBuilder();
+    const vis = view.visibleRanges;
+    for (const tok of tokens) {
+      if (tok.from >= tok.to) continue;
+      const inView = vis.some(r => tok.to > r.from && tok.from < r.to);
+      if (!inView) continue;
+      builder.add(tok.from, tok.to, getMark(tok.cls));
+    }
+    return builder.finish();
+  }
+
+  return ViewPlugin.fromClass(
+    class {
+      constructor(view) {
+        this.decorations = buildDecos(view);
+      }
+
+      update(update) {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = buildDecos(update.view);
+        }
+      }
+    },
+    { decorations: v => v.decorations },
+  );
+}
+
 /**
  * Alt+Drag horizontal numeric scrubbing extension.
  */
@@ -547,6 +867,21 @@ function makeEditorTheme(dark) {
         backgroundColor: dark ? 'rgba(111, 130, 255, 0.28) !important' : 'rgba(52, 82, 255, 0.18) !important',
         transition: 'background-color 0.35s ease',
       },
+      /* MirUI DSL syntax highlighting inside ui! { ... } & style! { ... } */
+      '.cm-dsl-widget': { color: dark ? '#7dd3fc' : '#0284c7', fontWeight: '600' },
+      '.cm-dsl-prop': { color: dark ? '#a5b4fc' : '#4f46e5' },
+      '.cm-dsl-dsl-kw': { color: dark ? '#f472b6' : '#db2777', fontWeight: '600' },
+      '.cm-dsl-kw': { color: dark ? '#c792ea' : '#7c3aed', fontWeight: '500' },
+      '.cm-dsl-event': { color: dark ? '#fbbf24' : '#b45309', fontWeight: '600' },
+      '.cm-dsl-reactive': { color: dark ? '#34d399' : '#059669', fontWeight: '600' },
+      '.cm-dsl-type': { color: dark ? '#82aaff' : '#0369a1' },
+      '.cm-dsl-enum': { color: dark ? '#67e8f9' : '#0e7490' },
+      '.cm-dsl-const': { color: dark ? '#fdba74' : '#c2410c' },
+      '.cm-dsl-fn': { color: dark ? '#89ddff' : '#0f766e' },
+      '.cm-dsl-macro': { color: dark ? '#ffcb6b' : '#b45309', fontWeight: '500' },
+      '.cm-dsl-string': { color: dark ? '#c3e88d' : '#15803d' },
+      '.cm-dsl-number': { color: dark ? '#f78c6c' : '#c2410c' },
+      '.cm-dsl-comment': { color: '#6b7280', fontStyle: 'italic' },
       '.cm-mv-swatch': {
         display: 'inline-block',
         width: '10px',
@@ -836,8 +1171,8 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
       return options.length ? { from, to: pos, options } : null;
     }
 
-    // 2. Member dot completions (`state.rpm()`, `state.add(...)`)
-    const dotMatch = before.match(/([A-Za-z_]\w*)\.([A-Za-z0-9_]*)$/);
+    // 2. Member dot completions (`state.rpm()`, `state.launcher().volume()`, `self.rpm`, `event.key`)
+    const dotMatch = before.match(/([A-Za-z_][A-Za-z0-9_()]*(?:\.[A-Za-z_][A-Za-z0-9_()]*)*)\.([A-Za-z0-9_]*)$/);
     if (dotMatch) {
       const base = getMirvmCompletions(doc, pos, true);
       if (!base?.items?.length) return null;
@@ -847,7 +1182,7 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
           label: item.label,
           type: mapCompletionType(item.kind),
           detail: item.detail,
-          boost: 40 - i,
+          boost: 60 - i,
           apply: makeSnippetApply(item.insert || item.label),
         });
       }
@@ -892,9 +1227,10 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
     const from = wordMatch ? pos - wordMatch[1].length : pos;
     const uiCtx = detectCursorUiContext(doc, pos);
 
-    // 4a. Interactive multi-stop snippets first (only in `'block'` context, NEVER inside widget prop lists!)
-    if (uiCtx === 'block') {
+    // 4a. Interactive multi-stop snippets first (block context gets widgets + control flow; value context gets control flow like `if`/`match`)
+    if (uiCtx === 'block' || uiCtx === 'value') {
       for (const snip of INTERACTIVE_SNIPPETS) {
+        if (uiCtx === 'value' && snip.kind !== 'keyword') continue;
         const lbl = snip.label.toLowerCase();
         if (prefix && !lbl.startsWith(prefix) && !lbl.includes(prefix)) continue;
         if (seenLabels.has(lbl)) continue;
@@ -910,7 +1246,7 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
       }
     }
 
-    // 4b. Curated `mirvm-editor` contextual completions (filtered by UI context)
+    // 4b. Curated `mirvm-editor` contextual completions (locals, models, keywords, props, filtered by UI context)
     const base = getMirvmCompletions(doc, pos, true);
     if (base?.items?.length) {
       for (let i = 0; i < base.items.length; i++) {
@@ -926,7 +1262,10 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
         seenLabels.add(key);
         const swatch = colorMap.get(item.label);
         const hasSnippet = item.insert && (item.insert.includes('\n') || item.insert !== item.label);
-        const ctxBoost = (uiCtx === 'props' && item.kind === 'prop') ? 75 - i : 45 - i;
+        let ctxBoost = 45 - i;
+        if (uiCtx === 'props' && item.kind === 'prop') ctxBoost = 75 - i;
+        else if (item.kind === 'local') ctxBoost = 92 - i;
+        else if (item.kind === 'keyword') ctxBoost = 68 - i;
         options.push({
           label: item.label,
           type: mapCompletionType(item.kind),
@@ -979,13 +1318,17 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
 
 function mapCompletionType(kind) {
   switch (kind) {
-    case 'widget': return 'class';
-    case 'prop': return 'property';
+    case 'widget':
+    case 'type': return 'class';
+    case 'prop':
+    case 'getter': return 'property';
     case 'enum':
     case 'token': return 'enum';
     case 'method':
     case 'fn': return 'method';
+    case 'local':
     case 'field': return 'variable';
+    case 'const': return 'constant';
     case 'macro':
     case 'attr':
     case 'keyword': return 'keyword';
@@ -1043,6 +1386,7 @@ export function createMirvmEditor({
     crosshairCursor(),
     highlightSelectionMatches(),
     rust(),
+    buildDslHighlightPlugin(),
     flashLineField,
     themeCompartment.of(makeEditorTheme(dark)),
     syntaxCompartment.of([
@@ -1189,12 +1533,13 @@ export function createMirvmEditor({
   };
 }
 
-const WIDGET_DECL_RE = /\b(Column|Row|Stack|Button|Text|View|Image|Icon|Canvas|TabBar|PageView|ProgressBar|Slider|Switch|Checkbox|Scroll|Spacer)\s*\(/g;
+const NON_WIDGET_PASCAL_RE = /^(?:Some|None|Ok|Err|Self|Color|ColorToken|Fixed|Dimension|Padding|AlignItems|JustifyContent|FlexDirection|FontToken|Theme|Transition|Presence|PageTransition|PhysicalKey|CompositeMode|Transform3D)$/;
+const ANY_PASCAL_WIDGET_RE = /\b([A-Z][A-Za-z0-9_]*)\s*(?=[({])/g;
 
 /**
- * Find the 1-based line number of ANY inspected widget in source code —
- * works for widgets WITH `id`, static `Text`, AND widgets WITHOUT `id`
- * (via child text matching and structural DFS widget-kind occurrence indexing).
+ * Find the 1-based line number of ANY inspected widget/entity in source code —
+ * zero hardcoded widget-name whitelist: works for `id`, static `Text`,
+ * any builtin or runtime custom `kind`, and attached component names!
  */
 export function findSourceLineForWidget(source, node, allNodes = []) {
   if (!source || !node) return null;
@@ -1220,7 +1565,6 @@ export function findSourceLineForWidget(source, node, allNodes = []) {
     for (const ct of childTexts) {
       const idx = lines.findIndex(l => l.includes(`"${ct.text}"`));
       if (idx >= 0) {
-        // Walk upward a few lines to land on the enclosing `Button (` declaration if present
         for (let up = idx; up >= Math.max(0, idx - 12); up--) {
           if (/\bButton\s*\(/.test(lines[up])) return up + 1;
         }
@@ -1229,26 +1573,43 @@ export function findSourceLineForWidget(source, node, allNodes = []) {
     }
   }
 
-  // 4. Structural source widget occurrence match by `kind` (works for id-less Row/Column/Text/Button/Canvas/etc.)
+  // 4. Generic PascalCase DSL declaration match by `kind` (works for ANY builtin or custom widget/view)
   const sourceWidgets = [];
   for (let i = 0; i < lines.length; i++) {
-    WIDGET_DECL_RE.lastIndex = 0;
+    const line = lines[i];
+    if (/^\s*(?:pub\s+)?(?:struct|enum|impl|trait|fn)\b/.test(line)) continue;
+    ANY_PASCAL_WIDGET_RE.lastIndex = 0;
     let m;
-    while ((m = WIDGET_DECL_RE.exec(lines[i])) !== null) {
-      sourceWidgets.push({ kind: m[1], line: i + 1 });
+    while ((m = ANY_PASCAL_WIDGET_RE.exec(line)) !== null) {
+      const name = m[1];
+      if (NON_WIDGET_PASCAL_RE.test(name)) continue;
+      // Ignore `Type::Variant(...)` or `on Tap {`
+      if (m.index >= 2 && line.slice(m.index - 2, m.index) === '::') continue;
+      if (/\bon\s+$/.test(line.slice(0, m.index))) continue;
+      sourceWidgets.push({ kind: name, line: i + 1 });
     }
   }
 
   if (node.kind && sourceWidgets.length) {
     const sameKindSource = sourceWidgets.filter(w => w.kind === node.kind);
     if (sameKindSource.length) {
-      // Skip the outer stage_shell root wrapper (depth <= 1) when counting occurrences
       const liveSameKind = allNodes.filter(n => n.kind === node.kind && (n.depth ?? 2) >= 2);
       const liveIdx = liveSameKind.findIndex(n => n.entity === node.entity);
       if (liveIdx >= 0) {
         return sameKindSource[Math.min(liveIdx, sameKindSource.length - 1)].line;
       }
       return sameKindSource[0].line;
+    }
+  }
+
+  // 4b. Match any non-internal component name attached to the entity (e.g. `BackgroundBlur`, `DropShadow`, `Pulse`)
+  if (Array.isArray(node.components) && node.components.length) {
+    for (const comp of node.components) {
+      if (comp.internal || comp.name === 'Style') continue;
+      const escaped = comp.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`\\b${escaped}\\b`);
+      const idx = lines.findIndex((l, li) => re.test(l) && !/^\s*(?:use|pub\s+struct|struct)\b/.test(l) && li >= 0);
+      if (idx >= 0) return idx + 1;
     }
   }
 

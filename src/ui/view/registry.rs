@@ -454,6 +454,18 @@ impl ViewRegistry {
         self.views.iter()
     }
 
+    /// Iterate every registered [`View`] whose component filter matches `entity`.
+    pub fn views_for_entity<'a>(
+        &'a self,
+        world: &'a World,
+        entity: Entity,
+    ) -> impl Iterator<Item = &'a View> + 'a {
+        self.views.iter().filter(move |view| {
+            view.component_filter()
+                .is_some_and(|key| world.has_type(entity, key))
+        })
+    }
+
     pub(crate) fn input_attach_plan(&self) -> Option<Rc<Vec<crate::ui::lifecycle::InputAttach>>> {
         self.input_attach_plan.as_ref().map(Rc::clone)
     }

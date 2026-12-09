@@ -50,8 +50,8 @@ pub use resources::{
     ModuleSyncEvent, MountSpec, PreviewSummary, SourceModuleLoader, mount, try_mount,
 };
 pub use runtime::{
-    FnId, MirvmAppExt, ModelFieldSnapshot, ModelSlotSnapshot, ModuleId, MountId, VmLimits,
-    VmRuntime,
+    FnId, MirvmAppExt, ModelFieldSnapshot, ModelSlotSnapshot, ModuleId, MountId,
+    VmComponentFieldSnapshot, VmEntityComponentSnapshot, VmLimits, VmRuntime,
 };
 pub use scheduled::{InstallSpec, ModuleHandle, PendingModule};
 pub use val::{IntoVal, Val};

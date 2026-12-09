@@ -222,6 +222,8 @@ trait ComponentStorage: Any {
     fn contains_entity(&self, entity: Entity) -> bool;
     fn is_empty(&self) -> bool;
     fn entities(&self) -> &[Entity];
+    #[cfg(feature = "std")]
+    fn type_name(&self) -> &'static str;
 }
 
 impl<T: 'static> ComponentStorage for SparseSet<T> {
@@ -243,6 +245,35 @@ impl<T: 'static> ComponentStorage for SparseSet<T> {
 
     fn entities(&self) -> &[Entity] {
         self.entities()
+    }
+
+    #[cfg(feature = "std")]
+    fn type_name(&self) -> &'static str {
+        core::any::type_name::<T>()
+    }
+}
+
+/// Introspection record for one component attached to an entity.
+///
+/// Only compiled with the `std` feature so `no_std` MCU builds pay zero binary
+/// size for `core::any::type_name` strings.
+#[cfg(feature = "std")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntityComponentInfo {
+    /// Exact ECS component key (`Type(TypeId)` or `Dynamic(DynComponentId)`).
+    pub key: ComponentKey,
+    /// Full Rust type path from `core::any::type_name::<T>()`.
+    pub type_path: &'static str,
+    /// Short human-readable type name (last path segment before generics).
+    pub short_name: &'static str,
+}
+
+#[cfg(feature = "std")]
+pub(crate) fn short_type_name(type_path: &'static str) -> &'static str {
+    let head = type_path.split('<').next().unwrap_or(type_path);
+    match head.rfind("::") {
+        Some(pos) => &head[pos + 2..],
+        None => head,
     }
 }
 
@@ -1095,6 +1126,36 @@ impl World {
         } else {
             self.resources.insert(TypeId::of::<T>(), Some(value));
         }
+    }
+
+    /// Inspect every component (both static Rust types and runtime dynamic types)
+    /// currently attached to `entity`, keyed 1-to-1 by [`ComponentKey`].
+    #[cfg(feature = "std")]
+    pub fn inspect_entity_components(
+        &self,
+        entity: Entity,
+    ) -> alloc::vec::Vec<EntityComponentInfo> {
+        let mut out = alloc::vec::Vec::new();
+        if !self.is_alive(entity) {
+            return out;
+        }
+        for (&type_id, storage) in &self.storages {
+            if storage.contains_entity(entity) {
+                let type_path = storage.type_name();
+                out.push(EntityComponentInfo {
+                    key: ComponentKey::Type(type_id),
+                    type_path,
+                    short_name: short_type_name(type_path),
+                });
+            }
+        }
+        self.dynamic.collect_entity_components(entity, &mut out);
+        out.sort_by(|a, b| {
+            a.short_name
+                .cmp(b.short_name)
+                .then_with(|| a.type_path.cmp(b.type_path))
+        });
+        out
     }
 
     /// Temporarily separate a resource from the World while its callback also

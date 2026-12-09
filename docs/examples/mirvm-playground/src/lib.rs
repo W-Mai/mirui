@@ -938,19 +938,29 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         )
     }
 
-    /// Snapshot the live widget tree layout rectangles for 2D & 3D X-Ray inspectors.
+    /// Snapshot the live widget tree layout rectangles, matched Views, and full
+    /// 1-to-1 ECS + VM components for 2D/3D X-Ray and Entity Inspector panels.
     pub fn layout_tree_json(&self) -> String {
+        use core::any::TypeId;
+        use mirui::ecs::{ComponentKey, EntityComponentInfo};
         use mirui::ui::{
-            Children, ComputedRect, NamedId, Style,
-            widgets::{
-                Button, Canvas, Checkbox, Icon, Image, ProgressBar, Slider, Switch, TabBar, Text,
-            },
+            Children, ComputedRect, NamedId, Style, ViewRegistry, Widget,
+            widgets::{Canvas, Text},
         };
 
         let mut out = String::from("[");
         let mut stack: Vec<(Entity, u32, u16)> = vec![(self.root, 0, 0)];
         let i18n = self.app.world.resource::<I18n>();
         let theme = self.app.theme();
+        let view_registry = self.app.world.resource::<ViewRegistry>();
+        let vm_runtime = self.app.world.resource::<VmRuntime>();
+        let active_module_id = self.active_module_id;
+        let module_ns = active_module_id
+            .and_then(|id| vm_runtime.and_then(|rt| rt.module_namespace(id)))
+            .unwrap_or("module");
+
+        let style_key = ComponentKey::of::<Style>();
+        let children_key = ComponentKey::of::<Children>();
         let mut first = true;
 
         while let Some((entity, parent_id, depth)) = stack.pop() {
@@ -1012,29 +1022,48 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 }
                 None => (0, 0, 0, 0, 0, 0, None, String::from("Column")),
             };
-            let kind = if self.app.world.get::<Button>(entity).is_some() {
-                "Button"
-            } else if text.is_some() {
-                "Text"
-            } else if self.app.world.get::<Canvas>(entity).is_some() {
-                "Canvas"
-            } else if self.app.world.get::<Image>(entity).is_some() {
-                "Image"
-            } else if self.app.world.get::<Icon>(entity).is_some() {
-                "Icon"
-            } else if self.app.world.get::<TabBar>(entity).is_some() {
-                "TabBar"
-            } else if self.app.world.get::<Slider>(entity).is_some() {
-                "Slider"
-            } else if self.app.world.get::<Switch>(entity).is_some() {
-                "Switch"
-            } else if self.app.world.get::<Checkbox>(entity).is_some() {
-                "Checkbox"
-            } else if self.app.world.get::<ProgressBar>(entity).is_some() {
-                "ProgressBar"
+
+            // 1. Query every registered View matching this entity (zero hardcoded widget list).
+            let matched_views: Vec<(&'static str, Option<u8>, Option<ComponentKey>)> =
+                view_registry
+                    .map(|reg| {
+                        reg.views_for_entity(&self.app.world, entity)
+                            .map(|v| (v.name(), v.paint_priority(), v.component_key()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+            // 2. Query every static & dynamic ECS component attached to this entity (1-to-1 by ComponentKey).
+            let entity_components: Vec<EntityComponentInfo> =
+                self.app.world.inspect_entity_components(entity);
+
+            // 3. Query VM module-local #[component] snapshots (1-to-1 by DynComponentId).
+            let vm_components = match (vm_runtime, active_module_id) {
+                (Some(rt), Some(mid)) => rt.inspect_entity_components(&self.app.world, mid, entity),
+                _ => Vec::new(),
+            };
+
+            // Derive primary `kind` purely from ViewRegistry (dynamic/custom views first,
+            // then semantic registered views excluding base `Style`/`Children`, falling back
+            // to `Style.layout.direction` such as Column/Row/Stack).
+            let kind_owned: String;
+            let kind: &str = if let Some((name, _, _)) = matched_views
+                .iter()
+                .find(|(_, _, key)| matches!(key, Some(ComponentKey::Dynamic(_))))
+            {
+                name
+            } else if let Some((name, _, _)) = matched_views
+                .iter()
+                .find(|(_, _, key)| *key != Some(style_key) && *key != Some(children_key))
+            {
+                name
+            } else if let Some(vmc) = vm_components.first() {
+                kind_owned = vmc.name.clone();
+                kind_owned.as_str()
             } else {
                 dir.as_str()
             };
+
             if !first {
                 out.push(',');
             }
@@ -1066,10 +1095,191 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 None => out.push_str("null"),
             }
             out.push_str(",\"text\":");
-            match text {
-                Some(t) => push_json_str(&mut out, &t),
+            match text.as_deref() {
+                Some(t) => push_json_str(&mut out, t),
                 None => out.push_str("null"),
             }
+
+            // Export matched Views (1-to-1 linked to component key).
+            out.push_str(",\"views\":[");
+            for (vi, &(vname, priority, vkey)) in matched_views.iter().enumerate() {
+                if vi > 0 {
+                    out.push(',');
+                }
+                out.push_str("{\"name\":");
+                push_json_str(&mut out, vname);
+                out.push_str(",\"priority\":");
+                match priority {
+                    Some(p) => {
+                        let _ = write!(out, "{p}");
+                    }
+                    None => out.push_str("null"),
+                }
+                out.push_str(",\"key\":");
+                match vkey.and_then(|k| {
+                    entity_components
+                        .iter()
+                        .find(|c| c.key == k)
+                        .map(|c| format_component_key(c.key, c.type_path))
+                }) {
+                    Some(kstr) => push_json_str(&mut out, &kstr),
+                    None => out.push_str("null"),
+                }
+                out.push('}');
+            }
+            out.push(']');
+
+            // Export every attached Component (1-to-1 by ComponentKey, native + VM dynamic).
+            out.push_str(",\"components\":[");
+            for (ci, info) in entity_components.iter().enumerate() {
+                if ci > 0 {
+                    out.push(',');
+                }
+                let key_str = format_component_key(info.key, info.type_path);
+                let bound_view = matched_views
+                    .iter()
+                    .find(|(_, _, vk)| *vk == Some(info.key))
+                    .map(|(vname, _, _)| *vname);
+
+                let vm_match = match info.key {
+                    ComponentKey::Dynamic(dyn_id) => {
+                        vm_components.iter().find(|vc| vc.key == dyn_id)
+                    }
+                    ComponentKey::Type(_) => None,
+                };
+
+                let is_internal = match info.key {
+                    ComponentKey::Dynamic(_) => false,
+                    ComponentKey::Type(tid) => {
+                        let is_core_infra = tid == TypeId::of::<Widget>()
+                            || tid == TypeId::of::<mirui::ui::Parent>()
+                            || tid == TypeId::of::<Children>()
+                            || tid == TypeId::of::<ComputedRect>()
+                            || tid == TypeId::of::<NamedId>();
+                        if is_core_infra {
+                            true
+                        } else if bound_view.is_some() {
+                            false
+                        } else {
+                            is_internal_component_path(info.type_path)
+                        }
+                    }
+                };
+
+                let (display_name, display_path, origin): (String, String, &'static str) =
+                    if let Some(vmc) = vm_match {
+                        (
+                            vmc.name.clone(),
+                            format!("vm::{module_ns}::{}", vmc.name),
+                            "vm",
+                        )
+                    } else {
+                        (
+                            info.short_name.to_owned(),
+                            info.type_path.to_owned(),
+                            "native",
+                        )
+                    };
+
+                // Optional human-friendly value summary (purely additive; discovery never depends on it).
+                let summary: Option<String> = match info.key {
+                    ComponentKey::Type(tid) if tid == TypeId::of::<Style>() => {
+                        let mut parts = vec![dir.clone()];
+                        if pad_t != 0 || pad_r != 0 || pad_b != 0 || pad_l != 0 {
+                            if pad_t == pad_r && pad_r == pad_b && pad_b == pad_l {
+                                parts.push(format!("pad {pad_t}"));
+                            } else {
+                                parts.push(format!("pad {pad_t}/{pad_r}/{pad_b}/{pad_l}"));
+                            }
+                        }
+                        if gap != 0 {
+                            parts.push(format!("gap {gap}"));
+                        }
+                        if radius != 0 {
+                            parts.push(format!("r{radius}"));
+                        }
+                        if let Some(ref hex) = bg_hex {
+                            parts.push(hex.clone());
+                        }
+                        Some(parts.join(" · "))
+                    }
+                    ComponentKey::Type(tid) if tid == TypeId::of::<Text>() => {
+                        text.as_deref().map(|t| format!("\"{t}\""))
+                    }
+                    ComponentKey::Type(tid) if tid == TypeId::of::<Canvas>() => self
+                        .app
+                        .world
+                        .get::<Canvas>(entity)
+                        .map(|c| format!("{} ops", c.ops.len())),
+                    ComponentKey::Type(tid) if tid == TypeId::of::<ComputedRect>() => {
+                        Some(format!(
+                            "{:.0}×{:.0} @ ({:.0}, {:.0})",
+                            rect.w.to_f32(),
+                            rect.h.to_f32(),
+                            rect.x.to_f32(),
+                            rect.y.to_f32()
+                        ))
+                    }
+                    ComponentKey::Type(tid) if tid == TypeId::of::<NamedId>() => {
+                        if id.is_empty() {
+                            None
+                        } else {
+                            Some(format!("#{id}"))
+                        }
+                    }
+                    ComponentKey::Type(tid) if tid == TypeId::of::<Children>() => self
+                        .app
+                        .world
+                        .get::<Children>(entity)
+                        .map(|c| format!("{} children", c.0.len())),
+                    ComponentKey::Dynamic(_) => vm_match.map(|vmc| {
+                        if vmc.fields.is_empty() {
+                            String::from("tag component")
+                        } else {
+                            format!("{} fields", vmc.fields.len())
+                        }
+                    }),
+                    _ => None,
+                };
+
+                out.push_str("{\"key\":");
+                push_json_str(&mut out, &key_str);
+                out.push_str(",\"name\":");
+                push_json_str(&mut out, &display_name);
+                out.push_str(",\"type_path\":");
+                push_json_str(&mut out, &display_path);
+                out.push_str(",\"origin\":");
+                push_json_str(&mut out, origin);
+                let _ = write!(out, ",\"internal\":{is_internal},\"view\":");
+                match bound_view {
+                    Some(v) => push_json_str(&mut out, v),
+                    None => out.push_str("null"),
+                }
+                out.push_str(",\"summary\":");
+                match summary.as_deref() {
+                    Some(s) => push_json_str(&mut out, s),
+                    None => out.push_str("null"),
+                }
+                if let Some(vmc) = vm_match {
+                    out.push_str(",\"fields\":[");
+                    for (fi, field) in vmc.fields.iter().enumerate() {
+                        if fi > 0 {
+                            out.push(',');
+                        }
+                        let (fkind, fval, _) = format_vm_val_with_runtime(field.value, vm_runtime);
+                        out.push_str("{\"name\":");
+                        push_json_str(&mut out, &field.name);
+                        out.push_str(",\"kind\":");
+                        push_json_str(&mut out, fkind);
+                        out.push_str(",\"value\":");
+                        push_json_str(&mut out, &fval);
+                        out.push('}');
+                    }
+                    out.push(']');
+                }
+                out.push('}');
+            }
+            out.push(']');
             out.push('}');
         }
         out.push(']');
@@ -1405,6 +1615,35 @@ fn parse_builtin_color_token(name: &str) -> Option<ColorToken> {
         "Shadow" => Some(ColorToken::Shadow),
         _ => None,
     }
+}
+
+fn format_component_key(key: mirui::ecs::ComponentKey, type_path: &str) -> String {
+    match key {
+        mirui::ecs::ComponentKey::Type(_) => format!("type:{type_path}"),
+        mirui::ecs::ComponentKey::Dynamic(id) => format!("dyn:{}", id.index()),
+    }
+}
+
+fn is_internal_component_path(type_path: &str) -> bool {
+    type_path.starts_with("mirui::ecs::")
+        || type_path.starts_with("mirui::core::")
+        || type_path.starts_with("mirui::ui::dirty::")
+        || type_path.starts_with("mirui::ui::render_system::")
+        || type_path.starts_with("mirui::ui::lifecycle::")
+        || type_path.starts_with("mirui::ui::layout::")
+        || type_path.starts_with("mirui::ui::prepared_layout::")
+        || type_path.starts_with("mirui::input::event::")
+        || type_path.starts_with("mirvm::runtime::")
+}
+
+fn format_vm_val_with_runtime(v: Val, rt: Option<&VmRuntime>) -> (&'static str, String, bool) {
+    use mirvm::val::ValTag;
+    if matches!(ValTag::from_u8(v.tag), Some(ValTag::Handle))
+        && let Some(s) = rt.and_then(|r| r.read_string_slot(v.data))
+    {
+        return ("String", format!("\"{s}\""), false);
+    }
+    format_vm_val(v)
 }
 
 fn format_vm_val(v: Val) -> (&'static str, String, bool) {
@@ -2320,6 +2559,13 @@ mod tests {
                         q.iter().next().expect("canvas").1.ops.len()
                     };
                     assert!(canvas_ops >= 6, "`{name}` canvas should paint ops");
+                    let tree = host.layout_tree_json();
+                    assert!(
+                        tree.contains("\"kind\":\"Canvas\"")
+                            && tree.contains("\"name\":\"Canvas\"")
+                            && tree.contains("\"view\":\"Canvas\""),
+                        "`{name}` layout_tree_json must dynamically discover Canvas view & component: {tree}"
+                    );
                 }
                 "tabbar_widgets" => {
                     assert!(host.app.world.query::<TabBar>().iter().count() >= 1);
@@ -2327,6 +2573,19 @@ mod tests {
                 "glass_theme" => {
                     assert!(host.app.world.query::<BackgroundBlur>().iter().count() >= 1);
                     assert!(host.app.world.query::<WidgetTransform3D>().iter().count() >= 1);
+                    let tree = host.layout_tree_json();
+                    assert!(
+                        tree.contains("\"name\":\"BackgroundBlur\"")
+                            && tree.contains("\"name\":\"WidgetTransform3D\""),
+                        "`glass_theme` layout_tree_json must expose BackgroundBlur & WidgetTransform3D: {tree}"
+                    );
+                }
+                "ecs_lab" => {
+                    let tree = host.layout_tree_json();
+                    assert!(
+                        tree.contains("\"origin\":\"vm\"") && tree.contains("\"fields\":["),
+                        "`ecs_lab` layout_tree_json must expose VM dynamic #[component] with live fields: {tree}"
+                    );
                 }
                 _ => {}
             }

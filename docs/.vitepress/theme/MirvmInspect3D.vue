@@ -6,6 +6,7 @@ const props = defineProps({
   sourceCanvas: { type: Object, default: null },
   canvasWidth: { type: Number, default: 340 },
   canvasHeight: { type: Number, default: 220 },
+  selectedEntity: { type: Number, default: null },
   zh: { type: Boolean, default: true },
   dark: { type: Boolean, default: true },
 });
@@ -22,8 +23,12 @@ const targetSpread = ref(18);
 const ortho = ref(false);
 const wireframe = ref(false);
 const hoveredId = ref(null);
-const selectedId = ref(null);
+const selectedId = ref(props.selectedEntity);
 const basePreviewCanvas = ref(null);
+
+watch(() => props.selectedEntity, val => {
+  selectedId.value = val;
+});
 
 const DEFAULT_ROT_X = -24;
 const DEFAULT_ROT_Y = 26;
@@ -308,6 +313,9 @@ watch(() => [props.canvasWidth, props.canvasHeight], () => {
         <strong class="mv3d-tip-kind">{{ activeNode.kind }}</strong>
         <code v-if="activeNode.id" class="mv3d-tip-id">#{{ activeNode.id }}</code>
         <span class="mv3d-tip-dim">{{ Math.round(activeNode.w) }}×{{ Math.round(activeNode.h) }}</span>
+        <span v-if="activeNode.components?.length" class="mv3d-tip-dim">
+          · {{ activeNode.components.filter(c => !c.internal).length }} {{ zh ? '组件' : 'comps' }}
+        </span>
         <span class="mv3d-tip-meta">L{{ activeNode.depth }}</span>
         <span v-if="activeNode.pad?.some(v => v > 0)" class="mv3d-tip-meta">pad {{ activeNode.pad.join('/') }}</span>
         <span v-if="activeNode.gap" class="mv3d-tip-meta">gap {{ activeNode.gap }}</span>
