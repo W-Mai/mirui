@@ -150,18 +150,6 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
             .map(|(name, ty)| quote!(#name: #ty))
             .collect();
         let param_names: Vec<&syn::Ident> = model_params.iter().map(|(name, _)| name).collect();
-        let default_bounds: Vec<TokenStream> = model_params
-            .iter()
-            .map(|(_, ty)| quote!(#ty: ::core::default::Default))
-            .collect();
-        let register_defaults: Vec<TokenStream> = model_params
-            .iter()
-            .map(|(name, ty)| {
-                quote! {
-                    let #name = app.add_model(<#ty as ::core::default::Default>::default()).finish();
-                }
-            })
-            .collect();
         let register_raw: Vec<TokenStream> = model_params
             .iter()
             .map(|(name, _)| {
@@ -221,32 +209,6 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
             /// using caller-supplied initial model value(s).
             pub fn preview_with(#(#raw_params),*) -> #with_return_ty {
                 preview_at_with(0, #(#param_names),*)
-            }
-
-            /// Build a ready-to-inspect [`PreviewApp`][::mirui::preview::PreviewApp] for variant `index`
-            /// using `Default` model value(s).
-            pub fn preview_at(index: usize) -> ::mirui::preview::PreviewApp
-            where
-                #(#default_bounds),*
-            {
-                let spec = &SPECS[index];
-                let mut app = ::mirui::preview::PreviewApp::new(spec);
-                #apply_install
-                app.apply_spec();
-                #(#register_defaults)*
-                let root = app.root();
-                app.compose(root, super::#helper_ident(#(#param_names),*));
-                app.step();
-                app
-            }
-
-            /// Build a ready-to-inspect [`PreviewApp`][::mirui::preview::PreviewApp] for the first variant
-            /// using `Default` model value(s).
-            pub fn preview() -> ::mirui::preview::PreviewApp
-            where
-                #(#default_bounds),*
-            {
-                preview_at(0)
             }
         }
     };

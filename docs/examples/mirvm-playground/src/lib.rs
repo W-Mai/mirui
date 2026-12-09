@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use mircc::Compiler;
-use mirui::app::plugins::StdInstantClockPlugin;
+use mircc::{CompiledPreviewInfo, Compiler, StructuredDiagnostic};
+use mirui::api::NativeApi;
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale};
 use mirui::core::resource::ResourceManager;
@@ -11,12 +11,11 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent};
+use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module};
 use mirvm::{
-    BundleFont, CapabilityMask, MirvmAppExt, Module, ModuleId, ModulePackage,
-    ModuleResourcesPlugin, VmRuntime, mount,
+    BundleFont, CapabilityMask, MirvmAppExt, ModelSlotId, Module, ModuleId, ModulePackage,
+    ModuleResourcesPlugin, Val, VmRuntime, mount,
 };
-
-use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView};
 
 mod palette;
 pub mod presets;
@@ -241,9 +240,102 @@ impl ScheduleCounts {
 }
 
 #[derive(Clone, Debug)]
+pub struct MirxAssetInfo {
+    pub kind: &'static str,
+    pub name: String,
+    pub detail: String,
+    pub bytes: usize,
+}
+
+fn bundle_assets_for_theme(theme: BundleTheme) -> Vec<MirxAssetInfo> {
+    match theme {
+        BundleTheme::Minimal => Vec::new(),
+        BundleTheme::Telemetry => vec![
+            MirxAssetInfo {
+                kind: "font",
+                name: "hud_mono".into(),
+                detail: "8px bitmap (.mirx)".into(),
+                bytes: BUNDLE_MONO_MIRX.len(),
+            },
+            MirxAssetInfo {
+                kind: "image",
+                name: "emblem_img".into(),
+                detail: "24x24 RGBA8888".into(),
+                bytes: 24 * 24 * 4,
+            },
+            MirxAssetInfo {
+                kind: "vector",
+                name: "bolt_vec".into(),
+                detail: "SVG path (6 cmds)".into(),
+                bytes: 96,
+            },
+            MirxAssetInfo {
+                kind: "i18n",
+                name: "en-US / zh-CN".into(),
+                detail: "hud.banner, bundle.tag".into(),
+                bytes: 128,
+            },
+        ],
+        BundleTheme::TrackHud => vec![
+            MirxAssetInfo {
+                kind: "font",
+                name: "hud_mono".into(),
+                detail: "8px bitmap (.mirx)".into(),
+                bytes: BUNDLE_MONO_MIRX.len(),
+            },
+            MirxAssetInfo {
+                kind: "image",
+                name: "track_emblem".into(),
+                detail: "24x24 RGBA8888".into(),
+                bytes: 24 * 24 * 4,
+            },
+            MirxAssetInfo {
+                kind: "vector",
+                name: "bolt_vec".into(),
+                detail: "Apex crest vector".into(),
+                bytes: 128,
+            },
+            MirxAssetInfo {
+                kind: "i18n",
+                name: "en-US / zh-CN".into(),
+                detail: "track.banner, bundle.tag".into(),
+                bytes: 128,
+            },
+        ],
+        BundleTheme::EcsLab => vec![MirxAssetInfo {
+            kind: "i18n",
+            name: "en-US / zh-CN".into(),
+            detail: "ecs.title, ecs.beat, ecs.caption, ecs.pulse".into(),
+            bytes: 192,
+        }],
+        BundleTheme::Nearby => vec![MirxAssetInfo {
+            kind: "font",
+            name: "nearby_pixel".into(),
+            detail: "12px pixel font (.mirx)".into(),
+            bytes: NEARBY_PIXEL_MIRX.len(),
+        }],
+        BundleTheme::MotionLab => vec![
+            MirxAssetInfo {
+                kind: "frames",
+                name: "pulse_frames".into(),
+                detail: "8x8 RGBA x 4 frames @ 120ms".into(),
+                bytes: 8 * 8 * 4 * 4,
+            },
+            MirxAssetInfo {
+                kind: "i18n",
+                name: "en-US / zh-CN".into(),
+                detail: "motion.title, motion.toggle, motion.alert".into(),
+                bytes: 160,
+            },
+        ],
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct CompileReport {
     pub ok: bool,
     pub error: Option<String>,
+    pub diagnostics: Vec<StructuredDiagnostic>,
     pub mirx_bytes: usize,
     pub mrvm_bytes: usize,
     pub fn_count: usize,
@@ -252,14 +344,19 @@ pub struct CompileReport {
     pub schedule: ScheduleCounts,
     pub models: Vec<String>,
     pub composes: Vec<String>,
+    pub previews: Vec<CompiledPreviewInfo>,
+    pub active_preview: Option<usize>,
+    pub active_target: String,
     pub bind_rs: String,
+    pub disasm: String,
+    pub mirx_assets: Vec<MirxAssetInfo>,
     pub is_reload: bool,
     pub elapsed_ms: f64,
 }
 
 impl CompileReport {
     pub fn to_json(&self) -> String {
-        let mut out = String::with_capacity(self.bind_rs.len() + 512);
+        let mut out = String::with_capacity(self.bind_rs.len() + self.disasm.len() + 1024);
         out.push('{');
         let _ = write!(out, "\"ok\":{},", self.ok);
         match &self.error {
@@ -270,6 +367,27 @@ impl CompileReport {
             }
             None => out.push_str("\"error\":null,"),
         }
+        out.push_str("\"diagnostics\":[");
+        for (i, d) in self.diagnostics.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"file\":");
+            push_json_str(&mut out, &d.file);
+            let _ = write!(out, ",\"line\":{},\"col\":{},\"severity\":", d.line, d.col);
+            push_json_str(&mut out, d.severity);
+            out.push_str(",\"code\":");
+            push_json_str(&mut out, &d.code);
+            out.push_str(",\"message\":");
+            push_json_str(&mut out, &d.message);
+            out.push_str(",\"help\":");
+            match &d.help {
+                Some(h) => push_json_str(&mut out, h),
+                None => out.push_str("null"),
+            }
+            out.push('}');
+        }
+        out.push_str("],");
         let _ = write!(
             out,
             "\"mirx_bytes\":{},\"mrvm_bytes\":{},\"fn_count\":{},\"blueprint_count\":{},\"is_reload\":{},\"elapsed_ms\":{:.2},",
@@ -291,8 +409,62 @@ impl CompileReport {
         push_json_str_array(&mut out, &self.models);
         out.push_str(",\"composes\":");
         push_json_str_array(&mut out, &self.composes);
-        out.push_str(",\"bind_rs\":");
+        out.push_str(",\"previews\":[");
+        for (i, p) in self.previews.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, &p.name);
+            out.push_str(",\"fn_name\":");
+            push_json_str(&mut out, &p.fn_name);
+            let _ = write!(
+                out,
+                ",\"width\":{},\"height\":{},\"theme\":",
+                p.width, p.height
+            );
+            match &p.theme {
+                Some(t) => push_json_str(&mut out, t),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"locale\":");
+            match &p.locale {
+                Some(l) => push_json_str(&mut out, l),
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"install\":");
+            match &p.install {
+                Some(ins) => push_json_str(&mut out, ins),
+                None => out.push_str("null"),
+            }
+            out.push('}');
+        }
+        out.push_str("],\"active_preview\":");
+        match self.active_preview {
+            Some(idx) => {
+                let _ = write!(out, "{idx}");
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"active_target\":");
+        push_json_str(&mut out, &self.active_target);
+        out.push_str(",\"mirx_assets\":[");
+        for (i, a) in self.mirx_assets.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"kind\":");
+            push_json_str(&mut out, a.kind);
+            out.push_str(",\"name\":");
+            push_json_str(&mut out, &a.name);
+            out.push_str(",\"detail\":");
+            push_json_str(&mut out, &a.detail);
+            let _ = write!(out, ",\"bytes\":{}}}", a.bytes);
+        }
+        out.push_str("],\"bind_rs\":");
         push_json_str(&mut out, &self.bind_rs);
+        out.push_str(",\"disasm\":");
+        push_json_str(&mut out, &self.disasm);
         out.push('}');
         out
     }
@@ -353,8 +525,16 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
     root: Entity,
     pending: PendingCompile,
     last_report: CompileReport,
+    last_mirx: Vec<u8>,
+    active_module_id: Option<ModuleId>,
+    active_target: String,
+    active_preview: Option<usize>,
     showing_fault: bool,
     reloads: u32,
+    time_scale: f64,
+    paused: bool,
+    clock_ns: u64,
+    last_frame_us: u32,
 }
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
@@ -372,18 +552,19 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         fonts.add_static(FontToken::Mono, base_font);
         fonts.add_static(FontToken::FALLBACK, fallback_font);
         app.with_fonts(fonts);
-        app.add_plugin(StdInstantClockPlugin);
+        app.add_resource(MonoClock::manual(0));
 
         let initial_out = Compiler::new()
             .with_module_name("playground")
             .compile_str(presets::TELEMETRY_HUD)
             .map_err(|err| err.to_string())?;
+        let disasm = verify_module(&initial_out.mrvm_bytes, &VerifyLimits::default())
+            .map(|v| v.disassemble())
+            .unwrap_or_default();
         let mrvm_len = initial_out.mrvm_bytes.len();
-        let initial_mirx: Rc<[u8]> = Rc::from(package_bundle(
-            initial_out.mrvm_bytes,
-            BundleTheme::Telemetry,
-        )?);
-        let initial_mirx_len = initial_mirx.len();
+        let initial_mirx_vec = package_bundle(initial_out.mrvm_bytes, BundleTheme::Telemetry)?;
+        let initial_mirx_len = initial_mirx_vec.len();
+        let initial_mirx: Rc<[u8]> = Rc::from(initial_mirx_vec.as_slice());
         let pending = PendingCompile {
             mirx: Rc::new(RefCell::new(Some(initial_mirx))),
             sync: Rc::new(RefCell::new(None)),
@@ -413,12 +594,21 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 }),
         );
 
+        let (initial_target, initial_preview_idx) =
+            if let Some(p) = initial_out.summary.previews.first() {
+                (format!("playground::{}", p.fn_name), Some(0))
+            } else {
+                (String::from("playground::panel"), None)
+            };
         let root = app.spawn_root().id();
-        app.compose(root, stage_shell(String::from("playground::panel")));
+        app.compose(root, stage_shell(initial_target.clone()));
         app.step();
         pending.mirx.borrow_mut().take();
 
         let initial_outcome = pending.sync.borrow_mut().take();
+        let active_module_id = initial_outcome
+            .as_ref()
+            .and_then(|res| res.as_ref().ok().copied());
         let mut host = Self {
             app,
             root,
@@ -426,6 +616,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             last_report: CompileReport {
                 ok: true,
                 error: None,
+                diagnostics: Vec::new(),
                 mirx_bytes: initial_mirx_len,
                 mrvm_bytes: mrvm_len,
                 fn_count: initial_out.summary.function_count,
@@ -444,12 +635,25 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                     .iter()
                     .map(|c| c.name.clone())
                     .collect(),
+                previews: initial_out.summary.previews,
+                active_preview: initial_preview_idx,
+                active_target: initial_target.clone(),
                 bind_rs: initial_out.bind_rs,
+                disasm,
+                mirx_assets: bundle_assets_for_theme(BundleTheme::Telemetry),
                 is_reload: false,
                 elapsed_ms: 0.0,
             },
+            last_mirx: initial_mirx_vec,
+            active_module_id,
+            active_target: initial_target,
+            active_preview: initial_preview_idx,
             showing_fault: false,
             reloads: 0,
+            time_scale: 1.0,
+            paused: false,
+            clock_ns: 0,
+            last_frame_us: 0,
         };
         if let Some(Ok(id)) = initial_outcome {
             host.last_report.schedule = host.sync_loaded_schedule(id)?;
@@ -460,6 +664,35 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
     pub fn initial_report(&self) -> &CompileReport {
         &self.last_report
+    }
+
+    fn failed_report(
+        &self,
+        error: String,
+        diagnostics: Vec<StructuredDiagnostic>,
+        elapsed_ms: f64,
+    ) -> CompileReport {
+        CompileReport {
+            ok: false,
+            error: Some(error),
+            diagnostics,
+            mirx_bytes: self.last_report.mirx_bytes,
+            mrvm_bytes: self.last_report.mrvm_bytes,
+            fn_count: self.last_report.fn_count,
+            blueprint_count: self.last_report.blueprint_count,
+            capabilities: self.last_report.capabilities.clone(),
+            schedule: self.last_report.schedule,
+            models: self.last_report.models.clone(),
+            composes: self.last_report.composes.clone(),
+            previews: self.last_report.previews.clone(),
+            active_preview: self.last_report.active_preview,
+            active_target: self.last_report.active_target.clone(),
+            bind_rs: self.last_report.bind_rs.clone(),
+            disasm: self.last_report.disasm.clone(),
+            mirx_assets: self.last_report.mirx_assets.clone(),
+            is_reload: false,
+            elapsed_ms,
+        }
     }
 
     pub fn compile_and_reload(
@@ -474,79 +707,60 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         {
             Ok(out) => out,
             Err(err) => {
-                return CompileReport {
-                    ok: false,
-                    error: Some(err.to_string()),
-                    mirx_bytes: self.last_report.mirx_bytes,
-                    mrvm_bytes: self.last_report.mrvm_bytes,
-                    fn_count: self.last_report.fn_count,
-                    blueprint_count: self.last_report.blueprint_count,
-                    capabilities: self.last_report.capabilities.clone(),
-                    schedule: self.last_report.schedule,
-                    models: self.last_report.models.clone(),
-                    composes: self.last_report.composes.clone(),
-                    bind_rs: self.last_report.bind_rs.clone(),
-                    is_reload: false,
-                    elapsed_ms,
-                };
+                let diags = err.structured_diagnostics();
+                return self.failed_report(err.to_string(), diags, elapsed_ms);
             }
         };
 
-        if !compiled.summary.composes.iter().any(|c| c.name == "panel") {
-            return CompileReport {
-                ok: false,
-                error: Some(String::from(
-                    "missing exported `#[compose(export)] pub fn panel(...)` entry point",
-                )),
-                mirx_bytes: self.last_report.mirx_bytes,
-                mrvm_bytes: self.last_report.mrvm_bytes,
-                fn_count: compiled.summary.function_count,
-                blueprint_count: compiled.summary.blueprint_count,
-                capabilities: format_capabilities(compiled.summary.capabilities),
-                schedule: ScheduleCounts::default(),
-                models: compiled
-                    .summary
-                    .models
-                    .iter()
-                    .map(|m| m.name.clone())
-                    .collect(),
-                composes: compiled
-                    .summary
-                    .composes
-                    .iter()
-                    .map(|c| c.name.clone())
-                    .collect(),
-                bind_rs: compiled.bind_rs,
-                is_reload: false,
-                elapsed_ms,
+        let (next_target, next_preview_idx) = if !compiled.summary.previews.is_empty() {
+            let idx = self
+                .active_preview
+                .unwrap_or(0)
+                .min(compiled.summary.previews.len() - 1);
+            (
+                format!("playground::{}", compiled.summary.previews[idx].fn_name),
+                Some(idx),
+            )
+        } else if compiled.summary.composes.iter().any(|c| c.name == "panel") {
+            (String::from("playground::panel"), None)
+        } else if let Some(first) = compiled.summary.composes.iter().find(|c| c.exported) {
+            (format!("playground::{}", first.name), None)
+        } else {
+            let msg = String::from(
+                "missing `#[preview]` or exported `#[compose(export)] pub fn panel(...)` entry point",
+            );
+            let diag = StructuredDiagnostic {
+                file: "lib.rs".into(),
+                line: 1,
+                col: 1,
+                severity: "error",
+                code: "ENTRYPOINT".into(),
+                message: msg.clone(),
+                notes: Vec::new(),
+                help: Some("add `#[preview]` or `#[compose(export)] pub fn panel(...)`".into()),
             };
-        }
-
-        let mrvm_len = compiled.mrvm_bytes.len();
-        let mirx_bytes: Rc<[u8]> = match package_bundle(compiled.mrvm_bytes, theme) {
-            Ok(bytes) => Rc::from(bytes),
-            Err(err) => {
-                return CompileReport {
-                    ok: false,
-                    error: Some(err),
-                    mirx_bytes: self.last_report.mirx_bytes,
-                    mrvm_bytes: self.last_report.mrvm_bytes,
-                    fn_count: self.last_report.fn_count,
-                    blueprint_count: self.last_report.blueprint_count,
-                    capabilities: self.last_report.capabilities.clone(),
-                    schedule: self.last_report.schedule,
-                    models: self.last_report.models.clone(),
-                    composes: self.last_report.composes.clone(),
-                    bind_rs: compiled.bind_rs,
-                    is_reload: false,
-                    elapsed_ms,
-                };
-            }
+            return self.failed_report(msg, vec![diag], elapsed_ms);
         };
 
-        if self.showing_fault {
-            self.remount_stage("playground::panel");
-            self.showing_fault = false;
+        let disasm = verify_module(&compiled.mrvm_bytes, &VerifyLimits::default())
+            .map(|v| v.disassemble())
+            .unwrap_or_default();
+        let mrvm_len = compiled.mrvm_bytes.len();
+        let mirx_vec = match package_bundle(compiled.mrvm_bytes, theme) {
+            Ok(bytes) => bytes,
+            Err(err) => return self.failed_report(err, Vec::new(), elapsed_ms),
+        };
+        let mirx_bytes: Rc<[u8]> = Rc::from(mirx_vec.as_slice());
+
+        let prev_target = self.active_target.clone();
+        let target_changed = self.showing_fault || next_target != prev_target;
+        if target_changed {
+            // Detach the previous mount target before reloading so VmRuntime::reload
+            // migrates live ModelSlots without trying to remount an entry name that
+            // does not exist in the new module.
+            let placeholder = self.app.spawn_root().id();
+            mirui::ui::despawn_subtree(&mut self.app.world, self.root);
+            self.root = placeholder;
         }
 
         let mirx_len = mirx_bytes.len();
@@ -554,21 +768,15 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         *self.pending.mirx.borrow_mut() = Some(mirx_bytes);
         if let Err(err) = self.app.reload_module_token("playground") {
             self.pending.mirx.borrow_mut().take();
-            return CompileReport {
-                ok: false,
-                error: Some(format!("schedule reload failed: {err:?}")),
-                mirx_bytes: self.last_report.mirx_bytes,
-                mrvm_bytes: self.last_report.mrvm_bytes,
-                fn_count: self.last_report.fn_count,
-                blueprint_count: self.last_report.blueprint_count,
-                capabilities: self.last_report.capabilities.clone(),
-                schedule: self.last_report.schedule,
-                models: self.last_report.models.clone(),
-                composes: self.last_report.composes.clone(),
-                bind_rs: compiled.bind_rs,
-                is_reload: false,
+            if target_changed {
+                self.remount_stage(&prev_target);
+                self.app.step();
+            }
+            return self.failed_report(
+                format!("schedule reload failed: {err:?}"),
+                Vec::new(),
                 elapsed_ms,
-            };
+            );
         }
         self.app.step();
         self.pending.mirx.borrow_mut().take();
@@ -579,20 +787,36 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .take()
             .unwrap_or_else(|| Err("Preview reload did not complete".to_owned()));
         let is_reload = outcome.is_ok();
-        let (schedule, error) = match outcome.and_then(|id| self.sync_loaded_schedule(id)) {
-            Ok(schedule) => (schedule, None),
+        let (schedule, error) = match outcome {
+            Ok(id) => {
+                self.active_module_id = Some(id);
+                match self.sync_loaded_schedule(id) {
+                    Ok(schedule) => (schedule, None),
+                    Err(err) => (self.last_report.schedule, Some(err)),
+                }
+            }
             Err(err) => (self.last_report.schedule, Some(err)),
         };
         if error.is_none() {
-            // Re-run layout/paint so StyleSheet updates installed by `setup()` appear
-            // immediately without running user systems/timers a second time.
+            self.active_target = next_target.clone();
+            self.active_preview = next_preview_idx;
+            if target_changed {
+                self.remount_stage(&next_target);
+                self.showing_fault = false;
+                self.app.step();
+            }
             let _ = self.app.render_dirty();
+            self.last_mirx = mirx_vec;
+        } else if target_changed {
+            self.remount_stage(&prev_target);
+            self.app.step();
         }
         self.reloads = self.reloads.saturating_add(1);
 
         let report = CompileReport {
             ok: error.is_none(),
             error,
+            diagnostics: Vec::new(),
             mirx_bytes: mirx_len,
             mrvm_bytes: mrvm_len,
             fn_count: compiled.summary.function_count,
@@ -611,12 +835,280 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 .iter()
                 .map(|c| c.name.clone())
                 .collect(),
+            previews: compiled.summary.previews,
+            active_preview: next_preview_idx,
+            active_target: next_target,
             bind_rs: compiled.bind_rs,
+            disasm,
+            mirx_assets: bundle_assets_for_theme(theme),
             is_reload,
             elapsed_ms,
         };
         self.last_report = report.clone();
         report
+    }
+
+    /// Switch the live stage to a different `#[preview(...)]` variant without losing model state.
+    pub fn select_preview(&mut self, index: usize) -> bool {
+        let Some(preview) = self.last_report.previews.get(index).cloned() else {
+            return false;
+        };
+        self.active_preview = Some(index);
+        self.last_report.active_preview = Some(index);
+        if let Some(theme) = preview.theme.as_deref() {
+            if theme == "dark" {
+                self.set_dark(true);
+            } else if theme == "light" {
+                self.set_dark(false);
+            } else {
+                let _ = self.app.set_theme(theme.to_string());
+            }
+        }
+        if let Some(tag) = preview.locale.as_deref() {
+            let locale = Locale::from_tag(tag).unwrap_or(Locale::EnUs);
+            self.app.set_locale(locale);
+        }
+        let target = format!("playground::{}", preview.fn_name);
+        if target != self.active_target || self.showing_fault {
+            self.active_target = target.clone();
+            self.last_report.active_target = target.clone();
+            self.showing_fault = false;
+            self.remount_stage(&target);
+        }
+        self.app.step();
+        let _ = self.app.render_dirty();
+        true
+    }
+
+    pub fn last_mirx_bytes(&self) -> &[u8] {
+        &self.last_mirx
+    }
+
+    pub fn set_time_scale(&mut self, scale: f64) {
+        self.time_scale = scale.clamp(0.0, 4.0);
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn step_frame_ms(&mut self, ms: u32) -> bool {
+        self.clock_ns = self
+            .clock_ns
+            .saturating_add(u64::from(ms).saturating_mul(1_000_000));
+        if let Some(clock) = self.app.world.resource_mut::<MonoClock>() {
+            clock.set_ns(self.clock_ns);
+        }
+        self.app.step()
+    }
+
+    pub fn set_last_frame_us(&mut self, frame_us: u32) {
+        self.last_frame_us = frame_us;
+    }
+
+    pub fn tick_with_dt(&mut self, dt_ms: f64, frame_us: u32) -> bool {
+        self.last_frame_us = frame_us;
+        if !self.paused {
+            let scaled_ns = (dt_ms.clamp(0.0, 100.0) * self.time_scale * 1_000_000.0) as u64;
+            self.clock_ns = self.clock_ns.saturating_add(scaled_ns);
+            if let Some(clock) = self.app.world.resource_mut::<MonoClock>() {
+                clock.set_ns(self.clock_ns);
+            }
+        }
+        self.app.step()
+    }
+
+    pub fn frame_stats_json(&self) -> String {
+        let entity_count = self.app.world.query::<mirui::ui::Widget>().iter().count();
+        format!(
+            "{{\"mirx_bytes\":{},\"mrvm_bytes\":{},\"last_frame_us\":{},\"fn_count\":{},\"blueprint_count\":{},\"entity_count\":{},\"paused\":{},\"time_scale\":{:.2}}}",
+            self.last_report.mirx_bytes,
+            self.last_report.mrvm_bytes,
+            self.last_frame_us,
+            self.last_report.fn_count,
+            self.last_report.blueprint_count,
+            entity_count,
+            self.paused,
+            self.time_scale,
+        )
+    }
+
+    /// Snapshot the live widget tree layout rectangles for the X-Ray box-model inspector.
+    pub fn layout_tree_json(&self) -> String {
+        use mirui::ui::{Children, ComputedRect, NamedId, Style, widgets::Text};
+
+        let mut out = String::from("[");
+        let mut stack: Vec<(Entity, u16)> = vec![(self.root, 0)];
+        let i18n = self.app.world.resource::<I18n>();
+        let mut first = true;
+
+        while let Some((entity, depth)) = stack.pop() {
+            if let Some(children) = self.app.world.get::<Children>(entity) {
+                for &child in children.0.iter().rev() {
+                    stack.push((child, depth + 1));
+                }
+            }
+            if entity == self.root {
+                continue;
+            }
+            let Some(rect) = self.app.world.get::<ComputedRect>(entity).map(|r| r.0) else {
+                continue;
+            };
+            let id = self
+                .app
+                .world
+                .get::<NamedId>(entity)
+                .map(|n| n.as_str())
+                .unwrap_or("");
+            let text = self
+                .app
+                .world
+                .get::<Text>(entity)
+                .map(|t| t.resolve(i18n).into_owned());
+            let style = self.app.world.get::<Style>(entity);
+            let (pad_t, pad_r, pad_b, pad_l, gap, dir) = match style {
+                Some(s) => (
+                    s.layout
+                        .padding
+                        .top
+                        .resolve_or(rect.h, Fixed::ZERO)
+                        .to_int(),
+                    s.layout
+                        .padding
+                        .right
+                        .resolve_or(rect.w, Fixed::ZERO)
+                        .to_int(),
+                    s.layout
+                        .padding
+                        .bottom
+                        .resolve_or(rect.h, Fixed::ZERO)
+                        .to_int(),
+                    s.layout
+                        .padding
+                        .left
+                        .resolve_or(rect.w, Fixed::ZERO)
+                        .to_int(),
+                    s.layout.row_gap.resolve_or(rect.h, Fixed::ZERO).to_int(),
+                    format!("{:?}", s.layout.direction),
+                ),
+                None => (0, 0, 0, 0, 0, String::from("Column")),
+            };
+            let kind = if text.is_some() {
+                "Text"
+            } else if !id.is_empty() {
+                "Widget"
+            } else {
+                dir.as_str()
+            };
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let _ = write!(
+                out,
+                "{{\"entity\":{},\"depth\":{},\"id\":",
+                entity.id, depth
+            );
+            push_json_str(&mut out, id);
+            out.push_str(",\"kind\":");
+            push_json_str(&mut out, kind);
+            let _ = write!(
+                out,
+                ",\"x\":{:.1},\"y\":{:.1},\"w\":{:.1},\"h\":{:.1},\"pad\":[{},{},{},{}],\"gap\":{},\"text\":",
+                rect.x.to_f32(),
+                rect.y.to_f32(),
+                rect.w.to_f32(),
+                rect.h.to_f32(),
+                pad_t,
+                pad_r,
+                pad_b,
+                pad_l,
+                gap,
+            );
+            match text {
+                Some(t) => push_json_str(&mut out, &t),
+                None => out.push_str("null"),
+            }
+            out.push('}');
+        }
+        out.push(']');
+        out
+    }
+
+    /// Snapshot every live VM model slot and its field values for the Live Model panel.
+    pub fn model_state_json(&self) -> String {
+        let Some(module_id) = self.active_module_id else {
+            return String::from("[]");
+        };
+        let Some(rt) = self.app.world.resource::<VmRuntime>() else {
+            return String::from("[]");
+        };
+        let snapshots = rt.inspect_module_models(module_id);
+        let mut out = String::from("[");
+        for (mi, model) in snapshots.iter().enumerate() {
+            if mi > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "{{\"slot\":{},\"name\":", model.slot.0);
+            push_json_str(&mut out, &model.name);
+            out.push_str(",\"fields\":[");
+            for (fi, f) in model.fields.iter().enumerate() {
+                if fi > 0 {
+                    out.push(',');
+                }
+                let (kind, val_str, editable) = format_vm_val(f.value);
+                let _ = write!(out, "{{\"index\":{},\"name\":", f.index);
+                push_json_str(&mut out, &f.name);
+                let _ = write!(
+                    out,
+                    ",\"observed\":{},\"editable\":{},\"kind\":",
+                    f.observed, editable
+                );
+                push_json_str(&mut out, kind);
+                out.push_str(",\"value\":");
+                push_json_str(&mut out, &val_str);
+                out.push('}');
+            }
+            out.push_str("]}");
+        }
+        out.push(']');
+        out
+    }
+
+    /// Edit a scalar field on a live VM model slot from the Live Model panel.
+    pub fn set_model_field(&mut self, slot: u32, field_idx: u16, raw_value: &str) -> bool {
+        let Some(module_id) = self.active_module_id else {
+            return false;
+        };
+        let current = self
+            .app
+            .world
+            .resource::<VmRuntime>()
+            .and_then(|rt| {
+                rt.inspect_module_models(module_id)
+                    .into_iter()
+                    .find(|m| m.slot.0 == slot)
+            })
+            .and_then(|m| {
+                m.fields
+                    .into_iter()
+                    .find(|f| f.index == field_idx)
+                    .map(|f| f.value)
+            });
+        let Some(prev) = current else {
+            return false;
+        };
+        let Some(next) = parse_vm_val_like(prev, raw_value.trim()) else {
+            return false;
+        };
+        let changed =
+            VmRuntime::set_model_field(&mut self.app.world, ModelSlotId(slot), field_idx, next)
+                .unwrap_or(false);
+        if changed {
+            self.app.step();
+            let _ = self.app.render_dirty();
+        }
+        changed
     }
 
     fn sync_loaded_schedule(&mut self, id: ModuleId) -> Result<ScheduleCounts, String> {
@@ -666,7 +1158,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     }
 
     pub fn tick(&mut self) -> bool {
-        self.app.tick()
+        self.tick_with_dt(16.0, self.last_frame_us)
     }
 
     fn remount_stage(&mut self, target: &str) {
@@ -676,6 +1168,197 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         mirui::ui::despawn_subtree(&mut self.app.world, self.root);
         self.root = new_root;
     }
+}
+
+fn format_vm_val(v: Val) -> (&'static str, String, bool) {
+    use mirvm::val::ValTag;
+    match ValTag::from_u8(v.tag) {
+        Some(ValTag::I32) => ("i32", format!("{}", v.data as i32), true),
+        Some(ValTag::U32) => ("u32", format!("{}", v.data), true),
+        Some(ValTag::Bool) => ("bool", format!("{}", v.data != 0), true),
+        Some(ValTag::Fixed) => (
+            "Fixed",
+            format!("{:.2}", Fixed::from_bits(v.data as i32).to_f32()),
+            true,
+        ),
+        Some(ValTag::F32) => ("f32", format!("{:.3}", f32::from_bits(v.data)), true),
+        Some(ValTag::Enum) => ("enum", format!("#{}", v.data), true),
+        Some(ValTag::Color) => {
+            let [r, g, b, a] = v.data.to_be_bytes();
+            ("Color", format!("#{r:02x}{g:02x}{b:02x}{a:02x}"), false)
+        }
+        Some(ValTag::Handle) => ("handle", format!("@{}", v.data), false),
+        Some(ValTag::Unit) => ("()", String::from("()"), false),
+        _ => ("val", format!("0x{:x}", v.data), false),
+    }
+}
+
+fn parse_vm_val_like(prev: Val, raw: &str) -> Option<Val> {
+    use mirvm::val::ValTag;
+    match ValTag::from_u8(prev.tag) {
+        Some(ValTag::I32) => raw.parse::<i32>().ok().map(Val::i32),
+        Some(ValTag::U32) => raw.parse::<u32>().ok().map(Val::u32),
+        Some(ValTag::Bool) => match raw {
+            "true" | "1" => Some(Val::bool(true)),
+            "false" | "0" => Some(Val::bool(false)),
+            _ => None,
+        },
+        Some(ValTag::Fixed) => raw
+            .parse::<f32>()
+            .ok()
+            .map(|f| Val::fixed(Fixed::from_f32(f))),
+        Some(ValTag::F32) => raw.parse::<f32>().ok().map(Val::f32),
+        Some(ValTag::Enum) => {
+            let trimmed = raw.strip_prefix('#').unwrap_or(raw);
+            let disc = trimmed.parse::<u32>().ok()?;
+            let mut next = prev;
+            next.data = disc;
+            Some(next)
+        }
+        _ => None,
+    }
+}
+
+/// Auto-generated editor completion & color swatch catalog derived from `Mirui::description()`.
+pub fn api_catalog_json() -> String {
+    let api = mirui::api::Mirui::description();
+    let dark = palette::studio(true);
+    let light = palette::studio(false);
+
+    let mut out = String::with_capacity(4096);
+    out.push_str("{\"widgets\":[");
+    for (i, w) in api.widgets.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"name\":");
+        push_json_str(&mut out, w.name);
+        out.push_str(",\"props\":[");
+        for (pi, p) in w.props.iter().enumerate() {
+            if pi > 0 {
+                out.push(',');
+            }
+            push_json_str(&mut out, p.name);
+        }
+        out.push_str("],\"events\":[");
+        for (ei, e) in w.events.iter().enumerate() {
+            if ei > 0 {
+                out.push(',');
+            }
+            push_json_str(&mut out, e);
+        }
+        out.push_str("]}");
+    }
+    out.push_str("],\"common_props\":[");
+    for (i, p) in api.common_props.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(&mut out, p.name);
+    }
+    out.push_str("],\"enums\":{");
+    let mut first_enum = true;
+    for ty in api.types {
+        if let mirui::schema::api::TypeKind::Enum { variants } = ty.kind {
+            if !first_enum {
+                out.push(',');
+            }
+            first_enum = false;
+            push_json_str(&mut out, ty.name);
+            out.push_str(":[");
+            for (vi, v) in variants.iter().enumerate() {
+                if vi > 0 {
+                    out.push(',');
+                }
+                push_json_str(&mut out, v.name);
+            }
+            out.push(']');
+        }
+    }
+    out.push_str("},\"color_tokens\":[");
+    let tokens: &[(&str, ColorToken)] = &[
+        ("Primary", ColorToken::Primary),
+        ("OnPrimary", ColorToken::OnPrimary),
+        ("Secondary", ColorToken::Secondary),
+        ("OnSecondary", ColorToken::OnSecondary),
+        ("Tertiary", ColorToken::Tertiary),
+        ("OnTertiary", ColorToken::OnTertiary),
+        ("Surface", ColorToken::Surface),
+        ("OnSurface", ColorToken::OnSurface),
+        ("SurfaceVariant", ColorToken::SurfaceVariant),
+        ("OnSurfaceVariant", ColorToken::OnSurfaceVariant),
+        ("Success", ColorToken::Success),
+        ("Error", ColorToken::Error),
+        ("Outline", ColorToken::Outline),
+        ("Shadow", ColorToken::Shadow),
+    ];
+    for (i, &(name, tok)) in tokens.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let dc = dark.resolve(tok);
+        let lc = light.resolve(tok);
+        let _ = write!(
+            out,
+            "{{\"name\":\"{name}\",\"dark\":\"#{:02x}{:02x}{:02x}\",\"light\":\"#{:02x}{:02x}{:02x}\"}}",
+            dc.r, dc.g, dc.b, lc.r, lc.g, lc.b
+        );
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Render one stacked `#[preview]` variant in an isolated headless framebuffer for matrix tiles.
+pub fn render_preview_variant_rgba(
+    mirx_bytes: &[u8],
+    variant_index: usize,
+) -> Result<(u16, u16, Vec<u8>), String> {
+    let module = Module::from_mirx(mirx_bytes.to_vec()).map_err(|e| format!("{e:?}"))?;
+    let view = module.view().ok_or_else(|| "empty module".to_owned())?;
+    let previews = mirvm::PreviewSummary::from_view(view);
+    let preview = previews
+        .get(variant_index)
+        .ok_or_else(|| "preview index out of range".to_owned())?;
+
+    let w = preview.width.clamp(64, 640);
+    let h = preview.height.clamp(64, 480);
+    let dark = preview.theme.as_deref() != Some("light");
+
+    let mut app = App::headless(w, h);
+    app.with_theme(palette::studio(dark));
+    app.with_default_widgets().with_default_systems();
+    app.with_offscreen_pool_budget(2 * 1024 * 1024);
+    let limits = &mirx::reader::PayloadLimits::HOST;
+    if let Ok(base_font) = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits) {
+        let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
+        fonts.add_static(FontToken::Heading, base_font.clone());
+        fonts.add_static(FontToken::Mono, base_font);
+        if let Ok(fb) = Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
+            fonts.add_static(FontToken::FALLBACK, fb);
+        }
+        app.with_fonts(fonts);
+    }
+    app.add_resource(MonoClock::manual(0));
+    if let Some(tag) = preview.locale.as_deref() {
+        app.set_locale(Locale::from_tag(tag).unwrap_or(Locale::EnUs));
+    }
+
+    let handle = app.load_module(&module).map_err(|e| format!("{e:?}"))?;
+    let root = app.spawn_root().id();
+    app.compose(root, handle.mount(preview.fn_name.clone()));
+    app.step();
+    let tex = app
+        .snapshot()
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| "empty snapshot".to_owned())?;
+    let pixels = tex.read_pixels().map_err(|e| format!("{e:?}"))?;
+    let row_bytes = usize::from(w) * 4;
+    let mut out = Vec::with_capacity(row_bytes * usize::from(h));
+    for y in 0..usize::from(h) {
+        let start = y * pixels.stride();
+        out.extend_from_slice(&pixels.bytes()[start..start + row_bytes]);
+    }
+    Ok((w, h, out))
 }
 
 #[cfg(test)]
@@ -1411,5 +2094,70 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn preview_variants_live_model_xray_and_matrix_tiles_work_end_to_end() {
+        let mut host = PlaygroundHost::new(App::headless(440, 260), true).unwrap();
+        let initial = host.initial_report().clone();
+        assert_eq!(initial.previews.len(), 3);
+        assert_eq!(initial.previews[0].name, "HUD · Default");
+        assert!(initial.disasm.contains("hud_preview"));
+        assert!(!initial.mirx_assets.is_empty());
+
+        // API catalog generated from Mirui::description()
+        let catalog = api_catalog_json();
+        assert!(catalog.contains("\"Text\""));
+        assert!(catalog.contains("\"ColorToken\""));
+        assert!(catalog.contains("\"Primary\""));
+
+        // Layout X-Ray JSON contains mounted widget ids & rects
+        let layout = host.layout_tree_json();
+        assert!(layout.contains("\"hud\""), "layout: {layout}");
+
+        // Live Model state inspection & live field mutation
+        let state_before = host.model_state_json();
+        assert!(state_before.contains("\"rpm\""), "state: {state_before}");
+        assert!(state_before.contains("\"4800\""), "state: {state_before}");
+        assert!(host.set_model_field(0, 0, "7200"));
+        let state_after = host.model_state_json();
+        assert!(state_after.contains("\"7200\""), "state: {state_after}");
+
+        // Switching preview variant updates theme while preserving live rpm = 7200
+        assert!(host.select_preview(2)); // Daylight · Light
+        assert_eq!(host.app.theme().id().as_str(), "light");
+        assert!(host.model_state_json().contains("\"7200\""));
+
+        // Multi-variant matrix tile rendering produces valid RGBA8888 frames
+        let (w, h, rgba) = render_preview_variant_rgba(host.last_mirx_bytes(), 1).unwrap();
+        assert_eq!((w, h), (240, 240));
+        assert_eq!(rgba.len(), 240 * 240 * 4);
+
+        // Motion time controls: pause + single-frame +16ms step
+        host.set_paused(true);
+        host.set_time_scale(0.25);
+        assert!(!host.step_frame_ms(16));
+        let stats = host.frame_stats_json();
+        assert!(stats.contains("\"paused\":true"));
+
+        // Pure #[preview]-only module (without `panel`) compiles and mounts cleanly
+        let preview_only = r#"
+            use mirui::prelude::*;
+            use mirui::ui::widgets::Text;
+
+            #[preview(name = "Solo", size = (200, 120), theme = "dark")]
+            pub fn solo_card() -> Entity {
+                ui! { Column (id: "solo") { Text ("Solo Preview") } }
+            }
+        "#;
+        let rep = host.compile_and_reload(preview_only, BundleTheme::Minimal, 1.0);
+        assert!(rep.ok, "preview-only failed: {:?}", rep.error);
+        assert_eq!(rep.previews.len(), 1);
+        assert_eq!(rep.active_target, "playground::solo_card");
+        assert!(
+            collect_texts(&host.app.world, host.root)
+                .iter()
+                .any(|t| t == "Solo Preview")
+        );
     }
 }

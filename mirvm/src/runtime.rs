@@ -934,6 +934,23 @@ fn recycle_string(bufs: &mut Vec<String>, slot: &mut Option<DynamicStringSlot>) 
 }
 
 /// Per-`App` VM runtime stored as a [`World`] resource. Zero global static state.
+/// Snapshot of one field in a live VM model slot (for debuggers / playground inspectors).
+#[derive(Clone, Debug)]
+pub struct ModelFieldSnapshot {
+    pub index: u16,
+    pub name: String,
+    pub observed: bool,
+    pub value: Val,
+}
+
+/// Snapshot of one live VM model slot owned by a module.
+#[derive(Clone, Debug)]
+pub struct ModelSlotSnapshot {
+    pub slot: ModelSlotId,
+    pub name: String,
+    pub fields: Vec<ModelFieldSnapshot>,
+}
+
 pub struct VmRuntime {
     pub registry: ModuleRegistry,
     pub limits: VerifyLimits,
@@ -3377,6 +3394,62 @@ impl VmRuntime {
         self.get_module(module_id)
             .map(|loaded| crate::resources::PreviewSummary::from_view(loaded.view()))
             .unwrap_or_default()
+    }
+
+    /// Snapshot every live model slot owned by `module_id` for inspector UIs.
+    pub fn inspect_module_models(&self, module_id: ModuleId) -> Vec<ModelSlotSnapshot> {
+        let Some(loaded) = self.get_module(module_id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(loaded.model_slots.len());
+        for &slot_id in &loaded.model_slots {
+            let Some(slot) = self.model_slots.get(slot_id.0 as usize) else {
+                continue;
+            };
+            let fields = slot
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(idx, f)| ModelFieldSnapshot {
+                    index: idx as u16,
+                    name: f.name.clone(),
+                    observed: f.observed,
+                    value: f.value,
+                })
+                .collect();
+            out.push(ModelSlotSnapshot {
+                slot: slot_id,
+                name: slot.name.clone(),
+                fields,
+            });
+        }
+        out
+    }
+
+    /// Mutate one scalar field of a live VM model slot and notify its reactive observers.
+    pub fn set_model_field(
+        world: &mut World,
+        slot_id: ModelSlotId,
+        field_idx: u16,
+        value: Val,
+    ) -> Result<bool, VmError> {
+        Self::with_runtime_checked(world, false, |rt, world| {
+            let slot = rt
+                .model_slots
+                .get_mut(slot_id.0 as usize)
+                .ok_or(VmError::ModuleNotFound)?;
+            let changed = slot.store(field_idx, value)?;
+            if changed
+                && let Some(field) = slot.fields.get(usize::from(field_idx))
+                && let Some(signal) = &field.signal
+            {
+                mirui::__macro_support::with_world_scope(world, || {
+                    signal.update(|rev| *rev = rev.wrapping_add(1));
+                });
+            }
+            slot.clear_dirty();
+            Ok(changed)
+        })
     }
 
     fn load_module_inner(

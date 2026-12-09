@@ -88,12 +88,12 @@ fn stacked_preview_metadata_and_variants() {
     assert_eq!(counter_states::SPECS[1].width, 420);
     assert_eq!(counter_states::SPECS[1].theme, Some("dark"));
 
-    let mut light = counter_states::preview();
+    let (mut light, _) = counter_states::preview_with(Counter::default());
     assert_eq!(light.viewport().logical_size(), (240, 160));
     assert_eq!(light.theme().id().as_str(), "light");
     let light_snap = light.snapshot().expect("render light").expect("texture");
 
-    let mut dark = counter_states::preview_at(1);
+    let (mut dark, _) = counter_states::preview_at_with(1, Counter::default());
     assert_eq!(dark.viewport().logical_size(), (420, 160));
     assert_eq!(dark.theme().id().as_str(), "dark");
     let dark_snap = dark.snapshot().expect("render dark").expect("texture");

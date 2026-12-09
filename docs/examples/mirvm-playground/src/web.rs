@@ -5,7 +5,7 @@ use mirui::surface::web_canvas::WebCanvasSurface;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::{BundleTheme, PlaygroundHost};
+use crate::{BundleTheme, PlaygroundHost, api_catalog_json, render_preview_variant_rgba};
 
 const PROJECTIVE_FALLBACK_BYTES: usize = 8 * 1024 * 1024;
 
@@ -18,6 +18,7 @@ fn now_ms() -> f64 {
 #[wasm_bindgen]
 pub struct MirvmPlayground {
     host: PlaygroundHost<WebCanvasSurface, WebCanvasRendererFactory>,
+    last_tick_ms: Option<f64>,
 }
 
 #[wasm_bindgen]
@@ -32,7 +33,14 @@ impl MirvmPlayground {
         host.app
             .prepare_text_layout()
             .map_err(|err| JsError::new(&format!("{err:?}")))?;
-        Ok(Self { host })
+        Ok(Self {
+            host,
+            last_tick_ms: None,
+        })
+    }
+
+    pub fn api_catalog_json() -> String {
+        api_catalog_json()
     }
 
     pub fn initial_report_json(&self) -> String {
@@ -47,6 +55,57 @@ impl MirvmPlayground {
         report.elapsed_ms = (now_ms() - t0).max(0.1);
         let _ = self.host.app.prepare_text_layout();
         report.to_json()
+    }
+
+    pub fn select_preview(&mut self, index: usize) -> bool {
+        let ok = self.host.select_preview(index);
+        let _ = self.host.app.prepare_text_layout();
+        ok
+    }
+
+    pub fn download_mirx(&self) -> Vec<u8> {
+        self.host.last_mirx_bytes().to_vec()
+    }
+
+    pub fn frame_stats_json(&self) -> String {
+        self.host.frame_stats_json()
+    }
+
+    pub fn layout_tree_json(&self) -> String {
+        self.host.layout_tree_json()
+    }
+
+    pub fn model_state_json(&self) -> String {
+        self.host.model_state_json()
+    }
+
+    pub fn set_model_field(&mut self, slot: u32, field_idx: u16, raw_value: &str) -> bool {
+        let ok = self.host.set_model_field(slot, field_idx, raw_value);
+        let _ = self.host.app.prepare_text_layout();
+        ok
+    }
+
+    pub fn set_time_scale(&mut self, scale: f64) {
+        self.host.set_time_scale(scale);
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.host.set_paused(paused);
+    }
+
+    pub fn step_frame_ms(&mut self, ms: u32) -> bool {
+        self.host.step_frame_ms(ms)
+    }
+
+    /// Render variant `index` of the current compiled `.mirx` bundle into `[w_lo, w_hi, h_lo, h_hi, rgba...]`.
+    pub fn render_variant_tile(&self, index: usize) -> Result<Vec<u8>, JsError> {
+        let (w, h, rgba) = render_preview_variant_rgba(self.host.last_mirx_bytes(), index)
+            .map_err(|e| JsError::new(&e))?;
+        let mut out = Vec::with_capacity(4 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        Ok(out)
     }
 
     pub fn show_fault_demo(&mut self, missing_target: &str) {
@@ -64,6 +123,15 @@ impl MirvmPlayground {
     }
 
     pub fn tick(&mut self) -> bool {
-        self.host.tick()
+        let now = now_ms();
+        let dt = self
+            .last_tick_ms
+            .map_or(16.0, |prev| (now - prev).clamp(0.0, 100.0));
+        self.last_tick_ms = Some(now);
+        let t0 = now_ms();
+        let quit = self.host.tick_with_dt(dt, 0);
+        let elapsed_us = ((now_ms() - t0).max(0.0) * 1000.0) as u32;
+        self.host.set_last_frame_us(elapsed_us);
+        quit
     }
 }
