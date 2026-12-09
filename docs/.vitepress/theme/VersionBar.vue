@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { useData, useRoute, useRouter } from 'vitepress';
 import { chapterTarget, isRelease, versionBase } from '../lib/versions.mjs';
 import { pageMotion, togglePageMotion } from './reading-motion';
@@ -21,6 +21,20 @@ const mounted = ref(false);
 onMounted(async () => {
   mounted.value = true;
   syncStudioLangFromStorage();
+  try {
+    const storedTheme = localStorage.getItem('mirui-theme');
+    if (storedTheme === 'dark' || storedTheme === 'light') {
+      const wantDark = storedTheme === 'dark';
+      if (isDark.value !== wantDark) {
+        isDark.value = wantDark;
+      }
+      await nextTick();
+      localStorage.setItem('mirui-theme', storedTheme);
+      localStorage.setItem('vitepress-theme-appearance', storedTheme);
+      document.documentElement.classList.toggle('dark', wantDark);
+      document.documentElement.dataset.theme = storedTheme;
+    }
+  } catch {}
   if (currentVersion.value === 'dev' && /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(window.location.hostname)) {
     return;
   }
@@ -38,12 +52,18 @@ function toggleColorTheme() {
   const next = !isDark.value;
   isDark.value = next;
   const value = next ? 'dark' : 'light';
-  try {
-    localStorage.setItem('mirui-theme', value);
-    localStorage.setItem('vitepress-theme-appearance', value);
-  } catch {}
-  document.documentElement.classList.toggle('dark', next);
-  document.documentElement.dataset.theme = value;
+  const persistExplicit = () => {
+    try {
+      localStorage.setItem('mirui-theme', value);
+      localStorage.setItem('vitepress-theme-appearance', value);
+    } catch {}
+    document.documentElement.classList.toggle('dark', next);
+    document.documentElement.dataset.theme = value;
+  };
+  persistExplicit();
+  // VueUse useDark resets storageKey to "auto" on next microtask when toggling back to OS preference;
+  // re-assert the explicit user choice right after so main site & docs stay 100% locked in sync.
+  nextTick(persistExplicit);
 }
 
 const choices = computed(() => [...new Set([currentVersion.value, ...versions.value, 'dev'])]);

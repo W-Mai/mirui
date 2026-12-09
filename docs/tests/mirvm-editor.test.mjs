@@ -38,9 +38,11 @@ import {
   duplicateStudioProject,
   loadLastStudioSession,
   loadPresetDrafts,
+  loadStudioPrefs,
   loadStudioProjects,
   saveLastStudioSession,
   savePresetDraft,
+  saveStudioPrefs,
   setStudioLang,
   studioLang,
   updateStudioProject,
@@ -551,4 +553,41 @@ test('mirvm-studio manages multi-project localStorage drafts, forks, starters, a
   expect(studioLang.value).toBe('zh');
   setStudioLang('en');
   expect(studioLang.value).toBe('en');
+
+  // Studio layout & theme preference persistence (3-col dock, split, inspector size, preview theme)
+  saveStudioPrefs(
+    {
+      studioDock: 'bottom',
+      drawerOpen: false,
+      drawerTab: 'theme',
+      split: 58,
+      inspectorWidth: 420,
+      drawerHeight: 280,
+      autoReload: false,
+      deviceFrame: 'watch',
+      previewTheme: 'light',
+      themeId: 'nord',
+    },
+    fakeStorage,
+  );
+  expect(loadStudioPrefs(fakeStorage)).toEqual({
+    studioDock: 'bottom',
+    drawerOpen: false,
+    drawerTab: 'theme',
+    split: 58,
+    inspectorWidth: 420,
+    drawerHeight: 280,
+    autoReload: false,
+    deviceFrame: 'watch',
+    previewTheme: 'light',
+    themeId: 'nord',
+  });
+
+  // Clearing optional fields & clamping out-of-range values
+  saveStudioPrefs({ themeId: null, split: 999, inspectorWidth: 50, studioDock: 'bogus' }, fakeStorage);
+  const clamped = loadStudioPrefs(fakeStorage);
+  expect(clamped.themeId).toBeUndefined();
+  expect(clamped.split).toBe(72);
+  expect(clamped.inspectorWidth).toBe(240);
+  expect(clamped.studioDock).toBeUndefined();
 });

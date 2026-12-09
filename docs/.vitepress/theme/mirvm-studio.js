@@ -4,6 +4,7 @@ const LANG_KEY = 'mirui-language';
 const PROJECTS_KEY = 'mirui-studio-projects-v1';
 const PRESET_DRAFTS_KEY = 'mirui-studio-preset-drafts-v1';
 const LAST_SESSION_KEY = 'mirui-studio-last-session-v1';
+const STUDIO_PREFS_KEY = 'mirui-studio-prefs-v1';
 
 export const STUDIO_STARTERS = [
   {
@@ -295,4 +296,49 @@ export function loadLastStudioSession(customStorage) {
 
 export function saveLastStudioSession(session, customStorage) {
   writeJson(getStorage(customStorage), LAST_SESSION_KEY, session);
+}
+
+const VALID_DOCKS = new Set(['right', 'bottom']);
+const VALID_DRAWER_TABS = new Set(['state', 'theme', 'entity', 'inspect']);
+const VALID_DEVICE_FRAMES = new Set(['free', 'watch', 'handheld', 'strip']);
+const VALID_PREVIEW_THEMES = new Set(['dark', 'light']);
+
+function clampInt(value, min, max) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function loadStudioPrefs(customStorage) {
+  const raw = readJson(getStorage(customStorage), STUDIO_PREFS_KEY, null);
+  if (!raw || typeof raw !== 'object') return {};
+  const prefs = {};
+  if (VALID_DOCKS.has(raw.studioDock)) prefs.studioDock = raw.studioDock;
+  if (typeof raw.drawerOpen === 'boolean') prefs.drawerOpen = raw.drawerOpen;
+  if (VALID_DRAWER_TABS.has(raw.drawerTab)) prefs.drawerTab = raw.drawerTab;
+  const split = clampInt(raw.split, 30, 72);
+  if (split !== undefined) prefs.split = split;
+  const inspectorWidth = clampInt(raw.inspectorWidth, 240, 720);
+  if (inspectorWidth !== undefined) prefs.inspectorWidth = inspectorWidth;
+  const drawerHeight = clampInt(raw.drawerHeight, 140, 520);
+  if (drawerHeight !== undefined) prefs.drawerHeight = drawerHeight;
+  if (typeof raw.autoReload === 'boolean') prefs.autoReload = raw.autoReload;
+  if (VALID_DEVICE_FRAMES.has(raw.deviceFrame)) prefs.deviceFrame = raw.deviceFrame;
+  if (VALID_PREVIEW_THEMES.has(raw.previewTheme)) prefs.previewTheme = raw.previewTheme;
+  if (typeof raw.themeId === 'string' && raw.themeId.trim()) prefs.themeId = raw.themeId.trim();
+  return prefs;
+}
+
+export function saveStudioPrefs(patch, customStorage) {
+  if (!patch || typeof patch !== 'object') return {};
+  const current = loadStudioPrefs(customStorage);
+  const next = { ...current };
+  for (const [key, val] of Object.entries(patch)) {
+    if (val === null || val === undefined) {
+      delete next[key];
+    } else {
+      next[key] = val;
+    }
+  }
+  writeJson(getStorage(customStorage), STUDIO_PREFS_KEY, next);
+  return next;
 }

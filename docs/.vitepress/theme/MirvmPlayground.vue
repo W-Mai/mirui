@@ -36,9 +36,11 @@ import {
   duplicateStudioProject,
   loadLastStudioSession,
   loadPresetDrafts,
+  loadStudioPrefs,
   loadStudioProjects,
   saveLastStudioSession,
   savePresetDraft,
+  saveStudioPrefs,
   studioLang,
   syncStudioLangFromStorage,
   updateStudioProject,
@@ -494,6 +496,10 @@ const shareToast = ref('');
 const activePreviewIdx = ref(0);
 const apiCatalog = ref(null);
 const previewDark = ref(isDark.value);
+const savedPreviewTheme = ref(null); // 'dark' | 'light' | null (explicit persisted choice)
+const savedThemeId = ref(null); // string | null
+const prefsHydrated = ref(false);
+let prefsSaveTimer = 0;
 const stageCanvasSize = ref({ w: 440, h: 260 });
 
 // V2/V3 stage features
@@ -1058,7 +1064,7 @@ async function boot() {
     if (typeof mod.MirvmPlayground.api_catalog_json === 'function') {
       apiCatalog.value = parseJsonSafe(mod.MirvmPlayground.api_catalog_json(), null);
     }
-    playground = new mod.MirvmPlayground(canvas.value, effectiveDark.value);
+    playground = new mod.MirvmPlayground(canvas.value, previewDark.value);
     localeZh.value = zh.value;
     playground.set_locale(localeZh.value);
     const initial = parseJsonSafe(playground.initial_report_json(), report.value);
@@ -1073,18 +1079,35 @@ async function boot() {
 
     pollTimer = setInterval(pollRuntimeTelemetry, 220);
 
+    const restoredFrame = deviceFrame.value;
     if (activePreset.value !== PRESETS[0].id || source.value !== PRESETS[0].code) {
       compileNow();
       if (report.value.previews?.length) {
-        selectPreviewVariant(0);
+        selectPreviewVariant(0, { preservePrefs: true });
       }
     } else {
       if (initial.previews?.length) {
-        selectPreviewVariant(activePreviewIdx.value);
+        selectPreviewVariant(activePreviewIdx.value, { preservePrefs: true });
       } else {
         draw();
         pollRuntimeTelemetry();
       }
+    }
+
+    // Re-apply user's persisted preview theme / theme ID & device frame after initial mount
+    if (!isCompact.value) {
+      if (savedThemeId.value && typeof playground.select_theme_id === 'function' && playground.select_theme_id(savedThemeId.value)) {
+        syncLivePalette();
+      } else if (savedPreviewTheme.value === 'dark' || savedPreviewTheme.value === 'light') {
+        const wantDark = savedPreviewTheme.value === 'dark';
+        previewDark.value = wantDark;
+        playground.set_dark(wantDark);
+        syncLivePalette();
+      }
+      if (restoredFrame && restoredFrame !== 'free') {
+        setDeviceFrame(restoredFrame);
+      }
+      if (rafId === undefined) draw();
     }
   } catch (err) {
     if (generation !== current) return;
@@ -1127,19 +1150,29 @@ function compileNow() {
   if (rafId === undefined) draw();
 }
 
-function selectPreviewVariant(idx) {
+function selectPreviewVariant(idx, opts = {}) {
   activePreviewIdx.value = idx;
-  deviceFrame.value = 'free';
+  if (!opts.preservePrefs) {
+    deviceFrame.value = 'free';
+  }
   userResized.value = false;
   if (playground && playground.select_preview(idx)) {
     const p = report.value.previews?.[idx];
     if (p?.width && p?.height) {
       applyStageViewportSize(p.width, p.height);
     }
-    if (p?.theme === 'dark') {
-      previewDark.value = true;
-    } else if (p?.theme === 'light') {
-      previewDark.value = false;
+    if (!opts.preservePrefs) {
+      if (p?.theme === 'dark') {
+        previewDark.value = true;
+        savedPreviewTheme.value = 'dark';
+        savedThemeId.value = null;
+        if (!isCompact.value) saveStudioPrefs({ previewTheme: 'dark', themeId: null });
+      } else if (p?.theme === 'light') {
+        previewDark.value = false;
+        savedPreviewTheme.value = 'light';
+        savedThemeId.value = null;
+        if (!isCompact.value) saveStudioPrefs({ previewTheme: 'light', themeId: null });
+      }
     }
     if (p?.locale) {
       localeZh.value = p.locale.toLowerCase().startsWith('zh');
@@ -1151,6 +1184,12 @@ function selectPreviewVariant(idx) {
 
 function togglePreviewTheme() {
   previewDark.value = !previewDark.value;
+  const themeVal = previewDark.value ? 'dark' : 'light';
+  savedPreviewTheme.value = themeVal;
+  savedThemeId.value = null;
+  if (!isCompact.value) {
+    saveStudioPrefs({ previewTheme: themeVal, themeId: null });
+  }
   if (playground) {
     playground.set_dark(previewDark.value);
     syncLivePalette();
@@ -1603,6 +1642,11 @@ function selectThemeById(themeId) {
   if (!playground || typeof playground.select_theme_id !== 'function') return;
   if (playground.select_theme_id(themeId)) {
     syncLivePalette();
+    savedThemeId.value = themeId;
+    savedPreviewTheme.value = previewDark.value ? 'dark' : 'light';
+    if (!isCompact.value) {
+      saveStudioPrefs({ themeId, previewTheme: savedPreviewTheme.value });
+    }
     if (colorPicker.value?.tokenName) {
       const nextHex = liveTokenHexMap.value.get(colorPicker.value.tokenName);
       if (nextHex) {
@@ -1787,12 +1831,53 @@ watch(isDark, () => {
 
 watch(effectiveDark, dark => {
   cmEditor?.setDark(dark);
+  if (!prefsHydrated.value) return;
   previewDark.value = dark;
+  const themeVal = dark ? 'dark' : 'light';
+  savedPreviewTheme.value = themeVal;
+  savedThemeId.value = null;
+  if (!isCompact.value) {
+    saveStudioPrefs({ previewTheme: themeVal, themeId: null });
+  }
   if (playground) {
     playground.set_dark(dark);
     syncLivePalette();
     if (rafId === undefined) draw();
   }
+});
+
+function persistLayoutPrefs(debounced = false) {
+  if (!prefsHydrated.value || isCompact.value) return;
+  const write = () => {
+    const patch = {
+      autoReload: autoReload.value,
+      deviceFrame: deviceFrame.value,
+    };
+    if (isStudio.value) {
+      patch.studioDock = studioDock.value;
+      patch.drawerOpen = drawerOpen.value;
+      patch.drawerTab = drawerTab.value;
+      patch.split = split.value;
+      patch.inspectorWidth = inspectorWidth.value;
+      patch.drawerHeight = drawerHeight.value;
+    }
+    saveStudioPrefs(patch);
+  };
+  if (debounced) {
+    clearTimeout(prefsSaveTimer);
+    prefsSaveTimer = setTimeout(write, 120);
+  } else {
+    clearTimeout(prefsSaveTimer);
+    write();
+  }
+}
+
+watch([studioDock, drawerOpen, drawerTab, autoReload, deviceFrame], () => {
+  persistLayoutPrefs(false);
+});
+
+watch([split, inspectorWidth, drawerHeight], () => {
+  persistLayoutPrefs(true);
 });
 
 watch(zh, isZh => {
@@ -1863,13 +1948,31 @@ onMounted(() => {
     }
   }
 
+  if (!isCompact.value) {
+    const prefs = loadStudioPrefs();
+    if (isStudio.value) {
+      if (prefs.studioDock) studioDock.value = prefs.studioDock;
+      if (typeof prefs.drawerOpen === 'boolean') drawerOpen.value = prefs.drawerOpen;
+      if (prefs.drawerTab && !queryTab) drawerTab.value = prefs.drawerTab;
+      if (prefs.split !== undefined) split.value = prefs.split;
+      if (prefs.inspectorWidth !== undefined) inspectorWidth.value = prefs.inspectorWidth;
+      if (prefs.drawerHeight !== undefined) drawerHeight.value = prefs.drawerHeight;
+    }
+    if (typeof prefs.autoReload === 'boolean') autoReload.value = prefs.autoReload;
+    if (prefs.deviceFrame) deviceFrame.value = prefs.deviceFrame;
+    if (prefs.previewTheme) savedPreviewTheme.value = prefs.previewTheme;
+    if (prefs.themeId) savedThemeId.value = prefs.themeId;
+  }
+
   if (queryTab && ['state', 'theme', 'entity', 'inspect'].includes(queryTab) && !isCompact.value) {
     drawerTab.value = queryTab;
     drawerOpen.value = true;
   }
 
   effectiveDark.value = readDocumentDark();
-  previewDark.value = effectiveDark.value;
+  previewDark.value = savedPreviewTheme.value
+    ? savedPreviewTheme.value === 'dark'
+    : effectiveDark.value;
   if (cmHost.value) {
     cmEditor = createMirvmEditor({
       parent: cmHost.value,
@@ -1919,7 +2022,10 @@ onMounted(() => {
       attributeFilter: ['class', 'data-theme'],
     });
   }
-  nextTick(() => syncEffectiveDark());
+  nextTick(() => {
+    syncEffectiveDark();
+    prefsHydrated.value = true;
+  });
 
   // Compact homepage demo pre-boots lazily as soon as user approaches it (600px margin)
   if (isCompact.value && typeof IntersectionObserver !== 'undefined' && workspace.value) {
@@ -1947,6 +2053,7 @@ onBeforeUnmount(() => {
   clearTimeout(toastTimer);
   clearTimeout(autoSaveTimer);
   clearTimeout(saveBadgeTimer);
+  clearTimeout(prefsSaveTimer);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener('keydown', onGlobalKeydown);
   window.removeEventListener('pointerdown', onGlobalPointerDown);

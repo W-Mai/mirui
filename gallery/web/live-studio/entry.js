@@ -191,15 +191,38 @@ const ICONS = {
 
 const DEPTH_PALETTE = ['#46e5d0', '#6f82ff', '#a78bfa', '#f59e0b', '#ec4899', '#22c55e'];
 
+const LANDING_PREFS_KEY = 'mirui-landing-studio-prefs-v1';
+
+function loadLandingPrefs() {
+  try {
+    const raw = localStorage.getItem(LANDING_PREFS_KEY);
+    if (!raw) return {};
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLandingPrefs(patch) {
+  try {
+    const next = { ...loadLandingPrefs(), ...patch };
+    localStorage.setItem(LANDING_PREFS_KEY, JSON.stringify(next));
+  } catch {}
+}
+
 export function mountLandingLiveStudio(root, options = {}) {
   if (!root) return null;
 
+  const savedPrefs = loadLandingPrefs();
   let lang = getSiteLang();
   let siteDark = getSiteThemeDark();
-  let previewDark = true;
-  let activePresetIdx = 0;
-  let currentSource = SHOWCASE_PRESETS[0].source;
-  let autoSync = true;
+  let hasExplicitPreviewTheme = typeof savedPrefs.previewDark === 'boolean';
+  let previewDark = hasExplicitPreviewTheme ? savedPrefs.previewDark : siteDark;
+  const savedPresetIdx = SHOWCASE_PRESETS.findIndex((p) => p.id === savedPrefs.presetId);
+  let activePresetIdx = savedPresetIdx >= 0 ? savedPresetIdx : 0;
+  let currentSource = SHOWCASE_PRESETS[activePresetIdx].source;
+  let autoSync = typeof savedPrefs.autoSync === 'boolean' ? savedPrefs.autoSync : true;
   let paused = false;
   let slowMo = false;
   let xrayActive = false;
@@ -242,9 +265,9 @@ export function mountLandingLiveStudio(root, options = {}) {
   const presetButtons = SHOWCASE_PRESETS.map((preset, idx) => {
     const btn = el('button', {
       type: 'button',
-      class: `ls-preset-pill${idx === 0 ? ' is-active' : ''}`,
+      class: `ls-preset-pill${idx === activePresetIdx ? ' is-active' : ''}`,
       role: 'tab',
-      'aria-selected': idx === 0 ? 'true' : 'false',
+      'aria-selected': idx === activePresetIdx ? 'true' : 'false',
       text: preset.label[lang],
       onClick: () => selectPreset(idx),
     });
@@ -259,6 +282,7 @@ export function mountLandingLiveStudio(root, options = {}) {
     'aria-pressed': 'true',
     onClick: () => {
       autoSync = !autoSync;
+      saveLandingPrefs({ autoSync });
       syncToolbarState();
       if (autoSync && playground) scheduleCompile(0);
     },
@@ -387,6 +411,8 @@ export function mountLandingLiveStudio(root, options = {}) {
     html: ICONS.moon,
     onClick: () => {
       previewDark = !previewDark;
+      hasExplicitPreviewTheme = true;
+      saveLandingPrefs({ previewDark });
       if (playground) {
         playground.set_dark(previewDark);
         refreshLivePalette();
@@ -705,6 +731,8 @@ export function mountLandingLiveStudio(root, options = {}) {
     applyCanvasSize(v.width, v.height);
     if (v.theme === 'light') previewDark = false;
     else if (v.theme === 'dark') previewDark = true;
+    hasExplicitPreviewTheme = true;
+    saveLandingPrefs({ previewDark });
     playground.select_preview(idx);
     playground.set_dark(previewDark);
     refreshLivePalette();
@@ -750,8 +778,10 @@ export function mountLandingLiveStudio(root, options = {}) {
         const v = variants[activeVariantIdx];
         applyCanvasSize(v.width, v.height);
         if (userTriggered || changedCount) {
-          if (v.theme === 'light') previewDark = false;
-          else if (v.theme === 'dark') previewDark = true;
+          if (!hasExplicitPreviewTheme) {
+            if (v.theme === 'light') previewDark = false;
+            else if (v.theme === 'dark') previewDark = true;
+          }
           playground.select_preview(activeVariantIdx);
           playground.set_dark(previewDark);
         }
@@ -990,6 +1020,7 @@ export function mountLandingLiveStudio(root, options = {}) {
     if (idx < 0 || idx >= SHOWCASE_PRESETS.length) return;
     activePresetIdx = idx;
     const preset = SHOWCASE_PRESETS[idx];
+    saveLandingPrefs({ presetId: preset.id });
     currentSource = preset.source;
     activeVariantIdx = 0;
     cmEditor?.setValue(currentSource);
@@ -1081,6 +1112,15 @@ export function mountLandingLiveStudio(root, options = {}) {
     if (nextDark === siteDark) return;
     siteDark = nextDark;
     cmEditor?.setDark(siteDark);
+    previewDark = siteDark;
+    hasExplicitPreviewTheme = true;
+    saveLandingPrefs({ previewDark });
+    if (playground) {
+      playground.set_dark(previewDark);
+      refreshLivePalette();
+      cmEditor?.refreshSwatches();
+    }
+    syncToolbarState();
   }
 
   const themeObserver = new MutationObserver(() => syncThemeFromHost());

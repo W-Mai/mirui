@@ -66,7 +66,7 @@
       (function () {
         try {
           var stored = localStorage.getItem("mirui-theme");
-          var dark = stored ? stored === "dark"
+          var dark = stored === "dark" ? true : stored === "light" ? false
             : !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches;
           document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
         } catch (_) {
@@ -3444,7 +3444,10 @@ fn counter_panel(counter: model!(Counter)) {
           : null;
 
         let userPicked = false;
-        try { userPicked = !!localStorage.getItem("mirui-theme"); } catch (_) {}
+        try {
+          const s = localStorage.getItem("mirui-theme");
+          userPicked = s === "dark" || s === "light";
+        } catch (_) {}
 
         function isDark() {
           return document.documentElement.getAttribute("data-theme") !== "light";
@@ -3465,7 +3468,11 @@ fn counter_panel(counter: model!(Counter)) {
           }
           syncCanvasTheme(dark);
           if (persist) {
-            try { localStorage.setItem("mirui-theme", dark ? "dark" : "light"); } catch (_) {}
+            const val = dark ? "dark" : "light";
+            try {
+              localStorage.setItem("mirui-theme", val);
+              localStorage.setItem("vitepress-theme-appearance", val);
+            } catch (_) {}
             userPicked = true;
           }
         }
