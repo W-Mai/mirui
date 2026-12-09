@@ -250,6 +250,9 @@ impl SourceLoader for FsLoader {
 #[derive(Clone)]
 pub struct Crate {
     pub sources: SourceMap,
+    /// Shared language prelude definitions at `DefId(0..prelude_defs.len())`.
+    pub prelude_defs: std::rc::Rc<[Def]>,
+    /// Module and extern-trait definitions at `DefId(prelude_defs.len()..)`.
     pub defs: Vec<Def>,
     pub root: DefId,
     pub prelude: DefId,
@@ -290,11 +293,25 @@ pub struct NicheDef {
 
 impl Crate {
     pub fn def(&self, id: DefId) -> &Def {
-        &self.defs[id.0 as usize]
+        let idx = id.0 as usize;
+        if let Some(def) = self.prelude_defs.get(idx) {
+            def
+        } else {
+            &self.defs[idx - self.prelude_defs.len()]
+        }
+    }
+
+    pub fn def_count(&self) -> usize {
+        self.prelude_defs.len() + self.defs.len()
     }
 
     pub fn ids(&self) -> impl Iterator<Item = DefId> + '_ {
-        (0..self.defs.len() as u32).map(DefId)
+        (0..self.def_count() as u32).map(DefId)
+    }
+
+    /// Definition ids belonging to the compiled module and extern traits (excluding prelude).
+    pub fn user_ids(&self) -> impl Iterator<Item = DefId> + '_ {
+        (self.prelude_defs.len() as u32..self.def_count() as u32).map(DefId)
     }
 
     /// `a::b::Name` path of an item, for messages.
@@ -317,7 +334,7 @@ impl Crate {
         root_path: &str,
         root_text: &str,
         loader: &mut dyn SourceLoader,
-        described: system::Described,
+        described: &system::Described,
         diags: &mut Diagnostics,
     ) -> Self {
         match Self::build_with_file_check(
@@ -341,7 +358,7 @@ impl Crate {
         root_path: &str,
         root_text: &str,
         loader: &mut dyn SourceLoader,
-        described: system::Described,
+        described: &system::Described,
         diags: &mut Diagnostics,
         check_file: &mut dyn FnMut(&str, &syn::File) -> Result<(), E>,
     ) -> Result<Self, E> {
@@ -351,6 +368,9 @@ impl Crate {
         let mut visited_paths: BTreeSet<String> = BTreeSet::new();
 
         let root_file = sources.add(root_path);
+        // Reserve FileId(1) for the shared cached language prelude so all
+        // prelude Def spans reference a stable FileId across compilations.
+        let _prelude_file = sources.add("<prelude>");
         visited_paths.insert(canonical_key(root_path));
         // The crate root's logical module directory is always its containing
         // directory, regardless of whether the file is named `lib.rs`,
@@ -418,11 +438,16 @@ impl Crate {
 
         let mut module_slices: Vec<&[Item]> = Vec::new();
         collect_module_slices("", &root_items, &externals, &mut module_slices, 0);
-        let scan = animate::scan(&module_slices, &described);
+        let scan = animate::scan(&module_slices, described);
+
+        let prelude_defs = cached_prelude_defs();
+        let def_offset = prelude_defs.len() as u32;
+        let prelude = DefId(0);
 
         let mut builder = Builder {
             described,
             sources,
+            def_offset,
             defs: Vec::new(),
             externals,
             diags,
@@ -440,7 +465,7 @@ impl Crate {
             kind: DefKind::Mod,
             name: String::new(),
             parent: None,
-            module: DefId(0),
+            module: DefId(def_offset),
             file: root_file,
             span: Span::default(),
             public: true,
@@ -455,27 +480,6 @@ impl Crate {
 
         let mut blocks = blocks::BlockScopes::default();
         builder.collect_block_items(0, &mut blocks);
-
-        let prelude_file = builder.sources.add("<prelude>");
-        let prelude = builder.new_def(Def {
-            kind: DefKind::Mod,
-            name: "<prelude>".into(),
-            parent: None,
-            module: DefId(0),
-            file: prelude_file,
-            span: Span::default(),
-            public: true,
-            attrs: DefAttrs::default(),
-            node: ItemNode::Mod {
-                items: Vec::new(),
-                uses: Vec::new(),
-            },
-        });
-        builder.defs[prelude.0 as usize].module = prelude;
-        let prelude_items = syn::parse_file(&prelude::source())
-            .expect("language prelude parses")
-            .items;
-        builder.collect_items(prelude, prelude_file, "<prelude>", prelude_items);
 
         let mut extern_traits = BTreeMap::new();
         if !builder.described.traits.is_empty() {
@@ -494,31 +498,27 @@ impl Crate {
                     uses: Vec::new(),
                 },
             });
-            builder.defs[ext_mod.0 as usize].module = ext_mod;
-            let trait_list = builder.described.traits.clone();
-            let type_paths = builder.described.type_paths.clone();
-            for (ns, tr) in trait_list {
-                let src = render_described_trait(tr, &type_paths);
-                let mut parsed = syn::parse_file(&src).expect("described trait syntax parses");
+            builder.def_mut(ext_mod).module = ext_mod;
+            for &(ns, tr) in &builder.described.traits {
+                let items = cached_described_trait_items(tr, &builder.described.type_paths);
                 let before = builder.defs.len();
-                builder.collect_items(
-                    ext_mod,
-                    ext_file,
-                    "<extern_traits>",
-                    std::mem::take(&mut parsed.items),
-                );
+                builder.collect_items(ext_mod, ext_file, "<extern_traits>", items);
                 if let Some((idx, _)) = builder.defs[before..]
                     .iter()
                     .enumerate()
                     .find(|(_, d)| d.kind == DefKind::Trait && d.name == tr.name)
                 {
-                    extern_traits.insert((ns, tr.name), DefId((before + idx) as u32));
+                    extern_traits.insert(
+                        (ns, tr.name),
+                        DefId(builder.def_offset + (before + idx) as u32),
+                    );
                 }
             }
         }
 
         Ok(Crate {
             sources: builder.sources,
+            prelude_defs,
             defs: builder.defs,
             root,
             prelude,
@@ -535,6 +535,83 @@ impl Crate {
             macro_budget,
         })
     }
+}
+
+/// Build and cache the language prelude `Def` slice once per thread.
+/// Prelude always occupies `DefId(0..len)` and `FileId(1)` (`"<prelude>"`).
+fn cached_prelude_defs() -> std::rc::Rc<[Def]> {
+    thread_local! {
+        static PRELUDE_DEFS: std::cell::OnceCell<std::rc::Rc<[Def]>> =
+            const { std::cell::OnceCell::new() };
+    }
+    PRELUDE_DEFS.with(|cell| {
+        std::rc::Rc::clone(cell.get_or_init(|| {
+            let mut sources = SourceMap::default();
+            let _placeholder_root = sources.add("<root>");
+            let prelude_file = sources.add("<prelude>");
+            let described = system::Described::default();
+            let mut diags = Diagnostics::default();
+            let mut builder = Builder {
+                described: &described,
+                sources,
+                def_offset: 0,
+                defs: Vec::new(),
+                externals: BTreeMap::new(),
+                diags: &mut diags,
+                rejected_generics: std::collections::BTreeSet::new(),
+                components: Vec::new(),
+                includes: include::Includes::new(),
+                niches: compose::Niches::default(),
+                niche_defs: Vec::new(),
+                views: BTreeMap::new(),
+                page_handlers: BTreeMap::new(),
+                deferred: Vec::new(),
+                scan: animate::Scan::default(),
+            };
+            let prelude = builder.new_def(Def {
+                kind: DefKind::Mod,
+                name: "<prelude>".into(),
+                parent: None,
+                module: DefId(0),
+                file: prelude_file,
+                span: Span::default(),
+                public: true,
+                attrs: DefAttrs::default(),
+                node: ItemNode::Mod {
+                    items: Vec::new(),
+                    uses: Vec::new(),
+                },
+            });
+            builder.def_mut(prelude).module = prelude;
+            let prelude_items = syn::parse_file(&prelude::source())
+                .expect("language prelude parses")
+                .items;
+            builder.collect_items(prelude, prelude_file, "<prelude>", prelude_items);
+            std::rc::Rc::from(builder.defs)
+        }))
+    })
+}
+
+fn cached_described_trait_items(
+    tr: &'static mirui_schema::api::TraitDesc,
+    type_paths: &BTreeMap<&'static str, String>,
+) -> Vec<Item> {
+    let src = render_described_trait(tr, type_paths);
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<String, Vec<Item>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if let Some(items) = map.get(&src) {
+            return items.clone();
+        }
+        let items = syn::parse_file(&src)
+            .expect("described trait syntax parses")
+            .items;
+        map.insert(src, items.clone());
+        items
+    })
 }
 
 struct ParsedMod {
@@ -894,6 +971,7 @@ fn collect_module_slices<'a>(
 
 struct Builder<'a> {
     sources: SourceMap,
+    def_offset: u32,
     defs: Vec<Def>,
     externals: BTreeMap<String, ExternalMod>,
     diags: &'a mut Diagnostics,
@@ -902,7 +980,7 @@ struct Builder<'a> {
     /// last.
     components: Vec<system::Locals>,
     /// What the API catalog describes for typed systems and handlers.
-    described: system::Described,
+    described: &'a system::Described,
     includes: include::Includes,
     /// The declarations and registrations of `ui!(compose ..)` seen so far.
     niches: compose::Niches,
@@ -997,13 +1075,17 @@ const ROLE_ATTRS: &[&str] = &[
 ];
 
 impl Builder<'_> {
+    pub(super) fn def_mut(&mut self, id: DefId) -> &mut Def {
+        &mut self.defs[(id.0 - self.def_offset) as usize]
+    }
+
     fn new_def(&mut self, def: Def) -> DefId {
         self.defs.push(def);
-        DefId(self.defs.len() as u32 - 1)
+        DefId(self.def_offset + (self.defs.len() as u32 - 1))
     }
 
     fn push_child(&mut self, parent: DefId, child: DefId) {
-        match &mut self.defs[parent.0 as usize].node {
+        match &mut self.def_mut(parent).node {
             ItemNode::Mod { items, .. }
             | ItemNode::Trait { items, .. }
             | ItemNode::Impl { items, .. } => items.push(child),
@@ -1013,7 +1095,7 @@ impl Builder<'_> {
     }
 
     fn push_use(&mut self, module: DefId, decl: UseDecl) {
-        if let ItemNode::Mod { uses, .. } = &mut self.defs[module.0 as usize].node {
+        if let ItemNode::Mod { uses, .. } = &mut self.def_mut(module).node {
             uses.push(decl);
         }
     }
@@ -1054,12 +1136,12 @@ impl Builder<'_> {
             return;
         }
         for (id, f, locals) in std::mem::take(&mut self.deferred) {
-            if !compose::typed(&f, &locals, &self.described, &self.niches) {
+            if !compose::typed(&f, &locals, self.described, &self.niches) {
                 continue;
             }
-            let file = self.defs[id.0 as usize].file;
+            let file = self.def_mut(id).file;
             self.check_fn_sig(file, &f.sig);
-            let def = &mut self.defs[id.0 as usize];
+            let def = self.def_mut(id);
             def.kind = DefKind::Fn;
             def.attrs = DefAttrs {
                 compose: true,
@@ -1111,7 +1193,7 @@ impl Builder<'_> {
 
     fn collect_items(&mut self, module: DefId, file: FileId, prefix: &str, items: Vec<Item>) {
         let items = self.desugar_animations(items);
-        let locals = animate::module_locals(&items, &self.scan.components, &self.described);
+        let locals = animate::module_locals(&items, &self.scan.components, self.described);
         self.components.push(locals);
         let mut derived = Vec::new();
         for item in items {
@@ -1183,13 +1265,13 @@ impl Builder<'_> {
                         uses: Vec::new(),
                     },
                 );
-                self.defs[id.0 as usize].module = id;
+                self.def_mut(id).module = id;
                 if let Some((_, items)) = m.content {
                     self.collect_items(id, file, &next_prefix, items);
                 } else {
                     match self.externals.remove(&next_prefix) {
                         Some(ExternalMod::Loaded(sub)) => {
-                            self.defs[id.0 as usize].file = sub.file;
+                            self.def_mut(id).file = sub.file;
                             self.collect_items(id, sub.file, &sub.prefix, sub.items);
                         }
                         Some(ExternalMod::ParseError {
@@ -1197,7 +1279,7 @@ impl Builder<'_> {
                             span: err_span,
                             message,
                         }) => {
-                            self.defs[id.0 as usize].file = sub_file;
+                            self.def_mut(id).file = sub_file;
                             self.diags.error(
                                 codes::PARSE,
                                 Span::of(sub_file, err_span),
@@ -1340,7 +1422,7 @@ impl Builder<'_> {
                             uses: Vec::new(),
                         },
                     );
-                    self.defs[companion.0 as usize].module = companion;
+                    self.def_mut(companion).module = companion;
                     self.add(
                         companion,
                         companion,
@@ -1420,7 +1502,7 @@ impl Builder<'_> {
                     || self
                         .components
                         .last()
-                        .is_some_and(|c| system::typed(&f, c, &self.described));
+                        .is_some_and(|c| system::typed(&f, c, self.described));
                 let compose = is_compose;
                 if !system && !compose && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
                     self.add(

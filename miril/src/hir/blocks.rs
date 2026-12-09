@@ -72,7 +72,7 @@ impl Builder<'_> {
             if let ItemNode::Fn { body: Some(b), .. } = &self.defs[i].node {
                 let b = b.clone();
                 let (module, file) = (self.defs[i].module, self.defs[i].file);
-                self.scan_block(DefId(i as u32), module, file, &b, scopes);
+                self.scan_block(DefId(self.def_offset + i as u32), module, file, &b, scopes);
             }
             i += 1;
         }
@@ -112,7 +112,7 @@ impl Builder<'_> {
                     uses: Vec::new(),
                 },
             });
-            self.defs[id.0 as usize].module = id;
+            self.def_mut(id).module = id;
             scopes.modules.insert(span, id);
             scopes.parents.insert(id, outer);
             for item in &items {

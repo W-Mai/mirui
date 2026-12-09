@@ -220,27 +220,36 @@ fn val(r: RawSlot) -> Val {
     }
 }
 
+type LinkedThunks = (&'static str, Vec<Thunk<ConstAbi>>);
+
 /// [`ApiCatalog`] over borrowed descriptions that also runs `const`
 /// callables of the namespaces whose thunks are linked into the compiler:
 /// `mirui` and the namespaces this build of it links beside it.
 pub(crate) struct ConstCatalog<'a> {
     apis: &'a [&'static ApiDescription],
-    linked: Vec<(&'static str, Vec<Thunk<ConstAbi>>)>,
+    linked: &'a [LinkedThunks],
 }
 
 impl<'a> ConstCatalog<'a> {
     pub(crate) fn new(apis: &'a [&'static ApiDescription]) -> Self {
-        struct Link<'l>(&'l mut Vec<(&'static str, Vec<Thunk<ConstAbi>>)>);
-        impl mirui::api::FeatureApiVisitor for Link<'_> {
-            fn visit<N: NativeApi>(&mut self) {
-                self.0
-                    .push((N::description().namespace, N::thunks::<ConstAbi>()));
+        static LINKED: std::sync::OnceLock<Vec<LinkedThunks>> = std::sync::OnceLock::new();
+        let linked = LINKED.get_or_init(|| {
+            struct Link<'l>(&'l mut Vec<LinkedThunks>);
+            impl mirui::api::FeatureApiVisitor for Link<'_> {
+                fn visit<N: NativeApi>(&mut self) {
+                    self.0
+                        .push((N::description().namespace, N::thunks::<ConstAbi>()));
+                }
             }
+            let mirui = mirui::api::Mirui::description().namespace;
+            let mut linked = vec![(mirui, mirui::api::Mirui::thunks::<ConstAbi>())];
+            mirui::api::visit_feature_apis(&mut Link(&mut linked));
+            linked
+        });
+        Self {
+            apis,
+            linked: linked.as_slice(),
         }
-        let mirui = mirui::api::Mirui::description().namespace;
-        let mut linked = vec![(mirui, mirui::api::Mirui::thunks::<ConstAbi>())];
-        mirui::api::visit_feature_apis(&mut Link(&mut linked));
-        Self { apis, linked }
     }
 
     /// Slot width of a value of `ty` crossing the call, for the types a
@@ -554,9 +563,10 @@ mod tests {
             caps: Caps::IO,
             ..PURE
         };
+        let linked = vec![("t", vec![reads_world as Thunk<ConstAbi>])];
         let c = ConstCatalog {
             apis: &[],
-            linked: vec![("t", vec![reads_world as Thunk<ConstAbi>])],
+            linked: &linked,
         };
         for item in [&PURE, &IO] {
             let callable = CallableRef::Method {

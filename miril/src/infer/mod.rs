@@ -138,7 +138,47 @@ pub fn check_source_with_file_check<E>(
     mut check_file: impl FnMut(&str, &syn::File) -> Result<(), E>,
 ) -> Result<FrontendOutput, E> {
     let mut diagnostics = Diagnostics::default();
-    let described = crate::hir::system::Described {
+    let described = cached_described(catalog);
+    let krate = Crate::build_with_file_check(
+        root_path,
+        root_text,
+        loader,
+        &described,
+        &mut diagnostics,
+        &mut check_file,
+    )?;
+    let program = check_crate_with_file_check(&krate, catalog, &mut diagnostics, &mut check_file)?;
+    Ok(FrontendOutput {
+        program,
+        meta: krate.meta,
+        diagnostics,
+        sources: krate.sources,
+    })
+}
+
+fn cached_described(catalog: &dyn ApiCatalog) -> std::sync::Arc<crate::hir::system::Described> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    type Entry = (Vec<usize>, Arc<crate::hir::system::Described>);
+    static CACHE: OnceLock<Mutex<Vec<Entry>>> = OnceLock::new();
+    let descs = catalog.descriptions();
+    let key: Vec<usize> = descs.iter().map(|&d| (d as *const _) as usize).collect();
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((_, existing)) = guard.iter().find(|(k, _)| *k == key)
+    {
+        return Arc::clone(existing);
+    }
+    let built = Arc::new(build_described(catalog));
+    if let Ok(mut guard) = cache.lock()
+        && !guard.iter().any(|(k, _)| *k == key)
+    {
+        guard.push((key, Arc::clone(&built)));
+    }
+    built
+}
+
+fn build_described(catalog: &dyn ApiCatalog) -> crate::hir::system::Described {
+    crate::hir::system::Described {
         resources: catalog
             .descriptions()
             .iter()
@@ -205,22 +245,7 @@ pub fn check_source_with_file_check<E>(
                     .map(move |t| (t.name, format!("{root}::{}", t.name)))
             })
             .collect(),
-    };
-    let krate = Crate::build_with_file_check(
-        root_path,
-        root_text,
-        loader,
-        described,
-        &mut diagnostics,
-        &mut check_file,
-    )?;
-    let program = check_crate_with_file_check(&krate, catalog, &mut diagnostics, &mut check_file)?;
-    Ok(FrontendOutput {
-        program,
-        meta: krate.meta,
-        diagnostics,
-        sources: krate.sources,
-    })
+    }
 }
 
 /// The widgets of `catalog` by name (the first namespace that describes a
@@ -306,7 +331,7 @@ pub fn check_crate_with_file_check<E>(
             consts: HashMap::new(),
             const_defs: Vec::new(),
             views: Vec::new(),
-            next_promoted: krate.defs.len() as u32,
+            next_promoted: krate.def_count() as u32,
             macros: krate.macro_scopes.clone(),
             macro_budget: krate.macro_budget.clone(),
             file_check: Some(&mut file_check),
@@ -404,14 +429,7 @@ impl<'a> Cx<'a> {
     }
 
     pub fn is_prelude(&self, id: DefId) -> bool {
-        let mut cur = Some(id);
-        while let Some(c) = cur {
-            if c == self.krate.prelude {
-                return true;
-            }
-            cur = self.krate.def(c).parent;
-        }
-        false
+        (id.0 as usize) < self.krate.prelude_defs.len()
     }
 
     pub fn error(&mut self, code: crate::diag::Code, span: Span, message: impl Into<String>) {
@@ -458,7 +476,20 @@ impl<'a> Cx<'a> {
     // ---------------------------------------------------------------- impls
 
     fn collect_impls(&mut self) {
-        for id in self.krate.ids() {
+        static PRELUDE_IMPLS: std::sync::OnceLock<Vec<ImplInfo>> = std::sync::OnceLock::new();
+        if let Some(cached) = PRELUDE_IMPLS.get() {
+            self.impls.extend_from_slice(cached);
+        } else {
+            let prelude_len = self.krate.prelude_defs.len() as u32;
+            self.collect_impls_in((0..prelude_len).map(DefId));
+            let _ = PRELUDE_IMPLS.set(self.impls.clone());
+        }
+        let user_ids: Vec<DefId> = self.krate.user_ids().collect();
+        self.collect_impls_in(user_ids.into_iter());
+    }
+
+    fn collect_impls_in(&mut self, ids: impl Iterator<Item = DefId>) {
+        for id in ids {
             let def = self.krate.def(id);
             let ItemNode::Impl {
                 self_ty,

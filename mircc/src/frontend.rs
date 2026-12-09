@@ -30,14 +30,19 @@ pub enum Input<'a> {
 /// Catalog used by the typed compiler front end: the mirui API, its feature
 /// namespaces this build links, and registered descriptions.
 pub fn catalog_apis(extra: &[&'static ApiDescription]) -> Vec<&'static ApiDescription> {
-    let mut apis = vec![mirui::api::Mirui::description()];
-    struct Push<'a>(&'a mut Vec<&'static ApiDescription>);
-    impl mirui::api::FeatureApiVisitor for Push<'_> {
-        fn visit<N: NativeApi>(&mut self) {
-            self.0.push(N::description());
+    static BASE: std::sync::OnceLock<Vec<&'static ApiDescription>> = std::sync::OnceLock::new();
+    let base = BASE.get_or_init(|| {
+        let mut apis = vec![mirui::api::Mirui::description()];
+        struct Push<'a>(&'a mut Vec<&'static ApiDescription>);
+        impl mirui::api::FeatureApiVisitor for Push<'_> {
+            fn visit<N: NativeApi>(&mut self) {
+                self.0.push(N::description());
+            }
         }
-    }
-    mirui::api::visit_feature_apis(&mut Push(&mut apis));
+        mirui::api::visit_feature_apis(&mut Push(&mut apis));
+        apis
+    });
+    let mut apis = base.clone();
     for &d in extra {
         if !apis.iter().any(|a| a.namespace == d.namespace) {
             apis.push(d);

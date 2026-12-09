@@ -270,22 +270,48 @@ fn lang_ns(lang: Lang) -> Ns {
     }
 }
 
+fn cached_prelude_scopes(krate: &Crate, catalog: &dyn ApiCatalog) -> BTreeMap<DefId, Scope> {
+    static PRELUDE_SCOPES: std::sync::OnceLock<BTreeMap<DefId, Scope>> = std::sync::OnceLock::new();
+    if let Some(cached) = PRELUDE_SCOPES.get() {
+        return cached.clone();
+    }
+    let mut diags = Diagnostics::default();
+    let mut resolver = Resolver {
+        krate,
+        catalog,
+        scopes: BTreeMap::new(),
+        foreign_imports: BTreeMap::new(),
+        module_paths: std::cell::RefCell::new(vec![String::new()]),
+    };
+    let prelude_len = krate.prelude_defs.len() as u32;
+    let modules = resolver.collect_items_in((0..prelude_len).map(DefId), &mut diags);
+    resolver.resolve_imports_in(&modules, &mut diags);
+    let _ = PRELUDE_SCOPES.set(resolver.scopes.clone());
+    resolver.scopes
+}
+
 impl<'a> Resolver<'a> {
     pub fn new(krate: &'a Crate, catalog: &'a dyn ApiCatalog, diags: &mut Diagnostics) -> Self {
+        let scopes = cached_prelude_scopes(krate, catalog);
         let mut resolver = Self {
             krate,
             catalog,
-            scopes: BTreeMap::new(),
+            scopes,
             foreign_imports: BTreeMap::new(),
             module_paths: std::cell::RefCell::new(vec![String::new()]),
         };
-        resolver.collect_items(diags);
-        resolver.resolve_imports(diags);
+        let user_modules = resolver.collect_items_in(krate.user_ids(), diags);
+        resolver.resolve_imports_in(&user_modules, diags);
         resolver
     }
 
-    fn collect_items(&mut self, diags: &mut Diagnostics) {
-        for id in self.krate.ids() {
+    fn collect_items_in(
+        &mut self,
+        ids: impl Iterator<Item = DefId>,
+        diags: &mut Diagnostics,
+    ) -> Vec<DefId> {
+        let mut modules = Vec::new();
+        for id in ids {
             let def = self.krate.def(id);
             if def.kind != DefKind::Mod {
                 continue;
@@ -339,7 +365,9 @@ impl<'a> Resolver<'a> {
                 }
             }
             self.scopes.insert(id, scope);
+            modules.push(id);
         }
+        modules
     }
 
     fn uses_of(&self, module: DefId) -> &'a [UseDecl] {
@@ -349,8 +377,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn resolve_imports(&mut self, diags: &mut Diagnostics) {
-        let modules: Vec<DefId> = self.scopes.keys().copied().collect();
+    fn resolve_imports_in(&mut self, modules: &[DefId], diags: &mut Diagnostics) {
         let mut pending: Vec<(DefId, usize)> = modules
             .iter()
             .flat_map(|&m| (0..self.uses_of(m).len()).map(move |i| (m, i)))
