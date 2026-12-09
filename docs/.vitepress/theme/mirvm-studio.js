@@ -38,10 +38,15 @@ impl State {
 pub fn starter(state: model!(State)) -> Entity {
     ui! {
         Column (
+            width: Dimension::FULL,
+            grow: 1,
             padding: 20,
             gap: 12,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
             bg_color: ColorToken::Surface,
-            border_radius: 12,
+            border: (ColorToken::Outline, 1),
+            border_radius: 10,
         ) {
             Text (font_size: 18, text_color: ColorToken::OnSurface, "Hello MirUI")
             Text (font_size: 13, text_color: ColorToken::OnSurfaceVariant, \${ format_args!("Count: {}", state.count()) })
@@ -104,16 +109,16 @@ fn paint_sketch(
         let h = rect.0.h;
         let cx = w / Fixed::from_int(2);
         let cy = h / Fixed::from_int(2);
-        let r = Fixed::from_int(44);
+        let r = (w.min(h) / Fixed::from_int(3)).max(Fixed::from_int(20));
         let px = cx + Fixed::cos_deg(angle) * r;
         let py = cy + Fixed::sin_deg(angle) * r;
 
         canvas.clear();
-        canvas.fill_rounded_rect(0, 0, w, h, 10, surface);
+        canvas.fill_rounded_rect(0, 0, w, h, 8, surface);
         canvas.stroke_circle(cx, cy, r, 1, outline);
         canvas.line(cx, cy, px, py, 2, primary);
         canvas.fill_circle(cx, cy, 5, outline);
-        canvas.fill_circle(px, py, 9, primary);
+        canvas.fill_circle(px, py, 8, primary);
     }
 }
 
@@ -123,13 +128,21 @@ fn setup(app: &mut Setup<'_>, state: model!(Sketch)) {
     app.add_system(paint_sketch::system(state));
 }
 
-#[preview(name = "Sketch · Dark", size = (320, 210), theme = "dark")]
-#[preview(name = "Sketch · Light", size = (320, 210), theme = "light")]
+#[preview(name = "Sketch · Dark", size = (320, 220), theme = "dark")]
+#[preview(name = "Sketch · Light", size = (320, 220), theme = "light")]
 pub fn canvas_preview() -> Entity {
     ui! {
-        Column (padding: 16, gap: 10, bg_color: ColorToken::Surface) {
-            Text (font_size: 13, text_color: ColorToken::OnSurfaceVariant, "CANVAS 2D SKETCH")
-            Canvas (id: "sketch", width: 280, height: 140) [SketchScope]
+        Column (
+            width: Dimension::FULL,
+            grow: 1,
+            padding: 14,
+            gap: 10,
+            bg_color: ColorToken::Surface,
+            border: (ColorToken::Outline, 1),
+            border_radius: 10,
+        ) {
+            Text (font_size: 12, text_color: ColorToken::OnSurfaceVariant, "CANVAS 2D SKETCH")
+            Canvas (id: "sketch", width: Dimension::FULL, grow: 1) [SketchScope]
         }
     }
 }`,
