@@ -415,7 +415,7 @@ const flashedFields = ref(new Set());
 const editingFieldKey = ref(null);
 const fieldDrafts = ref(new Map());
 const colorPicker = ref(null);
-const livePalette = ref({ theme_id: 'dark', is_dark: true, tokens: [] });
+const livePalette = ref({ theme_id: 'dark', is_dark: true, available_themes: ['dark', 'light'], tokens: [] });
 const customTokenDraft = ref('');
 const themeCodeCopied = ref(false);
 let lastPaletteJson = '';
@@ -1252,6 +1252,21 @@ function injectCustomThemeToken() {
   if (rafId === undefined) draw();
 }
 
+function selectThemeById(themeId) {
+  if (!playground || typeof playground.select_theme_id !== 'function') return;
+  if (playground.select_theme_id(themeId)) {
+    syncLivePalette();
+    if (colorPicker.value?.tokenName) {
+      const nextHex = liveTokenHexMap.value.get(colorPicker.value.tokenName);
+      if (nextHex) {
+        colorPicker.value = { ...colorPicker.value, color: nextHex };
+      }
+    }
+    if (matrixMode.value) renderMatrixTiles();
+    if (rafId === undefined) draw();
+  }
+}
+
 function resetThemeTokens() {
   if (!playground || typeof playground.reset_theme_tokens !== 'function') return;
   playground.reset_theme_tokens();
@@ -1476,10 +1491,10 @@ onMounted(() => {
       onColorPick: info => {
         colorPicker.value = {
           ...info,
-          initialTarget: info.isToken ? 'theme' : 'literal',
+          initialTarget: 'literal',
           allowTargetSwitch: Boolean(info.isToken && info.tokenName),
-          top: Math.min(window.innerHeight - 418, Math.max(12, info.rect.bottom + 6)),
-          left: Math.min(window.innerWidth - 282, Math.max(12, info.rect.left)),
+          top: Math.min(window.innerHeight - 446, Math.max(12, info.rect.bottom + 6)),
+          left: Math.min(window.innerWidth - 316, Math.max(12, info.rect.left)),
         };
       },
     });
@@ -2246,10 +2261,19 @@ onBeforeUnmount(() => {
                 <!-- Live Scanned Theme & ColorToken Injector -->
                 <div v-else-if="drawerTab === 'theme'" class="mv-theme-panel">
                   <div class="mv-theme-head">
-                    <span class="mv-theme-id">
-                      <i class="mv-theme-dot" :style="{ background: liveTokenHexMap.get('Primary') || '#6f82ff' }"></i>
-                      <strong>{{ livePalette.theme_id || (previewDark ? 'dark' : 'light') }}</strong>
-                    </span>
+                    <div class="mv-theme-switcher" role="group" :aria-label="zh ? '切换 Theme ID' : 'Select Theme ID'">
+                      <button
+                        v-for="tid in (livePalette.available_themes?.length ? livePalette.available_themes : ['dark', 'light'])"
+                        :key="tid"
+                        type="button"
+                        class="mv-theme-pill"
+                        :class="{ active: livePalette.theme_id === tid }"
+                        @click="selectThemeById(tid)"
+                      >
+                        <i v-if="livePalette.theme_id === tid" class="mv-theme-dot" :style="{ background: liveTokenHexMap.get('Primary') || '#6f82ff' }"></i>
+                        <span>{{ tid }}</span>
+                      </button>
+                    </div>
                     <div class="mv-theme-actions">
                       <form class="mv-custom-tok-form" @submit.prevent="injectCustomThemeToken">
                         <input
@@ -2969,8 +2993,24 @@ html.mv-lock-scroll {
 /* Live Theme & ColorToken Injector Panel */
 .mv-theme-panel { display: flex; flex-direction: column; gap: 10px; }
 .mv-theme-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
-.mv-theme-id { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 7px; background: var(--site-panel-2); border: 1px solid var(--site-rule-strong); font: 600 11px/1.2 var(--font-mono); color: var(--site-ink); }
-.mv-theme-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.mv-theme-switcher { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.mv-theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-muted);
+  font: 600 10.5px/1 var(--font-mono);
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+.mv-theme-pill:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-theme-pill.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
+.mv-theme-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
 .mv-theme-actions { display: inline-flex; align-items: center; gap: 5px; }
 .mv-custom-tok-form { display: inline-flex; }
 .mv-custom-tok-input {

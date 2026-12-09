@@ -30,9 +30,7 @@ const props = defineProps({
 const emit = defineEmits(['pick-color', 'pick-token', 'override-token', 'close']);
 
 const target = ref(props.initialTarget === 'theme' ? 'theme' : 'literal');
-const SPACES = computed(() => (target.value === 'theme'
-  ? ['HEX', 'RGB', 'HSL', 'HSV', 'OKLCH']
-  : ['HEX', 'RGB', 'HSL', 'HSV', 'OKLCH', 'Token']));
+const SPACES = ['HEX', 'RGB', 'HSL', 'HSV', 'OKLCH', 'Token'];
 const space = ref(props.initialTarget === 'theme' ? 'HEX' : (props.isToken ? 'Token' : 'HEX'));
 
 const initialRgba = parseAnyColor(props.color) || { r: 52, g: 82, b: 255, a: 255 };
@@ -67,9 +65,11 @@ function isTokenActive(tok) {
     || props.rawText === `ColorToken::custom("${tok.name}")`;
 }
 
-watch(() => [props.tokenName, props.initialTarget], ([_tn, nextTarget]) => {
+watch(() => [props.tokenName, props.initialTarget, props.isToken], ([_tn, nextTarget, nextIsToken]) => {
   target.value = nextTarget === 'theme' ? 'theme' : 'literal';
-  if (target.value === 'theme' && space.value === 'Token') {
+  if (target.value === 'literal' && nextIsToken) {
+    space.value = 'Token';
+  } else if (target.value === 'theme' && space.value === 'Token') {
     space.value = 'HEX';
   }
 });
@@ -91,6 +91,8 @@ function setTarget(next) {
   target.value = next;
   if (next === 'theme' && space.value === 'Token') {
     space.value = 'HEX';
+  } else if (next === 'literal' && props.isToken) {
+    space.value = 'Token';
   }
 }
 
@@ -222,6 +224,9 @@ function pickToken(tok) {
     setFromRgba(parsed, false);
     quickText.value = rgbToHex(parsed);
   }
+  if (props.allowTargetSwitch) {
+    target.value = 'literal';
+  }
   emit('pick-token', tok.name);
 }
 </script>
@@ -234,24 +239,30 @@ function pickToken(tok) {
     @pointerdown.stop
     @mousedown.stop
   >
-    <!-- Target Mode Switcher (Theme Token Injection vs Replace Code Expression) -->
-    <div v-if="tokenName && allowTargetSwitch" class="mvcp-target-bar">
-      <button
-        type="button"
-        class="mvcp-target-btn"
-        :class="{ active: target === 'theme' }"
-        @click="setTarget('theme')"
-      >
-        {{ zh ? `注入 Theme · ${tokenName}` : `Theme · ${tokenName}` }}
-      </button>
-      <button
-        type="button"
-        class="mvcp-target-btn"
-        :class="{ active: target === 'literal' }"
-        @click="setTarget('literal')"
-      >
-        {{ zh ? '替换此处代码' : 'Replace Code' }}
-      </button>
+    <!-- Target Mode Switcher (Replace Code Token/Color vs Live Theme Token Injection) -->
+    <div v-if="tokenName && allowTargetSwitch" class="mvcp-target-wrap">
+      <div class="mvcp-target-bar">
+        <button
+          type="button"
+          class="mvcp-target-btn"
+          :class="{ active: target === 'literal' }"
+          @click="setTarget('literal')"
+        >
+          {{ zh ? '替换此处代码' : 'Replace Code' }}
+        </button>
+        <button
+          type="button"
+          class="mvcp-target-btn"
+          :class="{ active: target === 'theme' }"
+          @click="setTarget('theme')"
+        >
+          {{ zh ? '注入 Theme 调色' : 'Inject Theme' }}
+        </button>
+      </div>
+      <div v-if="target === 'theme'" class="mvcp-target-banner">
+        <span>Theme</span>
+        <code>ColorToken::{{ tokenName }}</code>
+      </div>
     </div>
     <div v-else-if="tokenName && target === 'theme'" class="mvcp-target-banner">
       <span>Theme Inject</span>
@@ -456,7 +467,7 @@ function pickToken(tok) {
   --cp-hover: rgba(15, 23, 42, 0.06);
   position: fixed;
   z-index: 320;
-  width: 266px;
+  width: 300px;
   padding: 10px;
   border-radius: 12px;
   border: 1px solid var(--cp-border);
@@ -478,6 +489,7 @@ function pickToken(tok) {
   --cp-hover: rgba(255, 255, 255, 0.08);
   box-shadow: 0 22px 52px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
+.mvcp-target-wrap { display: flex; flex-direction: column; gap: 6px; }
 .mvcp-target-bar {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -678,11 +690,10 @@ function pickToken(tok) {
 .mvcp-foot {
   padding-top: 6px;
   border-top: 1px solid var(--cp-rule);
-  font: 500 10.5px/1.2 var(--font-mono);
+  font: 500 10px/1.35 var(--font-mono);
   color: var(--cp-muted);
   text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
 }
 </style>

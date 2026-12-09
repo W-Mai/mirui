@@ -134,6 +134,12 @@ impl MirvmPlayground {
         ok
     }
 
+    pub fn select_theme_id(&mut self, theme_id: &str) -> bool {
+        let ok = self.host.select_theme_id(theme_id);
+        let _ = self.host.app.prepare_text_layout();
+        ok
+    }
+
     pub fn set_locale(&mut self, zh: bool) {
         self.host.set_locale(zh);
         let _ = self.host.app.prepare_text_layout();

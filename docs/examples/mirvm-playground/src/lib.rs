@@ -1221,10 +1221,28 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             ("Shadow", ColorToken::Shadow),
         ];
 
-        let mut out = String::with_capacity(1200);
+        let mut theme_ids: Vec<String> = Vec::new();
+        for t in self.app.themes().iter() {
+            let id = t.id().as_str();
+            if !theme_ids.iter().any(|existing| existing == id) {
+                theme_ids.push(id.to_owned());
+            }
+        }
+        if !theme_ids.iter().any(|existing| existing == theme_id) {
+            theme_ids.push(theme_id.to_owned());
+        }
+
+        let mut out = String::with_capacity(1400);
         out.push_str("{\"theme_id\":");
         push_json_str(&mut out, theme_id);
-        let _ = write!(out, ",\"is_dark\":{is_dark},\"tokens\":[");
+        let _ = write!(out, ",\"is_dark\":{is_dark},\"available_themes\":[");
+        for (i, id) in theme_ids.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            push_json_str(&mut out, id);
+        }
+        out.push_str("],\"tokens\":[");
         let mut first = true;
         for &(name, tok) in builtins {
             let c = theme.resolve(tok);
@@ -1310,6 +1328,30 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         self.app.step();
         let _ = self.app.render_dirty();
         true
+    }
+
+    /// Switch the active preview `Theme` by registered `ThemeId` (`"dark"`, `"light"`, `"forest"`, ...).
+    pub fn select_theme_id(&mut self, theme_id: &str) -> bool {
+        let id = theme_id.trim();
+        if id.is_empty() {
+            return false;
+        }
+        if id == "dark" {
+            self.set_dark(true);
+            return true;
+        }
+        if id == "light" {
+            self.set_dark(false);
+            return true;
+        }
+        self.base_theme = None;
+        self.token_overrides.clear();
+        let ok = self.app.set_theme(id.to_owned()).is_ok();
+        if ok {
+            self.app.step();
+            let _ = self.app.render_dirty();
+        }
+        ok
     }
 
     /// Clear all live `ColorToken` overrides and restore the active base `Theme`.
