@@ -2,55 +2,54 @@ use core::num::NonZeroU16;
 use mirui::prelude::*;
 use mirui::types::Color;
 use mirui::ui::{ComputedRect, IgnoreHitTest};
-use mirui::ui::widgets::{
-    BackgroundBlur, Button, Canvas, ParagraphStyle, Slider, TabBar, Text,
-};
+use mirui::ui::widgets::{BackgroundBlur, Button, Canvas, Slider, Text};
 use mirui_playground::FlightStage;
 use mirui_sprite_stack::{Camera, Pose, Resolution, StackViewport};
 
-const TAB_ITEM: StylePreset<Text> = style! {
-    font_size: 11,
-    text_color: ColorToken::OnSurface,
-    grow: 1,
-    height: Dimension::FULL,
-    paragraph: ParagraphStyle::label(),
-};
-
-// Try Alt+Dragging camera angles or dragging Kp/Ki/Kd to watch the 2.5D jet react live!
+// Cascaded Flight Control System (FCS-01):
+// Outer runway guidance -> target_roll -> Inner Kp/Ki/Kd Roll PID -> sin(roll) lift -> jet_x
+// Alt+Drag camera constants or tune P/I/D live to watch wing rock, damping & lateral tracking!
 const ACCENT: ColorToken = ColorToken::Primary;
 const SAFE_COLOR: ColorToken = ColorToken::Success;
 const WARN_COLOR: ColorToken = ColorToken::Error;
 const CAMERA_YAW_DEG: i32 = 8;
-const CAMERA_PITCH_DEG: i32 = 26;
-const CAMERA_SCALE_BITS: i32 = 330;
-const STEP_SAMPLES: i32 = 24;
+const CAMERA_PITCH_DEG: i32 = 25;
+const CAMERA_SCALE_BITS: i32 = 340;
+const STEP_SAMPLES: i32 = 22;
 
 #[model(export)]
 pub struct FlightDeck {
+    // Inner Attitude Roll PID gains (tuned live via sliders)
     #[observe]
     pub kp: Fixed,
     #[observe]
     pub ki: Fixed,
     #[observe]
     pub kd: Fixed,
+    // Outer runway guidance state
     #[observe]
     pub target_x: Fixed,
     #[observe]
     pub jet_x: Fixed,
     #[observe]
     pub vel_x: Fixed,
+    // Inner Roll attitude loop state
     #[observe]
-    pub err_int: Fixed,
-    #[observe]
-    pub prev_err: Fixed,
+    pub target_roll: Fixed,
     #[observe]
     pub roll: Fixed,
+    #[observe]
+    pub roll_rate: Fixed,
+    #[observe]
+    pub roll_int: Fixed,
+    // Coupled pitch, altitude & forward flight progress
     #[observe]
     pub pitch: Fixed,
     #[observe]
     pub altitude: Fixed,
     #[observe]
     pub flight_z: Fixed,
+    // Avionics mode & UI state
     #[observe]
     pub mode: u8,
     #[observe]
@@ -71,17 +70,18 @@ pub struct FlightDeck {
 impl FlightDeck {
     pub fn new() -> Self {
         Self {
-            kp: Fixed::from_bits(563), // 2.20
-            ki: Fixed::from_bits(64),  // 0.25
-            kd: Fixed::from_bits(154), // 0.60
-            target_x: Fixed::from_int(11),
+            kp: Fixed::from_bits(820), // 3.20
+            ki: Fixed::from_bits(102), // 0.40
+            kd: Fixed::from_bits(384), // 1.50
+            target_x: Fixed::from_int(10),
             jet_x: Fixed::from_int(-8),
             vel_x: Fixed::ZERO,
-            err_int: Fixed::ZERO,
-            prev_err: Fixed::from_int(19),
-            roll: Fixed::from_int(-18),
+            target_roll: Fixed::from_int(32),
+            roll: Fixed::from_int(-14),
+            roll_rate: Fixed::ZERO,
+            roll_int: Fixed::ZERO,
             pitch: Fixed::from_int(4),
-            altitude: Fixed::from_int(13),
+            altitude: Fixed::from_int(14),
             flight_z: Fixed::ZERO,
             mode: 1,
             phase: 0,
@@ -94,69 +94,73 @@ impl FlightDeck {
     }
 
     pub fn set_kp(&mut self, v: Fixed) {
-        self.kp = v.clamp(Fixed::from_bits(51), Fixed::from_bits(1280)); // 0.20 .. 5.00
-        self.excite_step();
+        self.kp = v.clamp(Fixed::from_bits(102), Fixed::from_bits(1792)); // 0.40 .. 7.00
+        self.excite_bank();
     }
 
     pub fn set_ki(&mut self, v: Fixed) {
-        self.ki = v.clamp(Fixed::ZERO, Fixed::from_bits(640)); // 0.00 .. 2.50
-        self.excite_step();
+        self.ki = v.clamp(Fixed::ZERO, Fixed::from_bits(768)); // 0.00 .. 3.00
+        self.excite_bank();
     }
 
     pub fn set_kd(&mut self, v: Fixed) {
-        self.kd = v.clamp(Fixed::ZERO, Fixed::from_bits(640)); // 0.00 .. 2.50
-        self.excite_step();
+        self.kd = v.clamp(Fixed::ZERO, Fixed::from_bits(768)); // 0.00 .. 3.00
+        self.excite_bank();
     }
 
-    fn excite_step(&mut self) {
-        // Flip target lane immediately on gain edits so PID response is unmistakable on the 3D jet!
-        let next_t = if self.target_x >= Fixed::ZERO {
-            Fixed::from_int(-12)
+    fn excite_bank(&mut self) {
+        // Flip commanded runway lane so the roll attitude PID step response shows immediately
+        self.target_x = if self.target_x >= Fixed::ZERO {
+            Fixed::from_int(-11)
         } else {
-            Fixed::from_int(12)
+            Fixed::from_int(11)
         };
-        self.target_x = next_t;
         self.step_tick = 0;
     }
 
     pub fn select_mode(&mut self, idx: u8) {
-        self.mode = idx;
+        self.mode = idx % 3;
         self.step_tick = 0;
-        if idx == 0 {
-            // Hover: critically damped centerline lock (steady crosswind tests Ki!)
-            self.kp = Fixed::from_bits(460); // 1.80
-            self.ki = Fixed::from_bits(90);  // 0.35
-            self.kd = Fixed::from_bits(345); // 1.35
+        if self.mode == 0 {
+            // HOV: dead-level runway hold under steady asymmetric wing-trim torque (tests Ki)
+            self.kp = Fixed::from_bits(614); // 2.40
+            self.ki = Fixed::from_bits(192); // 0.75
+            self.kd = Fixed::from_bits(486); // 1.90
             self.target_x = Fixed::ZERO;
-            self.vel_x = Fixed::from_int(18);
+            self.roll_rate = Fixed::from_int(55);
             self.show_alert = false;
-        } else if idx == 1 {
-            // Cruise: crisp periodic S-lane autopilot step maneuvers
-            self.kp = Fixed::from_bits(563); // 2.20
-            self.ki = Fixed::from_bits(64);  // 0.25
-            self.kd = Fixed::from_bits(154); // 0.60
-            self.target_x = Fixed::from_int(11);
+        } else if self.mode == 1 {
+            // CRS: balanced cascaded S-lane autopilot tracking
+            self.kp = Fixed::from_bits(820); // 3.20
+            self.ki = Fixed::from_bits(102); // 0.40
+            self.kd = Fixed::from_bits(384); // 1.50
+            self.target_x = Fixed::from_int(10);
             self.show_alert = false;
         } else {
-            // Acro: underdamped high-P / low-D aggressive weaving + overshoot!
-            self.kp = Fixed::from_bits(1075); // 4.20
-            self.ki = Fixed::from_bits(205);  // 0.80
-            self.kd = Fixed::from_bits(38);   // 0.15
-            self.target_x = Fixed::from_int(-14);
-            self.vel_x = Fixed::from_int(26);
+            // ACR: underdamped high-P / low-D roll flutter & wide canyon overshoot
+            self.kp = Fixed::from_bits(1485); // 5.80
+            self.ki = Fixed::from_bits(230);  // 0.90
+            self.kd = Fixed::from_bits(46);   // 0.18
+            self.target_x = Fixed::from_int(-13);
+            self.roll_rate = Fixed::from_int(140);
             self.show_alert = true;
         }
     }
 
+    pub fn cycle_mode(&mut self) {
+        let next = (self.mode + 1) % 3;
+        self.select_mode(next);
+    }
+
     pub fn trigger_gust(&mut self) {
-        let dir = if self.jet_x >= Fixed::ZERO {
+        let dir = if self.roll >= Fixed::ZERO {
             Fixed::from_int(-1)
         } else {
             Fixed::ONE
         };
-        self.gust = dir * Fixed::from_int(42);
-        self.vel_x = self.vel_x + dir * Fixed::from_int(32);
-        self.pitch = Fixed::from_int(18);
+        self.gust = dir * Fixed::from_int(260);
+        self.roll_rate = self.roll_rate + dir * Fixed::from_int(155);
+        self.pitch = Fixed::from_int(14);
     }
 
     pub fn toggle_alert(&mut self) {
@@ -173,18 +177,22 @@ impl FlightDeck {
         }
     }
 
+    pub fn is_oscillating(&self) -> bool {
+        self.kd < Fixed::from_bits(140) && self.kp > Fixed::from_bits(768)
+    }
+
     pub fn tick(&mut self) {
         self.phase = (self.phase + 5) % 360;
         self.step_tick = self.step_tick + 1;
 
-        // Periodic autopilot step reversals in Cruise & Acro so live PID behavior is always visible
-        let period = if self.mode == 2 { 58 } else { 78 };
+        // Periodic lane reversals in CRS & ACR so cascaded guidance + roll PID run continuously
+        let period = if self.mode == 2 { 64 } else { 88 };
         if self.mode != 0 && self.step_tick >= period {
             self.step_tick = 0;
             let span = if self.mode == 2 {
-                Fixed::from_int(14)
+                Fixed::from_int(13)
             } else {
-                Fixed::from_int(11)
+                Fixed::from_int(10)
             };
             self.target_x = if self.target_x > Fixed::ZERO {
                 -span
@@ -208,45 +216,53 @@ impl FlightDeck {
             next_z
         };
 
-        // Real 2nd-order discrete PID lateral & roll controller (minimal natural drag so Kd matters!)
-        let dt = Fixed::from_bits(34);   // 0.133s step
-        let drag = Fixed::from_bits(12); // 0.047 tiny natural air damping
-        let err = self.target_x - self.jet_x;
-        self.err_int = (self.err_int + err * dt).clamp(Fixed::from_int(-28), Fixed::from_int(28));
-        let deriv = (err - self.prev_err) / dt;
-        self.prev_err = err;
+        // 1. OUTER LOOP — Runway lateral guidance commands target bank angle (+deg = bank right -> +x)
+        let err_x = self.target_x - self.jet_x;
+        self.target_roll = (err_x * Fixed::from_bits(580) - self.vel_x * Fixed::from_bits(460))
+            .clamp(Fixed::from_int(-42), Fixed::from_int(42));
 
-        // Steady light crosswind in Hover so Ki visibly eliminates steady-state offset
-        let crosswind = if self.mode == 0 {
-            Fixed::from_int(9)
+        // 2. INNER LOOP — Tunable Kp / Ki / Kd Attitude Roll PID (derivative-on-measurement)
+        let dt = Fixed::from_bits(32);        // 0.125s physics step
+        let roll_damp = Fixed::from_bits(16); // 0.062 tiny aerodynamic roll damping
+        let roll_err = self.target_roll - self.roll;
+        self.roll_int = (self.roll_int + roll_err * dt)
+            .clamp(Fixed::from_int(-18), Fixed::from_int(18));
+        let trim_torque = if self.mode == 0 {
+            Fixed::from_int(-32)
         } else {
             Fixed::ZERO
         };
 
-        let u = self.kp * err + self.ki * self.err_int + self.kd * deriv;
-        let accel = (u - drag * self.vel_x + self.gust - crosswind)
-            .clamp(Fixed::from_int(-220), Fixed::from_int(220));
-        self.vel_x = (self.vel_x + accel * dt).clamp(Fixed::from_int(-68), Fixed::from_int(68));
-        self.jet_x = (self.jet_x + self.vel_x * dt).clamp(Fixed::from_int(-24), Fixed::from_int(24));
+        // u = Kp * err + Ki * int - Kd * roll_rate (Betaflight/PX4 style: zero derivative kick)
+        let torque = self.kp * roll_err + self.ki * self.roll_int - self.kd * self.roll_rate;
+        let roll_accel = (torque - roll_damp * self.roll_rate + self.gust + trim_torque)
+            .clamp(Fixed::from_int(-480), Fixed::from_int(480));
+        self.roll_rate = (self.roll_rate + roll_accel * dt)
+            .clamp(Fixed::from_int(-260), Fixed::from_int(260));
+        self.roll = (self.roll + self.roll_rate * dt)
+            .clamp(Fixed::from_int(-64), Fixed::from_int(64));
 
-        // Bank angle directly reflects control authority + lateral velocity (dramatic ±62 deg roll!)
-        let desired_roll = (-(accel * Fixed::from_bits(110) / Fixed::ONE)
-            - self.vel_x * Fixed::from_bits(220) / Fixed::ONE)
-            .clamp(Fixed::from_int(-62), Fixed::from_int(62));
-        self.roll = self.roll + ((desired_roll - self.roll) * Fixed::from_bits(128)) / Fixed::ONE;
+        // 3. REAL AERODYNAMICS — Bank angle generates lateral lift sin(roll) & vertical lift drop
+        let lift_lat = Fixed::sin_deg(self.roll) * Fixed::from_int(34);
+        let lat_drag = (self.vel_x * Fixed::from_bits(150)) / Fixed::ONE;
+        self.vel_x = (self.vel_x + (lift_lat - lat_drag) * dt)
+            .clamp(Fixed::from_int(-36), Fixed::from_int(36));
+        self.jet_x = (self.jet_x + self.vel_x * dt)
+            .clamp(Fixed::from_int(-16), Fixed::from_int(16));
 
-        // Coupled pitch & altitude dip during hard banks and gusts
+        // Vertical lift loss during steep banks: (1 - cos(roll)) naturally dips nose & altitude
+        let lift_loss = Fixed::ONE - Fixed::cos_deg(self.roll);
         let target_pitch = Fixed::from_int(3)
-            + (self.gust.abs() * Fixed::from_bits(80)) / Fixed::ONE
-            - (self.roll.abs() * Fixed::from_bits(36)) / Fixed::ONE;
-        self.pitch = self.pitch + ((target_pitch - self.pitch) * Fixed::from_bits(90)) / Fixed::ONE;
+            + (self.gust.abs() * Fixed::from_bits(12)) / Fixed::ONE
+            - lift_loss * Fixed::from_int(14);
+        self.pitch = self.pitch + ((target_pitch - self.pitch) * Fixed::from_bits(96)) / Fixed::ONE;
 
-        let bob = Fixed::cos_deg(Fixed::from_int(self.phase)) * Fixed::from_bits(260);
-        let bank_drop = (self.roll.abs() * Fixed::from_bits(32)) / Fixed::ONE;
-        self.altitude = (Fixed::from_int(14) + bob - bank_drop).clamp(Fixed::from_int(5), Fixed::from_int(22));
+        let bob = Fixed::cos_deg(Fixed::from_int(self.phase)) * Fixed::from_bits(180);
+        self.altitude = (Fixed::from_int(14) + bob - lift_loss * Fixed::from_int(9))
+            .clamp(Fixed::from_int(5), Fixed::from_int(22));
 
-        if self.gust.abs() > Fixed::from_bits(16) {
-            self.gust = (self.gust * Fixed::from_bits(212)) / Fixed::ONE;
+        if self.gust.abs() > Fixed::from_int(6) {
+            self.gust = (self.gust * Fixed::from_bits(208)) / Fixed::ONE;
         } else if self.gust != Fixed::ZERO {
             self.gust = Fixed::ZERO;
         }
@@ -275,13 +291,14 @@ fn drive_flight(
             state.set_compact(rect.0.w < Fixed::from_int(400));
         }
     }
-    let yaw_crab = (state.vel_x() * Fixed::from_bits(130) / Fixed::ONE)
-        .clamp(Fixed::from_int(-24), Fixed::from_int(24));
+    let yaw_crab = (state.vel_x() * Fixed::from_bits(140) / Fixed::ONE)
+        .clamp(Fixed::from_int(-22), Fixed::from_int(22));
     stage.set_jet_pose(Pose {
         position: [state.jet_x(), state.altitude(), state.flight_z()],
         yaw: yaw_crab,
         pitch: state.pitch(),
-        roll: state.roll(),
+        // StackViewport +roll tilts left wing down; negate so +roll = right wing down (+x turn)
+        roll: -state.roll(),
     });
 }
 
@@ -307,31 +324,36 @@ fn paint_pid_scope(
     for (canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
-        let pad_x = Fixed::from_int(10);
-        let pad_top = Fixed::from_int(10);
+        let pad_x = Fixed::from_int(8);
+        let pad_top = Fixed::from_int(8);
         let bar_h = Fixed::from_int(16);
-        let pad_bot = bar_h + Fixed::from_int(10);
-        let plot_w = (w - pad_x * Fixed::from_int(2)).max(Fixed::from_int(40));
+        let pad_bot = bar_h + Fixed::from_int(8);
+        let plot_w = (w - pad_x * Fixed::from_int(2)).max(Fixed::from_int(36));
         let plot_h = (h - pad_top - pad_bot).max(Fixed::from_int(36));
         let base_y = h - pad_bot;
-        let target_y = base_y - (plot_h * Fixed::from_bits(168)) / Fixed::ONE; // setpoint = 1.0
+        let target_y = base_y - (plot_h * Fixed::from_bits(168)) / Fixed::ONE; // 30 deg setpoint
 
         canvas.clear();
-        canvas.fill_rounded_rect(0, 0, w, h, 8, surface);
+        canvas.fill_rounded_rect(0, 0, w, h, 6, surface);
 
-        // Reference grid + green setpoint line
+        // Avionics oscilloscope graticule (horizontal levels + vertical time ticks)
         let mid_y = base_y - (plot_h * Fixed::from_bits(84)) / Fixed::ONE;
+        let q1_x = pad_x + plot_w / Fixed::from_int(4);
+        let q2_x = pad_x + plot_w / Fixed::from_int(2);
+        let q3_x = pad_x + (plot_w * Fixed::from_int(3)) / Fixed::from_int(4);
         canvas.line(pad_x, base_y, w - pad_x, base_y, 1, outline);
         canvas.line(pad_x, mid_y, w - pad_x, mid_y, 1, outline);
+        canvas.line(q1_x, pad_top, q1_x, base_y, 1, outline);
+        canvas.line(q2_x, pad_top, q2_x, base_y, 1, outline);
+        canvas.line(q3_x, pad_top, q3_x, base_y, 1, outline);
         canvas.line(pad_x, target_y, w - pad_x, target_y, 1, safe);
 
-        // Matched 2nd-order discrete PID step response (same low drag so Kd / Kp / Ki effects pop!)
-        let dt = Fixed::from_bits(56);
-        let drag = Fixed::from_bits(12);
+        // Exact Inner Roll PID step response (0 -> 30 deg, derivative-on-measurement -Kd * rate)
+        let dt = Fixed::from_bits(46); // 0.18s step across 22 samples (~3.8s window)
+        let damp = Fixed::from_bits(14);
         let mut y = Fixed::ZERO;
-        let mut vel = Fixed::ZERO;
+        let mut rate = Fixed::ZERO;
         let mut integ = Fixed::ZERO;
-        let mut prev_err = Fixed::ONE;
         let mut prev_x = pad_x;
         let mut prev_py = base_y;
         let inv_span = plot_w / Fixed::from_int(STEP_SAMPLES - 1);
@@ -341,26 +363,24 @@ fn paint_pid_scope(
         while i < STEP_SAMPLES {
             let x = pad_x + inv_span * Fixed::from_int(i);
             let err = Fixed::ONE - y;
-            integ = (integ + err * dt).clamp(Fixed::from_int(-3), Fixed::from_int(3));
-            let deriv = (err - prev_err) / dt;
-            let disturbance = if i == 11 {
-                gust.abs() / Fixed::from_int(24)
+            integ = (integ + err * dt).clamp(Fixed::from_int(-2), Fixed::from_int(2));
+            let disturb = if i == 10 {
+                gust.abs() / Fixed::from_int(140)
             } else {
                 Fixed::ZERO
             };
-            let u = kp * err + ki * integ + kd * deriv - disturbance;
-            vel = (vel + (u - drag * vel) * dt).clamp(Fixed::from_int(-12), Fixed::from_int(12));
-            y = (y + vel * dt).clamp(Fixed::from_bits(-50), Fixed::from_bits(460));
-            prev_err = err;
+            let u = kp * err + ki * integ - kd * rate - disturb;
+            rate = (rate + (u - damp * rate) * dt).clamp(Fixed::from_int(-14), Fixed::from_int(14));
+            y = (y + rate * dt).clamp(Fixed::from_bits(-40), Fixed::from_bits(460));
 
             let py = (base_y - y * scale_y).clamp(pad_top, base_y);
             if i > 0 {
-                let col = if y > Fixed::from_bits(286) { warn } else { accent };
+                let col = if y > Fixed::from_bits(284) { warn } else { accent };
                 canvas.line(prev_x, prev_py, x, py, 2, col);
             }
             if i == cursor_idx {
                 canvas.line(x, pad_top, x, base_y, 1, outline);
-                canvas.fill_circle(x, py, 4, ink);
+                canvas.fill_circle(x, py, 3, ink);
                 canvas.fill_circle(x, py, 2, accent);
             }
             prev_x = x;
@@ -368,23 +388,34 @@ fn paint_pid_scope(
             i = i + 1;
         }
 
-        // Live lateral tracker bar at bottom: green = target lane, blue/red dot = actual jet_x!
-        let bar_y = h - Fixed::from_int(12);
+        // Live Bank Angle Tracker (-60 deg .. 0 .. +60 deg): green = CMD, dot = ACTUAL roll
+        let bar_y = h - Fixed::from_int(10);
         let center_x = pad_x + plot_w / Fixed::from_int(2);
         let half_w = plot_w / Fixed::from_int(2);
         canvas.line(pad_x, bar_y, w - pad_x, bar_y, 2, outline);
-        canvas.line(center_x, bar_y - Fixed::from_int(4), center_x, bar_y + Fixed::from_int(4), 1, outline);
+        canvas.line(
+            center_x,
+            bar_y - Fixed::from_int(4),
+            center_x,
+            bar_y + Fixed::from_int(4),
+            1,
+            outline,
+        );
 
-        let tgt_px = (center_x + (state.target_x() * half_w) / Fixed::from_int(22))
+        let cmd_px = (center_x + (state.target_roll() * half_w) / Fixed::from_int(60))
             .clamp(pad_x, w - pad_x);
-        let jet_px = (center_x + (state.jet_x() * half_w) / Fixed::from_int(22))
+        let act_px = (center_x + (state.roll() * half_w) / Fixed::from_int(60))
             .clamp(pad_x, w - pad_x);
-        let err_abs = (state.target_x() - state.jet_x()).abs();
-        let dot_col = if err_abs > Fixed::from_int(6) { warn } else { accent };
-        canvas.line(tgt_px, bar_y, jet_px, bar_y, 3, dot_col);
-        canvas.fill_circle(tgt_px, bar_y, 3, safe);
-        canvas.fill_circle(jet_px, bar_y, 4, ink);
-        canvas.fill_circle(jet_px, bar_y, 2, dot_col);
+        let bank_err = (state.target_roll() - state.roll()).abs();
+        let err_col = if bank_err > Fixed::from_int(14) {
+            warn
+        } else {
+            accent
+        };
+        canvas.line(cmd_px, bar_y, act_px, bar_y, 3, err_col);
+        canvas.fill_circle(cmd_px, bar_y, 3, safe);
+        canvas.fill_circle(act_px, bar_y, 4, ink);
+        canvas.fill_circle(act_px, bar_y, 2, err_col);
     }
 }
 
@@ -397,7 +428,6 @@ fn setup(app: &mut Setup<'_>, state: model!(FlightDeck)) {
 
 fn chase_camera(x: Fixed, z: Fixed, alt: Fixed) -> Camera {
     Camera {
-        // Elastic partial lateral follow (x / 3) so the jet visibly darts across the runway centerline!
         center: [x / Fixed::from_int(3), alt - Fixed::from_int(5), z + Fixed::from_int(9)],
         yaw: Fixed::from_int(CAMERA_YAW_DEG),
         pitch: Fixed::from_int(CAMERA_PITCH_DEG),
@@ -424,67 +454,144 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
             width: Dimension::FULL,
             grow: 1,
             padding: @(id(flight_deck).width) {
-                if flight_deck.width < Fixed::from_int(400) { Padding::all(8) }
-                else { Padding::all(12) }
+                if flight_deck.width < Fixed::from_int(400) { Padding::all(7) }
+                else { Padding::all(10) }
             },
             row_gap: @(id(flight_deck).width) {
-                if flight_deck.width < Fixed::from_int(400) { Fixed::from_int(6) }
-                else { Fixed::from_int(8) }
+                if flight_deck.width < Fixed::from_int(400) { Fixed::from_int(5) }
+                else { Fixed::from_int(7) }
             },
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) [FlightDeckRoot] {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween, gap: 6) {
+            // ── Avionics Header Strip ────────────────────────────────────────
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                gap: 6
+            ) {
                 Row (gap: 6, align: AlignItems::Center) {
+                    View (
+                        frame: (7, 7),
+                        border_radius: 4,
+                        bg_color: ${ if state.is_oscillating() { WARN_COLOR } else { SAFE_COLOR } }
+                    )
                     Text (
-                        font_size: @(id(flight_deck).width) {
-                            if flight_deck.width < Fixed::from_int(400) { 11_u16 }
-                            else { 12_u16 }
-                        },
+                        font_size: 11,
                         text_color: ColorToken::OnSurface,
-                        ${ if state.compact() { "FLIGHT PID" } else { "FLIGHT PID DECK" } }
+                        ${ if state.compact() { "FCS-01" } else { "FCS-01 · ROLL PID" } }
                     )
-                    Text (
-                        capacity: 14,
-                        font_size: 10,
-                        text_color: ${ if state.kd() < Fixed::from_bits(90) && state.kp() > Fixed::from_bits(512) { WARN_COLOR } else { SAFE_COLOR } },
-                        ${ if state.kd() < Fixed::from_bits(90) && state.kp() > Fixed::from_bits(512) { "RINGING" } else { "LOCKED" } }
-                    )
+                    if ${ !state.compact() } {
+                        Row (
+                            padding: Padding::hv(6, 2),
+                            border_radius: 4,
+                            bg_color: ColorToken::SurfaceVariant,
+                            border: (ColorToken::Outline, 1)
+                        ) {
+                            Text (
+                                capacity: 10,
+                                font_size: 9,
+                                text_color: ${ if state.is_oscillating() { WARN_COLOR } else { SAFE_COLOR } },
+                                ${ if state.is_oscillating() { "OSC WARN" } else { "LOCKED" } }
+                            )
+                        }
+                    }
                 }
+
+                // Segmented Flight Mode Switcher + Triggers
                 Row (gap: 5, align: AlignItems::Center) {
                     if ${ state.compact() } {
                         Button (
-                            height: 22,
-                            padding: Padding::hv(7, 2),
-                            border_radius: 6,
-                            font_size: 10,
+                            height: 21,
+                            padding: Padding::hv(6, 1),
+                            border_radius: 5,
+                            font_size: 9,
+                            normal_color: ACCENT,
+                            pressed_color: ColorToken::Secondary,
+                            text_color: ColorToken::OnPrimary,
+                            ${ if state.mode() == 0 { "HOV" } else if state.mode() == 1 { "CRS" } else { "ACR" } }
+                        ) on Tap {
+                            state.cycle_mode();
+                        }
+                        Button (
+                            height: 21,
+                            padding: Padding::hv(6, 1),
+                            border_radius: 5,
+                            font_size: 9,
                             normal_color: ColorToken::SurfaceVariant,
                             pressed_color: ColorToken::Outline,
                             text_color: ACCENT,
-                            ${ if state.compact_scope() { "3D Jet" } else { "Scope" } }
+                            ${ if state.compact_scope() { "3D" } else { "PID" } }
                         ) on Tap {
                             state.toggle_compact_view();
                         }
+                    } else {
+                        Row (
+                            padding: Padding::all(2),
+                            gap: 2,
+                            border_radius: 6,
+                            bg_color: ColorToken::SurfaceVariant,
+                            border: (ColorToken::Outline, 1)
+                        ) {
+                            Button (
+                                height: 19,
+                                padding: Padding::hv(7, 1),
+                                border_radius: 4,
+                                font_size: 9,
+                                normal_color: ${ if state.mode() == 0 { ACCENT } else { ColorToken::SurfaceVariant } },
+                                pressed_color: ColorToken::Outline,
+                                text_color: ${ if state.mode() == 0 { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                "HOV"
+                            ) on Tap {
+                                state.select_mode(0);
+                            }
+                            Button (
+                                height: 19,
+                                padding: Padding::hv(7, 1),
+                                border_radius: 4,
+                                font_size: 9,
+                                normal_color: ${ if state.mode() == 1 { ACCENT } else { ColorToken::SurfaceVariant } },
+                                pressed_color: ColorToken::Outline,
+                                text_color: ${ if state.mode() == 1 { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                "CRS"
+                            ) on Tap {
+                                state.select_mode(1);
+                            }
+                            Button (
+                                height: 19,
+                                padding: Padding::hv(7, 1),
+                                border_radius: 4,
+                                font_size: 9,
+                                normal_color: ${ if state.mode() == 2 { WARN_COLOR } else { ColorToken::SurfaceVariant } },
+                                pressed_color: ColorToken::Outline,
+                                text_color: ${ if state.mode() == 2 { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
+                                "ACR"
+                            ) on Tap {
+                                state.select_mode(2);
+                            }
+                        }
                     }
+
                     Button (
-                        height: 22,
-                        padding: Padding::hv(8, 2),
-                        border_radius: 6,
-                        font_size: 10,
+                        height: 21,
+                        padding: Padding::hv(7, 1),
+                        border_radius: 5,
+                        font_size: 9,
                         normal_color: ColorToken::SurfaceVariant,
                         pressed_color: ColorToken::Outline,
                         text_color: ColorToken::OnSurface,
-                        "Gust"
+                        "GUST"
                     ) on Tap {
                         state.trigger_gust();
                     }
                     if ${ !state.compact() } {
                         Button (
-                            height: 22,
-                            padding: Padding::hv(8, 2),
-                            border_radius: 6,
-                            font_size: 10,
+                            height: 21,
+                            padding: Padding::hv(7, 1),
+                            border_radius: 5,
+                            font_size: 9,
                             normal_color: ${ if state.show_alert() { WARN_COLOR } else { ColorToken::SurfaceVariant } },
                             pressed_color: ColorToken::Outline,
                             text_color: ${ if state.show_alert() { ColorToken::OnPrimary } else { ColorToken::OnSurface } },
@@ -496,61 +603,119 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                 }
             }
 
-            TabBar (
-                id: "flight_modes",
-                width: Dimension::FULL,
-                height: 26,
-                count: 3,
-                selected: ${ state.mode() },
-                indicator_color: ACCENT,
-                indicator_height: Fixed::from_int(3)
-            ) {
-                Text ("Hover", style: TAB_ITEM)
-                Text ("Cruise", style: TAB_ITEM)
-                Text ("Acro", style: TAB_ITEM)
-            } on SelectionChanged {
-                state.select_mode(event.new);
-            }
-
+            // ── Main Instrument Bay (2.5D Chase Viewport + Roll PID Scope) ───
             Stack (
                 width: Dimension::FULL,
                 grow: 1,
-                min_height: 92,
+                min_height: 112,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) {
                 Row (width: Dimension::FULL, height: Dimension::FULL, gap: 8) {
                     if ${ !state.compact() || !state.compact_scope() } {
-                        StackViewport (
-                            id: "flight_viewport",
-                            camera: ${ chase_camera(state.jet_x(), state.flight_z(), state.altitude()) },
-                            resolution: viewport_resolution(),
-                            height: Dimension::FULL,
-                            grow: 1.55,
-                            bg_color: Color::rgb(13, 25, 42),
-                            border: (ColorToken::Outline, 1)
-                        )
+                        Column (height: Dimension::FULL, grow: 1.55, gap: 5) {
+                            StackViewport (
+                                id: "flight_viewport",
+                                camera: ${ chase_camera(state.jet_x(), state.flight_z(), state.altitude()) },
+                                resolution: viewport_resolution(),
+                                width: Dimension::FULL,
+                                grow: 1,
+                                bg_color: Color::rgb(11, 21, 36),
+                                border: (ColorToken::Outline, 1)
+                            )
+                            // Digital Avionics Telemetry Strip
+                            Row (
+                                width: Dimension::FULL,
+                                padding: Padding::hv(8, 4),
+                                border_radius: 6,
+                                bg_color: ColorToken::SurfaceVariant,
+                                border: (ColorToken::Outline, 1),
+                                justify: JustifyContent::SpaceBetween,
+                                align: AlignItems::Center
+                            ) {
+                                Row (gap: 4, align: AlignItems::Center) {
+                                    Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "ROLL")
+                                    Text (
+                                        capacity: 10,
+                                        font_size: 10,
+                                        text_color: ${ if state.roll().abs() > Fixed::from_int(38) { WARN_COLOR } else { ColorToken::OnSurface } },
+                                        ${ format_args!("{:+.0}d", state.roll()) }
+                                    )
+                                }
+                                Row (gap: 4, align: AlignItems::Center) {
+                                    Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "CMD")
+                                    Text (
+                                        capacity: 10,
+                                        font_size: 10,
+                                        text_color: SAFE_COLOR,
+                                        ${ format_args!("{:+.0}d", state.target_roll()) }
+                                    )
+                                }
+                                if ${ !state.compact() } {
+                                    Row (gap: 4, align: AlignItems::Center) {
+                                        Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "RATE")
+                                        Text (
+                                            capacity: 10,
+                                            font_size: 10,
+                                            text_color: ACCENT,
+                                            ${ format_args!("{:+.0}", state.roll_rate()) }
+                                        )
+                                    }
+                                }
+                                Row (gap: 4, align: AlignItems::Center) {
+                                    Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "X-ERR")
+                                    Text (
+                                        capacity: 10,
+                                        font_size: 10,
+                                        text_color: ColorToken::OnSurface,
+                                        ${ format_args!("{:+.1}", state.target_x() - state.jet_x()) }
+                                    )
+                                }
+                            }
+                        }
                     }
+
                     if ${ !state.compact() || state.compact_scope() } {
-                        Canvas (
-                            id: "pid_scope",
+                        Column (
                             height: Dimension::FULL,
                             grow: 1,
-                            border: (ColorToken::Outline, 1),
-                            border_radius: 8
-                        ) [PidScopeCanvas]
+                            padding: Padding::all(6),
+                            gap: 4,
+                            border_radius: 7,
+                            bg_color: ColorToken::SurfaceVariant,
+                            border: (ColorToken::Outline, 1)
+                        ) {
+                            Row (
+                                width: Dimension::FULL,
+                                justify: JustifyContent::SpaceBetween,
+                                align: AlignItems::Center
+                            ) {
+                                Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "ROLL STEP 0->30d")
+                                Text (
+                                    capacity: 10,
+                                    font_size: 9,
+                                    text_color: ${ if state.is_oscillating() { WARN_COLOR } else { SAFE_COLOR } },
+                                    ${ if state.is_oscillating() { "UNDERDAMP" } else { "STABLE" } }
+                                )
+                            }
+                            Canvas (
+                                id: "pid_scope",
+                                width: Dimension::FULL,
+                                grow: 1
+                            ) [PidScopeCanvas]
+                        }
                     }
                 }
 
                 if ${ state.show_alert() && !state.compact() } {
                     Column (
                         id: "advisory_badge",
-                        frame: (216, 52),
+                        frame: (224, 52),
                         padding: 8,
                         gap: 2,
-                        border_radius: 9,
+                        border_radius: 8,
                         border: (WARN_COLOR, 1),
-                        bg_color: Color::rgba(16, 20, 30, 178),
+                        bg_color: Color::rgba(14, 18, 28, 184),
                         justify: JustifyContent::Center,
                         enter: SNAPPY.slide_px(0, -10).fade(),
                         exit: INTERACTIVE.fade()
@@ -558,44 +723,53 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         BackgroundBlur::new(Fixed::from_int(8)),
                         IgnoreHitTest,
                     ] {
-                        Text (font_size: 10, text_color: WARN_COLOR, "AUTOPILOT PID TELEMETRY")
+                        Text (font_size: 9, text_color: WARN_COLOR, "CASCADED FCS · ROLL AXIS")
                         Text (
-                            capacity: 38,
+                            capacity: 42,
                             font_size: 10,
                             text_color: Color::rgb(236, 240, 248),
-                            ${ format_args!("X {:.1} -> {:.0} · Roll {:.0} deg", state.jet_x(), state.target_x(), state.roll()) }
+                            ${ format_args!("Roll {:+.0}d (Cmd {:+.0}d) · X {:+.1}", state.roll(), state.target_roll(), state.jet_x()) }
                         )
                     }
                 }
             }
 
-            Row (width: Dimension::FULL, gap: 10, align: AlignItems::Center) {
+            // ── Recessed PID Gain Rack ───────────────────────────────────────
+            Row (
+                width: Dimension::FULL,
+                padding: Padding::hv(9, 6),
+                gap: 10,
+                border_radius: 7,
+                bg_color: ColorToken::SurfaceVariant,
+                border: (ColorToken::Outline, 1),
+                align: AlignItems::Center
+            ) {
                 Column (grow: 1, gap: 2) {
                     Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
-                        Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Kp")
+                        Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "P · PROP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kp()) })
                     }
-                    Slider (id: "kp_slider", width: Dimension::FULL, height: 18, min: Fixed::from_bits(51), max: Fixed::from_bits(1280), value: ${ state.kp() }) on ValueChanged {
+                    Slider (id: "kp_slider", width: Dimension::FULL, height: 16, min: Fixed::from_bits(102), max: Fixed::from_bits(1792), value: ${ state.kp() }) on ValueChanged {
                         state.set_kp(event.new);
                     }
                 }
                 if ${ !state.compact() } {
                     Column (grow: 1, gap: 2) {
                         Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
-                            Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Ki")
+                            Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "I · INTG")
                             Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.ki()) })
                         }
-                        Slider (id: "ki_slider", width: Dimension::FULL, height: 18, min: Fixed::ZERO, max: Fixed::from_bits(640), value: ${ state.ki() }) on ValueChanged {
+                        Slider (id: "ki_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from_bits(768), value: ${ state.ki() }) on ValueChanged {
                             state.set_ki(event.new);
                         }
                     }
                 }
                 Column (grow: 1, gap: 2) {
                     Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
-                        Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Kd")
+                        Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "D · DAMP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kd()) })
                     }
-                    Slider (id: "kd_slider", width: Dimension::FULL, height: 18, min: Fixed::ZERO, max: Fixed::from_bits(640), value: ${ state.kd() }) on ValueChanged {
+                    Slider (id: "kd_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from_bits(768), value: ${ state.kd() }) on ValueChanged {
                         state.set_kd(event.new);
                     }
                 }
@@ -604,9 +778,9 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
     }
 }
 
-#[preview(name = "Flight Deck · Wide", size = (500, 300), theme = "dark")]
-#[preview(name = "Cockpit · Light", size = (500, 300), theme = "light")]
-#[preview(name = "Instrument · Compact", size = (320, 260), theme = "dark")]
+#[preview(name = "GCS · Wide", size = (540, 320), theme = "dark")]
+#[preview(name = "Cockpit · Daylight", size = (540, 320), theme = "light")]
+#[preview(name = "Handheld · Compact", size = (320, 260), theme = "dark")]
 pub fn flight_preview(state: model!(FlightDeck)) -> Entity {
     ui! { panel(state) }
 }
