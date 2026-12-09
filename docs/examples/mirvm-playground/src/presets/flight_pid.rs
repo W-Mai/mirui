@@ -14,7 +14,7 @@ const SAFE_COLOR: ColorToken = ColorToken::Success;
 const WARN_COLOR: ColorToken = ColorToken::Error;
 const CAMERA_YAW_DEG: i32 = 8;
 const CAMERA_PITCH_DEG: i32 = 25;
-const CAMERA_SCALE_BITS: i32 = 340;
+const CAMERA_SCALE: f32 = 1.33;
 const STEP_SAMPLES: i32 = 22;
 
 #[model(export)]
@@ -70,18 +70,18 @@ pub struct FlightDeck {
 impl FlightDeck {
     pub fn new() -> Self {
         Self {
-            kp: Fixed::from_bits(820), // 3.20
-            ki: Fixed::from_bits(102), // 0.40
-            kd: Fixed::from_bits(384), // 1.50
-            target_x: Fixed::from_int(10),
-            jet_x: Fixed::from_int(-8),
+            kp: 3.2.into(),
+            ki: 0.4.into(),
+            kd: 1.5.into(),
+            target_x: 10.into(),
+            jet_x: (-8).into(),
             vel_x: Fixed::ZERO,
-            target_roll: Fixed::from_int(32),
-            roll: Fixed::from_int(-14),
+            target_roll: 32.into(),
+            roll: (-14).into(),
             roll_rate: Fixed::ZERO,
             roll_int: Fixed::ZERO,
-            pitch: Fixed::from_int(4),
-            altitude: Fixed::from_int(14),
+            pitch: 4.into(),
+            altitude: 14.into(),
             flight_z: Fixed::ZERO,
             mode: 1,
             phase: 0,
@@ -94,26 +94,26 @@ impl FlightDeck {
     }
 
     pub fn set_kp(&mut self, v: Fixed) {
-        self.kp = v.clamp(Fixed::from_bits(102), Fixed::from_bits(1792)); // 0.40 .. 7.00
+        self.kp = v.clamp(0.4.into(), 7.0.into());
         self.excite_bank();
     }
 
     pub fn set_ki(&mut self, v: Fixed) {
-        self.ki = v.clamp(Fixed::ZERO, Fixed::from_bits(768)); // 0.00 .. 3.00
+        self.ki = v.clamp(Fixed::ZERO, 3.0.into());
         self.excite_bank();
     }
 
     pub fn set_kd(&mut self, v: Fixed) {
-        self.kd = v.clamp(Fixed::ZERO, Fixed::from_bits(768)); // 0.00 .. 3.00
+        self.kd = v.clamp(Fixed::ZERO, 3.0.into());
         self.excite_bank();
     }
 
     fn excite_bank(&mut self) {
         // Flip commanded runway lane so the roll attitude PID step response shows immediately
         self.target_x = if self.target_x >= Fixed::ZERO {
-            Fixed::from_int(-11)
+            (-11).into()
         } else {
-            Fixed::from_int(11)
+            11.into()
         };
         self.step_tick = 0;
     }
@@ -123,26 +123,26 @@ impl FlightDeck {
         self.step_tick = 0;
         if self.mode == 0 {
             // HOV: dead-level runway hold under steady asymmetric wing-trim torque (tests Ki)
-            self.kp = Fixed::from_bits(614); // 2.40
-            self.ki = Fixed::from_bits(192); // 0.75
-            self.kd = Fixed::from_bits(486); // 1.90
+            self.kp = 2.4.into();
+            self.ki = 0.75.into();
+            self.kd = 1.9.into();
             self.target_x = Fixed::ZERO;
-            self.roll_rate = Fixed::from_int(55);
+            self.roll_rate = 55.into();
             self.show_alert = false;
         } else if self.mode == 1 {
             // CRS: balanced cascaded S-lane autopilot tracking
-            self.kp = Fixed::from_bits(820); // 3.20
-            self.ki = Fixed::from_bits(102); // 0.40
-            self.kd = Fixed::from_bits(384); // 1.50
-            self.target_x = Fixed::from_int(10);
+            self.kp = 3.2.into();
+            self.ki = 0.4.into();
+            self.kd = 1.5.into();
+            self.target_x = 10.into();
             self.show_alert = false;
         } else {
             // ACR: underdamped high-P / low-D roll flutter & wide canyon overshoot
-            self.kp = Fixed::from_bits(1485); // 5.80
-            self.ki = Fixed::from_bits(230);  // 0.90
-            self.kd = Fixed::from_bits(46);   // 0.18
-            self.target_x = Fixed::from_int(-13);
-            self.roll_rate = Fixed::from_int(140);
+            self.kp = 5.8.into();
+            self.ki = 0.9.into();
+            self.kd = 0.18.into();
+            self.target_x = (-13).into();
+            self.roll_rate = 140.into();
             self.show_alert = true;
         }
     }
@@ -153,14 +153,14 @@ impl FlightDeck {
     }
 
     pub fn trigger_gust(&mut self) {
-        let dir = if self.roll >= Fixed::ZERO {
-            Fixed::from_int(-1)
+        let dir: Fixed = if self.roll >= Fixed::ZERO {
+            (-1).into()
         } else {
             Fixed::ONE
         };
-        self.gust = dir * Fixed::from_int(260);
-        self.roll_rate = self.roll_rate + dir * Fixed::from_int(155);
-        self.pitch = Fixed::from_int(14);
+        self.gust = dir * 260;
+        self.roll_rate = self.roll_rate + dir * 155;
+        self.pitch = 14.into();
     }
 
     pub fn toggle_alert(&mut self) {
@@ -178,7 +178,7 @@ impl FlightDeck {
     }
 
     pub fn is_oscillating(&self) -> bool {
-        self.kd < Fixed::from_bits(140) && self.kp > Fixed::from_bits(768)
+        self.kd < Fixed::from(0.55) && self.kp > 3
     }
 
     pub fn tick(&mut self) {
@@ -189,11 +189,7 @@ impl FlightDeck {
         let period = if self.mode == 2 { 64 } else { 88 };
         if self.mode != 0 && self.step_tick >= period {
             self.step_tick = 0;
-            let span = if self.mode == 2 {
-                Fixed::from_int(13)
-            } else {
-                Fixed::from_int(10)
-            };
+            let span: Fixed = if self.mode == 2 { 13.into() } else { 10.into() };
             self.target_x = if self.target_x > Fixed::ZERO {
                 -span
             } else {
@@ -202,33 +198,33 @@ impl FlightDeck {
         }
 
         // Advance forward over the repeating 32x6=192-unit canyon runway
-        let speed = if self.mode == 0 {
-            Fixed::from_bits(200)
+        let speed: Fixed = if self.mode == 0 {
+            0.78.into()
         } else if self.mode == 1 {
-            Fixed::from_bits(380)
+            1.48.into()
         } else {
-            Fixed::from_bits(560)
+            2.19.into()
         };
         let next_z = self.flight_z + speed;
-        self.flight_z = if next_z >= Fixed::from_int(192) {
-            next_z - Fixed::from_int(192)
+        self.flight_z = if next_z >= 192 {
+            next_z - Fixed::from(192)
         } else {
             next_z
         };
 
         // 1. OUTER LOOP — Runway lateral guidance commands target bank angle (+deg = bank right -> +x)
         let err_x = self.target_x - self.jet_x;
-        self.target_roll = (err_x * Fixed::from_bits(580) - self.vel_x * Fixed::from_bits(460))
-            .clamp(Fixed::from_int(-42), Fixed::from_int(42));
+        self.target_roll = (err_x * Fixed::from(2.27) - self.vel_x * Fixed::from(1.8))
+            .clamp((-42).into(), 42.into());
 
         // 2. INNER LOOP — Tunable Kp / Ki / Kd Attitude Roll PID (derivative-on-measurement)
-        let dt = Fixed::from_bits(32);        // 0.125s physics step
-        let roll_damp = Fixed::from_bits(16); // 0.062 tiny aerodynamic roll damping
+        let dt: Fixed = 0.125.into();        // 0.125s physics step
+        let roll_damp: Fixed = 0.062.into(); // tiny aerodynamic roll damping
         let roll_err = self.target_roll - self.roll;
         self.roll_int = (self.roll_int + roll_err * dt)
-            .clamp(Fixed::from_int(-18), Fixed::from_int(18));
-        let trim_torque = if self.mode == 0 {
-            Fixed::from_int(-32)
+            .clamp((-18).into(), 18.into());
+        let trim_torque: Fixed = if self.mode == 0 {
+            (-32).into()
         } else {
             Fixed::ZERO
         };
@@ -236,33 +232,33 @@ impl FlightDeck {
         // u = Kp * err + Ki * int - Kd * roll_rate (Betaflight/PX4 style: zero derivative kick)
         let torque = self.kp * roll_err + self.ki * self.roll_int - self.kd * self.roll_rate;
         let roll_accel = (torque - roll_damp * self.roll_rate + self.gust + trim_torque)
-            .clamp(Fixed::from_int(-480), Fixed::from_int(480));
+            .clamp((-480).into(), 480.into());
         self.roll_rate = (self.roll_rate + roll_accel * dt)
-            .clamp(Fixed::from_int(-260), Fixed::from_int(260));
+            .clamp((-260).into(), 260.into());
         self.roll = (self.roll + self.roll_rate * dt)
-            .clamp(Fixed::from_int(-64), Fixed::from_int(64));
+            .clamp((-64).into(), 64.into());
 
         // 3. REAL AERODYNAMICS — Bank angle generates lateral lift sin(roll) & vertical lift drop
-        let lift_lat = Fixed::sin_deg(self.roll) * Fixed::from_int(34);
-        let lat_drag = (self.vel_x * Fixed::from_bits(150)) / Fixed::ONE;
+        let lift_lat = Fixed::sin_deg(self.roll) * 34;
+        let lat_drag = self.vel_x * Fixed::from(0.59);
         self.vel_x = (self.vel_x + (lift_lat - lat_drag) * dt)
-            .clamp(Fixed::from_int(-36), Fixed::from_int(36));
+            .clamp((-36).into(), 36.into());
         self.jet_x = (self.jet_x + self.vel_x * dt)
-            .clamp(Fixed::from_int(-16), Fixed::from_int(16));
+            .clamp((-16).into(), 16.into());
 
         // Vertical lift loss during steep banks: (1 - cos(roll)) naturally dips nose & altitude
         let lift_loss = Fixed::ONE - Fixed::cos_deg(self.roll);
-        let target_pitch = Fixed::from_int(3)
-            + (self.gust.abs() * Fixed::from_bits(12)) / Fixed::ONE
-            - lift_loss * Fixed::from_int(14);
-        self.pitch = self.pitch + ((target_pitch - self.pitch) * Fixed::from_bits(96)) / Fixed::ONE;
+        let target_pitch = Fixed::from(3)
+            + self.gust.abs() * Fixed::from(0.047)
+            - lift_loss * 14;
+        self.pitch = self.pitch + (target_pitch - self.pitch) * Fixed::from(0.375);
 
-        let bob = Fixed::cos_deg(Fixed::from_int(self.phase)) * Fixed::from_bits(180);
-        self.altitude = (Fixed::from_int(14) + bob - lift_loss * Fixed::from_int(9))
-            .clamp(Fixed::from_int(5), Fixed::from_int(22));
+        let bob = Fixed::cos_deg(self.phase.into()) * Fixed::from(0.7);
+        self.altitude = (Fixed::from(14) + bob - lift_loss * 9)
+            .clamp(5.into(), 22.into());
 
-        if self.gust.abs() > Fixed::from_int(6) {
-            self.gust = (self.gust * Fixed::from_bits(208)) / Fixed::ONE;
+        if self.gust.abs() > 6 {
+            self.gust = self.gust * Fixed::from(0.81);
         } else if self.gust != Fixed::ZERO {
             self.gust = Fixed::ZERO;
         }
@@ -287,12 +283,12 @@ fn drive_flight(
     decks: query!(ComputedRect; with FlightDeckRoot;),
 ) {
     for rect in decks {
-        if rect.0.w > Fixed::from_int(40) {
-            state.set_compact(rect.0.w < Fixed::from_int(400));
+        if rect.0.w > 40 {
+            state.set_compact(rect.0.w < 400);
         }
     }
-    let yaw_crab = (state.vel_x() * Fixed::from_bits(140) / Fixed::ONE)
-        .clamp(Fixed::from_int(-22), Fixed::from_int(22));
+    let yaw_crab = (state.vel_x() * Fixed::from(0.55))
+        .clamp((-22).into(), 22.into());
     stage.set_jet_pose(Pose {
         position: [state.jet_x(), state.altitude(), state.flight_z()],
         yaw: yaw_crab,
@@ -324,23 +320,23 @@ fn paint_pid_scope(
     for (canvas, rect) in rows {
         let w = rect.0.w;
         let h = rect.0.h;
-        let pad_x = Fixed::from_int(8);
-        let pad_top = Fixed::from_int(8);
-        let bar_h = Fixed::from_int(16);
-        let pad_bot = bar_h + Fixed::from_int(8);
-        let plot_w = (w - pad_x * Fixed::from_int(2)).max(Fixed::from_int(36));
-        let plot_h = (h - pad_top - pad_bot).max(Fixed::from_int(36));
+        let pad_x: Fixed = 8.into();
+        let pad_top: Fixed = 8.into();
+        let bar_h: Fixed = 16.into();
+        let pad_bot = bar_h + pad_top;
+        let plot_w = (w - pad_x * 2).max(36.into());
+        let plot_h = (h - pad_top - pad_bot).max(36.into());
         let base_y = h - pad_bot;
-        let target_y = base_y - (plot_h * Fixed::from_bits(168)) / Fixed::ONE; // 30 deg setpoint
+        let target_y = base_y - plot_h * Fixed::from(0.656); // 30 deg setpoint
 
         canvas.clear();
         canvas.fill_rounded_rect(0, 0, w, h, 6, surface);
 
         // Avionics oscilloscope graticule (horizontal levels + vertical time ticks)
-        let mid_y = base_y - (plot_h * Fixed::from_bits(84)) / Fixed::ONE;
-        let q1_x = pad_x + plot_w / Fixed::from_int(4);
-        let q2_x = pad_x + plot_w / Fixed::from_int(2);
-        let q3_x = pad_x + (plot_w * Fixed::from_int(3)) / Fixed::from_int(4);
+        let mid_y = base_y - plot_h * Fixed::from(0.328);
+        let q1_x = pad_x + plot_w / 4;
+        let q2_x = pad_x + plot_w / 2;
+        let q3_x = pad_x + (plot_w * 3) / 4;
         canvas.line(pad_x, base_y, w - pad_x, base_y, 1, outline);
         canvas.line(pad_x, mid_y, w - pad_x, mid_y, 1, outline);
         canvas.line(q1_x, pad_top, q1_x, base_y, 1, outline);
@@ -349,33 +345,36 @@ fn paint_pid_scope(
         canvas.line(pad_x, target_y, w - pad_x, target_y, 1, safe);
 
         // Exact Inner Roll PID step response (0 -> 30 deg, derivative-on-measurement -Kd * rate)
-        let dt = Fixed::from_bits(46); // 0.18s step across 22 samples (~3.8s window)
-        let damp = Fixed::from_bits(14);
+        let dt: Fixed = 0.18.into(); // 0.18s step across 22 samples (~3.8s window)
+        let damp: Fixed = 0.055.into();
+        let y_min: Fixed = (-0.15).into();
+        let y_max: Fixed = 1.8.into();
+        let over_mark: Fixed = 1.11.into();
         let mut y = Fixed::ZERO;
         let mut rate = Fixed::ZERO;
         let mut integ = Fixed::ZERO;
         let mut prev_x = pad_x;
         let mut prev_py = base_y;
-        let inv_span = plot_w / Fixed::from_int(STEP_SAMPLES - 1);
-        let scale_y = (plot_h * Fixed::from_bits(168)) / Fixed::ONE;
+        let inv_span = plot_w / (STEP_SAMPLES - 1);
+        let scale_y = plot_h * Fixed::from(0.656);
 
         let mut i = 0;
         while i < STEP_SAMPLES {
-            let x = pad_x + inv_span * Fixed::from_int(i);
+            let x = pad_x + inv_span * i;
             let err = Fixed::ONE - y;
-            integ = (integ + err * dt).clamp(Fixed::from_int(-2), Fixed::from_int(2));
+            integ = (integ + err * dt).clamp((-2).into(), 2.into());
             let disturb = if i == 10 {
-                gust.abs() / Fixed::from_int(140)
+                gust.abs() / 140
             } else {
                 Fixed::ZERO
             };
             let u = kp * err + ki * integ - kd * rate - disturb;
-            rate = (rate + (u - damp * rate) * dt).clamp(Fixed::from_int(-14), Fixed::from_int(14));
-            y = (y + rate * dt).clamp(Fixed::from_bits(-40), Fixed::from_bits(460));
+            rate = (rate + (u - damp * rate) * dt).clamp((-14).into(), 14.into());
+            y = (y + rate * dt).clamp(y_min, y_max);
 
             let py = (base_y - y * scale_y).clamp(pad_top, base_y);
             if i > 0 {
-                let col = if y > Fixed::from_bits(284) { warn } else { accent };
+                let col = if y > over_mark { warn } else { accent };
                 canvas.line(prev_x, prev_py, x, py, 2, col);
             }
             if i == cursor_idx {
@@ -389,25 +388,26 @@ fn paint_pid_scope(
         }
 
         // Live Bank Angle Tracker (-60 deg .. 0 .. +60 deg): green = CMD, dot = ACTUAL roll
-        let bar_y = h - Fixed::from_int(10);
-        let center_x = pad_x + plot_w / Fixed::from_int(2);
-        let half_w = plot_w / Fixed::from_int(2);
+        let bar_y = h - Fixed::from(10);
+        let center_x = pad_x + plot_w / 2;
+        let half_w = plot_w / 2;
+        let tick_half: Fixed = 4.into();
         canvas.line(pad_x, bar_y, w - pad_x, bar_y, 2, outline);
         canvas.line(
             center_x,
-            bar_y - Fixed::from_int(4),
+            bar_y - tick_half,
             center_x,
-            bar_y + Fixed::from_int(4),
+            bar_y + tick_half,
             1,
             outline,
         );
 
-        let cmd_px = (center_x + (state.target_roll() * half_w) / Fixed::from_int(60))
+        let cmd_px = (center_x + (state.target_roll() * half_w) / 60)
             .clamp(pad_x, w - pad_x);
-        let act_px = (center_x + (state.roll() * half_w) / Fixed::from_int(60))
+        let act_px = (center_x + (state.roll() * half_w) / 60)
             .clamp(pad_x, w - pad_x);
         let bank_err = (state.target_roll() - state.roll()).abs();
-        let err_col = if bank_err > Fixed::from_int(14) {
+        let err_col = if bank_err > 14 {
             warn
         } else {
             accent
@@ -428,12 +428,12 @@ fn setup(app: &mut Setup<'_>, state: model!(FlightDeck)) {
 
 fn chase_camera(x: Fixed, z: Fixed, alt: Fixed) -> Camera {
     Camera {
-        center: [x / Fixed::from_int(3), alt - Fixed::from_int(5), z + Fixed::from_int(9)],
-        yaw: Fixed::from_int(CAMERA_YAW_DEG),
-        pitch: Fixed::from_int(CAMERA_PITCH_DEG),
-        scale: Fixed::from_bits(CAMERA_SCALE_BITS),
-        focal_distance: Some(Fixed::from_int(140)),
-        range: Fixed::from_int(86),
+        center: [x / 3, alt - Fixed::from(5), z + Fixed::from(9)],
+        yaw: CAMERA_YAW_DEG.into(),
+        pitch: CAMERA_PITCH_DEG.into(),
+        scale: CAMERA_SCALE.into(),
+        focal_distance: Some(140.into()),
+        range: 86.into(),
     }
 }
 
@@ -454,12 +454,12 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
             width: Dimension::FULL,
             grow: 1,
             padding: @(id(flight_deck).width) {
-                if flight_deck.width < Fixed::from_int(400) { Padding::all(7) }
+                if flight_deck.width < 400 { Padding::all(7) }
                 else { Padding::all(10) }
             },
             row_gap: @(id(flight_deck).width) {
-                if flight_deck.width < Fixed::from_int(400) { Fixed::from_int(5) }
-                else { Fixed::from_int(7) }
+                if flight_deck.width < 400 { 5.into() }
+                else { 7.into() }
             },
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
@@ -638,7 +638,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                                     Text (
                                         capacity: 10,
                                         font_size: 10,
-                                        text_color: ${ if state.roll().abs() > Fixed::from_int(38) { WARN_COLOR } else { ColorToken::OnSurface } },
+                                        text_color: ${ if state.roll().abs() > 38 { WARN_COLOR } else { ColorToken::OnSurface } },
                                         ${ format_args!("{:+.0}d", state.roll()) }
                                     )
                                 }
@@ -720,7 +720,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         enter: SNAPPY.slide_px(0, -10).fade(),
                         exit: INTERACTIVE.fade()
                     ) [
-                        BackgroundBlur::new(Fixed::from_int(8)),
+                        BackgroundBlur::new(8.into()),
                         IgnoreHitTest,
                     ] {
                         Text (font_size: 9, text_color: WARN_COLOR, "CASCADED FCS · ROLL AXIS")
@@ -749,7 +749,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "P · PROP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kp()) })
                     }
-                    Slider (id: "kp_slider", width: Dimension::FULL, height: 16, min: Fixed::from_bits(102), max: Fixed::from_bits(1792), value: ${ state.kp() }) on ValueChanged {
+                    Slider (id: "kp_slider", width: Dimension::FULL, height: 16, min: Fixed::from(0.4), max: Fixed::from(7.0), value: ${ state.kp() }) on ValueChanged {
                         state.set_kp(event.new);
                     }
                 }
@@ -759,7 +759,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                             Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "I · INTG")
                             Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.ki()) })
                         }
-                        Slider (id: "ki_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from_bits(768), value: ${ state.ki() }) on ValueChanged {
+                        Slider (id: "ki_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from(3.0), value: ${ state.ki() }) on ValueChanged {
                             state.set_ki(event.new);
                         }
                     }
@@ -769,7 +769,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
                         Text (font_size: 9, text_color: ColorToken::OnSurfaceVariant, "D · DAMP")
                         Text (capacity: 10, font_size: 10, text_color: ACCENT, ${ format_args!("{:.2}", state.kd()) })
                     }
-                    Slider (id: "kd_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from_bits(768), value: ${ state.kd() }) on ValueChanged {
+                    Slider (id: "kd_slider", width: Dimension::FULL, height: 16, min: Fixed::ZERO, max: Fixed::from(3.0), value: ${ state.kd() }) on ValueChanged {
                         state.set_kd(event.new);
                     }
                 }
