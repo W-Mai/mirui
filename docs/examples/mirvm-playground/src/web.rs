@@ -108,6 +108,23 @@ impl MirvmPlayground {
         Ok(out)
     }
 
+    /// Compile any MirUI module source and render its first `#[preview]` into `[w_lo, w_hi, h_lo, h_hi, rgba...]`
+    /// for real-pixel card thumbnails in the centered Studio Project & Example gallery modal.
+    pub fn render_source_thumbnail(source: &str, bundle_theme: &str) -> Result<Vec<u8>, JsError> {
+        let compiled = mircc::Compiler::new()
+            .with_module_name("playground")
+            .compile_str(source)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let mirx = crate::package_bundle(compiled.mrvm_bytes, BundleTheme::parse(bundle_theme))
+            .map_err(|e| JsError::new(&e))?;
+        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0).map_err(|e| JsError::new(&e))?;
+        let mut out = Vec::with_capacity(4 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        Ok(out)
+    }
+
     pub fn show_fault_demo(&mut self, missing_target: &str) {
         self.host.show_fault_demo(missing_target);
         let _ = self.host.app.prepare_text_layout();

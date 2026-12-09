@@ -1820,8 +1820,18 @@ pub fn render_preview_variant_rgba(
     }
 
     let handle = app.load_module(&module).map_err(|e| format!("{e:?}"))?;
+    let installs: Vec<String> = scheduled_exports(view)
+        .filter(|&(kind, _, can_autobind)| kind == ExportKind::Install && can_autobind)
+        .map(|(_, name, _)| name.to_owned())
+        .collect();
+    for name in installs {
+        let _ = app.install_module((handle.id(), name));
+    }
+    let _ = VmRuntime::install_scheduler_exports(&mut app, handle.id());
     let root = app.spawn_root().id();
     app.compose(root, handle.mount(preview.fn_name.clone()));
+    // Step 1 mounts & resolves layout ComputedRect; Step 2 runs paint/theme systems (Canvas, Glass, Nearby).
+    app.step();
     app.step();
     let tex = app
         .snapshot()

@@ -16,6 +16,7 @@ import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmEntityInspector from './MirvmEntityInspector.vue';
 import MirvmInspect3D from './MirvmInspect3D.vue';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
+import MirvmProjectModal from './MirvmProjectModal.vue';
 import {
   computeLineDiff,
   createMirvmEditor,
@@ -510,6 +511,8 @@ const report = ref({
 });
 
 let playground;
+let wasmModule;
+let thumbCanvas;
 let cmEditor;
 let rafId;
 let generation = 0;
@@ -682,10 +685,27 @@ function onPreviewFramePointerDown(event) {
 
 function openPresetPicker() {
   presetPickerOpen.value = !presetPickerOpen.value;
-  if (presetPickerOpen.value) {
-    presetQuery.value = '';
-    nextTick(() => presetSearchInput.value?.focus());
-  }
+}
+
+function renderSourceThumbnailDataUrl(code, theme) {
+  if (!wasmModule?.MirvmPlayground?.render_source_thumbnail) return null;
+  const packed = wasmModule.MirvmPlayground.render_source_thumbnail(code, theme || 'minimal');
+  if (!packed || packed.length < 4) return null;
+  const w = packed[0] | (packed[1] << 8);
+  const h = packed[2] | (packed[3] << 8);
+  if (!w || !h || packed.length < 4 + w * h * 4) return null;
+  if (!thumbCanvas) thumbCanvas = document.createElement('canvas');
+  thumbCanvas.width = w;
+  thumbCanvas.height = h;
+  const ctx = thumbCanvas.getContext('2d');
+  if (!ctx) return null;
+  const rgba = new Uint8ClampedArray(packed.buffer, packed.byteOffset + 4, w * h * 4);
+  ctx.putImageData(new ImageData(rgba, w, h), 0, 0);
+  return thumbCanvas.toDataURL('image/png');
+}
+
+function handleModalRenameProject({ id, name }) {
+  studioProjects.value = updateStudioProject(id, { name });
 }
 
 function toggleDrawer(tab) {
@@ -995,6 +1015,7 @@ async function boot() {
   status.value = 'loading';
   try {
     const mod = await loadMirvmModule();
+    wasmModule = mod;
     if (generation !== current || !canvas.value) return;
     if (typeof mod.MirvmPlayground.api_catalog_json === 'function') {
       apiCatalog.value = parseJsonSafe(mod.MirvmPlayground.api_catalog_json(), null);
@@ -1692,10 +1713,6 @@ function endDivider(event) {
 }
 
 function onGlobalPointerDown(e) {
-  if (presetPickerOpen.value) {
-    const insideMenu = e.target?.closest?.('.mv-preset-popover') || e.target?.closest?.('.mv-preset-trigger');
-    if (!insideMenu) presetPickerOpen.value = false;
-  }
   if (colorPicker.value) {
     const insideColor = e.target?.closest?.('.mv-color-popover')
       || e.target?.closest?.('.cm-mv-swatch')
@@ -1925,7 +1942,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <!-- STUDIO & EMBEDDED MODE: Scalable Project & Preset Command Picker -->
+          <!-- STUDIO & EMBEDDED MODE: Trigger for Centered Project & Example Gallery Modal -->
           <template v-else>
             <div class="mv-preset-anchor">
               <button
@@ -1943,117 +1960,6 @@ onBeforeUnmount(() => {
                   <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </button>
-
-              <Transition name="mv-pop">
-                <div v-if="presetPickerOpen" class="mv-preset-popover" role="menu">
-                  <div class="mv-preset-search-wrap">
-                    <input
-                      ref="presetSearchInput"
-                      v-model="presetQuery"
-                      type="text"
-                      class="mv-preset-search"
-                      :placeholder="isStudio
-                        ? (zh ? '搜索项目或示例…' : 'Search projects or examples…')
-                        : (zh ? '搜索示例（名称 / 特性）…' : 'Search presets…')"
-                    />
-                  </div>
-
-                  <!-- Studio Quick Create / Fork Actions -->
-                  <div v-if="isStudio" class="mv-studio-quick">
-                    <button
-                      v-for="starter in STUDIO_STARTERS"
-                      :key="starter.id"
-                      type="button"
-                      class="mv-studio-new-btn"
-                      :title="zh ? starter.descZh : starter.descEn"
-                      @click="createProjectFromStarter(starter)"
-                    >
-                      + {{ zh ? starter.zh : starter.en }}
-                    </button>
-                    <button
-                      type="button"
-                      class="mv-studio-new-btn fork"
-                      :title="zh ? '把当前代码另存为本地我的项目' : 'Fork current code into My Projects'"
-                      @click="forkCurrentAsProject"
-                    >
-                      {{ zh ? '另存副本' : 'Fork' }}
-                    </button>
-                  </div>
-
-                  <div class="mv-preset-groups">
-                    <!-- My Local Studio Projects -->
-                    <div v-if="isStudio && filteredProjects.length" class="mv-preset-group">
-                      <div class="mv-preset-group-title">
-                        {{ zh ? `我的项目（本地自动保存 · ${filteredProjects.length}）` : `My Projects (local auto-save · ${filteredProjects.length})` }}
-                      </div>
-                      <div
-                        v-for="proj in filteredProjects"
-                        :key="proj.id"
-                        class="mv-preset-option mv-proj-row"
-                        :class="{ active: activeProjectId === proj.id }"
-                        @click="renamingProjectId !== proj.id && openStudioProject(proj)"
-                      >
-                        <input
-                          v-if="renamingProjectId === proj.id"
-                          v-model="renameDraft"
-                          type="text"
-                          class="mv-proj-rename-input"
-                          @click.stop
-                          @keydown.enter.prevent="commitRenameProject(proj)"
-                          @keydown.esc.prevent="renamingProjectId = null"
-                          @blur="commitRenameProject(proj)"
-                        />
-                        <template v-else>
-                          <div class="mv-preset-opt-row">
-                            <span class="mv-preset-opt-name">{{ proj.name }}</span>
-                            <span class="mv-proj-actions">
-                              <button
-                                type="button"
-                                class="mv-proj-act"
-                                :title="zh ? '重命名' : 'Rename'"
-                                @click="startRenameProject(proj, $event)"
-                              >✎</button>
-                              <button
-                                type="button"
-                                class="mv-proj-act"
-                                :title="zh ? '复制项目' : 'Duplicate'"
-                                @click="cloneProjectItem(proj, $event)"
-                              >⧉</button>
-                              <button
-                                type="button"
-                                class="mv-proj-act danger"
-                                :title="zh ? '删除项目' : 'Delete'"
-                                @click="removeProjectItem(proj, $event)"
-                              >×</button>
-                            </span>
-                          </div>
-                        </template>
-                      </div>
-                    </div>
-
-                    <!-- Built-in Official Examples -->
-                    <div v-for="group in groupedPresets" :key="group.id" class="mv-preset-group">
-                      <div class="mv-preset-group-title">{{ zh ? group.zh : group.en }}</div>
-                      <button
-                        v-for="preset in group.items"
-                        :key="preset.id"
-                        type="button"
-                        role="menuitem"
-                        class="mv-preset-option"
-                        :class="{ active: !faultMode && !activeProjectId && activePreset === preset.id }"
-                        @click="selectPreset(preset)"
-                      >
-                        <div class="mv-preset-opt-row">
-                          <span class="mv-preset-opt-name">{{ zh ? preset.zh : preset.en }}</span>
-                          <span v-if="isStudio && presetDrafts[preset.id]" class="mv-preset-draft-dot" :title="zh ? '有本地修改草稿' : 'Has local draft'">●</span>
-                          <span v-else-if="challengeDone.has(preset.id)" class="mv-preset-done">✓</span>
-                        </div>
-                        <span class="mv-preset-opt-desc">{{ zh ? preset.descZh : preset.descEn }}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </Transition>
             </div>
 
             <span class="mv-top-sep" aria-hidden="true"></span>
@@ -2978,6 +2884,33 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </section>
+
+    <!-- Centered Project & Example Gallery Modal with Live WASM Card Previews -->
+    <MirvmProjectModal
+      :open="presetPickerOpen"
+      :ready="status === 'ready'"
+      :is-studio="isStudio"
+      :zh="zh"
+      :dark="isDark"
+      :presets="PRESETS"
+      :categories="PRESET_CATEGORIES"
+      :starters="STUDIO_STARTERS"
+      :projects="studioProjects"
+      :preset-drafts="presetDrafts"
+      :active-preset-id="activePreset"
+      :active-project-id="activeProjectId"
+      :fault-mode="faultMode"
+      :challenge-done="challengeDone"
+      :render-thumb="renderSourceThumbnailDataUrl"
+      @close="presetPickerOpen = false"
+      @select-preset="selectPreset"
+      @select-project="openStudioProject"
+      @create-starter="createProjectFromStarter"
+      @fork-current="forkCurrentAsProject"
+      @rename-project="handleModalRenameProject"
+      @duplicate-project="proj => cloneProjectItem(proj)"
+      @delete-project="proj => removeProjectItem(proj)"
+    />
 
     <!-- Custom Multi-Color-Space Picker Popover (HEX / RGB / HSL / HSV / OKLCH / ColorToken + Live Theme Injection) -->
     <Transition name="mv-pop">
