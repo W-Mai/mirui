@@ -141,14 +141,14 @@ const INTERACTIVE_SNIPPETS = [
   },
   {
     label: 'Switch',
-    rawInsert: 'Switch (on: ${ true }) on Toggled {\n    \n}',
+    rawInsert: 'Switch (frame: (44, 24), off_color: ColorToken::Outline, on: ${ true }) on Toggled {\n    \n}',
     kind: 'widget',
     detail: 'Boolean switch snippet',
     boost: 80,
   },
   {
     label: 'Checkbox',
-    rawInsert: 'Checkbox (checked: ${ true }) on Toggled {\n    \n}',
+    rawInsert: 'Checkbox (frame: (20, 20), border_radius: 5, border: (ColorToken::Outline, 1), checked: ${ true }) on Toggled {\n    \n}',
     kind: 'widget',
     detail: 'Checkbox snippet',
     boost: 78,
@@ -273,7 +273,7 @@ class ColorSwatchWidget extends WidgetType {
     span.title = this.isToken
       ? `${this.rawText} (${this.color}) — click to pick`
       : `${this.rawText} — click to pick`;
-    span.addEventListener('mousedown', e => {
+    const openPicker = e => {
       e.preventDefault();
       e.stopPropagation();
       this.onPick?.({
@@ -284,6 +284,11 @@ class ColorSwatchWidget extends WidgetType {
         isToken: this.isToken,
         rect: span.getBoundingClientRect(),
       });
+    };
+    span.addEventListener('pointerdown', openPicker);
+    span.addEventListener('mousedown', e => {
+      e.preventDefault();
+      e.stopPropagation();
     });
     return span;
   }
@@ -295,7 +300,8 @@ class ColorSwatchWidget extends WidgetType {
 
 function buildSwatchPlugin(getColorMap, onPick) {
   const tokenRe = /\bColorToken::([A-Za-z_][A-Za-z0-9_]*)\b/g;
-  const rgbRe = /\bColor::rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)/g;
+  const rgbaRe = /\bColor::rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(\d{1,3}))?\s*\)/g;
+  const hexRe = /\bColor::hex\(\s*0x([0-9a-fA-F]{6,8})\s*\)/g;
 
   function buildDecos(view) {
     const map = getColorMap();
@@ -317,17 +323,32 @@ function buildSwatchPlugin(getColorMap, onPick) {
           });
         }
       }
-      rgbRe.lastIndex = 0;
-      while ((m = rgbRe.exec(text)) !== null) {
+      rgbaRe.lastIndex = 0;
+      while ((m = rgbaRe.exec(text)) !== null) {
         const r = Math.min(255, Number(m[1]));
         const g = Math.min(255, Number(m[2]));
         const b = Math.min(255, Number(m[3]));
-        const hex = `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+        const hasA = m[4] !== undefined;
+        const a = hasA ? Math.min(255, Number(m[4])) : 255;
+        const hex = hasA && a < 255
+          ? `#${[r, g, b, a].map(v => v.toString(16).padStart(2, '0')).join('')}`
+          : `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
         matches.push({
           pos: from + m.index,
           from: from + m.index,
           to: from + m.index + m[0].length,
           color: hex,
+          rawText: m[0],
+          isToken: false,
+        });
+      }
+      hexRe.lastIndex = 0;
+      while ((m = hexRe.exec(text)) !== null) {
+        matches.push({
+          pos: from + m.index,
+          from: from + m.index,
+          to: from + m.index + m[0].length,
+          color: `#${m[1]}`,
           rawText: m[0],
           isToken: false,
         });
@@ -521,6 +542,115 @@ function makeEditorTheme(dark) {
         textDecoration: 'underline wavy #f59e0b',
         textUnderlineOffset: '2px',
       },
+      /* Modern Studio Search & Replace Panel (replaces default CodeMirror 90s look) */
+      '.cm-panels': {
+        backgroundColor: dark ? '#16181e' : '#f8fafc',
+        color: dark ? '#e5e7eb' : '#1e293b',
+        borderColor: dark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.10)',
+      },
+      '.cm-panels-bottom': {
+        borderTop: `1px solid ${dark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.10)'}`,
+      },
+      '.cm-panel.cm-search': {
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: '6px',
+        padding: '8px 34px 8px 12px',
+        fontFamily: 'var(--font-ui, system-ui, sans-serif)',
+        fontSize: '12px',
+      },
+      '.cm-panel.cm-search br': {
+        flexBasis: '100%',
+        height: '0',
+      },
+      '.cm-panel.cm-search input.cm-textfield': {
+        height: '26px',
+        padding: '0 9px',
+        borderRadius: '7px',
+        border: `1px solid ${dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.16)'}`,
+        backgroundColor: dark ? '#0f1116' : '#ffffff',
+        color: dark ? '#f1f5f9' : '#0f172a',
+        fontFamily: 'var(--vp-font-family-mono, ui-monospace, monospace)',
+        fontSize: '11.5px',
+        outline: 'none',
+        margin: '0',
+        minWidth: '150px',
+      },
+      '.cm-panel.cm-search input.cm-textfield:focus': {
+        borderColor: dark ? '#6f82ff' : '#3452ff',
+        boxShadow: dark ? '0 0 0 2px rgba(111,130,255,0.22)' : '0 0 0 2px rgba(52,82,255,0.16)',
+      },
+      '.cm-panel.cm-search button.cm-button': {
+        height: '26px',
+        padding: '0 9px',
+        borderRadius: '7px',
+        border: `1px solid ${dark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.14)'}`,
+        backgroundImage: 'none',
+        backgroundColor: dark ? '#20232c' : '#ffffff',
+        color: dark ? '#cbd5e1' : '#334155',
+        fontFamily: 'var(--font-ui, system-ui, sans-serif)',
+        fontSize: '11.5px',
+        fontWeight: '500',
+        textTransform: 'capitalize',
+        cursor: 'pointer',
+        margin: '0',
+        transition: 'background-color 120ms ease, color 120ms ease, border-color 120ms ease',
+      },
+      '.cm-panel.cm-search button.cm-button:hover': {
+        backgroundColor: dark ? '#2a2e3a' : '#f1f5f9',
+        color: dark ? '#ffffff' : '#0f172a',
+        borderColor: dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.24)',
+      },
+      '.cm-panel.cm-search label': {
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '5px',
+        padding: '3px 7px',
+        borderRadius: '6px',
+        fontSize: '11px',
+        color: dark ? '#94a3b8' : '#64748b',
+        cursor: 'pointer',
+        margin: '0',
+        userSelect: 'none',
+      },
+      '.cm-panel.cm-search label:hover': {
+        backgroundColor: dark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)',
+        color: dark ? '#e2e8f0' : '#0f172a',
+      },
+      '.cm-panel.cm-search input[type="checkbox"]': {
+        accentColor: dark ? '#6f82ff' : '#3452ff',
+        margin: '0',
+        cursor: 'pointer',
+      },
+      '.cm-panel.cm-search button[name="close"]': {
+        position: 'absolute',
+        top: '7px',
+        right: '8px',
+        width: '24px',
+        height: '24px',
+        borderRadius: '6px',
+        color: dark ? '#94a3b8' : '#64748b',
+        fontSize: '16px',
+        lineHeight: '1',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: 'pointer',
+      },
+      '.cm-panel.cm-search button[name="close"]:hover': {
+        backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)',
+        color: dark ? '#f8fafc' : '#0f172a',
+      },
+      '.cm-searchMatch': {
+        backgroundColor: dark ? 'rgba(250, 204, 21, 0.24)' : 'rgba(250, 204, 21, 0.36)',
+        borderRadius: '2px',
+      },
+      '.cm-searchMatch-selected': {
+        backgroundColor: dark ? 'rgba(111, 130, 255, 0.44)' : 'rgba(52, 82, 255, 0.28)',
+        outline: `1px solid ${dark ? '#818cf8' : '#3452ff'}`,
+        borderRadius: '2px',
+      },
     },
     { dark },
   );
@@ -545,6 +675,79 @@ function makeSnippetApply(insertText) {
 function snippetApplyFor(entry) {
   if (entry.template) return snippet(entry.template);
   return makeSnippetApply(entry.rawInsert || entry.insert || entry.label);
+}
+
+/**
+ * Classify the cursor's structural position inside MirUI DSL:
+ * - `'props'`: inside widget `(...)` property list or `style! { ... }` at key position
+ * - `'value'`: inside widget `(...)` or `style! { ... }` after `prop:` at value position
+ * - `'block'`: inside `{ ... }` child block, function body, or top-level (NEVER suggest `prop:` keys!)
+ */
+export function detectCursorUiContext(doc, pos) {
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let inStr = false;
+
+  // Scan backwards to find the nearest enclosing unclosed delimiter
+  let opener = null;
+  let openerIdx = -1;
+  for (let i = pos - 1; i >= 0; i--) {
+    const c = doc[i];
+    if (c === '"' && doc[i - 1] !== '\\') {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (c === ')') parenDepth++;
+    else if (c === '(') {
+      if (parenDepth === 0) {
+        opener = '(';
+        openerIdx = i;
+        break;
+      }
+      parenDepth--;
+    } else if (c === '}') braceDepth++;
+    else if (c === '{') {
+      if (braceDepth === 0) {
+        opener = '{';
+        openerIdx = i;
+        break;
+      }
+      braceDepth--;
+    } else if (c === ']') bracketDepth++;
+    else if (c === '[') {
+      if (bracketDepth === 0) {
+        opener = '[';
+        openerIdx = i;
+        break;
+      }
+      bracketDepth--;
+    }
+  }
+
+  let inPropContainer = false;
+  if (opener === '(') {
+    const beforeOpen = doc.slice(Math.max(0, openerIdx - 32), openerIdx).trimEnd();
+    if (/\b[A-Z][A-Za-z0-9_]*$/.test(beforeOpen)) {
+      inPropContainer = true;
+    }
+  } else if (opener === '{') {
+    const beforeOpen = doc.slice(Math.max(0, openerIdx - 24), openerIdx).trimEnd();
+    if (/style!$/.test(beforeOpen)) {
+      inPropContainer = true;
+    }
+  }
+
+  if (!inPropContainer) return 'block';
+
+  const tail = doc.slice(openerIdx + 1, pos);
+  const lastComma = tail.lastIndexOf(',');
+  const lastNewline = tail.lastIndexOf('\n');
+  const segment = tail.slice(Math.max(lastComma, lastNewline) + 1);
+  const withoutPaths = segment.replace(/::/g, '');
+  if (withoutPaths.includes(':')) return 'value';
+  return 'props';
 }
 
 /**
@@ -657,75 +860,89 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
       return options.length ? { from, to: pos, options } : null;
     }
 
-    // 4. General identifier completions: interactive snippets ALWAYS win from the 1st char
+    // 4. General identifier completions: context-aware (`block` vs `props` vs `value`)
     const wordMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
     const prefix = wordMatch ? wordMatch[1].toLowerCase() : '';
     if (!prefix && !context.explicit) return null;
     const from = wordMatch ? pos - wordMatch[1].length : pos;
+    const uiCtx = detectCursorUiContext(doc, pos);
 
-    // 4a. Interactive multi-stop snippets first (highest priority, never overridden by catalog)
-    for (const snip of INTERACTIVE_SNIPPETS) {
-      const lbl = snip.label.toLowerCase();
-      if (prefix && !lbl.startsWith(prefix) && !lbl.includes(prefix)) continue;
-      if (seenLabels.has(lbl)) continue;
-      seenLabels.add(lbl);
-      const startsBonus = prefix && lbl.startsWith(prefix) ? 10 : 0;
-      options.push({
-        label: snip.label,
-        type: mapCompletionType(snip.kind),
-        detail: `${snip.detail} ⇥`,
-        boost: snip.boost + startsBonus,
-        apply: snippetApplyFor(snip),
-      });
+    // 4a. Interactive multi-stop snippets first (only in `'block'` context, NEVER inside widget prop lists!)
+    if (uiCtx === 'block') {
+      for (const snip of INTERACTIVE_SNIPPETS) {
+        const lbl = snip.label.toLowerCase();
+        if (prefix && !lbl.startsWith(prefix) && !lbl.includes(prefix)) continue;
+        if (seenLabels.has(lbl)) continue;
+        seenLabels.add(lbl);
+        const startsBonus = prefix && lbl.startsWith(prefix) ? 10 : 0;
+        options.push({
+          label: snip.label,
+          type: mapCompletionType(snip.kind),
+          detail: `${snip.detail} ⇥`,
+          boost: snip.boost + startsBonus,
+          apply: snippetApplyFor(snip),
+        });
+      }
     }
 
-    // 4b. Curated `mirvm-editor` contextual completions (forced from 1 char so no 1-char miss)
+    // 4b. Curated `mirvm-editor` contextual completions (filtered by UI context)
     const base = getMirvmCompletions(doc, pos, true);
     if (base?.items?.length) {
       for (let i = 0; i < base.items.length; i++) {
         const item = base.items[i];
+        // Never suggest widget `prop:` keys inside a `{ ... }` child block!
+        if (uiCtx === 'block' && item.kind === 'prop') continue;
+        // Inside widget prop key position (`Text (|)`), skip child-block widgets & event handlers
+        if (uiCtx === 'props' && (item.kind === 'widget' || item.kind === 'event' || item.kind === 'attr')) continue;
+        // Inside prop value position (`text_color: |`), skip prop keys and block widgets
+        if (uiCtx === 'value' && (item.kind === 'prop' || item.kind === 'widget' || item.kind === 'event' || item.kind === 'attr')) continue;
         const key = item.label.toLowerCase();
         if (seenLabels.has(key)) continue;
         seenLabels.add(key);
         const swatch = colorMap.get(item.label);
         const hasSnippet = item.insert && (item.insert.includes('\n') || item.insert !== item.label);
+        const ctxBoost = (uiCtx === 'props' && item.kind === 'prop') ? 75 - i : 45 - i;
         options.push({
           label: item.label,
           type: mapCompletionType(item.kind),
           detail: swatch ? `${swatch} · ${item.detail}` : (hasSnippet ? `${item.detail} ⇥` : item.detail),
-          boost: 45 - i,
+          boost: ctxBoost,
           apply: makeSnippetApply(item.insert || item.label),
         });
       }
     }
 
-    // 4c. Live `Mirui::description()` catalog fallback for any widget/prop not in curated list
+    // 4c. Live `Mirui::description()` catalog fallback (respecting UI context)
     if (catalog) {
-      for (const w of catalog.widgets || []) {
-        if (prefix && !w.name.toLowerCase().startsWith(prefix)) continue;
-        const key = w.name.toLowerCase();
-        if (seenLabels.has(key)) continue;
-        seenLabels.add(key);
-        options.push({
-          label: w.name,
-          type: 'class',
-          detail: `widget (${(w.props || []).slice(0, 3).join(', ')})`,
-          boost: 10,
-          apply: makeSnippetApply(`${w.name} ()`),
-        });
+      if (uiCtx === 'block') {
+        for (const w of catalog.widgets || []) {
+          if (prefix && !w.name.toLowerCase().startsWith(prefix)) continue;
+          const key = w.name.toLowerCase();
+          if (seenLabels.has(key)) continue;
+          seenLabels.add(key);
+          options.push({
+            label: w.name,
+            type: 'class',
+            detail: `widget (${(w.props || []).slice(0, 3).join(', ')})`,
+            boost: 10,
+            apply: makeSnippetApply(`${w.name} ()`),
+          });
+        }
       }
-      for (const p of catalog.common_props || []) {
-        if (prefix && !p.toLowerCase().startsWith(prefix)) continue;
-        const key = p.toLowerCase();
-        if (seenLabels.has(key)) continue;
-        seenLabels.add(key);
-        options.push({
-          label: p,
-          type: 'property',
-          detail: 'prop',
-          boost: 0,
-          apply: `${p}: `,
-        });
+      if (uiCtx === 'props') {
+        for (const p of catalog.common_props || []) {
+          if (prefix && !p.toLowerCase().startsWith(prefix)) continue;
+          const key = p.toLowerCase();
+          if (seenLabels.has(key)) continue;
+          seenLabels.add(key);
+          options.push({
+            label: p,
+            type: 'property',
+            detail: 'prop',
+            boost: 25,
+            apply: `${p}: `,
+          });
+        }
       }
     }
 

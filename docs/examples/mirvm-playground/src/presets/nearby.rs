@@ -382,7 +382,11 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     Column (gap: 6, padding: 6) [TabContent { tab_bar: id("nearby_tabs"), index: 2 }] {
                         Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                             Text (font_size: 11, text_color: ColorToken::OnSurface, "Sound FX")
-                            Switch (on: ${ state.launcher().sound() }) on Toggled {
+                            Switch (
+                                frame: (40, 22),
+                                off_color: ColorToken::Outline,
+                                on: ${ state.launcher().sound() }
+                            ) on Toggled {
                                 state.launcher().set_sound(event.now);
                             }
                         }

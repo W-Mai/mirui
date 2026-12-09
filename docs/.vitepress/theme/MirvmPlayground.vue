@@ -12,6 +12,7 @@ import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_w
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
 import THREE_BODY from '../../examples/mirvm-playground/src/presets/three_body.rs?raw';
 import { highlightMirvmCode } from './mirvm-editor';
+import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmInspect3D from './MirvmInspect3D.vue';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
 import {
@@ -742,7 +743,6 @@ async function boot() {
 }
 
 function compileNow() {
-  colorPicker.value = null;
   if (!playground) return;
   const next = parseJsonSafe(
     playground.compile_and_reload(source.value, bundleTheme.value),
@@ -1133,26 +1133,31 @@ async function copyShareLink() {
 
 function applyPickedColorToken(tokenName) {
   if (!colorPicker.value || !cmEditor) return;
-  cmEditor.replaceRange(colorPicker.value.from, colorPicker.value.to, `ColorToken::${tokenName}`);
-  colorPicker.value = null;
-  scheduleAutoCompile(40);
-}
-
-function applyPickedHexColor(event) {
-  if (!colorPicker.value || !cmEditor) return;
-  const hex = event.target.value;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const next = `Color::rgb(${r}, ${g}, ${b})`;
+  const next = `ColorToken::${tokenName}`;
+  const tokObj = activeColorTokens.value.find(t => t.name === tokenName);
+  const nextHex = tokObj ? (isDark.value ? tokObj.dark : tokObj.light) : colorPicker.value.color;
   cmEditor.replaceRange(colorPicker.value.from, colorPicker.value.to, next);
   colorPicker.value = {
     ...colorPicker.value,
     to: colorPicker.value.from + next.length,
+    rawText: next,
+    color: nextHex,
+    isToken: true,
+  };
+  scheduleAutoCompile(45);
+}
+
+function applyPickedColor({ rust, hex }) {
+  if (!colorPicker.value || !cmEditor) return;
+  cmEditor.replaceRange(colorPicker.value.from, colorPicker.value.to, rust);
+  colorPicker.value = {
+    ...colorPicker.value,
+    to: colorPicker.value.from + rust.length,
+    rawText: rust,
     color: hex,
     isToken: false,
   };
-  scheduleAutoCompile(80);
+  scheduleAutoCompile(65);
 }
 
 function onCanvasKeydown(e) {
@@ -1262,7 +1267,7 @@ function onGlobalPointerDown(e) {
     if (!insideMenu) presetPickerOpen.value = false;
   }
   if (colorPicker.value) {
-    const insideColor = e.target?.closest?.('.mv-color-popover');
+    const insideColor = e.target?.closest?.('.mv-color-popover') || e.target?.closest?.('.cm-mv-swatch');
     if (!insideColor) colorPicker.value = null;
   }
 }
@@ -1341,8 +1346,8 @@ onMounted(() => {
       onColorPick: info => {
         colorPicker.value = {
           ...info,
-          top: Math.min(window.innerHeight - 210, Math.max(12, info.rect.bottom + 6)),
-          left: Math.min(window.innerWidth - 240, Math.max(12, info.rect.left)),
+          top: Math.min(window.innerHeight - 404, Math.max(12, info.rect.bottom + 6)),
+          left: Math.min(window.innerWidth - 282, Math.max(12, info.rect.left)),
         };
       },
     });
@@ -2122,30 +2127,23 @@ onBeforeUnmount(() => {
       </footer>
     </section>
 
-    <!-- Inline Color Swatch Picker Popover -->
-    <div
-      v-if="colorPicker"
-      class="mv-color-popover"
-      :style="{ top: colorPicker.top + 'px', left: colorPicker.left + 'px' }"
-    >
-      <div class="mv-color-pop-head">
-        <span>ColorToken</span>
-        <input type="color" :value="colorPicker.color" @input="applyPickedHexColor" />
-        <button type="button" class="mv-pop-close" @click="colorPicker = null">×</button>
-      </div>
-      <div class="mv-color-grid">
-        <button
-          v-for="tok in activeColorTokens"
-          :key="tok.name"
-          type="button"
-          class="mv-color-opt"
-          @click="applyPickedColorToken(tok.name)"
-        >
-          <span class="mv-color-dot" :style="{ background: isDark ? tok.dark : tok.light }"></span>
-          <span>{{ tok.name }}</span>
-        </button>
-      </div>
-    </div>
+    <!-- Custom Multi-Color-Space Picker Popover (HEX / RGB / HSL / HSV / OKLCH / ColorToken) -->
+    <Transition name="mv-pop">
+      <MirvmColorPicker
+        v-if="colorPicker"
+        :color="colorPicker.color"
+        :raw-text="colorPicker.rawText"
+        :is-token="colorPicker.isToken"
+        :tokens="activeColorTokens"
+        :dark="isDark"
+        :top="colorPicker.top"
+        :left="colorPicker.left"
+        :zh="zh"
+        @pick-color="applyPickedColor"
+        @pick-token="applyPickedColorToken"
+        @close="colorPicker = null"
+      />
+    </Transition>
   </div>
 </template>
 

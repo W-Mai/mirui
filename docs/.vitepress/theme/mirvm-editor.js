@@ -212,8 +212,8 @@ const GENERAL_COMPLETIONS = [
   { label: 'PageView', insert: 'PageView (page: ${ 0 }) on CreatePage {\n    ui! { View () }\n}', kind: 'widget', detail: 'Animated page container' },
   { label: 'ProgressBar', insert: 'ProgressBar (value: ${ 0.5 })', kind: 'widget', detail: 'Progress indicator' },
   { label: 'Slider', insert: 'Slider (min: 0, max: 100, value: ${ 50 })', kind: 'widget', detail: 'Range slider' },
-  { label: 'Switch', insert: 'Switch (on: ${ true })', kind: 'widget', detail: 'Boolean switch' },
-  { label: 'Checkbox', insert: 'Checkbox (checked: ${ true })', kind: 'widget', detail: 'Checkbox' },
+  { label: 'Switch', insert: 'Switch (frame: (44, 24), off_color: ColorToken::Outline, on: ${ true })', kind: 'widget', detail: 'Boolean switch' },
+  { label: 'Checkbox', insert: 'Checkbox (frame: (20, 20), border_radius: 5, border: (ColorToken::Outline, 1), checked: ${ true })', kind: 'widget', detail: 'Checkbox' },
   { label: 'Scroll', insert: 'Scroll (gap: 6) {\n    \n}', kind: 'widget', detail: 'Scroll container' },
   { label: 'View', insert: 'View (frame: (48, 48))', kind: 'widget', detail: 'Primitive view' },
   // Macros & attributes

@@ -99,19 +99,29 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                 Column (padding: 12, gap: 10) [TabContent { tab_bar: id("lab_tabs"), index: 0 }] {
                     Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "Power Output")
-                        Switch (on: ${ state.enabled() }) on Toggled {
+                        Switch (
+                            frame: (44, 24),
+                            off_color: ColorToken::Outline,
+                            on: ${ state.enabled() }
+                        ) on Toggled {
                             state.set_enabled(event.now);
                         }
                     }
                     Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "Favorite Star")
-                        Checkbox (checked: ${ state.starred() }) on Toggled {
+                        Checkbox (
+                            frame: (20, 20),
+                            border_radius: 5,
+                            border: (ColorToken::Outline, 1),
+                            unchecked_color: ColorToken::Surface,
+                            checked: ${ state.starred() }
+                        ) on Toggled {
                             state.set_starred(event.now);
                         }
                     }
                     Slider (
                         width: Dimension::FULL,
-                        height: 22,
+                        height: 18,
                         min: Fixed::ZERO,
                         max: Fixed::from_int(100),
                         value: ${ state.level() }

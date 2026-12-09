@@ -122,7 +122,11 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
                 ) on ValueChanged {
                     state.set_speed(event.new);
                 }
-                Switch (on: ${ !state.paused() }) on Toggled {
+                Switch (
+                    frame: (42, 22),
+                    off_color: ColorToken::Outline,
+                    on: ${ !state.paused() }
+                ) on Toggled {
                     state.set_paused(!event.now);
                 }
             }

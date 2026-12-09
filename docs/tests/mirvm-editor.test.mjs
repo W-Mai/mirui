@@ -10,11 +10,23 @@ import {
   buildMirvmCompletionSource,
   computeLineDiff,
   decodeShareHash,
+  detectCursorUiContext,
   encodeShareHash,
   extractLocalEnums,
   extractModelFieldTypes,
   findSourceLineForWidget,
 } from '../.vitepress/theme/mirvm-cm.js';
+import {
+  formatRustColor,
+  hslToRgb,
+  hsvToRgb,
+  oklchToRgb,
+  parseAnyColor,
+  rgbToHex,
+  rgbToHsl,
+  rgbToHsv,
+  rgbToOklch,
+} from '../.vitepress/theme/mirvm-color.js';
 import { EditorState } from '@codemirror/state';
 import { indentUnit } from '@codemirror/language';
 import { CompletionContext } from '@codemirror/autocomplete';
@@ -224,4 +236,66 @@ test('buildMirvmCompletionSource serves interactive 4-space Button snippet from 
   const attrResult = source(new CompletionContext(attrState, attrDoc.length, false));
   expect(attrResult?.options[0]?.label).toBe('#[preview]');
   expect(typeof attrResult?.options[0]?.apply).toBe('function');
+});
+
+test('completions are context-aware: never suggest text_color inside child blocks, boost props inside (...)', () => {
+  const fakeCatalog = {
+    widgets: [{ name: 'Text', props: ['text_color', 'font_size'] }],
+    common_props: ['text_color', 'bg_color', 'gap'],
+    enums: { ColorToken: ['Primary', 'OnSurface'] },
+    color_tokens: [],
+  };
+  const source = buildMirvmCompletionSource(() => fakeCatalog, () => true);
+
+  // 1. Inside child block `{ ... }`: typing `text` MUST NOT offer `text_color`!
+  const blockDoc = 'Column (gap: 8) {\n    Text (font_size: 30, "A")\n    text\n}';
+  const blockPos = blockDoc.indexOf('\n    text') + '\n    text'.length;
+  expect(detectCursorUiContext(blockDoc, blockPos)).toBe('block');
+  const blockRes = source(new CompletionContext(EditorState.create({ doc: blockDoc }), blockPos, false));
+  const blockLabels = blockRes?.options.map(o => o.label) ?? [];
+  expect(blockLabels).toContain('Text');
+  expect(blockLabels).not.toContain('text_color');
+
+  // 2. Inside widget props `Text (font_size: 30, text|)`: MUST offer `text_color`, NOT `Text` widget!
+  const propDoc = 'Column (gap: 8) {\n    Text (font_size: 30, text)\n}';
+  const propPos = propDoc.indexOf(', text') + ', text'.length;
+  expect(detectCursorUiContext(propDoc, propPos)).toBe('props');
+  const propRes = source(new CompletionContext(EditorState.create({ doc: propDoc }), propPos, false));
+  const propLabels = propRes?.options.map(o => o.label) ?? [];
+  expect(propLabels).toContain('text_color');
+  expect(propLabels).not.toContain('Text');
+
+  // 3. Inside prop value `Text (text_color: Col|)`: MUST offer `ColorToken`, NOT `Column` widget!
+  const valDoc = 'Column (gap: 8) {\n    Text (text_color: Col)\n}';
+  const valPos = valDoc.indexOf(': Col') + ': Col'.length;
+  expect(detectCursorUiContext(valDoc, valPos)).toBe('value');
+  const valRes = source(new CompletionContext(EditorState.create({ doc: valDoc }), valPos, false));
+  const valLabels = valRes?.options.map(o => o.label) ?? [];
+  expect(valLabels).toContain('ColorToken');
+  expect(valLabels).not.toContain('Column');
+});
+
+test('mirvm-color parses HEX/RGB/HSL/HSV/OKLCH/Rust formats and round-trips accurately', () => {
+  expect(parseAnyColor('#3452ff')).toEqual({ r: 52, g: 82, b: 255, a: 255 });
+  expect(parseAnyColor('#f0a')).toEqual({ r: 255, g: 0, b: 170, a: 255 });
+  expect(parseAnyColor('rgb(52, 82, 255)')).toEqual({ r: 52, g: 82, b: 255, a: 255 });
+  expect(parseAnyColor('Color::rgba(52, 82, 255, 128)')).toEqual({ r: 52, g: 82, b: 255, a: 128 });
+  expect(formatRustColor({ r: 52, g: 82, b: 255, a: 255 })).toBe('Color::rgb(52, 82, 255)');
+  expect(formatRustColor({ r: 52, g: 82, b: 255, a: 128 })).toBe('Color::rgba(52, 82, 255, 128)');
+
+  // HSL, HSV, OKLCH round-trip within ±2 channel tolerance
+  const base = { r: 64, g: 142, b: 230, a: 255 };
+  for (const rt of [
+    hslToRgb(rgbToHsl(base)),
+    hsvToRgb(rgbToHsv(base)),
+    oklchToRgb(rgbToOklch(base)),
+  ]) {
+    expect(Math.abs(rt.r - base.r)).toBeLessThanOrEqual(2);
+    expect(Math.abs(rt.g - base.g)).toBeLessThanOrEqual(2);
+    expect(Math.abs(rt.b - base.b)).toBeLessThanOrEqual(2);
+  }
+  expect(rgbToHex({ r: 52, g: 82, b: 255, a: 255 })).toBe('#3452ff');
+  expect(parseAnyColor('oklch(0.62 0.19 255)')).not.toBeNull();
+  expect(parseAnyColor('hsl(231, 100%, 60%)')).not.toBeNull();
+  expect(parseAnyColor('hsv(231, 80%, 100%)')).not.toBeNull();
 });
