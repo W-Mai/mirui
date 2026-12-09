@@ -1549,6 +1549,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
             depth: 0,
             max_depth: 0,
             local_off: Default::default(),
+            slot_ranges: Default::default(),
             next_local: std::cell::Cell::new(u32::from(params)),
             loops: Vec::new(),
             reachable: true,
@@ -1616,6 +1617,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
             depth: 0,
             max_depth: 0,
             local_off: std::cell::RefCell::new(local_off),
+            slot_ranges: Default::default(),
             next_local: std::cell::Cell::new(u32::from(params)),
             loops: Vec::new(),
             reachable: true,
@@ -1630,11 +1632,17 @@ impl<'m, 'p> FnCx<'m, 'p> {
         })
     }
 
-    fn finish(self, name: String, source: FnId, flags: u16, param_slots: u16) -> R<CodegenFn> {
+    fn finish(mut self, name: String, source: FnId, flags: u16, param_slots: u16) -> R<CodegenFn> {
         let local_slots = u16::try_from(self.next_local.get())
             .map_err(|_| "more than 65535 local slots".to_string())?;
         let max_stack =
             u16::try_from(self.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+        super::super::peephole::optimize(
+            &mut self.code,
+            local_slots,
+            param_slots,
+            &self.slot_ranges.borrow(),
+        );
         Ok(CodegenFn {
             name,
             source,

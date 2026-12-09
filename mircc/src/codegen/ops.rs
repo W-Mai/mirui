@@ -116,6 +116,7 @@ pub fn inst_text(inst: Inst) -> String {
             kind_str(aux & 15)
         ),
         Op::Cast => format!("Cast {} -> {}", kind_str(aux >> 4), kind_str(aux & 15)),
+        Op::LoadLocal | Op::StoreLocal => format!("{:?} @{aux}", inst.op),
         Op::LoadSlots | Op::StoreSlots | Op::ConstLoad | Op::RefLoad | Op::RefStore => {
             format!("{:?} {aux} @{imm}", inst.op)
         }

@@ -219,7 +219,7 @@ fn i32_add() {
     assert_eq!(f.flags, SCOPED_STRINGS);
     assert_eq!(
         listing(&m, "add"),
-        ["LoadSlots 1 @0", "LoadSlots 1 @1", "Arith add i32", "Ret"]
+        ["LoadLocal @0", "LoadLocal @1", "Arith add i32", "Ret"]
     );
 }
 
@@ -235,7 +235,7 @@ fn u8_and_i64_arithmetic() {
     ]));
     assert_eq!(
         listing(&m, "u8"),
-        ["LoadSlots 1 @0", "PushConst u32 200", "Arith add u8", "Ret"]
+        ["LoadLocal @0", "PushConst u32 200", "Arith add u8", "Ret"]
     );
     assert_eq!(
         listing(&m, "i64"),
@@ -263,7 +263,7 @@ fn casts_and_compare() {
     let body = bin(BinOp::Lt, cast, int(3, I64));
     let m = gen_verified(&program(vec![func("f", vec![U8], 1, Ty::Bool, body)]));
     let l = listing(&m, "f");
-    assert_eq!(&l[..2], ["LoadSlots 1 @0", "Cast u8 -> i64"]);
+    assert_eq!(&l[..2], ["LoadLocal @0", "Cast u8 -> i64"]);
     assert!(l.contains(&"Cmp lt i64".to_string()), "{l:?}");
 }
 
@@ -311,7 +311,7 @@ fn struct_fields() {
     assert_eq!(listing(&m, "get"), ["LoadSlots 2 @1", "Ret"]);
     assert_eq!(
         listing(&m, "set"),
-        ["PushSmallI32 5", "StoreSlots 1 @0", "LoadSlots 3 @0", "Ret"]
+        ["PushSmallI32 5", "StoreLocal @0", "LoadSlots 3 @0", "Ret"]
     );
     assert_eq!(
         listing(&m, "make"),
@@ -334,8 +334,8 @@ fn field_through_reference() {
     assert_eq!(
         listing(&m, "bump"),
         [
-            "LoadSlots 1 @0",
-            "DupSlots 1",
+            "LoadLocal @0",
+            "Dup",
             "RefLoad 1 @0",
             "PushSmallI32 1",
             "Arith add i32",
@@ -401,16 +401,16 @@ fn enum_match() {
     assert_eq!(
         &l[..6],
         [
-            "LoadSlots 1 @0",
+            "LoadLocal @0",
             "PushConst u32 1",
             "Cmp eq u32",
-            "JumpIfFalse 8",
-            "LoadSlots 1 @1",
-            "StoreSlots 1 @3",
+            "JumpIfFalse 6",
+            "LoadLocal @1",
+            "Jump 23",
         ]
     );
     // Rect fields at offsets 1 and 2, guard, wildcard arm, no trap (exhaustive).
-    assert!(l.contains(&"LoadSlots 1 @2".to_string()));
+    assert!(l.contains(&"LoadLocal @2".to_string()));
     assert!(l.contains(&"Cmp gt i32".to_string()));
     assert!(!l.iter().any(|x| x.starts_with("Trap")), "{l:?}");
 }
@@ -516,22 +516,18 @@ fn loop_with_break_value() {
         listing(&m, "count"),
         [
             "PushSmallI32 0",
-            "StoreSlots 1 @0",
-            "LoadSlots 1 @0",
+            "StoreLocal @0",
+            "LoadLocal @0",
             "PushSmallI32 1",
             "Arith add i32",
-            "StoreSlots 1 @0",
-            "LoadSlots 1 @0",
+            "StoreLocal @0",
+            "LoadLocal @0",
             "PushSmallI32 10",
             "Cmp eq i32",
-            "JumpIfFalse 15",
-            "LoadSlots 1 @0",
+            "JumpIfFalse 2",
+            "LoadLocal @0",
             "PushSmallI32 2",
             "Arith mul i32",
-            "StoreSlots 1 @1",
-            "Jump 16",
-            "Jump 2",
-            "LoadSlots 1 @1",
             "Ret"
         ]
     );
@@ -650,13 +646,13 @@ fn array_index() {
         listing(&m, "dynamic"),
         [
             "LocalRef 0",
-            "LoadSlots 1 @4",
+            "LoadLocal @4",
             "IndexRef elem=1 len=4",
             "RefLoad 1 @0",
             "Ret"
         ]
     );
-    assert_eq!(listing(&m, "fixed"), ["LoadSlots 1 @2", "Ret"]);
+    assert_eq!(listing(&m, "fixed"), ["LoadLocal @2", "Ret"]);
     assert_eq!(listing(&m, "len"), ["PushConst u32 4", "Ret"]);
 }
 
@@ -708,7 +704,7 @@ fn slices() {
         listing(&m, "at"),
         [
             "LoadSlots 2 @0",
-            "LoadSlots 1 @2",
+            "LoadLocal @2",
             "IndexRefDyn elem=1",
             "RefLoad 1 @0",
             "Ret"
@@ -716,7 +712,7 @@ fn slices() {
     );
     assert_eq!(
         listing(&m, "unsize"),
-        ["LoadSlots 1 @0", "PushConst u32 4", "Ret"]
+        ["LoadLocal @0", "PushConst u32 4", "Ret"]
     );
 }
 
@@ -765,7 +761,7 @@ fn consts_and_statics() {
         listing(&m, "s"),
         [
             "ConstRef 0",
-            "LoadSlots 1 @0",
+            "LoadLocal @0",
             "IndexRef elem=2 len=2",
             "RefLoad 2 @0",
             "Ret"
@@ -810,7 +806,7 @@ fn let_else_and_tuple_destructure() {
     );
     let m = gen_verified(&program(vec![func("f", vec![opt, I32, I32], 1, I32, body)]));
     let l = listing(&m, "f");
-    assert!(l.contains(&"LoadSlots 1 @2".to_string()), "{l:?}");
+    assert!(l.contains(&"LoadLocal @2".to_string()), "{l:?}");
     assert_eq!(l.iter().filter(|x| *x == "Ret").count(), 2);
 }
 
@@ -846,9 +842,9 @@ fn logic_and_if() {
     assert_eq!(
         listing(&m, "f"),
         [
-            "LoadSlots 1 @0",
+            "LoadLocal @0",
             "JumpIfFalse 5",
-            "LoadSlots 1 @1",
+            "LoadLocal @1",
             "Not",
             "Jump 6",
             "PushFalse",
@@ -887,7 +883,7 @@ fn intrinsics_and_natives() {
     let id = super::intrinsics::intrinsic_id("f32::sqrt").unwrap();
     assert_eq!(l[0], "PushConst f32 2");
     assert_eq!(l[1], format!("NativeCall lang#{id} (1 -> 1)"));
-    assert_eq!(listing(&m, "strlen"), ["LoadSlots 1 @0", "StrLen", "Ret"]);
+    assert_eq!(listing(&m, "strlen"), ["LoadLocal @0", "StrLen", "Ret"]);
     assert_eq!(listing(&m, "lit"), ["PushConst str \"hi\"", "Ret"]);
 
     let bad = func(

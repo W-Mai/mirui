@@ -141,6 +141,9 @@ pub(super) struct FnCx<'m, 'p> {
     /// Each local's first slot; `u16::MAX` until a compose frame's local
     /// is first used, when it gets its slots.
     local_off: std::cell::RefCell<Vec<u16>>,
+    /// Allocated `(start, len)` ranges for locals and compiler temporaries,
+    /// used by the peephole pass to bound `LocalRef` aliasing precisely.
+    slot_ranges: std::cell::RefCell<Vec<(u16, u16)>>,
     next_local: std::cell::Cell<u32>,
     loops: Vec<LoopCx>,
     /// Whether the next emitted instruction can execute.
@@ -205,9 +208,11 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     order.extend(non_params);
     let mut param_slots = 0u32;
     let mut dyn_scratch = None;
+    let mut slot_ranges = Vec::with_capacity(order.len() + 1);
     for (n, l) in order.iter().enumerate() {
         if n == body.params.len() && m.has_dynamic_models() && next < 127 {
             dyn_scratch = Some(next as u16);
+            slot_ranges.push((next as u16, 1));
             next += 1;
         }
         let decl = body
@@ -219,8 +224,11 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         } else {
             u32::from(m.slots(&decl.ty)?)
         };
-        local_off[l.0 as usize] =
-            u16::try_from(next).map_err(|_| "more than 65535 local slots".to_string())?;
+        let off = u16::try_from(next).map_err(|_| "more than 65535 local slots".to_string())?;
+        local_off[l.0 as usize] = off;
+        if s > 0 {
+            slot_ranges.push((off, s as u16));
+        }
         next += s;
         if n < body.params.len() {
             param_slots += s;
@@ -228,6 +236,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     }
     if dyn_scratch.is_none() && m.has_dynamic_models() && next < 127 {
         dyn_scratch = Some(next as u16);
+        slot_ranges.push((next as u16, 1));
         next += 1;
     }
     let ret_slots = m.slots(&def.ret)?;
@@ -237,6 +246,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         depth: 0,
         max_depth: 0,
         local_off: std::cell::RefCell::new(local_off),
+        slot_ranges: std::cell::RefCell::new(slot_ranges),
         next_local: std::cell::Cell::new(next),
         loops: Vec::new(),
         reachable: true,
@@ -257,11 +267,18 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         .map_err(|_| "more than 65535 local slots".to_string())?;
     let max_stack =
         u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+    let param_slots = u16::try_from(param_slots).map_err(|_| "too many parameter slots")?;
+    super::peephole::optimize(
+        &mut cx.code,
+        local_slots,
+        param_slots,
+        &cx.slot_ranges.borrow(),
+    );
     Ok(CodegenFn {
         name: def.name.clone(),
         source: id,
         flags: SCOPED_STRINGS,
-        param_slots: u16::try_from(param_slots).map_err(|_| "too many parameter slots")?,
+        param_slots,
         ret_slots,
         local_slots,
         max_stack,
@@ -289,6 +306,7 @@ pub(super) fn compile_role_entry(
         depth: 0,
         max_depth: 0,
         local_off: Default::default(),
+        slot_ranges: Default::default(),
         next_local: std::cell::Cell::new(u32::from(arity)),
         loops: Vec::new(),
         reachable: true,
@@ -319,6 +337,7 @@ pub(super) fn compile_role_entry(
         .map_err(|_| "more than 65535 local slots".to_string())?;
     let max_stack =
         u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+    super::peephole::optimize(&mut cx.code, local_slots, arity, &cx.slot_ranges.borrow());
     Ok(CodegenFn {
         name,
         source: id,
@@ -352,6 +371,7 @@ pub(super) fn compile_model_init(
         depth: 0,
         max_depth: 0,
         local_off: Default::default(),
+        slot_ranges: Default::default(),
         next_local: Default::default(),
         loops: Vec::new(),
         reachable: true,
@@ -418,6 +438,7 @@ pub(super) fn compile_model_init(
         .map_err(|_| "more than 65535 local slots".to_string())?;
     let max_stack =
         u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+    super::peephole::optimize(&mut cx.code, local_slots, 0, &cx.slot_ranges.borrow());
     let name = format!("{}#init", cx.m.adt_name(adt));
     Ok(CodegenFn {
         name,
@@ -486,6 +507,9 @@ impl FnCx<'_, '_> {
     pub fn alloc_temp(&mut self, slots: u16) -> R<u16> {
         let next = self.next_local.get();
         let o = u16::try_from(next).map_err(|_| "more than 65535 local slots")?;
+        if slots > 0 {
+            self.slot_ranges.borrow_mut().push((o, slots));
+        }
         self.next_local.set(next + u32::from(slots));
         Ok(o)
     }
@@ -497,8 +521,12 @@ impl FnCx<'_, '_> {
         let o = offsets.get_mut(id.0 as usize).ok_or_else(unknown)?;
         if *o == u16::MAX {
             let next = self.next_local.get();
+            let s = self.m.slots(t)?;
             *o = u16::try_from(next).map_err(|_| "more than 65535 local slots")?;
-            self.next_local.set(next + u32::from(self.m.slots(t)?));
+            if s > 0 {
+                self.slot_ranges.borrow_mut().push((*o, s));
+            }
+            self.next_local.set(next + u32::from(s));
         }
         Ok((*o, t))
     }
@@ -556,7 +584,11 @@ impl FnCx<'_, '_> {
     pub fn pop_slots(&mut self, mut n: u32) -> R {
         while n > 0 {
             let c = n.min(255);
-            self.emit(Inst::new(Op::PopSlots, c as u8, 0), c, 0)?;
+            if c == 1 {
+                self.emit(Inst::op(Op::Pop), 1, 0)?;
+            } else {
+                self.emit(Inst::new(Op::PopSlots, c as u8, 0), c, 0)?;
+            }
             n -= c;
         }
         Ok(())
@@ -565,7 +597,11 @@ impl FnCx<'_, '_> {
     pub fn load_local(&mut self, mut o: u16, mut n: u16) -> R {
         while n > 0 {
             let c = n.min(255);
-            self.emit(Inst::new(Op::LoadSlots, c as u8, o), 0, u32::from(c))?;
+            if c == 1 && o <= u16::from(u8::MAX) {
+                self.emit(Inst::new(Op::LoadLocal, o as u8, 0), 0, 1)?;
+            } else {
+                self.emit(Inst::new(Op::LoadSlots, c as u8, o), 0, u32::from(c))?;
+            }
             o += c;
             n -= c;
         }
@@ -578,11 +614,12 @@ impl FnCx<'_, '_> {
         while rest > 0 {
             let c = if rest % 255 == 0 { 255 } else { rest % 255 };
             rest -= c;
-            self.emit(
-                Inst::new(Op::StoreSlots, c as u8, o + rest),
-                u32::from(c),
-                0,
-            )?;
+            let slot = o + rest;
+            if c == 1 && slot <= u16::from(u8::MAX) {
+                self.emit(Inst::new(Op::StoreLocal, slot as u8, 0), 1, 0)?;
+            } else {
+                self.emit(Inst::new(Op::StoreSlots, c as u8, slot), u32::from(c), 0)?;
+            }
         }
         Ok(())
     }
@@ -1241,10 +1278,34 @@ impl FnCx<'_, '_> {
             ExprKind::Repeat(x, count) if *count > 0 => {
                 let n = self.slots(&x.ty)?;
                 self.expr_into(x, off)?;
-                for i in 1..*count {
-                    let i = u16::try_from(i).map_err(|_| "array too long")?;
-                    self.load_local(off, n)?;
-                    self.store_local(at(off, i.checked_mul(n).ok_or("array too long")?)?, n)?;
+                if n == 0 || *count == 1 {
+                    return Ok(());
+                }
+                let total_slots = u16::try_from(*count)
+                    .ok()
+                    .and_then(|c| c.checked_mul(n))
+                    .ok_or("array too long")?;
+                // Copy via doubling chunks bounded by remaining stack headroom so
+                // large repeat initializers like `[0; 256]` emit O(count / chunk)
+                // bulk copies without exceeding `MAX_STACK_DEPTH`.
+                let max_chunk = (mirvm::format::MAX_STACK_DEPTH as u32)
+                    .saturating_sub(self.depth)
+                    .min(32) as u16;
+                if n <= max_chunk {
+                    let mut filled = n;
+                    while filled < total_slots {
+                        let remaining = total_slots - filled;
+                        let chunk = filled.min(remaining).min(max_chunk);
+                        self.load_local(off, chunk)?;
+                        self.store_local(at(off, filled)?, chunk)?;
+                        filled += chunk;
+                    }
+                } else {
+                    for i in 1..*count {
+                        let i = u16::try_from(i).map_err(|_| "array too long")?;
+                        self.load_local(off, n)?;
+                        self.store_local(at(off, i.checked_mul(n).ok_or("array too long")?)?, n)?;
+                    }
                 }
                 Ok(())
             }
@@ -1474,11 +1535,12 @@ impl FnCx<'_, '_> {
                 if n > 0 {
                     let c = u8_count(n)?;
                     for _ in 1..*count {
-                        self.emit(
-                            Inst::new(Op::DupSlots, c, 0),
-                            u32::from(n),
-                            2 * u32::from(n),
-                        )?;
+                        let inst = if c == 1 {
+                            Inst::op(Op::Dup)
+                        } else {
+                            Inst::new(Op::DupSlots, c, 0)
+                        };
+                        self.emit(inst, u32::from(n), 2 * u32::from(n))?;
                     }
                 }
                 Ok(())
@@ -1493,7 +1555,7 @@ impl FnCx<'_, '_> {
                 self.emit(Inst::new(Op::VecNew, aux, elem), 0, 1)?;
                 for x in xs {
                     let n = self.slots(&x.ty)?;
-                    self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
+                    self.emit(Inst::op(Op::Dup), 1, 2)?;
                     self.expr_n(x, n)?;
                     self.intrinsic("vec::push_handle", 1 + n, 0)?;
                 }
@@ -1781,7 +1843,7 @@ impl FnCx<'_, '_> {
         let n = k.slots();
         let p = self.place_mut(lhs)?;
         if let Place::Ref(_) = p {
-            self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
+            self.emit(Inst::op(Op::Dup), 1, 2)?;
         }
         self.load(p, n, 0)?;
         let aop = match op {
@@ -2264,7 +2326,7 @@ impl FnCx<'_, '_> {
             return Ok(());
         }
         if write_back && let Place::Ref(_) = p {
-            self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
+            self.emit(Inst::op(Op::Dup), 1, 2)?;
         }
         self.load(p, n, 0)?;
         let mut params = u32::from(n);

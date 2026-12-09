@@ -17,6 +17,7 @@ mod func;
 pub mod intrinsics;
 pub mod ops;
 mod pat;
+mod peephole;
 #[cfg(test)]
 mod tests;
 
