@@ -101,10 +101,13 @@ impl GraphCapacity {
     }
 }
 
+const NO_FREE_SLOT: u32 = u32::MAX;
+
 #[derive(Clone, Copy)]
 struct SourceNode {
     generation: u32,
     live: bool,
+    next_free: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +118,7 @@ struct ConsumerNode {
     target: Subscriber,
     automatic: bool,
     // Zero proves empty; values above the inline capacity require a full scan.
+    // When `!live`, `dependency_slots[0]` stores the intrusive free-list `next` link.
     dependency_count: u8,
     dependency_slots: [u32; 2],
 }
@@ -124,6 +128,9 @@ struct BitGraph {
     consumers: Vec<ConsumerNode>,
     rows: Vec<u64>,
     pending: VecDeque<SlotId>,
+    free_source_head: u32,
+    free_consumer_head: u32,
+    free_consumer_count: usize,
     source_limit: usize,
     consumer_limit: usize,
     words_per_row: usize,
@@ -171,6 +178,9 @@ impl BitGraph {
             consumers: Vec::new(),
             rows: Vec::new(),
             pending: VecDeque::new(),
+            free_source_head: NO_FREE_SLOT,
+            free_consumer_head: NO_FREE_SLOT,
+            free_consumer_count: 0,
             source_limit: 0,
             consumer_limit: 0,
             words_per_row: 0,
@@ -286,42 +296,40 @@ impl BitGraph {
         self.words_per_row = growth.words_per_row;
     }
 
+    #[inline]
     fn can_add_source(&self) -> bool {
-        self.sources
-            .iter()
-            .any(|node| !node.live && node.generation < u32::MAX)
-            || self.sources.len() < self.source_limit
+        self.free_source_head != NO_FREE_SLOT || self.sources.len() < self.source_limit
     }
 
+    #[inline]
     fn can_add_consumer(&self) -> bool {
-        self.consumers
-            .iter()
-            .any(|node| !node.live && node.generation < u32::MAX)
-            || self.consumers.len() < self.consumer_limit
+        self.free_consumer_head != NO_FREE_SLOT || self.consumers.len() < self.consumer_limit
     }
 
+    #[inline]
     fn available_consumer_slots(&self) -> usize {
-        self.consumers
-            .iter()
-            .filter(|node| !node.live && node.generation < u32::MAX)
-            .count()
-            + self.consumer_limit
-            - self.consumers.len()
+        self.free_consumer_count + (self.consumer_limit - self.consumers.len())
     }
 
     fn add_source(&mut self, partition: PartitionKey) -> Result<SlotId, GraphError> {
-        let id = if let Some((slot, node)) = self
-            .sources
-            .iter_mut()
-            .enumerate()
-            .find(|(_, node)| !node.live && node.generation < u32::MAX)
-        {
-            node.generation += 1;
-            node.live = true;
-            SlotId {
-                slot: slot as u32,
-                generation: node.generation,
+        let mut reused = None;
+        while self.free_source_head != NO_FREE_SLOT {
+            let slot = self.free_source_head;
+            let node = &mut self.sources[slot as usize];
+            self.free_source_head = node.next_free;
+            node.next_free = NO_FREE_SLOT;
+            if !node.live && node.generation < u32::MAX {
+                node.generation += 1;
+                node.live = true;
+                reused = Some(SlotId {
+                    slot,
+                    generation: node.generation,
+                });
+                break;
             }
+        }
+        let id = if let Some(id) = reused {
+            id
         } else {
             if self.sources.len() == self.source_limit {
                 return Err(GraphError::Full {
@@ -334,6 +342,7 @@ impl BitGraph {
             self.sources.push(SourceNode {
                 generation: 1,
                 live: true,
+                next_free: NO_FREE_SLOT,
             });
             SlotId {
                 slot,
@@ -350,25 +359,32 @@ impl BitGraph {
         target: Subscriber,
         automatic: bool,
     ) -> Result<SlotId, GraphError> {
-        let id = if let Some((slot, node)) = self
-            .consumers
-            .iter_mut()
-            .enumerate()
-            .find(|(_, node)| !node.live && node.generation < u32::MAX)
-        {
-            node.generation += 1;
-            node.live = true;
-            node.pending = false;
-            node.target = target;
-            node.automatic = automatic;
-            debug_assert_eq!(
-                node.dependency_count, 0,
-                "removed consumers have empty columns"
-            );
-            SlotId {
-                slot: slot as u32,
-                generation: node.generation,
+        let mut reused = None;
+        while self.free_consumer_head != NO_FREE_SLOT {
+            let slot = self.free_consumer_head;
+            let node = &mut self.consumers[slot as usize];
+            self.free_consumer_head = node.dependency_slots[0];
+            node.dependency_slots[0] = 0;
+            self.free_consumer_count = self.free_consumer_count.saturating_sub(1);
+            if !node.live && node.generation < u32::MAX {
+                node.generation += 1;
+                node.live = true;
+                node.pending = false;
+                node.target = target;
+                node.automatic = automatic;
+                debug_assert_eq!(
+                    node.dependency_count, 0,
+                    "removed consumers have empty columns"
+                );
+                reused = Some(SlotId {
+                    slot,
+                    generation: node.generation,
+                });
+                break;
             }
+        }
+        let id = if let Some(id) = reused {
+            id
         } else {
             if self.consumers.len() == self.consumer_limit {
                 return Err(GraphError::Full {
@@ -412,7 +428,14 @@ impl BitGraph {
         if !self.source_is_live(id) {
             return Err(GraphError::StaleSource);
         }
-        self.sources[id.slot as usize].live = false;
+        let node = &mut self.sources[id.slot as usize];
+        node.live = false;
+        if node.generation < u32::MAX {
+            node.next_free = self.free_source_head;
+            self.free_source_head = id.slot;
+        } else {
+            node.next_free = NO_FREE_SLOT;
+        }
         self.row_mut(id.slot as usize).fill(0);
         Ok(())
     }
@@ -439,6 +462,13 @@ impl BitGraph {
         let node = &mut self.consumers[id.slot as usize];
         node.live = false;
         node.pending = false;
+        if node.generation < u32::MAX {
+            node.dependency_slots[0] = self.free_consumer_head;
+            self.free_consumer_head = id.slot;
+            self.free_consumer_count += 1;
+        } else {
+            node.dependency_slots[0] = NO_FREE_SLOT;
+        }
         self.pending.retain(|queued| *queued != id);
         Ok(())
     }

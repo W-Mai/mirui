@@ -1,4 +1,4 @@
-use super::{Entry, ModelList};
+use super::{Entry, FREE_DIRTY, ModelList, SlotState};
 use crate::core::model::{
     CollectionError, CollectionLoadError, Model, OwnedModel, collection::collect_input,
 };
@@ -52,7 +52,7 @@ impl<M: Model> ModelList<M> {
         value: M,
         merge: &mut impl FnMut(&mut M, M) -> M::Change,
     ) -> super::ModelItemId {
-        if let Some(position) = self.slots[slot].position {
+        if let Some(position) = self.slots[slot].position() {
             let storage = self.entries[position].value.storage_mut();
             storage.update(|current| merge(current, value));
         } else {
@@ -67,7 +67,8 @@ impl<M: Model> ModelList<M> {
             }
             let position = self.len();
             self.entries.push(Entry { slot, value });
-            self.slots[slot].position = Some(position);
+            self.slots[slot].state = SlotState::Occupied(position);
+            self.free_head = FREE_DIRTY;
             self.changed();
         }
         self.id(slot)
@@ -120,7 +121,7 @@ impl<M: Model> ModelList<M> {
         keep.resize(self.len(), false);
         for slot in matches {
             if let Some(slot) = slot {
-                let position = self.slots[slot].position.expect("active matched slot");
+                let position = self.slots[slot].position().expect("active matched slot");
                 assert!(!keep[position], "duplicate matched model slot");
                 keep[position] = true;
             }
@@ -131,7 +132,7 @@ impl<M: Model> ModelList<M> {
             if self
                 .slots
                 .get(index)
-                .and_then(|slot| slot.position)
+                .and_then(|slot| slot.position())
                 .is_some_and(|position| keep[position])
             {
                 return false;

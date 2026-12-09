@@ -62,7 +62,7 @@ impl crate::val::IntoVal for ModelSlotId {
 pub struct DynamicField {
     pub name: String,
     pub value: Val,
-    pub signal: Signal<u32>,
+    pub signal: Option<Signal<u32>>,
     pub observed: bool,
     pub schema_flags: u16,
 }
@@ -91,7 +91,7 @@ impl DynPublish {
         signals.extend(
             fields
                 .iter()
-                .map(|field| field.observed.then(|| field.signal.clone())),
+                .map(|field| field.observed.then(|| field.signal.clone()).flatten()),
         );
         let mut overflow = self.dirty_overflow.borrow_mut();
         overflow.clear();
@@ -201,11 +201,12 @@ impl DynamicModelSlot {
     ) -> Self {
         let mut fields = Vec::with_capacity(initial_fields.len());
         for &(fname, value, schema_flags) in initial_fields {
+            let observed = (schema_flags & ModelFieldSchema::FLAG_OBSERVED) != 0;
             fields.push(DynamicField {
                 name: String::from(fname),
                 value,
-                signal: Signal::new(0),
-                observed: (schema_flags & ModelFieldSchema::FLAG_OBSERVED) != 0,
+                signal: observed.then(|| Signal::new(0)),
+                observed,
                 schema_flags,
             });
         }
@@ -249,8 +250,10 @@ impl DynamicModelSlot {
             .fields
             .get(usize::from(index))
             .ok_or(VmError::InvalidField { index })?;
-        if field.observed {
-            let _ = field.signal.get();
+        if field.observed
+            && let Some(signal) = &field.signal
+        {
+            let _ = signal.get();
         }
         Ok(field.value)
     }
@@ -329,6 +332,11 @@ impl DynamicModelSlot {
                 let mut existing = old.swap_remove(pos);
                 existing.observed = observed;
                 existing.schema_flags = new_flags;
+                if observed {
+                    existing.signal.get_or_insert_with(|| Signal::new(0));
+                } else {
+                    existing.signal = None;
+                }
                 if let Some(remapped) =
                     remap_model_value(existing.value, default_val, old_view, new_view)
                 {
@@ -342,7 +350,7 @@ impl DynamicModelSlot {
                 migrated.push(DynamicField {
                     name: String::from(fname),
                     value: default_val,
-                    signal: Signal::new(0),
+                    signal: observed.then(|| Signal::new(0)),
                     observed,
                     schema_flags: new_flags,
                 });

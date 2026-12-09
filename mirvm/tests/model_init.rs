@@ -75,7 +75,13 @@ fn slots(world: &World, id: ModuleId) -> Vec<ModelSlotId> {
 fn field(world: &World, slot: ModelSlotId) -> (Val, u32) {
     let rt = world.resource::<VmRuntime>().unwrap();
     let field = &rt.get_model_slot(slot).unwrap().fields[0];
-    (field.value, field.signal.get_untracked())
+    (
+        field.value,
+        field
+            .signal
+            .as_ref()
+            .map_or(0, mirui::prelude::Signal::get_untracked),
+    )
 }
 
 #[test]
@@ -212,7 +218,13 @@ fn with_new_field(traps: bool) -> Module {
 fn field_at(world: &World, slot: ModelSlotId, index: usize) -> (Val, u32) {
     let rt = world.resource::<VmRuntime>().unwrap();
     let field = &rt.get_model_slot(slot).unwrap().fields[index];
-    (field.value, field.signal.get_untracked())
+    (
+        field.value,
+        field
+            .signal
+            .as_ref()
+            .map_or(0, mirui::prelude::Signal::get_untracked),
+    )
 }
 
 #[test]

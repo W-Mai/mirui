@@ -1,4 +1,4 @@
-use super::{Entry, ModelList, Slot, state::PreparedBinding};
+use super::{Entry, FREE_DIRTY, ModelList, Slot, SlotState, state::PreparedBinding};
 use crate::core::model::{CollectionError, CollectionLoadError, Model, collection::collect_input};
 
 pub(in crate::core::model) struct PreparedLoad<M: Model> {
@@ -87,13 +87,14 @@ impl<M: Model> PreparedLoad<M> {
             let (index, slot) = available.next().expect("preflighted model slot");
             *slot = Slot {
                 generation: slot.generation + 1,
-                position: Some(position),
+                state: SlotState::Occupied(position),
             };
             replacement.entries.push(Entry {
                 slot: index,
                 value: value.into(),
             });
         }
+        replacement.free_head = FREE_DIRTY;
         if let Some(binding) = &mut self.binding {
             binding.prepare(&mut replacement);
         }

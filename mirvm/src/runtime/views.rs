@@ -116,7 +116,7 @@ fn observe(world: &World, entity: Entity, bindings: &mut ViewObservationBindings
             .and_then(|slot_id| rt.get_model_slot(slot_id))
             .and_then(|slot| slot.fields.get(usize::from(watch.field)))
             .filter(|field| field.observed)
-            .map(|field| &field.signal);
+            .and_then(|field| field.signal.as_ref());
         bindings.watch_signal_value(world, entity, signal);
     }
 }

@@ -12,9 +12,28 @@ mod registered;
 mod state;
 pub use registered::{ModelListEntries, ModelListHandle, ModelListOwned};
 
+const NO_FREE: usize = usize::MAX;
+const FREE_DIRTY: usize = usize::MAX - 1;
+
+#[derive(Clone, Copy)]
+enum SlotState {
+    Occupied(usize),
+    Free(usize),
+}
+
 struct Slot {
     generation: u64,
-    position: Option<usize>,
+    state: SlotState,
+}
+
+impl Slot {
+    #[inline]
+    fn position(&self) -> Option<usize> {
+        match self.state {
+            SlotState::Occupied(pos) => Some(pos),
+            SlotState::Free(_) => None,
+        }
+    }
 }
 
 struct Entry<T> {
@@ -32,6 +51,9 @@ struct Entry<T> {
 pub struct ModelList<M: Model> {
     identity: u64,
     slots: Vec<Slot>,
+    /// Head of the intrusive free-slot singly linked list (`NO_FREE` = empty,
+    /// `FREE_DIRTY` = needs lazy rebuild before the next insertion).
+    free_head: usize,
     entries: Vec<Entry<M::Owned>>,
     limit: Option<usize>,
     revision: u64,
@@ -49,6 +71,7 @@ impl<M: Model> ModelList<M> {
         Self {
             identity: next_collection_id(),
             slots: Vec::new(),
+            free_head: NO_FREE,
             entries: Vec::new(),
             limit: None,
             revision: 0,
@@ -75,7 +98,7 @@ impl<M: Model> ModelList<M> {
     pub(super) fn contains_slot(&self, slot: usize) -> bool {
         self.slots
             .get(slot)
-            .is_some_and(|slot| slot.position.is_some())
+            .is_some_and(|slot| slot.position().is_some())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -105,13 +128,22 @@ impl<M: Model> ModelList<M> {
         self.entries
             .try_reserve(required - self.entries.len())
             .map_err(|_| CollectionError::Allocation)?;
+        let old_len = self.slots.len();
         self.slots
-            .try_reserve(required - self.slots.len())
+            .try_reserve(required - old_len)
             .map_err(|_| CollectionError::Allocation)?;
         self.slots.resize_with(required, || Slot {
             generation: 0,
-            position: None,
+            state: SlotState::Free(NO_FREE),
         });
+        if self.free_head != FREE_DIRTY {
+            let mut head = self.free_head;
+            for idx in (old_len..required).rev() {
+                self.slots[idx].state = SlotState::Free(head);
+                head = idx;
+            }
+            self.free_head = head;
+        }
         if let Some(binding) = self.live_binding() {
             binding.prepare(self);
         }
@@ -172,23 +204,57 @@ impl<M: Model> ModelList<M> {
         } else {
             CollectionError::Capacity
         };
-        let slot = self.slots.iter().enumerate().find_map(|(index, slot)| {
-            if slot.position.is_some() || slot.generation == u64::MAX {
-                return None;
+        if self.free_head == FREE_DIRTY {
+            self.rebuild_free_list();
+        }
+        let mut prev: Option<usize> = None;
+        let mut curr = self.free_head;
+        let mut chosen = None;
+        while curr != NO_FREE {
+            let next = match self.slots[curr].state {
+                SlotState::Free(next) => next,
+                SlotState::Occupied(_) => {
+                    // Should not happen when free_head is clean; rebuild defensively.
+                    self.rebuild_free_list();
+                    prev = None;
+                    curr = self.free_head;
+                    continue;
+                }
+            };
+            if self.slots[curr].generation == u64::MAX {
+                // Permanently unlink exhausted slots so they are never visited again.
+                if let Some(p) = prev {
+                    self.slots[p].state = SlotState::Free(next);
+                } else {
+                    self.free_head = next;
+                }
+                self.slots[curr].state = SlotState::Free(NO_FREE);
+                curr = next;
+                continue;
             }
             if let Some(binding) = &binding {
-                let node = binding.node(index);
+                let node = binding.node(curr);
                 if !node.accepts(&value.storage().value) {
                     reason = CollectionError::UnpreparedShape;
-                    return None;
+                    prev = Some(curr);
+                    curr = next;
+                    continue;
                 }
                 if !node.can_activate(value.storage(), binding.owner) {
-                    return None;
+                    prev = Some(curr);
+                    curr = next;
+                    continue;
                 }
             }
-            Some(index)
-        });
-        let Some(slot) = slot else {
+            if let Some(p) = prev {
+                self.slots[p].state = SlotState::Free(next);
+            } else {
+                self.free_head = next;
+            }
+            chosen = Some(curr);
+            break;
+        }
+        let Some(slot) = chosen else {
             return Err((reason, value.into_data()));
         };
         if let Some(binding) = &binding {
@@ -214,7 +280,12 @@ impl<M: Model> ModelList<M> {
             binding.node(id.slot).retire();
         }
         let entry = self.entries.remove(index);
-        self.slots[entry.slot].position = None;
+        if self.free_head != FREE_DIRTY && self.slots[entry.slot].generation < u64::MAX {
+            self.slots[entry.slot].state = SlotState::Free(self.free_head);
+            self.free_head = entry.slot;
+        } else {
+            self.slots[entry.slot].state = SlotState::Free(NO_FREE);
+        }
         self.reindex(index);
         self.changed();
         Some(entry.value.into_data())
@@ -242,9 +313,17 @@ impl<M: Model> ModelList<M> {
                 binding.node(entry.slot).retire();
             }
         }
-        for slot in &mut self.slots {
-            slot.position = None;
+        let mut head = NO_FREE;
+        for idx in (0..self.slots.len()).rev() {
+            let slot = &mut self.slots[idx];
+            if slot.generation < u64::MAX {
+                slot.state = SlotState::Free(head);
+                head = idx;
+            } else {
+                slot.state = SlotState::Free(NO_FREE);
+            }
         }
+        self.free_head = head;
         self.entries.clear();
         self.changed();
     }
@@ -254,13 +333,14 @@ impl<M: Model> ModelList<M> {
         impl<M: Model> Drop for Reindex<'_, M> {
             fn drop(&mut self) {
                 for slot in &mut self.0.slots {
-                    slot.position = None;
+                    slot.state = SlotState::Free(NO_FREE);
                 }
+                self.0.free_head = FREE_DIRTY;
                 self.0.reindex(0);
                 if self.0.len() != self.1 {
                     if let Some(binding) = self.0.live_binding() {
                         for (index, slot) in self.0.slots.iter().enumerate() {
-                            if slot.position.is_none() {
+                            if slot.position().is_none() {
                                 binding.node(index).retire();
                             }
                         }
@@ -324,7 +404,7 @@ impl<M: Model> ModelList<M> {
         }
         let slot = self.slots.get(id.slot)?;
         (slot.generation == id.generation)
-            .then_some(slot.position)
+            .then_some(slot.position())
             .flatten()
     }
 
@@ -338,8 +418,24 @@ impl<M: Model> ModelList<M> {
 
     fn reindex(&mut self, start: usize) {
         for (index, entry) in self.entries.iter().enumerate().skip(start) {
-            self.slots[entry.slot].position = Some(index);
+            self.slots[entry.slot].state = SlotState::Occupied(index);
         }
+    }
+
+    fn rebuild_free_list(&mut self) {
+        let mut head = NO_FREE;
+        for idx in (0..self.slots.len()).rev() {
+            let slot = &mut self.slots[idx];
+            if matches!(slot.state, SlotState::Free(_)) {
+                if slot.generation < u64::MAX {
+                    slot.state = SlotState::Free(head);
+                    head = idx;
+                } else {
+                    slot.state = SlotState::Free(NO_FREE);
+                }
+            }
+        }
+        self.free_head = head;
     }
 
     fn live_binding(&self) -> Option<Rc<state::ListState<M>>> {

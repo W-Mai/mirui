@@ -51,7 +51,14 @@ fn n(app: &Headless, id: ModuleId) -> (Val, u32) {
         .get_model_slot(rt.module_model_slots(id).unwrap()[0])
         .unwrap();
     let field = &slot.fields[usize::from(slot.field_index("n").unwrap())];
-    (field.value, field.signal.get_untracked())
+    (
+        field.value,
+        field
+            .signal
+            .as_ref()
+            .expect("observed field signal")
+            .get_untracked(),
+    )
 }
 
 fn call(app: &mut Headless, id: ModuleId, method: &str, args: &[Val]) {
@@ -187,7 +194,14 @@ fn field(app: &Headless, id: ModuleId, name: &str, field: &str) -> (Val, u32) {
     let rt = app.world.resource::<VmRuntime>().unwrap();
     let slot = rt.get_model_slot(slot_named(app, id, name)).unwrap();
     let field = &slot.fields[usize::from(slot.field_index(field).unwrap())];
-    (field.value, field.signal.get_untracked())
+    (
+        field.value,
+        field
+            .signal
+            .as_ref()
+            .expect("observed field signal")
+            .get_untracked(),
+    )
 }
 
 fn call_on(

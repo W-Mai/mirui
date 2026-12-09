@@ -31,7 +31,7 @@ impl<M: Model> PreparedBinding<M> {
 
     pub(in crate::core::model::list) fn prepare(&mut self, value: &mut ModelList<M>) {
         for (index, slot) in value.slots.iter().enumerate() {
-            let node = if let Some(position) = slot.position {
+            let node = if let Some(position) = slot.position() {
                 let storage = value.entries[position].value.storage_mut();
                 let node = Rc::new((self.state.factory)(index, Some(storage)));
                 node.begin(storage);

@@ -1410,6 +1410,8 @@ fn reactive_notifications_and_paint_read_only_rejection() {
         .unwrap()
         .fields[0]
         .signal
+        .as_ref()
+        .expect("observed field signal")
         .clone();
     let root_slot = app
         .world

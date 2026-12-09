@@ -147,7 +147,11 @@ fn vm_publishes(dual: &Dual) -> u32 {
         .get_model_slot(rt.module_model_slots(dual.module).unwrap()[0])
         .unwrap();
     let n = slot.field_index("n").unwrap();
-    slot.fields[usize::from(n)].signal.get_untracked()
+    slot.fields[usize::from(n)]
+        .signal
+        .as_ref()
+        .expect("observed field signal")
+        .get_untracked()
 }
 
 #[test]

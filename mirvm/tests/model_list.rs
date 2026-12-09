@@ -338,7 +338,14 @@ impl Shelf {
             .get_model_slot(rt.module_model_slots(self.id).unwrap()[0])
             .unwrap();
         let field = &slot.fields[0];
-        (field.value.as_i32().unwrap(), field.signal.get_untracked())
+        (
+            field.value.as_i32().unwrap(),
+            field
+                .signal
+                .as_ref()
+                .expect("observed field signal")
+                .get_untracked(),
+        )
     }
 }
 

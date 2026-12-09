@@ -141,7 +141,11 @@ fn n(world: &World, id: ModuleId) -> (i32, u32) {
         .unwrap();
     (
         slot.fields[0].value.as_i32().unwrap(),
-        slot.fields[0].signal.get_untracked(),
+        slot.fields[0]
+            .signal
+            .as_ref()
+            .expect("observed field signal")
+            .get_untracked(),
     )
 }
 
@@ -155,7 +159,15 @@ fn revisions(world: &World, id: ModuleId) -> (u64, u64, u32) {
         u64::from(slot.fields[field].value.data)
             | (u64::from(slot.fields[field + 1].value.data) << 32)
     };
-    (read(1), read(3), slot.fields[1].signal.get_untracked())
+    (
+        read(1),
+        read(3),
+        slot.fields[1]
+            .signal
+            .as_ref()
+            .expect("observed field signal")
+            .get_untracked(),
+    )
 }
 
 #[test]

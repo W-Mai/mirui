@@ -74,7 +74,7 @@ impl<M: Model> ListState<M> {
         while self.nodes.borrow().len() < capacity {
             let index = self.nodes.borrow().len();
             let storage = value.slots[index]
-                .position
+                .position()
                 .map(|position| value.entries[position].value.storage_mut());
             let node = (self.factory)(index, storage);
             self.nodes.borrow_mut().push(NodeSlot {
@@ -83,7 +83,7 @@ impl<M: Model> ListState<M> {
             });
         }
         for (index, slot) in value.slots.iter_mut().enumerate() {
-            if slot.position.is_none() {
+            if slot.position().is_none() {
                 slot.generation = slot
                     .generation
                     .max(self.nodes.borrow()[index].generation.get());
@@ -314,17 +314,21 @@ impl<R: Model, M: Model, P: ModelPath<R, Target = ModelList<M>>> ModelPath<R> fo
     type Target = M;
     fn read<'a>(&self, root: &'a R) -> &'a M {
         let list = self.parent.read(root);
-        &list.entries[list.slots[self.index].position.expect("active model slot")]
-            .value
-            .storage()
-            .value
+        &list.entries[list.slots[self.index]
+            .position()
+            .expect("active model slot")]
+        .value
+        .storage()
+        .value
     }
     fn write<'a>(&self, root: &'a mut R) -> &'a mut M {
         let list = self.parent.write(root);
-        &mut list.entries[list.slots[self.index].position.expect("active model slot")]
-            .value
-            .storage_mut()
-            .value
+        &mut list.entries[list.slots[self.index]
+            .position()
+            .expect("active model slot")]
+        .value
+        .storage_mut()
+        .value
     }
     fn metadata<O>(&self, root: &ModelMetadata<R>, read: impl FnOnce(&ModelMetadata<M>) -> O) -> O {
         self.parent.metadata(root, |metadata| {
@@ -338,9 +342,11 @@ impl<R: Model, M: Model, P: ModelPath<R, Target = ModelList<M>>> ModelPath<R> fo
         update: &mut ModelUpdate<'_, M>,
     ) -> bool {
         let list = self.parent.write(root);
-        let storage = list.entries[list.slots[self.index].position.expect("active model slot")]
-            .value
-            .storage_mut();
+        let storage = list.entries[list.slots[self.index]
+            .position()
+            .expect("active model slot")]
+        .value
+        .storage_mut();
         let Some(change) = update(&mut storage.value) else {
             return false;
         };

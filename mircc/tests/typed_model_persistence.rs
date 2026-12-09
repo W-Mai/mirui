@@ -234,7 +234,11 @@ fn a_rejected_update_is_saved_like_the_native_build() {
         let rt = app.world.resource::<VmRuntime>().unwrap();
         let slot = rt.get_model_slot(slot).unwrap();
         let count = slot.field_index("count").unwrap();
-        slot.fields[usize::from(count)].signal.get_untracked()
+        slot.fields[usize::from(count)]
+            .signal
+            .as_ref()
+            .expect("observed field signal")
+            .get_untracked()
     };
     let before = notified(&vm_app);
     VmRuntime::call_model_method(&mut vm_app.world, id, slot, "reject", &[]).unwrap();
