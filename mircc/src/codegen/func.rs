@@ -194,17 +194,23 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         .map(LocalId)
         .filter(|l| !body.params.contains(l))
         .collect();
-    // Place dynamic model handle locals early so they stay in slots 0..127.
-    if m.has_dynamic_models() {
-        non_params.sort_by_key(|l| {
-            let is_dyn_handle = body
-                .locals
-                .get(l.0 as usize)
+    // Place dynamic model handle locals first (slots 0..127), then small locals
+    // (<= 8 slots) before large aggregates like `[i32; 256]` so scalar loop
+    // counters and iterator locals fit in `LoadLocal`/`StoreLocal` (0..255).
+    non_params.sort_by_key(|l| {
+        let decl = body.locals.get(l.0 as usize);
+        let is_dyn_handle = m.has_dynamic_models()
+            && decl
                 .and_then(|d| m.handle_model(&d.ty))
                 .is_some_and(|a| m.model_slots(a).is_some_and(|s| s.dynamic));
-            u8::from(!is_dyn_handle)
-        });
-    }
+        if is_dyn_handle {
+            0u8
+        } else if decl.and_then(|d| m.slots(&d.ty).ok()).unwrap_or(0) <= 8 {
+            1u8
+        } else {
+            2u8
+        }
+    });
     order.extend(non_params);
     let mut param_slots = 0u32;
     let mut dyn_scratch = None;

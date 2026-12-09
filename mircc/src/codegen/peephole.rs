@@ -44,7 +44,7 @@ pub(super) fn optimize(
     // Fixed-point local rewrites (bounded to avoid pathological loops).
     let mut changed = true;
     let mut pass = 0u8;
-    while changed && pass < 4 {
+    while changed && pass < 8 {
         changed = false;
         pass += 1;
 
@@ -60,9 +60,9 @@ pub(super) fn optimize(
         changed |= eliminate_fallthrough_jumps(code, &protected);
 
         // 4. Local 2-instruction algebraic & control-flow folds.
-        changed |= fold_pairs(code, &protected, &is_target);
+        changed |= fold_pairs(code, local_slots, &protected, &is_target);
 
-        // 5. Temp local Store+Load & unread-local Store -> Pop elimination.
+        // 5. Temp local Store+Load, copy propagation & unread-local Store -> Pop.
         changed |= optimize_locals(
             code,
             local_slots,
@@ -302,7 +302,7 @@ fn is_pure_single_push(inst: Inst) -> bool {
     ) || (inst.op == Op::LoadSlots && inst.aux == 1)
 }
 
-fn fold_pairs(code: &mut [Inst], protected: &[bool], is_target: &[bool]) -> bool {
+fn fold_pairs(code: &mut [Inst], local_slots: u16, protected: &[bool], is_target: &[bool]) -> bool {
     let mut changed = false;
     let mut i = 0;
     while i < code.len() {
@@ -354,6 +354,32 @@ fn fold_pairs(code: &mut [Inst], protected: &[bool], is_target: &[bool]) -> bool
                 code[j] = Inst::new(Op::Jump, 0, b.imm);
                 changed = true;
             }
+            // LocalRef(o) + RefOffset(k) -> LocalRef(o + k)
+            (Op::LocalRef, Op::RefOffset)
+                if a.imm.checked_add(b.imm).is_some_and(|s| s < local_slots) =>
+            {
+                code[i] = Inst::op(Op::Nop);
+                code[j] = Inst::new(Op::LocalRef, 0, a.imm + b.imm);
+                changed = true;
+            }
+            // LocalRef(o) + RefLoad(count, k) -> LoadLocal(o + k) / LoadSlots(count, o + k)
+            // Eliminates needless stack-ref indirection and unpins `o` (e.g. `.filter(|x| *x ...)`).
+            (Op::LocalRef, Op::RefLoad)
+                if b.aux > 0
+                    && a.imm
+                        .checked_add(b.imm)
+                        .and_then(|s| s.checked_add(u16::from(b.aux)))
+                        .is_some_and(|end| end <= local_slots) =>
+            {
+                let slot = a.imm + b.imm;
+                code[i] = Inst::op(Op::Nop);
+                code[j] = if b.aux == 1 && slot <= u16::from(u8::MAX) {
+                    Inst::new(Op::LoadLocal, slot as u8, 0)
+                } else {
+                    Inst::new(Op::LoadSlots, b.aux, slot)
+                };
+                changed = true;
+            }
             // Pure 1-slot push immediately discarded by Pop.
             (_, Op::Pop) if is_pure_single_push(a) => {
                 code[i] = Inst::op(Op::Nop);
@@ -398,9 +424,11 @@ fn optimize_locals(
 
     let mut reads = vec![0u32; n];
     let mut writes = vec![0u32; n];
+    let mut aliased = vec![false; n];
     let mut pinned = vec![false; n];
 
-    // Parameters are initialized by the caller.
+    // Parameters are initialized by the caller (cannot erase writes/reads on them),
+    // though an unaliased parameter is still safe as a copy-propagation source.
     for slot in pinned.iter_mut().take(usize::from(param_slots).min(n)) {
         *slot = true;
     }
@@ -433,6 +461,7 @@ fn optimize_locals(
                     let end = (start + count).min(n);
                     for s in start..end {
                         reads[s] = reads[s].saturating_add(1);
+                        aliased[s] = true;
                         pinned[s] = true;
                     }
                 }
@@ -448,6 +477,7 @@ fn optimize_locals(
                     let end = (start + count).min(n);
                     for s in start..end {
                         writes[s] = writes[s].saturating_add(1);
+                        aliased[s] = true;
                         pinned[s] = true;
                     }
                 }
@@ -460,13 +490,15 @@ fn optimize_locals(
                 {
                     let s0 = usize::from(start);
                     let s1 = (s0 + usize::from(len)).min(n);
-                    for p in &mut pinned[s0..s1] {
-                        *p = true;
+                    for s in s0..s1 {
+                        aliased[s] = true;
+                        pinned[s] = true;
                     }
                 } else {
                     let s0 = usize::from(o).min(n);
-                    for p in &mut pinned[s0..n] {
-                        *p = true;
+                    for s in s0..n {
+                        aliased[s] = true;
+                        pinned[s] = true;
                     }
                 }
             }
@@ -478,14 +510,16 @@ fn optimize_locals(
                 if inst.aux & 0x80 != 0 {
                     let s = usize::from(inst.aux & 0x7f);
                     if s < n {
+                        aliased[s] = true;
                         pinned[s] = true;
                     }
                 }
             }
             Op::MountBlueprint if inst.aux > 0 => {
                 let end = (usize::from(inst.aux) + 1).min(n);
-                for p in &mut pinned[..end] {
-                    *p = true;
+                for s in 0..end {
+                    aliased[s] = true;
+                    pinned[s] = true;
                 }
             }
             _ => {}
@@ -494,7 +528,8 @@ fn optimize_locals(
 
     let mut changed = false;
 
-    // Eliminate StoreLocal(x) + LoadLocal(x) for single-use non-aliased temps.
+    // 1. Eliminate StoreLocal(x) + LoadLocal(x) for single-use non-aliased temps,
+    //    and unread StoreLocal(x) -> Pop.
     let mut i = 0;
     while i < code.len() {
         if protected[i] || code[i].op == Op::Nop {
@@ -521,6 +556,90 @@ fn optimize_locals(
                 {
                     code[i] = Inst::op(Op::Nop);
                     code[j] = Inst::op(Op::Nop);
+                    reads[s] = 0;
+                    writes[s] = 0;
+                    changed = true;
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    // 2. Intra-basic-block copy propagation:
+    //    `LoadLocal(src) + StoreLocal(dst)` where `dst` is written once, unaliased,
+    //    and every read of `dst` occurs later in the same basic block before any
+    //    write to `src`, `Drop`, or call -> rewrite all reads of `dst` to `src`.
+    let mut hits = Vec::new();
+    let mut i = 0;
+    while i < code.len() {
+        if protected[i] || code[i].op == Op::Nop {
+            i += 1;
+            continue;
+        }
+        if let Some(src) = single_local_load(code[i])
+            && let Some(j) = next_live_pc(code, protected, i + 1)
+            && !protected[j]
+            && !is_target[j]
+            && !((i + 1)..j).any(|k| is_target[k])
+            && let Some(dst) = single_local_store(code[j])
+            && src != dst
+        {
+            let s = usize::from(src);
+            let d = usize::from(dst);
+            if s < n && d < n && !aliased[s] && !pinned[d] && writes[d] == 1 && reads[d] > 0 {
+                hits.clear();
+                for (k, &inst) in code.iter().enumerate().skip(j + 1) {
+                    if is_target[k] || protected[k] {
+                        break;
+                    }
+                    if inst.op == Op::Nop {
+                        continue;
+                    }
+                    if single_local_load(inst) == Some(dst) {
+                        hits.push(k);
+                        if hits.len() as u32 == reads[d] {
+                            break;
+                        }
+                        continue;
+                    }
+                    if single_local_store(inst) == Some(src) {
+                        break;
+                    }
+                    if matches!(
+                        inst.op,
+                        Op::Jump
+                            | Op::JumpIfFalse
+                            | Op::JumpIfTrue
+                            | Op::Switch
+                            | Op::Ret
+                            | Op::Return
+                            | Op::ReturnVal
+                            | Op::Trap
+                            | Op::Drop
+                            | Op::Call
+                            | Op::CallN
+                            | Op::CallIndirect
+                            | Op::NativeCall
+                    ) {
+                        break;
+                    }
+                }
+                if hits.len() as u32 == reads[d] {
+                    let replacement = if src <= u16::from(u8::MAX) {
+                        Inst::new(Op::LoadLocal, src as u8, 0)
+                    } else {
+                        Inst::new(Op::LoadSlots, 1, src)
+                    };
+                    for &k in &hits {
+                        code[k] = replacement;
+                    }
+                    code[i] = Inst::op(Op::Nop);
+                    code[j] = Inst::op(Op::Nop);
+                    reads[s] = reads[s].saturating_sub(1).saturating_add(reads[d]);
+                    reads[d] = 0;
+                    writes[d] = 0;
                     changed = true;
                     i = j + 1;
                     continue;
@@ -694,7 +813,7 @@ mod tests {
             Inst::new(Op::LoadLocal, 1, 0),
             Inst::op(Op::Ret),
         ];
-        // Note: LocalRef(1)+Pop is erased ONLY if LocalRef wasn't live; here test pinned alias:
+        // Note: LocalRef(1) passed to CallN escapes, so slots 1..3 stay pinned.
         let mut aliased = vec![
             Inst::new(Op::QueryOpen, 0, 1),
             Inst::new(Op::QueryWith, 0, 2),
@@ -702,11 +821,10 @@ mod tests {
             Inst::new(Op::StoreLocal, 2, 0),
             Inst::new(Op::LoadLocal, 2, 0),
             Inst::new(Op::LocalRef, 0, 1),
-            Inst::new(Op::RefLoad, 1, 1),
-            Inst::op(Op::Pop),
+            Inst::new(Op::CallN, 0, 0),
             Inst::op(Op::Ret),
         ];
-        // Slots 1..3 belong to one aggregate; LocalRef(1) must pin slot 2 as well.
+        // Slots 1..3 belong to one aggregate; escaping LocalRef(1) must pin slot 2 as well.
         optimize(&mut aliased, 3, 1, &[(0, 1), (1, 2)]);
         assert_eq!(aliased[0], Inst::new(Op::QueryOpen, 0, 1));
         assert_eq!(aliased[1], Inst::new(Op::QueryWith, 0, 2));
@@ -718,5 +836,25 @@ mod tests {
         optimize(&mut code, 2, 1, &[(0, 1), (1, 1)]);
         assert_eq!(code[0], Inst::new(Op::QueryOpen, 0, 1));
         assert_eq!(code[1], Inst::new(Op::QueryWith, 0, 2));
+    }
+
+    #[test]
+    fn folds_local_ref_load_and_propagates_copies() {
+        let mut code = vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::StoreLocal, 1, 0),
+            Inst::new(Op::LocalRef, 0, 1),
+            Inst::new(Op::StoreLocal, 2, 0),
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::new(Op::RefLoad, 1, 0),
+            Inst::new(Op::StoreLocal, 3, 0),
+            Inst::new(Op::LoadLocal, 3, 0),
+            Inst::op(Op::Ret),
+        ];
+        optimize(&mut code, 4, 1, &[(0, 1), (1, 1), (2, 1), (3, 1)]);
+        assert_eq!(
+            code,
+            vec![Inst::new(Op::LoadLocal, 0, 0), Inst::op(Op::Ret)]
+        );
     }
 }
