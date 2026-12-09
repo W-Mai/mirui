@@ -173,13 +173,17 @@ function formatPadding(pad) {
               type="button"
               class="mvi-view-chip"
               :class="{ linked: highlightedKey && v.key === highlightedKey }"
-              :title="v.key ? `ComponentKey: ${v.key}` : v.name"
+              :title="v.priority != null
+                ? (zh
+                  ? `${v.name} · 绘制优先级 #${v.priority}（数值越小越先绘制）${v.key ? `\nComponentKey: ${v.key}` : ''}`
+                  : `${v.name} · Paint priority #${v.priority} (lower draws first)${v.key ? `\nComponentKey: ${v.key}` : ''}`)
+                : (v.key ? `${v.name}\nComponentKey: ${v.key}` : v.name)"
               @mouseenter="highlightedKey = v.key"
               @mouseleave="highlightedKey = null"
               @click="highlightedKey = highlightedKey === v.key ? null : v.key"
             >
               <span>{{ v.name }}</span>
-              <span v-if="v.priority != null" class="mvi-view-prio">p{{ v.priority }}</span>
+              <span v-if="v.priority != null" class="mvi-view-prio">#{{ v.priority }}</span>
             </button>
           </div>
         </div>
