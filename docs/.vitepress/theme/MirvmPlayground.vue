@@ -135,126 +135,166 @@ pub fn counter_preview(state: model!(Counter)) -> Entity {
     ui! { panel(state) }
 }`;
 
+const PRESET_CATEGORIES = [
+  { id: 'hot-swap', en: 'Hot-Swap & #[preview]', zh: '热替换与 #[preview]' },
+  { id: 'motion-ecs', en: 'Motion & ECS', zh: '动效与 ECS' },
+  { id: 'canvas-3d', en: 'Canvas & 3D', zh: 'Canvas 绘图与 3D' },
+  { id: 'widgets-safety', en: 'Widgets & Sandbox', zh: '控件与安全沙箱' },
+];
+
 const PRESETS = [
   {
     id: 'telemetry',
+    category: 'hot-swap',
     theme: 'telemetry',
     en: 'Telemetry HUD',
     zh: '遥测仪表盘',
-    tipEn: 'Switch between the 3 stacked #[preview] tabs or toggle Matrix view. Tap +400 RPM then pick Track HUD: your RPM survives hot-swap.',
-    tipZh: '点击画布上方的 3 个 #[preview] 变体标签或开启「矩阵」并排预览；点几次 +400 RPM 再切到「赛道模式」，RPM 状态原封不动保留。',
-    challengeEn: 'Goal: Raise RPM above 6000 (tap or edit State tab), then switch to Track HUD.',
-    challengeZh: '微任务：把 RPM 提到 6000 以上（点按钮或在 State 面板直改），再切到「赛道模式」。',
+    descEn: '3 stacked #[preview] variants + live hot-swap to Track HUD',
+    descZh: '3 个叠加 #[preview] 变体 + 与赛道模式热替换保状态',
+    tipEn: 'Switch between the 3 stacked #[preview] tabs or open the State drawer below the canvas. Tap +400 RPM then switch to Track HUD: RPM survives.',
+    tipZh: '点上方 3 个 #[preview] 变体或展开画布下方 State 抽屉；先点几次 +400 RPM 再切到「赛道模式」，RPM 状态毫发无损。',
+    challengeEn: 'Raise RPM ≥ 6000 (tap or edit State drawer), then switch to Track HUD.',
+    challengeZh: '把 RPM 提到 6000 以上（点按钮或在下方 State 抽屉直改），再切到「赛道模式」。',
     code: sourceByName.TELEMETRY_HUD,
   },
   {
     id: 'track',
+    category: 'hot-swap',
     theme: 'track',
     en: 'Track HUD (Hot-Swap)',
     zh: '赛道模式（热替换保状态）',
-    tipEn: 'Hot-swapped with live Telemetry::rpm preserved — try Alt+Drag on any number or click a ColorToken swatch to tune live.',
-    tipZh: '已热切换并完整保留当前 Telemetry::rpm — 按住 Alt 拖动任意数字，或点击代码里的色块实时调色。',
-    challengeEn: 'Goal: Alt+Drag a number (like border_radius or padding) with Live mode on.',
-    challengeZh: '微任务：开启 ⚡ Live 后，按住 Alt 拖动任意数字（如 border_radius 或 padding）观察即时重绘。',
+    descEn: 'Preserves Telemetry::rpm across module swap + Alt+Drag tuning',
+    descZh: '热切换并保留当前 Telemetry::rpm · 支持 Alt+拖拽调数值',
+    tipEn: 'Hot-swapped with live Telemetry::rpm preserved — hold Alt and drag any number, or click a ColorToken swatch to tune live.',
+    tipZh: '已热切换并保留 Telemetry::rpm — 按住 Alt 拖动任意数字，或点击代码中的色块实时调色。',
+    challengeEn: 'Alt+Drag any number (like border_radius or padding) with Live mode on.',
+    challengeZh: '开启 ⚡ Live 后，按住 Alt 拖动任意数字（如 border_radius 或 padding）观察即时重绘。',
     code: sourceByName.TRACK_HUD,
   },
   {
     id: 'counter',
+    category: 'hot-swap',
     theme: 'minimal',
     en: 'Counter (#[preview])',
     zh: '计数器（#[preview]）',
-    tipEn: '3 stacked #[preview] variants sharing one compiled blueprint. Try adding a 4th #[preview] or editing "+5" to "+10".',
-    tipZh: '3 个叠加的 #[preview] 变体共用同一份蓝图字节码。试试新增第 4 个 #[preview]，或把 "+5" 改成 "+10"。',
-    challengeEn: 'Goal: Change step `state.add(5)` to `state.add(10)` or add a 4th `#[preview(...)]`.',
-    challengeZh: '微任务：把 `state.add(5)` 改成 `state.add(10)`，或再叠加一个 `#[preview(...)]`。',
+    descEn: 'Minimal multi-variant #[preview] starter sharing 1 blueprint',
+    descZh: '最简多变体 #[preview] 模板 · 3 变体共用 1 份蓝图',
+    tipEn: '3 stacked #[preview] variants sharing one blueprint. Try typing `Button` + Tab for snippet expansion, or add a 4th #[preview].',
+    tipZh: '3 个叠加 #[preview] 共用同一份蓝图。试试在代码里输入 `Button` 按 Tab 展开代码片段，或新增第 4 个 #[preview]。',
+    challengeEn: 'Change `state.add(5)` to `state.add(10)` or add a 4th `#[preview(...)]`.',
+    challengeZh: '把 `state.add(5)` 改成 `state.add(10)`，或再叠加一个 `#[preview(...)]`。',
     code: COUNTER_PREVIEW_CODE,
   },
   {
     id: 'motion',
+    category: 'motion-ecs',
     theme: 'motion',
     en: 'Motion Lab',
     zh: '动效实验室',
-    tipEn: 'Try 0.25x slow-motion or +16ms single-frame stepping while toggling the alert card.',
-    tipZh: '点击画布上方 0.25x 慢放或 +16ms 单帧步进，细看弹簧进退场与可逆中断。',
-    challengeEn: 'Goal: Switch motion speed to 0.25x and toggle the alert mid-animation.',
-    challengeZh: '微任务：切到 0.25x 慢放并点击切换按钮，观察弹性动画过程。',
+    descEn: 'Reversible spring presence + FRAMES sprite + 0.25× slow-mo',
+    descZh: '可逆弹簧进退场 + FRAMES 精灵帧 + 0.25× 慢放',
+    tipEn: 'Try 0.25× slow-motion or +16ms stepping in the floating stage dock while toggling the alert card.',
+    tipZh: '在画布底部浮岛切换 0.25× 慢放或 +16ms 单帧步进，细看弹簧进退场与可逆中断。',
+    challengeEn: 'Switch motion speed to 0.25× and toggle the alert mid-animation.',
+    challengeZh: '切到 0.25× 慢放并点击切换按钮，观察弹性动画过程。',
     code: sourceByName.MOTION_LAB,
   },
   {
     id: 'ecs',
+    category: 'motion-ecs',
     theme: 'ecs',
     en: 'ECS Lab',
     zh: 'ECS 实验室',
-    tipEn: 'Tap the beacon or Send pulse to fire the spring. Turn on X-Ray to inspect widget rects and jump to source.',
-    tipZh: '点击信号灯或「发送脉冲」触发弹簧动效；开启 X-Ray 可点击画布元素直跳源码行。',
-    challengeEn: 'Goal: Turn on X-Ray and click a widget on the canvas to jump to its code line.',
-    challengeZh: '微任务：开启 X-Ray 并点击画布上的组件，双向跳转到对应源码行。',
+    descEn: 'Custom #[component], #[system], #[timer], #[animate] + X-Ray',
+    descZh: '自定义 #[component] / #[system] / #[timer] / #[animate]',
+    tipEn: 'Tap the beacon or Send pulse to fire the spring. Turn on X-Ray in the bottom dock and click any widget to jump to its code line.',
+    tipZh: '点击信号灯或「发送脉冲」触发弹簧动效；开启底部 X-Ray 点击画布组件直跳对应源码行。',
+    challengeEn: 'Turn on X-Ray and click a widget on the canvas to jump to its code line.',
+    challengeZh: '开启 X-Ray 并点击画布上的组件，双向跳转到对应源码行。',
     code: sourceByName.ECS_LAB,
   },
   {
     id: 'nearby',
+    category: 'motion-ecs',
     theme: 'nearby',
     en: 'Nearby Handheld',
     zh: 'Nearby 掌机',
-    tipEn: 'Click canvas then press ←/→ (A/D) to switch games, Space for radar, T for themes — try the Handheld 320×240 frame.',
-    tipZh: '点击画布后按 ←/→（A/D）切卡带、Space 暂停雷达、T 切配色 — 试试切换「掌机 320×240」画框。',
-    challengeEn: 'Goal: Pick Handheld 320×240 frame and cycle themes with key T.',
-    challengeZh: '微任务：切到「掌机 320×240」画框，点击画布后按 T 切换主题。',
+    descEn: 'Nested owned models, Canvas sprites, TabBar & keyboard nav',
+    descZh: '嵌套 owned Model、Canvas 像素精灵、TabBar 与键盘控制',
+    tipEn: 'Click canvas then press ←/→ (A/D) to switch games, Space for radar, T for themes.',
+    tipZh: '点击画布后按 ←/→（A/D）切卡带、Space 暂停雷达、T 切三套主题配色。',
+    challengeEn: 'Pick Handheld frame in the dock and press T on the canvas to cycle themes.',
+    challengeZh: '在底部浮岛切到「掌机」画框，点击画布后按 T 切换主题。',
     code: sourceByName.NEARBY,
   },
   {
     id: 'orbit',
+    category: 'canvas-3d',
     theme: 'minimal',
     en: 'Orbit Console',
     zh: '轨道控制台',
-    tipEn: 'Real-time orbital scene via Canvas 2D and Fixed trig. Try Watch 240×240 bezel or 0.25x slow-mo.',
-    tipZh: '保留式 Canvas 2D + Fixed 三角函数双轨天体 — 试试「表盘 240×240」圆屏框或 0.25x 慢放。',
-    challengeEn: 'Goal: Preview in Watch 240×240 circular frame.',
-    challengeZh: '微任务：切换到「表盘 240×240」圆形表盘画框观察构图。',
+    descEn: 'Retained Canvas 2D orbital mechanics with Q24.8 Fixed trig',
+    descZh: '保留式 Canvas 2D 双轨天体 + Q24.8 定点三角函数',
+    tipEn: 'Real-time orbital scene via Canvas 2D and Fixed trig. Try the Watch circular preview or 0.25× slow-mo.',
+    tipZh: '保留式 Canvas 2D + Fixed 三角函数双轨天体 — 试试切换 Watch 圆屏变体或 0.25× 慢放。',
+    challengeEn: 'Preview in Watch 240×240 circular frame.',
+    challengeZh: '切换到「表盘」圆形画框观察构图。',
     code: sourceByName.ORBIT_CONSOLE,
   },
   {
-    id: 'widgets',
-    theme: 'minimal',
-    en: 'TabBar & Widgets',
-    zh: 'TabBar 与控件',
-    tipEn: 'Interactive TabBar + TabContent, built-in 24×24 vector Icons, Slider, ProgressBar, Switch, and Checkbox.',
-    tipZh: '完整的 TabBar + TabContent、内置 24×24 矢量图标、Slider、ProgressBar、Switch 与 Checkbox。',
-    challengeEn: 'Goal: Open the State tab and watch reactive Model fields flash as you interact.',
-    challengeZh: '微任务：切到 State 面板，交互控件时观察 Model 字段实时高亮刷新。',
-    code: sourceByName.TABBAR_WIDGETS,
-  },
-  {
     id: 'glass',
+    category: 'canvas-3d',
     theme: 'minimal',
     en: 'Glass & 3D Theme',
     zh: '毛玻璃与 3D 主题',
-    tipEn: 'Drag 3D and Blur sliders to mutate WidgetTransform3D and BackgroundBlur via ECS queries.',
+    descEn: 'BackgroundBlur + WidgetTransform3D + runtime theme switching',
+    descZh: '毛玻璃模糊 + 3D 透视变换 + 运行时明暗主题切换',
+    tipEn: 'Drag the 3D and Blur sliders to mutate WidgetTransform3D and BackgroundBlur via ECS queries.',
     tipZh: '拖动 3D 与 Blur 滑块实时修改 WidgetTransform3D 和 BackgroundBlur。',
-    challengeEn: 'Goal: Open .mirx X-Ray to inspect the compiled MRVM bytecode disassembly.',
-    challengeZh: '微任务：切到「.mirx 透视」标签，查看生成的 MRVM 字节码反汇编。',
+    challengeEn: 'Open the .mirx X-Ray drawer below the canvas to inspect MRVM disassembly.',
+    challengeZh: '展开画布下方的「.mirx 透视」抽屉，查看生成的 MRVM 字节码反汇编。',
     code: sourceByName.GLASS_THEME,
   },
   {
     id: 'wave',
+    category: 'canvas-3d',
     theme: 'minimal',
     en: 'Signal Scope',
     zh: '信号示波器',
-    tipEn: 'Animated dual-harmonic wave field drawn on Canvas at 30fps. Pause & step +16ms to inspect wave frames.',
-    tipZh: '30fps 双谐波示波器，可暂停并点击 +16ms 逐帧检视波形变化。',
-    challengeEn: 'Goal: Pause motion and advance 3 frames with +16ms.',
-    challengeZh: '微任务：暂停动画并用 +16ms 按钮单帧推进观察波形。',
+    descEn: '30fps dual-harmonic Canvas wave field with frame stepping',
+    descZh: '30fps 双谐波示波器 · 支持暂停与 +16ms 逐帧检视',
+    tipEn: 'Animated dual-harmonic wave field at 30fps. Pause & step +16ms in the stage dock to inspect frames.',
+    tipZh: '30fps 双谐波示波器，可在底部浮岛暂停并点击 +16ms 逐帧观察波形。',
+    challengeEn: 'Pause motion and advance 3 frames with +16ms.',
+    challengeZh: '暂停动画并用 +16ms 按钮单帧推进 3 次。',
     code: sourceByName.THREE_BODY,
   },
   {
+    id: 'widgets',
+    category: 'widgets-safety',
+    theme: 'minimal',
+    en: 'TabBar & Widgets',
+    zh: 'TabBar 与控件',
+    descEn: 'TabBar, vector Icons, Slider, ProgressBar, Switch & Checkbox',
+    descZh: 'TabBar、内置矢量图标、Slider、ProgressBar、Switch 与 Checkbox',
+    tipEn: 'Open the State drawer below the canvas and watch reactive Model fields flash live as you toggle widgets.',
+    tipZh: '展开画布下方 State 抽屉，交互控件时同步观察 Model 字段实时高亮刷新。',
+    challengeEn: 'Open the State drawer while interacting with the widgets.',
+    challengeZh: '展开画布下方 State 抽屉并操作控件观察实时状态同步。',
+    code: sourceByName.TABBAR_WIDGETS,
+  },
+  {
     id: 'unsafe',
+    category: 'widgets-safety',
     theme: 'telemetry',
     en: 'Denylist (unsafe)',
     zh: '沙箱拦截（unsafe）',
+    descEn: 'mircc blocks unsafe with inline diagnostics while canvas stays alive',
+    descZh: 'mircc 标红拦截 unsafe · 运行中画布与 Model 状态不受影响',
     tipEn: 'mircc rejects unsafe blocks with inline red squiggles while keeping the live canvas and Model state untouched.',
-    tipZh: 'mircc 在编辑器内标红波浪线直接拦截 unsafe，同时右侧运行中的画布与 Model 状态毫发无损。',
-    challengeEn: 'Goal: Remove the `unsafe { ... }` wrapper to turn the module green again.',
-    challengeZh: '微任务：删掉 `unsafe { ... }` 包裹，让模块重新编译变绿。',
+    tipZh: 'mircc 在编辑器内直接标红拦截 unsafe，同时右侧运行中的画布与 Model 状态毫发无损。',
+    challengeEn: 'Remove the `unsafe { ... }` wrapper to turn the module green again.',
+    challengeZh: '删掉 `unsafe { ... }` 包裹，让模块重新编译变绿。',
     code: `#[model(export)]
 pub struct Probe {
     #[observe]
@@ -318,28 +358,39 @@ const previewFrame = ref(null);
 const canvas = ref(null);
 const cmHost = ref(null);
 const matrixCanvases = ref([]);
+const presetMenuBtn = ref(null);
+const presetSearchInput = ref(null);
 
 const expanded = ref(false);
 const placeholderHeight = ref(0);
-const split = ref(54);
+const split = ref(52);
 const activePreset = ref('telemetry');
-const activeTab = ref('code'); // 'code' | 'bind' | 'state' | 'inspect' | 'diff'
+const activeTab = ref('code'); // 'code' | 'bind' | 'diff'
 const source = ref(PRESETS[0].code);
 const bundleTheme = ref('telemetry');
 const localeZh = ref(false);
-const status = ref('loading'); // 'loading' | 'ready' | 'unavailable' | 'error'
+const status = ref('loading');
 const faultMode = ref(false);
 const reloadCount = ref(0);
 const activeLine = ref(1);
 
-// V1 controls
+// Preset command picker state
+const presetPickerOpen = ref(false);
+const presetQuery = ref('');
+
+// Runtime drawer (lives beneath the live canvas so Code + Canvas + State work together!)
+const drawerOpen = ref(false);
+const drawerTab = ref('state'); // 'state' | 'inspect'
+
+// Stage controls
 const autoReload = ref(true);
 const deviceFrame = ref('free');
+const userResized = ref(false);
 const shareToast = ref('');
 const activePreviewIdx = ref(0);
 const apiCatalog = ref(null);
 
-// V2 controls
+// V2 stage features
 const xrayEnabled = ref(false);
 const xrayNodes = ref([]);
 const xrayHovered = ref(null);
@@ -349,7 +400,7 @@ const timeScale = ref(1.0);
 const modelSlots = ref([]);
 const prevFieldVals = ref(new Map());
 const flashedFields = ref(new Set());
-const colorPicker = ref(null); // { color, from, to, isToken, top, left }
+const colorPicker = ref(null);
 const frameStats = ref({
   mirx_bytes: 0,
   mrvm_bytes: 0,
@@ -397,8 +448,27 @@ let toastTimer;
 const currentPresetObj = computed(() => PRESETS.find(p => p.id === activePreset.value) || PRESETS[0]);
 const diffHunks = computed(() => computeLineDiff(currentPresetObj.value.code, source.value));
 const isDirty = computed(() => diffHunks.value.length > 0);
-const currentFrameObj = computed(() => DEVICE_FRAMES.find(d => d.id === deviceFrame.value) || DEVICE_FRAMES[0]);
 const hasMultiPreviews = computed(() => (report.value.previews?.length || 0) >= 2);
+const activeModelCount = computed(() => modelSlots.value.reduce((acc, s) => acc + (s.fields?.length || 0), 0));
+
+const groupedPresets = computed(() => {
+  const q = presetQuery.value.trim().toLowerCase();
+  return PRESET_CATEGORIES.map(cat => {
+    const items = PRESETS.filter(p => {
+      if (p.category !== cat.id) return false;
+      if (!q) return true;
+      return (
+        p.en.toLowerCase().includes(q)
+        || p.zh.toLowerCase().includes(q)
+        || p.descEn.toLowerCase().includes(q)
+        || p.descZh.toLowerCase().includes(q)
+        || p.id.includes(q)
+      );
+    });
+    return { ...cat, items };
+  }).filter(g => g.items.length > 0);
+});
+
 const activeColorTokens = computed(() => apiCatalog.value?.color_tokens || [
   { name: 'Primary', dark: '#6f82ff', light: '#3452ff' },
   { name: 'Secondary', dark: '#2b2d33', light: '#1e2024' },
@@ -422,11 +492,24 @@ const highlightedBind = computed(() => highlightMirvmCode(bindLines.value.join('
 
 const isRoundViewport = computed(() => {
   if (deviceFrame.value === 'watch') return true;
-  if (deviceFrame.value !== 'free') return false;
+  if (deviceFrame.value !== 'free' || userResized.value) return false;
   const activePrev = report.value.previews?.[activePreviewIdx.value];
-  return Boolean(activePrev && activePrev.width === 240 && activePrev.height === 240 && !userResized.value);
+  return Boolean(activePrev && activePrev.width === 240 && activePrev.height === 240);
 });
-const userResized = ref(false);
+
+const footerTip = computed(() => {
+  if (faultMode.value) {
+    return zh.value
+      ? '正在展示 mirvm::mount("playground::missing_panel") 的非 panic 故障画框 — 点击「热重载」或切换任意示例恢复。'
+      : 'Showing non-panicking mirvm::mount("playground::missing_panel") fault box — click Reload or pick any preset to recover.';
+  }
+  return zh.value ? currentPresetObj.value.tipZh : currentPresetObj.value.tipEn;
+});
+
+const challengeText = computed(() => (
+  zh.value ? currentPresetObj.value.challengeZh : currentPresetObj.value.challengeEn
+));
+const isCurrentChallengeDone = computed(() => challengeDone.value.has(activePreset.value));
 
 function applyStageViewportSize(w, h) {
   const el = workspace.value;
@@ -447,19 +530,28 @@ function onPreviewFramePointerDown(event) {
   }
 }
 
-const footerTip = computed(() => {
-  if (faultMode.value) {
-    return zh.value
-      ? '正在展示 mirvm::mount("playground::missing_panel") 的非 panic 故障画框 — 点击「编译并热重载」或切换任意预设即可恢复。'
-      : 'Showing non-panicking mirvm::mount("playground::missing_panel") fault box — click Compile & Reload or pick any preset to recover.';
+function openPresetPicker() {
+  presetPickerOpen.value = !presetPickerOpen.value;
+  if (presetPickerOpen.value) {
+    presetQuery.value = '';
+    nextTick(() => presetSearchInput.value?.focus());
   }
-  return zh.value ? currentPresetObj.value.tipZh : currentPresetObj.value.tipEn;
-});
+}
 
-const challengeText = computed(() => (
-  zh.value ? currentPresetObj.value.challengeZh : currentPresetObj.value.challengeEn
-));
-const isCurrentChallengeDone = computed(() => challengeDone.value.has(activePreset.value));
+function toggleDrawer(tab) {
+  if (drawerOpen.value && drawerTab.value === tab) {
+    drawerOpen.value = false;
+    return;
+  }
+  drawerTab.value = tab;
+  drawerOpen.value = true;
+  if (tab === 'state') {
+    if (activePreset.value === 'widgets') challengeDone.value.add('widgets');
+    pollRuntimeTelemetry();
+  } else if (tab === 'inspect') {
+    if (activePreset.value === 'glass') challengeDone.value.add('glass');
+  }
+}
 
 function parseJsonSafe(str, fallback) {
   try {
@@ -517,30 +609,28 @@ function pollRuntimeTelemetry() {
   if (xrayEnabled.value) {
     xrayNodes.value = parseJsonSafe(playground.layout_tree_json(), []);
   }
-  if (activeTab.value === 'state' || activePreset.value === 'telemetry') {
-    const nextSlots = parseJsonSafe(playground.model_state_json(), []);
-    const nextMap = new Map();
-    const newlyFlashed = new Set();
-    for (const slot of nextSlots) {
-      for (const field of slot.fields || []) {
-        const key = `${slot.slot}:${field.index}`;
-        nextMap.set(key, field.value);
-        if (prevFieldVals.value.has(key) && prevFieldVals.value.get(key) !== field.value) {
-          newlyFlashed.add(key);
-        }
-        if (activePreset.value === 'telemetry' && field.name === 'rpm' && Number(field.value) >= 6000) {
-          challengeDone.value.add('telemetry');
-        }
+  const nextSlots = parseJsonSafe(playground.model_state_json(), []);
+  const nextMap = new Map();
+  const newlyFlashed = new Set();
+  for (const slot of nextSlots) {
+    for (const field of slot.fields || []) {
+      const key = `${slot.slot}:${field.index}`;
+      nextMap.set(key, field.value);
+      if (prevFieldVals.value.has(key) && prevFieldVals.value.get(key) !== field.value) {
+        newlyFlashed.add(key);
+      }
+      if (activePreset.value === 'telemetry' && field.name === 'rpm' && Number(field.value) >= 6000) {
+        challengeDone.value.add('telemetry');
       }
     }
-    prevFieldVals.value = nextMap;
-    modelSlots.value = nextSlots;
-    if (newlyFlashed.size) {
-      flashedFields.value = newlyFlashed;
-      setTimeout(() => {
-        flashedFields.value = new Set();
-      }, 420);
-    }
+  }
+  prevFieldVals.value = nextMap;
+  modelSlots.value = nextSlots;
+  if (newlyFlashed.size) {
+    flashedFields.value = newlyFlashed;
+    setTimeout(() => {
+      flashedFields.value = new Set();
+    }, 420);
   }
 }
 
@@ -582,6 +672,10 @@ async function boot() {
     const initial = parseJsonSafe(playground.initial_report_json(), report.value);
     report.value = initial;
     activePreviewIdx.value = initial.active_preview ?? 0;
+    const firstPrev = initial.previews?.[activePreviewIdx.value];
+    if (firstPrev?.width && firstPrev?.height) {
+      applyStageViewportSize(firstPrev.width, firstPrev.height);
+    }
     cmEditor?.setDiagnostics(initial.diagnostics || []);
     status.value = 'ready';
 
@@ -589,9 +683,16 @@ async function boot() {
 
     if (activePreset.value !== PRESETS[0].id || source.value !== PRESETS[0].code) {
       compileNow();
+      if (report.value.previews?.length) {
+        selectPreviewVariant(0);
+      }
     } else {
-      draw();
-      pollRuntimeTelemetry();
+      if (initial.previews?.length) {
+        selectPreviewVariant(activePreviewIdx.value);
+      } else {
+        draw();
+        pollRuntimeTelemetry();
+      }
     }
   } catch (err) {
     if (generation !== current) return;
@@ -617,7 +718,6 @@ function compileNow() {
     if (next.is_reload) {
       reloadCount.value += 1;
     }
-    // Check guided challenges
     if (activePreset.value === 'counter' && (source.value.includes('add(10)') || (next.previews?.length || 0) >= 4)) {
       challengeDone.value.add('counter');
     }
@@ -654,6 +754,7 @@ function selectPreviewVariant(idx) {
 }
 
 function selectPreset(preset) {
+  presetPickerOpen.value = false;
   colorPicker.value = null;
   activePreset.value = preset.id;
   bundleTheme.value = preset.theme;
@@ -663,11 +764,15 @@ function selectPreset(preset) {
   activePreviewIdx.value = 0;
   deviceFrame.value = 'free';
   userResized.value = false;
-  applyStageViewportSize(null, null);
   matrixMode.value = false;
   if (playground) {
     playground.set_dark(isDark.value);
     compileNow();
+    if (report.value.previews?.length) {
+      selectPreviewVariant(0);
+    } else {
+      applyStageViewportSize(null, null);
+    }
   } else {
     faultMode.value = false;
   }
@@ -709,7 +814,6 @@ function onXrayMove(event) {
   const rect = canvas.value.getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
-  // Pick deepest / smallest containing node
   let best = null;
   let bestArea = Infinity;
   for (const node of xrayNodes.value) {
@@ -799,14 +903,14 @@ async function copyShareLink() {
   try {
     window.history.replaceState(null, '', `#${hash}`);
     await navigator.clipboard?.writeText(url);
-    shareToast.value = zh.value ? '已复制分享链接' : 'Share link copied';
+    shareToast.value = zh.value ? '已复制' : 'Copied';
   } catch {
-    shareToast.value = zh.value ? '已更新地址栏 Hash' : 'Updated URL hash';
+    shareToast.value = zh.value ? '已更新 Hash' : 'Updated';
   }
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     shareToast.value = '';
-  }, 2200);
+  }, 2000);
 }
 
 function applyPickedColorToken(tokenName) {
@@ -894,7 +998,7 @@ async function setExpanded(next, animate = true) {
         { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, borderRadius: next ? '16px' : '0px', opacity: 0.94 },
         { transform: 'translate(0px, 0px) scale(1, 1)', borderRadius: next ? '0px' : '16px', opacity: 1 },
       ],
-      { duration: next ? 300 : 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      { duration: next ? 280 : 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     );
     expandAnim.onfinish = expandAnim.oncancel = () => {
       el.style.transformOrigin = '';
@@ -912,7 +1016,7 @@ function toggleExpanded() {
 }
 
 function setSplit(percent) {
-  split.value = Math.max(30, Math.min(75, Math.round(percent)));
+  split.value = Math.max(30, Math.min(72, Math.round(percent)));
 }
 
 function grabDivider(event) {
@@ -934,6 +1038,17 @@ function endDivider(event) {
   panes.value?.classList.remove('dragging');
 }
 
+function onGlobalPointerDown(e) {
+  if (presetPickerOpen.value) {
+    const insideMenu = e.target?.closest?.('.mv-preset-popover') || e.target?.closest?.('.mv-preset-trigger');
+    if (!insideMenu) presetPickerOpen.value = false;
+  }
+  if (colorPicker.value) {
+    const insideColor = e.target?.closest?.('.mv-color-popover');
+    if (!insideColor) colorPicker.value = null;
+  }
+}
+
 function onGlobalKeydown(e) {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
@@ -941,6 +1056,10 @@ function onGlobalKeydown(e) {
     return;
   }
   if (e.key === 'Escape') {
+    if (presetPickerOpen.value) {
+      presetPickerOpen.value = false;
+      return;
+    }
     if (colorPicker.value) {
       colorPicker.value = null;
       return;
@@ -969,20 +1088,7 @@ watch(zh, isZh => {
   }
 });
 
-watch(activeTab, tab => {
-  if (tab === 'state' && activePreset.value === 'widgets') {
-    challengeDone.value.add('widgets');
-  }
-  if (tab === 'inspect' && activePreset.value === 'glass') {
-    challengeDone.value.add('glass');
-  }
-  if (tab === 'state') {
-    pollRuntimeTelemetry();
-  }
-});
-
 onMounted(() => {
-  // Restore shared URL hash if present
   const shared = decodeShareHash(window.location.hash);
   if (shared) {
     const matched = PRESETS.find(p => p.id === shared.preset);
@@ -1028,6 +1134,7 @@ onMounted(() => {
   }
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('keydown', onGlobalKeydown);
+  window.addEventListener('pointerdown', onGlobalPointerDown);
   boot();
 });
 
@@ -1037,6 +1144,7 @@ onBeforeUnmount(() => {
   clearTimeout(toastTimer);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener('keydown', onGlobalKeydown);
+  window.removeEventListener('pointerdown', onGlobalPointerDown);
   cmEditor?.destroy();
   detachFrame?.();
   release();
@@ -1054,37 +1162,87 @@ onBeforeUnmount(() => {
       :class="{ 'mv-expanded': expanded }"
       :aria-label="zh ? 'mircc + mirvm 交互式沙箱' : 'Interactive mircc + mirvm Playground'"
     >
-      <header class="lesson-tools mv-tools">
-        <div class="lesson-meta">
-          <span class="lesson-badge">LIVE WASM · #[preview]</span>
-          <div class="lesson-tabs" role="tablist" :aria-label="zh ? '模块视图' : 'Module views'">
-            <button type="button" role="tab" class="lesson-tab" :class="{ active: activeTab === 'code' }" @click="activeTab = 'code'">
+      <!-- Single clean top chrome bar -->
+      <header class="mv-topbar">
+        <div class="mv-topbar-left">
+          <!-- Scalable Preset Command Picker (handles 10 -> 100+ demos cleanly) -->
+          <div class="mv-preset-anchor">
+            <button
+              ref="presetMenuBtn"
+              type="button"
+              class="mv-preset-trigger"
+              :class="{ open: presetPickerOpen }"
+              :aria-expanded="presetPickerOpen"
+              @click="openPresetPicker"
+            >
+              <span class="mv-preset-dot"></span>
+              <span class="mv-preset-current">{{ zh ? currentPresetObj.zh : currentPresetObj.en }}</span>
+              <span class="mv-preset-count">{{ PRESETS.length }}</span>
+              <svg class="mv-caret" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+
+            <Transition name="mv-pop">
+              <div v-if="presetPickerOpen" class="mv-preset-popover" role="menu">
+                <div class="mv-preset-search-wrap">
+                  <input
+                    ref="presetSearchInput"
+                    v-model="presetQuery"
+                    type="text"
+                    class="mv-preset-search"
+                    :placeholder="zh ? '搜索示例（名称 / 特性）…' : 'Search presets…'"
+                  />
+                </div>
+                <div class="mv-preset-groups">
+                  <div v-for="group in groupedPresets" :key="group.id" class="mv-preset-group">
+                    <div class="mv-preset-group-title">{{ zh ? group.zh : group.en }}</div>
+                    <button
+                      v-for="preset in group.items"
+                      :key="preset.id"
+                      type="button"
+                      role="menuitem"
+                      class="mv-preset-option"
+                      :class="{ active: !faultMode && activePreset === preset.id }"
+                      @click="selectPreset(preset)"
+                    >
+                      <div class="mv-preset-opt-row">
+                        <span class="mv-preset-opt-name">{{ zh ? preset.zh : preset.en }}</span>
+                        <span v-if="challengeDone.has(preset.id)" class="mv-preset-done">✓</span>
+                      </div>
+                      <span class="mv-preset-opt-desc">{{ zh ? preset.descZh : preset.descEn }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Transition>
+          </div>
+
+          <span class="mv-top-sep" aria-hidden="true"></span>
+
+          <!-- Code-only tabs on the left -->
+          <div class="mv-code-tabs" role="tablist">
+            <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'code' }" @click="activeTab = 'code'">
               module.rs
             </button>
-            <button type="button" role="tab" class="lesson-tab" :class="{ active: activeTab === 'state' }" @click="activeTab = 'state'">
-              {{ zh ? 'State 状态' : 'State' }}
-            </button>
-            <button type="button" role="tab" class="lesson-tab" :class="{ active: activeTab === 'inspect' }" @click="activeTab = 'inspect'">
-              {{ zh ? '.mirx 透视' : '.mirx X-Ray' }}
-            </button>
-            <button type="button" role="tab" class="lesson-tab" :class="{ active: activeTab === 'bind' }" @click="activeTab = 'bind'">
+            <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'bind' }" @click="activeTab = 'bind'">
               .bind.rs
             </button>
-            <button v-if="isDirty" type="button" role="tab" class="lesson-tab" :class="{ active: activeTab === 'diff' }" @click="activeTab = 'diff'">
-              Diff ({{ diffHunks.length }})
+            <button v-if="isDirty" type="button" role="tab" class="mv-code-tab dirty" :class="{ active: activeTab === 'diff' }" @click="activeTab = 'diff'">
+              Diff <small>{{ diffHunks.length }}</small>
             </button>
           </div>
         </div>
 
-        <div class="mv-actions">
+        <div class="mv-topbar-right">
           <button
             type="button"
             class="mv-btn subtle"
             :class="{ active: autoReload }"
-            :title="zh ? '输入后 260ms 自动编译热重载，报错保活旧画布' : 'Auto-compile 260ms after edits (keeps canvas alive on error)'"
+            :title="zh ? '输入后 260ms 自动热重载（报错保活旧画布）' : 'Auto-reload 260ms after edits (keeps canvas alive on error)'"
             @click="autoReload = !autoReload"
           >
-            ⚡ {{ zh ? 'Live' : 'Live' }}
+            ⚡ Live
           </button>
           <button type="button" class="mv-btn subtle" :disabled="status !== 'ready'" @click="toggleLocale">
             {{ localeZh ? '中文' : 'EN' }}
@@ -1095,138 +1253,27 @@ onBeforeUnmount(() => {
           <button type="button" class="mv-btn subtle" :disabled="status !== 'ready'" @click="downloadMirxBundle">
             .mirx ↓
           </button>
-          <button type="button" class="mv-btn warn" :class="{ active: faultMode }" :disabled="status !== 'ready'" @click="triggerMountFault">
-            {{ zh ? 'Fault' : 'Fault' }}
-          </button>
           <button type="button" class="mv-btn primary" :disabled="status !== 'ready'" @click="compileNow">
             <span>{{ zh ? '热重载' : 'Reload' }}</span>
             <kbd>⌘↵</kbd>
           </button>
           <button
             type="button"
-            class="mv-btn icon-only"
+            class="mv-btn subtle"
             :class="{ active: expanded }"
             :aria-pressed="expanded"
             @click="toggleExpanded"
           >
-            <span class="mv-expand-label">{{ expanded ? (zh ? '还原' : 'Exit') : (zh ? '全屏' : 'Expand') }}</span>
+            {{ expanded ? (zh ? '还原' : 'Exit') : (zh ? '全屏' : 'Expand') }}
           </button>
         </div>
       </header>
 
-      <div class="mv-presets">
-        <button
-          v-for="preset in PRESETS"
-          :key="preset.id"
-          type="button"
-          class="mirui-pill"
-          :class="{ active: !faultMode && activePreset === preset.id }"
-          @click="selectPreset(preset)"
-        >
-          {{ zh ? preset.zh : preset.en }}
-        </button>
-        <span class="mv-shortcut-note">
-          {{ zh ? 'Alt+拖动微调数字 · 点击色块调色 · ⌘F 搜索' : 'Alt+Drag numbers · Click swatches · ⌘F search' }}
-        </span>
-      </div>
-
       <div ref="panes" class="mv-panes" :style="{ '--mv-split': split + '%' }">
+        <!-- LEFT PANE: Pure Code Editor -->
         <div class="mv-left-pane">
-          <!-- CodeMirror 6 Live Editor -->
           <div v-show="activeTab === 'code'" ref="cmHost" class="mv-cm-host"></div>
 
-          <!-- Live Model Reactive State Panel (V2) -->
-          <div v-show="activeTab === 'state'" class="mv-inspect-wrap">
-            <div class="mv-inspect-head">
-              <span class="mv-stat-k">{{ zh ? '实时 #[model] 响应式状态（可直接编辑）' : 'Live #[model] Reactive State (Editable)' }}</span>
-            </div>
-            <div v-if="!modelSlots.length" class="mv-empty">
-              {{ zh ? '当前模块没有活跃的 #[model] 实例。' : 'No active #[model] slots in this module.' }}
-            </div>
-            <div v-for="slot in modelSlots" :key="slot.slot" class="mv-model-card">
-              <div class="mv-model-title">
-                <strong>{{ slot.name }}</strong>
-                <span class="mv-chip">slot #{{ slot.slot }}</span>
-              </div>
-              <div class="mv-field-list">
-                <div
-                  v-for="field in slot.fields"
-                  :key="field.index"
-                  class="mv-field-row"
-                  :class="{ flashed: flashedFields.has(`${slot.slot}:${field.index}`) }"
-                >
-                  <code class="mv-field-name">{{ field.name }}</code>
-                  <span class="mv-field-type">{{ field.kind }}</span>
-                  <span v-if="field.observed" class="mv-badge-obs">#[observe]</span>
-                  <input
-                    v-if="field.editable"
-                    class="mv-field-input"
-                    :value="field.value"
-                    @change="e => onEditModelField(slot, field, e)"
-                  />
-                  <code v-else class="mv-field-val">{{ field.value }}</code>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- .mirx X-Ray & MRVM Disassembly (V1 + V2) -->
-          <div v-show="activeTab === 'inspect'" class="mv-inspect-wrap">
-            <div class="mv-stat-grid">
-              <div class="mv-stat">
-                <span class="mv-stat-k">.mirx bundle</span>
-                <strong class="mv-stat-v">{{ report.mirx_bytes }} B</strong>
-              </div>
-              <div class="mv-stat">
-                <span class="mv-stat-k">MRVM bytecode</span>
-                <strong class="mv-stat-v">{{ report.mrvm_bytes }} B</strong>
-              </div>
-              <div class="mv-stat">
-                <span class="mv-stat-k">{{ zh ? '函数 / 蓝图 / 预览' : 'Fns / BPs / Previews' }}</span>
-                <strong class="mv-stat-v">{{ report.fn_count }} / {{ report.blueprint_count }} / {{ report.previews?.length || 0 }}</strong>
-              </div>
-              <div class="mv-stat">
-                <span class="mv-stat-k">{{ zh ? '编译 / 帧耗时' : 'Compile / Frame' }}</span>
-                <strong class="mv-stat-v">{{ Number(report.elapsed_ms || 0).toFixed(1) }} ms / {{ frameStats.last_frame_us }} µs</strong>
-              </div>
-            </div>
-
-            <div class="mv-inspect-block">
-              <span class="mv-stat-k">{{ zh ? '推导权限掩码（CapabilityMask）' : 'Derived CapabilityMask' }}</span>
-              <div class="mv-chip-row">
-                <code v-for="cap in report.capabilities" :key="cap" class="mv-chip">{{ cap }}</code>
-                <span v-if="!report.capabilities?.length" class="mv-empty">NONE</span>
-              </div>
-            </div>
-
-            <div class="mv-inspect-block">
-              <span class="mv-stat-k">{{ zh ? '导出符号与 #[preview]' : 'Exported Symbols & #[preview]' }}</span>
-              <div class="mv-chip-row">
-                <code v-for="m in report.models" :key="'m-' + m" class="mv-chip model">model {{ m }}</code>
-                <code v-for="c in report.composes" :key="'c-' + c" class="mv-chip compose">compose {{ c }}</code>
-                <code v-for="(p, idx) in report.previews" :key="'p-' + idx" class="mv-chip preview">preview {{ p.name }} ({{ p.width }}×{{ p.height }})</code>
-              </div>
-            </div>
-
-            <div v-if="report.mirx_assets?.length" class="mv-inspect-block">
-              <span class="mv-stat-k">{{ zh ? '容器内嵌资产（.mirx Assets）' : 'Embedded .mirx Assets' }}</span>
-              <div class="mv-asset-list">
-                <div v-for="(a, idx) in report.mirx_assets" :key="idx" class="mv-asset-row">
-                  <span class="mv-chip">{{ a.kind }}</span>
-                  <strong>{{ a.name }}</strong>
-                  <span class="mv-asset-detail">{{ a.detail }}</span>
-                  <span class="mv-asset-bytes">{{ a.bytes }} B</span>
-                </div>
-              </div>
-            </div>
-
-            <div v-if="report.disasm" class="mv-inspect-block">
-              <span class="mv-stat-k">{{ zh ? 'MRVM 字节码反汇编' : 'MRVM Bytecode Disassembly' }}</span>
-              <pre class="mv-disasm">{{ report.disasm }}</pre>
-            </div>
-          </div>
-
-          <!-- Generated .bind.rs -->
           <div v-show="activeTab === 'bind'" class="mv-editor-scroll">
             <div class="mv-editor-inner" :style="{ '--ln-w': Math.max(2, String(bindLines.length).length) + 'ch' }">
               <div class="mv-gutter" aria-hidden="true">
@@ -1236,12 +1283,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Diff against preset & 1-click Reset -->
-          <div v-show="activeTab === 'diff'" class="mv-inspect-wrap">
-            <div class="mv-inspect-head">
-              <span class="mv-stat-k">{{ zh ? '相对原始预设的改动' : 'Changes vs Preset Base' }}</span>
+          <div v-show="activeTab === 'diff'" class="mv-diff-wrap">
+            <div class="mv-diff-head">
+              <span class="mv-stat-k">{{ zh ? '相对预设原码的变更' : 'Changes vs Preset Base' }}</span>
               <button type="button" class="mv-btn warn" @click="resetPresetSource">
-                {{ zh ? '还原预设代码' : 'Reset to Preset' }}
+                {{ zh ? '还原预设' : 'Reset' }}
               </button>
             </div>
             <div class="mv-diff-list">
@@ -1253,11 +1299,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Diagnostics & MCU Budget Status Bar -->
+          <!-- Diagnostics & MCU Budget Bar -->
           <div class="mv-status-bar" :class="{ err: !report.ok }">
             <template v-if="faultMode">
               <span class="mv-dot warn"></span>
-              <span>{{ zh ? 'Mount Fault 演示中 · 运行时安全隔离无 panic' : 'Mount Fault active · isolated & panic-free' }}</span>
+              <span>{{ zh ? 'Mount Fault 演练中 · 运行时无 panic 安全隔离' : 'Mount Fault active · isolated & panic-free' }}</span>
             </template>
             <template v-else-if="!report.ok">
               <span class="mv-dot err"></span>
@@ -1278,12 +1324,16 @@ onBeforeUnmount(() => {
             <template v-else>
               <span class="mv-dot ok"></span>
               <span class="mv-budget-line">
-                {{ report.mirx_bytes }} B .mirx · {{ report.mrvm_bytes }} B MRVM · {{ frameStats.last_frame_us }} µs/f · {{ frameStats.entity_count }} nodes · 0 B/frame · {{ reloadCount }} reloads
+                {{ report.mirx_bytes >= 1024 ? (report.mirx_bytes / 1024).toFixed(1) + ' KB' : report.mirx_bytes + ' B' }} .mirx · {{ frameStats.last_frame_us }} µs/f · {{ frameStats.entity_count }} nodes · 0 B/f
+              </span>
+              <span class="mv-editor-hint">
+                {{ zh ? 'Tab 补全 · Alt+拖调值' : 'Tab snippets · Alt+Drag' }}
               </span>
             </template>
           </div>
         </div>
 
+        <!-- Split Divider -->
         <div
           role="separator"
           tabindex="0"
@@ -1296,13 +1346,14 @@ onBeforeUnmount(() => {
           @pointerup="endDivider"
           @keydown.left.prevent="setSplit(split - 2)"
           @keydown.right.prevent="setSplit(split + 2)"
-          @keydown.home.prevent="setSplit(54)"
-          @dblclick="setSplit(54)"
+          @keydown.home.prevent="setSplit(52)"
+          @dblclick="setSplit(52)"
         ></div>
 
-        <div class="lesson-preview mv-preview" :data-status="status">
-          <!-- Tier 1: #[preview] variant tabs + Matrix toggle -->
-          <div v-if="report.previews?.length" class="mv-preview-strip">
+        <!-- RIGHT PANE: Full-width #[preview] Strip + Dot-Grid Stage + Floating Dock + Runtime Drawer -->
+        <div class="mv-stage-pane" :data-status="status">
+          <!-- Full-width #[preview] Tab Strip (never floats!) -->
+          <div class="mv-preview-strip">
             <div class="mv-preview-tabs" role="tablist">
               <button
                 v-for="(p, idx) in report.previews"
@@ -1313,7 +1364,7 @@ onBeforeUnmount(() => {
                 :class="{ active: !matrixMode && activePreviewIdx === idx }"
                 @click="matrixMode = false; selectPreviewVariant(idx)"
               >
-                <span class="mv-preview-tab-name">{{ p.name }}</span>
+                <span>{{ p.name }}</span>
                 <span class="mv-preview-tab-dim">{{ p.width }}×{{ p.height }}</span>
               </button>
             </div>
@@ -1322,149 +1373,229 @@ onBeforeUnmount(() => {
               type="button"
               class="mv-matrix-toggle"
               :class="{ active: matrixMode }"
-              :title="zh ? '并排预览全部 #[preview] 变体' : 'Preview all #[preview] variants side-by-side'"
               @click="toggleMatrixMode"
             >
               ⊞ {{ zh ? '矩阵' : 'Matrix' }}
             </button>
           </div>
 
-          <!-- Tier 2: Compact aligned toolbar (Device segmented group + Debug/Motion controls) -->
-          <div class="mv-canvas-bar">
-            <div class="mv-seg-group" role="group" :aria-label="zh ? '设备尺寸预设' : 'Viewport frame presets'">
-              <button
-                v-for="df in DEVICE_FRAMES"
-                :key="df.id"
-                type="button"
-                class="mv-seg-btn"
-                :class="{ active: !matrixMode && deviceFrame === df.id }"
-                @click="matrixMode = false; setDeviceFrame(df.id)"
+          <!-- Center Stage Area -->
+          <div class="mv-stage-body">
+            <!-- Multi-Variant Matrix Grid -->
+            <div v-if="matrixMode && hasMultiPreviews" class="mv-matrix-grid">
+              <div
+                v-for="(p, idx) in report.previews"
+                :key="p.name + '-tile-' + idx"
+                class="mv-matrix-card"
+                @click="matrixMode = false; selectPreviewVariant(idx)"
               >
-                {{ zh ? df.zh : df.en }}
-              </button>
+                <div class="mv-matrix-head">
+                  <strong>{{ p.name }}</strong>
+                  <span>{{ p.width }}×{{ p.height }} · {{ p.theme || 'dark' }}</span>
+                </div>
+                <canvas
+                  :ref="el => { if (el) matrixCanvases[idx] = el; }"
+                  class="mv-matrix-canvas"
+                  :class="{ round: p.width === 240 && p.height === 240 }"
+                ></canvas>
+              </div>
             </div>
 
-            <div class="mv-tool-cluster">
+            <!-- Interactive Resizable Canvas with Smooth Resolution Transition -->
+            <div v-show="!matrixMode" class="mv-device-wrap">
+              <div
+                ref="previewFrame"
+                class="preview-frame mv-canvas-shell"
+                @pointerdown="onPreviewFramePointerDown"
+              >
+                <div class="mv-canvas-clip" :class="{ round: isRoundViewport }">
+                  <canvas
+                    ref="canvas"
+                    tabindex="0"
+                    :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
+                    @pointerdown="canvas?.focus()"
+                    @keydown="onCanvasKeydown"
+                  ></canvas>
+                  <div
+                    v-if="xrayEnabled && status === 'ready'"
+                    class="mv-xray-layer"
+                    @mousemove="onXrayMove"
+                    @mouseleave="xrayHovered = null"
+                    @click="onXrayClick"
+                  >
+                    <div
+                      v-if="xrayHovered"
+                      class="mv-xray-box"
+                      :style="{
+                        left: xrayHovered.x + 'px',
+                        top: xrayHovered.y + 'px',
+                        width: xrayHovered.w + 'px',
+                        height: xrayHovered.h + 'px',
+                      }"
+                    >
+                      <span class="mv-xray-tag">
+                        {{ xrayHovered.id ? `#${xrayHovered.id}` : xrayHovered.kind }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Floating Frosted Stage Dock (Viewport Presets + X-Ray + Motion) -->
+            <div v-if="!matrixMode" class="mv-stage-dock">
+              <div class="mv-seg-group" role="group">
+                <button
+                  v-for="df in DEVICE_FRAMES"
+                  :key="df.id"
+                  type="button"
+                  class="mv-seg-btn"
+                  :class="{ active: deviceFrame === df.id }"
+                  @click="setDeviceFrame(df.id)"
+                >
+                  {{ zh ? df.zh : df.en }}
+                </button>
+              </div>
+              <span class="mv-dock-sep" aria-hidden="true"></span>
               <button
                 type="button"
-                class="mv-tool-btn"
+                class="mv-dock-btn"
                 :class="{ active: xrayEnabled }"
                 :title="zh ? '盒模型透视：悬停看尺寸，点击跳源码' : 'Box-model X-Ray: hover bounds, click to jump to source'"
                 @click="toggleXray"
               >
                 X-Ray
               </button>
-              <span class="mv-tool-sep" aria-hidden="true"></span>
-              <div class="mv-seg-group" role="group" :aria-label="zh ? '动效时间控制' : 'Motion time controls'">
-                <button
-                  type="button"
-                  class="mv-seg-btn"
-                  :class="{ active: paused }"
-                  :title="paused ? (zh ? '继续播放' : 'Resume') : (zh ? '暂停动画' : 'Pause')"
-                  @click="togglePaused"
-                >
+              <span class="mv-dock-sep" aria-hidden="true"></span>
+              <div class="mv-seg-group" role="group">
+                <button type="button" class="mv-seg-btn" :class="{ active: paused }" @click="togglePaused">
                   {{ paused ? '▶' : '⏸' }}
                 </button>
                 <button
                   type="button"
                   class="mv-seg-btn"
                   :class="{ active: !paused && timeScale === 0.25 }"
-                  :title="zh ? '切换 0.25× 慢放 / 1× 原速' : 'Toggle 0.25× slow-motion / 1× normal'"
                   @click="setSpeed(timeScale === 0.25 ? 1.0 : 0.25)"
                 >
                   {{ timeScale === 0.25 ? '0.25×' : '1×' }}
                 </button>
-                <button
-                  type="button"
-                  class="mv-seg-btn"
-                  :title="zh ? '单帧步进 +16ms' : 'Single-frame step +16ms'"
-                  @click="stepSingleFrame"
-                >
+                <button type="button" class="mv-seg-btn" @click="stepSingleFrame">
                   +16ms
                 </button>
               </div>
             </div>
-          </div>
 
-          <!-- Multi-Variant #[preview] Side-by-Side Matrix (V2) -->
-          <div v-if="matrixMode && hasMultiPreviews" class="mv-matrix-grid">
-            <div
-              v-for="(p, idx) in report.previews"
-              :key="p.name + '-tile-' + idx"
-              class="mv-matrix-card"
-              @click="matrixMode = false; selectPreviewVariant(idx)"
-            >
-              <div class="mv-matrix-head">
-                <strong>{{ p.name }}</strong>
-                <span>{{ p.width }}×{{ p.height }} · {{ p.theme || 'dark' }}</span>
+            <Transition name="lesson-status">
+              <div v-if="status !== 'ready'" class="lesson-status" role="status">
+                <template v-if="status === 'loading'">
+                  <span>{{ zh ? '正在按需加载 mircc + mirvm WebAssembly 模块…' : 'Lazy-loading mircc + mirvm WebAssembly bundle…' }}</span>
+                </template>
+                <template v-else-if="status === 'unavailable'">
+                  <strong>{{ zh ? '本地尚未构建 /play-vm/ Wasm 产物' : 'Local /play-vm/ Wasm bundle not built yet' }}</strong>
+                  <span class="mv-unavail-sub">
+                    {{ zh ? '运行 `bun run --cwd docs playground` 即可启用实时画布。' : 'Run `bun run --cwd docs playground` to enable the live canvas.' }}
+                  </span>
+                </template>
+                <template v-else>
+                  <span>{{ zh ? '沙箱运行时异常' : 'Playground runtime halted' }}</span>
+                  <button type="button" class="site-cta" @click="boot">{{ zh ? '重新打开' : 'Reopen preview' }}</button>
+                </template>
               </div>
-              <canvas
-                :ref="el => { if (el) matrixCanvases[idx] = el; }"
-                class="mv-matrix-canvas"
-                :class="{ round: p.width === 240 && p.height === 240 }"
-              ></canvas>
-            </div>
+            </Transition>
           </div>
 
-          <!-- Primary Live Interactive Canvas -->
-          <div v-show="!matrixMode" class="lesson-device mv-device-wrap">
-            <div
-              ref="previewFrame"
-              class="preview-frame mv-canvas-shell"
-              @pointerdown="onPreviewFramePointerDown"
-            >
-              <div class="mv-canvas-clip" :class="{ round: isRoundViewport }">
-                <canvas
-                  ref="canvas"
-                  tabindex="0"
-                  :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
-                  @pointerdown="canvas?.focus()"
-                  @keydown="onCanvasKeydown"
-                ></canvas>
-                <!-- X-Ray Box-Model Interactive Overlay (V2) -->
-                <div
-                  v-if="xrayEnabled && status === 'ready'"
-                  class="mv-xray-layer"
-                  @mousemove="onXrayMove"
-                  @mouseleave="xrayHovered = null"
-                  @click="onXrayClick"
+          <!-- Runtime Inspector Drawer beneath Live Canvas (Code + Canvas + State simultaneously!) -->
+          <div class="mv-drawer" :class="{ open: drawerOpen }">
+            <div class="mv-drawer-bar">
+              <div class="mv-drawer-tabs">
+                <button
+                  type="button"
+                  class="mv-drawer-tab"
+                  :class="{ active: drawerOpen && drawerTab === 'state' }"
+                  @click="toggleDrawer('state')"
                 >
-                  <div
-                    v-if="xrayHovered"
-                    class="mv-xray-box"
-                    :style="{
-                      left: xrayHovered.x + 'px',
-                      top: xrayHovered.y + 'px',
-                      width: xrayHovered.w + 'px',
-                      height: xrayHovered.h + 'px',
-                    }"
-                  >
-                    <span class="mv-xray-tag">
-                      {{ xrayHovered.id ? `#${xrayHovered.id}` : xrayHovered.kind }} · {{ Math.round(xrayHovered.w) }}×{{ Math.round(xrayHovered.h) }}
-                    </span>
+                  <span>{{ zh ? 'State 状态' : 'State' }}</span>
+                  <span v-if="activeModelCount" class="mv-drawer-badge">{{ activeModelCount }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="mv-drawer-tab"
+                  :class="{ active: drawerOpen && drawerTab === 'inspect' }"
+                  @click="toggleDrawer('inspect')"
+                >
+                  {{ zh ? '.mirx 透视' : '.mirx X-Ray' }}
+                </button>
+              </div>
+              <div class="mv-drawer-right">
+                <button
+                  type="button"
+                  class="mv-drawer-fault"
+                  :class="{ active: faultMode }"
+                  :disabled="status !== 'ready'"
+                  @click="triggerMountFault"
+                >
+                  {{ zh ? 'Fault 演练' : 'Mount Fault' }}
+                </button>
+                <button
+                  type="button"
+                  class="mv-drawer-chev"
+                  :aria-label="drawerOpen ? 'Collapse inspector' : 'Expand inspector'"
+                  @click="drawerOpen = !drawerOpen"
+                >
+                  {{ drawerOpen ? '▾' : '▴' }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="drawerOpen" class="mv-drawer-content">
+              <!-- Live Editable Model State -->
+              <div v-if="drawerTab === 'state'" class="mv-state-grid">
+                <div v-if="!modelSlots.length" class="mv-empty">
+                  {{ zh ? '当前模块无活跃的 #[model] 实例。' : 'No active #[model] slots in this module.' }}
+                </div>
+                <div v-for="slot in modelSlots" :key="slot.slot" class="mv-model-card">
+                  <div class="mv-model-title">
+                    <strong>{{ slot.name }}</strong>
+                    <span class="mv-chip">slot #{{ slot.slot }}</span>
+                  </div>
+                  <div class="mv-field-list">
+                    <div
+                      v-for="field in slot.fields"
+                      :key="field.index"
+                      class="mv-field-row"
+                      :class="{ flashed: flashedFields.has(`${slot.slot}:${field.index}`) }"
+                    >
+                      <code class="mv-field-name">{{ field.name }}</code>
+                      <span class="mv-field-type">{{ field.kind }}</span>
+                      <input
+                        v-if="field.editable"
+                        class="mv-field-input"
+                        :value="field.value"
+                        @change="e => onEditModelField(slot, field, e)"
+                      />
+                      <code v-else class="mv-field-val">{{ field.value }}</code>
+                    </div>
                   </div>
                 </div>
               </div>
+
+              <!-- .mirx Assets, Capabilities & MRVM Disassembly -->
+              <div v-else class="mv-xray-panel">
+                <div class="mv-chip-row">
+                  <code class="mv-chip">{{ report.mirx_bytes }} B .mirx</code>
+                  <code class="mv-chip">{{ report.mrvm_bytes }} B MRVM</code>
+                  <code class="mv-chip">{{ report.fn_count }} fns · {{ report.blueprint_count }} BPs</code>
+                  <code v-for="cap in report.capabilities" :key="cap" class="mv-chip">{{ cap }}</code>
+                </div>
+                <div v-if="report.mirx_assets?.length" class="mv-asset-strip">
+                  <span v-for="(a, idx) in report.mirx_assets" :key="idx" class="mv-asset-pill">
+                    <b>{{ a.kind }}</b> {{ a.name }} <small>{{ a.bytes }}B</small>
+                  </span>
+                </div>
+                <pre v-if="report.disasm" class="mv-disasm">{{ report.disasm }}</pre>
+              </div>
             </div>
           </div>
-
-          <Transition name="lesson-status">
-            <div v-if="status !== 'ready'" class="lesson-status" role="status">
-              <template v-if="status === 'loading'">
-                <span>{{ zh ? '正在按需加载 mircc + mirvm WebAssembly 模块…' : 'Lazy-loading mircc + mirvm WebAssembly bundle…' }}</span>
-              </template>
-              <template v-else-if="status === 'unavailable'">
-                <strong>{{ zh ? '本地尚未构建 /play-vm/ Wasm 产物' : 'Local /play-vm/ Wasm bundle not built yet' }}</strong>
-                <span class="mv-unavail-sub">
-                  {{ zh ? '运行 `bun run --cwd docs playground` 即可启用实时画布。' : 'Run `bun run --cwd docs playground` to enable the live canvas.' }}
-                </span>
-              </template>
-              <template v-else>
-                <span>{{ zh ? '沙箱运行时异常' : 'Playground runtime halted' }}</span>
-                <button type="button" class="site-cta" @click="boot">{{ zh ? '重新打开' : 'Reopen preview' }}</button>
-              </template>
-            </div>
-          </Transition>
         </div>
       </div>
 
@@ -1480,7 +1611,7 @@ onBeforeUnmount(() => {
       </footer>
     </section>
 
-    <!-- Inline Color Swatch Picker Popover (V2) -->
+    <!-- Inline Color Swatch Picker Popover -->
     <div
       v-if="colorPicker"
       class="mv-color-popover"
@@ -1516,133 +1647,371 @@ html.mv-lock-scroll {
 <style scoped>
 .mv-host { position: relative; margin: 22px 0 30px; }
 .mv-scrim { position: fixed; inset: 0; z-index: 199; background: rgba(10, 12, 18, 0.52); backdrop-filter: blur(6px); }
-.mv-studio { --preview-height: clamp(340px, 48vh, 440px); display: flex; flex-direction: column; margin: 0; }
-.mv-studio.mv-expanded { position: fixed; inset: 0; z-index: 200; width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; --preview-height: clamp(380px, 70vh, 740px); }
-.mv-tools { border-bottom: 1px solid var(--site-rule-strong); }
-.mv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.mv-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border: 1px solid var(--site-rule-strong); border-radius: 8px; background: var(--site-panel); color: var(--site-ink); font: 550 11.5px/1 var(--font-ui, sans-serif); cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease; }
+.mv-studio { --preview-height: clamp(260px, 42vh, 380px); display: flex; flex-direction: column; margin: 0; overflow: visible; }
+.mv-studio.mv-expanded { position: fixed; inset: 0; z-index: 200; width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; --preview-height: clamp(320px, 60vh, 660px); }
+
+/* Single Top Bar */
+.mv-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 12px;
+  height: 44px;
+  border-bottom: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  border-radius: 16px 16px 0 0;
+  flex: 0 0 auto;
+}
+.mv-studio.mv-expanded .mv-topbar { border-radius: 0; }
+.mv-topbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mv-topbar-right { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+.mv-top-sep { width: 1px; height: 18px; background: var(--site-rule-strong); flex: 0 0 auto; }
+
+/* Scalable Preset Command Picker */
+.mv-preset-anchor { position: relative; flex: 0 0 auto; }
+.mv-preset-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  font: 600 12px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.mv-preset-trigger:hover, .mv-preset-trigger.open {
+  border-color: color-mix(in srgb, var(--vp-c-brand-1) 55%, var(--site-rule-strong));
+  background: var(--site-hover);
+}
+.mv-preset-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--vp-c-brand-1); }
+.mv-preset-current { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-preset-count { padding: 1px 5px; border-radius: 999px; background: color-mix(in srgb, var(--site-rule-strong) 55%, transparent); font: 600 10px/1.3 var(--font-mono); color: var(--site-muted); }
+.mv-caret { color: var(--site-muted); transition: transform 160ms ease; }
+.mv-preset-trigger.open .mv-caret { transform: rotate(180deg); }
+
+.mv-preset-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  width: 310px;
+  max-height: 410px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+.mv-pop-enter-active, .mv-pop-leave-active { transition: opacity 140ms ease, transform 140ms ease; }
+.mv-pop-enter-from, .mv-pop-leave-to { opacity: 0; transform: translateY(-4px); }
+.mv-preset-search-wrap { padding: 8px; border-bottom: 1px solid var(--site-rule); }
+.mv-preset-search {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  font: 500 12px/1 var(--font-ui, sans-serif);
+  outline: none;
+}
+.mv-preset-search:focus { border-color: var(--vp-c-brand-1); }
+.mv-preset-groups { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 8px; }
+.mv-preset-group-title { padding: 2px 8px 3px; font: 600 10.5px/1.3 var(--font-mono); letter-spacing: 0.02em; color: var(--site-faint); }
+.mv-preset-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+.mv-preset-option:hover { background: var(--site-hover); }
+.mv-preset-option.active { background: var(--site-blue-wash); }
+.mv-preset-opt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.mv-preset-opt-name { font: 600 12px/1.3 var(--font-ui, sans-serif); color: var(--site-ink); }
+.mv-preset-option.active .mv-preset-opt-name { color: var(--site-blue-ink); }
+.mv-preset-done { font-size: 11px; color: #2f9e44; font-weight: 700; }
+.mv-preset-opt-desc { font: 450 11px/1.35 var(--font-ui, sans-serif); color: var(--site-muted); }
+
+/* Left Code Tabs */
+.mv-code-tabs { display: flex; align-items: center; gap: 2px; }
+.mv-code-tab {
+  height: 27px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--site-muted);
+  font: 550 12px/1 var(--font-mono);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.mv-code-tab:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-code-tab.active { background: var(--site-panel-2); color: var(--site-ink); box-shadow: inset 0 0 0 1px var(--site-rule-strong); }
+.mv-code-tab.dirty small { margin-left: 3px; color: var(--vp-c-brand-1); }
+
+/* Action Buttons */
+.mv-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border: 1px solid var(--site-rule-strong); border-radius: 8px; background: var(--site-panel); color: var(--site-ink); font: 550 11.5px/1 var(--font-ui, sans-serif); cursor: pointer; transition: background-color 130ms ease, border-color 130ms ease; }
 .mv-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.mv-btn.subtle:hover:not(:disabled), .mv-btn.icon-only:hover:not(:disabled) { background: var(--site-hover); }
-.mv-btn.subtle.active, .mv-btn.icon-only.active { border-color: color-mix(in srgb, var(--site-blue) 55%, var(--site-rule-strong)); background: var(--site-blue-wash); color: var(--site-blue-ink); }
+.mv-btn.subtle:hover:not(:disabled) { background: var(--site-hover); }
+.mv-btn.subtle.active { border-color: color-mix(in srgb, var(--vp-c-brand-1) 50%, var(--site-rule-strong)); background: var(--site-blue-wash); color: var(--site-blue-ink); }
 .mv-btn.warn { color: #d9534f; border-color: rgba(217, 83, 79, 0.36); }
-.mv-btn.warn.active, .mv-btn.warn:hover:not(:disabled) { background: rgba(217, 83, 79, 0.12); }
 .mv-btn.primary { background: var(--vp-c-brand-1); border-color: var(--vp-c-brand-1); color: #fff; }
 .mv-btn kbd { padding: 1px 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); font: 600 10px/1.3 var(--font-mono); }
 
-.mv-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--site-rule-strong); background: var(--site-panel); }
-.mv-shortcut-note { margin-left: auto; font: 500 11px/1.4 var(--font-mono); color: var(--site-faint); }
-
-.mv-panes { position: relative; display: grid; grid-template-columns: minmax(300px, var(--mv-split, 54%)) minmax(300px, 1fr); height: max(clamp(460px, 58vh, 560px), calc(var(--preview-height, 380px) + 52px)); min-height: 380px; }
+/* Main Split Panes */
+.mv-panes {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(300px, var(--mv-split, 52%)) minmax(320px, 1fr);
+  height: clamp(500px, 64vh, 640px);
+  min-height: 440px;
+}
 .mv-studio.mv-expanded .mv-panes { flex: 1 1 0; height: auto; min-height: 0; }
 .mv-panes.dragging { user-select: none; }
-.mv-left-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--code-bg); }
-.mv-cm-host { flex: 1 1 0; min-height: 0; overflow: hidden; }
 
+/* Left Pane */
+.mv-left-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--code-bg); overflow: hidden; }
+.mv-cm-host { flex: 1 1 0; min-height: 0; overflow: hidden; }
 .mv-editor-scroll { flex: 1 1 0; min-height: 0; overflow: auto; background: var(--code-bg); }
 .mv-editor-inner { display: flex; align-items: stretch; min-height: 100%; min-width: max-content; }
 .mv-gutter { position: sticky; left: 0; z-index: 2; padding: 12px 0 28px; background: var(--code-bg); border-right: 1px solid color-mix(in srgb, var(--site-rule) 75%, transparent); user-select: none; }
-.mv-ln { box-sizing: content-box; width: var(--ln-w, 3ch); padding: 0 11px 0 14px; color: var(--site-faint); font: 450 12px/1.65 var(--font-mono); text-align: right; }
-.mv-highlight { margin: 0; padding: 12px 24px 28px 14px; font: 450 12px/1.65 var(--font-mono); white-space: pre; color: var(--code-ink); }
+.mv-ln { box-sizing: content-box; width: var(--ln-w, 3ch); padding: 0 11px 0 14px; color: var(--site-faint); font: 450 12px/1.62 var(--font-mono); text-align: right; }
+.mv-highlight { margin: 0; padding: 12px 24px 28px 14px; font: 450 12px/1.62 var(--font-mono); white-space: pre; color: var(--code-ink); }
 .mv-bind-pre { flex: 1 0 auto; user-select: text; }
 
-.mv-inspect-wrap { flex: 1 1 0; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; background: var(--site-panel); }
-.mv-inspect-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mv-stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.mv-stat { padding: 9px 11px; border: 1px solid var(--site-rule-strong); border-radius: 10px; background: var(--site-panel-2); display: flex; flex-direction: column; gap: 2px; }
-.mv-stat-k { font: 600 10px/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--site-muted); }
-.mv-stat-v { font: 600 14px/1.3 var(--font-mono); color: var(--site-ink); }
-.mv-inspect-block { display: flex; flex-direction: column; gap: 6px; }
-.mv-chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
-.mv-chip { padding: 2px 7px; border-radius: 6px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); font: 600 11px/1.4 var(--font-mono); color: var(--site-blue-ink); }
-.mv-chip.model { color: #2e8b57; }
-.mv-chip.compose { color: var(--vp-c-brand-1); }
-.mv-chip.preview { color: #d97706; }
-.mv-empty { font: 500 11.5px/1.4 var(--font-mono); color: var(--site-muted); }
-
-.mv-model-card { border: 1px solid var(--site-rule-strong); border-radius: 10px; background: var(--site-panel-2); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.mv-model-title { display: flex; align-items: center; justify-content: space-between; font: 600 13px/1.3 var(--font-mono); color: var(--site-ink); }
-.mv-field-list { display: flex; flex-direction: column; gap: 5px; }
-.mv-field-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; transition: background-color 320ms ease; }
-.mv-field-row.flashed { background: rgba(64, 192, 104, 0.24); }
-.mv-field-name { font: 600 12px/1.3 var(--font-mono); color: var(--site-ink); }
-.mv-field-type { font: 500 10.5px/1.3 var(--font-mono); color: var(--site-faint); }
-.mv-badge-obs { padding: 1px 5px; border-radius: 4px; background: rgba(111, 130, 255, 0.14); color: var(--site-blue-ink); font: 600 9.5px/1.3 var(--font-mono); }
-.mv-field-input { margin-left: auto; width: 96px; padding: 3px 7px; border: 1px solid var(--site-rule-strong); border-radius: 6px; background: var(--site-panel); color: var(--site-ink); font: 600 12px/1.3 var(--font-mono); text-align: right; }
-.mv-field-val { margin-left: auto; font: 500 12px/1.3 var(--font-mono); color: var(--site-muted); }
-
-.mv-asset-list { display: flex; flex-direction: column; gap: 5px; }
-.mv-asset-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; background: var(--site-panel-2); font: 500 11.5px/1.3 var(--font-mono); }
-.mv-asset-detail { color: var(--site-muted); flex: 1 1 auto; }
-.mv-asset-bytes { color: var(--site-blue-ink); font-weight: 600; }
-.mv-disasm { margin: 0; padding: 10px 12px; max-height: 240px; overflow: auto; border-radius: 8px; border: 1px solid var(--site-rule-strong); background: var(--code-bg); font: 450 11px/1.5 var(--font-mono); color: var(--code-ink); white-space: pre; }
-
+.mv-diff-wrap { flex: 1 1 0; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--site-panel); }
+.mv-diff-head { display: flex; align-items: center; justify-content: space-between; }
 .mv-diff-list { display: flex; flex-direction: column; gap: 2px; font: 450 11.5px/1.5 var(--font-mono); }
 .mv-diff-row { display: flex; gap: 8px; padding: 2px 6px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; }
 .mv-diff-row.add { background: rgba(47, 158, 68, 0.14); color: #2f9e44; }
 .mv-diff-row.del { background: rgba(224, 49, 49, 0.12); color: #e03131; }
 .mv-diff-ln { opacity: 0.65; min-width: 34px; }
 
-.mv-status-bar { display: flex; align-items: flex-start; gap: 8px; padding: 6px 11px; border-top: 1px solid var(--site-rule-strong); background: var(--site-panel-2); font: 500 11px/1.45 var(--font-mono); color: var(--site-muted); }
-.mv-status-bar.err { background: rgba(217, 83, 79, 0.1); color: #e05252; }
+.mv-status-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--site-rule-strong); background: var(--site-panel-2); font: 500 11px/1.4 var(--font-mono); color: var(--site-muted); flex: 0 0 auto; }
+.mv-status-bar.err { align-items: flex-start; background: rgba(217, 83, 79, 0.1); color: #e05252; }
 .mv-diag-list { display: flex; flex-direction: column; gap: 3px; width: 100%; }
 .mv-diag-item { display: flex; flex-wrap: wrap; gap: 5px; border: 0; padding: 2px 4px; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mv-diag-item:hover { background: rgba(224, 49, 49, 0.14); }
 .mv-budget-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mv-dot { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; }
+.mv-editor-hint { margin-left: auto; color: var(--site-faint); white-space: nowrap; }
+.mv-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
 .mv-dot.ok { background: #2f9e44; }
 .mv-dot.warn { background: #e67700; }
 .mv-dot.err { background: #e03131; }
 
-.mv-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+/* RIGHT PANE: Clean Flex Stack (NO .lesson-preview grid centering!) */
+.mv-stage-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: radial-gradient(circle, var(--dot) 1px, transparent 1px) 0 0 / 10px 10px var(--site-panel-2);
+}
 
-/* Tier 1: Xcode-Canvas-style #[preview] tab strip */
-.mv-preview-strip { display: flex; align-items: stretch; gap: 6px; padding: 0 10px; height: 34px; border-bottom: 1px solid var(--site-rule); background: var(--site-panel); flex: 0 0 auto; }
-.mv-preview-tabs { display: flex; align-items: stretch; gap: 2px; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* Edge-to-edge #[preview] tab strip */
+.mv-preview-strip {
+  width: 100%;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 12px;
+  height: 36px;
+  border-bottom: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  flex: 0 0 auto;
+}
+.mv-preview-tabs { display: flex; align-items: stretch; gap: 4px; flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .mv-preview-tabs::-webkit-scrollbar { display: none; }
-.mv-preview-tab { position: relative; display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 0 9px; border: 0; background: transparent; color: var(--site-muted); font: 550 11.5px/1 var(--font-ui, sans-serif); cursor: pointer; white-space: nowrap; transition: color 120ms ease; }
+.mv-preview-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--site-muted);
+  font: 550 11.5px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 130ms ease;
+}
 .mv-preview-tab:hover { color: var(--site-ink); }
 .mv-preview-tab.active { color: var(--vp-c-brand-1); font-weight: 600; }
-.mv-preview-tab.active::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--vp-c-brand-1); }
-.mv-preview-tab-dim { font: 500 10px/1 var(--font-mono); opacity: 0.62; }
-.mv-matrix-toggle { flex: 0 0 auto; align-self: center; height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); color: var(--site-muted); font: 550 11px/1 var(--font-ui, sans-serif); cursor: pointer; white-space: nowrap; transition: all 120ms ease; }
+.mv-preview-tab.active::after { content: ''; position: absolute; left: 4px; right: 4px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--vp-c-brand-1); }
+.mv-preview-tab-dim { display: none; font: 500 10px/1 var(--font-mono); opacity: 0.65; }
+.mv-preview-tab.active .mv-preview-tab-dim { display: inline; }
+.mv-matrix-toggle {
+  flex: 0 0 auto;
+  align-self: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-muted);
+  font: 550 11px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+  transition: all 130ms ease;
+}
 .mv-matrix-toggle:hover { color: var(--site-ink); background: var(--site-hover); }
 .mv-matrix-toggle.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
 
-/* Tier 2: Compact balanced viewport & debug toolbar */
-.mv-canvas-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--site-rule-strong); background: var(--site-panel-2); flex: 0 0 auto; overflow-x: auto; scrollbar-width: none; }
-.mv-canvas-bar::-webkit-scrollbar { display: none; }
-.mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 42%, transparent); gap: 1px; flex: 0 0 auto; }
-.mv-seg-btn { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease; }
-.mv-seg-btn:hover { color: var(--site-ink); }
-.mv-seg-btn.active { background: var(--site-panel); color: var(--site-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
-.mv-tool-cluster { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
-.mv-tool-btn { height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--site-rule-strong); background: var(--site-panel); color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: all 120ms ease; }
-.mv-tool-btn:hover { color: var(--site-ink); background: var(--site-hover); }
-.mv-tool-btn.active { border-color: #0284c7; background: rgba(2, 132, 199, 0.12); color: #0284c7; }
-.mv-tool-sep { width: 1px; height: 14px; background: var(--site-rule-strong); }
+/* Stage Body + Floating Dock */
+.mv-stage-body { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.mv-device-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 20px 62px;
+  overflow: auto;
+}
 
-.mv-device-wrap { flex: 1 1 0; display: flex; align-items: center; justify-content: center; padding: 18px 20px; min-height: 0; overflow: auto; }
-.mv-canvas-shell { position: relative; overflow: visible !important; }
-.mv-canvas-clip { position: relative; width: 100%; height: 100%; overflow: visible; }
-.mv-canvas-clip.round { border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px var(--site-rule-strong), 0 9px 24px -12px #0004; }
+/* Smooth spring transition when switching preview size/preset; instant during drag-resize */
+.mv-canvas-shell {
+  position: relative;
+  overflow: visible !important;
+  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mv-studio.resizing .mv-canvas-shell {
+  transition: none !important;
+}
+.mv-canvas-clip {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  border-radius: 12px;
+  transition: border-radius 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mv-canvas-clip.round {
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--site-rule-strong), 0 9px 24px -12px #0004;
+}
 .mv-canvas-clip.round canvas { border-radius: 50%; box-shadow: none; }
 .mv-canvas-clip canvas { display: block; width: 100%; height: 100%; }
+
+/* Floating Frosted Stage Dock */
+.mv-stage-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 11px;
+  border: 1px solid var(--site-rule-strong);
+  background: color-mix(in srgb, var(--site-panel) 88%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  max-width: calc(100% - 20px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mv-stage-dock::-webkit-scrollbar { display: none; }
+.mv-seg-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 7px; background: color-mix(in srgb, var(--site-rule-strong) 40%, transparent); gap: 1px; flex: 0 0 auto; }
+.mv-seg-btn { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
+.mv-seg-btn:hover { color: var(--site-ink); }
+.mv-seg-btn.active { background: var(--site-panel); color: var(--site-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.mv-dock-sep { width: 1px; height: 14px; background: var(--site-rule-strong); flex: 0 0 auto; }
+.mv-dock-btn { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--site-muted); font: 550 11px/1 var(--font-mono); cursor: pointer; white-space: nowrap; transition: all 120ms ease; }
+.mv-dock-btn:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-dock-btn.active { border-color: #0284c7; background: rgba(2, 132, 199, 0.12); color: #0284c7; }
+
+/* X-Ray Overlay */
 .mv-xray-layer { position: absolute; inset: 0; z-index: 6; cursor: crosshair; }
 .mv-xray-box { position: absolute; border: 1.5px solid #38bdf8; background: rgba(56, 189, 248, 0.14); pointer-events: none; box-sizing: border-box; }
 .mv-xray-tag { position: absolute; left: 0; top: -18px; padding: 1px 5px; border-radius: 4px; background: #0284c7; color: #fff; font: 600 10px/1.3 var(--font-mono); white-space: nowrap; }
 
-.mv-matrix-grid { flex: 1 1 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; padding: 12px; overflow: auto; align-content: start; }
-.mv-matrix-card { border: 1px solid var(--site-rule-strong); border-radius: 12px; background: var(--site-panel); padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; transition: border-color 140ms ease, transform 140ms ease; }
+/* Matrix Grid */
+.mv-matrix-grid { flex: 1 1 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; padding: 14px; overflow: auto; align-content: start; }
+.mv-matrix-card { border: 1px solid var(--site-rule-strong); border-radius: 12px; background: var(--site-panel); padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; transition: border-color 140ms ease, transform 140ms ease; }
 .mv-matrix-card:hover { border-color: var(--vp-c-brand-1); transform: translateY(-1px); }
-.mv-matrix-head { width: 100%; display: flex; justify-content: space-between; font: 600 11px/1.3 var(--font-mono); color: var(--site-ink); }
-.mv-matrix-head span { color: var(--site-faint); font-weight: 500; }
-.mv-matrix-canvas { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--site-rule-strong); }
+.mv-matrix-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 11px/1.3 var(--font-mono); color: var(--site-ink); }
+.mv-matrix-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-matrix-head span { flex: 0 0 auto; color: var(--site-faint); font-weight: 500; font-size: 10px; }
+.mv-matrix-canvas { margin: auto 0; max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--site-rule-strong); }
 .mv-matrix-canvas.round { border-radius: 50%; }
 
-.mv-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--site-rule-strong); }
+/* Runtime Inspector Drawer beneath Live Canvas */
+.mv-drawer { border-top: 1px solid var(--site-rule-strong); background: var(--site-panel); flex: 0 0 auto; display: flex; flex-direction: column; }
+.mv-drawer-bar { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px; background: var(--site-panel-2); }
+.mv-drawer-tabs { display: flex; align-items: center; gap: 4px; }
+.mv-drawer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--site-muted);
+  font: 550 11px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.mv-drawer-tab:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-drawer-tab.active { background: var(--site-panel); color: var(--vp-c-brand-1); box-shadow: inset 0 0 0 1px var(--site-rule-strong); }
+.mv-drawer-badge { padding: 0 5px; border-radius: 999px; background: var(--site-blue-wash); color: var(--site-blue-ink); font: 600 9.5px/1.4 var(--font-mono); }
+.mv-drawer-right { display: flex; align-items: center; gap: 6px; }
+.mv-drawer-fault { height: 22px; padding: 0 7px; border-radius: 5px; border: 1px solid rgba(217, 83, 79, 0.3); background: transparent; color: #d9534f; font: 550 10.5px/1 var(--font-ui, sans-serif); cursor: pointer; }
+.mv-drawer-fault:hover, .mv-drawer-fault.active { background: rgba(217, 83, 79, 0.12); }
+.mv-drawer-chev { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--site-muted); cursor: pointer; font-size: 12px; }
+.mv-drawer-chev:hover { background: var(--site-hover); color: var(--site-ink); }
+
+.mv-drawer-content { min-height: 74px; max-height: 188px; overflow: auto; padding: 10px 12px; border-top: 1px solid var(--site-rule); }
+.mv-state-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.mv-model-card { border: 1px solid var(--site-rule-strong); border-radius: 9px; background: var(--site-panel-2); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.mv-model-title { display: flex; align-items: center; justify-content: space-between; font: 600 12px/1.2 var(--font-mono); color: var(--site-ink); }
+.mv-field-list { display: flex; flex-direction: column; gap: 4px; }
+.mv-field-row { display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 5px; transition: background-color 320ms ease; }
+.mv-field-row.flashed { background: rgba(64, 192, 104, 0.24); }
+.mv-field-name { font: 600 11.5px/1.3 var(--font-mono); color: var(--site-ink); }
+.mv-field-type { font: 500 10px/1.3 var(--font-mono); color: var(--site-faint); }
+.mv-field-input { margin-left: auto; width: 82px; padding: 2px 6px; border: 1px solid var(--site-rule-strong); border-radius: 5px; background: var(--site-panel); color: var(--site-ink); font: 600 11.5px/1.3 var(--font-mono); text-align: right; }
+.mv-field-val { margin-left: auto; font: 500 11.5px/1.3 var(--font-mono); color: var(--site-muted); }
+
+.mv-xray-panel { display: flex; flex-direction: column; gap: 8px; }
+.mv-chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.mv-chip { padding: 2px 7px; border-radius: 6px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); font: 600 10.5px/1.4 var(--font-mono); color: var(--site-blue-ink); }
+.mv-asset-strip { display: flex; flex-wrap: wrap; gap: 5px; }
+.mv-asset-pill { padding: 2px 7px; border-radius: 6px; background: var(--site-panel-2); border: 1px solid var(--site-rule); font: 500 10.5px/1.3 var(--font-mono); color: var(--site-muted); }
+.mv-asset-pill b { color: var(--site-ink); margin-right: 3px; }
+.mv-disasm { margin: 0; padding: 8px 10px; max-height: 112px; overflow: auto; border-radius: 7px; border: 1px solid var(--site-rule-strong); background: var(--code-bg); font: 450 10.5px/1.45 var(--font-mono); color: var(--code-ink); white-space: pre; }
+.mv-stat-k { font: 600 10px/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--site-muted); }
+.mv-empty { font: 500 11.5px/1.4 var(--font-mono); color: var(--site-muted); }
+
+/* Footer */
+.mv-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--site-rule-strong); border-radius: 0 0 16px 16px; }
+.mv-studio.mv-expanded .mv-footer { border-radius: 0; }
 .mv-challenge-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); color: var(--site-muted); font: 550 11px/1.35 var(--font-ui, sans-serif); }
 .mv-challenge-pill.done { border-color: rgba(47, 158, 68, 0.45); background: rgba(47, 158, 68, 0.14); color: #2f9e44; }
 
+/* Color Picker Popover */
 .mv-color-popover { position: fixed; z-index: 300; width: 224px; padding: 8px; border-radius: 10px; border: 1px solid var(--site-rule-strong); background: var(--site-panel); box-shadow: 0 14px 32px rgba(0, 0, 0, 0.34); }
 .mv-color-pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font: 600 11px/1.2 var(--font-mono); color: var(--site-muted); }
 .mv-color-pop-head input[type="color"] { margin-left: auto; width: 24px; height: 20px; border: 0; padding: 0; background: transparent; cursor: pointer; }
@@ -1651,13 +2020,12 @@ html.mv-lock-scroll {
 .mv-color-opt { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: var(--site-panel-2); color: var(--site-ink); font: 500 10.5px/1.2 var(--font-mono); cursor: pointer; text-align: left; }
 .mv-color-opt:hover { border-color: var(--vp-c-brand-1); }
 .mv-color-dot { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; border: 1px solid rgba(128,128,128,0.35); }
-
 .mv-unavail-sub { max-width: 300px; font-size: 12px; color: var(--site-muted); text-align: center; }
 
-@media (max-width: 860px) {
-  .mv-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, auto) minmax(340px, 1fr); height: auto; }
-  .mv-preview { grid-row: 1; border-bottom: 1px solid var(--site-rule-strong); }
+@media (max-width: 900px) {
+  .mv-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, auto) minmax(340px, 1fr); height: auto; }
+  .mv-stage-pane { grid-row: 1; border-bottom: 1px solid var(--site-rule-strong); }
   .mv-left-pane { grid-row: 2; min-height: 360px; }
-  .mv-divider, .mv-shortcut-note { display: none; }
+  .mv-divider, .mv-editor-hint { display: none; }
 }
 </style>

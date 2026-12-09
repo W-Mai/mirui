@@ -410,7 +410,7 @@ export function getMirvmCompletions(source, cursor, force = false) {
     if (seen.has(item.label)) continue;
     const lbl = item.label.toLowerCase();
     if (!lower || lbl.startsWith(lower) || lbl.includes(lower)) {
-      if (lbl === lower && !force) continue;
+      if (item.insert === prefix && !force) continue;
       seen.add(item.label);
       items.push(item);
     }

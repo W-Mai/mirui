@@ -7,11 +7,14 @@ import {
   highlightMirvmCode,
 } from '../.vitepress/theme/mirvm-editor.js';
 import {
+  buildMirvmCompletionSource,
   computeLineDiff,
   decodeShareHash,
   encodeShareHash,
   findSourceLineForWidget,
 } from '../.vitepress/theme/mirvm-cm.js';
+import { EditorState } from '@codemirror/state';
+import { CompletionContext } from '@codemirror/autocomplete';
 
 test('highlightMirvmCode highlights Rust and mirui DSL tokens safely', () => {
   const html = highlightMirvmCode('#[model(export)]\npub fn panel() { ui! { Text(${ state.rpm() }) } } // note');
@@ -139,4 +142,54 @@ test('computeLineDiff reports added and removed lines', () => {
     { kind: 'add', line: 2, text: 'b2' },
     { kind: 'add', line: 4, text: 'd' },
   ]);
+});
+
+test('buildMirvmCompletionSource preserves Button snippet even on exact lowercase "button" and applies 4-space indent', () => {
+  const fakeCatalog = {
+    widgets: [{ name: 'Button', props: ['frame', 'border_radius'] }, { name: 'Badge', props: [] }],
+    common_props: ['gap', 'padding'],
+    enums: { ColorToken: ['Primary', 'Surface'] },
+    color_tokens: [{ name: 'Primary', dark: '#6f82ff', light: '#3452ff' }],
+  };
+  const source = buildMirvmCompletionSource(() => fakeCatalog, () => true);
+
+  const doc = '        Column (gap: 8) {\n            button\n        }';
+  const pos = doc.indexOf('button') + 'button'.length;
+  const state = EditorState.create({ doc });
+  const ctx = new CompletionContext(state, pos, false);
+  const result = source(ctx);
+
+  expect(result).not.toBeNull();
+  const buttonOpt = result.options.find(o => o.label === 'Button');
+  expect(buttonOpt).toBeDefined();
+  expect(buttonOpt.boost).toBeGreaterThan(10);
+  expect(typeof buttonOpt.apply).toBe('function');
+
+  // Simulate CodeMirror view.dispatch to verify applied text + caret position
+  let dispatched = null;
+  const fakeView = {
+    state,
+    dispatch(tr) {
+      dispatched = tr;
+    },
+  };
+  buttonOpt.apply(fakeView, buttonOpt, result.from, result.to);
+  expect(dispatched).not.toBeNull();
+  const nextState = state.update(dispatched).state;
+  expect(nextState.doc.toString()).toBe(
+    '        Column (gap: 8) {\n'
+      + '            Button (frame: (96, 30), border_radius: 8, "Click") on Tap {\n'
+      + '                \n'
+      + '            }\n'
+      + '        }',
+  );
+  const caret = nextState.selection.main.head;
+  expect(nextState.doc.toString().slice(caret, caret + 14)).toBe('\n            }');
+
+  // Attribute completion `#[pre` surfaces `#[preview]` snippet
+  const attrDoc = '#[pre';
+  const attrState = EditorState.create({ doc: attrDoc });
+  const attrResult = source(new CompletionContext(attrState, attrDoc.length, false));
+  expect(attrResult?.options[0]?.label).toBe('#[preview]');
+  expect(typeof attrResult?.options[0]?.apply).toBe('function');
 });

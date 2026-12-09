@@ -20,6 +20,7 @@ import {
   foldGutter,
   foldKeymap,
   indentOnInput,
+  indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
 import {
@@ -29,16 +30,18 @@ import {
   indentWithTab,
 } from '@codemirror/commands';
 import {
+  acceptCompletion,
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
   completionKeymap,
+  startCompletion,
 } from '@codemirror/autocomplete';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { rust } from '@codemirror/lang-rust';
 import { tags as t } from '@lezer/highlight';
-import { getMirvmCompletions } from './mirvm-editor.js';
+import { applyMirvmCompletion, getMirvmCompletions } from './mirvm-editor.js';
 
 const FALLBACK_COLOR_TOKENS = [
   { name: 'Primary', dark: '#6f82ff', light: '#3452ff' },
@@ -55,6 +58,23 @@ const FALLBACK_COLOR_TOKENS = [
   { name: 'Error', dark: '#f05860', light: '#d83844' },
   { name: 'Outline', dark: '#434650', light: '#d4d7dd' },
   { name: 'Shadow', dark: '#000000', light: '#000000' },
+];
+
+const EXTRA_SNIPPETS = [
+  {
+    label: '#[preview]',
+    insert: '#[preview(name = "Default", size = (340, 220), theme = "dark")]\npub fn preview_card() -> Entity {\n    ui! {\n        Column (padding: 16, gap: 8) {\n            \n        }\n    }\n}',
+    kind: 'attr',
+    detail: 'Preview entry point',
+    boost: 25,
+  },
+  {
+    label: 'preview',
+    insert: '#[preview(name = "Variant", size = (340, 220), theme = "dark")]',
+    kind: 'attr',
+    detail: 'Stack #[preview] variant',
+    boost: 15,
+  },
 ];
 
 const setFlashLineEffect = StateEffect.define();
@@ -208,7 +228,6 @@ function buildSwatchPlugin(getColorMap, onPick) {
 
 /**
  * Alt+Drag horizontal numeric scrubbing extension.
- * Hold Alt and drag horizontally over any integer or float literal to live-scrub its value.
  */
 function buildNumericScrubExtension(onScrubChange) {
   return EditorView.domEventHandlers({
@@ -224,10 +243,7 @@ function buildNumericScrubExtension(onScrubChange) {
         const start = match.index;
         const end = start + match[0].length;
         if (rel >= start && rel <= end) {
-          // Skip numbers inside identifiers (like `i32`, `u16`, `f32`)
-          if (start > 0 && /[A-Za-z_]/.test(line.text[start - 1])) {
-            continue;
-          }
+          if (start > 0 && /[A-Za-z_]/.test(line.text[start - 1])) continue;
           event.preventDefault();
           const numText = match[0];
           const isFloat = numText.includes('.');
@@ -304,7 +320,7 @@ function makeEditorTheme(dark) {
       },
       '.cm-scroller': {
         overflow: 'auto',
-        lineHeight: '1.6',
+        lineHeight: '1.62',
       },
       '.cm-content': {
         padding: '10px 0 36px',
@@ -323,11 +339,14 @@ function makeEditorTheme(dark) {
         color: dark ? '#e2e8f0' : '#1e293b',
       },
       '.cm-tooltip.cm-tooltip-autocomplete': {
-        borderRadius: '8px',
+        borderRadius: '10px',
         overflow: 'hidden',
         border: `1px solid ${dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.14)'}`,
         backgroundColor: dark ? '#181a20' : '#ffffff',
-        boxShadow: '0 10px 28px rgba(0,0,0,0.28)',
+        boxShadow: '0 12px 30px rgba(0,0,0,0.28)',
+      },
+      '.cm-tooltip-autocomplete ul li': {
+        padding: '4px 10px !important',
       },
       '.cm-tooltip-autocomplete ul li[aria-selected]': {
         backgroundColor: dark ? 'rgba(111, 130, 255, 0.24)' : 'rgba(52, 82, 255, 0.12)',
@@ -363,101 +382,152 @@ function makeEditorTheme(dark) {
 }
 
 /**
- * Build a CodeMirror 6 completion source merging real `Mirui::description()` catalog
- * metadata with contextual `mirvm-editor.js` Rust/DSL completions.
+ * Apply a `mirvm-editor` snippet inside CodeMirror 6, preserving the line's
+ * 4-space base indentation and placing the cursor inside the primary edit slot.
+ */
+function makeSnippetApply(insertText) {
+  return (view, _completion, from, to) => {
+    const docStr = view.state.doc.toString();
+    const res = applyMirvmCompletion(docStr, from, to, insertText);
+    view.dispatch({
+      changes: { from, to, insert: res.inserted },
+      selection: { anchor: res.caret },
+      scrollIntoView: true,
+    });
+  };
+}
+
+/**
+ * Build a CodeMirror 6 completion source that preserves all curated snippets from
+ * `mirvm-editor.js` (Button, Text, Column, Row, walk, etc.) at top priority,
+ * then supplements with live `Mirui::description()` catalog metadata.
  */
 export function buildMirvmCompletionSource(getCatalog, getDark) {
   return context => {
     const doc = context.state.doc.toString();
     const pos = context.pos;
-    const base = getMirvmCompletions(doc, pos);
+    const base = getMirvmCompletions(doc, pos, context.explicit);
     const catalog = getCatalog?.() || null;
     const dark = Boolean(getDark?.());
     const colorMap = new Map(
       (catalog?.color_tokens || FALLBACK_COLOR_TOKENS).map(c => [c.name, dark ? c.dark : c.light]),
     );
 
-    const seen = new Set();
+    const seenLabels = new Set();
     const options = [];
+
+    // 1. Curated contextual completions & multi-line snippets (highest priority)
     if (base?.items?.length) {
-      for (const item of base.items) {
-        const key = `${item.kind}:${item.label}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
+      for (let i = 0; i < base.items.length; i++) {
+        const item = base.items[i];
+        const lowerKey = item.label.toLowerCase();
+        if (seenLabels.has(lowerKey)) continue;
+        seenLabels.add(lowerKey);
         const swatch = colorMap.get(item.label);
+        const hasSnippet = item.insert && (item.insert.includes('\n') || item.insert !== item.label);
         options.push({
           label: item.label,
           type: mapCompletionType(item.kind),
-          detail: swatch ? `${swatch} · ${item.detail}` : item.detail,
-          apply: item.insert ? item.insert.replace('$0', '') : item.label,
+          detail: swatch ? `${swatch} · ${item.detail}` : (hasSnippet ? `${item.detail} ⇥` : item.detail),
+          boost: 40 - i,
+          apply: makeSnippetApply(item.insert || item.label),
         });
       }
     }
 
-    // Supplement from live Mirui::description() catalog (widgets, props, enums)
     const before = doc.slice(Math.max(0, pos - 64), pos);
+
+    // 2. Scoped enum completions from live Mirui::description() (e.g. `ColorToken::`, `AlignItems::`)
     const enumMatch = before.match(/([A-Z][A-Za-z0-9_]*)::([A-Za-z0-9_]*)$/);
-    if (enumMatch && catalog?.enums?.[enumMatch[1]]) {
+    if (enumMatch) {
+      const enumName = enumMatch[1];
       const prefix = enumMatch[2];
       const from = pos - prefix.length;
-      for (const variant of catalog.enums[enumMatch[1]]) {
-        if (prefix && !variant.toLowerCase().startsWith(prefix.toLowerCase())) continue;
-        const key = `enum:${variant}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const swatch = enumMatch[1] === 'ColorToken' ? colorMap.get(variant) : null;
-        options.push({
-          label: variant,
-          type: 'enum',
-          detail: swatch ? `${swatch} · ${enumMatch[1]}` : enumMatch[1],
-        });
+      if (catalog?.enums?.[enumName]) {
+        for (const variant of catalog.enums[enumName]) {
+          if (prefix && !variant.toLowerCase().startsWith(prefix.toLowerCase())) continue;
+          const lowerKey = variant.toLowerCase();
+          if (seenLabels.has(lowerKey)) continue;
+          seenLabels.add(lowerKey);
+          const swatch = enumName === 'ColorToken' ? colorMap.get(variant) : null;
+          options.push({
+            label: variant,
+            type: 'enum',
+            detail: swatch ? `${swatch} · ${enumName}` : enumName,
+            boost: 20,
+          });
+        }
       }
-      if (options.length) {
-        return { from, to: pos, options };
-      }
+      return options.length ? { from, to: pos, options } : null;
     }
 
+    // 3. Attribute / `#[preview]` completions
+    const attrMatch = before.match(/(#\[[A-Za-z_]*)$/);
+    if (attrMatch) {
+      const from = pos - attrMatch[1].length;
+      const snippet = EXTRA_SNIPPETS[0];
+      options.unshift({
+        label: snippet.label,
+        type: 'keyword',
+        detail: `${snippet.detail} ⇥`,
+        boost: 50,
+        apply: makeSnippetApply(snippet.insert),
+      });
+      return { from, to: pos, options };
+    }
+
+    // 4. General identifier completions: merge EXTRA_SNIPPETS + Mirui::description() catalog
     const wordMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
     const from = base ? base.from : (wordMatch ? pos - wordMatch[1].length : pos);
     const prefix = wordMatch ? wordMatch[1].toLowerCase() : '';
 
-    if (catalog && (prefix.length >= 1 || context.explicit)) {
-      for (const w of catalog.widgets || []) {
-        if (prefix && !w.name.toLowerCase().startsWith(prefix)) continue;
-        const key = `widget:${w.name}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
+    if (prefix.length >= 1 || context.explicit) {
+      for (const snip of EXTRA_SNIPPETS) {
+        if (prefix && !snip.label.toLowerCase().includes(prefix)) continue;
+        const key = snip.label.toLowerCase();
+        if (seenLabels.has(key)) continue;
+        seenLabels.add(key);
         options.push({
-          label: w.name,
-          type: 'class',
-          detail: `widget (${(w.props || []).slice(0, 3).join(', ')})`,
-        });
-      }
-      for (const p of catalog.common_props || []) {
-        if (prefix && !p.toLowerCase().startsWith(prefix)) continue;
-        const key = `prop:${p}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        options.push({
-          label: p,
-          type: 'property',
-          detail: 'common prop',
-          apply: `${p}: `,
-        });
-      }
-      // #[preview] snippet
-      if (!prefix || 'preview'.startsWith(prefix)) {
-        options.push({
-          label: '#[preview(...)]',
+          label: snip.label,
           type: 'keyword',
-          detail: 'declare preview variant',
-          apply: '#[preview(name = "Default", size = (320, 240), theme = "dark")]\npub fn preview_card() -> Entity {\n    ui! {\n        Column (padding: 12) {\n            Text ("Preview")\n        }\n    }\n}',
+          detail: `${snip.detail} ⇥`,
+          boost: snip.boost,
+          apply: makeSnippetApply(snip.insert),
         });
+      }
+
+      if (catalog) {
+        for (const w of catalog.widgets || []) {
+          if (prefix && !w.name.toLowerCase().startsWith(prefix)) continue;
+          const key = w.name.toLowerCase();
+          if (seenLabels.has(key)) continue;
+          seenLabels.add(key);
+          options.push({
+            label: w.name,
+            type: 'class',
+            detail: `widget (${(w.props || []).slice(0, 3).join(', ')})`,
+            boost: 5,
+            apply: makeSnippetApply(`${w.name} ()`),
+          });
+        }
+        for (const p of catalog.common_props || []) {
+          if (prefix && !p.toLowerCase().startsWith(prefix)) continue;
+          const key = p.toLowerCase();
+          if (seenLabels.has(key)) continue;
+          seenLabels.add(key);
+          options.push({
+            label: p,
+            type: 'property',
+            detail: 'prop',
+            boost: 0,
+            apply: `${p}: `,
+          });
+        }
       }
     }
 
     if (!options.length) return null;
-    return { from, to: pos, options };
+    return { from, to: pos, options, validFor: /^[A-Za-z0-9_#[\]]*$/ };
   };
 }
 
@@ -465,18 +535,22 @@ function mapCompletionType(kind) {
   switch (kind) {
     case 'widget': return 'class';
     case 'prop': return 'property';
-    case 'enum': return 'enum';
+    case 'enum':
+    case 'token': return 'enum';
     case 'method':
     case 'fn': return 'method';
     case 'field': return 'variable';
     case 'macro':
-    case 'attr': return 'keyword';
+    case 'attr':
+    case 'keyword': return 'keyword';
     default: return 'text';
   }
 }
 
 /**
- * Create a CodeMirror 6 instance configured for MirUI dynamic modules.
+ * Create a CodeMirror 6 instance configured for MirUI dynamic modules
+ * with 4-space indentation, Tab+Enter snippet acceptance, live diagnostics,
+ * inline color swatches, and Alt+Drag numeric scrubbing.
  */
 export function createMirvmEditor({
   parent,
@@ -501,6 +575,8 @@ export function createMirvmEditor({
   };
 
   const extensions = [
+    EditorState.tabSize.of(4),
+    indentUnit.of('    '),
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightActiveLine(),
@@ -531,12 +607,21 @@ export function createMirvmEditor({
           return true;
         },
       },
+      {
+        key: 'Ctrl-Space',
+        run: startCompletion,
+      },
+      // Tab accepts active completion / snippet first, then falls back to 4-space indent
+      {
+        key: 'Tab',
+        run: acceptCompletion,
+      },
+      ...completionKeymap,
       ...closeBracketsKeymap,
       ...defaultKeymap,
       ...searchKeymap,
       ...historyKeymap,
       ...foldKeymap,
-      ...completionKeymap,
       indentWithTab,
     ]),
   ];
@@ -547,7 +632,8 @@ export function createMirvmEditor({
       autocompletion({
         override: [buildMirvmCompletionSource(getCatalog, () => isDark)],
         activateOnTyping: true,
-        maxRenderedOptions: 14,
+        maxRenderedOptions: 12,
+        defaultKeymap: false,
       }),
       buildSwatchPlugin(getColorMap, onColorPick),
       buildNumericScrubExtension(onScrub),
