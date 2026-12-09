@@ -995,6 +995,9 @@ pub struct VmRuntime {
     pub(crate) string_scope: Vec<u32>,
     /// Module heap for `Vec<T>`.
     pub(crate) heap: crate::heap::Heap,
+    /// Scoped borrow arena for native `&T` return values (`RefRegion::Borrow`);
+    /// truncated by call-frame watermarks while retaining capacity for zero-alloc reuse.
+    pub(crate) borrow_arena: Vec<(ModuleId, Val)>,
     pub(crate) last_trap: Option<crate::error::TrapInfo>,
     /// Reusable buffer for copying a string between slots.
     pub(crate) string_tmp: String,
@@ -1458,6 +1461,7 @@ impl VmRuntime {
             vstack_top: 0,
             string_scope: Vec::new(),
             heap: crate::heap::Heap::default(),
+            borrow_arena: Vec::new(),
             last_trap: None,
             string_tmp: String::new(),
             native_links: Vec::new(),
@@ -2682,6 +2686,18 @@ impl VmRuntime {
     }
 
     /// A value moved out of its creating frame stops being released with it.
+    /// Release any owned handles/strings/vectors pushed into the borrow arena at
+    /// or above `base`, preserving buffer capacity for zero-allocation reuse.
+    pub(crate) fn close_borrow_arena(&mut self, base: usize) {
+        while self.borrow_arena.len() > base {
+            if let Some((module, val)) = self.borrow_arena.pop()
+                && Self::needs_drop(val)
+            {
+                self.drop_value(module, val);
+            }
+        }
+    }
+
     pub(crate) fn release_string_ownership(&mut self, entry: u32) {
         if let Some(found) = self.string_scope.iter_mut().rev().find(|id| **id == entry) {
             *found = u32::MAX;

@@ -91,6 +91,8 @@ pub enum RefRegion {
     Model = 2,
     /// Element slots of a module heap vector; `flags` holds the object index.
     Heap = 3,
+    /// Scoped runtime borrow arena for native `&T` return values (read-only).
+    Borrow = 4,
 }
 
 impl RefRegion {
@@ -100,6 +102,7 @@ impl RefRegion {
             1 => Some(Self::Const),
             2 => Some(Self::Model),
             3 => Some(Self::Heap),
+            4 => Some(Self::Borrow),
             _ => None,
         }
     }

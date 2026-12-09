@@ -2459,6 +2459,13 @@ mod tests {
             cx.refs.push(raw);
             Ok(Slot::Ref(idx))
         }
+        fn put_shared_ref<T: 'static>(cx: &mut Cx, value: Rc<T>) -> Result<Slot, NativeTrap> {
+            let h_idx = cx.handles.len();
+            cx.handles.push(value);
+            let idx = cx.refs.len();
+            cx.refs.push(vec![Slot::Handle(h_idx)]);
+            Ok(Slot::Ref(idx))
+        }
         fn get_handle<T: Clone + 'static>(cx: &mut Cx, slot: Slot) -> Result<T, NativeTrap> {
             let Slot::Handle(idx) = slot else {
                 return Err(NativeTrap::InvalidHandle);

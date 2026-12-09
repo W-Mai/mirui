@@ -367,7 +367,16 @@ pub(crate) struct CallRecord {
     caller_scoped: bool,
     /// Start of the callee's entries in the string scope.
     string_base: usize,
+    /// Start of the callee's entries in the borrow arena.
+    borrow_base: usize,
     results: ResultsTo,
+}
+
+#[inline]
+fn returns_borrow(slots: &[Val]) -> bool {
+    slots
+        .iter()
+        .any(|&v| matches!(v.as_reference(), Some((RefRegion::Borrow, _, _))))
 }
 
 /// Run a function to completion. Bytecode calls inside it run in the same
@@ -567,6 +576,7 @@ fn call_frame_plain(
     let cursor_base = rt.query_cursors.len();
     let saved_top = rt.vstack_top;
     let string_base = rt.string_scope.len();
+    let borrow_base = rt.borrow_arena.len();
     let record_base = rt.call_stack.len();
     let saved_reentry = rt.reentry_depth;
     let entry = Activation {
@@ -582,6 +592,7 @@ fn call_frame_plain(
     while rt.call_stack.len() > record_base {
         if let Some(record) = rt.call_stack.pop() {
             rt.close_string_scope(record.string_base, false, &(0..0));
+            rt.close_borrow_arena(record.borrow_base);
         }
     }
     rt.query_cursors.truncate(cursor_base);
@@ -592,10 +603,14 @@ fn call_frame_plain(
             if scoped || parent_scoped {
                 rt.close_string_scope(string_base, parent_scoped, &(base..base + count));
             }
+            if !(parent_scoped && returns_borrow(&rt.vstack[base..base + count])) {
+                rt.close_borrow_arena(borrow_base);
+            }
             Ok((base, count))
         }
         Err(error) => {
             rt.close_string_scope(string_base, false, &(0..0));
+            rt.close_borrow_arena(borrow_base);
             if let VmError::Trap(info) = &error {
                 rt.last_trap = Some(TrapInfo::clone(info));
             }
@@ -629,7 +644,6 @@ fn enter_frame(
         ));
     }
     rt.vstack_top = window_end;
-    rt.vstack[base..base + local_slots].fill(Val::UNIT);
     let copied = args.len().min(local_slots);
     match args {
         Args::Slice(args) => rt.vstack[base..base + copied].copy_from_slice(&args[..copied]),
@@ -640,6 +654,9 @@ fn enter_frame(
                 rt.vstack[base + 1..base + copied].copy_from_slice(&args[..copied - 1]);
             }
         }
+    }
+    if copied < local_slots {
+        rt.vstack[base + copied..base + local_slots].fill(Val::UNIT);
     }
     Ok(Frame {
         base,
@@ -684,11 +701,20 @@ struct At<'a> {
     cursor_base: usize,
 }
 
+/// Bitmask of `ValTag` values that carry a 32-bit numeric word in `Val::data`:
+/// `Bool(1) | I32(2) | U32(3) | Fixed(4) | F32(20) | Word(21)`.
+const NUM_WORD_TAG_MASK: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 20) | (1 << 21);
+
+#[inline(always)]
+const fn is_num_word(val: Val) -> bool {
+    val.tag < 32 && ((NUM_WORD_TAG_MASK >> val.tag) & 1) != 0
+}
+
 /// The dispatch loop. Runs `entry` with `args`; a bytecode call suspends the
 /// caller on `rt.call_stack` (above `record_base`) and switches to the
-/// callee, a return resumes the caller. Only control flow runs in this
-/// function: other instructions run in helpers, the rare ones
-/// `#[inline(never)]`, so their locals stay out of this frame.
+/// callee, a return resumes the caller. Hot stack, numeric, reference and
+/// control-flow ops execute inline with basic-block fuel accounting; cold ops
+/// run in `#[inline(never)]` helpers so their locals stay out of this frame.
 #[allow(clippy::too_many_arguments)]
 fn interpret(
     rt: &mut VmRuntime,
@@ -700,11 +726,9 @@ fn interpret(
     fuel: &mut u32,
     record_base: usize,
 ) -> Result<(usize, bool), VmError> {
-    let module = rt
-        .get_module(module_id)
-        .ok_or(VmError::ModuleNotFound)?
-        .module
-        .clone();
+    let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
+    let module = loaded.module.clone();
+    let has_commits = loaded.commit_selectors.iter().any(Option::is_some);
     let Some(view) = module.view() else {
         return Err(VmError::ModuleNotFound);
     };
@@ -714,374 +738,920 @@ fn interpret(
     };
     let preparing_installer = rt.pending_install.is_some();
     let restricted = !world.is_write();
-    loop {
-        let Activation {
-            fn_idx,
-            mut pc,
-            mut frame,
-            depth,
-            cursor_base,
-        } = act;
-        rt.reentry_depth = depth + 1;
-        let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
-        let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
-        let inst_count = code.len() / 4;
-        let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
-        let base = frame.base;
-        let at = At {
-            module_id,
-            fn_idx,
-            view: &view,
-            hdr,
-            code,
-            ctx,
-            depth,
-            scoped,
-            cursor_base,
-        };
-        macro_rules! pop {
-            () => {
-                frame.pop(&rt.vstack)
+    let mut rem_fuel = *fuel;
+    let res = (|| -> Result<(usize, bool), VmError> {
+        loop {
+            let Activation {
+                fn_idx,
+                mut pc,
+                mut frame,
+                depth,
+                cursor_base,
+            } = act;
+            rt.reentry_depth = depth + 1;
+            let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
+            let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
+            let inst_count = code.len() / 4;
+            let code = &code[..inst_count * 4];
+            let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
+            let base = frame.base;
+            let stack_base = frame.stack_base;
+            let local_slots = stack_base - base;
+            let limit = frame.limit;
+            let mut sp = frame.sp;
+            let mut block_start = pc;
+            let at = At {
+                module_id,
+                fn_idx,
+                view: &view,
+                hdr,
+                code,
+                ctx,
+                depth,
+                scoped,
+                cursor_base,
             };
-        }
-        macro_rules! trap {
-            ($code:expr) => {
-                return Err(trap_error(
-                    module_id.0,
-                    fn_idx,
-                    (pc - 1) as u16,
-                    $code,
-                    None,
-                ))
-            };
-        }
-
-        let exit = loop {
-            if pc >= inst_count {
-                // Falling off the end returns the top `ret_slots` operands,
-                // or `Unit`s when fewer are left.
-                let count = usize::from(hdr.ret_slots);
-                if frame.sp - frame.stack_base >= count {
-                    rt.vstack.copy_within(frame.sp - count..frame.sp, base);
-                } else {
-                    rt.vstack[base..base + count].fill(Val::UNIT);
-                }
-                break Exit::Return(count);
-            }
-            if *fuel == 0 {
-                return Err(VmError::OutOfFuel);
-            }
-            *fuel -= 1;
-
-            let off = pc * 4;
-            let inst = Inst::from_bytes([code[off], code[off + 1], code[off + 2], code[off + 3]])
-                .ok_or(VmError::TypeMismatch)?;
-            pc += 1;
-
-            // Installer preparation can stage registrations and read application state.
-            // Reject effects that could escape the staging buffer, including from callees.
-            if preparing_installer
-                && matches!(
-                    inst.op,
-                    Op::ModelStoreField
-                        | Op::ModelCommit
-                        | Op::MountBlueprint
-                        | Op::StrNew
-                        | Op::StrAssign
-                        | Op::StrPush
-                        | Op::StrClear
-                        | Op::LocalCompStoreField
-                )
-            {
-                return Err(VmError::PermissionDenied);
-            }
-            if restricted {
-                world.permits(crate::format::op_access(inst))?;
-            }
-
-            if !rt.string_scope.is_empty() && moves_operands(inst.op) {
-                let (pops, _) = crate::format::op_stack_effect(inst, view, hdr);
-                let first = frame
-                    .sp
-                    .saturating_sub(usize::from(pops))
-                    .max(frame.stack_base);
-                for idx in first..frame.sp {
-                    note_string_moved(rt, rt.vstack[idx]);
-                }
-            }
-
-            let step = match inst.op {
-                Op::Nop | Op::QueryWith | Op::QueryWithout => Ok(()),
-                Op::Jump => {
-                    pc = usize::from(inst.imm);
-                    Ok(())
-                }
-                Op::JumpIfFalse => {
-                    if !pop!()?.as_bool()? {
-                        pc = usize::from(inst.imm);
+            macro_rules! charge_fuel {
+                () => {{
+                    let used = (pc - block_start) as u32;
+                    if used > rem_fuel {
+                        rem_fuel = 0;
+                        return Err(VmError::OutOfFuel);
                     }
-                    Ok(())
-                }
-                Op::JumpIfTrue => {
-                    if pop!()?.as_bool()? {
-                        pc = usize::from(inst.imm);
-                    }
-                    Ok(())
-                }
-                Op::Switch => {
-                    let tag = pop!()?;
-                    let tag = match tag.tag_enum() {
-                        Some(ValTag::I32 | ValTag::U32 | ValTag::Enum) => tag.data,
-                        _ => trap!(TrapCode::BadOperand),
-                    };
-                    let cases = u32::from(inst.imm);
-                    let entry = pc + tag.min(cases) as usize;
-                    let target = instruction_at(code, entry)
-                        .filter(|entry| entry.op == Op::CaseTarget)
-                        .ok_or(VmError::TypeMismatch)?;
-                    pc = usize::from(target.imm);
-                    Ok(())
-                }
-                Op::CaseTarget => Err(VmError::TypeMismatch),
-                Op::Call => {
-                    let argc = usize::from(inst.aux);
-                    let start = frame.take(argc)?;
-                    break Exit::Call(inst.imm, start, argc, ResultsTo::First);
-                }
-                Op::CallN | Op::CallIndirect => {
-                    let (callee, params, dest) = if inst.op == Op::CallN {
-                        let callee = view
-                            .get_function(inst.imm)
-                            .ok_or(VmError::FunctionNotFound)?;
-                        let start = frame.take(usize::from(callee.param_slots))?;
-                        (inst.imm, start, start)
+                    rem_fuel -= used;
+                }};
+            }
+            macro_rules! trap {
+                ($code:expr) => {
+                    return Err(trap_error(
+                        module_id.0,
+                        fn_idx,
+                        (pc - 1) as u16,
+                        $code,
+                        None,
+                    ))
+                };
+            }
+
+            let exit = loop {
+                let off = pc * 4;
+                let Some(bytes) = code.get(off..off + 4) else {
+                    charge_fuel!();
+                    let count = usize::from(hdr.ret_slots);
+                    if sp - stack_base >= count {
+                        rt.vstack.copy_within(sp - count..sp, base);
                     } else {
-                        let start = frame.take(usize::from(inst.aux))?;
-                        let pointer = pop!()?;
+                        rt.vstack[base..base + count].fill(Val::UNIT);
+                    }
+                    break Exit::Return(count);
+                };
+                let [raw_op, aux, imm_lo, imm_hi] = [bytes[0], bytes[1], bytes[2], bytes[3]];
+                let imm = u16::from_le_bytes([imm_lo, imm_hi]);
+                pc += 1;
+
+                match raw_op {
+                    // --- Hot stack & local ops (Op::Nop..Op::StoreLocal) ---
+                    0 | 99 | 100 => {} // Nop | QueryWith | QueryWithout
+                    8 => {
+                        // LoadLocal
+                        let idx = usize::from(aux);
+                        if idx >= local_slots {
+                            return Err(VmError::InvalidLocal { index: aux });
+                        }
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        let val = rt.vstack[base + idx];
+                        rt.vstack[sp] = val;
+                        sp += 1;
+                    }
+                    9 => {
+                        // StoreLocal
+                        let idx = usize::from(aux);
+                        if idx >= local_slots {
+                            return Err(VmError::InvalidLocal { index: aux });
+                        }
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        let val = rt.vstack[sp];
+                        rt.vstack[base + idx] = val;
+                    }
+                    5 => {
+                        // PushSmallI32
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        rt.vstack[sp] = Val::i32(i32::from(imm as i16));
+                        sp += 1;
+                    }
+                    1 => {
+                        // PushConst
+                        let val = view.get_const(imm).ok_or(VmError::TypeMismatch)?;
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        rt.vstack[sp] = val;
+                        sp += 1;
+                    }
+                    2 => {
+                        // PushUnit
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        rt.vstack[sp] = Val::UNIT;
+                        sp += 1;
+                    }
+                    3 => {
+                        // PushTrue
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        rt.vstack[sp] = Val::bool(true);
+                        sp += 1;
+                    }
+                    4 => {
+                        // PushFalse
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        rt.vstack[sp] = Val::bool(false);
+                        sp += 1;
+                    }
+                    6 => {
+                        // Pop
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                    }
+                    7 => {
+                        // Dup
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        let val = rt.vstack[sp - 1];
+                        rt.vstack[sp] = val;
+                        sp += 1;
+                    }
+                    33 => {
+                        // Not
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        let a = rt.vstack[sp - 1].as_bool()?;
+                        rt.vstack[sp - 1] = Val::bool(!a);
+                    }
+                    // --- Hot control flow (batch-charges basic-block fuel) ---
+                    34 => {
+                        // Jump
+                        charge_fuel!();
+                        pc = usize::from(imm);
+                        block_start = pc;
+                    }
+                    35 => {
+                        // JumpIfFalse
+                        charge_fuel!();
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        if !rt.vstack[sp].as_bool()? {
+                            pc = usize::from(imm);
+                        }
+                        block_start = pc;
+                    }
+                    36 => {
+                        // JumpIfTrue
+                        charge_fuel!();
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        if rt.vstack[sp].as_bool()? {
+                            pc = usize::from(imm);
+                        }
+                        block_start = pc;
+                    }
+                    // --- Hot numeric fast paths (I32 / U32 / Fixed) ---
+                    137 => {
+                        // Arith
+                        let kind = aux & 0x0f;
+                        let sub = aux >> 4;
+                        let mut handled = false;
+                        if sp >= stack_base + 2 && (kind == 2 || kind == 6 || kind == 10) {
+                            let a = rt.vstack[sp - 2];
+                            let b = rt.vstack[sp - 1];
+                            if is_num_word(a) && is_num_word(b) {
+                                let out = match kind {
+                                    2 => {
+                                        // I32
+                                        let x = a.data as i32;
+                                        let y = b.data as i32;
+                                        match sub {
+                                            0 => Some(Val::i32(x.wrapping_add(y))),
+                                            1 => Some(Val::i32(x.wrapping_sub(y))),
+                                            2 => Some(Val::i32(x.wrapping_mul(y))),
+                                            3 if y != 0 && !(x == i32::MIN && y == -1) => {
+                                                Some(Val::i32(x.wrapping_div(y)))
+                                            }
+                                            4 if y != 0 && !(x == i32::MIN && y == -1) => {
+                                                Some(Val::i32(x.wrapping_rem(y)))
+                                            }
+                                            5 => Some(Val::i32(x & y)),
+                                            6 => Some(Val::i32(x | y)),
+                                            7 => Some(Val::i32(x ^ y)),
+                                            8 => Some(Val::i32(x.wrapping_shl(b.data))),
+                                            9 => Some(Val::i32(x.wrapping_shr(b.data))),
+                                            _ => None,
+                                        }
+                                    }
+                                    6 => {
+                                        // U32
+                                        let x = a.data;
+                                        let y = b.data;
+                                        match sub {
+                                            0 => Some(Val::u32(x.wrapping_add(y))),
+                                            1 => Some(Val::u32(x.wrapping_sub(y))),
+                                            2 => Some(Val::u32(x.wrapping_mul(y))),
+                                            3 if y != 0 => Some(Val::u32(x / y)),
+                                            4 if y != 0 => Some(Val::u32(x % y)),
+                                            5 => Some(Val::u32(x & y)),
+                                            6 => Some(Val::u32(x | y)),
+                                            7 => Some(Val::u32(x ^ y)),
+                                            8 => Some(Val::u32(x.wrapping_shl(y))),
+                                            9 => Some(Val::u32(x.wrapping_shr(y))),
+                                            _ => None,
+                                        }
+                                    }
+                                    _ => {
+                                        // Fixed (kind == 10)
+                                        let x = Fixed::from_bits(a.data as i32);
+                                        let y = Fixed::from_bits(b.data as i32);
+                                        match sub {
+                                            0 => Some(Val::fixed(Fixed::from_bits(
+                                                x.to_bits().wrapping_add(y.to_bits()),
+                                            ))),
+                                            1 => Some(Val::fixed(Fixed::from_bits(
+                                                x.to_bits().wrapping_sub(y.to_bits()),
+                                            ))),
+                                            2 => Some(Val::fixed(x * y)),
+                                            3 if y != Fixed::ZERO => Some(Val::fixed(x / y)),
+                                            _ => None,
+                                        }
+                                    }
+                                };
+                                if let Some(val) = out {
+                                    rt.vstack[sp - 2] = val;
+                                    sp -= 1;
+                                    handled = true;
+                                }
+                            }
+                        }
+                        if !handled {
+                            frame.sp = sp;
+                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Arith, aux, imm), pc)?;
+                            sp = frame.sp;
+                        }
+                    }
+                    138 => {
+                        // Cmp
+                        let kind = aux & 0x0f;
+                        let sub = aux >> 4;
+                        let mut handled = false;
+                        if sp >= stack_base + 2 && (kind == 2 || kind == 6 || kind == 10) {
+                            let a = rt.vstack[sp - 2];
+                            let b = rt.vstack[sp - 1];
+                            if is_num_word(a) && is_num_word(b) {
+                                let res = if kind == 6 {
+                                    let (x, y) = (a.data, b.data);
+                                    match sub {
+                                        0 => Some(x == y),
+                                        1 => Some(x != y),
+                                        2 => Some(x < y),
+                                        3 => Some(x <= y),
+                                        4 => Some(x > y),
+                                        5 => Some(x >= y),
+                                        _ => None,
+                                    }
+                                } else {
+                                    // I32 and Fixed both compare as signed i32 bits.
+                                    let (x, y) = (a.data as i32, b.data as i32);
+                                    match sub {
+                                        0 => Some(x == y),
+                                        1 => Some(x != y),
+                                        2 => Some(x < y),
+                                        3 => Some(x <= y),
+                                        4 => Some(x > y),
+                                        5 => Some(x >= y),
+                                        _ => None,
+                                    }
+                                };
+                                if let Some(bval) = res {
+                                    rt.vstack[sp - 2] = Val::bool(bval);
+                                    sp -= 1;
+                                    handled = true;
+                                }
+                            }
+                        }
+                        if !handled {
+                            frame.sp = sp;
+                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Cmp, aux, imm), pc)?;
+                            sp = frame.sp;
+                        }
+                    }
+                    139 => {
+                        // Unary
+                        let kind = aux & 0x0f;
+                        let sub = aux >> 4;
+                        let mut handled = false;
+                        if sp > stack_base && (kind == 2 || kind == 6 || kind == 10) {
+                            let a = rt.vstack[sp - 1];
+                            if is_num_word(a) {
+                                let out = match (kind, sub) {
+                                    (2, 0) => Some(Val::i32((a.data as i32).wrapping_neg())),
+                                    (2, 1) => Some(Val::i32(!(a.data as i32))),
+                                    (6, 1) => Some(Val::u32(!a.data)),
+                                    (10, 0) => Some(Val::fixed(Fixed::from_bits(
+                                        (a.data as i32).wrapping_neg(),
+                                    ))),
+                                    _ => None,
+                                };
+                                if let Some(val) = out {
+                                    rt.vstack[sp - 1] = val;
+                                    handled = true;
+                                }
+                            }
+                        }
+                        if !handled {
+                            frame.sp = sp;
+                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Unary, aux, imm), pc)?;
+                            sp = frame.sp;
+                        }
+                    }
+                    140 => {
+                        // Cast
+                        let to = aux & 0x0f;
+                        let from = aux >> 4;
+                        let mut handled = false;
+                        if sp > stack_base && (from == 2 || from == 6) && (to == 2 || to == 6) {
+                            let a = rt.vstack[sp - 1];
+                            if is_num_word(a) {
+                                rt.vstack[sp - 1] = if to == 2 {
+                                    Val::i32(a.data as i32)
+                                } else {
+                                    Val::u32(a.data)
+                                };
+                                handled = true;
+                            }
+                        }
+                        if !handled {
+                            frame.sp = sp;
+                            exec_integer(rt, &at, &mut frame, Inst::new(Op::Cast, aux, imm), pc)?;
+                            sp = frame.sp;
+                        }
+                    }
+                    // --- Hot slot & stack-reference ops ---
+                    128 => {
+                        // LoadSlots
+                        let count = usize::from(aux);
+                        let offset = usize::from(imm);
+                        if offset + count > local_slots {
+                            trap!(TrapCode::BadReference);
+                        }
+                        if sp + count > limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        rt.vstack
+                            .copy_within(base + offset..base + offset + count, sp);
+                        sp += count;
+                    }
+                    129 => {
+                        // StoreSlots
+                        let count = usize::from(aux);
+                        let offset = usize::from(imm);
+                        if offset + count > local_slots {
+                            trap!(TrapCode::BadReference);
+                        }
+                        let Some(start) = sp.checked_sub(count).filter(|&s| s >= stack_base) else {
+                            return Err(VmError::StackUnderflow);
+                        };
+                        sp = start;
+                        rt.vstack.copy_within(start..start + count, base + offset);
+                    }
+                    130 => {
+                        // LocalRef
+                        if sp >= limit {
+                            return Err(VmError::StackOverflow);
+                        }
+                        rt.vstack[sp] =
+                            Val::reference(RefRegion::Stack, 0, (base + usize::from(imm)) as u32);
+                        sp += 1;
+                    }
+                    131 => {
+                        // RefLoad (fast path: 1-slot Stack ref)
+                        if aux == 1 && sp > stack_base {
+                            let reference = rt.vstack[sp - 1];
+                            if reference.tag == ValTag::Ref as u8
+                                && reference.aux == RefRegion::Stack as u8
+                                && let Some(at_slot) = reference.data.checked_add(u32::from(imm))
+                                && (at_slot as usize) < stack_base
+                            {
+                                rt.vstack[sp - 1] = rt.vstack[at_slot as usize];
+                                continue;
+                            }
+                        }
+                        frame.sp = sp;
+                        exec_data(
+                            rt,
+                            world,
+                            &at,
+                            &mut frame,
+                            Inst::new(Op::RefLoad, aux, imm),
+                            &mut rem_fuel,
+                            pc,
+                        )?;
+                        sp = frame.sp;
+                    }
+                    132 => {
+                        // RefStore (fast path: 1-slot current-frame Stack ref)
+                        if aux == 1 && sp >= stack_base + 2 {
+                            let value = rt.vstack[sp - 1];
+                            let reference = rt.vstack[sp - 2];
+                            if reference.tag == ValTag::Ref as u8
+                                && reference.aux == RefRegion::Stack as u8
+                                && let Some(at_slot) = reference.data.checked_add(u32::from(imm))
+                                && (at_slot as usize) >= base
+                                && (at_slot as usize) < stack_base
+                            {
+                                rt.vstack[at_slot as usize] = value;
+                                sp -= 2;
+                                continue;
+                            }
+                        }
+                        frame.sp = sp;
+                        exec_data(
+                            rt,
+                            world,
+                            &at,
+                            &mut frame,
+                            Inst::new(Op::RefStore, aux, imm),
+                            &mut rem_fuel,
+                            pc,
+                        )?;
+                        sp = frame.sp;
+                    }
+                    135 => {
+                        // IndexRef
+                        if sp < stack_base + 2 {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        let index = rt.vstack[sp - 1];
+                        let reference = rt.vstack[sp - 2];
+                        let idx_val =
+                            if index.tag == ValTag::I32 as u8 || index.tag == ValTag::U32 as u8 {
+                                index.data
+                            } else {
+                                trap!(TrapCode::BadOperand);
+                            };
+                        let len = u32::from(imm);
+                        if idx_val >= len {
+                            trap!(TrapCode::OutOfBounds {
+                                index: idx_val,
+                                len
+                            });
+                        }
+                        let Some((region, key, offset)) = reference.as_reference() else {
+                            trap!(TrapCode::BadOperand);
+                        };
+                        let Some(new_offset) = idx_val
+                            .checked_mul(u32::from(aux))
+                            .and_then(|step| offset.checked_add(step))
+                        else {
+                            trap!(TrapCode::BadReference);
+                        };
+                        rt.vstack[sp - 2] = Val::reference(region, key, new_offset);
+                        sp -= 1;
+                    }
+                    136 => {
+                        // IndexRefDyn
+                        if sp < stack_base + 3 {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        let index = rt.vstack[sp - 1];
+                        let len_val = rt.vstack[sp - 2];
+                        let reference = rt.vstack[sp - 3];
+                        let len = if len_val.tag == ValTag::I32 as u8
+                            || len_val.tag == ValTag::U32 as u8
+                        {
+                            len_val.data
+                        } else {
+                            trap!(TrapCode::BadOperand);
+                        };
+                        let idx_val =
+                            if index.tag == ValTag::I32 as u8 || index.tag == ValTag::U32 as u8 {
+                                index.data
+                            } else {
+                                trap!(TrapCode::BadOperand);
+                            };
+                        if idx_val >= len {
+                            trap!(TrapCode::OutOfBounds {
+                                index: idx_val,
+                                len
+                            });
+                        }
+                        let Some((region, key, offset)) = reference.as_reference() else {
+                            trap!(TrapCode::BadOperand);
+                        };
+                        let Some(new_offset) = idx_val
+                            .checked_mul(u32::from(aux))
+                            .and_then(|step| offset.checked_add(step))
+                        else {
+                            trap!(TrapCode::BadReference);
+                        };
+                        rt.vstack[sp - 3] = Val::reference(region, key, new_offset);
+                        sp -= 2;
+                    }
+                    // --- Calls & Returns ---
+                    37 => {
+                        // Call
+                        charge_fuel!();
+                        let argc = usize::from(aux);
+                        let Some(start) = sp.checked_sub(argc).filter(|&s| s >= stack_base) else {
+                            return Err(VmError::StackUnderflow);
+                        };
+                        sp = start;
+                        frame.sp = sp;
+                        break Exit::Call(imm, start, argc, ResultsTo::First);
+                    }
+                    143 => {
+                        // CallN
+                        charge_fuel!();
+                        let callee = view.get_function(imm).ok_or(VmError::FunctionNotFound)?;
+                        let param_slots = usize::from(callee.param_slots);
+                        let Some(start) = sp.checked_sub(param_slots).filter(|&s| s >= stack_base)
+                        else {
+                            return Err(VmError::StackUnderflow);
+                        };
+                        sp = start;
+                        frame.sp = sp;
+                        break Exit::Call(imm, start, param_slots, ResultsTo::Slots(start));
+                    }
+                    145 => {
+                        // CallIndirect
+                        charge_fuel!();
+                        let argc = usize::from(aux);
+                        let Some(start) = sp.checked_sub(argc).filter(|&s| s >= stack_base) else {
+                            return Err(VmError::StackUnderflow);
+                        };
+                        sp = start;
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        let pointer = rt.vstack[sp];
                         if pointer.tag != ValTag::FnRef as u8 {
                             trap!(TrapCode::BadOperand);
                         }
                         let callee = pointer.data as u16;
-                        let matches = view.get_function(callee).is_some_and(|hdr| {
-                            hdr.param_slots == u16::from(inst.aux) && hdr.ret_slots == inst.imm
-                        });
-                        if !matches {
+                        let Some(callee_hdr) = view.get_function(callee) else {
+                            trap!(TrapCode::BadOperand);
+                        };
+                        if callee_hdr.param_slots != u16::from(aux) || callee_hdr.ret_slots != imm {
                             trap!(TrapCode::BadOperand);
                         }
-                        (callee, start, frame.sp)
-                    };
-                    let param_slots = view
-                        .get_function(callee)
-                        .map_or(0, |hdr| usize::from(hdr.param_slots));
-                    break Exit::Call(callee, params, param_slots, ResultsTo::Slots(dest));
+                        let dest = sp;
+                        frame.sp = sp;
+                        break Exit::Call(
+                            callee,
+                            start,
+                            usize::from(callee_hdr.param_slots),
+                            ResultsTo::Slots(dest),
+                        );
+                    }
+                    39 => {
+                        // Return
+                        charge_fuel!();
+                        let count = usize::from(hdr.ret_slots);
+                        rt.vstack[base..base + count].fill(Val::UNIT);
+                        break Exit::Return(count);
+                    }
+                    40 => {
+                        // ReturnVal
+                        charge_fuel!();
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        rt.vstack[base] = rt.vstack[sp];
+                        break Exit::Return(1);
+                    }
+                    146 => {
+                        // Ret
+                        charge_fuel!();
+                        let count = usize::from(hdr.ret_slots);
+                        let Some(start) = sp.checked_sub(count).filter(|&s| s >= stack_base) else {
+                            return Err(VmError::StackUnderflow);
+                        };
+                        if count == 1 {
+                            rt.vstack[base] = rt.vstack[start];
+                        } else if count > 1 {
+                            rt.vstack.copy_within(start..start + count, base);
+                        }
+                        break Exit::Return(count);
+                    }
+                    141 => {
+                        // Switch
+                        charge_fuel!();
+                        if sp <= stack_base {
+                            return Err(VmError::StackUnderflow);
+                        }
+                        sp -= 1;
+                        let tag = rt.vstack[sp];
+                        let tag = match tag.tag_enum() {
+                            Some(ValTag::I32 | ValTag::U32 | ValTag::Enum) => tag.data,
+                            _ => trap!(TrapCode::BadOperand),
+                        };
+                        let cases = u32::from(imm);
+                        let entry = pc + tag.min(cases) as usize;
+                        let target = instruction_at(code, entry)
+                            .filter(|entry| entry.op == Op::CaseTarget)
+                            .ok_or(VmError::TypeMismatch)?;
+                        pc = usize::from(target.imm);
+                        block_start = pc;
+                    }
+                    142 => return Err(VmError::TypeMismatch), // CaseTarget
+                    // --- Cold / side-effecting ops ---
+                    _ => {
+                        charge_fuel!();
+                        block_start = pc;
+                        let inst = Inst::from_bytes([raw_op, aux, imm_lo, imm_hi])
+                            .ok_or(VmError::TypeMismatch)?;
+                        frame.sp = sp;
+                        exec_cold(
+                            rt,
+                            world,
+                            &at,
+                            &mut frame,
+                            inst,
+                            &mut rem_fuel,
+                            pc,
+                            preparing_installer,
+                            restricted,
+                        )?;
+                        sp = frame.sp;
+                        let _ = inst_count;
+                    }
                 }
-                Op::Return => {
-                    let count = usize::from(hdr.ret_slots);
-                    rt.vstack[base..base + count].fill(Val::UNIT);
-                    break Exit::Return(count);
-                }
-                Op::ReturnVal => {
-                    let value = pop!()?;
-                    rt.vstack[base] = value;
-                    break Exit::Return(1);
-                }
-                Op::Ret => {
-                    let count = usize::from(hdr.ret_slots);
-                    let start = frame.take(count)?;
-                    rt.vstack.copy_within(start..start + count, base);
-                    break Exit::Return(count);
-                }
-                Op::PushConst
-                | Op::PushUnit
-                | Op::PushTrue
-                | Op::PushFalse
-                | Op::PushSmallI32
-                | Op::Pop
-                | Op::Dup
-                | Op::LoadLocal
-                | Op::StoreLocal
-                | Op::ReadSelfEntity
-                | Op::LoadSlots
-                | Op::StoreSlots
-                | Op::LocalRef
-                | Op::ConstLoad
-                | Op::ConstRef
-                | Op::DupSlots
-                | Op::PopSlots
-                | Op::PushFn
-                | Op::LoadLayoutValue
-                | Op::LoadEventField
-                | Op::LoadEventSlot
-                | Op::LoadComposeArg
-                | Op::PushNone => exec_stack(rt, &at, &mut frame, inst, pc),
-                Op::Arith | Op::Cmp | Op::Unary | Op::Cast => {
-                    exec_integer(rt, &at, &mut frame, inst, pc)
-                }
-                Op::Not => {
-                    let a = pop!()?.as_bool()?;
-                    frame.push(&mut rt.vstack, Val::bool(!a))
-                }
-                Op::QueryOpen
-                | Op::QueryNext
-                | Op::QueryClose
-                | Op::RefLoad
-                | Op::RefStore
-                | Op::IndexRef
-                | Op::IndexRefDyn
-                | Op::VecLen
-                | Op::VecIndexRef
-                | Op::RefOffset
-                | Op::ModelLoadField
-                | Op::IsNone
-                | Op::IsSome
-                | Op::WrapErr
-                | Op::IsErr
-                | Op::UnwrapErr
-                | Op::MakeEnumPayload
-                | Op::EnumDiscriminant
-                | Op::EnumUnwrapPayload => exec_data(rt, world, &at, &mut frame, inst, fuel, pc),
-                Op::ReadAnimatedSignal => op_read_animated_signal(rt, world, &at, &mut frame, inst),
-                Op::HasComponent => op_has_component(rt, world, &at, &mut frame, inst),
-                Op::SetupInstallStyleSheet => op_setup_style_sheet(rt, &at, &mut frame),
-                Op::SetupAddSystem | Op::SetupAddTimer => {
-                    op_setup_registration(rt, world, &at, &mut frame, inst)
-                }
-                Op::ReadModelBinding => op_read_model_binding(rt, &at, &mut frame, inst),
-                Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn => {
-                    op_stage_command(rt, world, &at, &mut frame, inst)
-                }
-                Op::CmdEmit => op_emit_module_event(rt, &at, &mut frame, inst),
-                Op::LocalCompStoreField | Op::LocalCompLoadField => {
-                    op_local_comp_field(rt, world, &at, &mut frame, inst)
-                }
-                Op::ModelRef => op_model_ref(rt, &at, &mut frame, inst, pc),
-                Op::VecNew => op_vec_new(rt, &at, &mut frame, inst, pc),
-                Op::VecPush | Op::VecInsert => op_vec_push_insert(rt, &at, &mut frame, inst, pc),
-                Op::VecPop => op_vec_pop(rt, &at, &mut frame, inst, pc),
-                Op::VecRemove => op_vec_remove(rt, &at, &mut frame, inst, pc),
-                Op::VecData => op_vec_data(rt, &at, &mut frame, pc),
-                Op::VecClear => op_vec_clear(rt, &at, &mut frame, pc),
-                Op::Drop => op_drop(rt, &at, &mut frame, inst),
-                Op::NativeCall => op_native_call(rt, world, &at, &mut frame, inst, fuel, pc),
-                Op::Trap => op_trap(rt, &at, &mut frame, inst, pc),
-                Op::ModelLoadFieldUntracked => {
-                    op_model_load_field_untracked(rt, &at, &mut frame, inst)
-                }
-                Op::ModelStoreField => op_model_store_field(rt, &at, &mut frame, inst),
-                // Marks a mutating method; its call runs the update.
-                Op::ModelCommit => Ok(()),
-                Op::MountBlueprint => op_mount_blueprint(rt, world, &at, &mut frame, inst, fuel),
-                Op::StrNew => op_str_new(rt, &at, &mut frame, pc),
-                Op::StrAssign => op_str_assign(rt, &at, &mut frame, pc),
-                Op::StrPush => op_str_push(rt, &at, &mut frame, pc),
-                Op::StrClear => op_str_clear(rt, &at, &mut frame),
-                Op::StrLen => op_str_len(rt, &at, &mut frame),
-                Op::StrEq => op_str_eq(rt, &at, &mut frame),
             };
-            step?;
-        };
 
-        match exit {
-            Exit::Call(callee, start, argc, results) => {
-                if depth + 1 >= usize::from(rt.vm_limits.max_call_depth) {
-                    return Err(VmError::CallDepthExceeded);
+            match exit {
+                Exit::Call(callee, start, argc, results) => {
+                    if depth + 1 >= usize::from(rt.vm_limits.max_call_depth) {
+                        return Err(VmError::CallDepthExceeded);
+                    }
+                    if has_commits {
+                        let call = Call {
+                            module_id,
+                            fn_idx: callee,
+                            args: Args::Stack(start, argc),
+                            ctx,
+                            depth: depth + 1,
+                            parent_scoped: scoped,
+                        };
+                        if let Some(update) = opening_update(rt, &call)? {
+                            let trap_at = (fn_idx, pc.saturating_sub(1) as u16);
+                            let (from, count) =
+                                call_in_update(rt, world, call, &mut rem_fuel, update, trap_at)?;
+                            match results {
+                                ResultsTo::First => {
+                                    let result = if count > 0 {
+                                        rt.vstack[from]
+                                    } else {
+                                        Val::UNIT
+                                    };
+                                    frame.push(&mut rt.vstack, result)?;
+                                }
+                                ResultsTo::Slots(dest) => {
+                                    frame.sp = dest;
+                                    frame.reserve(count)?;
+                                    rt.vstack.copy_within(from..from + count, dest);
+                                }
+                            }
+                            act = Activation {
+                                fn_idx,
+                                pc,
+                                frame,
+                                depth,
+                                cursor_base,
+                            };
+                            continue;
+                        }
+                    }
+                    let string_base = rt.string_scope.len();
+                    let borrow_base = rt.borrow_arena.len();
+                    let callee_cursor_base = rt.query_cursors.len();
+                    let callee_frame =
+                        enter_frame(rt, &view, module_id, callee, Args::Stack(start, argc))?;
+                    rt.call_stack.push(CallRecord {
+                        caller: Activation {
+                            fn_idx,
+                            pc,
+                            frame,
+                            depth,
+                            cursor_base,
+                        },
+                        caller_scoped: scoped,
+                        string_base,
+                        borrow_base,
+                        results,
+                    });
+                    act = Activation {
+                        fn_idx: callee,
+                        pc: 0,
+                        frame: callee_frame,
+                        depth: depth + 1,
+                        cursor_base: callee_cursor_base,
+                    };
                 }
-                let call = Call {
-                    module_id,
-                    fn_idx: callee,
-                    args: Args::Stack(start, argc),
-                    ctx,
-                    depth: depth + 1,
-                    parent_scoped: scoped,
-                };
-                if let Some(update) = opening_update(rt, &call)? {
-                    // The update encloses the whole method, so it runs to its
-                    // return here, before the caller continues.
-                    let trap_at = (fn_idx, pc.saturating_sub(1) as u16);
-                    let (from, count) = call_in_update(rt, world, call, fuel, update, trap_at)?;
-                    match results {
+                Exit::Return(count) => {
+                    // The result slots sit at `base`.
+                    if rt.call_stack.len() == record_base {
+                        return Ok((count, scoped));
+                    }
+                    let Some(record) = rt.call_stack.pop() else {
+                        return Err(VmError::StackUnderflow);
+                    };
+                    if rt.query_cursors.len() > cursor_base {
+                        rt.query_cursors.truncate(cursor_base);
+                    }
+                    rt.vstack_top = base;
+                    if scoped || record.caller_scoped {
+                        rt.close_string_scope(
+                            record.string_base,
+                            record.caller_scoped,
+                            &(base..base + count),
+                        );
+                    }
+                    if rt.borrow_arena.len() > record.borrow_base
+                        && !returns_borrow(&rt.vstack[base..base + count])
+                    {
+                        rt.close_borrow_arena(record.borrow_base);
+                    }
+                    act = record.caller;
+                    match record.results {
                         ResultsTo::First => {
                             let result = if count > 0 {
-                                rt.vstack[from]
+                                rt.vstack[base]
                             } else {
                                 Val::UNIT
                             };
-                            frame.push(&mut rt.vstack, result)?;
+                            act.frame.push(&mut rt.vstack, result)?;
                         }
                         ResultsTo::Slots(dest) => {
-                            frame.sp = dest;
-                            frame.reserve(count)?;
-                            rt.vstack.copy_within(from..from + count, dest);
+                            act.frame.sp = dest;
+                            act.frame.reserve(count)?;
+                            if count == 1 {
+                                rt.vstack[dest] = rt.vstack[base];
+                            } else if count > 1 {
+                                rt.vstack.copy_within(base..base + count, dest);
+                            }
                         }
-                    }
-                    act = Activation {
-                        fn_idx,
-                        pc,
-                        frame,
-                        depth,
-                        cursor_base,
-                    };
-                    continue;
-                }
-                let string_base = rt.string_scope.len();
-                let callee_cursor_base = rt.query_cursors.len();
-                let callee_frame =
-                    enter_frame(rt, &view, module_id, callee, Args::Stack(start, argc))?;
-                rt.call_stack.push(CallRecord {
-                    caller: Activation {
-                        fn_idx,
-                        pc,
-                        frame,
-                        depth,
-                        cursor_base,
-                    },
-                    caller_scoped: scoped,
-                    string_base,
-                    results,
-                });
-                act = Activation {
-                    fn_idx: callee,
-                    pc: 0,
-                    frame: callee_frame,
-                    depth: depth + 1,
-                    cursor_base: callee_cursor_base,
-                };
-            }
-            Exit::Return(count) => {
-                // The result slots sit at `base`.
-                if rt.call_stack.len() == record_base {
-                    return Ok((count, scoped));
-                }
-                let Some(record) = rt.call_stack.pop() else {
-                    return Err(VmError::StackUnderflow);
-                };
-                rt.query_cursors.truncate(cursor_base);
-                rt.vstack_top = base;
-                if scoped || record.caller_scoped {
-                    rt.close_string_scope(
-                        record.string_base,
-                        record.caller_scoped,
-                        &(base..base + count),
-                    );
-                }
-                act = record.caller;
-                match record.results {
-                    ResultsTo::First => {
-                        let result = if count > 0 {
-                            rt.vstack[base]
-                        } else {
-                            Val::UNIT
-                        };
-                        act.frame.push(&mut rt.vstack, result)?;
-                    }
-                    ResultsTo::Slots(dest) => {
-                        act.frame.sp = dest;
-                        act.frame.reserve(count)?;
-                        rt.vstack.copy_within(base..base + count, dest);
                     }
                 }
             }
         }
+    })();
+    *fuel = rem_fuel;
+    res
+}
+
+/// Out-of-line cold instruction dispatch: enforces installer restrictions,
+/// read-only world access, and string-scope operand moves only for the ops
+/// that can trigger them, keeping the hot `interpret` loop's frame tiny.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn exec_cold(
+    rt: &mut VmRuntime,
+    world: &mut WorldAccess<'_>,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    fuel: &mut u32,
+    pc: usize,
+    preparing_installer: bool,
+    restricted: bool,
+) -> Result<(), VmError> {
+    if preparing_installer
+        && matches!(
+            inst.op,
+            Op::ModelStoreField
+                | Op::ModelCommit
+                | Op::MountBlueprint
+                | Op::StrNew
+                | Op::StrAssign
+                | Op::StrPush
+                | Op::StrClear
+                | Op::LocalCompStoreField
+        )
+    {
+        return Err(VmError::PermissionDenied);
+    }
+    if restricted {
+        world.permits(crate::format::op_access(inst))?;
+    }
+    if !rt.string_scope.is_empty() && moves_operands(inst.op) {
+        let (pops, _) = crate::format::op_stack_effect(inst, *at.view, at.hdr);
+        let first = frame
+            .sp
+            .saturating_sub(usize::from(pops))
+            .max(frame.stack_base);
+        for idx in first..frame.sp {
+            note_string_moved(rt, rt.vstack[idx]);
+        }
+    }
+    match inst.op {
+        Op::PushConst
+        | Op::PushUnit
+        | Op::PushTrue
+        | Op::PushFalse
+        | Op::PushSmallI32
+        | Op::Pop
+        | Op::Dup
+        | Op::LoadLocal
+        | Op::StoreLocal
+        | Op::ReadSelfEntity
+        | Op::LoadSlots
+        | Op::StoreSlots
+        | Op::LocalRef
+        | Op::ConstLoad
+        | Op::ConstRef
+        | Op::DupSlots
+        | Op::PopSlots
+        | Op::PushFn
+        | Op::LoadLayoutValue
+        | Op::LoadEventField
+        | Op::LoadEventSlot
+        | Op::LoadComposeArg
+        | Op::PushNone => exec_stack(rt, at, frame, inst, pc),
+        Op::Arith | Op::Cmp | Op::Unary | Op::Cast => exec_integer(rt, at, frame, inst, pc),
+        Op::QueryOpen
+        | Op::QueryNext
+        | Op::QueryClose
+        | Op::RefLoad
+        | Op::RefStore
+        | Op::IndexRef
+        | Op::IndexRefDyn
+        | Op::VecLen
+        | Op::VecIndexRef
+        | Op::RefOffset
+        | Op::ModelLoadField
+        | Op::IsNone
+        | Op::IsSome
+        | Op::WrapErr
+        | Op::IsErr
+        | Op::UnwrapErr
+        | Op::MakeEnumPayload
+        | Op::EnumDiscriminant
+        | Op::EnumUnwrapPayload => exec_data(rt, world, at, frame, inst, fuel, pc),
+        Op::ReadAnimatedSignal => op_read_animated_signal(rt, world, at, frame, inst),
+        Op::HasComponent => op_has_component(rt, world, at, frame, inst),
+        Op::SetupInstallStyleSheet => op_setup_style_sheet(rt, at, frame),
+        Op::SetupAddSystem | Op::SetupAddTimer => op_setup_registration(rt, world, at, frame, inst),
+        Op::ReadModelBinding => op_read_model_binding(rt, at, frame, inst),
+        Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn => {
+            op_stage_command(rt, world, at, frame, inst)
+        }
+        Op::CmdEmit => op_emit_module_event(rt, at, frame, inst),
+        Op::LocalCompStoreField | Op::LocalCompLoadField => {
+            op_local_comp_field(rt, world, at, frame, inst)
+        }
+        Op::ModelRef => op_model_ref(rt, at, frame, inst, pc),
+        Op::VecNew => op_vec_new(rt, at, frame, inst, pc),
+        Op::VecPush | Op::VecInsert => op_vec_push_insert(rt, at, frame, inst, pc),
+        Op::VecPop => op_vec_pop(rt, at, frame, inst, pc),
+        Op::VecRemove => op_vec_remove(rt, at, frame, inst, pc),
+        Op::VecData => op_vec_data(rt, at, frame, pc),
+        Op::VecClear => op_vec_clear(rt, at, frame, pc),
+        Op::Drop => op_drop(rt, at, frame, inst),
+        Op::NativeCall => op_native_call(rt, world, at, frame, inst, fuel, pc),
+        Op::Trap => op_trap(rt, at, frame, inst, pc),
+        Op::ModelLoadFieldUntracked => op_model_load_field_untracked(rt, at, frame, inst),
+        Op::ModelStoreField => op_model_store_field(rt, at, frame, inst),
+        // Marks a mutating method; its call runs the update.
+        Op::ModelCommit => Ok(()),
+        Op::MountBlueprint => op_mount_blueprint(rt, world, at, frame, inst, fuel),
+        Op::StrNew => op_str_new(rt, at, frame, pc),
+        Op::StrAssign => op_str_assign(rt, at, frame, pc),
+        Op::StrPush => op_str_push(rt, at, frame, pc),
+        Op::StrClear => op_str_clear(rt, at, frame),
+        Op::StrLen => op_str_len(rt, at, frame),
+        Op::StrEq => op_str_eq(rt, at, frame),
+        _ => Err(VmError::TypeMismatch),
     }
 }
 
@@ -2917,6 +3487,13 @@ pub(crate) fn ref_read(
             slot.load_observed(u16::try_from(at).ok()?).ok()
         }
         RefRegion::Heap => rt.heap.read(module_id, key, at),
+        RefRegion::Borrow => {
+            let at = usize::try_from(at).ok()?;
+            rt.borrow_arena
+                .get(at)
+                .filter(|(owner, _)| *owner == module_id)
+                .map(|(_, val)| *val)
+        }
     }
 }
 
@@ -2968,7 +3545,7 @@ pub(crate) fn ref_write(
                 .filter(|slot| slot.owner_module == Some(module_id))
                 .is_some_and(|slot| slot.store(field, value).is_ok())
         }
-        RefRegion::Const => false,
+        RefRegion::Const | RefRegion::Borrow => false,
     }
 }
 
@@ -3177,6 +3754,35 @@ impl crate::native::NativeVm for VmBridge<'_> {
             self.rt.string_scope.push(entry);
         }
         Ok(handle)
+    }
+
+    fn alloc_borrow(&mut self, slots: &[Val]) -> Result<Val, crate::native::Trap> {
+        use crate::native::Trap;
+        if slots.iter().any(|&value| {
+            matches!(
+                ValTag::from_u8(value.tag),
+                Some(ValTag::ScratchStr | ValTag::TempArena)
+            )
+        }) {
+            return Err(Trap::Unsupported);
+        }
+        let budget = self.rt.vm_limits.heap_bytes as usize;
+        let next_slots = self
+            .rt
+            .borrow_arena
+            .len()
+            .checked_add(slots.len())
+            .ok_or(Trap::HeapBudget)?;
+        if next_slots.saturating_mul(core::mem::size_of::<Val>()) > budget {
+            return Err(Trap::HeapBudget);
+        }
+        let start = u32::try_from(self.rt.borrow_arena.len()).map_err(|_| Trap::HeapBudget)?;
+        for &value in slots {
+            note_string_moved(self.rt, value);
+            self.rt.native_handles.keep_created(value);
+            self.rt.borrow_arena.push((self.module, value));
+        }
+        Ok(Val::reference(RefRegion::Borrow, 0, start))
     }
 
     fn ref_write(

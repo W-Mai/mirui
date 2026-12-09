@@ -244,6 +244,12 @@ pub trait NativeVm {
         let _ = (elem_slots, len, slots);
         Err(Trap::Unsupported)
     }
+    /// Store `slots` in the runtime's scoped borrow arena and return a read-only
+    /// [`RefRegion::Borrow`] reference pointing to the first slot.
+    fn alloc_borrow(&mut self, slots: &[Val]) -> Result<Val, Trap> {
+        let _ = slots;
+        Err(Trap::Unsupported)
+    }
 }
 
 /// Simple [`NativeHandles`] table: handle `n` is slot `n` of a vector.
@@ -538,6 +544,14 @@ impl<'w> NativeCx<'w> {
             .vec_new(elem_slots, len, slots)
     }
 
+    /// Store `slots` in the runtime's scoped borrow arena; see [`NativeVm::alloc_borrow`].
+    pub fn alloc_borrow(&mut self, slots: &[Val]) -> Result<Val, Trap> {
+        self.vm
+            .as_deref_mut()
+            .ok_or(Trap::NoVm)?
+            .alloc_borrow(slots)
+    }
+
     pub fn handles(&mut self) -> Result<&mut dyn NativeHandles, Trap> {
         match self.vm.as_deref_mut() {
             Some(vm) => Ok(vm.handles()),
@@ -803,7 +817,6 @@ impl NativeAbi for VmAbi {
     }
     fn put_ref<T: mirui::api::ApiValue>(cx: &mut NativeCx<'_>, value: T) -> Result<Val, Trap> {
         let n = T::SLOTS;
-        let elem_slots = u16::try_from(n).map_err(|_| Trap::Unsupported)?;
         let mut stack = [Val::UNIT; 16];
         let mut spilled = Vec::new();
         let buf: &mut [Val] = if n <= stack.len() {
@@ -813,9 +826,11 @@ impl NativeAbi for VmAbi {
             &mut spilled
         };
         value.write::<Self>(cx, buf)?;
-        let handle = cx.vec_new(elem_slots, 1, buf)?;
-        let (idx, _) = handle.as_vec_handle().ok_or(Trap::Unsupported)?;
-        Ok(Val::reference(crate::val::RefRegion::Heap, idx, 0))
+        cx.alloc_borrow(buf)
+    }
+    fn put_shared_ref<T: 'static>(cx: &mut NativeCx<'_>, value: Rc<T>) -> Result<Val, Trap> {
+        let handle = cx.handles()?.put(value)?;
+        cx.alloc_borrow(&[handle])
     }
     fn put_static_str(cx: &mut NativeCx<'_>, value: &'static str) -> Result<Val, Trap> {
         let slot = Self::put_str(cx, value)?;

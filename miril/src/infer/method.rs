@@ -295,6 +295,35 @@ impl FnCx<'_, '_> {
             if let Ty::ModelSet(key, handle) = t {
                 return self.model_set_method(cur, *key, handle, name, args, expected, span);
             }
+            // Lower primitive wrapping arithmetic directly to binary/unary ops
+            // (VM integer ops wrap with release-mode two's-complement semantics),
+            // avoiding per-operation prelude function call overhead.
+            if let Ty::Int(ity) = t
+                && turbofish.is_none()
+            {
+                let bin = match name {
+                    "wrapping_add" if args.len() == 1 => Some(BinOp::Add),
+                    "wrapping_sub" if args.len() == 1 => Some(BinOp::Sub),
+                    "wrapping_mul" if args.len() == 1 => Some(BinOp::Mul),
+                    _ => None,
+                };
+                if let Some(op) = bin {
+                    let rhs = self.expr(args[0], Some(&t));
+                    let rhs = self.coerce(rhs, &t);
+                    return mk(ExprKind::Binary(op, Box::new(cur), Box::new(rhs)), t, span);
+                }
+                if name == "wrapping_neg" && args.is_empty() {
+                    if ity.signed() {
+                        return mk(ExprKind::Unary(UnOp::Neg, Box::new(cur)), t, span);
+                    }
+                    let zero = mk(ExprKind::Lit(Lit::Int(0)), t.clone(), span);
+                    return mk(
+                        ExprKind::Binary(BinOp::Sub, Box::new(zero), Box::new(cur)),
+                        t,
+                        span,
+                    );
+                }
+            }
             if let Some(e) = self.lang_method(
                 cur.clone(),
                 &t,

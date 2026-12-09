@@ -164,6 +164,15 @@ pub trait NativeAbi: Sized + 'static {
     fn put_ref<T: ApiValue>(_cx: &mut Self::Cx<'_>, _value: T) -> Result<Self::Slot, Self::Trap> {
         Err(Self::trap(NativeTrap::Unsupported))
     }
+    /// Store a shared `Rc<T>` opaque handle in runtime-managed borrow storage
+    /// and return a `&T` reference slot pointing to it without cloning `T` or
+    /// allocating a fresh `Rc`.
+    fn put_shared_ref<T: 'static>(
+        _cx: &mut Self::Cx<'_>,
+        _value: alloc::rc::Rc<T>,
+    ) -> Result<Self::Slot, Self::Trap> {
+        Err(Self::trap(NativeTrap::Unsupported))
+    }
     /// A string slot for a `&'static str` result, which crosses back as a
     /// `&'static str` argument.
     fn put_static_str(

@@ -1,3 +1,4 @@
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::OnceCell;
 
@@ -49,12 +50,14 @@ enum PathSlot {
     Static {
         generation: u32,
         path: Path,
+        shared: OnceCell<Rc<Path>>,
     },
     Mutable {
         generation: u32,
         revision: PathRevision,
         changed: OnceCell<Signal<PathRevision>>,
         path: Path,
+        shared: OnceCell<Rc<Path>>,
     },
 }
 
@@ -70,6 +73,15 @@ impl PathSlot {
     fn path(&self) -> Option<&Path> {
         match self {
             Self::Static { path, .. } | Self::Mutable { path, .. } => Some(path),
+            Self::Vacant { .. } => None,
+        }
+    }
+
+    fn path_rc(&self) -> Option<Rc<Path>> {
+        match self {
+            Self::Static { path, shared, .. } | Self::Mutable { path, shared, .. } => {
+                Some(Rc::clone(shared.get_or_init(|| Rc::new(path.clone()))))
+            }
             Self::Vacant { .. } => None,
         }
     }
@@ -143,6 +155,7 @@ impl PathStore {
         self.insert_slot(|generation| PathSlot::Static {
             generation,
             path: Path::from_static(commands),
+            shared: OnceCell::new(),
         })
     }
 
@@ -152,12 +165,19 @@ impl PathStore {
             revision: PathRevision::default(),
             changed: OnceCell::new(),
             path,
+            shared: OnceCell::new(),
         })
     }
 
     #[native(skip)]
     pub fn get(&self, id: PathId) -> Result<&Path, PathStoreError> {
         self.resolve(id)?.path().ok_or(PathStoreError::Missing(id))
+    }
+
+    fn get_rc(&self, id: PathId) -> Result<Rc<Path>, PathStoreError> {
+        self.resolve(id)?
+            .path_rc()
+            .ok_or(PathStoreError::Missing(id))
     }
 
     #[native(skip)]
@@ -188,8 +208,10 @@ impl PathStore {
                 revision,
                 changed,
                 path,
+                shared,
                 ..
             } => {
+                let _ = shared.take();
                 let output = edit(path);
                 revision.advance();
                 (output, *revision, changed.get().cloned())
@@ -364,13 +386,13 @@ impl __native_impl_PathStore_get {
         let res = crate::api::__private::with_borrowed_resource::<A, PathStore, _>(
             cx,
             args[0],
-            |store| store.get(id).cloned(),
+            |store| store.get_rc(id),
         )?;
         out[1..].fill(A::Slot::default());
         match res {
             Ok(path) => {
                 out[0] = A::put_u32(0);
-                out[1] = A::put_ref::<Path>(cx, path)?;
+                out[1] = A::put_shared_ref::<Path>(cx, path)?;
                 Ok(())
             }
             Err(err) => {
