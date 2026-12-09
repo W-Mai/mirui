@@ -105,6 +105,18 @@ async function deployRelease(version, source) {
   }
   if (!id) throw new Error(`Pages dispatch did not create a visible run for ${key}`);
   console.log(`Documentation deployment: https://github.com/${repository}/actions/runs/${id}`);
+  // GitHub's REST API can briefly return 404 right after workflow_dispatch creates a run ID.
+  let visible = false;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      gh(['run', 'view', String(id), '--json', 'databaseId']);
+      visible = true;
+      break;
+    } catch {
+      if (attempt < 4) await setTimeout(3000);
+    }
+  }
+  if (!visible) throw new Error(`Pages run ${id} did not become readable via gh run view`);
   execFileSync('gh', ['run', 'watch', String(id), '--exit-status', '--interval', '15', '--repo', repository],
     { cwd: root, stdio: 'inherit', timeout: 30 * 60 * 1000 });
   for (let attempt = 0; attempt < 24; attempt++) {

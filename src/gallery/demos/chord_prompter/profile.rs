@@ -146,6 +146,9 @@ fn print_primitive_profile() {
     use crate::prelude::*;
     use std::collections::BTreeMap;
     use std::time::Instant;
+    let _serial = perf::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let surface = crate::surface::framebuf::FramebufSurface::new(128, 128, |_: &[u8], _| {});
     let mut app = App::new(surface);
     app.with_default_widgets().with_default_systems();

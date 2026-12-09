@@ -8,7 +8,9 @@ use crate::types::{Color, Fixed, PhysicalRect, Point, Transform, Viewport};
 #[cfg(feature = "std")]
 #[test]
 fn raw_and_prepared_blits_record_one_primitive_span() {
-    let _serial = crate::core::perf::tests::SERIAL.lock().unwrap();
+    let _serial = crate::core::perf::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let texture = Texture::from_ref(&[255; 64], 4, 4, ColorFormat::RGBA8888).unwrap();
     for prepared in [false, true] {
         let mut renderer = SwRenderer::new(Texture::owned(16, 16, ColorFormat::RGBA8888).unwrap());
