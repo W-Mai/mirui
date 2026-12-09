@@ -8,9 +8,13 @@
 //! a callable that needs the running app (World, commands, events, handles)
 //! fails with a message instead of a value.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
 use mirui::api::{
-    ApiCatalog, ApiDescription, CallableRef, ConstNative, NativeAbi, NativeApi, NativeTrap,
-    RawSlot, Receiver, Thunk, TyRef, TypeKind,
+    ApiCatalog, ApiDescription, CallableRef, CatalogEntry, ComponentDesc, ComposeDesc, ConstNative,
+    EventDesc, FnDesc, ModelDesc, NativeAbi, NativeApi, NativeTrap, PropDesc, RawSlot, Receiver,
+    ResourceDesc, Thunk, TraitDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, WidgetDesc,
 };
 use mirui::ecs::{Entity, World};
 use mirui::types::{Color, Fixed};
@@ -222,17 +226,262 @@ fn val(r: RawSlot) -> Val {
 
 type LinkedThunks = (&'static str, Vec<Thunk<ConstAbi>>);
 
+struct NsIndex {
+    desc: &'static ApiDescription,
+    callables: Box<[CallableRef]>,
+    types: HashMap<&'static str, &'static TypeDesc>,
+    traits: HashMap<&'static str, &'static TraitDesc>,
+    models: HashMap<&'static str, &'static ModelDesc>,
+    type_aliases: HashMap<(&'static str, &'static str), &'static TypeAliasDesc>,
+    widgets: HashMap<&'static str, CatalogEntry<&'static WidgetDesc>>,
+    widget_names: HashSet<&'static str>,
+    props: HashMap<(&'static str, &'static str), CatalogEntry<&'static PropDesc>>,
+    common_props: HashMap<&'static str, CatalogEntry<&'static PropDesc>>,
+    components: HashMap<&'static str, CatalogEntry<&'static ComponentDesc>>,
+    composes: HashMap<&'static str, CatalogEntry<&'static ComposeDesc>>,
+    compose_prop_sets: HashMap<(&'static str, &'static str), CatalogEntry<CallableRef>>,
+    resources: HashMap<&'static str, CatalogEntry<&'static ResourceDesc>>,
+    events: HashMap<&'static str, CatalogEntry<&'static EventDesc>>,
+    commands: HashMap<&'static str, CatalogEntry<CallableRef>>,
+    fns_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>>,
+    module_consts_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>>,
+}
+
+/// Cached O(1) lookup index over a slice of `&'static ApiDescription`s.
+struct ApiIndex {
+    by_ns: HashMap<&'static str, usize>,
+    ns_list: Box<[NsIndex]>,
+    methods: HashMap<(&'static str, &'static str, &'static str), CatalogEntry<CallableRef>>,
+    consts: HashMap<(&'static str, &'static str, &'static str), CatalogEntry<CallableRef>>,
+    methods_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>>,
+    consts_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>>,
+}
+
+fn named_ty(ty: &TyRef) -> Option<(&'static str, &'static str)> {
+    match ty {
+        TyRef::Named(p) => Some((p.namespace, p.name)),
+        _ => None,
+    }
+}
+
+impl ApiIndex {
+    fn for_apis(apis: &[&'static ApiDescription]) -> Arc<Self> {
+        type Entry = (Vec<usize>, Arc<ApiIndex>);
+        static CACHE: OnceLock<Mutex<Vec<Entry>>> = OnceLock::new();
+        let key: Vec<usize> = apis.iter().map(|&d| (d as *const _) as usize).collect();
+        let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+        if let Ok(guard) = cache.lock()
+            && let Some((_, existing)) = guard.iter().find(|(k, _)| *k == key)
+        {
+            return Arc::clone(existing);
+        }
+        let built = Arc::new(Self::build(apis));
+        if let Ok(mut guard) = cache.lock()
+            && !guard.iter().any(|(k, _)| *k == key)
+        {
+            guard.push((key, Arc::clone(&built)));
+        }
+        built
+    }
+
+    fn build(apis: &[&'static ApiDescription]) -> Self {
+        let mut by_ns = HashMap::with_capacity(apis.len());
+        let mut ns_list = Vec::with_capacity(apis.len());
+        let mut methods: HashMap<
+            (&'static str, &'static str, &'static str),
+            CatalogEntry<CallableRef>,
+        > = HashMap::new();
+        let mut consts: HashMap<
+            (&'static str, &'static str, &'static str),
+            CatalogEntry<CallableRef>,
+        > = HashMap::new();
+        let mut methods_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>> =
+            HashMap::new();
+        let mut consts_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>> =
+            HashMap::new();
+
+        for &d in apis {
+            let mut callables = Vec::new();
+            let mut widgets = HashMap::new();
+            let mut props = HashMap::new();
+            let mut common_props = HashMap::new();
+            let mut components = HashMap::new();
+            let mut composes = HashMap::new();
+            let mut compose_prop_sets = HashMap::new();
+            let mut resources = HashMap::new();
+            let mut events = HashMap::new();
+            let mut commands = HashMap::new();
+            let mut fns_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>> =
+                HashMap::new();
+            let mut module_consts_by_name: HashMap<&'static str, Vec<CatalogEntry<CallableRef>>> =
+                HashMap::new();
+
+            for (id, c) in d.callables() {
+                callables.push(c);
+                let entry = CatalogEntry {
+                    namespace: d.namespace,
+                    id: Some(id),
+                    item: c,
+                };
+                match c {
+                    CallableRef::Method { owner, item } => {
+                        if let Some((ns, ty)) = named_ty(&owner.self_ty) {
+                            methods.entry((ns, ty, item.name)).or_insert(entry);
+                        }
+                        methods_by_name.entry(item.name).or_default().push(entry);
+                    }
+                    CallableRef::Const { owner, item } => {
+                        if let Some((ns, ty)) = named_ty(&owner.self_ty) {
+                            consts.entry((ns, ty, item.name)).or_insert(entry);
+                        }
+                        consts_by_name.entry(item.name).or_default().push(entry);
+                    }
+                    CallableRef::WidgetSpawn(w) => {
+                        widgets.entry(w.name).or_insert(CatalogEntry {
+                            namespace: d.namespace,
+                            id: Some(id),
+                            item: w,
+                        });
+                    }
+                    CallableRef::PropApply { widget, prop } => {
+                        props
+                            .entry((widget.name, prop.name))
+                            .or_insert(CatalogEntry {
+                                namespace: d.namespace,
+                                id: Some(id),
+                                item: prop,
+                            });
+                    }
+                    CallableRef::CommonPropApply(prop) => {
+                        common_props.entry(prop.name).or_insert(CatalogEntry {
+                            namespace: d.namespace,
+                            id: Some(id),
+                            item: prop,
+                        });
+                    }
+                    CallableRef::ComponentNew(comp) => {
+                        components.entry(comp.name).or_insert(CatalogEntry {
+                            namespace: d.namespace,
+                            id: Some(id),
+                            item: comp,
+                        });
+                    }
+                    CallableRef::ComposeMount(comp) => {
+                        composes.entry(comp.name).or_insert(CatalogEntry {
+                            namespace: d.namespace,
+                            id: Some(id),
+                            item: comp,
+                        });
+                    }
+                    CallableRef::ComposePropSet { compose, param } => {
+                        compose_prop_sets
+                            .entry((compose.name, param.name))
+                            .or_insert(entry);
+                    }
+                    CallableRef::ResourceGet(r) => {
+                        if let Some((_, name)) = named_ty(&r.ty) {
+                            resources.entry(name).or_insert(CatalogEntry {
+                                namespace: d.namespace,
+                                id: Some(id),
+                                item: r,
+                            });
+                        }
+                    }
+                    CallableRef::EventPayload(e) => {
+                        events.entry(e.name).or_insert(CatalogEntry {
+                            namespace: d.namespace,
+                            id: Some(id),
+                            item: e,
+                        });
+                    }
+                    CallableRef::Command(f) => {
+                        commands.entry(f.name).or_insert(entry);
+                    }
+                    CallableRef::Fn { item, .. } => {
+                        fns_by_name.entry(item.name).or_default().push(entry);
+                    }
+                    CallableRef::ModuleConst { item, .. } => {
+                        module_consts_by_name
+                            .entry(item.name)
+                            .or_default()
+                            .push(entry);
+                    }
+                    _ => {}
+                }
+            }
+
+            if !by_ns.contains_key(d.namespace) {
+                let mut types = HashMap::with_capacity(d.types.len());
+                for t in d.types {
+                    types.entry(t.name).or_insert(t);
+                }
+                let mut traits = HashMap::with_capacity(d.traits.len());
+                for t in d.traits {
+                    traits.entry(t.name).or_insert(t);
+                }
+                let mut models = HashMap::with_capacity(d.models.len());
+                for m in d.models {
+                    models.entry(m.name).or_insert(m);
+                }
+                let mut type_aliases = HashMap::with_capacity(d.type_aliases.len());
+                for a in d.type_aliases {
+                    type_aliases.entry((a.module, a.name)).or_insert(a);
+                }
+                let widget_names: HashSet<&'static str> =
+                    d.widgets.iter().map(|w| w.name).collect();
+
+                by_ns.insert(d.namespace, ns_list.len());
+                ns_list.push(NsIndex {
+                    desc: d,
+                    callables: callables.into_boxed_slice(),
+                    types,
+                    traits,
+                    models,
+                    type_aliases,
+                    widgets,
+                    widget_names,
+                    props,
+                    common_props,
+                    components,
+                    composes,
+                    compose_prop_sets,
+                    resources,
+                    events,
+                    commands,
+                    fns_by_name,
+                    module_consts_by_name,
+                });
+            }
+        }
+
+        Self {
+            by_ns,
+            ns_list: ns_list.into_boxed_slice(),
+            methods,
+            consts,
+            methods_by_name,
+            consts_by_name,
+        }
+    }
+
+    #[inline]
+    fn ns(&self, namespace: &str) -> Option<&NsIndex> {
+        self.by_ns.get(namespace).map(|&idx| &self.ns_list[idx])
+    }
+}
+
 /// [`ApiCatalog`] over borrowed descriptions that also runs `const`
 /// callables of the namespaces whose thunks are linked into the compiler:
 /// `mirui` and the namespaces this build of it links beside it.
 pub(crate) struct ConstCatalog<'a> {
     apis: &'a [&'static ApiDescription],
+    index: Arc<ApiIndex>,
     linked: &'a [LinkedThunks],
 }
 
 impl<'a> ConstCatalog<'a> {
     pub(crate) fn new(apis: &'a [&'static ApiDescription]) -> Self {
-        static LINKED: std::sync::OnceLock<Vec<LinkedThunks>> = std::sync::OnceLock::new();
+        static LINKED: OnceLock<Vec<LinkedThunks>> = OnceLock::new();
         let linked = LINKED.get_or_init(|| {
             struct Link<'l>(&'l mut Vec<LinkedThunks>);
             impl mirui::api::FeatureApiVisitor for Link<'_> {
@@ -248,6 +497,7 @@ impl<'a> ConstCatalog<'a> {
         });
         Self {
             apis,
+            index: ApiIndex::for_apis(apis),
             linked: linked.as_slice(),
         }
     }
@@ -428,6 +678,194 @@ impl ApiCatalog for ConstCatalog<'_> {
         self.apis
     }
 
+    fn description(&self, namespace: &str) -> Option<&'static ApiDescription> {
+        self.index.ns(namespace).map(|ns| ns.desc)
+    }
+
+    fn find_type(&self, namespace: &str, name: &str) -> Option<&'static TypeDesc> {
+        self.index.ns(namespace)?.types.get(name).copied()
+    }
+
+    fn find_trait(&self, namespace: &str, name: &str) -> Option<&'static TraitDesc> {
+        self.index.ns(namespace)?.traits.get(name).copied()
+    }
+
+    fn find_model(&self, namespace: &str, name: &str) -> Option<&'static ModelDesc> {
+        self.index.ns(namespace)?.models.get(name).copied()
+    }
+
+    fn find_type_alias(&self, namespace: &str, path: &str) -> Option<&'static TypeAliasDesc> {
+        let (module, name) = path.rsplit_once("::").unwrap_or(("", path));
+        self.index
+            .ns(namespace)?
+            .type_aliases
+            .get(&(module, name))
+            .copied()
+    }
+
+    fn find_method(
+        &self,
+        self_ns: &str,
+        self_ty: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<CallableRef>> {
+        self.index.methods.get(&(self_ns, self_ty, name)).copied()
+    }
+
+    fn find_const(
+        &self,
+        self_ns: &str,
+        self_ty: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<CallableRef>> {
+        self.index.consts.get(&(self_ns, self_ty, name)).copied()
+    }
+
+    fn find_method_of(
+        &self,
+        self_ty: &TyRef,
+        name: &str,
+        pred: &mut dyn FnMut(&FnDesc) -> bool,
+    ) -> Option<CatalogEntry<CallableRef>> {
+        let entries = self.index.methods_by_name.get(name)?;
+        entries.iter().copied().find(|entry| {
+            matches!(
+                entry.item,
+                CallableRef::Method { owner, item } if owner.self_ty == *self_ty && pred(item)
+            )
+        })
+    }
+
+    fn find_const_of(&self, self_ty: &TyRef, name: &str) -> Option<CatalogEntry<CallableRef>> {
+        let entries = self.index.consts_by_name.get(name)?;
+        entries.iter().copied().find(|entry| {
+            matches!(
+                entry.item,
+                CallableRef::Const { owner, .. } if owner.self_ty == *self_ty
+            )
+        })
+    }
+
+    fn find_callable(
+        &self,
+        namespace: &str,
+        pred: &mut dyn FnMut(&CallableRef) -> bool,
+    ) -> Option<CatalogEntry<CallableRef>> {
+        let ns = self.index.ns(namespace)?;
+        ns.callables
+            .iter()
+            .enumerate()
+            .find(|(_, c)| pred(c))
+            .map(|(id, &item)| CatalogEntry {
+                namespace: ns.desc.namespace,
+                id: Some(id as u16),
+                item,
+            })
+    }
+
+    fn callable(&self, namespace: &str, id: u16) -> Option<CallableRef> {
+        self.index
+            .ns(namespace)?
+            .callables
+            .get(usize::from(id))
+            .copied()
+    }
+
+    fn find_fn(&self, namespace: &str, path: &str) -> Option<CatalogEntry<CallableRef>> {
+        let ns = self.index.ns(namespace)?;
+        let (module_path, name) = self.resolve_alias(namespace, path).split();
+        ns.fns_by_name.get(name)?.iter().copied().find(|entry| {
+            matches!(
+                entry.item,
+                CallableRef::Fn { module, .. } if module_path.is(module.path)
+            )
+        })
+    }
+
+    fn find_module_const(&self, namespace: &str, path: &str) -> Option<CatalogEntry<CallableRef>> {
+        let ns = self.index.ns(namespace)?;
+        let (module_path, name) = self.resolve_alias(namespace, path).split();
+        ns.module_consts_by_name
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|entry| {
+                matches!(
+                    entry.item,
+                    CallableRef::ModuleConst { module, .. } if module_path.is(module.path)
+                )
+            })
+    }
+
+    fn find_command(&self, namespace: &str, name: &str) -> Option<CatalogEntry<CallableRef>> {
+        self.index.ns(namespace)?.commands.get(name).copied()
+    }
+
+    fn find_resource(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<&'static ResourceDesc>> {
+        self.index.ns(namespace)?.resources.get(name).copied()
+    }
+
+    fn find_event(&self, namespace: &str, name: &str) -> Option<CatalogEntry<&'static EventDesc>> {
+        self.index.ns(namespace)?.events.get(name).copied()
+    }
+
+    fn find_widget(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<&'static WidgetDesc>> {
+        self.index.ns(namespace)?.widgets.get(name).copied()
+    }
+
+    fn find_prop(
+        &self,
+        namespace: &str,
+        widget: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<&'static PropDesc>> {
+        let ns = self.index.ns(namespace)?;
+        if let Some(&entry) = ns.props.get(&(widget, name)) {
+            return Some(entry);
+        }
+        if ns.widget_names.contains(widget) {
+            return ns.common_props.get(name).copied();
+        }
+        None
+    }
+
+    fn find_component(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<&'static ComponentDesc>> {
+        self.index.ns(namespace)?.components.get(name).copied()
+    }
+
+    fn find_compose(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<&'static ComposeDesc>> {
+        self.index.ns(namespace)?.composes.get(name).copied()
+    }
+
+    fn find_compose_prop_set(
+        &self,
+        namespace: &str,
+        compose_name: &str,
+        param_name: &str,
+    ) -> Option<CatalogEntry<CallableRef>> {
+        self.index
+            .ns(namespace)?
+            .compose_prop_sets
+            .get(&(compose_name, param_name))
+            .copied()
+    }
+
     fn const_call(
         &self,
         namespace: &str,
@@ -566,6 +1004,7 @@ mod tests {
         let linked = vec![("t", vec![reads_world as Thunk<ConstAbi>])];
         let c = ConstCatalog {
             apis: &[],
+            index: ApiIndex::for_apis(&[]),
             linked: &linked,
         };
         for item in [&PURE, &IO] {

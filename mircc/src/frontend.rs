@@ -7,7 +7,7 @@ use std::path::Path;
 use miril::hir::{FsLoader, SourceLoader, VirtualLoader};
 use miril::infer::{FrontendOutput, check_source_with_file_check};
 use miril::thir::Program;
-use mirui::api::{ApiDescription, NativeApi, SliceCatalog};
+use mirui::api::{ApiDescription, NativeApi};
 
 use crate::CompileError;
 use crate::codegen::{CodegenModule, Models, generate_with_catalog, generate_with_models};
@@ -123,7 +123,8 @@ pub fn codegen(
     program: &Program,
     apis: &[&'static ApiDescription],
 ) -> Result<CodegenModule, CompileError> {
-    generate_with_catalog(program, &SliceCatalog(apis)).map_err(|errs| CompileError::Unsupported {
+    let catalog = crate::const_native::ConstCatalog::new(apis);
+    generate_with_catalog(program, &catalog).map_err(|errs| CompileError::Unsupported {
         detail: errs.join("; "),
     })
 }
@@ -134,9 +135,8 @@ pub fn codegen_with_models(
     apis: &[&'static ApiDescription],
     models: &Models,
 ) -> Result<CodegenModule, CompileError> {
-    generate_with_models(program, &SliceCatalog(apis), models).map_err(|errs| {
-        CompileError::Unsupported {
-            detail: errs.join("; "),
-        }
+    let catalog = crate::const_native::ConstCatalog::new(apis);
+    generate_with_models(program, &catalog, models).map_err(|errs| CompileError::Unsupported {
+        detail: errs.join("; "),
     })
 }
