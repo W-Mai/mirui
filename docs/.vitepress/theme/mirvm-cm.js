@@ -1473,14 +1473,15 @@ export function createMirvmEditor({
       view.dispatch({ effects: refreshSwatchesEffect.of(null) });
     },
     setDark(nextDark) {
-      isDark = nextDark;
+      isDark = Boolean(nextDark);
       view.dispatch({
         effects: [
-          themeCompartment.reconfigure(makeEditorTheme(nextDark)),
+          themeCompartment.reconfigure(makeEditorTheme(isDark)),
           syntaxCompartment.reconfigure([
-            syntaxHighlighting(makeHighlightStyle(nextDark)),
+            syntaxHighlighting(makeHighlightStyle(isDark)),
             syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           ]),
+          refreshSwatchesEffect.of(null),
         ],
       });
     },

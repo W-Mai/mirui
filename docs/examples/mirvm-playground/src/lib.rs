@@ -2338,6 +2338,7 @@ mod tests {
             ),
             ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
             ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
+            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Minimal),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "{name}: {:?}", report.error);
@@ -2525,6 +2526,7 @@ mod tests {
             ),
             ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
             ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
+            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Minimal),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "preset `{name}` failed: {:?}", report.error);
@@ -2561,6 +2563,24 @@ mod tests {
                         dark_catalog_surface,
                         Some(Color::rgb(20, 32, 26)),
                         "a palette with its own id must not overwrite ThemeCatalog[\"dark\"]"
+                    );
+                }
+                "flight_pid" => {
+                    let canvas_count = host.app.world.query::<Canvas>().iter().count();
+                    assert_eq!(
+                        canvas_count, 2,
+                        "`flight_pid` should mount 2 live Canvas instruments"
+                    );
+                    let total_ops: usize = host
+                        .app
+                        .world
+                        .query::<Canvas>()
+                        .iter()
+                        .map(|(_, c)| c.ops.len())
+                        .sum();
+                    assert!(
+                        total_ops >= 20,
+                        "`flight_pid` should paint horizon & PID curve ops, got {total_ops}"
                     );
                 }
                 "orbit_console" | "three_body" => {

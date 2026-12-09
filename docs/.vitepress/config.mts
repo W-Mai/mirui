@@ -103,7 +103,7 @@ export default defineConfig({
   },
   head: [
     ['link', { rel: 'icon', href: `${base}play/favicon.svg`, type: 'image/svg+xml' }],
-    ['script', {}, 'const syncMiruiTheme=()=>{document.documentElement.dataset.theme=document.documentElement.classList.contains("dark")?"dark":"light"};syncMiruiTheme();new MutationObserver(syncMiruiTheme).observe(document.documentElement,{attributes:true,attributeFilter:["class"]});'],
+    ['script', {}, '(()=>{try{const s=localStorage.getItem("mirui-theme");const p=window.matchMedia("(prefers-color-scheme: dark)").matches;const d=s==="dark"?true:s==="light"?false:p;document.documentElement.classList.toggle("dark",d);if(s==="dark"||s==="light"){localStorage.setItem("vitepress-theme-appearance",s)}}catch{}const syncMiruiTheme=()=>{document.documentElement.dataset.theme=document.documentElement.classList.contains("dark")?"dark":"light"};syncMiruiTheme();new MutationObserver(syncMiruiTheme).observe(document.documentElement,{attributes:true,attributeFilter:["class"]})})();'],
   ],
   locales: {
     root: { label: 'English', lang: 'en' },

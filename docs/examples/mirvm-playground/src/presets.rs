@@ -7,3 +7,4 @@ pub const ORBIT_CONSOLE: &str = include_str!("presets/orbit_console.rs");
 pub const TABBAR_WIDGETS: &str = include_str!("presets/tabbar_widgets.rs");
 pub const GLASS_THEME: &str = include_str!("presets/glass_theme.rs");
 pub const THREE_BODY: &str = include_str!("presets/three_body.rs");
+pub const FLIGHT_PID: &str = include_str!("presets/flight_pid.rs");

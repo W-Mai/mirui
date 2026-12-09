@@ -11,6 +11,7 @@ import ORBIT_CONSOLE from '../../examples/mirvm-playground/src/presets/orbit_con
 import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_widgets.rs?raw';
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
 import THREE_BODY from '../../examples/mirvm-playground/src/presets/three_body.rs?raw';
+import FLIGHT_PID from '../../examples/mirvm-playground/src/presets/flight_pid.rs?raw';
 import { highlightMirvmCode } from './mirvm-editor';
 import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmEntityInspector from './MirvmEntityInspector.vue';
@@ -53,6 +54,28 @@ const isStudio = computed(() => props.mode === 'studio');
 const isCompact = computed(() => props.mode === 'compact');
 const zh = computed(() => (isStudio.value ? studioLang.value === 'zh' : lang.value === 'zh-CN'));
 
+function readDocumentDark() {
+  if (typeof document === 'undefined') return Boolean(isDark.value);
+  const el = document.documentElement;
+  if (el.classList.contains('dark')) return true;
+  if (el.dataset.theme === 'dark') return true;
+  if (el.dataset.theme === 'light') return false;
+  return Boolean(isDark.value);
+}
+
+const effectiveDark = ref(readDocumentDark());
+let themeObserver;
+
+function syncEffectiveDark() {
+  const next = readDocumentDark();
+  if (effectiveDark.value !== next) {
+    effectiveDark.value = next;
+  } else {
+    // Re-assert editor theme in case hydration finished after initial CodeMirror mount
+    cmEditor?.setDark(next);
+  }
+}
+
 const sourceByName = Object.fromEntries(
   Object.entries({
     TELEMETRY_HUD,
@@ -64,6 +87,7 @@ const sourceByName = Object.fromEntries(
     TABBAR_WIDGETS,
     GLASS_THEME,
     THREE_BODY,
+    FLIGHT_PID,
   }).map(([name, code]) => [name, code.trimEnd()]),
 );
 
@@ -256,6 +280,20 @@ const PRESETS = [
     challengeEn: 'Pick Handheld frame in the dock and press T on the canvas to cycle themes.',
     challengeZh: '在底部浮岛切到「掌机」画框，点击画布后按 T 切换主题。',
     code: sourceByName.NEARBY,
+  },
+  {
+    id: 'flight',
+    category: 'canvas-3d',
+    theme: 'minimal',
+    en: 'Flight PID Deck',
+    zh: '飞控 PID 仪表台',
+    descEn: 'Dual Canvas 2D artificial horizon + live Q24.8 PID step scope + 3D frosted HUD',
+    descZh: '双 Canvas 2D 人工地平线 + 实时 Q24.8 PID 阶跃曲线 + 3D 毛玻璃告警卡',
+    tipEn: 'Drag Kp/Ki/Kd sliders or click Acro / Gust to watch the artificial horizon and closed-loop PID response react live.',
+    tipZh: '拖动 Kp/Ki/Kd 滑块或点 Acro / Gust，左侧地平线与右侧 PID 闭环阶跃响应实时联动变化。',
+    challengeEn: 'Raise Kp until OVERSHOOT triggers, then increase Kd to damp it.',
+    challengeZh: '拉高 Kp 观察过冲标红，再提高 Kd 把震荡压回平稳收敛。',
+    code: sourceByName.FLIGHT_PID,
   },
   {
     id: 'orbit',
@@ -1020,7 +1058,7 @@ async function boot() {
     if (typeof mod.MirvmPlayground.api_catalog_json === 'function') {
       apiCatalog.value = parseJsonSafe(mod.MirvmPlayground.api_catalog_json(), null);
     }
-    playground = new mod.MirvmPlayground(canvas.value, isDark.value);
+    playground = new mod.MirvmPlayground(canvas.value, effectiveDark.value);
     localeZh.value = zh.value;
     playground.set_locale(localeZh.value);
     const initial = parseJsonSafe(playground.initial_report_json(), report.value);
@@ -1743,11 +1781,16 @@ function onGlobalKeydown(e) {
   }
 }
 
-watch(isDark, dark => {
+watch(isDark, () => {
+  syncEffectiveDark();
+});
+
+watch(effectiveDark, dark => {
   cmEditor?.setDark(dark);
   previewDark.value = dark;
   if (playground) {
     playground.set_dark(dark);
+    syncLivePalette();
     if (rafId === undefined) draw();
   }
 });
@@ -1825,11 +1868,13 @@ onMounted(() => {
     drawerOpen.value = true;
   }
 
+  effectiveDark.value = readDocumentDark();
+  previewDark.value = effectiveDark.value;
   if (cmHost.value) {
     cmEditor = createMirvmEditor({
       parent: cmHost.value,
       doc: source.value,
-      dark: isDark.value,
+      dark: effectiveDark.value,
       getCatalog: () => apiCatalog.value,
       getLivePalette: () => livePalette.value,
       onChange: val => {
@@ -1867,6 +1912,14 @@ onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown);
   window.addEventListener('pointerdown', onGlobalPointerDown);
   window.addEventListener('resize', onWindowResize);
+  if (typeof MutationObserver !== 'undefined') {
+    themeObserver = new MutationObserver(() => syncEffectiveDark());
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme'],
+    });
+  }
+  nextTick(() => syncEffectiveDark());
 
   // Compact homepage demo pre-boots lazily as soon as user approaches it (600px margin)
   if (isCompact.value && typeof IntersectionObserver !== 'undefined' && workspace.value) {
@@ -1888,6 +1941,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   bootObserver?.disconnect();
+  themeObserver?.disconnect();
   expandAnim?.cancel();
   setExpanded(false, false);
   clearTimeout(toastTimer);
@@ -2891,7 +2945,7 @@ onBeforeUnmount(() => {
       :ready="status === 'ready'"
       :is-studio="isStudio"
       :zh="zh"
-      :dark="isDark"
+      :dark="effectiveDark"
       :presets="PRESETS"
       :categories="PRESET_CATEGORIES"
       :starters="STUDIO_STARTERS"
@@ -2923,7 +2977,7 @@ onBeforeUnmount(() => {
         :initial-target="colorPicker.initialTarget || 'literal'"
         :allow-target-switch="Boolean(colorPicker.allowTargetSwitch)"
         :tokens="activeColorTokens"
-        :dark="isDark"
+        :dark="effectiveDark"
         :top="colorPicker.top"
         :left="colorPicker.left"
         :zh="zh"

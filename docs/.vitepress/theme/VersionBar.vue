@@ -34,6 +34,18 @@ onMounted(async () => {
   }
 });
 
+function toggleColorTheme() {
+  const next = !isDark.value;
+  isDark.value = next;
+  const value = next ? 'dark' : 'light';
+  try {
+    localStorage.setItem('mirui-theme', value);
+    localStorage.setItem('vitepress-theme-appearance', value);
+  } catch {}
+  document.documentElement.classList.toggle('dark', next);
+  document.documentElement.dataset.theme = value;
+}
+
 const choices = computed(() => [...new Set([currentVersion.value, ...versions.value, 'dev'])]);
 
 async function navigate(version, language) {
@@ -99,7 +111,7 @@ async function navigate(version, language) {
       :aria-label="chinese ? 'Switch to English' : '切换到中文'" :title="chinese ? 'Switch to English' : '切换到中文'"
       @click="navigate(currentVersion, chinese ? 'en' : 'zh')">{{ chinese ? 'EN' : '中' }}</button>
     <button class="site-action" type="button" :title="chinese ? '切换明暗主题' : 'Toggle color theme'"
-      :aria-label="chinese ? '切换明暗主题' : 'Toggle color theme'" @click="isDark = !isDark">
+      :aria-label="chinese ? '切换明暗主题' : 'Toggle color theme'" @click="toggleColorTheme">
       <span class="vpi-sun dark-only" aria-hidden="true"></span><span class="vpi-moon light-only" aria-hidden="true"></span>
     </button>
     <button class="site-action motion-toggle" type="button" :aria-pressed="mounted ? pageMotion : undefined"
