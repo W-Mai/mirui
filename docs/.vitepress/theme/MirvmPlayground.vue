@@ -23,6 +23,7 @@ import {
   extractLocalEnums,
   extractModelFieldTypes,
   findSourceLineForWidget,
+  scanSourceColorTokens,
 } from './mirvm-cm';
 
 const { lang, isDark } = useData();
@@ -414,6 +415,10 @@ const flashedFields = ref(new Set());
 const editingFieldKey = ref(null);
 const fieldDrafts = ref(new Map());
 const colorPicker = ref(null);
+const livePalette = ref({ theme_id: 'dark', is_dark: true, tokens: [] });
+const customTokenDraft = ref('');
+const themeCodeCopied = ref(false);
+let lastPaletteJson = '';
 const frameStats = ref({
   mirx_bytes: 0,
   mrvm_bytes: 0,
@@ -488,17 +493,49 @@ const groupedPresets = computed(() => {
   }).filter(g => g.items.length > 0);
 });
 
-const activeColorTokens = computed(() => apiCatalog.value?.color_tokens || [
-  { name: 'Primary', dark: '#6f82ff', light: '#3452ff' },
-  { name: 'Secondary', dark: '#2b2d33', light: '#1e2024' },
-  { name: 'Surface', dark: '#141518', light: '#ffffff' },
-  { name: 'SurfaceVariant', dark: '#202227', light: '#f2f3f6' },
-  { name: 'OnSurface', dark: '#ececee', light: '#1e2024' },
-  { name: 'OnSurfaceVariant', dark: '#9fa2ac', light: '#5f6571' },
-  { name: 'Success', dark: '#40c068', light: '#22984a' },
-  { name: 'Error', dark: '#f05860', light: '#d83844' },
-  { name: 'Outline', dark: '#434650', light: '#d4d7dd' },
-]);
+const activeColorTokens = computed(() => {
+  if (livePalette.value.tokens?.length) {
+    return livePalette.value.tokens;
+  }
+  const fallback = apiCatalog.value?.color_tokens || [
+    { name: 'Primary', dark: '#6f82ff', light: '#3452ff' },
+    { name: 'Secondary', dark: '#2b2d33', light: '#1e2024' },
+    { name: 'Surface', dark: '#141518', light: '#ffffff' },
+    { name: 'SurfaceVariant', dark: '#202227', light: '#f2f3f6' },
+    { name: 'OnSurface', dark: '#ececee', light: '#1e2024' },
+    { name: 'OnSurfaceVariant', dark: '#9fa2ac', light: '#5f6571' },
+    { name: 'Success', dark: '#40c068', light: '#22984a' },
+    { name: 'Error', dark: '#f05860', light: '#d83844' },
+    { name: 'Outline', dark: '#434650', light: '#d4d7dd' },
+  ];
+  return fallback.map(c => ({
+    name: c.name,
+    hex: previewDark.value ? c.dark : c.light,
+    overridden: false,
+    custom: false,
+  }));
+});
+
+const liveTokenHexMap = computed(() => new Map(activeColorTokens.value.map(t => [t.name, t.hex])));
+const liveTokenMetaMap = computed(() => new Map(activeColorTokens.value.map(t => [t.name, t])));
+
+const scannedColorTokens = computed(() =>
+  scanSourceColorTokens(source.value).map(item => {
+    const meta = liveTokenMetaMap.value.get(item.name);
+    return {
+      ...item,
+      hex: meta?.hex || (item.custom ? '#8b5cf6' : '#6f82ff'),
+      overridden: Boolean(meta?.overridden),
+    };
+  }),
+);
+
+const otherThemeTokens = computed(() => {
+  const used = new Set(scannedColorTokens.value.map(t => t.name));
+  return activeColorTokens.value.filter(t => !used.has(t.name));
+});
+
+const overriddenTokenCount = computed(() => activeColorTokens.value.filter(t => t.overridden).length);
 
 const bindLines = computed(() => {
   const text = report.value.bind_rs
@@ -630,8 +667,22 @@ function onVisibilityChange() {
   }
 }
 
+function syncLivePalette() {
+  if (!playground || typeof playground.active_theme_palette_json !== 'function') return;
+  const raw = playground.active_theme_palette_json();
+  if (raw === lastPaletteJson) return;
+  lastPaletteJson = raw;
+  const parsed = parseJsonSafe(raw, null);
+  if (parsed?.tokens) {
+    livePalette.value = parsed;
+    previewDark.value = Boolean(parsed.is_dark);
+    cmEditor?.refreshSwatches?.();
+  }
+}
+
 function pollRuntimeTelemetry() {
   if (!playground || status.value !== 'ready') return;
+  syncLivePalette();
   frameStats.value = parseJsonSafe(playground.frame_stats_json(), frameStats.value);
   if (xrayEnabled.value || inspect3d.value) {
     xrayNodes.value = parseJsonSafe(playground.layout_tree_json(), []);
@@ -802,6 +853,7 @@ function togglePreviewTheme() {
   previewDark.value = !previewDark.value;
   if (playground) {
     playground.set_dark(previewDark.value);
+    syncLivePalette();
     if (rafId === undefined) draw();
   }
 }
@@ -1133,18 +1185,20 @@ async function copyShareLink() {
 
 function applyPickedColorToken(tokenName) {
   if (!colorPicker.value || !cmEditor) return;
-  const next = `ColorToken::${tokenName}`;
-  const tokObj = activeColorTokens.value.find(t => t.name === tokenName);
-  const nextHex = tokObj ? (isDark.value ? tokObj.dark : tokObj.light) : colorPicker.value.color;
+  const meta = liveTokenMetaMap.value.get(tokenName);
+  const next = meta?.custom ? `ColorToken::custom("${tokenName}")` : `ColorToken::${tokenName}`;
+  const nextHex = liveTokenHexMap.value.get(tokenName) || colorPicker.value.color;
   cmEditor.replaceRange(colorPicker.value.from, colorPicker.value.to, next);
   colorPicker.value = {
     ...colorPicker.value,
     to: colorPicker.value.from + next.length,
     rawText: next,
+    tokenName,
     color: nextHex,
     isToken: true,
   };
-  scheduleAutoCompile(45);
+  // Compile immediately so switching ColorToken updates the canvas without lag
+  compileNow();
 }
 
 function applyPickedColor({ rust, hex }) {
@@ -1158,6 +1212,79 @@ function applyPickedColor({ rust, hex }) {
     isToken: false,
   };
   scheduleAutoCompile(65);
+}
+
+function applyOverrideThemeToken({ name, rgba, hex }) {
+  if (!playground || !name) return;
+  if (typeof playground.set_theme_token === 'function') {
+    playground.set_theme_token(name, rgba.r, rgba.g, rgba.b, rgba.a ?? 255);
+    syncLivePalette();
+    if (colorPicker.value && colorPicker.value.tokenName === name) {
+      colorPicker.value = { ...colorPicker.value, color: hex };
+    }
+    if (matrixMode.value) renderMatrixTiles();
+    if (rafId === undefined) draw();
+  }
+}
+
+function openThemeTokenPicker(tok, event) {
+  const rect = event.currentTarget.getBoundingClientRect();
+  colorPicker.value = {
+    color: tok.hex || '#6f82ff',
+    rawText: tok.custom ? `ColorToken::custom("${tok.name}")` : `ColorToken::${tok.name}`,
+    isToken: true,
+    tokenName: tok.name,
+    initialTarget: 'theme',
+    allowTargetSwitch: false,
+    from: 0,
+    to: 0,
+    top: Math.max(12, Math.min(window.innerHeight - 404, rect.top - 360)),
+    left: Math.min(window.innerWidth - 282, Math.max(12, rect.left)),
+  };
+}
+
+function injectCustomThemeToken() {
+  const clean = customTokenDraft.value.trim().replace(/^ColorToken::custom\("?|"?\)$/g, '');
+  if (!clean || !playground) return;
+  customTokenDraft.value = '';
+  playground.set_theme_token(clean, 111, 130, 255, 255);
+  syncLivePalette();
+  if (rafId === undefined) draw();
+}
+
+function resetThemeTokens() {
+  if (!playground || typeof playground.reset_theme_tokens !== 'function') return;
+  playground.reset_theme_tokens();
+  syncLivePalette();
+  if (colorPicker.value?.tokenName) {
+    const restored = liveTokenHexMap.value.get(colorPicker.value.tokenName);
+    if (restored) {
+      colorPicker.value = { ...colorPicker.value, color: restored };
+    }
+  }
+  if (rafId === undefined) draw();
+}
+
+async function copyThemeOverridesRust() {
+  const overridden = activeColorTokens.value.filter(t => t.overridden);
+  const lines = [
+    `let mut theme = Theme::${previewDark.value ? 'dark' : 'light'}();`,
+    ...overridden.map(t => {
+      const expr = t.a < 255
+        ? `Color::rgba(${t.r}, ${t.g}, ${t.b}, ${t.a})`
+        : `Color::rgb(${t.r}, ${t.g}, ${t.b})`;
+      return t.custom
+        ? `theme.set_custom("${t.name}", ${expr});`
+        : `theme.set(ColorToken::${t.name}, ${expr});`;
+    }),
+  ];
+  try {
+    await navigator.clipboard?.writeText(lines.join('\n'));
+    themeCodeCopied.value = true;
+    setTimeout(() => { themeCodeCopied.value = false; }, 1600);
+  } catch {
+    themeCodeCopied.value = false;
+  }
 }
 
 function onCanvasKeydown(e) {
@@ -1267,7 +1394,9 @@ function onGlobalPointerDown(e) {
     if (!insideMenu) presetPickerOpen.value = false;
   }
   if (colorPicker.value) {
-    const insideColor = e.target?.closest?.('.mv-color-popover') || e.target?.closest?.('.cm-mv-swatch');
+    const insideColor = e.target?.closest?.('.mv-color-popover')
+      || e.target?.closest?.('.cm-mv-swatch')
+      || e.target?.closest?.('.mv-tok-card');
     if (!insideColor) colorPicker.value = null;
   }
 }
@@ -1329,6 +1458,7 @@ onMounted(() => {
       doc: source.value,
       dark: isDark.value,
       getCatalog: () => apiCatalog.value,
+      getLivePalette: () => livePalette.value,
       onChange: val => {
         source.value = val;
         scheduleAutoCompile(260);
@@ -1346,7 +1476,9 @@ onMounted(() => {
       onColorPick: info => {
         colorPicker.value = {
           ...info,
-          top: Math.min(window.innerHeight - 404, Math.max(12, info.rect.bottom + 6)),
+          initialTarget: info.isToken ? 'theme' : 'literal',
+          allowTargetSwitch: Boolean(info.isToken && info.tokenName),
+          top: Math.min(window.innerHeight - 418, Math.max(12, info.rect.bottom + 6)),
           left: Math.min(window.innerWidth - 282, Math.max(12, info.rect.left)),
         };
       },
@@ -1959,6 +2091,15 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="mv-drawer-tab"
+                  :class="{ active: drawerOpen && drawerTab === 'theme' }"
+                  @click="toggleDrawer('theme')"
+                >
+                  <span>{{ zh ? 'Theme 主题' : 'Theme' }}</span>
+                  <span v-if="scannedColorTokens.length" class="mv-drawer-badge">{{ scannedColorTokens.length }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="mv-drawer-tab"
                   :class="{ active: drawerOpen && drawerTab === 'inspect' }"
                   @click="toggleDrawer('inspect')"
                 >
@@ -2102,6 +2243,85 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
+                <!-- Live Scanned Theme & ColorToken Injector -->
+                <div v-else-if="drawerTab === 'theme'" class="mv-theme-panel">
+                  <div class="mv-theme-head">
+                    <span class="mv-theme-id">
+                      <i class="mv-theme-dot" :style="{ background: liveTokenHexMap.get('Primary') || '#6f82ff' }"></i>
+                      <strong>{{ livePalette.theme_id || (previewDark ? 'dark' : 'light') }}</strong>
+                    </span>
+                    <div class="mv-theme-actions">
+                      <form class="mv-custom-tok-form" @submit.prevent="injectCustomThemeToken">
+                        <input
+                          v-model="customTokenDraft"
+                          type="text"
+                          class="mv-custom-tok-input"
+                          :placeholder="zh ? '+ 自定义 token…' : '+ custom token…'"
+                        />
+                      </form>
+                      <button
+                        v-if="overriddenTokenCount"
+                        type="button"
+                        class="mv-theme-btn"
+                        @click="copyThemeOverridesRust"
+                      >
+                        {{ themeCodeCopied ? (zh ? '已复制' : 'Copied') : (zh ? '复制代码' : 'Copy Rust') }}
+                      </button>
+                      <button
+                        v-if="overriddenTokenCount"
+                        type="button"
+                        class="mv-theme-btn warn"
+                        @click="resetThemeTokens"
+                      >
+                        {{ zh ? `重置 (${overriddenTokenCount})` : `Reset (${overriddenTokenCount})` }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div v-if="scannedColorTokens.length" class="mv-tok-section">
+                    <div class="mv-tok-sec-title">
+                      {{ zh ? `源码扫描到的 ColorToken（点击实时调色注入 Theme）` : `Scanned from module.rs (click to edit live in Theme)` }}
+                    </div>
+                    <div class="mv-tok-grid">
+                      <button
+                        v-for="tok in scannedColorTokens"
+                        :key="'scan-' + tok.name"
+                        type="button"
+                        class="mv-tok-card"
+                        :class="{ overridden: tok.overridden }"
+                        @click="openThemeTokenPicker(tok, $event)"
+                      >
+                        <span class="mv-tok-swatch" :style="{ background: tok.hex }"></span>
+                        <span class="mv-tok-meta">
+                          <strong>{{ tok.custom ? `custom("${tok.name}")` : tok.name }}</strong>
+                          <small>{{ tok.hex }}</small>
+                        </span>
+                        <span class="mv-tok-count" :title="zh ? `第 ${tok.lines.join(', ')} 行引用` : `Used on lines ${tok.lines.join(', ')}`">×{{ tok.count }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div v-if="otherThemeTokens.length" class="mv-tok-section">
+                    <div class="mv-tok-sec-title">{{ zh ? '其他 Theme ColorToken' : 'Other Theme Tokens' }}</div>
+                    <div class="mv-tok-grid">
+                      <button
+                        v-for="tok in otherThemeTokens"
+                        :key="'all-' + tok.name"
+                        type="button"
+                        class="mv-tok-card subtle"
+                        :class="{ overridden: tok.overridden }"
+                        @click="openThemeTokenPicker(tok, $event)"
+                      >
+                        <span class="mv-tok-swatch" :style="{ background: tok.hex }"></span>
+                        <span class="mv-tok-meta">
+                          <strong>{{ tok.custom ? `custom("${tok.name}")` : tok.name }}</strong>
+                          <small>{{ tok.hex }}</small>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 <!-- Redesigned .mirx Visual Container & MRVM Bytecode Inspector -->
                 <MirvmMirxInspector
                   v-else
@@ -2127,13 +2347,16 @@ onBeforeUnmount(() => {
       </footer>
     </section>
 
-    <!-- Custom Multi-Color-Space Picker Popover (HEX / RGB / HSL / HSV / OKLCH / ColorToken) -->
+    <!-- Custom Multi-Color-Space Picker Popover (HEX / RGB / HSL / HSV / OKLCH / ColorToken + Live Theme Injection) -->
     <Transition name="mv-pop">
       <MirvmColorPicker
         v-if="colorPicker"
         :color="colorPicker.color"
         :raw-text="colorPicker.rawText"
         :is-token="colorPicker.isToken"
+        :token-name="colorPicker.tokenName || ''"
+        :initial-target="colorPicker.initialTarget || 'literal'"
+        :allow-target-switch="Boolean(colorPicker.allowTargetSwitch)"
         :tokens="activeColorTokens"
         :dark="isDark"
         :top="colorPicker.top"
@@ -2141,6 +2364,7 @@ onBeforeUnmount(() => {
         :zh="zh"
         @pick-color="applyPickedColor"
         @pick-token="applyPickedColorToken"
+        @override-token="applyOverrideThemeToken"
         @close="colorPicker = null"
       />
     </Transition>
@@ -2742,21 +2966,67 @@ html.mv-lock-scroll {
 .mv-stat-k { font: 600 10px/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--site-muted); }
 .mv-empty { font: 500 11.5px/1.4 var(--font-mono); color: var(--site-muted); }
 
+/* Live Theme & ColorToken Injector Panel */
+.mv-theme-panel { display: flex; flex-direction: column; gap: 10px; }
+.mv-theme-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.mv-theme-id { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 7px; background: var(--site-panel-2); border: 1px solid var(--site-rule-strong); font: 600 11px/1.2 var(--font-mono); color: var(--site-ink); }
+.mv-theme-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.mv-theme-actions { display: inline-flex; align-items: center; gap: 5px; }
+.mv-custom-tok-form { display: inline-flex; }
+.mv-custom-tok-input {
+  width: 118px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  font: 500 10.5px/1 var(--font-mono);
+  outline: none;
+}
+.mv-custom-tok-input:focus { border-color: var(--vp-c-brand-1); }
+.mv-theme-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  color: var(--site-ink);
+  font: 550 10.5px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+}
+.mv-theme-btn:hover { background: var(--site-hover); }
+.mv-theme-btn.warn { color: #d9534f; border-color: rgba(217, 83, 79, 0.35); }
+.mv-tok-section { display: flex; flex-direction: column; gap: 5px; }
+.mv-tok-sec-title { font: 600 10px/1.2 var(--font-mono); color: var(--site-faint); }
+.mv-tok-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 5px; }
+.mv-tok-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.mv-tok-card.subtle { opacity: 0.82; }
+.mv-tok-card:hover { opacity: 1; border-color: var(--vp-c-brand-1); background: var(--site-hover); }
+.mv-tok-card.overridden { border-color: color-mix(in srgb, var(--vp-c-brand-1) 65%, var(--site-rule-strong)); background: var(--site-blue-wash); }
+.mv-tok-swatch { width: 18px; height: 18px; border-radius: 5px; flex: 0 0 auto; border: 1px solid rgba(128, 128, 128, 0.35); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.mv-tok-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 0; }
+.mv-tok-meta strong { font: 600 10.5px/1.2 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-tok-meta small { font: 500 9.5px/1.1 var(--font-mono); color: var(--site-muted); }
+.mv-tok-count { font: 600 9.5px/1 var(--font-mono); color: var(--site-faint); flex: 0 0 auto; }
+
 /* Footer */
 .mv-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--site-rule-strong); border-radius: 0 0 16px 16px; }
 .mv-studio.mv-expanded .mv-footer { border-radius: 0; }
 .mv-challenge-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); color: var(--site-muted); font: 550 11px/1.35 var(--font-ui, sans-serif); }
 .mv-challenge-pill.done { border-color: rgba(47, 158, 68, 0.45); background: rgba(47, 158, 68, 0.14); color: #2f9e44; }
-
-/* Color Picker Popover */
-.mv-color-popover { position: fixed; z-index: 300; width: 224px; padding: 8px; border-radius: 10px; border: 1px solid var(--site-rule-strong); background: var(--site-panel); box-shadow: 0 14px 32px rgba(0, 0, 0, 0.34); }
-.mv-color-pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font: 600 11px/1.2 var(--font-mono); color: var(--site-muted); }
-.mv-color-pop-head input[type="color"] { margin-left: auto; width: 24px; height: 20px; border: 0; padding: 0; background: transparent; cursor: pointer; }
-.mv-pop-close { border: 0; background: transparent; color: var(--site-muted); font-size: 16px; cursor: pointer; line-height: 1; }
-.mv-color-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-.mv-color-opt { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: var(--site-panel-2); color: var(--site-ink); font: 500 10.5px/1.2 var(--font-mono); cursor: pointer; text-align: left; }
-.mv-color-opt:hover { border-color: var(--vp-c-brand-1); }
-.mv-color-dot { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; border: 1px solid rgba(128,128,128,0.35); }
 .mv-unavail-sub { max-width: 300px; font-size: 12px; color: var(--site-muted); text-align: center; }
 
 @media (max-width: 900px) {

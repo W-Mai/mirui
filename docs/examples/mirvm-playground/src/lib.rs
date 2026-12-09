@@ -535,6 +535,8 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
     paused: bool,
     clock_ns: u64,
     last_frame_us: u32,
+    base_theme: Option<mirui::ui::Theme>,
+    token_overrides: Vec<(String, Color)>,
 }
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
@@ -654,6 +656,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             paused: false,
             clock_ns: 0,
             last_frame_us: 0,
+            base_theme: None,
+            token_overrides: Vec::new(),
         };
         if let Some(Ok(id)) = initial_outcome {
             host.last_report.schedule = host.sync_loaded_schedule(id)?;
@@ -860,6 +864,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             } else if theme == "light" {
                 self.set_dark(false);
             } else {
+                self.base_theme = None;
+                self.token_overrides.clear();
                 let _ = self.app.set_theme(theme.to_string());
             }
         }
@@ -1181,9 +1187,141 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     }
 
     pub fn set_dark(&mut self, dark: bool) {
+        self.base_theme = None;
+        self.token_overrides.clear();
         self.app.with_theme(palette::studio(dark));
         self.app.step();
         let _ = self.app.render_dirty();
+    }
+
+    /// Snapshot the live active `Theme`'s resolved `ColorToken` palette (including custom themes & live overrides).
+    pub fn active_theme_palette_json(&self) -> String {
+        let theme = self.app.theme();
+        let theme_id = theme.id().as_str();
+        let surface = theme.resolve(ColorToken::Surface);
+        let luma =
+            (u32::from(surface.r) * 299 + u32::from(surface.g) * 587 + u32::from(surface.b) * 114)
+                / 1000;
+        let is_dark = luma < 128;
+
+        let builtins: &[(&str, ColorToken)] = &[
+            ("Primary", ColorToken::Primary),
+            ("OnPrimary", ColorToken::OnPrimary),
+            ("Secondary", ColorToken::Secondary),
+            ("OnSecondary", ColorToken::OnSecondary),
+            ("Tertiary", ColorToken::Tertiary),
+            ("OnTertiary", ColorToken::OnTertiary),
+            ("Surface", ColorToken::Surface),
+            ("OnSurface", ColorToken::OnSurface),
+            ("SurfaceVariant", ColorToken::SurfaceVariant),
+            ("OnSurfaceVariant", ColorToken::OnSurfaceVariant),
+            ("Success", ColorToken::Success),
+            ("Error", ColorToken::Error),
+            ("Outline", ColorToken::Outline),
+            ("Shadow", ColorToken::Shadow),
+        ];
+
+        let mut out = String::with_capacity(1200);
+        out.push_str("{\"theme_id\":");
+        push_json_str(&mut out, theme_id);
+        let _ = write!(out, ",\"is_dark\":{is_dark},\"tokens\":[");
+        let mut first = true;
+        for &(name, tok) in builtins {
+            let c = theme.resolve(tok);
+            let overridden = self.token_overrides.iter().any(|(n, _)| n == name);
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let hex = if c.a < 255 {
+                format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
+            } else {
+                format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+            };
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, name);
+            out.push_str(",\"hex\":");
+            push_json_str(&mut out, &hex);
+            let _ = write!(
+                out,
+                ",\"r\":{},\"g\":{},\"b\":{},\"a\":{},\"overridden\":{},\"custom\":false}}",
+                c.r, c.g, c.b, c.a, overridden
+            );
+        }
+        // Include any custom ColorToken overrides injected at runtime
+        for (name, c) in &self.token_overrides {
+            if builtins.iter().any(|&(b, _)| b == name.as_str()) {
+                continue;
+            }
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            let hex = if c.a < 255 {
+                format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
+            } else {
+                format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+            };
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, name);
+            out.push_str(",\"hex\":");
+            push_json_str(&mut out, &hex);
+            let _ = write!(
+                out,
+                ",\"r\":{},\"g\":{},\"b\":{},\"a\":{},\"overridden\":true,\"custom\":true}}",
+                c.r, c.g, c.b, c.a
+            );
+        }
+        out.push_str("]}");
+        out
+    }
+
+    /// Inject or override a `ColorToken` (builtin or custom) directly in the active live `Theme`.
+    pub fn set_theme_token(&mut self, token_name: &str, r: u8, g: u8, b: u8, a: u8) -> bool {
+        let name = token_name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let color = Color::rgba(r, g, b, a);
+        let current = self.app.theme().clone();
+        if self
+            .base_theme
+            .as_ref()
+            .is_none_or(|base| base.id().as_str() != current.id().as_str())
+        {
+            self.base_theme = Some(current.clone());
+            self.token_overrides.clear();
+        }
+        let mut next = current;
+        match parse_builtin_color_token(name) {
+            Some(tok) => {
+                next.set(tok, color);
+            }
+            None => {
+                next.set_custom(name, color);
+            }
+        }
+        if let Some(entry) = self.token_overrides.iter_mut().find(|(n, _)| n == name) {
+            entry.1 = color;
+        } else {
+            self.token_overrides.push((String::from(name), color));
+        }
+        self.app.with_theme(next);
+        self.app.step();
+        let _ = self.app.render_dirty();
+        true
+    }
+
+    /// Clear all live `ColorToken` overrides and restore the active base `Theme`.
+    pub fn reset_theme_tokens(&mut self) -> bool {
+        self.token_overrides.clear();
+        if let Some(base) = self.base_theme.take() {
+            self.app.with_theme(base);
+            self.app.step();
+            let _ = self.app.render_dirty();
+            return true;
+        }
+        false
     }
 
     pub fn set_locale(&mut self, zh: bool) {
@@ -1204,6 +1342,26 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .compose(new_root, stage_shell(String::from(target)));
         mirui::ui::despawn_subtree(&mut self.app.world, self.root);
         self.root = new_root;
+    }
+}
+
+fn parse_builtin_color_token(name: &str) -> Option<ColorToken> {
+    match name {
+        "Primary" => Some(ColorToken::Primary),
+        "OnPrimary" => Some(ColorToken::OnPrimary),
+        "Secondary" => Some(ColorToken::Secondary),
+        "OnSecondary" => Some(ColorToken::OnSecondary),
+        "Tertiary" => Some(ColorToken::Tertiary),
+        "OnTertiary" => Some(ColorToken::OnTertiary),
+        "Surface" => Some(ColorToken::Surface),
+        "OnSurface" => Some(ColorToken::OnSurface),
+        "SurfaceVariant" => Some(ColorToken::SurfaceVariant),
+        "OnSurfaceVariant" => Some(ColorToken::OnSurfaceVariant),
+        "Success" => Some(ColorToken::Success),
+        "Error" => Some(ColorToken::Error),
+        "Outline" => Some(ColorToken::Outline),
+        "Shadow" => Some(ColorToken::Shadow),
+        _ => None,
     }
 }
 
@@ -2175,6 +2333,25 @@ mod tests {
         let (w, h, rgba) = render_preview_variant_rgba(host.last_mirx_bytes(), 1).unwrap();
         assert_eq!((w, h), (240, 240));
         assert_eq!(rgba.len(), 240 * 240 * 4);
+
+        // Live Theme ColorToken inspection, live override injection, custom token injection & reset
+        let palette_before = host.active_theme_palette_json();
+        assert!(palette_before.contains("\"Primary\""), "{palette_before}");
+        assert!(host.set_theme_token("Primary", 255, 64, 128, 255));
+        assert_eq!(
+            host.app.theme().resolve(ColorToken::Primary),
+            Color::rgba(255, 64, 128, 255)
+        );
+        let palette_over = host.active_theme_palette_json();
+        assert!(palette_over.contains("\"#ff4080\""), "{palette_over}");
+        assert!(palette_over.contains("\"overridden\":true"));
+        assert!(host.set_theme_token("accent_glow", 0, 220, 180, 255));
+        assert!(host.active_theme_palette_json().contains("\"accent_glow\""));
+        assert!(host.reset_theme_tokens());
+        assert_ne!(
+            host.app.theme().resolve(ColorToken::Primary),
+            Color::rgba(255, 64, 128, 255)
+        );
 
         // Motion time controls: pause + single-frame +16ms step
         host.set_paused(true);

@@ -223,6 +223,7 @@ const INTERACTIVE_SNIPPET_MAP = new Map(
 );
 
 const setFlashLineEffect = StateEffect.define();
+const refreshSwatchesEffect = StateEffect.define();
 
 const flashLineField = StateField.define({
   create() {
@@ -247,13 +248,14 @@ const flashLineField = StateField.define({
 });
 
 class ColorSwatchWidget extends WidgetType {
-  constructor(color, from, to, rawText, isToken, onPick) {
+  constructor(color, from, to, rawText, isToken, tokenName, onPick) {
     super();
     this.color = color;
     this.from = from;
     this.to = to;
     this.rawText = rawText;
     this.isToken = isToken;
+    this.tokenName = tokenName;
     this.onPick = onPick;
   }
 
@@ -263,6 +265,7 @@ class ColorSwatchWidget extends WidgetType {
       && other.from === this.from
       && other.to === this.to
       && other.rawText === this.rawText
+      && other.tokenName === this.tokenName
     );
   }
 
@@ -271,7 +274,7 @@ class ColorSwatchWidget extends WidgetType {
     span.className = 'cm-mv-swatch';
     span.style.backgroundColor = this.color;
     span.title = this.isToken
-      ? `${this.rawText} (${this.color}) — click to pick`
+      ? `${this.rawText} (${this.color}) — click to pick or inject into Theme`
       : `${this.rawText} — click to pick`;
     const openPicker = e => {
       e.preventDefault();
@@ -282,6 +285,7 @@ class ColorSwatchWidget extends WidgetType {
         to: this.to,
         rawText: this.rawText,
         isToken: this.isToken,
+        tokenName: this.tokenName,
         rect: span.getBoundingClientRect(),
       });
     };
@@ -299,7 +303,8 @@ class ColorSwatchWidget extends WidgetType {
 }
 
 function buildSwatchPlugin(getColorMap, onPick) {
-  const tokenRe = /\bColorToken::([A-Za-z_][A-Za-z0-9_]*)\b/g;
+  const customTokenRe = /\bColorToken::custom\(\s*"([^"]+)"\s*\)/g;
+  const tokenRe = /\bColorToken::([A-Z][A-Za-z0-9_]*)\b/g;
   const rgbaRe = /\bColor::rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(\d{1,3}))?\s*\)/g;
   const hexRe = /\bColor::hex\(\s*0x([0-9a-fA-F]{6,8})\s*\)/g;
 
@@ -308,8 +313,21 @@ function buildSwatchPlugin(getColorMap, onPick) {
     const matches = [];
     for (const { from, to } of view.visibleRanges) {
       const text = view.state.doc.sliceString(from, to);
-      tokenRe.lastIndex = 0;
+      customTokenRe.lastIndex = 0;
       let m;
+      while ((m = customTokenRe.exec(text)) !== null) {
+        const hex = map.get(m[1]) || '#8b5cf6';
+        matches.push({
+          pos: from + m.index,
+          from: from + m.index,
+          to: from + m.index + m[0].length,
+          color: hex,
+          rawText: m[0],
+          isToken: true,
+          tokenName: m[1],
+        });
+      }
+      tokenRe.lastIndex = 0;
       while ((m = tokenRe.exec(text)) !== null) {
         const hex = map.get(m[1]);
         if (hex) {
@@ -320,6 +338,7 @@ function buildSwatchPlugin(getColorMap, onPick) {
             color: hex,
             rawText: m[0],
             isToken: true,
+            tokenName: m[1],
           });
         }
       }
@@ -340,6 +359,7 @@ function buildSwatchPlugin(getColorMap, onPick) {
           color: hex,
           rawText: m[0],
           isToken: false,
+          tokenName: null,
         });
       }
       hexRe.lastIndex = 0;
@@ -351,6 +371,7 @@ function buildSwatchPlugin(getColorMap, onPick) {
           color: `#${m[1]}`,
           rawText: m[0],
           isToken: false,
+          tokenName: null,
         });
       }
     }
@@ -367,6 +388,7 @@ function buildSwatchPlugin(getColorMap, onPick) {
             item.to,
             item.rawText,
             item.isToken,
+            item.tokenName,
             onPick,
           ),
           side: -1,
@@ -383,7 +405,10 @@ function buildSwatchPlugin(getColorMap, onPick) {
       }
 
       update(update) {
-        if (update.docChanged || update.viewportChanged) {
+        const forceRefresh = update.transactions.some(tr =>
+          tr.effects.some(e => e.is(refreshSwatchesEffect)),
+        );
+        if (update.docChanged || update.viewportChanged || forceRefresh) {
           this.decorations = buildDecos(update.view);
         }
       }
@@ -979,6 +1004,7 @@ export function createMirvmEditor({
   dark = true,
   readOnly = false,
   getCatalog,
+  getLivePalette,
   onChange,
   onCompile,
   onColorPick,
@@ -991,6 +1017,10 @@ export function createMirvmEditor({
   let isDark = dark;
 
   const getColorMap = () => {
+    const live = getLivePalette?.();
+    if (live?.tokens?.length) {
+      return new Map(live.tokens.map(t => [t.name, t.hex]));
+    }
     const tokens = getCatalog?.()?.color_tokens || FALLBACK_COLOR_TOKENS;
     return new Map(tokens.map(c => [c.name, isDark ? c.dark : c.light]));
   };
@@ -1094,6 +1124,9 @@ export function createMirvmEditor({
     },
     replaceRange(from, to, insert) {
       view.dispatch({ changes: { from, to, insert } });
+    },
+    refreshSwatches() {
+      view.dispatch({ effects: refreshSwatchesEffect.of(null) });
     },
     setDark(nextDark) {
       isDark = nextDark;
@@ -1301,6 +1334,42 @@ export function decodeShareHash(hash) {
     return null;
   }
   return null;
+}
+
+/**
+ * Scan source code for every `ColorToken::Name` and `ColorToken::custom("name")`
+ * referenced in `module.rs`, returning usage counts and 1-based line numbers.
+ */
+export function scanSourceColorTokens(source) {
+  if (!source) return [];
+  const byKey = new Map();
+  const lines = source.split('\n');
+  const customRe = /\bColorToken::custom\(\s*"([^"]+)"\s*\)/g;
+  const builtinRe = /\bColorToken::([A-Z][A-Za-z0-9_]*)\b/g;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    customRe.lastIndex = 0;
+    let m;
+    while ((m = customRe.exec(line)) !== null) {
+      const name = m[1];
+      const key = `custom:${name}`;
+      const rec = byKey.get(key) || { name, custom: true, count: 0, lines: [] };
+      rec.count += 1;
+      if (!rec.lines.includes(i + 1)) rec.lines.push(i + 1);
+      byKey.set(key, rec);
+    }
+    builtinRe.lastIndex = 0;
+    while ((m = builtinRe.exec(line)) !== null) {
+      const name = m[1];
+      const key = `builtin:${name}`;
+      const rec = byKey.get(key) || { name, custom: false, count: 0, lines: [] };
+      rec.count += 1;
+      if (!rec.lines.includes(i + 1)) rec.lines.push(i + 1);
+      byKey.set(key, rec);
+    }
+  }
+  return [...byKey.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
 /**

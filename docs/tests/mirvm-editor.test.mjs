@@ -15,6 +15,7 @@ import {
   extractLocalEnums,
   extractModelFieldTypes,
   findSourceLineForWidget,
+  scanSourceColorTokens,
 } from '../.vitepress/theme/mirvm-cm.js';
 import {
   formatRustColor,
@@ -298,4 +299,19 @@ test('mirvm-color parses HEX/RGB/HSL/HSV/OKLCH/Rust formats and round-trips accu
   expect(parseAnyColor('oklch(0.62 0.19 255)')).not.toBeNull();
   expect(parseAnyColor('hsl(231, 100%, 60%)')).not.toBeNull();
   expect(parseAnyColor('hsv(231, 80%, 100%)')).not.toBeNull();
+});
+
+test('scanSourceColorTokens discovers builtin and custom ColorTokens with usage counts', () => {
+  const src = `
+    bg_color: ColorToken::Surface,
+    text_color: ColorToken::Primary,
+    normal_color: ColorToken::Primary,
+    border: (ColorToken::custom("accent_glow"), 1),
+  `;
+  const scanned = scanSourceColorTokens(src);
+  expect(scanned.map(t => [t.name, t.count, t.custom])).toEqual([
+    ['Primary', 2, false],
+    ['accent_glow', 1, true],
+    ['Surface', 1, false],
+  ]);
 });

@@ -17,6 +17,9 @@ const props = defineProps({
   color: { type: String, required: true },
   rawText: { type: String, default: '' },
   isToken: { type: Boolean, default: false },
+  tokenName: { type: String, default: '' },
+  initialTarget: { type: String, default: 'literal' }, // 'theme' | 'literal'
+  allowTargetSwitch: { type: Boolean, default: false },
   tokens: { type: Array, default: () => [] },
   dark: { type: Boolean, default: true },
   top: { type: Number, default: 80 },
@@ -24,10 +27,13 @@ const props = defineProps({
   zh: { type: Boolean, default: true },
 });
 
-const emit = defineEmits(['pick-color', 'pick-token', 'close']);
+const emit = defineEmits(['pick-color', 'pick-token', 'override-token', 'close']);
 
-const SPACES = ['HEX', 'RGB', 'HSL', 'HSV', 'OKLCH', 'Token'];
-const space = ref(props.isToken ? 'Token' : 'HEX');
+const target = ref(props.initialTarget === 'theme' ? 'theme' : 'literal');
+const SPACES = computed(() => (target.value === 'theme'
+  ? ['HEX', 'RGB', 'HSL', 'HSV', 'OKLCH']
+  : ['HEX', 'RGB', 'HSL', 'HSV', 'OKLCH', 'Token']));
+const space = ref(props.initialTarget === 'theme' ? 'HEX' : (props.isToken ? 'Token' : 'HEX'));
 
 const initialRgba = parseAnyColor(props.color) || { r: 52, g: 82, b: 255, a: 255 };
 const initialHsv = rgbToHsv(initialRgba);
@@ -51,11 +57,27 @@ const rustExpr = computed(() => formatRustColor(rgba.value));
 const cssPreview = computed(() => `rgba(${rgba.value.r}, ${rgba.value.g}, ${rgba.value.b}, ${(rgba.value.a / 255).toFixed(3)})`);
 const pureHueCss = computed(() => `hsl(${Math.round(h.value)}, 100%, 50%)`);
 
-watch(() => [props.color, props.isToken], ([nextColor, nextIsToken]) => {
+function tokenColorHex(tok) {
+  if (tok.hex) return tok.hex;
+  return props.dark ? tok.dark : tok.light;
+}
+
+function isTokenActive(tok) {
+  return props.rawText === `ColorToken::${tok.name}`
+    || props.rawText === `ColorToken::custom("${tok.name}")`;
+}
+
+watch(() => [props.tokenName, props.initialTarget], ([_tn, nextTarget]) => {
+  target.value = nextTarget === 'theme' ? 'theme' : 'literal';
+  if (target.value === 'theme' && space.value === 'Token') {
+    space.value = 'HEX';
+  }
+});
+
+watch(() => props.color, nextColor => {
   const parsed = parseAnyColor(nextColor);
-  if (parsed) {
+  if (parsed && rgbToHex(parsed) !== hexStr.value) {
     const nextHsv = rgbToHsv(parsed);
-    // Keep hue stable when picking pure white/black
     if (nextHsv.s > 0.5 && nextHsv.v > 0.5) h.value = nextHsv.h;
     s.value = nextHsv.s;
     v.value = nextHsv.v;
@@ -63,14 +85,26 @@ watch(() => [props.color, props.isToken], ([nextColor, nextIsToken]) => {
     quickText.value = rgbToHex(parsed);
     quickError.value = false;
   }
-  if (nextIsToken && space.value !== 'Token') {
-    space.value = 'Token';
-  }
 });
+
+function setTarget(next) {
+  target.value = next;
+  if (next === 'theme' && space.value === 'Token') {
+    space.value = 'HEX';
+  }
+}
 
 function emitCurrentColor() {
   quickText.value = hexStr.value;
   quickError.value = false;
+  if (target.value === 'theme' && props.tokenName) {
+    emit('override-token', {
+      name: props.tokenName,
+      rgba: rgba.value,
+      hex: hexStr.value,
+    });
+    return;
+  }
   emit('pick-color', {
     rgba: rgba.value,
     hex: hexStr.value,
@@ -182,9 +216,12 @@ function updateOklchChannel(channel, raw) {
 }
 
 function pickToken(tok) {
-  const hex = props.dark ? tok.dark : tok.light;
+  const hex = tokenColorHex(tok);
   const parsed = parseAnyColor(hex);
-  if (parsed) setFromRgba(parsed, false);
+  if (parsed) {
+    setFromRgba(parsed, false);
+    quickText.value = rgbToHex(parsed);
+  }
   emit('pick-token', tok.name);
 }
 </script>
@@ -197,6 +234,30 @@ function pickToken(tok) {
     @pointerdown.stop
     @mousedown.stop
   >
+    <!-- Target Mode Switcher (Theme Token Injection vs Replace Code Expression) -->
+    <div v-if="tokenName && allowTargetSwitch" class="mvcp-target-bar">
+      <button
+        type="button"
+        class="mvcp-target-btn"
+        :class="{ active: target === 'theme' }"
+        @click="setTarget('theme')"
+      >
+        {{ zh ? `注入 Theme · ${tokenName}` : `Theme · ${tokenName}` }}
+      </button>
+      <button
+        type="button"
+        class="mvcp-target-btn"
+        :class="{ active: target === 'literal' }"
+        @click="setTarget('literal')"
+      >
+        {{ zh ? '替换此处代码' : 'Replace Code' }}
+      </button>
+    </div>
+    <div v-else-if="tokenName && target === 'theme'" class="mvcp-target-banner">
+      <span>Theme Inject</span>
+      <code>ColorToken::{{ tokenName }}</code>
+    </div>
+
     <!-- Header: Preview Swatch + Universal Color Input + Close -->
     <div class="mvcp-head">
       <div class="mvcp-swatch-box" :title="rustExpr">
@@ -248,7 +309,7 @@ function pickToken(tok) {
     </div>
 
     <!-- Color Space Switcher -->
-    <div class="mvcp-spaces" role="tablist">
+    <div class="mvcp-spaces" :style="{ gridTemplateColumns: `repeat(${SPACES.length}, 1fr)` }" role="tablist">
       <button
         v-for="sp in SPACES"
         :key="sp"
@@ -367,17 +428,19 @@ function pickToken(tok) {
         :key="tok.name"
         type="button"
         class="mvcp-tok"
-        :class="{ active: rawText === `ColorToken::${tok.name}` }"
+        :class="{ active: isTokenActive(tok) }"
         @click="pickToken(tok)"
       >
-        <span class="mvcp-tok-dot" :style="{ background: dark ? tok.dark : tok.light }"></span>
-        <span>{{ tok.name }}</span>
+        <span class="mvcp-tok-dot" :style="{ background: tokenColorHex(tok) }"></span>
+        <span class="mvcp-tok-name">{{ tok.name }}</span>
+        <i v-if="tok.overridden" class="mvcp-tok-ov" :title="zh ? '已注入覆盖色' : 'Overridden in Theme'"></i>
       </button>
     </div>
 
     <!-- Output Rust expression footer -->
     <div class="mvcp-foot">
-      <code>{{ space === 'Token' && isToken ? rawText : rustExpr }}</code>
+      <code v-if="target === 'theme' && tokenName">theme.set({{ tokenName }}, {{ rustExpr }})</code>
+      <code v-else>{{ space === 'Token' && isToken ? rawText : rustExpr }}</code>
     </div>
   </div>
 </template>
@@ -414,6 +477,42 @@ function pickToken(tok) {
   --cp-muted: #94a3b8;
   --cp-hover: rgba(255, 255, 255, 0.08);
   box-shadow: 0 22px 52px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.mvcp-target-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--cp-bg-2);
+  border: 1px solid var(--cp-rule);
+}
+.mvcp-target-btn {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cp-muted);
+  font: 600 10px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.mvcp-target-btn.active { background: var(--cp-bg); color: var(--vp-c-brand-1); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14); }
+.mvcp-target-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--vp-c-brand-1) 12%, var(--cp-bg-2));
+  border: 1px solid color-mix(in srgb, var(--vp-c-brand-1) 30%, transparent);
+  font: 600 10.5px/1.2 var(--font-mono);
+  color: var(--vp-c-brand-1);
 }
 .mvcp-head { display: flex; align-items: center; gap: 7px; }
 .mvcp-swatch-box {
@@ -573,6 +672,8 @@ function pickToken(tok) {
 .mvcp-tok:hover { border-color: var(--vp-c-brand-1); }
 .mvcp-tok.active { border-color: var(--vp-c-brand-1); background: color-mix(in srgb, var(--vp-c-brand-1) 16%, var(--cp-bg-2)); color: var(--cp-ink); }
 .mvcp-tok-dot { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; border: 1px solid rgba(128, 128, 128, 0.35); }
+.mvcp-tok-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mvcp-tok-ov { margin-left: auto; width: 5px; height: 5px; border-radius: 50%; background: var(--vp-c-brand-1); flex: 0 0 auto; }
 
 .mvcp-foot {
   padding-top: 6px;

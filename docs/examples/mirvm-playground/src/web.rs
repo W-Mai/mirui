@@ -118,6 +118,22 @@ impl MirvmPlayground {
         let _ = self.host.app.prepare_text_layout();
     }
 
+    pub fn active_theme_palette_json(&self) -> String {
+        self.host.active_theme_palette_json()
+    }
+
+    pub fn set_theme_token(&mut self, token_name: &str, r: u8, g: u8, b: u8, a: u8) -> bool {
+        let ok = self.host.set_theme_token(token_name, r, g, b, a);
+        let _ = self.host.app.prepare_text_layout();
+        ok
+    }
+
+    pub fn reset_theme_tokens(&mut self) -> bool {
+        let ok = self.host.reset_theme_tokens();
+        let _ = self.host.app.prepare_text_layout();
+        ok
+    }
+
     pub fn set_locale(&mut self, zh: bool) {
         self.host.set_locale(zh);
         let _ = self.host.app.prepare_text_layout();
