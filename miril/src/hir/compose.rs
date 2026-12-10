@@ -410,14 +410,19 @@ impl<'a> Cx<'a> {
         thread_local! {
             static CHECKING: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
         }
-        let Some(f) = self.locals.composes.get(name) else {
+        let Some((f, def_locals)) = self.locals.composes.get(name) else {
             return false;
         };
         if CHECKING.with(|c| c.borrow().iter().any(|n| n == name)) {
             return false;
         }
         CHECKING.with(|c| c.borrow_mut().push(name.to_string()));
-        let ok = typed(f, self.locals, self.described, self.niches);
+        let ok = typed(
+            f,
+            def_locals.as_deref().unwrap_or(self.locals),
+            self.described,
+            self.niches,
+        );
         CHECKING.with(|c| c.borrow_mut().pop());
         ok
     }

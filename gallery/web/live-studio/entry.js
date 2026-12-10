@@ -1,7 +1,7 @@
 import {
   createMirvmEditor,
   encodeShareHash,
-  findSourceLineForWidget,
+  findSourceLocationForWidget,
 } from '../../../docs/.vitepress/theme/mirvm-cm.js';
 import {
   formatRustColor,
@@ -9,7 +9,11 @@ import {
   rgbToHex,
 } from '../../../docs/.vitepress/theme/mirvm-color.js';
 
-import flightPidSource from '../../../docs/examples/mirvm-playground/src/presets/flight_pid.rs';
+import flightPidToml from '../../../docs/examples/mirvm-playground/src/presets/flight_pid/mirvm.toml';
+import flightPidLib from '../../../docs/examples/mirvm-playground/src/presets/flight_pid/lib.rs';
+import flightPidControl from '../../../docs/examples/mirvm-playground/src/presets/flight_pid/control.rs';
+import flightPidTerrain from '../../../docs/examples/mirvm-playground/src/presets/flight_pid/terrain.rs';
+import flightPidScope from '../../../docs/examples/mirvm-playground/src/presets/flight_pid/scope.rs';
 import glassThemeSource from '../../../docs/examples/mirvm-playground/src/presets/glass_theme.rs';
 import orbitConsoleSource from '../../../docs/examples/mirvm-playground/src/presets/orbit_console.rs';
 import telemetryHudSource from '../../../docs/examples/mirvm-playground/src/presets/telemetry_hud.rs';
@@ -19,29 +23,31 @@ const SHOWCASE_PRESETS = [
     id: 'flight',
     theme: 'flight',
     label: { en: 'Flight PID', zh: '飞控 PID' },
-    file: 'flight_pid.rs',
-    source: flightPidSource,
+    files: {
+      'lib.rs': flightPidLib.trimEnd(),
+      'control.rs': flightPidControl.trimEnd(),
+      'terrain.rs': flightPidTerrain.trimEnd(),
+      'scope.rs': flightPidScope.trimEnd(),
+      'mirvm.toml': flightPidToml.trimEnd(),
+    },
   },
   {
     id: 'glass',
     theme: 'minimal',
     label: { en: 'Glass 3D', zh: '玻璃 3D' },
-    file: 'glass_theme.rs',
-    source: glassThemeSource,
+    files: { 'lib.rs': glassThemeSource.trimEnd() },
   },
   {
     id: 'orbit',
     theme: 'minimal',
     label: { en: 'Orbit Canvas', zh: '轨道画布' },
-    file: 'orbit_console.rs',
-    source: orbitConsoleSource,
+    files: { 'lib.rs': orbitConsoleSource.trimEnd() },
   },
   {
     id: 'telemetry',
     theme: 'telemetry',
     label: { en: 'Telemetry HUD', zh: '遥测仪表' },
-    file: 'telemetry_hud.rs',
-    source: telemetryHudSource,
+    files: { 'lib.rs': telemetryHudSource.trimEnd() },
   },
 ];
 
@@ -70,6 +76,8 @@ const COPY = {
     apply: 'Apply',
     compiledOk: 'Hot-reloaded',
     compileErr: 'Compile error',
+    pinTip: 'Pin current preview while switching files',
+    unpinTip: 'Unpin preview (auto-follow active file)',
   },
   zh: {
     reload: '重载',
@@ -95,6 +103,8 @@ const COPY = {
     apply: '应用',
     compiledOk: '已热重载',
     compileErr: '编译错误',
+    pinTip: '固定当前预览（切文件时不切画布）',
+    unpinTip: '取消固定（自动跟随当前文件的 #[preview]）',
   },
 };
 
@@ -191,6 +201,7 @@ const ICONS = {
   layers: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 2 5.4 8 8.6l6-3.2L8 2.2Z"/><path d="M2 8.2 8 11.4l6-3.2"/><path d="M2 11 8 14.2 14 11"/></svg>',
   snail: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12.2h9.2c1.1 0 1.8-.6 1.8-1.5 0-.8-.6-1.4-1.4-1.4H11"/><circle cx="7.4" cy="8.4" r="3.4"/><path d="M7.4 8.4a1.2 1.2 0 1 1 1.2-1.2"/><path d="M12.3 9.3 13.4 6M11 9.3 11.4 6.5"/></svg>',
   step: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 3.6a.6.6 0 0 1 .93-.5l5.8 4.4a.6.6 0 0 1 0 .96l-5.8 4.4a.6.6 0 0 1-.93-.5V3.6Z"/><rect x="11.2" y="3.2" width="1.8" height="9.6" rx=".7"/></svg>',
+  pin: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 2.2l4 4-1.4 1.4-1.2-.4-2.5 2.5.4 1.6-1.1 1.1-2.3-2.3-2.9 2.9-.8-.8 2.9-2.9L2.6 7l1.1-1.1 1.6.4 2.5-2.5-.4-1.2L9.8 2.2z"/></svg>',
 };
 
 const DEPTH_PALETTE = ['#46e5d0', '#6f82ff', '#a78bfa', '#f59e0b', '#ec4899', '#22c55e'];
@@ -225,7 +236,10 @@ export function mountLandingLiveStudio(root, options = {}) {
   let previewDark = hasExplicitPreviewTheme ? savedPrefs.previewDark : siteDark;
   const savedPresetIdx = SHOWCASE_PRESETS.findIndex((p) => p.id === savedPrefs.presetId);
   let activePresetIdx = savedPresetIdx >= 0 ? savedPresetIdx : 0;
-  let currentSource = SHOWCASE_PRESETS[activePresetIdx].source;
+  let currentFiles = { ...SHOWCASE_PRESETS[activePresetIdx].files };
+  let activeFile = Object.keys(currentFiles)[0] || 'lib.rs';
+  let pinnedVariantIdx = null;
+  let lastDiagnostics = [];
   let autoSync = typeof savedPrefs.autoSync === 'boolean' ? savedPrefs.autoSync : true;
   let paused = false;
   let slowMo = false;
@@ -333,11 +347,12 @@ export function mountLandingLiveStudio(root, options = {}) {
   ]);
 
   // ── Body Split (Editor Left | Stage Right) ───────────────────────────
+  const fileTabsBar = el('div', { class: 'ls-file-bar', role: 'tablist', hidden: true });
   const editorHost = el('div', { class: 'ls-cm-host' });
   const diagTray = el('div', { class: 'ls-diag-tray', hidden: true });
-  const editorPane = el('div', { class: 'ls-editor-pane' }, [editorHost, diagTray]);
+  const editorPane = el('div', { class: 'ls-editor-pane' }, [fileTabsBar, editorHost, diagTray]);
 
-  // Variant strip
+  // Variant strip (SwiftUI per-file preview follow + Pin)
   const variantStrip = el('div', { class: 'ls-variant-strip', role: 'tablist' });
 
   // Live Canvas + Overlays
@@ -618,14 +633,71 @@ export function mountLandingLiveStudio(root, options = {}) {
   }
 
   // ── CodeMirror Initialization ────────────────────────────────────────
+  function isCurrentMultiFile() {
+    return Object.keys(currentFiles).length > 1 || Boolean(currentFiles['mirvm.toml']);
+  }
+
+  function renderFileTabs() {
+    const keys = Object.keys(currentFiles);
+    fileTabsBar.innerHTML = '';
+    if (keys.length <= 1) {
+      fileTabsBar.hidden = true;
+      return;
+    }
+    fileTabsBar.hidden = false;
+    const errFiles = new Set(lastDiagnostics.map((d) => d.file || 'lib.rs'));
+    for (const fname of keys) {
+      const btn = el('button', {
+        type: 'button',
+        role: 'tab',
+        class: `ls-file-tab${fname === activeFile ? ' is-active' : ''}${errFiles.has(fname) ? ' has-err' : ''}`,
+        'aria-selected': fname === activeFile ? 'true' : 'false',
+        text: fname,
+        onClick: () => selectFile(fname),
+      });
+      fileTabsBar.append(btn);
+    }
+  }
+
+  function syncActiveDiagnostics() {
+    if (!cmEditor) return;
+    if (!lastDiagnostics.length) {
+      cmEditor.setDiagnostics([]);
+      return;
+    }
+    cmEditor.setDiagnostics(lastDiagnostics.filter((d) => (d.file || 'lib.rs') === activeFile));
+  }
+
+  function selectFile(fname, opts = {}) {
+    if (currentFiles[fname] === undefined) return;
+    if (activeFile !== fname) {
+      activeFile = fname;
+      cmEditor?.switchFile(fname, currentFiles[fname] ?? '');
+      syncActiveDiagnostics();
+    }
+    renderFileTabs();
+    if (!opts.skipFollow && pinnedVariantIdx == null && playground && variants.length) {
+      const fileIdx = variants.findIndex((v) => (v.source_file || 'lib.rs') === fname);
+      if (fileIdx >= 0 && (variants[activeVariantIdx]?.source_file || 'lib.rs') !== fname) {
+        selectVariant(fileIdx);
+      } else {
+        renderVariantStrip();
+      }
+    } else {
+      renderVariantStrip();
+    }
+  }
+
   cmEditor = createMirvmEditor({
     parent: editorHost,
-    doc: currentSource,
+    doc: currentFiles[activeFile] || '',
+    fileKey: activeFile,
     dark: siteDark,
     getCatalog: () => catalog,
     getLivePalette: () => livePalette,
-    onChange: (nextCode) => {
-      currentSource = nextCode;
+    onChange: (nextCode, fileKey) => {
+      const target = fileKey || activeFile;
+      currentFiles[target] = nextCode;
       updateStudioLink();
       if (autoSync && playground) {
         scheduleCompile(280);
@@ -634,19 +706,24 @@ export function mountLandingLiveStudio(root, options = {}) {
     onCompile: () => compileNow(true),
     onColorPick: (info) => openColorPopover(info),
     onScrub: (nextCode) => {
-      currentSource = nextCode;
+      currentFiles[activeFile] = nextCode;
       updateStudioLink();
       if (playground) scheduleCompile(35);
     },
   });
+  renderFileTabs();
 
   function updateStudioLink() {
     const preset = SHOWCASE_PRESETS[activePresetIdx];
-    const isModified = currentSource !== preset.source;
+    const baseFiles = preset.files;
+    const isModified = Object.keys(currentFiles).some((k) => currentFiles[k] !== baseFiles[k]);
     if (!isModified) {
       studioLink.href = `/docs/dev/playground/?preset=${encodeURIComponent(preset.id)}`;
     } else {
-      const hash = encodeShareHash({ preset: preset.id, code: currentSource });
+      const payload = isCurrentMultiFile()
+        ? { preset: preset.id, files: currentFiles, activeFile }
+        : { preset: preset.id, code: currentFiles['lib.rs'] || '' };
+      const hash = encodeShareHash(payload);
       studioLink.href = `/docs/dev/playground/#${hash}`;
     }
   }
@@ -713,7 +790,28 @@ export function mountLandingLiveStudio(root, options = {}) {
       return;
     }
     variantStrip.hidden = false;
-    variants.forEach((v, idx) => {
+    const multi = isCurrentMultiFile();
+    let displayFile = null;
+    let items = variants.map((v, idx) => ({ v, idx }));
+    if (multi) {
+      if (pinnedVariantIdx != null && variants[pinnedVariantIdx]) {
+        displayFile = variants[pinnedVariantIdx].source_file || 'lib.rs';
+      } else {
+        const activeMatches = items.filter((it) => (it.v.source_file || 'lib.rs') === activeFile);
+        displayFile = activeMatches.length
+          ? activeFile
+          : (variants[activeVariantIdx]?.source_file || variants[0]?.source_file || 'lib.rs');
+      }
+      const filtered = items.filter((it) => (it.v.source_file || 'lib.rs') === displayFile);
+      if (filtered.length) items = filtered;
+      variantStrip.append(
+        el('span', {
+          class: `ls-variant-source${pinnedVariantIdx != null ? ' is-pinned' : ''}`,
+          text: displayFile,
+        }),
+      );
+    }
+    items.forEach(({ v, idx }) => {
       const btn = el('button', {
         type: 'button',
         role: 'tab',
@@ -726,6 +824,29 @@ export function mountLandingLiveStudio(root, options = {}) {
       ]);
       variantStrip.append(btn);
     });
+    if (multi) {
+      const pinBtn = el('button', {
+        type: 'button',
+        class: `ls-pin-btn${pinnedVariantIdx != null ? ' is-active' : ''}`,
+        title: pinnedVariantIdx != null ? t('unpinTip') : t('pinTip'),
+        'aria-pressed': pinnedVariantIdx != null ? 'true' : 'false',
+        html: ICONS.pin,
+        onClick: () => {
+          if (pinnedVariantIdx != null) {
+            pinnedVariantIdx = null;
+            const fileIdx = variants.findIndex((v) => (v.source_file || 'lib.rs') === activeFile);
+            if (fileIdx >= 0 && fileIdx !== activeVariantIdx) {
+              selectVariant(fileIdx);
+              return;
+            }
+          } else {
+            pinnedVariantIdx = activeVariantIdx;
+          }
+          renderVariantStrip();
+        },
+      });
+      variantStrip.append(pinBtn);
+    }
   }
 
   function selectVariant(idx) {
@@ -754,9 +875,12 @@ export function mountLandingLiveStudio(root, options = {}) {
   function compileNow(userTriggered) {
     clearTimeout(debounceTimer);
     if (!playground) return;
+    const preset = SHOWCASE_PRESETS[activePresetIdx];
     let report = null;
     try {
-      const raw = playground.compile_and_reload(currentSource, currentPreset.theme || 'minimal');
+      const raw = isCurrentMultiFile() && typeof playground.compile_and_reload_project === 'function'
+        ? playground.compile_and_reload_project(JSON.stringify(currentFiles), preset.theme || 'minimal')
+        : playground.compile_and_reload(currentFiles['lib.rs'] || '', preset.theme || 'minimal');
       report = JSON.parse(raw);
     } catch (err) {
       compileError = String(err);
@@ -767,17 +891,23 @@ export function mountLandingLiveStudio(root, options = {}) {
     lastCompileMs = report.elapsed_ms || 0;
     if (report.ok) {
       compileError = null;
+      lastDiagnostics = [];
       mirxBytes = report.mirx_bytes || 0;
       cmEditor?.setDiagnostics([]);
       diagTray.hidden = true;
       diagTray.innerHTML = '';
+      renderFileTabs();
 
       const nextVariants = Array.isArray(report.previews) ? report.previews : [];
       const changedCount = nextVariants.length !== variants.length;
       variants = nextVariants;
+      if (pinnedVariantIdx != null && !variants[pinnedVariantIdx]) {
+        pinnedVariantIdx = null;
+      }
       if (variants.length) {
         if (activeVariantIdx >= variants.length || changedCount) {
-          activeVariantIdx = 0;
+          const fileIdx = variants.findIndex((v) => (v.source_file || 'lib.rs') === activeFile);
+          activeVariantIdx = fileIdx >= 0 ? fileIdx : 0;
         }
         const v = variants[activeVariantIdx];
         applyCanvasSize(v.width, v.height);
@@ -799,7 +929,9 @@ export function mountLandingLiveStudio(root, options = {}) {
     } else {
       compileError = report.error || 'Compilation failed';
       const diags = Array.isArray(report.diagnostics) ? report.diagnostics : [];
-      cmEditor?.setDiagnostics(diags);
+      lastDiagnostics = diags;
+      syncActiveDiagnostics();
+      renderFileTabs();
       renderDiagnostics(diags, compileError);
       updateFooterMetrics();
     }
@@ -809,14 +941,22 @@ export function mountLandingLiveStudio(root, options = {}) {
     diagTray.innerHTML = '';
     const items = diags.length
       ? diags.slice(0, 3)
-      : [{ line: 1, col: 1, message: fallbackMsg }];
+      : [{ file: activeFile, line: 1, col: 1, message: fallbackMsg }];
     items.forEach((d) => {
+      const loc = isCurrentMultiFile() && d.file
+        ? `${d.file}:L${d.line || 1}:${d.col || 1}`
+        : `L${d.line || 1}:${d.col || 1}`;
       const row = el('button', {
         type: 'button',
         class: 'ls-diag-row',
-        onClick: () => cmEditor?.jumpToLine(d.line || 1, d.col || 1),
+        onClick: () => {
+          if (d.file && currentFiles[d.file] !== undefined) {
+            selectFile(d.file, { skipFollow: true });
+          }
+          cmEditor?.jumpToLine(d.line || 1, d.col || 1);
+        },
       }, [
-        el('span', { class: 'ls-diag-loc', text: `L${d.line || 1}:${d.col || 1}` }),
+        el('span', { class: 'ls-diag-loc', text: loc }),
         el('span', { class: 'ls-diag-msg', text: d.message || fallbackMsg }),
       ]);
       diagTray.append(row);
@@ -999,9 +1139,10 @@ export function mountLandingLiveStudio(root, options = {}) {
 
   function jumpToNodeSource(node) {
     if (d3Moved) return;
-    const line = findSourceLineForWidget(currentSource, node, layoutNodes);
-    if (line && cmEditor) {
-      cmEditor.jumpToLine(line, 1);
+    const loc = findSourceLocationForWidget(currentFiles, node, layoutNodes, activeFile);
+    if (loc && cmEditor) {
+      selectFile(loc.file, { skipFollow: true });
+      cmEditor.jumpToLine(loc.line, 1);
     }
   }
 
@@ -1025,9 +1166,13 @@ export function mountLandingLiveStudio(root, options = {}) {
     activePresetIdx = idx;
     const preset = SHOWCASE_PRESETS[idx];
     saveLandingPrefs({ presetId: preset.id });
-    currentSource = preset.source;
+    currentFiles = { ...preset.files };
+    activeFile = Object.keys(currentFiles)[0] || 'lib.rs';
     activeVariantIdx = 0;
-    cmEditor?.setValue(currentSource);
+    pinnedVariantIdx = null;
+    lastDiagnostics = [];
+    cmEditor?.resetFiles(activeFile, currentFiles[activeFile] || '');
+    renderFileTabs();
     presetButtons.forEach((btn, i) => {
       btn.classList.toggle('is-active', i === idx);
       btn.setAttribute('aria-selected', i === idx ? 'true' : 'false');
@@ -1040,8 +1185,12 @@ export function mountLandingLiveStudio(root, options = {}) {
 
   function resetPreset() {
     const preset = SHOWCASE_PRESETS[activePresetIdx];
-    currentSource = preset.source;
-    cmEditor?.setValue(currentSource);
+    currentFiles = { ...preset.files };
+    activeFile = Object.keys(currentFiles)[0] || 'lib.rs';
+    pinnedVariantIdx = null;
+    lastDiagnostics = [];
+    cmEditor?.resetFiles(activeFile, currentFiles[activeFile] || '');
+    renderFileTabs();
     playground?.reset_theme_tokens?.();
     updateStudioLink();
     if (playground) compileNow(true);

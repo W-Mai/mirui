@@ -43,7 +43,8 @@ NODE_PATH="$repo_root/docs/node_modules" \
     --format=esm \
     --minify \
     --target=browser \
-    --loader .rs:text
+    --loader .rs:text \
+    --loader .toml:text
 
 cp "$web_dir/live-studio/style.css" "$output_dir/live-studio.css"
 touch "$stamp"

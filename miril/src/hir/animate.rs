@@ -180,21 +180,43 @@ pub fn mentions(f: &ItemFn, ident: &str) -> bool {
 pub struct Scan {
     /// The `#[component]` structs and `#[animate]` components of the crate.
     pub components: std::collections::BTreeSet<String>,
+    /// The `#[model]` structs of the crate.
+    pub models: std::collections::BTreeSet<String>,
+    /// The `#[event]` structs and `impl Event` targets of the crate.
+    pub events: std::collections::BTreeSet<String>,
+    /// The `#[compose]` and `#[preview]` functions of the crate with their
+    /// defining module's `Locals`, so cross-module compose calls resolve
+    /// components/models declared in the callee's own module.
+    pub composes: std::collections::BTreeMap<String, (syn::ItemFn, super::system::Locals)>,
     /// The `#[animate]` components of the crate.
     pub animated: std::collections::BTreeSet<String>,
     /// The `#[animate]` components typed code compiles.
     pub typed: std::collections::BTreeSet<String>,
 }
 
-/// The components of the crate whose modules hold `modules`, and the
-/// animations typed code compiles (see the module docs).
+/// The components, models, events, and composes of the crate whose modules hold
+/// `modules`, and the animations typed code compiles (see the module docs).
 pub fn scan(modules: &[&[syn::Item]], described: &super::system::Described) -> Scan {
     let mut scan = Scan::default();
     for items in modules {
         for item in *items {
             match item {
-                syn::Item::Struct(s) if super::has_attr(&s.attrs, "component") => {
-                    scan.components.insert(s.ident.to_string());
+                syn::Item::Struct(s) => {
+                    let name = s.ident.to_string();
+                    if super::has_attr(&s.attrs, "component") {
+                        scan.components.insert(name.clone());
+                    }
+                    if super::has_attr(&s.attrs, "model") {
+                        scan.models.insert(name.clone());
+                    }
+                    if super::has_attr(&s.attrs, "event") {
+                        scan.events.insert(name);
+                    }
+                }
+                syn::Item::Impl(i) => {
+                    if let Ok(Some(name)) = crate::module::event_impl_target(i) {
+                        scan.events.insert(name);
+                    }
                 }
                 syn::Item::Fn(f) => {
                     if let Some(d) = desugar(f) {
@@ -206,16 +228,34 @@ pub fn scan(modules: &[&[syn::Item]], described: &super::system::Described) -> S
             }
         }
     }
-    let locals: Vec<super::system::Locals> = modules
+    // Pass 1: build each module's own locals (including imported models,
+    // components, and events) so cross-module composes carry their defining
+    // module's locals.
+    let mut own_locals: Vec<super::system::Locals> = modules
         .iter()
-        .map(|items| module_locals(items, &scan.components, described))
+        .map(|items| module_locals(items, &scan, described))
         .collect();
-    for (items, own) in modules.iter().zip(&locals) {
+    for (items, own) in modules.iter().zip(&own_locals) {
+        for item in *items {
+            if let syn::Item::Fn(f) = item
+                && (super::has_attr(&f.attrs, "compose") || super::has_attr(&f.attrs, "preview"))
+            {
+                scan.composes
+                    .insert(f.sig.ident.to_string(), (f.clone(), own.clone()));
+            }
+        }
+    }
+    // Pass 2: refresh module locals now that crate-wide `composes` are known.
+    own_locals = modules
+        .iter()
+        .map(|items| module_locals(items, &scan, described))
+        .collect();
+    for (items, own) in modules.iter().zip(&own_locals) {
         for item in *items {
             let syn::Item::Fn(f) = item else { continue };
             let Some(d) = desugar(f) else { continue };
             let name = d.component.ident.to_string();
-            let users_typed = modules.iter().zip(&locals).all(|(items, locals)| {
+            let users_typed = modules.iter().zip(&own_locals).all(|(items, locals)| {
                 items.iter().all(|item| match item {
                     syn::Item::Fn(f)
                         if super::ROLE_ATTRS.iter().any(|r| {
@@ -241,11 +281,12 @@ pub fn scan(modules: &[&[syn::Item]], described: &super::system::Described) -> S
     scan
 }
 
-/// What a typed `#[system]` or `#[compose]` of the module holding `items`
-/// may name: its own structs, and the crate's `components` it imports.
+/// What a typed `#[system]`, `#[install]`, or `#[compose]` of the module
+/// holding `items` may name: its own structs/composes, and the crate's
+/// components, models, events, and composes it imports.
 pub fn module_locals(
     items: &[syn::Item],
-    components: &std::collections::BTreeSet<String>,
+    scan: &Scan,
     described: &super::system::Described,
 ) -> super::system::Locals {
     let mut locals = super::system::locals(items);
@@ -254,17 +295,45 @@ pub fn module_locals(
             syn::Item::Use(u) => {
                 let mut out = Vec::new();
                 super::flatten_use(&u.tree, &mut Vec::new(), &mut out);
-                for (path, alias, _) in out {
-                    if let (Some(alias), Some(leaf)) = (alias, path.last())
-                        && components.contains(leaf)
-                    {
-                        locals.insert_component(alias);
+                for (path, alias, is_glob) in out {
+                    if is_glob {
+                        for name in &scan.components {
+                            locals.insert_component(name.clone());
+                        }
+                        for name in &scan.models {
+                            locals.insert_model(name.clone());
+                        }
+                        for name in &scan.events {
+                            locals.insert_event(name.clone());
+                        }
+                        for (name, (f, def_locals)) in &scan.composes {
+                            if !locals.composes.contains_key(name) {
+                                locals.insert_compose(
+                                    name.clone(),
+                                    f.clone(),
+                                    Some(def_locals.clone()),
+                                );
+                            }
+                        }
+                    } else if let (Some(alias), Some(leaf)) = (alias, path.last()) {
+                        if scan.components.contains(leaf) {
+                            locals.insert_component(alias.clone());
+                        }
+                        if scan.models.contains(leaf) {
+                            locals.insert_model(alias.clone());
+                        }
+                        if scan.events.contains(leaf) {
+                            locals.insert_event(alias.clone());
+                        }
+                        if let Some((f, def_locals)) = scan.composes.get(leaf) {
+                            locals.insert_compose(alias, f.clone(), Some(def_locals.clone()));
+                        }
                     }
                 }
             }
             syn::Item::Fn(f) => {
                 if let Some(d) = desugar(f)
-                    && components.contains(&d.component.ident.to_string())
+                    && scan.components.contains(&d.component.ident.to_string())
                 {
                     locals.insert_component(d.component.ident.to_string());
                 }

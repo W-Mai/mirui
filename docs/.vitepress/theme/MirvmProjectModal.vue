@@ -4,14 +4,29 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 // Module-level persistent thumbnail cache (survives modal close/reopen -> 0ms instant on 2nd open!)
 const THUMB_CACHE = new Map();
 
-function hashSource(theme, code) {
+function serializePayload(item) {
+  if (item && typeof item === 'object' && item.files && typeof item.files === 'object') {
+    const entries = Object.entries(item.files).sort(([a], [b]) => a.localeCompare(b));
+    return JSON.stringify(entries);
+  }
+  return typeof item === 'string' ? item : (item?.code || '');
+}
+
+function hashSource(theme, payload) {
   let h = 2166136261;
-  const str = `${theme}\0${code || ''}`;
+  const str = `${theme}\0${serializePayload(payload)}`;
   for (let i = 0; i < str.length; i++) {
     h ^= str.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
   return `${theme}:${str.length}:${(h >>> 0).toString(36)}`;
+}
+
+function fileCountOf(item) {
+  if (item?.files && typeof item.files === 'object') {
+    return Object.keys(item.files).length;
+  }
+  return 1;
 }
 
 const props = defineProps({
@@ -97,8 +112,21 @@ const showMyProjectsSection = computed(() => {
   return !query.value.trim() || filteredProjects.value.length > 0;
 });
 
+function payloadForProject(proj) {
+  if (proj?.files && Object.keys(proj.files).length > 1) return { files: proj.files };
+  return proj?.files?.['lib.rs'] ?? proj?.code ?? '';
+}
+
+function payloadForPreset(preset) {
+  const draft = props.isStudio ? props.presetDrafts?.[preset.id] : null;
+  if (draft?.files && Object.keys(draft.files).length > 1) return { files: draft.files };
+  if (draft?.code) return draft.code;
+  if (preset?.files && Object.keys(preset.files).length > 1) return { files: preset.files };
+  return preset.code;
+}
+
 function thumbKeyForProject(proj) {
-  return hashSource(proj.theme || 'minimal', proj.code);
+  return hashSource(proj.theme || 'minimal', payloadForProject(proj));
 }
 
 function thumbKeyForStarter(starter) {
@@ -106,8 +134,7 @@ function thumbKeyForStarter(starter) {
 }
 
 function thumbKeyForPreset(preset) {
-  const code = (props.isStudio && props.presetDrafts?.[preset.id]?.code) || preset.code;
-  return hashSource(preset.theme || 'minimal', code);
+  return hashSource(preset.theme || 'minimal', payloadForPreset(preset));
 }
 
 function getThumbUrl(key) {
@@ -170,20 +197,21 @@ function scheduleThumbnails() {
     }
   } else {
     for (const proj of filteredProjects.value) {
-      const key = thumbKeyForProject(proj);
+      const payload = payloadForProject(proj);
+      const key = hashSource(proj.theme || 'minimal', payload);
       if (!THUMB_CACHE.has(key) && !thumbFailed.value.has(key)) {
-        jobs.push({ key, code: proj.code, theme: proj.theme || 'minimal' });
+        jobs.push({ key, payload, theme: proj.theme || 'minimal' });
       }
     }
     for (const preset of filteredPresets.value) {
-      const code = (props.isStudio && props.presetDrafts?.[preset.id]?.code) || preset.code;
-      const key = hashSource(preset.theme || 'minimal', code);
+      const payload = payloadForPreset(preset);
+      const key = hashSource(preset.theme || 'minimal', payload);
       if (preset.id === 'unsafe') {
         thumbFailed.value.add(key);
         continue;
       }
       if (!THUMB_CACHE.has(key) && !thumbFailed.value.has(key)) {
-        jobs.push({ key, code, theme: preset.theme || 'minimal' });
+        jobs.push({ key, payload, theme: preset.theme || 'minimal' });
       }
     }
   }
@@ -197,7 +225,7 @@ function scheduleThumbnails() {
     const job = jobs[idx++];
     if (!THUMB_CACHE.has(job.key)) {
       try {
-        const dataUrl = props.renderThumb(job.code, job.theme);
+        const dataUrl = props.renderThumb(job.payload ?? job.code, job.theme);
         if (dataUrl) {
           THUMB_CACHE.set(job.key, dataUrl);
           const nextMap = new Map(thumbMap.value);
@@ -573,6 +601,9 @@ onBeforeUnmount(() => {
 
                         <span v-if="isStudio && presetDrafts[preset.id]" class="mvg-status-pill draft">
                           {{ zh ? '已修改' : 'Edited' }}
+                        </span>
+                        <span v-else-if="fileCountOf(preset) > 1" class="mvg-status-pill multi">
+                          {{ fileCountOf(preset) }} {{ zh ? '文件' : 'files' }}
                         </span>
                         <span v-else-if="challengeDone.has(preset.id)" class="mvg-status-pill done">✓</span>
                       </div>
@@ -1005,6 +1036,13 @@ onBeforeUnmount(() => {
 .mvg-status-pill.draft {
   background: color-mix(in srgb, var(--g-accent) 90%, #000);
   color: #fff;
+}
+
+.mvg-status-pill.multi {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  backdrop-filter: blur(4px);
 }
 
 .mvg-status-pill.done {

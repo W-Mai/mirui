@@ -17,8 +17,9 @@ pub struct Locals {
     events: BTreeSet<String>,
     /// The `#[event]` functions typed code compiles, by name.
     pub handlers: std::collections::BTreeMap<String, Handler>,
-    /// The `#[compose]` functions, by name.
-    pub composes: std::collections::BTreeMap<String, syn::ItemFn>,
+    /// The `#[compose]` functions, by name, with an optional defining-module
+    /// `Locals` when imported from another module in the crate.
+    pub composes: std::collections::BTreeMap<String, (syn::ItemFn, Option<Box<Locals>>)>,
 }
 
 /// An event handler as a `ui!` binding sees it.
@@ -84,6 +85,29 @@ impl Locals {
         self.components.insert(name);
     }
 
+    /// Count `name` among the `#[model]` structs imported from another module.
+    pub(crate) fn insert_model(&mut self, name: String) {
+        self.models.insert(name);
+    }
+
+    /// Count `name` among the `#[event]` structs imported from another module.
+    pub(crate) fn insert_event(&mut self, name: String) {
+        self.events.insert(name);
+    }
+
+    /// Record a `#[compose]` imported from another module alongside its own
+    /// defining-module locals so cross-module widget/component references
+    /// typecheck against their defining module.
+    pub(crate) fn insert_compose(
+        &mut self,
+        name: String,
+        f: syn::ItemFn,
+        defining_locals: Option<Locals>,
+    ) {
+        self.composes
+            .insert(name, (f, defining_locals.map(Box::new)));
+    }
+
     /// Whether `name` is a model these items declare.
     pub fn is_model(&self, name: &str) -> bool {
         self.models.contains(name)
@@ -103,7 +127,9 @@ pub fn locals(items: &[Item]) -> Locals {
         if let Item::Fn(f) = item
             && (super::has_attr(&f.attrs, "compose") || super::has_attr(&f.attrs, "preview"))
         {
-            locals.composes.insert(f.sig.ident.to_string(), f.clone());
+            locals
+                .composes
+                .insert(f.sig.ident.to_string(), (f.clone(), None));
         }
         if let Item::Struct(s) = item {
             let name = s.ident.to_string();

@@ -7,4 +7,10 @@ pub const ORBIT_CONSOLE: &str = include_str!("presets/orbit_console.rs");
 pub const TABBAR_WIDGETS: &str = include_str!("presets/tabbar_widgets.rs");
 pub const GLASS_THEME: &str = include_str!("presets/glass_theme.rs");
 pub const THREE_BODY: &str = include_str!("presets/three_body.rs");
-pub const FLIGHT_PID: &str = include_str!("presets/flight_pid.rs");
+pub const FLIGHT_PID_FILES: &[(&str, &str)] = &[
+    ("mirvm.toml", include_str!("presets/flight_pid/mirvm.toml")),
+    ("lib.rs", include_str!("presets/flight_pid/lib.rs")),
+    ("control.rs", include_str!("presets/flight_pid/control.rs")),
+    ("terrain.rs", include_str!("presets/flight_pid/terrain.rs")),
+    ("scope.rs", include_str!("presets/flight_pid/scope.rs")),
+];

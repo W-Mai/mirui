@@ -57,6 +57,24 @@ impl MirvmPlayground {
         report.to_json()
     }
 
+    pub fn compile_and_reload_project(&mut self, files_json: &str, bundle_theme: &str) -> String {
+        let t0 = now_ms();
+        let files = match crate::project::parse_files_json(files_json) {
+            Ok(map) => map,
+            Err(err) => {
+                let mut report = self.host.failed_report_public(err, 0.0);
+                report.elapsed_ms = (now_ms() - t0).max(0.1);
+                return report.to_json();
+            }
+        };
+        let mut report =
+            self.host
+                .compile_and_reload_project(&files, BundleTheme::parse(bundle_theme), 0.0);
+        report.elapsed_ms = (now_ms() - t0).max(0.1);
+        let _ = self.host.app.prepare_text_layout();
+        report.to_json()
+    }
+
     pub fn select_preview(&mut self, index: usize) -> bool {
         let ok = self.host.select_preview(index);
         let _ = self.host.app.prepare_text_layout();
@@ -116,6 +134,32 @@ impl MirvmPlayground {
             .map_err(|e| JsError::new(&e.to_string()))?;
         let mirx = crate::package_bundle(compiled.mrvm_bytes, BundleTheme::parse(bundle_theme))
             .map_err(|e| JsError::new(&e))?;
+        let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0).map_err(|e| JsError::new(&e))?;
+        let mut out = Vec::with_capacity(4 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        Ok(out)
+    }
+
+    /// Compile a multi-file virtual project JSON (`{"lib.rs": "...", ...}`) and render its
+    /// first `#[preview]` into `[w_lo, w_hi, h_lo, h_hi, rgba...]`.
+    pub fn render_project_thumbnail(
+        files_json: &str,
+        bundle_theme: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        let files = crate::project::parse_files_json(files_json).map_err(|e| JsError::new(&e))?;
+        let crate::CompiledProject {
+            output: compiled,
+            ext_assets,
+            ..
+        } = crate::compile_project_files(&files).map_err(|(e, _)| JsError::new(&e))?;
+        let (mirx, _) = crate::package_bundle_with_ext(
+            compiled.mrvm_bytes,
+            BundleTheme::parse(bundle_theme),
+            &ext_assets,
+        )
+        .map_err(|e| JsError::new(&e))?;
         let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0).map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
         out.extend_from_slice(&w.to_le_bytes());

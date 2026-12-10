@@ -1,0 +1,9 @@
+[module]
+name = "flight_pid"
+entry = "lib.rs"
+
+# Self-contained extension assets co-packaged into the output .mirx module.
+# Editing this manifest regenerates `assets.rs` automatically.
+[assets.ext.jet]
+kind = "sprite-stack"
+mirx = "assets/jet.mirx"

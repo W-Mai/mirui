@@ -1228,7 +1228,7 @@ impl Builder<'_> {
 
     fn collect_items(&mut self, module: DefId, file: FileId, prefix: &str, items: Vec<Item>) {
         let items = self.desugar_animations(items);
-        let locals = animate::module_locals(&items, &self.scan.components, self.described);
+        let locals = animate::module_locals(&items, &self.scan, self.described);
         self.components.push(locals);
         let mut derived = Vec::new();
         for item in items {

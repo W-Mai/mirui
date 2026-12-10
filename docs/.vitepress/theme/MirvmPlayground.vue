@@ -11,7 +11,11 @@ import ORBIT_CONSOLE from '../../examples/mirvm-playground/src/presets/orbit_con
 import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_widgets.rs?raw';
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
 import THREE_BODY from '../../examples/mirvm-playground/src/presets/three_body.rs?raw';
-import FLIGHT_PID from '../../examples/mirvm-playground/src/presets/flight_pid.rs?raw';
+import FLIGHT_PID_TOML from '../../examples/mirvm-playground/src/presets/flight_pid/mirvm.toml?raw';
+import FLIGHT_PID_LIB from '../../examples/mirvm-playground/src/presets/flight_pid/lib.rs?raw';
+import FLIGHT_PID_CONTROL from '../../examples/mirvm-playground/src/presets/flight_pid/control.rs?raw';
+import FLIGHT_PID_TERRAIN from '../../examples/mirvm-playground/src/presets/flight_pid/terrain.rs?raw';
+import FLIGHT_PID_SCOPE from '../../examples/mirvm-playground/src/presets/flight_pid/scope.rs?raw';
 import { highlightMirvmCode } from './mirvm-editor';
 import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmEntityInspector from './MirvmEntityInspector.vue';
@@ -26,6 +30,7 @@ import {
   extractLocalEnums,
   extractModelFieldTypes,
   findSourceLineForWidget,
+  findSourceLocationForWidget,
   scanSourceColorTokens,
 } from './mirvm-cm';
 import {
@@ -34,10 +39,14 @@ import {
   createStudioProject,
   deleteStudioProject,
   duplicateStudioProject,
+  isMultiFileMap,
   loadLastStudioSession,
   loadPresetDrafts,
   loadStudioPrefs,
   loadStudioProjects,
+  normalizeProjectFiles,
+  orderProjectFiles,
+  primarySourceOf,
   saveLastStudioSession,
   savePresetDraft,
   saveStudioPrefs,
@@ -89,9 +98,16 @@ const sourceByName = Object.fromEntries(
     TABBAR_WIDGETS,
     GLASS_THEME,
     THREE_BODY,
-    FLIGHT_PID,
   }).map(([name, code]) => [name, code.trimEnd()]),
 );
+
+const FLIGHT_PID_FILES = {
+  'lib.rs': FLIGHT_PID_LIB.trimEnd(),
+  'control.rs': FLIGHT_PID_CONTROL.trimEnd(),
+  'terrain.rs': FLIGHT_PID_TERRAIN.trimEnd(),
+  'scope.rs': FLIGHT_PID_SCOPE.trimEnd(),
+  'mirvm.toml': FLIGHT_PID_TOML.trimEnd(),
+};
 
 const COUNTER_PREVIEW_CODE = `use mirui::prelude::*;
 use mirui::ui::widgets::{Button, Text};
@@ -292,13 +308,24 @@ const PRESETS = [
     theme: 'flight',
     en: 'Flight PID Deck',
     zh: '飞控 PID 仪表台',
-    descEn: '2.5D SpriteStack canyon jet + cascaded Roll PID oscilloscope + frosted HUD',
-    descZh: '2.5D 体素战机峡谷视口 + 串级 Roll PID 示波器 + 3D 毛玻璃告警卡',
-    tipEn: 'Drag Kp/Ki/Kd sliders or switch HOV/CRS/ACR & Gust to watch the 2.5D jet bank angle and step-response oscilloscope react live.',
-    tipZh: '拖动 Kp/Ki/Kd 滑块或切换 HOV/CRS/ACR 与 Gust，左侧 2.5D 战机滚转与右侧 PID 阶跃示波器实时联动。',
-    challengeEn: 'Raise Kp until OVERSHOOT triggers, then increase Kd to damp it.',
-    challengeZh: '拉高 Kp 观察过冲标红，再提高 Kd 把震荡压回平稳收敛。',
-    code: sourceByName.FLIGHT_PID,
+    descEn: 'Multi-file 2.5D SpriteStack jet + cascaded Roll PID + per-file #[preview]s & .mirx assets',
+    descZh: '多文件 2.5D 体素战机 + 串级 Roll PID + 按文件隔离的 #[preview] 与自包含 .mirx 资产',
+    tipEn: 'Switch between lib.rs, terrain.rs, and scope.rs — the preview canvas follows each file\'s #[preview] without losing FlightDeck state. Pin the preview to edit across files.',
+    tipZh: '在左侧文件树切换 lib.rs / terrain.rs / scope.rs，画布会自动跟随当前文件的 #[preview] 并保留状态；点图钉可锁定当前预览跨文件编辑。',
+    challengeEn: 'Open terrain.rs to isolate the 2.5D canyon preview, then tweak Kp in control.rs.',
+    challengeZh: '点开 terrain.rs 隔离查看 2.5D 峡谷预览，再去 control.rs 调 PID 参数。',
+    code: FLIGHT_PID_FILES['lib.rs'],
+    files: FLIGHT_PID_FILES,
+    binaryAssets: [
+      {
+        path: 'assets/jet.mirx',
+        kind: 'sprite-stack',
+        name: 'jet',
+        constExpr: 'assets::sprite_stack::JET',
+        descEn: 'Self-contained 2.5D voxel fighter stack bundled via mirvm.toml [assets.ext.jet]',
+        descZh: '通过 mirvm.toml [assets.ext.jet] 打包进模块的自包含 2.5D 体素战机模型',
+      },
+    ],
   },
   {
     id: 'orbit',
@@ -443,13 +470,41 @@ const presetMenuBtn = ref(null);
 const presetSearchInput = ref(null);
 const stagePane = ref(null);
 
+function presetFilesOf(preset) {
+  if (preset?.files && typeof preset.files === 'object') {
+    return { ...preset.files };
+  }
+  return { 'lib.rs': preset?.code || '' };
+}
+
+function filesEqual(a, b) {
+  const keysA = Object.keys(a || {});
+  const keysB = Object.keys(b || {});
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every(k => a[k] === b[k]);
+}
+
 const expanded = ref(false);
 const placeholderHeight = ref(0);
 const split = ref(props.mode === 'studio' ? 42 : 52);
 const initialPresetObj = PRESETS.find(p => p.id === props.initialPreset) || PRESETS[0];
 const activePreset = ref(initialPresetObj.id);
-const activeTab = ref('code'); // 'code' | 'bind' | 'diff'
-const source = ref(initialPresetObj.code);
+const activeTab = ref('code'); // 'code' | 'assets_rs' | 'bind' | 'asset' | 'diff'
+const files = ref(presetFilesOf(initialPresetObj));
+const activeFile = ref('lib.rs');
+const source = computed({
+  get: () => files.value[activeFile.value] ?? '',
+  set: next => {
+    files.value = { ...files.value, [activeFile.value]: next };
+  },
+});
+const fileTreeOpen = ref(isMultiFileMap(files.value));
+const fileTreeWidth = ref(168);
+const addingFile = ref(false);
+const newFileName = ref('');
+const newFileInput = ref(null);
+const activeBinaryAsset = ref(null);
+const pinnedPreviewIdx = ref(null);
 const bundleTheme = ref(initialPresetObj.theme);
 const localeZh = ref(false);
 const status = ref('loading');
@@ -555,6 +610,7 @@ const report = ref({
   active_target: '',
   mirx_assets: [],
   bind_rs: '',
+  assets_rs: null,
   disasm: '',
   is_reload: false,
   elapsed_ms: 0,
@@ -596,24 +652,125 @@ const filteredProjects = computed(() => {
   if (!q) return studioProjects.value;
   return studioProjects.value.filter(p => p.name.toLowerCase().includes(q));
 });
+const orderedFiles = computed(() => orderProjectFiles(files.value));
+const isMultiFile = computed(() => isMultiFileMap(files.value) || Boolean(files.value['mirvm.toml']));
+const allRsSource = computed(() =>
+  Object.entries(files.value)
+    .filter(([k]) => k.endsWith('.rs'))
+    .map(([, v]) => v)
+    .join('\n\n'),
+);
+const diagnosticsByFile = computed(() => {
+  const map = new Map();
+  for (const d of report.value.diagnostics || []) {
+    const f = d.file || 'lib.rs';
+    const arr = map.get(f) || [];
+    arr.push(d);
+    map.set(f, arr);
+  }
+  return map;
+});
+const indexedPreviews = computed(() =>
+  (report.value.previews || []).map((preview, idx) => ({ preview, idx })),
+);
+const previewsByFile = computed(() => {
+  const map = new Map();
+  for (const item of indexedPreviews.value) {
+    const f = item.preview.source_file || 'lib.rs';
+    const arr = map.get(f) || [];
+    arr.push(item);
+    map.set(f, arr);
+  }
+  return map;
+});
+const activeFilePreviewItems = computed(() => previewsByFile.value.get(activeFile.value) || []);
+const previewStripMeta = computed(() => {
+  const all = indexedPreviews.value;
+  if (!all.length) return { items: [], sourceFile: null, mode: 'empty' };
+  if (!isMultiFile.value) {
+    return { items: all, sourceFile: null, mode: 'single' };
+  }
+  if (pinnedPreviewIdx.value != null && all[pinnedPreviewIdx.value]) {
+    const pinnedFile = all[pinnedPreviewIdx.value].preview.source_file || 'lib.rs';
+    return {
+      items: previewsByFile.value.get(pinnedFile) || all,
+      sourceFile: pinnedFile,
+      mode: 'pinned',
+    };
+  }
+  if (activeFilePreviewItems.value.length > 0) {
+    return {
+      items: activeFilePreviewItems.value,
+      sourceFile: activeFile.value,
+      mode: 'following',
+    };
+  }
+  const fallbackFile = all[activePreviewIdx.value]?.preview.source_file || all[0].preview.source_file || 'lib.rs';
+  return {
+    items: previewsByFile.value.get(fallbackFile) || all,
+    sourceFile: fallbackFile,
+    mode: 'sticky',
+  };
+});
+const binaryAssetsList = computed(() => {
+  const declared = currentPresetObj.value?.binaryAssets || [];
+  const extLoaded = (report.value.mirx_assets || []).filter(
+    a => a.kind && !['mrvm', 'font', 'image', 'vector', 'frames'].includes(a.kind),
+  );
+  if (!declared.length && !extLoaded.length) return [];
+  const byName = new Map(extLoaded.map(a => [a.name, a]));
+  const items = [];
+  const seen = new Set();
+  for (const d of declared) {
+    seen.add(d.name);
+    const live = byName.get(d.name);
+    items.push({
+      ...d,
+      bytes: live?.bytes || 0,
+      bundled: Boolean(live),
+    });
+  }
+  for (const live of extLoaded) {
+    if (seen.has(live.name)) continue;
+    items.push({
+      path: `assets/${live.name}.mirx`,
+      kind: live.kind,
+      name: live.name,
+      constExpr: `assets::${live.kind.replace(/-/g, '_')}::${live.name.toUpperCase()}`,
+      descEn: live.detail || 'Bundled extension asset (.mirx)',
+      descZh: live.detail || '随模块打包的扩展资产 (.mirx)',
+      bytes: live.bytes || 0,
+      bundled: true,
+    });
+  }
+  return items;
+});
+
 const diffHunks = computed(() => {
-  const baseCode = activeProjectObj.value
-    ? (PRESETS.find(p => p.id === activeProjectObj.value.basePreset)?.code ?? activeProjectObj.value.code)
-    : currentPresetObj.value.code;
+  const baseFiles = activeProjectObj.value
+    ? presetFilesOf(PRESETS.find(p => p.id === activeProjectObj.value.basePreset))
+    : presetFilesOf(currentPresetObj.value);
+  const baseCode = baseFiles[activeFile.value] ?? '';
   return computeLineDiff(baseCode, source.value);
 });
-const isDirty = computed(() => !activeProjectObj.value && diffHunks.value.length > 0);
+const isDirty = computed(() => {
+  if (activeProjectObj.value) return false;
+  return !filesEqual(files.value, presetFilesOf(currentPresetObj.value));
+});
 const studioLaunchUrl = computed(() => {
   const base = withBase('/playground/');
   if (isDirty.value) {
-    return `${base}#${encodeShareHash({ preset: activePreset.value, code: source.value })}`;
+    const payload = isMultiFile.value
+      ? { preset: activePreset.value, files: files.value, activeFile: activeFile.value }
+      : { preset: activePreset.value, code: primarySourceOf(files.value) };
+    return `${base}#${encodeShareHash(payload)}`;
   }
   return `${base}?preset=${encodeURIComponent(activePreset.value)}`;
 });
 const hasMultiPreviews = computed(() => (report.value.previews?.length || 0) >= 2);
 const activeModelCount = computed(() => modelSlots.value.reduce((acc, s) => acc + (s.fields?.length || 0), 0));
-const localEnums = computed(() => extractLocalEnums(source.value));
-const modelFieldTypes = computed(() => extractModelFieldTypes(source.value));
+const localEnums = computed(() => extractLocalEnums(allRsSource.value));
+const modelFieldTypes = computed(() => extractModelFieldTypes(allRsSource.value));
 
 const groupedPresets = computed(() => {
   const q = presetQuery.value.trim().toLowerCase();
@@ -660,7 +817,7 @@ const liveTokenHexMap = computed(() => new Map(activeColorTokens.value.map(t => 
 const liveTokenMetaMap = computed(() => new Map(activeColorTokens.value.map(t => [t.name, t])));
 
 const scannedColorTokens = computed(() =>
-  scanSourceColorTokens(source.value).map(item => {
+  scanSourceColorTokens(allRsSource.value).map(item => {
     const meta = liveTokenMetaMap.value.get(item.name);
     return {
       ...item,
@@ -685,6 +842,15 @@ const bindLines = computed(() => {
   return text.split('\n');
 });
 const highlightedBind = computed(() => highlightMirvmCode(bindLines.value.join('\n')));
+
+const assetsRsLines = computed(() => {
+  const text = report.value.assets_rs
+    || (zh.value
+      ? '// 由 mirvm.toml 自动生成的强类型资产常量模块 assets.rs'
+      : '// Typed asset constants generated automatically from mirvm.toml');
+  return text.split('\n');
+});
+const highlightedAssetsRs = computed(() => highlightMirvmCode(assetsRsLines.value.join('\n')));
 
 // Only apply a circular watch bezel when the user explicitly selects the circular Watch frame.
 // Never guess circularity from preview name or `240×240` dimensions!
@@ -737,9 +903,117 @@ function openPresetPicker() {
   presetPickerOpen.value = !presetPickerOpen.value;
 }
 
-function renderSourceThumbnailDataUrl(code, theme) {
-  if (!wasmModule?.MirvmPlayground?.render_source_thumbnail) return null;
-  const packed = wasmModule.MirvmPlayground.render_source_thumbnail(code, theme || 'minimal');
+function syncActiveFileDiagnostics(rep = report.value) {
+  if (!cmEditor) return;
+  if (rep?.ok) {
+    cmEditor.setDiagnostics([]);
+    return;
+  }
+  const all = rep?.diagnostics || [];
+  const matching = all.filter(d => (d.file || 'lib.rs') === activeFile.value);
+  cmEditor.setDiagnostics(matching);
+}
+
+function followPreviewForFile(fileName) {
+  if (pinnedPreviewIdx.value != null || !playground) return;
+  const items = previewsByFile.value.get(fileName);
+  if (!items?.length) return;
+  const alreadyInFile = items.some(it => it.idx === activePreviewIdx.value);
+  if (!alreadyInFile) {
+    matrixMode.value = false;
+    syncMatrixLiveLoop();
+    selectPreviewVariant(items[0].idx);
+  }
+}
+
+function selectFile(fileName, opts = {}) {
+  if (files.value[fileName] === undefined) return;
+  activeBinaryAsset.value = null;
+  activeTab.value = 'code';
+  if (activeFile.value !== fileName) {
+    activeFile.value = fileName;
+    cmEditor?.switchFile(fileName, files.value[fileName] ?? '');
+    syncActiveFileDiagnostics();
+  }
+  if (!opts.skipFollow) {
+    followPreviewForFile(fileName);
+  }
+}
+
+function openBinaryAsset(asset) {
+  activeBinaryAsset.value = asset;
+  activeTab.value = 'asset';
+}
+
+function togglePinPreview() {
+  if (pinnedPreviewIdx.value != null) {
+    pinnedPreviewIdx.value = null;
+    followPreviewForFile(activeFile.value);
+  } else {
+    pinnedPreviewIdx.value = activePreviewIdx.value;
+  }
+}
+
+function startAddFile() {
+  addingFile.value = true;
+  newFileName.value = '';
+  nextTick(() => newFileInput.value?.focus());
+}
+
+function commitAddFile() {
+  const raw = newFileName.value.trim().replace(/^\/+/, '');
+  addingFile.value = false;
+  newFileName.value = '';
+  if (!raw) return;
+  const safe = raw.endsWith('.rs') || raw === 'mirvm.toml'
+    ? raw
+    : `${raw.replace(/[^a-zA-Z0-9_/-]/g, '_')}.rs`;
+  if (!safe || files.value[safe] !== undefined) {
+    if (files.value[safe] !== undefined) selectFile(safe);
+    return;
+  }
+  const stem = safe.replace(/\.rs$/, '').split('/').pop() || 'part';
+  const starter = safe === 'mirvm.toml'
+    ? `[module]\nname = "playground"\nentry = "lib.rs"\n`
+    : `use mirui::prelude::*;\nuse mirui::ui::widgets::Text;\n\n#[compose]\npub fn ${stem}_view() -> Entity {\n    ui! {\n        Column (padding: 12, gap: 6, bg_color: ColorToken::Surface, border: (ColorToken::Outline, 1), border_radius: 8) {\n            Text (font_size: 13, text_color: ColorToken::OnSurface, "${stem}")\n        }\n    }\n}\n\n#[preview(name = "${stem}", size = (280, 160), theme = "dark")]\npub fn ${stem}_preview() -> Entity {\n    ui! { ${stem}_view() }\n}\n`;
+  files.value = { ...files.value, [safe]: starter };
+  fileTreeOpen.value = true;
+  selectFile(safe, { skipFollow: true });
+  scheduleStudioPersist();
+  scheduleAutoCompile(180);
+}
+
+function deleteVirtualFile(fileName, event) {
+  event?.stopPropagation();
+  if (fileName === 'lib.rs' || files.value[fileName] === undefined) return;
+  const next = { ...files.value };
+  delete next[fileName];
+  files.value = next;
+  if (activeFile.value === fileName) {
+    const fallback = orderProjectFiles(next)[0] || 'lib.rs';
+    activeFile.value = fallback;
+    cmEditor?.switchFile(fallback, next[fallback] ?? '', { reset: true });
+  }
+  scheduleStudioPersist();
+  scheduleAutoCompile(160);
+}
+
+function renderSourceThumbnailDataUrl(payload, theme) {
+  if (!wasmModule?.MirvmPlayground) return null;
+  let packed = null;
+  if (payload && typeof payload === 'object' && payload.files) {
+    if (typeof wasmModule.MirvmPlayground.render_project_thumbnail !== 'function') return null;
+    packed = wasmModule.MirvmPlayground.render_project_thumbnail(
+      JSON.stringify(payload.files),
+      theme || 'minimal',
+    );
+  } else {
+    if (typeof wasmModule.MirvmPlayground.render_source_thumbnail !== 'function') return null;
+    packed = wasmModule.MirvmPlayground.render_source_thumbnail(
+      String(payload || ''),
+      theme || 'minimal',
+    );
+  }
   if (!packed || packed.length < 4) return null;
   const w = packed[0] | (packed[1] << 8);
   const h = packed[2] | (packed[3] << 8);
@@ -788,15 +1062,28 @@ function scheduleStudioPersist() {
   if (!isStudio.value) return;
   clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(() => {
+    const snapshot = { ...files.value };
     if (activeProjectId.value) {
-      studioProjects.value = updateStudioProject(activeProjectId.value, { code: source.value });
-      saveLastStudioSession({ projectId: activeProjectId.value, presetId: activePreset.value });
-    } else if (source.value !== currentPresetObj.value.code) {
-      presetDrafts.value = savePresetDraft(activePreset.value, source.value);
-      saveLastStudioSession({ projectId: null, presetId: activePreset.value });
+      studioProjects.value = updateStudioProject(activeProjectId.value, { files: snapshot });
+      saveLastStudioSession({
+        projectId: activeProjectId.value,
+        presetId: activePreset.value,
+        activeFile: activeFile.value,
+      });
+    } else if (!filesEqual(snapshot, presetFilesOf(currentPresetObj.value))) {
+      presetDrafts.value = savePresetDraft(activePreset.value, snapshot);
+      saveLastStudioSession({
+        projectId: null,
+        presetId: activePreset.value,
+        activeFile: activeFile.value,
+      });
     } else {
       presetDrafts.value = clearPresetDraft(activePreset.value);
-      saveLastStudioSession({ projectId: null, presetId: activePreset.value });
+      saveLastStudioSession({
+        projectId: null,
+        presetId: activePreset.value,
+        activeFile: activeFile.value,
+      });
     }
     saveIndicator.value = zh.value ? '已保存' : 'Saved';
     clearTimeout(saveBadgeTimer);
@@ -804,6 +1091,20 @@ function scheduleStudioPersist() {
       saveIndicator.value = '';
     }, 1800);
   }, 350);
+}
+
+function loadVirtualFilesIntoEditor(nextFiles, nextActiveFile = 'lib.rs') {
+  const normalized = normalizeProjectFiles({ files: nextFiles });
+  const targetFile = normalized[nextActiveFile] !== undefined
+    ? nextActiveFile
+    : (orderProjectFiles(normalized)[0] || 'lib.rs');
+  files.value = normalized;
+  activeFile.value = targetFile;
+  activeTab.value = 'code';
+  activeBinaryAsset.value = null;
+  pinnedPreviewIdx.value = null;
+  fileTreeOpen.value = isMultiFileMap(normalized);
+  cmEditor?.resetFiles(targetFile, normalized[targetFile] ?? '');
 }
 
 function openStudioProject(proj) {
@@ -814,14 +1115,13 @@ function openStudioProject(proj) {
   activeProjectId.value = proj.id;
   if (proj.basePreset) activePreset.value = proj.basePreset;
   bundleTheme.value = proj.theme || 'minimal';
-  source.value = proj.code;
-  cmEditor?.setValue(proj.code);
+  loadVirtualFilesIntoEditor(normalizeProjectFiles(proj), 'lib.rs');
   activeLine.value = 1;
   activePreviewIdx.value = 0;
   deviceFrame.value = 'free';
   userResized.value = false;
   matrixMode.value = false;
-  if (isStudio.value) saveLastStudioSession({ projectId: proj.id, presetId: activePreset.value });
+  if (isStudio.value) saveLastStudioSession({ projectId: proj.id, presetId: activePreset.value, activeFile: activeFile.value });
   if (playground) {
     playground.set_dark(isDark.value);
     compileNow();
@@ -837,7 +1137,7 @@ function createProjectFromStarter(starter) {
   const label = zh.value ? `${starter.zh} ${num}` : `${starter.en} ${num}`;
   const res = createStudioProject({
     name: label,
-    code: starter.code,
+    files: starter.files || { 'lib.rs': starter.code },
     theme: starter.theme,
     basePreset: null,
   });
@@ -851,7 +1151,7 @@ function forkCurrentAsProject() {
     : (zh.value ? `${currentPresetObj.value.zh}（副本）` : `${currentPresetObj.value.en} (Fork)`);
   const res = createStudioProject({
     name: baseName,
-    code: source.value,
+    files: { ...files.value },
     theme: bundleTheme.value,
     basePreset: activePreset.value,
   });
@@ -890,15 +1190,17 @@ function removeProjectItem(proj, event) {
 }
 
 function downloadSourceRs() {
-  const rawName = (activeProjectObj.value?.name || activePreset.value || 'module')
-    .toLowerCase()
-    .replace(/[^a-z0-9_\-\u4e00-\u9fff]+/g, '_')
-    .replace(/^_+|_+$/g, '') || 'module';
+  const filename = isMultiFile.value
+    ? activeFile.value
+    : `${(activeProjectObj.value?.name || activePreset.value || 'module')
+      .toLowerCase()
+      .replace(/[^a-z0-9_\-\u4e00-\u9fff]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'module'}.rs`;
   const blob = new Blob([source.value], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${rawName}.rs`;
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -1086,10 +1388,12 @@ async function boot() {
     pollTimer = setInterval(pollRuntimeTelemetry, 220);
 
     const restoredFrame = deviceFrame.value;
-    if (activePreset.value !== PRESETS[0].id || source.value !== PRESETS[0].code) {
+    if (activePreset.value !== PRESETS[0].id || !filesEqual(files.value, presetFilesOf(PRESETS[0]))) {
       compileNow();
       if (report.value.previews?.length) {
-        selectPreviewVariant(0, { preservePrefs: true });
+        const fileItems = previewsByFile.value.get(activeFile.value);
+        const startIdx = fileItems?.length ? fileItems[0].idx : 0;
+        selectPreviewVariant(startIdx, { preservePrefs: true });
       }
     } else {
       if (initial.previews?.length) {
@@ -1124,21 +1428,27 @@ async function boot() {
 
 function compileNow() {
   if (!playground) return;
+  const raw = isMultiFile.value && typeof playground.compile_and_reload_project === 'function'
+    ? playground.compile_and_reload_project(JSON.stringify(files.value), bundleTheme.value)
+    : playground.compile_and_reload(primarySourceOf(files.value), bundleTheme.value);
   const next = parseJsonSafe(
-    playground.compile_and_reload(source.value, bundleTheme.value),
+    raw,
     { ...report.value, ok: false, error: 'Invalid compile report JSON' },
   );
   report.value = next;
-  cmEditor?.setDiagnostics(next.ok ? [] : (next.diagnostics || []));
+  syncActiveFileDiagnostics(next);
   if (next.ok) {
     faultMode.value = false;
     if (next.active_preview != null) {
       activePreviewIdx.value = next.active_preview;
     }
+    if (pinnedPreviewIdx.value != null && !next.previews?.[pinnedPreviewIdx.value]) {
+      pinnedPreviewIdx.value = null;
+    }
     if (next.is_reload) {
       reloadCount.value += 1;
     }
-    if (activePreset.value === 'counter' && (source.value.includes('add(10)') || (next.previews?.length || 0) >= 4)) {
+    if (activePreset.value === 'counter' && (allRsSource.value.includes('add(10)') || (next.previews?.length || 0) >= 4)) {
       challengeDone.value.add('counter');
     }
     if (activePreset.value === 'unsafe') {
@@ -1210,21 +1520,21 @@ function selectPreset(preset) {
   activeProjectId.value = null;
   activePreset.value = preset.id;
   bundleTheme.value = preset.theme;
-  const savedDraft = isStudio.value ? presetDrafts.value?.[preset.id]?.code : null;
-  const nextCode = savedDraft ?? preset.code;
-  source.value = nextCode;
-  cmEditor?.setValue(nextCode);
+  const savedDraft = isStudio.value ? presetDrafts.value?.[preset.id] : null;
+  const nextFiles = savedDraft ? normalizeProjectFiles(savedDraft) : presetFilesOf(preset);
+  loadVirtualFilesIntoEditor(nextFiles, 'lib.rs');
   activeLine.value = 1;
   activePreviewIdx.value = 0;
   deviceFrame.value = 'free';
   userResized.value = false;
   matrixMode.value = false;
-  if (isStudio.value) saveLastStudioSession({ projectId: null, presetId: preset.id });
+  if (isStudio.value) saveLastStudioSession({ projectId: null, presetId: preset.id, activeFile: activeFile.value });
   if (playground) {
     playground.set_dark(isDark.value);
     compileNow();
     if (report.value.previews?.length) {
-      selectPreviewVariant(0);
+      const fileItems = previewsByFile.value.get(activeFile.value);
+      selectPreviewVariant(fileItems?.length ? fileItems[0].idx : 0);
     } else {
       applyStageViewportSize(null, null);
     }
@@ -1237,9 +1547,7 @@ function resetPresetSource() {
   if (isStudio.value && !activeProjectId.value) {
     presetDrafts.value = clearPresetDraft(activePreset.value);
   }
-  source.value = currentPresetObj.value.code;
-  cmEditor?.setValue(source.value);
-  activeTab.value = 'code';
+  loadVirtualFilesIntoEditor(presetFilesOf(currentPresetObj.value), activeFile.value);
   compileNow();
 }
 
@@ -1302,10 +1610,10 @@ function onXrayMove(event) {
 
 function jumpToInspectedNode(node) {
   if (!node) return;
-  const line = findSourceLineForWidget(source.value, node, xrayNodes.value);
-  if (line) {
-    activeTab.value = 'code';
-    nextTick(() => cmEditor?.jumpToLine(line, 1));
+  const loc = findSourceLocationForWidget(files.value, node, xrayNodes.value, activeFile.value);
+  if (loc) {
+    selectFile(loc.file, { skipFollow: true });
+    nextTick(() => cmEditor?.jumpToLine(loc.line, 1));
     if (activePreset.value === 'ecs') {
       challengeDone.value.add('ecs');
     }
@@ -1557,7 +1865,10 @@ function downloadMirxBundle() {
 }
 
 async function copyShareLink() {
-  const hash = encodeShareHash({ preset: activePreset.value, code: source.value });
+  const payload = isMultiFile.value
+    ? { preset: activePreset.value, files: files.value, activeFile: activeFile.value }
+    : { preset: activePreset.value, code: primarySourceOf(files.value) };
+  const hash = encodeShareHash(payload);
   const targetPath = isStudio.value ? window.location.pathname : withBase('/playground/');
   const url = `${window.location.origin}${targetPath}#${hash}`;
   try {
@@ -1721,7 +2032,11 @@ function toggleLocale() {
 }
 
 function jumpToDiagnostic(d) {
-  activeTab.value = 'code';
+  if (d?.file && files.value[d.file] !== undefined) {
+    selectFile(d.file, { skipFollow: true });
+  } else {
+    activeTab.value = 'code';
+  }
   nextTick(() => cmEditor?.jumpToLine(d.line, d.col));
 }
 
@@ -1925,14 +2240,22 @@ onMounted(() => {
       activePreset.value = matched.id;
       bundleTheme.value = matched.theme;
     }
-    source.value = shared.code;
+    const nextFiles = normalizeProjectFiles(shared);
+    files.value = nextFiles;
+    activeFile.value = (shared.activeFile && nextFiles[shared.activeFile] !== undefined)
+      ? shared.activeFile
+      : (orderProjectFiles(nextFiles)[0] || 'lib.rs');
+    fileTreeOpen.value = isMultiFileMap(nextFiles);
     if (isStudio.value) sharedBanner.value = true;
   } else if (queryPreset && !isCompact.value) {
     const matched = PRESETS.find(p => p.id === queryPreset);
     if (matched) {
       activePreset.value = matched.id;
       bundleTheme.value = matched.theme;
-      source.value = (isStudio.value && presetDrafts.value?.[matched.id]?.code) || matched.code;
+      const draft = isStudio.value ? presetDrafts.value?.[matched.id] : null;
+      files.value = draft ? normalizeProjectFiles(draft) : presetFilesOf(matched);
+      activeFile.value = orderProjectFiles(files.value)[0] || 'lib.rs';
+      fileTreeOpen.value = isMultiFileMap(files.value);
     }
   } else if (isStudio.value) {
     const last = loadLastStudioSession();
@@ -1942,14 +2265,23 @@ onMounted(() => {
         activeProjectId.value = proj.id;
         bundleTheme.value = proj.theme || 'minimal';
         if (proj.basePreset) activePreset.value = proj.basePreset;
-        source.value = proj.code;
+        files.value = normalizeProjectFiles(proj);
+        activeFile.value = (last.activeFile && files.value[last.activeFile] !== undefined)
+          ? last.activeFile
+          : (orderProjectFiles(files.value)[0] || 'lib.rs');
+        fileTreeOpen.value = isMultiFileMap(files.value);
       }
     } else if (last?.presetId) {
       const matched = PRESETS.find(p => p.id === last.presetId);
       if (matched) {
         activePreset.value = matched.id;
         bundleTheme.value = matched.theme;
-        source.value = presetDrafts.value?.[matched.id]?.code || matched.code;
+        const draft = presetDrafts.value?.[matched.id];
+        files.value = draft ? normalizeProjectFiles(draft) : presetFilesOf(matched);
+        activeFile.value = (last.activeFile && files.value[last.activeFile] !== undefined)
+          ? last.activeFile
+          : (orderProjectFiles(files.value)[0] || 'lib.rs');
+        fileTreeOpen.value = isMultiFileMap(files.value);
       }
     }
   }
@@ -1983,11 +2315,13 @@ onMounted(() => {
     cmEditor = createMirvmEditor({
       parent: cmHost.value,
       doc: source.value,
+      fileKey: activeFile.value,
       dark: effectiveDark.value,
       getCatalog: () => apiCatalog.value,
       getLivePalette: () => livePalette.value,
-      onChange: val => {
-        source.value = val;
+      onChange: (val, fileKey) => {
+        const target = fileKey || activeFile.value;
+        files.value = { ...files.value, [target]: val };
         scheduleStudioPersist();
         scheduleAutoCompile(260);
       },
@@ -2131,12 +2465,66 @@ onBeforeUnmount(() => {
 
             <span class="mv-top-sep" aria-hidden="true"></span>
 
-            <!-- Code-only tabs on the left -->
+            <!-- Collapsible File Tree Toggle -->
+            <button
+              type="button"
+              class="mv-tree-toggle"
+              :class="{ active: fileTreeOpen }"
+              :title="fileTreeOpen ? (zh ? '隐藏文件树' : 'Hide file explorer') : (zh ? '展开文件树（多文件模块 / 资产）' : 'Show file explorer (multi-file / assets)')"
+              :aria-pressed="fileTreeOpen"
+              @click="fileTreeOpen = !fileTreeOpen"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="2" y="2.5" width="12" height="11" rx="1.8" stroke="currentColor" stroke-width="1.35" />
+                <path d="M6 2.5v11" stroke="currentColor" stroke-width="1.35" />
+              </svg>
+            </button>
+
+            <!-- Project File Tabs + Generated Views -->
             <div class="mv-code-tabs" role="tablist">
-              <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'code' }" @click="activeTab = 'code'">
-                module.rs
+              <button
+                v-for="fname in orderedFiles"
+                :key="fname"
+                type="button"
+                role="tab"
+                class="mv-code-tab"
+                :class="{
+                  active: activeTab === 'code' && activeFile === fname,
+                  'has-err': Boolean(diagnosticsByFile.get(fname)?.length),
+                  manifest: fname === 'mirvm.toml',
+                }"
+                @click="selectFile(fname)"
+              >
+                <span v-if="diagnosticsByFile.get(fname)?.length" class="mv-tab-err-dot" aria-hidden="true"></span>
+                <span>{{ fname }}</span>
               </button>
-              <button type="button" role="tab" class="mv-code-tab" :class="{ active: activeTab === 'bind' }" @click="activeTab = 'bind'">
+              <button
+                v-if="!fileTreeOpen"
+                type="button"
+                class="mv-code-tab mv-add-file-tab"
+                :title="zh ? '新建模块文件 (.rs / mirvm.toml)' : 'Add new file (.rs / mirvm.toml)'"
+                @click="fileTreeOpen = true; startAddFile()"
+              >+</button>
+              <span v-if="!fileTreeOpen" class="mv-tab-sep" aria-hidden="true"></span>
+              <button
+                v-if="!fileTreeOpen && report.assets_rs"
+                type="button"
+                role="tab"
+                class="mv-code-tab generated"
+                :class="{ active: activeTab === 'assets_rs' }"
+                :title="zh ? '由 mirvm.toml 自动生成的只读资产常量模块' : 'Auto-generated read-only asset constants from mirvm.toml'"
+                @click="activeTab = 'assets_rs'"
+              >
+                assets.rs
+              </button>
+              <button
+                v-if="!fileTreeOpen"
+                type="button"
+                role="tab"
+                class="mv-code-tab generated"
+                :class="{ active: activeTab === 'bind' }"
+                @click="activeTab = 'bind'"
+              >
                 .bind.rs
               </button>
               <button v-if="isDirty" type="button" role="tab" class="mv-code-tab dirty" :class="{ active: activeTab === 'diff' }" @click="activeTab = 'diff'">
@@ -2330,7 +2718,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div ref="panes" class="mv-panes" :style="{ '--mv-split': split + '%' }">
-        <!-- LEFT PANE: Pure Code Editor (supports .rs drag-and-drop in Studio) -->
+        <!-- LEFT PANE: Optional File Explorer + CodeMirror Editor -->
         <div
           class="mv-left-pane"
           :class="{ 'mv-drop-active': dragOverFile }"
@@ -2338,29 +2726,190 @@ onBeforeUnmount(() => {
           @dragleave="onEditorDragLeave"
           @drop="onEditorDrop"
         >
-          <div v-show="activeTab === 'code'" ref="cmHost" class="mv-cm-host"></div>
-
-          <div v-show="activeTab === 'bind'" class="mv-editor-scroll">
-            <div class="mv-editor-inner" :style="{ '--ln-w': Math.max(2, String(bindLines.length).length) + 'ch' }">
-              <div class="mv-gutter" aria-hidden="true">
-                <div v-for="(_, idx) in bindLines" :key="idx" class="mv-ln">{{ idx + 1 }}</div>
+          <div class="mv-editor-shell">
+            <!-- Slim Collapsible Left File Explorer (hidden by default for single-file presets) -->
+            <aside v-if="fileTreeOpen && !isCompact" class="mv-file-tree" :style="{ width: fileTreeWidth + 'px' }">
+              <div class="mv-tree-section">
+                <div class="mv-tree-head">
+                  <span>{{ zh ? '源码' : 'SOURCE' }}</span>
+                  <button
+                    type="button"
+                    class="mv-tree-add"
+                    :title="zh ? '新建文件' : 'New file'"
+                    @click="startAddFile"
+                  >+</button>
+                </div>
+                <button
+                  v-for="fname in orderedFiles.filter(f => f.endsWith('.rs'))"
+                  :key="fname"
+                  type="button"
+                  class="mv-tree-item"
+                  :class="{ active: activeTab === 'code' && activeFile === fname }"
+                  @click="selectFile(fname)"
+                >
+                  <span class="mv-tree-dot" :class="diagnosticsByFile.get(fname)?.length ? 'err' : 'rs'"></span>
+                  <span class="mv-tree-name">{{ fname }}</span>
+                  <span
+                    v-if="previewsByFile.get(fname)?.length"
+                    class="mv-tree-prev-badge"
+                    :title="zh ? `包含 ${previewsByFile.get(fname).length} 个 #[preview]` : `${previewsByFile.get(fname).length} #[preview]s`"
+                  >▶{{ previewsByFile.get(fname).length }}</span>
+                  <span
+                    v-if="fname !== 'lib.rs'"
+                    role="button"
+                    tabindex="-1"
+                    class="mv-tree-del"
+                    :title="zh ? '删除文件' : 'Delete file'"
+                    @click="deleteVirtualFile(fname, $event)"
+                  >×</span>
+                </button>
+                <div v-if="addingFile" class="mv-tree-new-wrap">
+                  <input
+                    ref="newFileInput"
+                    v-model="newFileName"
+                    type="text"
+                    class="mv-tree-new-input"
+                    placeholder="widget.rs"
+                    @keydown.enter.prevent="commitAddFile"
+                    @keydown.esc.prevent="addingFile = false"
+                    @blur="commitAddFile"
+                  />
+                </div>
               </div>
-              <pre class="mv-highlight mv-bind-pre"><code v-html="highlightedBind"></code></pre>
-            </div>
-          </div>
 
-          <div v-show="activeTab === 'diff'" class="mv-diff-wrap">
-            <div class="mv-diff-head">
-              <span class="mv-stat-k">{{ zh ? '相对预设原码的变更' : 'Changes vs Preset Base' }}</span>
-              <button type="button" class="mv-btn warn" @click="resetPresetSource">
-                {{ zh ? '还原预设' : 'Reset' }}
-              </button>
-            </div>
-            <div class="mv-diff-list">
-              <div v-for="(h, idx) in diffHunks" :key="idx" class="mv-diff-row" :class="h.kind">
-                <span class="mv-diff-ln">L{{ h.line }}</span>
-                <span class="mv-diff-sign">{{ h.kind === 'add' ? '+' : '-' }}</span>
-                <code>{{ h.text }}</code>
+              <div v-if="files['mirvm.toml'] !== undefined" class="mv-tree-section">
+                <div class="mv-tree-head">
+                  <span>{{ zh ? '清单' : 'MANIFEST' }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="mv-tree-item"
+                  :class="{ active: activeTab === 'code' && activeFile === 'mirvm.toml' }"
+                  @click="selectFile('mirvm.toml')"
+                >
+                  <span class="mv-tree-dot" :class="diagnosticsByFile.get('mirvm.toml')?.length ? 'err' : 'toml'"></span>
+                  <span class="mv-tree-name">mirvm.toml</span>
+                </button>
+              </div>
+
+              <div v-if="binaryAssetsList.length" class="mv-tree-section">
+                <div class="mv-tree-head">
+                  <span>{{ zh ? '打包资产' : 'ASSETS' }}</span>
+                </div>
+                <button
+                  v-for="asset in binaryAssetsList"
+                  :key="asset.path"
+                  type="button"
+                  class="mv-tree-item"
+                  :class="{ active: activeTab === 'asset' && activeBinaryAsset?.path === asset.path }"
+                  @click="openBinaryAsset(asset)"
+                >
+                  <span class="mv-tree-dot asset"></span>
+                  <span class="mv-tree-name">{{ asset.path.replace(/^assets\//, '') }}</span>
+                  <span v-if="asset.bytes" class="mv-tree-meta">{{ (asset.bytes / 1024).toFixed(1) }}K</span>
+                </button>
+              </div>
+
+              <div class="mv-tree-section">
+                <div class="mv-tree-head">
+                  <span>{{ zh ? '自动生成' : 'GENERATED' }}</span>
+                </div>
+                <button
+                  v-if="report.assets_rs"
+                  type="button"
+                  class="mv-tree-item ro"
+                  :class="{ active: activeTab === 'assets_rs' }"
+                  @click="activeTab = 'assets_rs'"
+                >
+                  <span class="mv-tree-dot gen"></span>
+                  <span class="mv-tree-name">assets.rs</span>
+                  <span class="mv-tree-meta">RO</span>
+                </button>
+                <button
+                  type="button"
+                  class="mv-tree-item ro"
+                  :class="{ active: activeTab === 'bind' }"
+                  @click="activeTab = 'bind'"
+                >
+                  <span class="mv-tree-dot gen"></span>
+                  <span class="mv-tree-name">.bind.rs</span>
+                  <span class="mv-tree-meta">RO</span>
+                </button>
+              </div>
+            </aside>
+
+            <div class="mv-editor-main">
+              <div v-show="activeTab === 'code'" ref="cmHost" class="mv-cm-host"></div>
+
+              <div v-show="activeTab === 'assets_rs'" class="mv-editor-scroll">
+                <div class="mv-ro-banner">
+                  <span>{{ zh ? '由 mirvm.toml 自动生成 · 只读（修改 mirvm.toml 会实时更新）' : 'Auto-generated from mirvm.toml · Read-only (edit mirvm.toml to update live)' }}</span>
+                  <button v-if="files['mirvm.toml'] !== undefined" type="button" class="mv-ro-jump" @click="selectFile('mirvm.toml')">
+                    {{ zh ? '编辑 mirvm.toml' : 'Edit mirvm.toml' }}
+                  </button>
+                </div>
+                <div class="mv-editor-inner" :style="{ '--ln-w': Math.max(2, String(assetsRsLines.length).length) + 'ch' }">
+                  <div class="mv-gutter" aria-hidden="true">
+                    <div v-for="(_, idx) in assetsRsLines" :key="idx" class="mv-ln">{{ idx + 1 }}</div>
+                  </div>
+                  <pre class="mv-highlight mv-bind-pre"><code v-html="highlightedAssetsRs"></code></pre>
+                </div>
+              </div>
+
+              <div v-show="activeTab === 'bind'" class="mv-editor-scroll">
+                <div class="mv-editor-inner" :style="{ '--ln-w': Math.max(2, String(bindLines.length).length) + 'ch' }">
+                  <div class="mv-gutter" aria-hidden="true">
+                    <div v-for="(_, idx) in bindLines" :key="idx" class="mv-ln">{{ idx + 1 }}</div>
+                  </div>
+                  <pre class="mv-highlight mv-bind-pre"><code v-html="highlightedBind"></code></pre>
+                </div>
+              </div>
+
+              <div v-show="activeTab === 'asset' && activeBinaryAsset" class="mv-asset-card-wrap">
+                <div v-if="activeBinaryAsset" class="mv-asset-card">
+                  <div class="mv-asset-card-head">
+                    <span class="mv-asset-badge">{{ activeBinaryAsset.kind }}</span>
+                    <strong>{{ activeBinaryAsset.path }}</strong>
+                    <span v-if="activeBinaryAsset.bytes" class="mv-asset-size">
+                      {{ (activeBinaryAsset.bytes / 1024).toFixed(1) }} KB · {{ activeBinaryAsset.bundled ? (zh ? '已打包进 .mirx' : 'Bundled in .mirx') : (zh ? '未引用' : 'Unreferenced') }}
+                    </span>
+                  </div>
+                  <p class="mv-asset-desc">{{ zh ? activeBinaryAsset.descZh : activeBinaryAsset.descEn }}</p>
+                  <div class="mv-asset-kv">
+                    <div class="mv-asset-row">
+                      <span>mirvm.toml</span>
+                      <code>[assets.ext.{{ activeBinaryAsset.name }}] · kind = "{{ activeBinaryAsset.kind }}"</code>
+                    </div>
+                    <div class="mv-asset-row">
+                      <span>Rust</span>
+                      <code>stacks.get({{ activeBinaryAsset.constExpr }})</code>
+                    </div>
+                  </div>
+                  <div class="mv-asset-actions">
+                    <button v-if="files['mirvm.toml'] !== undefined" type="button" class="mv-btn subtle" @click="selectFile('mirvm.toml')">
+                      {{ zh ? '查看 mirvm.toml' : 'Open mirvm.toml' }}
+                    </button>
+                    <button v-if="report.assets_rs" type="button" class="mv-btn subtle" @click="activeTab = 'assets_rs'">
+                      {{ zh ? '查看生成的 assets.rs' : 'Inspect generated assets.rs' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-show="activeTab === 'diff'" class="mv-diff-wrap">
+                <div class="mv-diff-head">
+                  <span class="mv-stat-k">{{ zh ? `相对预设原码的变更 (${activeFile})` : `Changes vs Preset Base (${activeFile})` }}</span>
+                  <button type="button" class="mv-btn warn" @click="resetPresetSource">
+                    {{ zh ? '还原预设' : 'Reset' }}
+                  </button>
+                </div>
+                <div class="mv-diff-list">
+                  <div v-for="(h, idx) in diffHunks" :key="idx" class="mv-diff-row" :class="h.kind">
+                    <span class="mv-diff-ln">L{{ h.line }}</span>
+                    <span class="mv-diff-sign">{{ h.kind === 'add' ? '+' : '-' }}</span>
+                    <code>{{ h.text }}</code>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2375,13 +2924,13 @@ onBeforeUnmount(() => {
               <span class="mv-dot err"></span>
               <div class="mv-diag-list">
                 <button
-                  v-for="(d, idx) in (report.diagnostics?.length ? report.diagnostics : [{ line: 1, col: 1, code: 'ERR', message: report.error }])"
+                  v-for="(d, idx) in (report.diagnostics?.length ? report.diagnostics : [{ file: activeFile, line: 1, col: 1, code: 'ERR', message: report.error }])"
                   :key="idx"
                   type="button"
                   class="mv-diag-item"
                   @click="jumpToDiagnostic(d)"
                 >
-                  <strong>L{{ d.line }}:{{ d.col }}</strong>
+                  <strong>{{ isMultiFile && d.file ? `${d.file}:` : '' }}L{{ d.line }}:{{ d.col }}</strong>
                   <span v-if="d.code">[{{ d.code }}]</span>
                   <span>{{ d.message }}</span>
                 </button>
@@ -2419,28 +2968,55 @@ onBeforeUnmount(() => {
         <!-- RIGHT PANE: Stage Main (Preview Strip + Canvas + Dock) + Inspector (Bottom Drawer OR Right Studio Sidebar!) -->
         <div ref="stagePane" class="mv-stage-pane" :class="{ 'mv-dock-right': isDockedRight }" :data-status="status">
           <div class="mv-stage-main">
-          <!-- Full-width #[preview] Tab Strip (never floats!) -->
+          <!-- Full-width #[preview] Tab Strip (SwiftUI per-file auto-follow + Xcode Pin!) -->
           <div class="mv-preview-strip">
+            <span
+              v-if="isMultiFile && previewStripMeta.sourceFile"
+              class="mv-preview-source-pill"
+              :class="previewStripMeta.mode"
+              :title="previewStripMeta.mode === 'pinned'
+                ? (zh ? `已锁定 ${previewStripMeta.sourceFile} 的预览` : `Pinned to ${previewStripMeta.sourceFile}`)
+                : previewStripMeta.mode === 'sticky'
+                  ? (zh ? `${activeFile} 未声明 #[preview]，保持显示 ${previewStripMeta.sourceFile}` : `${activeFile} has no #[preview]; showing ${previewStripMeta.sourceFile}`)
+                  : (zh ? `跟随当前文件 ${previewStripMeta.sourceFile} 的 #[preview]` : `Following #[preview]s in ${previewStripMeta.sourceFile}`)"
+            >
+              {{ previewStripMeta.sourceFile }}
+            </span>
             <div class="mv-preview-tabs" role="tablist">
               <button
-                v-for="(p, idx) in report.previews"
-                :key="p.name + '-' + idx"
+                v-for="item in previewStripMeta.items"
+                :key="item.preview.name + '-' + item.idx"
                 type="button"
                 role="tab"
                 class="mv-preview-tab"
-                :class="{ active: !matrixMode && activePreviewIdx === idx }"
-                @click="matrixMode = false; syncMatrixLiveLoop(); selectPreviewVariant(idx)"
+                :class="{ active: !matrixMode && activePreviewIdx === item.idx }"
+                @click="matrixMode = false; syncMatrixLiveLoop(); selectPreviewVariant(item.idx)"
               >
-                <span>{{ p.name }}</span>
-                <span class="mv-preview-tab-dim">{{ p.width }}×{{ p.height }}</span>
+                <span>{{ item.preview.name }}</span>
+                <span class="mv-preview-tab-dim">{{ item.preview.width }}×{{ item.preview.height }}</span>
               </button>
             </div>
+            <button
+              v-if="isMultiFile && report.previews?.length"
+              type="button"
+              class="mv-pin-toggle"
+              :class="{ active: pinnedPreviewIdx != null }"
+              :aria-pressed="pinnedPreviewIdx != null"
+              :title="pinnedPreviewIdx != null
+                ? (zh ? '取消固定：切回自动跟随当前文件的 #[preview]' : 'Unpin preview: resume following active file')
+                : (zh ? '固定当前预览：切换编辑其他文件时不切画布' : 'Pin current preview while editing other files')"
+              @click="togglePinPreview"
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M9.8 2.2l4 4-1.4 1.4-1.2-.4-2.5 2.5.4 1.6-1.1 1.1-2.3-2.3-2.9 2.9-.8-.8 2.9-2.9L2.6 7l1.1-1.1 1.6.4 2.5-2.5-.4-1.2L9.8 2.2z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" :fill="pinnedPreviewIdx != null ? 'currentColor' : 'none'" />
+              </svg>
+            </button>
             <button
               v-if="hasMultiPreviews"
               type="button"
               class="mv-matrix-toggle"
               :class="{ active: matrixMode }"
-              :title="zh ? '预览矩阵：同屏并排对比当前模块声明的所有 #[preview] 变体' : 'Preview Matrix: compare all #[preview] variants side-by-side'"
+              :title="zh ? '预览矩阵：同屏并排对比当前项目声明的所有 #[preview] 变体' : 'Preview Matrix: compare all #[preview] variants side-by-side'"
               @click="toggleMatrixMode"
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -3382,22 +3958,51 @@ html.mv-lock-scroll {
 .mv-preset-done { font-size: 11px; color: #2f9e44; font-weight: 700; }
 .mv-preset-opt-desc { font: 450 11px/1.35 var(--font-ui, sans-serif); color: var(--site-muted); }
 
-/* Left Code Tabs */
-.mv-code-tabs { display: flex; align-items: center; gap: 2px; }
+/* Collapsible File Tree Toggle + File Tabs */
+.mv-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 27px;
+  height: 27px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--site-muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.mv-tree-toggle:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-tree-toggle.active { color: var(--vp-c-brand-1); background: var(--site-blue-wash); }
+
+.mv-code-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.mv-code-tabs::-webkit-scrollbar { display: none; }
 .mv-code-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 27px;
   padding: 0 9px;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--site-muted);
-  font: 550 12px/1 var(--font-mono);
+  font: 550 11.5px/1 var(--font-mono);
+  white-space: nowrap;
+  flex: 0 0 auto;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 .mv-code-tab:hover { color: var(--site-ink); background: var(--site-hover); }
 .mv-code-tab.active { background: var(--site-panel-2); color: var(--site-ink); box-shadow: inset 0 0 0 1px var(--site-rule-strong); }
+.mv-code-tab.has-err { color: #f87171; }
+.mv-code-tab.generated { opacity: 0.78; font-style: italic; }
+.mv-code-tab.generated.active { opacity: 1; font-style: normal; }
+.mv-code-tab.mv-add-file-tab { width: 24px; padding: 0; justify-content: center; font-size: 14px; font-weight: 500; }
 .mv-code-tab.dirty small { margin-left: 3px; color: var(--vp-c-brand-1); }
+.mv-tab-err-dot { width: 6px; height: 6px; border-radius: 50%; background: #ef4444; flex: 0 0 auto; }
+.mv-tab-sep { width: 1px; height: 14px; margin: 0 3px; background: var(--site-rule); flex: 0 0 auto; }
 
 /* Action Buttons */
 .mv-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 9px; border: 1px solid var(--site-rule-strong); border-radius: 8px; background: var(--site-panel); color: var(--site-ink); font: 550 11.5px/1 var(--font-ui, sans-serif); cursor: pointer; transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease; }
@@ -3472,8 +4077,156 @@ html.mv-lock-scroll {
 .mv-studio.mv-expanded .mv-panes { flex: 1 1 0; height: auto; min-height: 0; }
 .mv-panes.dragging { user-select: none; }
 
-/* Left Pane */
+/* Left Pane + Collapsible File Explorer */
 .mv-left-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--code-bg); overflow: hidden; }
+.mv-editor-shell { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
+.mv-editor-main { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
+.mv-file-tree {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 6px;
+  overflow-y: auto;
+  border-right: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  user-select: none;
+}
+.mv-tree-section { display: flex; flex-direction: column; gap: 2px; }
+.mv-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 4px;
+  font: 650 10px/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  color: var(--site-faint);
+}
+.mv-tree-add {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--site-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.mv-tree-add:hover { background: var(--site-hover); color: var(--site-ink); }
+.mv-tree-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--site-muted);
+  font: 500 11.5px/1 var(--font-mono);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.mv-tree-item:hover { background: var(--site-hover); color: var(--site-ink); }
+.mv-tree-item.active { background: var(--site-blue-wash); color: var(--site-blue-ink); font-weight: 600; }
+.mv-tree-item.ro { opacity: 0.84; }
+.mv-tree-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+.mv-tree-dot.rs { background: #f97316; }
+.mv-tree-dot.toml { background: #38bdf8; }
+.mv-tree-dot.asset { background: #a855f7; }
+.mv-tree-dot.gen { background: #64748b; }
+.mv-tree-dot.err { background: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25); }
+.mv-tree-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-tree-prev-badge {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--vp-c-brand-1) 14%, transparent);
+  color: var(--vp-c-brand-1);
+  font: 600 9.5px/1.2 var(--font-mono);
+}
+.mv-tree-meta { flex: 0 0 auto; font: 550 9.5px/1 var(--font-mono); opacity: 0.65; }
+.mv-tree-del {
+  display: none;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--site-muted);
+  font-size: 12px;
+}
+.mv-tree-item:hover .mv-tree-del { display: inline-flex; }
+.mv-tree-del:hover { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
+.mv-tree-new-wrap { padding: 3px 4px; }
+.mv-tree-new-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--vp-c-brand-1);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  font: 500 11.5px/1 var(--font-mono);
+  outline: none;
+}
+.mv-ro-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--site-rule);
+  background: var(--site-panel-2);
+  font: 500 11px/1.3 var(--font-ui, sans-serif);
+  color: var(--site-muted);
+}
+.mv-ro-jump {
+  border: 1px solid var(--site-rule-strong);
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: var(--site-panel);
+  color: var(--site-ink);
+  font: 550 11px/1.3 var(--font-ui, sans-serif);
+  cursor: pointer;
+}
+.mv-ro-jump:hover { border-color: var(--vp-c-brand-1); color: var(--vp-c-brand-1); }
+.mv-asset-card-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+  background: var(--site-panel-2);
+}
+.mv-asset-card {
+  max-width: 520px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mv-asset-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mv-asset-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.16);
+  color: #c084fc;
+  font: 600 10.5px/1.3 var(--font-mono);
+}
+.mv-asset-size { margin-left: auto; font: 500 11px/1 var(--font-mono); color: var(--site-muted); }
+.mv-asset-desc { margin: 0; font: 450 12.5px/1.5 var(--font-ui, sans-serif); color: var(--site-muted); }
+.mv-asset-kv { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; background: var(--site-panel-2); border: 1px solid var(--site-rule); }
+.mv-asset-row { display: flex; align-items: baseline; gap: 10px; font: 500 11.5px/1.4 var(--font-mono); }
+.mv-asset-row span { min-width: 74px; color: var(--site-faint); }
+.mv-asset-row code { color: var(--site-ink); word-break: break-all; }
+.mv-asset-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mv-cm-host { flex: 1 1 0; min-height: 0; overflow: hidden; }
 .mv-editor-scroll { flex: 1 1 0; min-height: 0; overflow: auto; background: var(--code-bg); }
 .mv-editor-inner { display: flex; align-items: stretch; min-height: 100%; min-width: max-content; }
@@ -3546,6 +4299,46 @@ html.mv-lock-scroll {
 .mv-preview-tab.active::after { content: ''; position: absolute; left: 4px; right: 4px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--vp-c-brand-1); }
 .mv-preview-tab-dim { display: none; font: 500 10px/1 var(--font-mono); opacity: 0.65; }
 .mv-preview-tab.active .mv-preview-tab-dim { display: inline; }
+.mv-preview-source-pill {
+  align-self: center;
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font: 600 10.5px/1.3 var(--font-mono);
+  background: var(--site-panel-2);
+  border: 1px solid var(--site-rule-strong);
+  color: var(--site-muted);
+}
+.mv-preview-source-pill.following {
+  color: var(--site-ink);
+}
+.mv-preview-source-pill.pinned {
+  color: var(--vp-c-brand-1);
+  border-color: color-mix(in srgb, var(--vp-c-brand-1) 45%, var(--site-rule-strong));
+  background: var(--site-blue-wash);
+}
+.mv-preview-source-pill.sticky {
+  opacity: 0.72;
+  font-style: italic;
+}
+.mv-pin-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-muted);
+  cursor: pointer;
+  transition: all 130ms ease;
+}
+.mv-pin-toggle:hover { color: var(--site-ink); background: var(--site-hover); }
+.mv-pin-toggle.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
 .mv-matrix-toggle {
   display: inline-flex;
   align-items: center;

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -20,6 +21,7 @@ use mirvm::{
 
 mod palette;
 pub mod presets;
+pub mod project;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -121,7 +123,7 @@ fn pulse_frames() -> Result<mirx::frames::EncodedFrames, mirx::frames::FrameWrit
     let mut encoder = FramesEncoder::new(sequence, surface)?.without_tiles()?;
     for radius in RADII {
         let mut rgba = [0u8; SIDE * SIDE * 4];
-        for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = (index % SIDE).abs_diff(3);
             let y = (index / SIDE).abs_diff(3);
             let distance = x + y;
@@ -192,6 +194,175 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
     };
 
     pkg.encode_mirx().map_err(|err| err.to_string())
+}
+
+pub(crate) fn resolve_builtin_ext_asset(path: &str) -> Option<(&'static [u8], &'static str)> {
+    match path.trim_start_matches("./") {
+        "assets/jet.mirx" | "jet.mirx" => Some((JET_MIRX, "2.5D voxel fighter (.mirx)")),
+        _ => None,
+    }
+}
+
+pub(crate) struct CompiledProject {
+    pub output: mircc::CompileOutput,
+    pub assets_rs: Option<String>,
+    pub ext_assets: Vec<project::VirtualExtAsset>,
+}
+
+pub(crate) fn compile_project_files(
+    files: &BTreeMap<String, String>,
+) -> Result<CompiledProject, (String, Vec<StructuredDiagnostic>)> {
+    let mut entry_name = String::from("lib.rs");
+    let mut assets_rs: Option<String> = None;
+    let mut ext_assets: Vec<project::VirtualExtAsset> = Vec::new();
+
+    if let Some(toml_text) = files.get("mirvm.toml") {
+        let manifest = project::VirtualManifest::parse(toml_text).map_err(|(line, msg)| {
+            let diag = StructuredDiagnostic {
+                file: "mirvm.toml".into(),
+                line: line as u32,
+                col: 1,
+                severity: "error",
+                code: "MANIFEST".into(),
+                message: msg.clone(),
+                notes: Vec::new(),
+                help: Some(
+                    "check `[module]` and `[assets.ext.<name>]` syntax in mirvm.toml".into(),
+                ),
+            };
+            (format!("mirvm.toml:{line}: {msg}"), vec![diag])
+        })?;
+        entry_name = manifest.entry.clone();
+        assets_rs = Some(manifest.generate_assets_rs());
+        ext_assets = manifest.ext;
+    }
+
+    let root_source = files
+        .get(&entry_name)
+        .or_else(|| files.get("lib.rs"))
+        .or_else(|| files.get("module.rs"))
+        .ok_or_else(|| {
+            let msg = format!("missing entry file `{entry_name}` in virtual project");
+            let diag = StructuredDiagnostic {
+                file: entry_name.clone(),
+                line: 1,
+                col: 1,
+                severity: "error",
+                code: "ENTRY".into(),
+                message: msg.clone(),
+                notes: Vec::new(),
+                help: None,
+            };
+            (msg, vec![diag])
+        })?;
+
+    let mut submodules = BTreeMap::new();
+    for (k, v) in files {
+        if k != &entry_name && k != "mirvm.toml" && k.ends_with(".rs") {
+            submodules.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(gen_assets) = &assets_rs {
+        submodules
+            .entry(String::from("assets.rs"))
+            .or_insert_with(|| gen_assets.clone());
+    }
+
+    let compiled = playground_compiler()
+        .compile_sources(root_source, &submodules)
+        .map_err(|err| (err.to_string(), err.structured_diagnostics()))?;
+    Ok(CompiledProject {
+        output: compiled,
+        assets_rs,
+        ext_assets,
+    })
+}
+
+pub(crate) fn package_bundle_with_ext(
+    mrvm_bytes: Vec<u8>,
+    theme: BundleTheme,
+    ext_assets: &[project::VirtualExtAsset],
+) -> Result<(Vec<u8>, Vec<MirxAssetInfo>), String> {
+    if ext_assets.is_empty() {
+        let bytes = package_bundle(mrvm_bytes, theme)?;
+        return Ok((bytes, bundle_assets_for_theme(theme)));
+    }
+    // Start from the base theme package (skipping BundleTheme::Flight's hardcoded jet if manifest declares ext assets)
+    let base_theme = if theme == BundleTheme::Flight {
+        BundleTheme::Minimal
+    } else {
+        theme
+    };
+    let mut pkg = match base_theme {
+        BundleTheme::Minimal | BundleTheme::Flight => ModulePackage::new(mrvm_bytes),
+        BundleTheme::Telemetry => {
+            let font = BundleFont::from_mirx(BUNDLE_MONO_MIRX)
+                .map_err(|err| format!("open bundled font mirx: {err}"))?;
+            ModulePackage::new(mrvm_bytes)
+                .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
+                .with_i18n(Locale::ZhCn, "hud.banner", "遥测面板")
+                .with_i18n(Locale::EnUs, "bundle.tag", "I18N Telemetry EN")
+                .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 遥测 中文")
+                .with_font("hud_mono", 8, font)
+                .with_image_rgba("emblem_img", 24, 24, build_emblem_rgba((92, 114, 255)))
+                .with_path("bolt_vec", &BOLT_PATH)
+        }
+        BundleTheme::TrackHud => {
+            let font = BundleFont::from_mirx(BUNDLE_MONO_MIRX)
+                .map_err(|err| format!("open bundled font mirx: {err}"))?;
+            ModulePackage::new(mrvm_bytes)
+                .with_i18n(Locale::EnUs, "track.banner", "Track Attack")
+                .with_i18n(Locale::ZhCn, "track.banner", "高速模式")
+                .with_i18n(Locale::EnUs, "bundle.tag", "I18N Track EN")
+                .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 高速 中文")
+                .with_font("hud_mono", 8, font)
+                .with_image_rgba("track_emblem", 24, 24, build_emblem_rgba((52, 178, 84)))
+                .with_path("bolt_vec", &APEX_CREST_PATH)
+        }
+        BundleTheme::EcsLab => ModulePackage::new(mrvm_bytes)
+            .with_i18n(Locale::EnUs, "ecs.title", "Signal Beacon")
+            .with_i18n(Locale::ZhCn, "ecs.title", "信号灯")
+            .with_i18n(Locale::EnUs, "ecs.beat", "Clock")
+            .with_i18n(Locale::ZhCn, "ecs.beat", "心跳")
+            .with_i18n(Locale::EnUs, "ecs.caption", "A spring shapes each pulse.")
+            .with_i18n(Locale::ZhCn, "ecs.caption", "脉冲由弹性动效驱动。")
+            .with_i18n(Locale::EnUs, "ecs.pulse", "Send pulse")
+            .with_i18n(Locale::ZhCn, "ecs.pulse", "发送脉冲"),
+        BundleTheme::Nearby => {
+            let nearby_font = BundleFont::from_mirx(NEARBY_PIXEL_MIRX)
+                .map_err(|err| format!("open nearby pixel font mirx: {err}"))?;
+            ModulePackage::new(mrvm_bytes).with_font("nearby_pixel", 12, nearby_font)
+        }
+        BundleTheme::MotionLab => {
+            let frames = pulse_frames().map_err(|err| format!("encode pulse frames: {err:?}"))?;
+            ModulePackage::new(mrvm_bytes)
+                .with_i18n(Locale::EnUs, "motion.title", "Motion Lab")
+                .with_i18n(Locale::ZhCn, "motion.title", "动效实验室")
+                .with_i18n(Locale::EnUs, "motion.toggle", "Toggle alert")
+                .with_i18n(Locale::ZhCn, "motion.toggle", "切换提示")
+                .with_i18n(Locale::EnUs, "motion.alert", "Signal above threshold")
+                .with_i18n(Locale::ZhCn, "motion.alert", "信号已超过上限")
+                .with_frames("pulse_frames", frames)
+        }
+    };
+    let mut infos = bundle_assets_for_theme(base_theme);
+    for ext in ext_assets {
+        let Some((bytes, detail)) = resolve_builtin_ext_asset(&ext.mirx) else {
+            return Err(format!(
+                "unknown bundled asset path `{}` in mirvm.toml (available: assets/jet.mirx)",
+                ext.mirx
+            ));
+        };
+        pkg = pkg.with_ext_asset(ext.kind.clone(), ext.name.clone(), bytes);
+        infos.push(MirxAssetInfo {
+            kind: "sprite-stack",
+            name: ext.name.clone(),
+            detail: format!("{} ({})", detail, ext.mirx),
+            bytes: bytes.len(),
+        });
+    }
+    let encoded = pkg.encode_mirx().map_err(|err| err.to_string())?;
+    Ok((encoded, infos))
 }
 
 fn format_capabilities(mask: CapabilityMask) -> Vec<&'static str> {
@@ -367,6 +538,7 @@ pub struct CompileReport {
     pub active_preview: Option<usize>,
     pub active_target: String,
     pub bind_rs: String,
+    pub assets_rs: Option<String>,
     pub disasm: String,
     pub mirx_assets: Vec<MirxAssetInfo>,
     pub is_reload: bool,
@@ -437,6 +609,8 @@ impl CompileReport {
             push_json_str(&mut out, &p.name);
             out.push_str(",\"fn_name\":");
             push_json_str(&mut out, &p.fn_name);
+            out.push_str(",\"source_file\":");
+            push_json_str(&mut out, &p.source_file);
             let _ = write!(
                 out,
                 ",\"width\":{},\"height\":{},\"theme\":",
@@ -482,6 +656,11 @@ impl CompileReport {
         }
         out.push_str("],\"bind_rs\":");
         push_json_str(&mut out, &self.bind_rs);
+        out.push_str(",\"assets_rs\":");
+        match &self.assets_rs {
+            Some(src) => push_json_str(&mut out, src),
+            None => out.push_str("null"),
+        }
         out.push_str(",\"disasm\":");
         push_json_str(&mut out, &self.disasm);
         out.push('}');
@@ -661,6 +840,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 active_preview: initial_preview_idx,
                 active_target: initial_target.clone(),
                 bind_rs: initial_out.bind_rs,
+                assets_rs: None,
                 disasm,
                 mirx_assets: bundle_assets_for_theme(BundleTheme::Telemetry),
                 is_reload: false,
@@ -684,6 +864,10 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         }
 
         Ok(host)
+    }
+
+    pub fn failed_report_public(&self, error: String, elapsed_ms: f64) -> CompileReport {
+        self.failed_report(error, Vec::new(), elapsed_ms)
     }
 
     pub fn initial_report(&self) -> &CompileReport {
@@ -712,6 +896,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             active_preview: self.last_report.active_preview,
             active_target: self.last_report.active_target.clone(),
             bind_rs: self.last_report.bind_rs.clone(),
+            assets_rs: self.last_report.assets_rs.clone(),
             disasm: self.last_report.disasm.clone(),
             mirx_assets: self.last_report.mirx_assets.clone(),
             is_reload: false,
@@ -725,12 +910,24 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         theme: BundleTheme,
         elapsed_ms: f64,
     ) -> CompileReport {
-        let compiled = match playground_compiler().compile_str(source) {
+        let mut files = BTreeMap::new();
+        files.insert(String::from("lib.rs"), String::from(source));
+        self.compile_and_reload_project(&files, theme, elapsed_ms)
+    }
+
+    pub fn compile_and_reload_project(
+        &mut self,
+        files: &BTreeMap<String, String>,
+        theme: BundleTheme,
+        elapsed_ms: f64,
+    ) -> CompileReport {
+        let CompiledProject {
+            output: compiled,
+            assets_rs,
+            ext_assets,
+        } = match compile_project_files(files) {
             Ok(out) => out,
-            Err(err) => {
-                let diags = err.structured_diagnostics();
-                return self.failed_report(err.to_string(), diags, elapsed_ms);
-            }
+            Err((msg, diags)) => return self.failed_report(msg, diags, elapsed_ms),
         };
 
         let (next_target, next_preview_idx) = if !compiled.summary.previews.is_empty() {
@@ -766,10 +963,11 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .map(|v| v.disassemble())
             .unwrap_or_default();
         let mrvm_len = compiled.mrvm_bytes.len();
-        let mirx_vec = match package_bundle(compiled.mrvm_bytes, theme) {
-            Ok(bytes) => bytes,
-            Err(err) => return self.failed_report(err, Vec::new(), elapsed_ms),
-        };
+        let (mirx_vec, mirx_assets) =
+            match package_bundle_with_ext(compiled.mrvm_bytes, theme, &ext_assets) {
+                Ok(out) => out,
+                Err(err) => return self.failed_report(err, Vec::new(), elapsed_ms),
+            };
         let mirx_bytes: Rc<[u8]> = Rc::from(mirx_vec.as_slice());
 
         let prev_target = self.active_target.clone();
@@ -859,8 +1057,9 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             active_preview: next_preview_idx,
             active_target: next_target,
             bind_rs: compiled.bind_rs,
+            assets_rs,
             disasm,
-            mirx_assets: bundle_assets_for_theme(theme),
+            mirx_assets,
             is_reload,
             elapsed_ms,
         };
@@ -1607,9 +1806,9 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
     fn remount_stage(&mut self, target: &str) {
         let new_root = self.app.spawn_root().id();
+        mirui::ui::despawn_subtree(&mut self.app.world, self.root);
         self.app
             .compose(new_root, stage_shell(String::from(target)));
-        mirui::ui::despawn_subtree(&mut self.app.world, self.root);
         self.root = new_root;
     }
 }
@@ -2149,11 +2348,7 @@ mod tests {
         assert_eq!(readout(&host), 24);
         let resting_tile = tile_style(&host);
         let initial = pixels(&mut host);
-        assert!(
-            initial
-                .chunks_exact(4)
-                .any(|pixel| pixel == [59, 206, 174, 255])
-        );
+        assert!(initial.as_chunks::<4>().0.contains(&[59, 206, 174, 255]));
         tick(&mut host, 120);
         assert_ne!(pixels(&mut host), initial, "only the sprite is running");
 
@@ -2369,7 +2564,6 @@ mod tests {
             ),
             ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
             ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
-            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Flight),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "{name}: {:?}", report.error);
@@ -2389,6 +2583,28 @@ mod tests {
                             || fallback_font.map_char(ch).is_some();
                         if !mapped {
                             missing.push((name, zh, ch, text.clone()));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also check multi-file `flight_pid` project glyph coverage across both locales.
+        {
+            let files: BTreeMap<String, String> = presets::FLIGHT_PID_FILES
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            let report = host.compile_and_reload_project(&files, BundleTheme::Flight, 0.0);
+            assert!(report.ok, "flight_pid: {:?}", report.error);
+            for zh in [false, true] {
+                host.set_locale(zh);
+                for text in collect_texts(&host.app.world, host.root) {
+                    for ch in text.chars().filter(|ch| !ch.is_whitespace()) {
+                        let mapped = base_font.map_char(ch).is_some()
+                            || fallback_font.map_char(ch).is_some();
+                        if !mapped {
+                            missing.push(("flight_pid", zh, ch, text.clone()));
                         }
                     }
                 }
@@ -2557,7 +2773,6 @@ mod tests {
             ),
             ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
             ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
-            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Flight),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "preset `{name}` failed: {:?}", report.error);
@@ -2594,34 +2809,6 @@ mod tests {
                         dark_catalog_surface,
                         Some(Color::rgb(20, 32, 26)),
                         "a palette with its own id must not overwrite ThemeCatalog[\"dark\"]"
-                    );
-                }
-                "flight_pid" => {
-                    let vp_count = host
-                        .app
-                        .world
-                        .query::<mirui_sprite_stack::StackViewport>()
-                        .iter()
-                        .count();
-                    assert_eq!(
-                        vp_count, 1,
-                        "`flight_pid` should mount 1 live 2.5D StackViewport"
-                    );
-                    let canvas_count = host.app.world.query::<Canvas>().iter().count();
-                    assert_eq!(
-                        canvas_count, 1,
-                        "`flight_pid` should mount 1 live PID oscilloscope Canvas"
-                    );
-                    let total_ops: usize = host
-                        .app
-                        .world
-                        .query::<Canvas>()
-                        .iter()
-                        .map(|(_, c)| c.ops.len())
-                        .sum();
-                    assert!(
-                        total_ops >= 15,
-                        "`flight_pid` should paint PID curve ops, got {total_ops}"
                     );
                 }
                 "orbit_console" | "three_body" => {
@@ -2765,5 +2952,155 @@ mod tests {
         let err_rep = host.compile_and_reload(no_preview, BundleTheme::Minimal, 1.0);
         assert!(!err_rep.ok);
         assert_eq!(err_rep.diagnostics[0].code, "PREVIEW");
+    }
+
+    #[test]
+    fn multifile_flight_pid_compiles_assets_rs_and_per_file_previews() {
+        use mirui::ui::widgets::Canvas;
+
+        let mut host = PlaygroundHost::new(App::headless(640, 420), true).unwrap();
+        host.app.add_resource(MonoClock::manual(0));
+
+        let files: BTreeMap<String, String> = presets::FLIGHT_PID_FILES
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let report = host.compile_and_reload_project(&files, BundleTheme::Flight, 0.0);
+        assert!(
+            report.ok,
+            "multi-file flight_pid failed: {:?}\ndiags={:?}",
+            report.error, report.diagnostics
+        );
+
+        // Generated `assets.rs` driven by `mirvm.toml` `[assets.ext.jet]`
+        let assets_rs = report
+            .assets_rs
+            .as_deref()
+            .expect("mirvm.toml should emit generated assets.rs");
+        assert!(
+            assets_rs.contains("pub const JET: &str = \"jet\";"),
+            "unexpected assets.rs:\n{assets_rs}"
+        );
+        assert!(
+            report
+                .mirx_assets
+                .iter()
+                .any(|a| a.kind == "sprite-stack" && a.name == "jet"),
+            "mirx_assets should include ext sprite-stack `jet`: {:?}",
+            report.mirx_assets
+        );
+
+        // Verify all 7 SwiftUI-style per-file previews & exact `source_file` mapping
+        let preview_pairs: Vec<(&str, &str)> = report
+            .previews
+            .iter()
+            .map(|p| (p.source_file.as_str(), p.name.as_str()))
+            .collect();
+        assert_eq!(
+            preview_pairs.len(),
+            7,
+            "expected 7 per-file previews across lib.rs / terrain.rs / scope.rs, got {preview_pairs:?}"
+        );
+        assert!(preview_pairs.contains(&("lib.rs", "GCS · Wide")));
+        assert!(preview_pairs.contains(&("lib.rs", "Cockpit · Daylight")));
+        assert!(preview_pairs.contains(&("lib.rs", "Handheld · Compact")));
+        assert!(preview_pairs.contains(&("terrain.rs", "Canyon Chase")));
+        assert!(preview_pairs.contains(&("terrain.rs", "Overhead Map")));
+        assert!(preview_pairs.contains(&("scope.rs", "Roll Scope · Dark")));
+        assert!(preview_pairs.contains(&("scope.rs", "Roll Scope · Light")));
+
+        // Default preview mounts 1 StackViewport + 1 PID Canvas
+        host.app
+            .world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(100);
+        host.app.step();
+        assert_eq!(
+            host.app
+                .world
+                .query::<mirui_sprite_stack::StackViewport>()
+                .iter()
+                .count(),
+            1
+        );
+        let total_ops: usize = host
+            .app
+            .world
+            .query::<Canvas>()
+            .iter()
+            .map(|(_, c)| c.ops.len())
+            .sum();
+        assert!(
+            total_ops >= 15,
+            "expected PID curve canvas ops >= 15, got {total_ops}"
+        );
+
+        // Switch to `terrain.rs` per-file preview (`Canyon Chase`) -> 0 ms preview swap, mounts StackViewport
+        let chase_idx = report
+            .previews
+            .iter()
+            .position(|p| p.source_file == "terrain.rs" && p.name == "Canyon Chase")
+            .unwrap();
+        assert!(host.select_preview(chase_idx));
+        assert!(
+            host.app.world.find_by_id("flight_viewport").is_some(),
+            "Canyon Chase preview must mount #flight_viewport cleanly without IdMap collision"
+        );
+        host.app
+            .world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(32);
+        host.app.step();
+        assert_eq!(
+            host.app
+                .world
+                .query::<mirui_sprite_stack::StackViewport>()
+                .iter()
+                .count(),
+            1
+        );
+
+        // Switch to `scope.rs` per-file preview (`Roll Scope · Light`) -> switches theme to light & mounts Canvas
+        let scope_idx = report
+            .previews
+            .iter()
+            .position(|p| p.source_file == "scope.rs" && p.name == "Roll Scope · Light")
+            .unwrap();
+        assert!(host.select_preview(scope_idx));
+        assert_eq!(host.app.theme().id().as_str(), "light");
+        assert!(
+            host.app.world.find_by_id("pid_scope").is_some(),
+            "Roll Scope preview must mount #pid_scope cleanly"
+        );
+        host.app
+            .world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(32);
+        host.app.step();
+        let scope_ops: usize = host
+            .app
+            .world
+            .query::<Canvas>()
+            .iter()
+            .map(|(_, c)| c.ops.len())
+            .sum();
+        assert!(
+            scope_ops >= 15,
+            "scope preview should paint PID curve ops, got {scope_ops}"
+        );
+
+        // Switch back to `lib.rs` full console (`GCS · Wide`) -> restores full dual-pane HUD cleanly
+        let gcs_idx = report
+            .previews
+            .iter()
+            .position(|p| p.source_file == "lib.rs" && p.name == "GCS · Wide")
+            .unwrap();
+        assert!(host.select_preview(gcs_idx));
+        assert!(host.app.world.find_by_id("flight_deck").is_some());
+        assert!(host.app.world.find_by_id("flight_viewport").is_some());
+        assert!(host.app.world.find_by_id("pid_scope").is_some());
     }
 }

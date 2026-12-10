@@ -149,7 +149,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                         border: (ColorToken::Outline, 1)
                     ) [
                         FrostedPill,
-                        BackgroundBlur::new(6.into()),
+                        BackgroundBlur::new(Fixed::from(6)),
                         IgnoreHitTest,
                     ] {
                         Text (font_size: 10, text_color: ColorToken::OnSurface, "FROSTED GLASS")

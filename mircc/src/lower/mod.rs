@@ -63,6 +63,7 @@ pub struct CompiledComposeInfo {
 pub struct CompiledPreviewInfo {
     pub name: String,
     pub fn_name: String,
+    pub source_file: String,
     pub fn_idx: u16,
     pub width: u16,
     pub height: u16,
@@ -654,6 +655,7 @@ impl Lowerer {
                 fn_idx,
                 fnv1a64(export_name.as_bytes()),
             );
+            let source_file = resolve_preview_source_file(prefix, source_files);
             for variant in &preview.variants {
                 self.builder.add_preview(
                     &variant.name,
@@ -668,6 +670,7 @@ impl Lowerer {
                 self.compiled_previews.push(CompiledPreviewInfo {
                     name: variant.name.clone(),
                     fn_name: export_name.clone(),
+                    source_file: source_file.clone(),
                     fn_idx,
                     width: variant.width,
                     height: variant.height,
@@ -1442,6 +1445,31 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         | C::ComposeMount(_)
         | C::ComposePropSet { .. } => Caps::READ_WORLD.union(Caps::WRITE_WORLD),
     }
+}
+
+fn resolve_preview_source_file(prefix: &str, source_files: &[String]) -> String {
+    if prefix.is_empty() {
+        return source_files
+            .first()
+            .cloned()
+            .unwrap_or_else(|| String::from("lib.rs"));
+    }
+    let rel = prefix.replace("::", "/");
+    let rs_suffix = format!("{rel}.rs");
+    let mod_suffix = format!("{rel}/mod.rs");
+    if let Some(found) = source_files
+        .iter()
+        .find(|file| *file == &rs_suffix || file.ends_with(&format!("/{rs_suffix}")))
+    {
+        return found.clone();
+    }
+    if let Some(found) = source_files
+        .iter()
+        .find(|file| *file == &mod_suffix || file.ends_with(&format!("/{mod_suffix}")))
+    {
+        return found.clone();
+    }
+    rs_suffix
 }
 
 /// Assemble and verify an `MRVM` module from a typed `miril` program.

@@ -1011,6 +1011,20 @@ function makeEditorTheme(dark) {
         outline: `1px solid ${dark ? '#818cf8' : '#3452ff'}`,
         borderRadius: '2px',
       },
+      '.cm-mv-toml-comment': {
+        color: dark ? '#64748b' : '#94a3b8',
+        fontStyle: 'italic',
+      },
+      '.cm-mv-toml-section': {
+        color: dark ? '#818cf8' : '#3452ff',
+        fontWeight: '600',
+      },
+      '.cm-mv-toml-key': {
+        color: dark ? '#7dd3fc' : '#0369a1',
+      },
+      '.cm-mv-toml-str': {
+        color: dark ? '#86efac' : '#15803d',
+      },
     },
     { dark },
   );
@@ -1336,14 +1350,81 @@ function mapCompletionType(kind) {
   }
 }
 
+function buildTomlHighlightPlugin() {
+  return ViewPlugin.fromClass(
+    class {
+      constructor(view) {
+        this.decorations = this.build(view);
+      }
+      update(update) {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = this.build(update.view);
+        }
+      }
+      build(view) {
+        const builder = new RangeSetBuilder();
+        for (const { from, to } of view.visibleRanges) {
+          let pos = from;
+          while (pos <= to) {
+            const line = view.state.doc.lineAt(pos);
+            const text = line.text;
+            const spans = [];
+            const trimmed = text.trimStart();
+            const indent = text.length - trimmed.length;
+            if (trimmed.startsWith('#')) {
+              spans.push({ from: line.from + indent, to: line.to, cls: 'cm-mv-toml-comment' });
+            } else if (/^\[[^\]]+\]/.test(trimmed)) {
+              const endBracket = text.indexOf(']', line.from - line.from + indent);
+              if (endBracket >= 0) {
+                spans.push({ from: line.from + indent, to: line.from + endBracket + 1, cls: 'cm-mv-toml-section' });
+              }
+            } else {
+              const eqIdx = text.indexOf('=');
+              if (eqIdx > 0) {
+                spans.push({ from: line.from + indent, to: line.from + eqIdx, cls: 'cm-mv-toml-key' });
+                const strRe = /"(?:[^"\\]|\\.)*"/g;
+                strRe.lastIndex = eqIdx + 1;
+                let m;
+                while ((m = strRe.exec(text)) !== null) {
+                  spans.push({ from: line.from + m.index, to: line.from + m.index + m[0].length, cls: 'cm-mv-toml-str' });
+                }
+              }
+              const hashIdx = text.indexOf('#');
+              if (hashIdx >= 0) {
+                const insideStr = spans.some(s => line.from + hashIdx >= s.from && line.from + hashIdx < s.to);
+                if (!insideStr) {
+                  spans.push({ from: line.from + hashIdx, to: line.to, cls: 'cm-mv-toml-comment' });
+                }
+              }
+            }
+            spans.sort((a, b) => a.from - b.from || a.to - b.to);
+            let lastEnd = line.from;
+            for (const s of spans) {
+              if (s.from >= lastEnd && s.to > s.from) {
+                builder.add(s.from, s.to, Decoration.mark({ class: s.cls }));
+                lastEnd = s.to;
+              }
+            }
+            if (line.to >= to) break;
+            pos = line.to + 1;
+          }
+        }
+        return builder.finish();
+      }
+    },
+    { decorations: v => v.decorations },
+  );
+}
+
 /**
  * Create a CodeMirror 6 instance configured for MirUI dynamic modules
  * with 4-space indentation, Tab+Enter snippet acceptance, live diagnostics,
- * inline color swatches, and Alt+Drag numeric scrubbing.
+ * inline color swatches, Alt+Drag numeric scrubbing, and per-file EditorState caching.
  */
 export function createMirvmEditor({
   parent,
   doc,
+  fileKey = 'lib.rs',
   dark = true,
   readOnly = false,
   getCatalog,
@@ -1357,7 +1438,11 @@ export function createMirvmEditor({
   const themeCompartment = new Compartment();
   const syntaxCompartment = new Compartment();
   const readOnlyCompartment = new Compartment();
+  const langCompartment = new Compartment();
   let isDark = dark;
+  let currentFileKey = fileKey;
+  let suppressChange = false;
+  const fileStates = new Map();
 
   const getColorMap = () => {
     const live = getLivePalette?.();
@@ -1368,103 +1453,174 @@ export function createMirvmEditor({
     return new Map(tokens.map(c => [c.name, isDark ? c.dark : c.light]));
   };
 
-  const extensions = [
-    EditorState.tabSize.of(4),
-    indentUnit.of('    '),
-    lineNumbers(),
-    highlightActiveLineGutter(),
-    highlightActiveLine(),
-    history(),
-    foldGutter(),
-    drawSelection(),
-    dropCursor(),
-    EditorState.allowMultipleSelections.of(true),
-    indentOnInput(),
-    bracketMatching(),
-    closeBrackets(),
-    rectangularSelection(),
-    crosshairCursor(),
-    highlightSelectionMatches(),
-    rust(),
-    buildDslHighlightPlugin(),
-    flashLineField,
-    themeCompartment.of(makeEditorTheme(dark)),
-    syntaxCompartment.of([
-      syntaxHighlighting(makeHighlightStyle(dark)),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-    ]),
-    readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
-    Prec.highest(
-      keymap.of([
-        {
-          key: 'Mod-Enter',
-          run: () => {
-            onCompile?.();
-            return true;
-          },
-        },
-        {
-          key: 'Ctrl-Space',
-          run: startCompletion,
-        },
-        // Highest priority: Tab accepts active completion / snippet before snippet-field or indentWithTab
-        {
-          key: 'Tab',
-          run: acceptCompletion,
-        },
-        ...completionKeymap,
-      ]),
-    ),
-    keymap.of([
-      ...closeBracketsKeymap,
-      ...defaultKeymap,
-      ...searchKeymap,
-      ...historyKeymap,
-      ...foldKeymap,
-      indentWithTab,
-    ]),
-  ];
+  function langExtensionsFor(key) {
+    if (typeof key === 'string' && key.endsWith('.toml')) {
+      return [buildTomlHighlightPlugin()];
+    }
+    const rsExts = [rust(), buildDslHighlightPlugin()];
+    if (!readOnly) {
+      rsExts.push(
+        autocompletion({
+          override: [buildMirvmCompletionSource(getCatalog, () => isDark)],
+          activateOnTyping: true,
+          maxRenderedOptions: 12,
+          defaultKeymap: false,
+        }),
+        buildSwatchPlugin(getColorMap, onColorPick),
+        buildNumericScrubExtension(onScrub),
+      );
+    }
+    return rsExts;
+  }
 
-  if (!readOnly) {
-    extensions.push(
-      lintGutter(),
-      autocompletion({
-        override: [buildMirvmCompletionSource(getCatalog, () => isDark)],
-        activateOnTyping: true,
-        maxRenderedOptions: 12,
-        defaultKeymap: false,
-      }),
-      buildSwatchPlugin(getColorMap, onColorPick),
-      buildNumericScrubExtension(onScrub),
-      EditorView.updateListener.of(update => {
-        if (update.docChanged) {
-          onChange?.(update.state.doc.toString());
-        }
-        if (update.selectionSet) {
-          const line = update.state.doc.lineAt(update.state.selection.main.head).number;
-          onCursorLine?.(line);
-        }
-      }),
-    );
+  function buildExtensions(key) {
+    const exts = [
+      EditorState.tabSize.of(4),
+      indentUnit.of('    '),
+      lineNumbers(),
+      highlightActiveLineGutter(),
+      highlightActiveLine(),
+      history(),
+      foldGutter(),
+      drawSelection(),
+      dropCursor(),
+      EditorState.allowMultipleSelections.of(true),
+      indentOnInput(),
+      bracketMatching(),
+      closeBrackets(),
+      rectangularSelection(),
+      crosshairCursor(),
+      highlightSelectionMatches(),
+      langCompartment.of(langExtensionsFor(key)),
+      flashLineField,
+      themeCompartment.of(makeEditorTheme(isDark)),
+      syntaxCompartment.of([
+        syntaxHighlighting(makeHighlightStyle(isDark)),
+        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      ]),
+      readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
+      Prec.highest(
+        keymap.of([
+          {
+            key: 'Mod-Enter',
+            run: () => {
+              onCompile?.();
+              return true;
+            },
+          },
+          {
+            key: 'Ctrl-Space',
+            run: startCompletion,
+          },
+          // Highest priority: Tab accepts active completion / snippet before snippet-field or indentWithTab
+          {
+            key: 'Tab',
+            run: acceptCompletion,
+          },
+          ...completionKeymap,
+        ]),
+      ),
+      keymap.of([
+        ...closeBracketsKeymap,
+        ...defaultKeymap,
+        ...searchKeymap,
+        ...historyKeymap,
+        ...foldKeymap,
+        indentWithTab,
+      ]),
+    ];
+
+    if (!readOnly) {
+      exts.push(
+        lintGutter(),
+        EditorView.updateListener.of(update => {
+          if (update.docChanged && !suppressChange) {
+            onChange?.(update.state.doc.toString(), currentFileKey);
+          }
+          if (update.selectionSet) {
+            const line = update.state.doc.lineAt(update.state.selection.main.head).number;
+            onCursorLine?.(line);
+          }
+        }),
+      );
+    }
+    return exts;
   }
 
   const view = new EditorView({
-    state: EditorState.create({ doc, extensions }),
+    state: EditorState.create({ doc, extensions: buildExtensions(fileKey) }),
     parent,
   });
 
   let flashTimer;
 
+  function applyThemeToActiveState() {
+    view.dispatch({
+      effects: [
+        themeCompartment.reconfigure(makeEditorTheme(isDark)),
+        syntaxCompartment.reconfigure([
+          syntaxHighlighting(makeHighlightStyle(isDark)),
+          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        ]),
+        refreshSwatchesEffect.of(null),
+      ],
+    });
+  }
+
   return {
     view,
+    getCurrentFileKey() {
+      return currentFileKey;
+    },
     getValue() {
       return view.state.doc.toString();
     },
     setValue(nextDoc) {
       if (view.state.doc.toString() === nextDoc) return;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: nextDoc },
-      });
+      suppressChange = true;
+      try {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: nextDoc },
+        });
+      } finally {
+        suppressChange = false;
+      }
+    },
+    switchFile(nextKey, nextDoc, opts = {}) {
+      const reset = Boolean(opts.reset);
+      if (!reset && currentFileKey) {
+        fileStates.set(currentFileKey, {
+          state: view.state,
+          scrollTop: view.scrollDOM.scrollTop,
+          scrollLeft: view.scrollDOM.scrollLeft,
+        });
+      }
+      currentFileKey = nextKey;
+      const cached = !reset ? fileStates.get(nextKey) : null;
+      if (cached && cached.state.doc.toString() === nextDoc) {
+        view.setState(cached.state);
+        applyThemeToActiveState();
+        const savedTop = cached.scrollTop;
+        const savedLeft = cached.scrollLeft;
+        requestAnimationFrame(() => {
+          view.scrollDOM.scrollTop = savedTop;
+          view.scrollDOM.scrollLeft = savedLeft;
+        });
+      } else {
+        view.setState(EditorState.create({ doc: nextDoc, extensions: buildExtensions(nextKey) }));
+        view.scrollDOM.scrollTop = 0;
+        view.scrollDOM.scrollLeft = 0;
+      }
+      const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+      onCursorLine?.(line);
+    },
+    resetFiles(nextKey, nextDoc) {
+      fileStates.clear();
+      currentFileKey = nextKey;
+      view.setState(EditorState.create({ doc: nextDoc, extensions: buildExtensions(nextKey) }));
+      view.scrollDOM.scrollTop = 0;
+      view.scrollDOM.scrollLeft = 0;
+      onCursorLine?.(1);
     },
     replaceRange(from, to, insert) {
       view.dispatch({ changes: { from, to, insert } });
@@ -1474,16 +1630,7 @@ export function createMirvmEditor({
     },
     setDark(nextDark) {
       isDark = Boolean(nextDark);
-      view.dispatch({
-        effects: [
-          themeCompartment.reconfigure(makeEditorTheme(isDark)),
-          syntaxCompartment.reconfigure([
-            syntaxHighlighting(makeHighlightStyle(isDark)),
-            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-          ]),
-          refreshSwatchesEffect.of(null),
-        ],
-      });
+      applyThemeToActiveState();
     },
     setDiagnostics(items) {
       if (readOnly) return;
@@ -1626,6 +1773,42 @@ export function findSourceLineForWidget(source, node, allNodes = []) {
 }
 
 /**
+ * Cross-file version of `findSourceLineForWidget`: searches `preferredFile`
+ * first (for exact id / literal hits), then every `.rs` file in `files`.
+ * Returns `{ file, line }` or `null`.
+ */
+export function findSourceLocationForWidget(files, node, allNodes = [], preferredFile = 'lib.rs') {
+  if (!files || !node) return null;
+  const rsNames = Object.keys(files).filter(k => k.endsWith('.rs'));
+  const ordered = [
+    ...(rsNames.includes(preferredFile) ? [preferredFile] : []),
+    ...rsNames.filter(k => k !== preferredFile),
+  ];
+  // Pass 1: exact `id: "..."` match across all files so shared components jump to their defining file!
+  if (node.id) {
+    const escaped = node.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`\\bid\\s*:\\s*"${escaped}"`);
+    for (const file of ordered) {
+      const idx = (files[file] || '').split('\n').findIndex(l => re.test(l));
+      if (idx >= 0) return { file, line: idx + 1 };
+    }
+  }
+  // Pass 2: exact static string literal match across all files
+  if (node.text && node.text.length >= 1) {
+    for (const file of ordered) {
+      const idx = (files[file] || '').split('\n').findIndex(l => l.includes(`"${node.text}"`));
+      if (idx >= 0) return { file, line: idx + 1 };
+    }
+  }
+  // Pass 3: full heuristic search in each file
+  for (const file of ordered) {
+    const line = findSourceLineForWidget(files[file], node, allNodes);
+    if (line) return { file, line };
+  }
+  return null;
+}
+
+/**
  * Extract local `enum Name { A, B, C }` definitions from Rust source
  * so the Live State Inspector can render named enum variant pills instead of `#0/#1`.
  */
@@ -1691,7 +1874,9 @@ export function decodeShareHash(hash) {
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const parsed = JSON.parse(new TextDecoder().decode(bytes));
-    if (parsed && typeof parsed.code === 'string') return parsed;
+    if (parsed && (typeof parsed.code === 'string' || (parsed.files && typeof parsed.files === 'object'))) {
+      return parsed;
+    }
   } catch {
     return null;
   }
