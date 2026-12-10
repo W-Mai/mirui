@@ -2,6 +2,7 @@
 /.vitepress/cache/
 /.vitepress/dist/
 /public/play/
+/public/play-vm/
 /examples/first-app/dist/
 /examples/first-app/task-list.mirui
 /task-list.mirui
