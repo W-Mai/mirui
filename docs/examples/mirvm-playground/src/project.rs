@@ -407,3 +407,224 @@ pub fn parse_files_json(raw: &str) -> Result<BTreeMap<String, String>, String> {
     }
     Ok(map)
 }
+
+#[derive(Clone, Debug)]
+pub struct MirxChunkSummary {
+    pub tag: String,
+    pub bytes: usize,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct MirxInspectInfo {
+    pub valid: bool,
+    pub error: Option<String>,
+    pub bytes: usize,
+    pub detected_kind: Option<String>,
+    pub summary: String,
+    pub chunks: Vec<MirxChunkSummary>,
+}
+
+/// Inspect any `.mirx` container byte slice dynamically using `mirx::Reader`
+/// and known chunk descriptors (never hardcoded per preset).
+pub fn inspect_mirx_bytes(bytes: &[u8]) -> MirxInspectInfo {
+    use mirx::reader::PayloadLimits;
+    use mirx::{ChunkType, Reader};
+
+    let reader = match Reader::open(bytes) {
+        Ok(r) => r,
+        Err(err) => {
+            return MirxInspectInfo {
+                valid: false,
+                error: Some(format!("{err:?}")),
+                bytes: bytes.len(),
+                detected_kind: None,
+                summary: format!("invalid .mirx ({} B)", bytes.len()),
+                chunks: Vec::new(),
+            };
+        }
+    };
+
+    let limits = &PayloadLimits::HOST;
+    let mut chunks = Vec::new();
+    let mut detected_kind: Option<String> = None;
+    let mut summary_parts: Vec<String> = Vec::new();
+
+    for chunk in reader.chunks() {
+        let ty = chunk.chunk_type();
+        let payload_len = chunk.payload().len();
+        let (tag, detail) = if ty == ChunkType::IMAGE {
+            if detected_kind.is_none() {
+                detected_kind = Some("image".into());
+            }
+            let detail = match chunk.image() {
+                Ok(Some(img)) => {
+                    let surf = img.surface();
+                    let layout = format_sample_layout(surf.sample_layout());
+                    let s = format!("{}×{} {layout}", surf.width(), surf.height());
+                    summary_parts.push(format!("IMAGE {s}"));
+                    s
+                }
+                _ => String::from("image"),
+            };
+            ("IMAGE".to_string(), detail)
+        } else if ty == mirui_sprite_stack::format::CHUNK_TYPE {
+            detected_kind = Some("sprite-stack".into());
+            let detail = match mirui_sprite_stack::format::StackDescriptor::from_reader(&reader) {
+                Ok(desc) => {
+                    let (cw, ch) = desc.canvas();
+                    let layers = desc.layers().len();
+                    let s = format!("{layers} layers · {cw}×{ch}");
+                    summary_parts.insert(0, format!("SpriteStack {s}"));
+                    s
+                }
+                Err(_) => String::from("sprite-stack descriptor"),
+            };
+            ("SSTK".to_string(), detail)
+        } else if ty == mirui_sprite_stack::format::lod::CHUNK_TYPE {
+            ("SLOD".to_string(), format!("{payload_len} B prebaked LOD"))
+        } else if ty == ChunkType::FRAMES {
+            if detected_kind.is_none() {
+                detected_kind = Some("frames".into());
+            }
+            let detail = match chunk.frames(limits) {
+                Ok(Some(frames)) => {
+                    let surf = frames.surface();
+                    let s = format!(
+                        "{}×{} · {} frames",
+                        surf.width(),
+                        surf.height(),
+                        frames.sequence().frame_count()
+                    );
+                    summary_parts.push(format!("FRAMES {s}"));
+                    s
+                }
+                _ => String::from("frames"),
+            };
+            ("FRAMES".to_string(), detail)
+        } else if ty == ChunkType::FONT {
+            if detected_kind.is_none() {
+                detected_kind = Some("font".into());
+            }
+            summary_parts.push(String::from("FONT"));
+            ("FONT".to_string(), format!("{payload_len} B"))
+        } else if ty == ChunkType::VECTOR {
+            if detected_kind.is_none() {
+                detected_kind = Some("vector".into());
+            }
+            summary_parts.push(String::from("VECTOR"));
+            ("VECTOR".to_string(), format!("{payload_len} B"))
+        } else if ty == ChunkType::PALETTE {
+            let detail = match chunk.palette(limits) {
+                Ok(Some(pal)) => format!("{} colors", pal.len()),
+                _ => format!("{payload_len} B"),
+            };
+            ("PALETTE".to_string(), detail)
+        } else if ty == ChunkType::META {
+            ("META".to_string(), format!("{payload_len} B"))
+        } else if ty == ChunkType::MODULE {
+            if detected_kind.is_none() {
+                detected_kind = Some("module".into());
+            }
+            summary_parts.push(String::from("MRVM"));
+            ("MRVM".to_string(), format!("{payload_len} B"))
+        } else {
+            let raw = ty.raw();
+            (format!("0x{raw:04X}"), format!("{payload_len} B"))
+        };
+        chunks.push(MirxChunkSummary {
+            tag,
+            bytes: payload_len,
+            detail,
+        });
+    }
+
+    let summary = if summary_parts.is_empty() {
+        format!("MIRX container ({} chunks)", chunks.len())
+    } else {
+        summary_parts.join(" · ")
+    };
+
+    MirxInspectInfo {
+        valid: true,
+        error: None,
+        bytes: bytes.len(),
+        detected_kind,
+        summary,
+        chunks,
+    }
+}
+
+pub fn summarize_mirx_bytes(bytes: &[u8]) -> String {
+    inspect_mirx_bytes(bytes).summary
+}
+
+fn format_sample_layout(layout: mirx::image::SampleLayout) -> String {
+    if let Some(fmt) = layout.color_format() {
+        return format!("{fmt:?}");
+    }
+    match layout {
+        mirx::image::SampleLayout::I420 => "I420".into(),
+        mirx::image::SampleLayout::YV12 => "YV12".into(),
+        mirx::image::SampleLayout::NV12 => "NV12".into(),
+        mirx::image::SampleLayout::NV21 => "NV21".into(),
+        mirx::image::SampleLayout::P010 => "P010".into(),
+        mirx::image::SampleLayout::P016 => "P016".into(),
+        other => format!("0x{:04X}", other.raw()),
+    }
+}
+
+impl MirxInspectInfo {
+    pub fn to_json(&self) -> String {
+        use core::fmt::Write;
+        let mut out = String::with_capacity(256);
+        let _ = write!(
+            out,
+            "{{\"valid\":{},\"bytes\":{},\"error\":",
+            self.valid, self.bytes
+        );
+        match &self.error {
+            Some(err) => push_json_str(&mut out, err),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"detected_kind\":");
+        match &self.detected_kind {
+            Some(kind) => push_json_str(&mut out, kind),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"summary\":");
+        push_json_str(&mut out, &self.summary);
+        out.push_str(",\"chunks\":[");
+        for (i, c) in self.chunks.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"tag\":");
+            push_json_str(&mut out, &c.tag);
+            let _ = write!(out, ",\"bytes\":{},\"detail\":", c.bytes);
+            push_json_str(&mut out, &c.detail);
+            out.push('}');
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
+fn push_json_str(out: &mut String, s: &str) {
+    use core::fmt::Write;
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}

@@ -126,7 +126,7 @@ impl MirvmPlayground {
         Ok(out)
     }
 
-    /// Compile any MirUI module source and render its first `#[preview]` into `[w_lo, w_hi, h_lo, h_hi, rgba...]`
+    /// Compile any mirui module source and render its first `#[preview]` into `[w_lo, w_hi, h_lo, h_hi, rgba...]`
     /// for real-pixel card thumbnails in the centered Studio Project & Example gallery modal.
     pub fn render_source_thumbnail(source: &str, bundle_theme: &str) -> Result<Vec<u8>, JsError> {
         let compiled = crate::playground_compiler()
@@ -154,13 +154,66 @@ impl MirvmPlayground {
             ext_assets,
             ..
         } = crate::compile_project_files(&files).map_err(|(e, _)| JsError::new(&e))?;
+        let empty_assets = std::collections::BTreeMap::new();
         let (mirx, _) = crate::package_bundle_with_ext(
             compiled.mrvm_bytes,
             BundleTheme::parse(bundle_theme),
             &ext_assets,
+            &empty_assets,
         )
         .map_err(|e| JsError::new(&e))?;
         let (w, h, rgba) = render_preview_variant_rgba(&mirx, 0).map_err(|e| JsError::new(&e))?;
+        let mut out = Vec::with_capacity(4 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        Ok(out)
+    }
+
+    /// Upload or replace a binary `.mirx` asset in the active virtual project.
+    pub fn put_virtual_asset(&mut self, path: &str, bytes: &[u8]) -> Result<(), JsError> {
+        self.host
+            .put_virtual_asset(path, bytes.to_vec())
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Remove a previously uploaded binary `.mirx` asset from the active virtual project.
+    pub fn remove_virtual_asset(&mut self, path: &str) -> bool {
+        self.host.remove_virtual_asset(path)
+    }
+
+    /// Clear all uploaded virtual assets (called when switching projects or presets).
+    pub fn clear_virtual_assets(&mut self) {
+        self.host.clear_virtual_assets();
+    }
+
+    /// Inspect any raw `.mirx` byte slice and return structured JSON metadata (chunks, kind, summary).
+    pub fn inspect_mirx_asset_json(bytes: &[u8]) -> String {
+        crate::project::inspect_mirx_bytes(bytes).to_json()
+    }
+
+    /// Inspect a `.mirx` asset by virtual project path (uploaded or built-in preset asset).
+    pub fn inspect_project_asset_json(&self, path: &str) -> String {
+        self.host.inspect_project_asset_json(path)
+    }
+
+    /// Render a real-pixel preview thumbnail `[w_lo, w_hi, h_lo, h_hi, rgba...]` for raw `.mirx` bytes.
+    pub fn render_mirx_asset_preview(bytes: &[u8]) -> Result<Vec<u8>, JsError> {
+        let (w, h, rgba) =
+            crate::render_mirx_asset_preview_rgba(bytes).map_err(|e| JsError::new(&e))?;
+        let mut out = Vec::with_capacity(4 + rgba.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&rgba);
+        Ok(out)
+    }
+
+    /// Render a real-pixel preview thumbnail `[w_lo, w_hi, h_lo, h_hi, rgba...]` for a virtual project asset path.
+    pub fn render_project_asset_preview(&self, path: &str) -> Result<Vec<u8>, JsError> {
+        let (w, h, rgba) = self
+            .host
+            .render_project_asset_preview(path)
+            .map_err(|e| JsError::new(&e))?;
         let mut out = Vec::with_capacity(4 + rgba.len());
         out.extend_from_slice(&w.to_le_bytes());
         out.extend_from_slice(&h.to_le_bytes());

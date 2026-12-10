@@ -196,11 +196,156 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
     pkg.encode_mirx().map_err(|err| err.to_string())
 }
 
-pub(crate) fn resolve_builtin_ext_asset(path: &str) -> Option<(&'static [u8], &'static str)> {
-    match path.trim_start_matches("./") {
-        "assets/jet.mirx" | "jet.mirx" => Some((JET_MIRX, "2.5D voxel fighter (.mirx)")),
+pub(crate) fn normalize_asset_path(path: &str) -> String {
+    path.trim()
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_owned()
+}
+
+pub(crate) fn resolve_asset_bytes<'a>(
+    path: &str,
+    virtual_assets: &'a BTreeMap<String, Vec<u8>>,
+) -> Option<&'a [u8]> {
+    let norm = normalize_asset_path(path);
+    if let Some(bytes) = virtual_assets.get(&norm) {
+        return Some(bytes.as_slice());
+    }
+    if let Some(stripped) = norm.strip_prefix("assets/")
+        && let Some(bytes) = virtual_assets.get(stripped)
+    {
+        return Some(bytes.as_slice());
+    }
+    match norm.as_str() {
+        "assets/jet.mirx" | "jet.mirx" => Some(JET_MIRX),
         _ => None,
     }
+}
+
+/// Render a real-pixel preview thumbnail `(w, h, rgba)` for any `.mirx` asset
+/// (SpriteStack renders a 3/4 angled 2.5D view; standard IMAGE renders its pixels).
+pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>), String> {
+    // 1. SpriteStack .mirx -> render angled 2.5D preview via `SpriteStack` widget
+    if let Ok(asset) =
+        mirui_sprite_stack::SpriteStackAsset::from_mirx_owned(Rc::<[u8]>::from(bytes))
+    {
+        let (cw, ch) = asset.descriptor().canvas();
+        let max_dim = cw.max(ch).max(1) as i32;
+        let layers = asset.descriptor().layers().len().max(1) as i32;
+        let extent = max_dim + layers / 2;
+        let scale_num = (96 * 256 / extent.max(1)).clamp(256, 4 * 256);
+        let scale = Fixed::from_bits(scale_num);
+
+        let w: u16 = 160;
+        let h: u16 = 120;
+        let mut app = App::headless(w, h);
+        app.with_default_widgets();
+        app.with_offscreen_pool_budget(2 * 1024 * 1024);
+        app.add_plugin(SpriteStackPlugin);
+        let handle = mirui::core::cache::Handle::new(asset);
+
+        #[compose]
+        fn asset_card(
+            handle: mirui::core::cache::Handle<mirui_sprite_stack::SpriteStackAsset>,
+            scale: Fixed,
+        ) -> Entity {
+            use mirui_sprite_stack::SpriteStack;
+            ui! {
+                SpriteStack (
+                    asset: handle,
+                    yaw: 34,
+                    pitch: 24,
+                    scale: scale,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    bg_color: Color::rgb(17, 22, 31)
+                )
+            }
+        }
+
+        let root = app.spawn_root().id();
+        app.compose(root, asset_card(handle, scale));
+        app.step();
+        let _ = app.render_dirty();
+        let snap = app
+            .snapshot()
+            .map_err(|e| format!("snapshot failed: {e:?}"))?
+            .ok_or_else(|| "no snapshot available".to_owned())?;
+        let view = snap
+            .pixels()
+            .map_err(|e| format!("pixels failed: {e:?}"))?
+            .ok_or_else(|| "no pixels".to_owned())?;
+        let stride = view.stride();
+        let raw = view.bytes();
+        let mut rgba = Vec::with_capacity(usize::from(w) * usize::from(h) * 4);
+        for y in 0..usize::from(h) {
+            let start = y * stride;
+            rgba.extend_from_slice(&raw[start..start + usize::from(w) * 4]);
+        }
+        return Ok((w, h, rgba));
+    }
+
+    // 2. Standard IMAGE .mirx -> decode owned texture and render centered inside 160×120 preview
+    if let Ok(reader) = mirx::Reader::open(bytes)
+        && let Some(chunk) = reader
+            .chunks()
+            .find(|c| c.chunk_type() == mirx::ChunkType::IMAGE)
+        && let Ok(Some(image_ref)) = chunk.image()
+        && let Ok(tex) = mirui::render::texture::Texture::from_mirx_image_owned(
+            image_ref,
+            mirui::render::texture::MirxTextureOptions::default(),
+        )
+    {
+        let w: u16 = 160;
+        let h: u16 = 120;
+        let mut app = App::headless(w, h);
+        app.with_default_widgets();
+        let src = mirui::ui::widgets::ImageSource::Handle(mirui::core::cache::Handle::new(tex));
+
+        #[compose]
+        fn img_card(src: mirui::ui::widgets::ImageSource) -> Entity {
+            use mirui::ui::widgets::Image;
+            ui! {
+                Column (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    padding: 12,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center,
+                    bg_color: Color::rgb(17, 22, 31)
+                ) {
+                    Image (
+                        src: src,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    )
+                }
+            }
+        }
+
+        let root = app.spawn_root().id();
+        app.compose(root, img_card(src));
+        app.step();
+        let _ = app.render_dirty();
+        let snap = app
+            .snapshot()
+            .map_err(|e| format!("snapshot failed: {e:?}"))?
+            .ok_or_else(|| "no snapshot available".to_owned())?;
+        let view = snap
+            .pixels()
+            .map_err(|e| format!("pixels failed: {e:?}"))?
+            .ok_or_else(|| "no pixels".to_owned())?;
+        let stride = view.stride();
+        let raw = view.bytes();
+        let mut rgba = Vec::with_capacity(usize::from(w) * usize::from(h) * 4);
+        for y in 0..usize::from(h) {
+            let start = y * stride;
+            rgba.extend_from_slice(&raw[start..start + usize::from(w) * 4]);
+        }
+        return Ok((w, h, rgba));
+    }
+
+    Err("asset has no previewable SpriteStack or IMAGE chunk".into())
 }
 
 pub(crate) struct CompiledProject {
@@ -282,6 +427,7 @@ pub(crate) fn package_bundle_with_ext(
     mrvm_bytes: Vec<u8>,
     theme: BundleTheme,
     ext_assets: &[project::VirtualExtAsset],
+    virtual_assets: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(Vec<u8>, Vec<MirxAssetInfo>), String> {
     if ext_assets.is_empty() {
         let bytes = package_bundle(mrvm_bytes, theme)?;
@@ -347,17 +493,18 @@ pub(crate) fn package_bundle_with_ext(
     };
     let mut infos = bundle_assets_for_theme(base_theme);
     for ext in ext_assets {
-        let Some((bytes, detail)) = resolve_builtin_ext_asset(&ext.mirx) else {
+        let Some(bytes) = resolve_asset_bytes(&ext.mirx, virtual_assets) else {
             return Err(format!(
-                "unknown bundled asset path `{}` in mirvm.toml (available: assets/jet.mirx)",
+                "missing bundled asset `{}` declared in mirvm.toml — upload it into assets/ or fix the path",
                 ext.mirx
             ));
         };
+        let summary = project::summarize_mirx_bytes(bytes);
         pkg = pkg.with_ext_asset(ext.kind.clone(), ext.name.clone(), bytes);
         infos.push(MirxAssetInfo {
-            kind: "sprite-stack",
+            kind: ext.kind.clone(),
             name: ext.name.clone(),
-            detail: format!("{} ({})", detail, ext.mirx),
+            detail: format!("{summary} ({})", ext.mirx),
             bytes: bytes.len(),
         });
     }
@@ -425,7 +572,7 @@ impl ScheduleCounts {
 
 #[derive(Clone, Debug)]
 pub struct MirxAssetInfo {
-    pub kind: &'static str,
+    pub kind: String,
     pub name: String,
     pub detail: String,
     pub bytes: usize,
@@ -436,25 +583,25 @@ fn bundle_assets_for_theme(theme: BundleTheme) -> Vec<MirxAssetInfo> {
         BundleTheme::Minimal => Vec::new(),
         BundleTheme::Telemetry => vec![
             MirxAssetInfo {
-                kind: "font",
+                kind: "font".into(),
                 name: "hud_mono".into(),
                 detail: "8px bitmap (.mirx)".into(),
                 bytes: BUNDLE_MONO_MIRX.len(),
             },
             MirxAssetInfo {
-                kind: "image",
+                kind: "image".into(),
                 name: "emblem_img".into(),
                 detail: "24x24 RGBA8888".into(),
                 bytes: 24 * 24 * 4,
             },
             MirxAssetInfo {
-                kind: "vector",
+                kind: "vector".into(),
                 name: "bolt_vec".into(),
                 detail: "SVG path (6 cmds)".into(),
                 bytes: 96,
             },
             MirxAssetInfo {
-                kind: "i18n",
+                kind: "i18n".into(),
                 name: "en-US / zh-CN".into(),
                 detail: "hud.banner, bundle.tag".into(),
                 bytes: 128,
@@ -462,60 +609,60 @@ fn bundle_assets_for_theme(theme: BundleTheme) -> Vec<MirxAssetInfo> {
         ],
         BundleTheme::TrackHud => vec![
             MirxAssetInfo {
-                kind: "font",
+                kind: "font".into(),
                 name: "hud_mono".into(),
                 detail: "8px bitmap (.mirx)".into(),
                 bytes: BUNDLE_MONO_MIRX.len(),
             },
             MirxAssetInfo {
-                kind: "image",
+                kind: "image".into(),
                 name: "track_emblem".into(),
                 detail: "24x24 RGBA8888".into(),
                 bytes: 24 * 24 * 4,
             },
             MirxAssetInfo {
-                kind: "vector",
+                kind: "vector".into(),
                 name: "bolt_vec".into(),
                 detail: "Apex crest vector".into(),
                 bytes: 128,
             },
             MirxAssetInfo {
-                kind: "i18n",
+                kind: "i18n".into(),
                 name: "en-US / zh-CN".into(),
                 detail: "track.banner, bundle.tag".into(),
                 bytes: 128,
             },
         ],
         BundleTheme::EcsLab => vec![MirxAssetInfo {
-            kind: "i18n",
+            kind: "i18n".into(),
             name: "en-US / zh-CN".into(),
             detail: "ecs.title, ecs.beat, ecs.caption, ecs.pulse".into(),
             bytes: 192,
         }],
         BundleTheme::Nearby => vec![MirxAssetInfo {
-            kind: "font",
+            kind: "font".into(),
             name: "nearby_pixel".into(),
             detail: "12px pixel font (.mirx)".into(),
             bytes: NEARBY_PIXEL_MIRX.len(),
         }],
         BundleTheme::MotionLab => vec![
             MirxAssetInfo {
-                kind: "frames",
+                kind: "frames".into(),
                 name: "pulse_frames".into(),
                 detail: "8x8 RGBA x 4 frames @ 120ms".into(),
                 bytes: 8 * 8 * 4 * 4,
             },
             MirxAssetInfo {
-                kind: "i18n",
+                kind: "i18n".into(),
                 name: "en-US / zh-CN".into(),
                 detail: "motion.title, motion.toggle, motion.alert".into(),
                 bytes: 160,
             },
         ],
         BundleTheme::Flight => vec![MirxAssetInfo {
-            kind: "sprite-stack",
+            kind: "sprite-stack".into(),
             name: "jet".into(),
-            detail: "2.5D voxel fighter (.mirx)".into(),
+            detail: project::summarize_mirx_bytes(JET_MIRX),
             bytes: JET_MIRX.len(),
         }],
     }
@@ -647,7 +794,7 @@ impl CompileReport {
                 out.push(',');
             }
             out.push_str("{\"kind\":");
-            push_json_str(&mut out, a.kind);
+            push_json_str(&mut out, &a.kind);
             out.push_str(",\"name\":");
             push_json_str(&mut out, &a.name);
             out.push_str(",\"detail\":");
@@ -735,6 +882,7 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
     last_frame_us: u32,
     base_theme: Option<mirui::ui::Theme>,
     token_overrides: Vec<(String, Color)>,
+    virtual_assets: BTreeMap<String, Vec<u8>>,
 }
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
@@ -858,6 +1006,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             last_frame_us: 0,
             base_theme: None,
             token_overrides: Vec::new(),
+            virtual_assets: BTreeMap::new(),
         };
         if let Some(Ok(id)) = initial_outcome {
             host.last_report.schedule = host.sync_loaded_schedule(id)?;
@@ -868,6 +1017,52 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
     pub fn failed_report_public(&self, error: String, elapsed_ms: f64) -> CompileReport {
         self.failed_report(error, Vec::new(), elapsed_ms)
+    }
+
+    pub fn put_virtual_asset(&mut self, path: &str, bytes: Vec<u8>) -> Result<(), String> {
+        const MAX_VIRTUAL_ASSET_BYTES: usize = 512 * 1024;
+        if bytes.len() > MAX_VIRTUAL_ASSET_BYTES {
+            return Err(format!(
+                "asset `{path}` exceeds the {} KB bundled asset limit",
+                MAX_VIRTUAL_ASSET_BYTES / 1024
+            ));
+        }
+        let norm = normalize_asset_path(path);
+        if norm.is_empty() {
+            return Err("asset path must not be empty".into());
+        }
+        self.virtual_assets.insert(norm, bytes);
+        Ok(())
+    }
+
+    pub fn remove_virtual_asset(&mut self, path: &str) -> bool {
+        let norm = normalize_asset_path(path);
+        self.virtual_assets.remove(&norm).is_some()
+    }
+
+    pub fn clear_virtual_assets(&mut self) {
+        self.virtual_assets.clear();
+    }
+
+    pub fn inspect_project_asset_json(&self, path: &str) -> String {
+        match resolve_asset_bytes(path, &self.virtual_assets) {
+            Some(bytes) => project::inspect_mirx_bytes(bytes).to_json(),
+            None => project::MirxInspectInfo {
+                valid: false,
+                error: Some(format!("asset `{path}` not found in project")),
+                bytes: 0,
+                detected_kind: None,
+                summary: format!("missing asset `{path}`"),
+                chunks: Vec::new(),
+            }
+            .to_json(),
+        }
+    }
+
+    pub fn render_project_asset_preview(&self, path: &str) -> Result<(u16, u16, Vec<u8>), String> {
+        let bytes = resolve_asset_bytes(path, &self.virtual_assets)
+            .ok_or_else(|| format!("asset `{path}` not found in project"))?;
+        render_mirx_asset_preview_rgba(bytes)
     }
 
     pub fn initial_report(&self) -> &CompileReport {
@@ -963,11 +1158,15 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .map(|v| v.disassemble())
             .unwrap_or_default();
         let mrvm_len = compiled.mrvm_bytes.len();
-        let (mirx_vec, mirx_assets) =
-            match package_bundle_with_ext(compiled.mrvm_bytes, theme, &ext_assets) {
-                Ok(out) => out,
-                Err(err) => return self.failed_report(err, Vec::new(), elapsed_ms),
-            };
+        let (mirx_vec, mirx_assets) = match package_bundle_with_ext(
+            compiled.mrvm_bytes,
+            theme,
+            &ext_assets,
+            &self.virtual_assets,
+        ) {
+            Ok(out) => out,
+            Err(err) => return self.failed_report(err, Vec::new(), elapsed_ms),
+        };
         let mirx_bytes: Rc<[u8]> = Rc::from(mirx_vec.as_slice());
 
         let prev_target = self.active_target.clone();
@@ -3102,5 +3301,43 @@ mod tests {
         assert!(host.app.world.find_by_id("flight_deck").is_some());
         assert!(host.app.world.find_by_id("flight_viewport").is_some());
         assert!(host.app.world.find_by_id("pid_scope").is_some());
+
+        // Inspect built-in `assets/jet.mirx` dynamically via mirx::Reader (no hardcoded prose!)
+        let inspected = host.inspect_project_asset_json("assets/jet.mirx");
+        assert!(
+            inspected.contains("\"valid\":true")
+                && inspected.contains("\"detected_kind\":\"sprite-stack\"")
+                && inspected.contains("\"tag\":\"SSTK\"")
+                && inspected.contains("\"tag\":\"IMAGE\""),
+            "expected dynamic .mirx chunk inspection, got: {inspected}"
+        );
+        let (pw, ph, rgba) = host
+            .render_project_asset_preview("assets/jet.mirx")
+            .expect("SpriteStack asset preview thumbnail");
+        assert_eq!((pw, ph), (160, 120));
+        assert_eq!(rgba.len(), 160 * 120 * 4);
+
+        // Upload a custom binary asset path (`assets/wingman.mirx`) and reference it in mirvm.toml
+        host.put_virtual_asset("assets/wingman.mirx", JET_MIRX.to_vec())
+            .expect("put virtual asset");
+        let mut custom_files = files.clone();
+        custom_files.insert(
+            "mirvm.toml".into(),
+            files["mirvm.toml"].replace("assets/jet.mirx", "assets/wingman.mirx"),
+        );
+        let custom_rep = host.compile_and_reload_project(&custom_files, BundleTheme::Flight, 0.0);
+        assert!(
+            custom_rep.ok,
+            "uploaded custom .mirx asset must bundle cleanly: {:?}",
+            custom_rep.error
+        );
+        assert!(
+            custom_rep
+                .mirx_assets
+                .iter()
+                .any(|a| a.name == "jet" && a.detail.contains("assets/wingman.mirx")),
+            "expected custom asset path in mirx_assets: {:?}",
+            custom_rep.mirx_assets
+        );
     }
 }

@@ -48,7 +48,7 @@ pub fn panel(state: model!(State)) -> Entity {
             border: (ColorToken::Outline, 1),
             border_radius: 10,
         ) {
-            Text (font_size: 18, text_color: ColorToken::OnSurface, "Hello MirUI")
+            Text (font_size: 18, text_color: ColorToken::OnSurface, "Hello mirui")
             Text (font_size: 13, text_color: ColorToken::OnSurfaceVariant, \${ format_args!("Count: {}", state.count()) })
             Button (frame: (112, 34), border_radius: 8, "Tap me") on Tap {
                 state.inc();
