@@ -1044,6 +1044,15 @@ impl ModuleResourcesPlugin {
         self
     }
 
+    /// Register a standalone [`mirui::api::ModuleAsset`] decoder in `VmRuntime`'s
+    /// [`ModuleRegistry`] (matching [`VmRuntime::with_asset`]).
+    pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {
+        self.registry_configs.push(Box::new(|reg| {
+            reg.register_asset::<A>();
+        }));
+        self
+    }
+
     /// Watch a file on disk and automatically call `ResourceManager<Module>::reload(token)`
     /// whenever its modification timestamp or byte length changes.
     #[cfg(all(feature = "std", not(target_arch = "wasm32")))]

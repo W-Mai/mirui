@@ -24,6 +24,7 @@ use mirui::render::scene::{MirxColor, Paint, SceneOp};
 use mirui::types::Transform;
 use mirx::ChunkFlags;
 use mirx::document::{EditError, EncodeError, EncodeOptions};
+use mirx::extension::{Extension, Policy, Relocation};
 use mirx::font::{Font, FontView};
 use mirx::frames::{EncodedFrames, FramesView};
 use mirx::image::{ColorFormat, EncodedImageAsset, ImageAsset, ImageRef, ImageView, SurfaceView};
@@ -478,6 +479,10 @@ impl<'a> From<FramesView<'a>> for BundleFrames<'a> {
     }
 }
 
+/// Non-critical MIRX extension chunk storing one co-packaged module extension asset
+/// (`BundleAssetKind::Ext`, e.g. `"sprite-stack"` `.mirx` payload).
+pub const EXT_ASSET_CHUNK_TYPE: ChunkType = ChunkType::new(0x4D41).unwrap();
+
 #[derive(Debug)]
 enum PackagedAsset<'a> {
     Font {
@@ -503,6 +508,11 @@ enum PackagedAsset<'a> {
     Vector {
         name: String,
         vector: BundleVector<'a>,
+    },
+    Ext {
+        kind: String,
+        name: String,
+        bytes: Cow<'a, [u8]>,
     },
 }
 
@@ -629,6 +639,22 @@ impl<'a> ModulePackage<'a> {
         self.with_vector(name, path)
     }
 
+    /// Co-package an extension asset payload (e.g. a `"sprite-stack"` `.mirx` file)
+    /// decoded at load time by the matching [`mirui::api::ModuleAsset`] registered on `VmRuntime`.
+    pub fn with_ext_asset(
+        mut self,
+        kind: impl Into<String>,
+        name: impl Into<String>,
+        bytes: impl Into<Cow<'a, [u8]>>,
+    ) -> Self {
+        self.assets.push(PackagedAsset::Ext {
+            kind: kind.into(),
+            name: name.into(),
+            bytes: bytes.into(),
+        });
+        self
+    }
+
     /// Encode this module and all attached assets into a complete `.mirx` file
     /// with `ChunkType::MODULE` as its primary chunk.
     pub fn encode_mirx(self) -> Result<Vec<u8>, PackageError> {
@@ -651,22 +677,30 @@ impl<'a> ModulePackage<'a> {
         }
 
         // Chunk 0 is MODULE; subsequent chunks are numbered 1, 2, ... in push order.
-        let mut entries: Vec<(BundleAssetKind, &str, u16, u16)> = Vec::new();
+        let mut entries: Vec<(BundleAssetKind, &str, u16, u16, Option<&str>)> = Vec::new();
         let mut next_chunk_idx: u16 = 1;
         if !self.i18n_overlay.is_empty() {
-            entries.push((BundleAssetKind::I18n, "i18n_overlay", next_chunk_idx, 0));
+            entries.push((
+                BundleAssetKind::I18n,
+                "i18n_overlay",
+                next_chunk_idx,
+                0,
+                None,
+            ));
             next_chunk_idx = next_chunk_idx
                 .checked_add(1)
                 .ok_or(PackageError::Verify(VerifyError::InvalidSectionTable))?;
         }
         for asset in &self.assets {
-            let (kind, name, size_hint) = match asset {
+            let (kind, name, size_hint, ext_kind) = match asset {
                 PackagedAsset::Font {
                     name, size_hint, ..
-                } => (BundleAssetKind::Font, name.as_str(), *size_hint),
-                PackagedAsset::Image { name, .. } => (BundleAssetKind::Image, name.as_str(), 0),
+                } => (BundleAssetKind::Font, name.as_str(), *size_hint, None),
+                PackagedAsset::Image { name, .. } => {
+                    (BundleAssetKind::Image, name.as_str(), 0, None)
+                }
                 PackagedAsset::ImagePixels { name, .. } => {
-                    (BundleAssetKind::Image, name.as_str(), 0)
+                    (BundleAssetKind::Image, name.as_str(), 0, None)
                 }
                 PackagedAsset::Frames { name, frames } => {
                     let view = frames
@@ -681,13 +715,23 @@ impl<'a> ModulePackage<'a> {
                         &mut groups,
                     )
                     .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
-                    (BundleAssetKind::Frames, name.as_str(), 0)
+                    (BundleAssetKind::Frames, name.as_str(), 0, None)
                 }
-                PackagedAsset::Vector { name, .. } => (BundleAssetKind::Vector, name.as_str(), 0),
+                PackagedAsset::Vector { name, .. } => {
+                    (BundleAssetKind::Vector, name.as_str(), 0, None)
+                }
+                PackagedAsset::Ext { kind, name, .. } => {
+                    if kind.is_empty() {
+                        return Err(PackageError::InvalidAsset(String::from(
+                            "extension asset kind must be non-empty",
+                        )));
+                    }
+                    (BundleAssetKind::Ext, name.as_str(), 0, Some(kind.as_str()))
+                }
             };
-            if entries.iter().any(|(k, n, _, _)| {
+            if entries.iter().any(|(k, n, _, _, ek)| {
                 *n == name
-                    && (*k == kind
+                    && ((*k == kind && *ek == ext_kind)
                         || matches!(
                             (*k, kind),
                             (BundleAssetKind::Image, BundleAssetKind::Frames)
@@ -696,7 +740,7 @@ impl<'a> ModulePackage<'a> {
             }) {
                 return Err(PackageError::DuplicateAsset(String::from(name)));
             }
-            entries.push((kind, name, next_chunk_idx, size_hint));
+            entries.push((kind, name, next_chunk_idx, size_hint, ext_kind));
             next_chunk_idx = next_chunk_idx
                 .checked_add(1)
                 .ok_or(PackageError::Verify(VerifyError::InvalidSectionTable))?;
@@ -787,6 +831,11 @@ impl<'a> ModulePackage<'a> {
                         doc.push_vector_with_flags(&scene, vector.flags)?;
                     }
                 },
+                PackagedAsset::Ext { bytes, .. } => {
+                    let ext = Extension::borrowed(EXT_ASSET_CHUNK_TYPE, bytes.as_ref())
+                        .with_policy(Policy::infer().with_relocation(Relocation::AssumeRelocatable));
+                    doc.push_extension(ext)?;
+                }
             }
         }
 

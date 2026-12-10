@@ -17,24 +17,28 @@ import telemetryHudSource from '../../../docs/examples/mirvm-playground/src/pres
 const SHOWCASE_PRESETS = [
   {
     id: 'flight',
+    theme: 'flight',
     label: { en: 'Flight PID', zh: '飞控 PID' },
     file: 'flight_pid.rs',
     source: flightPidSource,
   },
   {
     id: 'glass',
+    theme: 'minimal',
     label: { en: 'Glass 3D', zh: '玻璃 3D' },
     file: 'glass_theme.rs',
     source: glassThemeSource,
   },
   {
     id: 'orbit',
+    theme: 'minimal',
     label: { en: 'Orbit Canvas', zh: '轨道画布' },
     file: 'orbit_console.rs',
     source: orbitConsoleSource,
   },
   {
     id: 'telemetry',
+    theme: 'telemetry',
     label: { en: 'Telemetry HUD', zh: '遥测仪表' },
     file: 'telemetry_hud.rs',
     source: telemetryHudSource,
@@ -752,7 +756,7 @@ export function mountLandingLiveStudio(root, options = {}) {
     if (!playground) return;
     let report = null;
     try {
-      const raw = playground.compile_and_reload(currentSource, 'default');
+      const raw = playground.compile_and_reload(currentSource, currentPreset.theme || 'minimal');
       report = JSON.parse(raw);
     } catch (err) {
       compileError = String(err);

@@ -26,7 +26,7 @@ pub use raster::SolidStack;
 mod widget;
 
 #[cfg(feature = "widget")]
-pub use asset::{SpriteStackAsset, SpriteStackError, SpriteStackReaderExt};
+pub use asset::{SpriteStackAsset, SpriteStackAssets, SpriteStackError, SpriteStackReaderExt};
 #[cfg(feature = "widget")]
 pub use generated::{GeneratedError, GeneratedLevel, GeneratedStackAsset};
 #[cfg(feature = "widget")]
@@ -70,6 +70,7 @@ mod native_api {
         version = 1;
         types: [
             crate::asset::SpriteStackAsset,
+            crate::asset::SpriteStackAssets,
             crate::generated::GeneratedStackAsset,
             crate::geometry::Pose,
             crate::geometry::Geometry,
@@ -92,6 +93,7 @@ mod native_api {
             crate::visual::StackVisualInput,
         ];
         impls: [
+            crate::asset::SpriteStackAssets,
             crate::generated::GeneratedStackAsset,
             crate::geometry::Pose,
             crate::geometry::From_Handle_SpriteStackAsset_for_Geometry,
@@ -108,6 +110,9 @@ mod native_api {
             crate::visual::From_StackVisual_for_StackVisualInput,
             crate::visual::From_SampledVisual_for_StackVisualInput,
         ];
+        resources: [
+            crate::asset::SpriteStackAssets,
+        ];
         commands: [
             crate::stage::StageCommands,
         ];
@@ -118,6 +123,9 @@ mod native_api {
         models: [
             crate::stage::StackStage,
             crate::terrain::HeightField,
+        ];
+        assets: [
+            crate::asset::SpriteStackAsset,
         ];
     }
 }

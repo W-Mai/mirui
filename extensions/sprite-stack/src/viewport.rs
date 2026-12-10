@@ -324,6 +324,9 @@ fn content_attachment() -> View {
 pub struct SpriteStackPlugin;
 impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for SpriteStackPlugin {
     fn build(&mut self, app: &mut App<B, F>) {
+        if app.world.resource::<crate::SpriteStackAssets>().is_none() {
+            app.add_resource(crate::SpriteStackAssets::default());
+        }
         app.with_widget(crate::view())
             .with_widget(viewport())
             .with_widget(overlay_attachment::view())

@@ -257,21 +257,25 @@ struct ActiveMount {
 }
 
 struct ScopedAssets {
+    module_id: u32,
     i18n_layers: Vec<TranslationLayerId>,
     font_tokens: Vec<String>,
     image_tokens: Vec<String>,
     vector_assets: Vec<(String, Option<PathId>, Path)>,
     frames: Vec<(String, BundledPlayback)>,
+    ext_assets: Vec<(String, String, mirui::api::ModuleAssetVtable)>,
 }
 
 impl ScopedAssets {
-    fn new() -> Self {
+    fn new(module_id: ModuleId) -> Self {
         Self {
+            module_id: module_id.0,
             i18n_layers: Vec::new(),
             font_tokens: Vec::new(),
             image_tokens: Vec::new(),
             vector_assets: Vec::new(),
             frames: Vec::new(),
+            ext_assets: Vec::new(),
         }
     }
 
@@ -331,6 +335,17 @@ impl ScopedAssets {
             }
         } else {
             self.vector_assets.clear();
+        }
+        for (kind, name, vtable) in self.ext_assets.drain(..) {
+            let retained = keep.is_some_and(|k| {
+                k.module_id == self.module_id
+                    && k.ext_assets
+                        .iter()
+                        .any(|(ek, en, _)| ek == &kind && en == &name)
+            });
+            if !retained {
+                (vtable.unload)(world, self.module_id, &name);
+            }
         }
     }
 }
@@ -2485,13 +2500,21 @@ impl VmRuntime {
     }
 
     /// Register a crate's `#[mirui::native]` API (from `native_manifest!`).
-    /// Modules loaded afterwards link their `NativeCall` imports against it.
-    /// The `mirui` API is registered by [`VmRuntime::new`].
+    /// Modules loaded afterwards link their `NativeCall` imports against it
+    /// and automatically inherit any [`mirui::api::ModuleAsset`] decoders declared
+    /// in its manifest. The `mirui` API is registered by [`VmRuntime::new`].
     pub fn with_native_api<N: mirui::api::NativeApi>(
         mut self,
     ) -> Result<Self, crate::native::NativeLinkError> {
         self.registry.register_native::<N>()?;
         Ok(self)
+    }
+
+    /// Register a standalone [`mirui::api::ModuleAsset`] decoder for self-contained
+    /// `.mirx` extension assets (`BundleAssetKind::Ext`).
+    pub fn with_asset<A: mirui::api::ModuleAsset>(mut self) -> Self {
+        self.registry.register_asset::<A>();
+        self
     }
 
     /// Resolve a module's native imports to runtime thunk indices. Every
@@ -3539,7 +3562,7 @@ impl VmRuntime {
         let view = verify_module(module.mrvm_slice(), &self.limits)?;
         // Pre-decode all bundle assets BEFORE mutating any runtime or world state.
         let decoded_assets = if module.is_container() {
-            decode_bundle_assets(view, module.raw_bytes())?
+            decode_bundle_assets(view, module.raw_bytes(), &self.registry)?
         } else {
             Vec::new()
         };
@@ -3578,7 +3601,7 @@ impl VmRuntime {
             &crate::lang::model_list::CollectionSeed::empty(),
         );
 
-        let mut assets = ScopedAssets::new();
+        let mut assets = ScopedAssets::new(id);
         install_decoded_bundle_assets(
             world,
             decoded_assets,
@@ -3805,7 +3828,7 @@ impl VmRuntime {
 
         // 3. Pre-decode all bundle assets BEFORE mutating any world manager or live UI.
         let decoded_assets = if new_module.is_container() {
-            decode_bundle_assets(new_view, new_module.raw_bytes())?
+            decode_bundle_assets(new_view, new_module.raw_bytes(), &self.registry)?
         } else {
             Vec::new()
         };
@@ -3841,7 +3864,7 @@ impl VmRuntime {
             .collect();
 
         // 4. Commit decoded assets (old assets are unloaded only after remount succeeds).
-        let mut new_assets = ScopedAssets::new();
+        let mut new_assets = ScopedAssets::new(module_id);
         install_decoded_bundle_assets(
             world,
             decoded_assets,
@@ -6425,6 +6448,12 @@ enum DecodedBundleAsset {
         name: String,
         path: Path,
     },
+    Ext {
+        kind: String,
+        name: String,
+        vtable: mirui::api::ModuleAssetVtable,
+        value: alloc::boxed::Box<dyn core::any::Any>,
+    },
 }
 
 /// Maximum decoded pixel bytes permitted for a single bundled MIRX image
@@ -6436,11 +6465,18 @@ pub const MAX_BUNDLED_IMAGE_DECODED_BYTES: usize =
 /// during a single bundle preflight.
 pub const MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES: usize = 512 * 1024;
 
+/// Maximum raw byte length permitted for a single bundled extension asset.
+pub const MAX_BUNDLED_EXT_ASSET_BYTES: usize = 512 * 1024;
+
+/// Maximum cumulative raw byte length across all extension assets in one bundle.
+pub const MAX_BUNDLED_TOTAL_EXT_ASSET_BYTES: usize = 1024 * 1024;
+
 /// Pre-decode all co-packaged bundle assets before touching any `World` resource,
 /// ensuring atomic failure without corrupting existing fonts, textures, or i18n layers.
 fn decode_bundle_assets(
     view: ModuleView<'_>,
     container: &[u8],
+    registry: &ModuleRegistry,
 ) -> Result<Vec<DecodedBundleAsset>, VmError> {
     let count = view.bundle_asset_count();
     if count == 0 {
@@ -6449,6 +6485,7 @@ fn decode_bundle_assets(
     let reader = mirx::Reader::open(container).map_err(|_| VmError::Container)?;
     let mut decoded = Vec::with_capacity(usize::from(count));
     let mut cumulative_image_bytes: usize = 0;
+    let mut cumulative_ext_bytes: usize = 0;
 
     for idx in 0..count {
         let Some(entry) = view.get_bundle_asset(idx) else {
@@ -6546,6 +6583,29 @@ fn decode_bundle_assets(
                 decoded.push(DecodedBundleAsset::Vector {
                     name: String::from(name),
                     path: Path::from_owned(cmds),
+                });
+            }
+            BundleAssetKind::Ext => {
+                let ext_kind = view
+                    .get_str(entry.size_hint)
+                    .ok_or(VmError::AssetLoadFailed)?;
+                let vtable = registry
+                    .find_asset_vtable(ext_kind)
+                    .ok_or(VmError::AssetLoadFailed)?;
+                let payload = chunk.payload();
+                charge_bundled_image_bytes(
+                    payload.len(),
+                    &mut cumulative_ext_bytes,
+                    MAX_BUNDLED_EXT_ASSET_BYTES,
+                    MAX_BUNDLED_TOTAL_EXT_ASSET_BYTES,
+                )?;
+                let value =
+                    (vtable.decode)(Rc::from(payload)).map_err(|_| VmError::AssetLoadFailed)?;
+                decoded.push(DecodedBundleAsset::Ext {
+                    kind: String::from(ext_kind),
+                    name: String::from(name),
+                    vtable,
+                    value,
                 });
             }
         }
@@ -6805,6 +6865,15 @@ fn install_decoded_bundle_assets(
                     .resource_mut::<PathStore>()
                     .and_then(|store| store.insert(path.clone()).ok());
                 scoped.vector_assets.push((name, path_id, path));
+            }
+            DecodedBundleAsset::Ext {
+                kind,
+                name,
+                vtable,
+                value,
+            } => {
+                (vtable.install)(world, scoped.module_id, &name, value);
+                scoped.ext_assets.push((kind, name, vtable));
             }
         }
     }

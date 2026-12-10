@@ -4112,7 +4112,7 @@ impl Parse for Manifest {
                 }
                 "types" | "impls" | "fns" | "consts" | "resources" | "commands" | "events"
                 | "widgets" | "common_props" | "components" | "models" | "composes"
-                | "type_aliases" | "traits" => {
+                | "type_aliases" | "traits" | "assets" => {
                     input.parse::<Token![:]>()?;
                     let content;
                     syn::bracketed!(content in input);
@@ -4193,6 +4193,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let composes = markers("composes", "compose")?;
         let type_aliases = markers("type_aliases", "type_alias")?;
         let traits = markers("traits", "trait")?;
+        let assets = section("assets");
 
         let desc = |list: &[Type]| quote!(&[#(<#list as #p::NativeFragment>::DESC),*]);
         let types_d = desc(&types);
@@ -4375,6 +4376,9 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                         let mut out = ::mirui::__alloc::vec::Vec::new();
                         #(<#order as #p::NativeFragment>::push_thunks::<__A>(&mut out);)*
                         out
+                    }
+                    fn module_assets() -> &'static [#p::ModuleAssetVtable] {
+                        const { &[#(#p::module_asset_vtable::<#assets>()),*] }
                     }
                 }
             };

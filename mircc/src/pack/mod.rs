@@ -366,6 +366,17 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
         font_bufs.push((name.clone(), spec.size, bytes));
     }
 
+    let mut ext_bufs: Vec<(String, String, Vec<u8>)> =
+        Vec::with_capacity(manifest.assets.ext.len());
+    for (name, spec) in &manifest.assets.ext {
+        let full = resolve_rel(base_dir, &spec.mirx);
+        let bytes = std::fs::read(&full).map_err(|err| PackError::Io {
+            path: full,
+            message: err.to_string(),
+        })?;
+        ext_bufs.push((spec.kind.clone(), name.clone(), bytes));
+    }
+
     // 3. Open typed zero-copy MIRX views at the boundary and graft into ModulePackage.
     let mut pkg = ModulePackage::new(compiled.mrvm_bytes);
     let mut asset_count = 0usize;
@@ -387,6 +398,10 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     }
     for (name, size, bytes) in &font_bufs {
         pkg = pkg.with_font(name.clone(), *size, open_bundle_font(name, bytes)?);
+        asset_count += 1;
+    }
+    for (kind, name, bytes) in &ext_bufs {
+        pkg = pkg.with_ext_asset(kind.clone(), name.clone(), bytes.as_slice());
         asset_count += 1;
     }
 

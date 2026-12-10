@@ -11,14 +11,13 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent};
-use mirui_sprite_stack::SpriteStackApi;
+use mirui_sprite_stack::{SpriteStackApi, SpriteStackPlugin};
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module};
 use mirvm::{
     BundleFont, CapabilityMask, MirvmAppExt, ModelSlotId, Module, ModuleId, ModulePackage,
     ModuleResourcesPlugin, Val, VmRuntime, mount,
 };
 
-pub(crate) mod flight_stage;
 mod palette;
 pub mod presets;
 #[cfg(target_arch = "wasm32")]
@@ -28,7 +27,6 @@ pub(crate) fn playground_compiler() -> Compiler {
     Compiler::new()
         .with_module_name("playground")
         .with_api(SpriteStackApi::description())
-        .with_api(flight_stage::PlaygroundFlightApi::description())
 }
 
 const UI_FONT_MIRX: &[u8] = include_bytes!("../../../../src/gallery/demos/assets/ui_geist.mirx");
@@ -37,6 +35,7 @@ const FALLBACK_CJK_MIRX: &[u8] =
 const BUNDLE_MONO_MIRX: &[u8] = include_bytes!("../../../../src/render/font/assets/default.mirx");
 const NEARBY_PIXEL_MIRX: &[u8] =
     include_bytes!("../../../../src/gallery/demos/assets/nearby-menu.mirx");
+const JET_MIRX: &[u8] = include_bytes!("../../../../gallery/pixel-flight/assets/jet.mirx");
 
 static BOLT_PATH: VectorPath = path!("M 14 2 L 5 13 L 11 13 L 10 22 L 19 10 L 13 10 Z");
 static APEX_CREST_PATH: VectorPath = path!(
@@ -51,6 +50,7 @@ pub enum BundleTheme {
     MotionLab,
     EcsLab,
     Nearby,
+    Flight,
 }
 
 impl BundleTheme {
@@ -61,6 +61,7 @@ impl BundleTheme {
             "motion" => Self::MotionLab,
             "ecs" => Self::EcsLab,
             "nearby" => Self::Nearby,
+            "flight" => Self::Flight,
             "minimal" => Self::Minimal,
             _ => Self::Minimal,
         }
@@ -184,6 +185,9 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
                 .with_i18n(Locale::EnUs, "motion.alert", "Signal above threshold")
                 .with_i18n(Locale::ZhCn, "motion.alert", "信号已超过上限")
                 .with_frames("pulse_frames", frames)
+        }
+        BundleTheme::Flight => {
+            ModulePackage::new(mrvm_bytes).with_ext_asset("sprite-stack", "jet", JET_MIRX)
         }
     };
 
@@ -337,6 +341,12 @@ fn bundle_assets_for_theme(theme: BundleTheme) -> Vec<MirxAssetInfo> {
                 bytes: 160,
             },
         ],
+        BundleTheme::Flight => vec![MirxAssetInfo {
+            kind: "sprite-stack",
+            name: "jet".into(),
+            detail: "2.5D voxel fighter (.mirx)".into(),
+            bytes: JET_MIRX.len(),
+        }],
     }
 }
 
@@ -564,7 +574,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         fonts.add_static(FontToken::FALLBACK, fallback_font);
         app.with_fonts(fonts);
         app.add_resource(MonoClock::manual(0));
-        flight_stage::install_flight_stage(&mut app)?;
+        app.add_plugin(SpriteStackPlugin);
 
         let initial_out = playground_compiler()
             .compile_str(presets::TELEMETRY_HUD)
@@ -586,7 +596,6 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         app.add_plugin(
             ModuleResourcesPlugin::new()
                 .with_native_api::<SpriteStackApi>()
-                .with_native_api::<flight_stage::PlaygroundFlightApi>()
                 .with_byte_loader(move |token| {
                     if token != "playground" {
                         return None;
@@ -1708,7 +1717,6 @@ pub fn api_catalog_json() -> String {
     let apis = [
         mirui::api::Mirui::description(),
         SpriteStackApi::description(),
-        flight_stage::PlaygroundFlightApi::description(),
     ];
     let dark = palette::studio(true);
     let light = palette::studio(false);
@@ -1832,11 +1840,9 @@ pub fn render_preview_variant_rgba(
         app.with_fonts(fonts);
     }
     app.add_resource(MonoClock::manual(0));
-    flight_stage::install_flight_stage(&mut app)?;
+    app.add_plugin(SpriteStackPlugin);
     let vm_runtime = VmRuntime::new()
         .with_native_api::<SpriteStackApi>()
-        .map_err(|e| format!("{e:?}"))?
-        .with_native_api::<flight_stage::PlaygroundFlightApi>()
         .map_err(|e| format!("{e:?}"))?;
     app.add_resource(vm_runtime);
     if let Some(tag) = preview.locale.as_deref() {
@@ -2363,7 +2369,7 @@ mod tests {
             ),
             ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
             ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
-            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Minimal),
+            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Flight),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "{name}: {:?}", report.error);
@@ -2551,7 +2557,7 @@ mod tests {
             ),
             ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
             ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
-            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Minimal),
+            ("flight_pid", presets::FLIGHT_PID, BundleTheme::Flight),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "preset `{name}` failed: {:?}", report.error);

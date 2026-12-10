@@ -38,6 +38,15 @@ pub struct AssetsSection {
     pub fonts: BTreeMap<String, FontAssetSpec>,
     #[serde(default)]
     pub frames: BTreeMap<String, FramesAssetSpec>,
+    #[serde(default)]
+    pub ext: BTreeMap<String, ExtAssetSpec>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtAssetSpec {
+    pub kind: String,
+    pub mirx: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -158,10 +167,52 @@ impl Manifest {
             path: path.to_path_buf(),
             message: err.to_string(),
         })?;
-        let manifest: Self = toml::from_str(&text)
-            .map_err(|err| PackError::Manifest(format!("{}: {err}", path.display())))?;
+        Self::from_toml_str(&text, &path.display().to_string())
+    }
+
+    pub fn from_toml_str(text: &str, label: &str) -> Result<Self, PackError> {
+        let manifest: Self =
+            toml::from_str(text).map_err(|err| PackError::Manifest(format!("{label}: {err}")))?;
         manifest.validate()?;
         Ok(manifest)
+    }
+
+    /// Generate a read-only `assets.rs` constant module from this manifest's `[assets]` tables.
+    pub fn generate_assets_rs(&self) -> String {
+        let mut out = String::from(
+            "// Auto-generated from mirvm.toml — read-only typed asset name constants.\n",
+        );
+        let emit_group = |out: &mut String, mod_name: &str, names: &[&str]| {
+            if names.is_empty() {
+                return;
+            }
+            out.push_str(&format!("\npub mod {mod_name} {{\n"));
+            for &name in names {
+                let const_name = sanitize_const_ident(name);
+                out.push_str(&format!(
+                    "    pub const {const_name}: &str = {name:?};\n"
+                ));
+            }
+            out.push_str("}\n");
+        };
+        let images: Vec<&str> = self.assets.images.keys().map(String::as_str).collect();
+        let vectors: Vec<&str> = self.assets.vectors.keys().map(String::as_str).collect();
+        let fonts: Vec<&str> = self.assets.fonts.keys().map(String::as_str).collect();
+        let frames: Vec<&str> = self.assets.frames.keys().map(String::as_str).collect();
+        emit_group(&mut out, "images", &images);
+        emit_group(&mut out, "vectors", &vectors);
+        emit_group(&mut out, "fonts", &fonts);
+        emit_group(&mut out, "frames", &frames);
+
+        let mut ext_by_kind: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for (name, spec) in &self.assets.ext {
+            let group = sanitize_mod_ident(&spec.kind);
+            ext_by_kind.entry(group).or_default().push(name.as_str());
+        }
+        for (group, names) in &ext_by_kind {
+            emit_group(&mut out, group, names);
+        }
+        out
     }
 
     pub fn validate(&self) -> Result<(), PackError> {
@@ -180,6 +231,9 @@ impl Manifest {
             spec.validate(name)?;
         }
         for (name, spec) in &self.assets.fonts {
+            spec.validate(name)?;
+        }
+        for (name, spec) in &self.assets.ext {
             spec.validate(name)?;
         }
         Ok(())
@@ -472,4 +526,50 @@ fn flatten_json(
             path.display()
         ))),
     }
+}
+
+impl ExtAssetSpec {
+    fn validate(&self, name: &str) -> Result<(), PackError> {
+        if self.kind.trim().is_empty() {
+            return Err(PackError::Manifest(format!(
+                "ext asset `{name}` must specify a non-empty `kind`"
+            )));
+        }
+        if self.mirx.as_os_str().is_empty() {
+            return Err(PackError::Manifest(format!(
+                "ext asset `{name}` must specify a non-empty `mirx` path"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn sanitize_const_ident(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_uppercase());
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.as_bytes()[0].is_ascii_digit() {
+        out.insert(0, '_');
+    }
+    out
+}
+
+fn sanitize_mod_ident(kind: &str) -> String {
+    let mut out = String::with_capacity(kind.len());
+    for ch in kind.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.as_bytes()[0].is_ascii_digit() {
+        out.insert(0, '_');
+    }
+    out
 }

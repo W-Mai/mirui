@@ -73,6 +73,7 @@ pub struct ModuleRegistry {
     /// Exported `.mirx` compose entries indexed by `(module_namespace, export_name, provider)`.
     module_composes: Vec<(String, String, ModuleId)>,
     natives: crate::native::NativeRegistry,
+    module_assets: Vec<mirui::api::ModuleAssetVtable>,
 }
 
 impl ModuleRegistry {
@@ -136,11 +137,39 @@ impl ModuleRegistry {
         Ok(found)
     }
 
-    /// Register a crate's `#[mirui::native]` description and thunks.
+    /// Register a crate's `#[mirui::native]` description, thunks, and declared module assets.
     pub fn register_native<N: mirui::api::NativeApi>(
         &mut self,
     ) -> Result<(), crate::native::NativeLinkError> {
-        self.natives.register::<N>()
+        self.natives.register::<N>()?;
+        for &vtable in N::module_assets() {
+            self.register_asset_vtable(vtable);
+        }
+        Ok(())
+    }
+
+    /// Register one [`mirui::api::ModuleAsset`] decoder/lifecycle vtable.
+    pub fn register_asset<A: mirui::api::ModuleAsset>(&mut self) {
+        self.register_asset_vtable(mirui::api::module_asset_vtable::<A>());
+    }
+
+    pub fn register_asset_vtable(&mut self, vtable: mirui::api::ModuleAssetVtable) {
+        if let Some(slot) = self
+            .module_assets
+            .iter_mut()
+            .find(|entry| entry.kind == vtable.kind)
+        {
+            *slot = vtable;
+        } else {
+            self.module_assets.push(vtable);
+        }
+    }
+
+    pub fn find_asset_vtable(&self, kind: &str) -> Option<mirui::api::ModuleAssetVtable> {
+        self.module_assets
+            .iter()
+            .copied()
+            .find(|entry| entry.kind == kind)
     }
 
     /// Register a description with an explicit thunk table (tests and hosts

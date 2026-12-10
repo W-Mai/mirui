@@ -58,11 +58,70 @@ pub use route::{
     ApiEventHost, ApiEventOptions, ApiEventSource, ApiRoute, bind_event as __bind_event,
 };
 
+/// Extension asset type that can be co-packaged inside a self-contained `.mirx`
+/// dynamic module (`BundleAssetKind::Ext`) and loaded/unloaded atomically by `mirvm`.
+pub trait ModuleAsset: Sized + 'static {
+    /// Stable format tag matching `[assets.ext.<name>] kind = "..."` in `mirvm.toml`
+    /// (e.g. `"sprite-stack"`).
+    const KIND: &'static str;
+
+    /// Decode and validate raw asset bytes during bundle preflight before mutating `World`.
+    fn decode(bytes: alloc::rc::Rc<[u8]>) -> Result<Self, alloc::string::String>;
+
+    /// Install a preflight-decoded asset into `world` scoped to `module_id` and `name`.
+    fn install(world: &mut crate::ecs::World, module_id: u32, name: &str, asset: Self);
+
+    /// Unload a previously installed asset scoped to `module_id` and `name`.
+    fn unload(world: &mut crate::ecs::World, module_id: u32, name: &str);
+}
+
+/// Type-erased registration entry for a [`ModuleAsset`] (zero heap allocation).
+#[derive(Clone, Copy)]
+pub struct ModuleAssetVtable {
+    pub kind: &'static str,
+    pub decode: fn(
+        alloc::rc::Rc<[u8]>,
+    ) -> Result<alloc::boxed::Box<dyn core::any::Any>, alloc::string::String>,
+    pub install: fn(&mut crate::ecs::World, u32, &str, alloc::boxed::Box<dyn core::any::Any>),
+    pub unload: fn(&mut crate::ecs::World, u32, &str),
+}
+
+/// Construct a static [`ModuleAssetVtable`] for `A`.
+pub const fn module_asset_vtable<A: ModuleAsset>() -> ModuleAssetVtable {
+    fn decode<A: ModuleAsset>(
+        bytes: alloc::rc::Rc<[u8]>,
+    ) -> Result<alloc::boxed::Box<dyn core::any::Any>, alloc::string::String> {
+        A::decode(bytes).map(|asset| alloc::boxed::Box::new(asset) as alloc::boxed::Box<dyn core::any::Any>)
+    }
+    fn install<A: ModuleAsset>(
+        world: &mut crate::ecs::World,
+        module_id: u32,
+        name: &str,
+        asset: alloc::boxed::Box<dyn core::any::Any>,
+    ) {
+        if let Ok(asset) = asset.downcast::<A>() {
+            A::install(world, module_id, name, *asset);
+        }
+    }
+    fn unload<A: ModuleAsset>(world: &mut crate::ecs::World, module_id: u32, name: &str) {
+        A::unload(world, module_id, name);
+    }
+    ModuleAssetVtable {
+        kind: A::KIND,
+        decode: decode::<A>,
+        install: install::<A>,
+        unload: unload::<A>,
+    }
+}
+
 /// One crate's native API: its description and its thunk table in callable
 /// order. Implemented by [`native_manifest!`](crate::native_manifest).
 pub trait NativeApi {
     fn description() -> &'static ApiDescription;
     fn thunks<A: NativeAbi>() -> alloc::vec::Vec<Thunk<A>>;
+    fn module_assets() -> &'static [ModuleAssetVtable] {
+        &[]
+    }
 }
 
 /// Visits the APIs of the feature namespaces this build of mirui links (see

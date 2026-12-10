@@ -3,10 +3,9 @@ use mirui::prelude::*;
 use mirui::types::Color;
 use mirui::ui::{ComputedRect, IgnoreHitTest};
 use mirui::ui::widgets::{BackgroundBlur, Button, Canvas, Slider, Text};
-use mirui_playground::FlightAssets;
 use mirui_sprite_stack::{
-    Camera, HeightField, Pose, Resolution, StackStage, StackViewport, StackVisual, TerrainCell,
-    TerrainGrid,
+    Camera, HeightField, Pose, Resolution, SpriteStackAssets, StackStage, StackViewport,
+    StackVisual, TerrainCell, TerrainGrid,
 };
 
 // Cascaded Flight Control System (FCS-01):
@@ -396,7 +395,7 @@ fn flight_tick(state: model!(FlightDeck)) {
 #[system(order = Animation, export)]
 fn drive_flight(
     state: model!(FlightDeck),
-    assets: res!(FlightAssets),
+    stacks: res!(SpriteStackAssets),
     decks: query!(ComputedRect; with FlightDeckRoot;),
     terrains: query!(Entity, mut TerrainActor),
     jets: query!(Entity, mut JetActor),
@@ -427,10 +426,12 @@ fn drive_flight(
     };
     for (entity, actor) in jets {
         if !actor.mounted {
-            actor.mounted = true;
-            commands
-                .stage(&stage)
-                .attach(entity, StackVisual::new(assets.jet()).at(jet_pose));
+            if let Some(jet) = stacks.get("jet") {
+                actor.mounted = true;
+                commands
+                    .stage(&stage)
+                    .attach(entity, StackVisual::new(jet).at(jet_pose));
+            }
         } else {
             commands.stage(&stage).set_pose(entity, jet_pose);
         }

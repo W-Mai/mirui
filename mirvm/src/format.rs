@@ -1251,6 +1251,10 @@ pub enum BundleAssetKind {
     Vector = 2,
     I18n = 3,
     Frames = 4,
+    /// Extension module asset decoded by a registered [`mirui::api::ModuleAsset`].
+    /// Its `size_hint` field stores the string-pool index of the extension kind tag
+    /// (e.g. `"sprite-stack"`).
+    Ext = 5,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2130,6 +2134,7 @@ impl<'a> ModuleView<'a> {
             2 => BundleAssetKind::Vector,
             3 => BundleAssetKind::I18n,
             4 => BundleAssetKind::Frames,
+            5 => BundleAssetKind::Ext,
             _ => return None,
         };
         Some(BundleAssetEntry {
@@ -3930,6 +3935,11 @@ pub fn verify_module<'a>(
         }
         if asset.mirx_chunk_index == 0 {
             return Err(VerifyError::InvalidBundleAsset { index: i });
+        }
+        if asset.kind == BundleAssetKind::Ext && view.get_str(asset.size_hint).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: asset.size_hint,
+            });
         }
     }
 
@@ -5762,9 +5772,9 @@ impl ModuleBuilder {
 /// Append bundle asset directory entries to an existing verified `MRVM` binary,
 /// preserving all existing string indices, bytecode, models, imports, exports,
 /// format specs, and blueprints byte-for-byte.
-pub fn append_bundle_assets(
-    mrvm_bytes: &[u8],
-    additions: &[(BundleAssetKind, &str, u16, u16)],
+pub fn append_bundle_assets<'a>(
+    mrvm_bytes: &'a [u8],
+    additions: &[(BundleAssetKind, &'a str, u16, u16, Option<&'a str>)],
 ) -> Result<Vec<u8>, VerifyError> {
     let limits = VerifyLimits {
         allowed_capabilities: CapabilityMask::ALL,
@@ -5776,7 +5786,7 @@ pub fn append_bundle_assets(
     }
 
     let mut strings: Vec<&str> =
-        Vec::with_capacity(usize::from(view.string_count()) + additions.len());
+        Vec::with_capacity(usize::from(view.string_count()) + additions.len() * 2);
     for i in 0..view.string_count() {
         let s = view
             .get_str(i)
@@ -5791,32 +5801,44 @@ pub fn append_bundle_assets(
         return Err(VerifyError::InvalidSectionTable);
     }
 
-    let mut bundle_assets = Vec::with_capacity(view.bundle_assets.len() + additions.len() * 8);
-    bundle_assets.extend_from_slice(view.bundle_assets);
-
-    for &(kind, name, mirx_chunk_index, size_hint) in additions {
-        if mirx_chunk_index == 0 {
-            return Err(VerifyError::InvalidBundleAsset {
-                index: (bundle_assets.len() / 8) as u16,
-            });
-        }
-        let name_str_idx = if let Some(pos) = strings.iter().position(|existing| *existing == name)
-        {
-            u16::try_from(pos).map_err(|_| VerifyError::InvalidSectionTable)?
+    let mut intern = |text: &'a str| -> Result<u16, VerifyError> {
+        if let Some(pos) = strings.iter().position(|existing| *existing == text) {
+            u16::try_from(pos).map_err(|_| VerifyError::InvalidSectionTable)
         } else {
             // Reserve u16::MAX as the anonymous module_name sentinel.
             if strings.len() >= usize::from(u16::MAX) {
                 return Err(VerifyError::InvalidSectionTable);
             }
             let idx = strings.len() as u16;
-            strings.push(name);
-            idx
+            strings.push(text);
+            Ok(idx)
+        }
+    };
+
+    let mut bundle_assets = Vec::with_capacity(view.bundle_assets.len() + additions.len() * 8);
+    bundle_assets.extend_from_slice(view.bundle_assets);
+
+    for &(kind, name, mirx_chunk_index, size_hint, ext_kind) in additions {
+        if mirx_chunk_index == 0 {
+            return Err(VerifyError::InvalidBundleAsset {
+                index: (bundle_assets.len() / 8) as u16,
+            });
+        }
+        let name_str_idx = intern(name)?;
+        let aux = match (kind, ext_kind) {
+            (BundleAssetKind::Ext, Some(tag)) if !tag.is_empty() => intern(tag)?,
+            (BundleAssetKind::Ext, _) => {
+                return Err(VerifyError::InvalidBundleAsset {
+                    index: (bundle_assets.len() / 8) as u16,
+                });
+            }
+            _ => size_hint,
         };
         bundle_assets.push(kind as u8);
         bundle_assets.push(0);
         bundle_assets.extend_from_slice(&name_str_idx.to_le_bytes());
         bundle_assets.extend_from_slice(&mirx_chunk_index.to_le_bytes());
-        bundle_assets.extend_from_slice(&size_hint.to_le_bytes());
+        bundle_assets.extend_from_slice(&aux.to_le_bytes());
     }
 
     let capabilities = view.capabilities.union(CapabilityMask::BUNDLE_ASSETS);
@@ -6126,7 +6148,7 @@ mod blueprint_format_tests {
         let index = builder.add_const(val);
         let bytes = builder.encode();
         let bytes =
-            append_bundle_assets(&bytes, &[(BundleAssetKind::Image, "asset", 1, 0)]).unwrap();
+            append_bundle_assets(&bytes, &[(BundleAssetKind::Image, "asset", 1, 0, None)]).unwrap();
         let limits = VerifyLimits {
             allowed_capabilities: CapabilityMask::ALL,
             ..VerifyLimits::default()

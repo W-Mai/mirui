@@ -57,6 +57,28 @@ pub struct StackLods<'a> {
     stride: u8,
 }
 impl<'a> StackLods<'a> {
+    pub(crate) fn from_validated_parts(
+        payload: &'a [u8],
+        ramp_end: usize,
+        table_end: usize,
+        layers: u16,
+        stride: u8,
+    ) -> Self {
+        Self {
+            payload,
+            table: &payload[ramp_end..table_end],
+            ramps: &payload[HEADER..ramp_end],
+            layers,
+            stride,
+        }
+    }
+
+    pub(crate) fn parts(&self) -> (&'a [u8], usize, usize, u16, u8) {
+        let ramp_end = HEADER + self.ramps.len();
+        let table_end = ramp_end + self.table.len();
+        (self.payload, ramp_end, table_end, self.layers, self.stride)
+    }
+
     pub fn from_reader(
         reader: &Reader<'a>,
         stack: StackDescriptor<'a>,

@@ -618,7 +618,7 @@ fn draw_atlas<const STYLED: bool>(
     if !grid.intersects_band(&slice, [Fixed::ZERO, top], tile.color.clip) {
         return Ok(());
     }
-    if let Some((levels, palette)) = asset.levels
+    if let Some((levels, palette)) = asset.levels()
         && let Some(level) = (0..levels.len())
             .rev()
             .filter_map(|i| levels.level(i))
