@@ -103,7 +103,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     Image (src: "track_emblem", frame: 22)
                     Column (gap: 1) {
                         Text (font_size: 14, text_color: ColorToken::OnSurface, t!("track.banner"))
-                        Text (font_size: 10, text_color: ColorToken::Primary, "HOT-SWAPPED | STATE KEPT")
+                        Text (font_size: 10, text_color: ColorToken::Primary, "Track Telemetry · v2")
                     }
                 }
                 Row (
@@ -202,7 +202,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 
 #[preview(name = "Track · Dark", size = (440, 260), theme = "dark")]
-#[preview(name = "Track · Watch", size = (240, 240), theme = "dark")]
+#[preview(name = "Track · Compact", size = (240, 240), theme = "dark")]
 #[preview(name = "Track · Light", size = (440, 260), theme = "light")]
 pub fn hud_preview(state: model!(Telemetry)) -> Entity {
     ui! { panel(state) }

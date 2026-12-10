@@ -227,27 +227,17 @@ const PRESETS = [
     theme: 'telemetry',
     en: 'Telemetry HUD',
     zh: '遥测仪表盘',
-    descEn: '3 stacked #[preview] variants + live hot-swap to Track HUD',
-    descZh: '3 个叠加 #[preview] 变体 + 与赛道模式热替换保状态',
-    tipEn: 'Switch between the 3 stacked #[preview] tabs or open the State drawer below the canvas. Tap +400 RPM then switch to Track HUD: RPM survives.',
-    tipZh: '点上方 3 个 #[preview] 变体或展开画布下方 State 抽屉；先点几次 +400 RPM 再切到「赛道模式」，RPM 状态毫发无损。',
-    challengeEn: 'Raise RPM ≥ 6000 (tap or edit State drawer), then switch to Track HUD.',
-    challengeZh: '把 RPM 提到 6000 以上（点按钮或在下方 State 抽屉直改），再切到「赛道模式」。',
+    descEn: 'Live OTA module swap (v1 Street ⇄ v2 Track) preserving Telemetry::rpm, plus i18n & responsive layout',
+    descZh: 'v1 街道 ⇄ v2 赛道一键热替换保状态 · 含 i18n 与响应式容器布局',
+    tipEn: 'Tap +400 RPM a few times, then click v2 Track in the preview bar — the entire UI & code hot-swaps while Telemetry::rpm stays intact.',
+    tipZh: '先点几次 +400 RPM 提高转速，再点预览栏的「v2 赛道」一键热替换：整份源码与界面切换，而 Telemetry::rpm 状态纹丝不动。',
+    challengeEn: 'Raise RPM ≥ 6000, then hot-swap to v2 Track and watch RPM survive.',
+    challengeZh: '把 RPM 提到 6000 以上，再点「v2 赛道」体验热替换保状态。',
     code: sourceByName.TELEMETRY_HUD,
-  },
-  {
-    id: 'track',
-    category: 'hot-swap',
-    theme: 'track',
-    en: 'Track HUD (Hot-Swap)',
-    zh: '赛道模式（热替换保状态）',
-    descEn: 'Preserves Telemetry::rpm across module swap + Alt+Drag tuning',
-    descZh: '热切换并保留当前 Telemetry::rpm · 支持 Alt+拖拽调数值',
-    tipEn: 'Hot-swapped with live Telemetry::rpm preserved — hold Alt and drag any number, or click a ColorToken swatch to tune live.',
-    tipZh: '已热切换并保留 Telemetry::rpm — 按住 Alt 拖动任意数字，或点击代码中的色块实时调色。',
-    challengeEn: 'With auto-sync active, Alt+Drag any number (like border_radius or padding) to watch live repaint.',
-    challengeZh: '保持自动更新开启，按住 Alt 拖动任意数字（如 border_radius 或 padding）观察即时重绘。',
-    code: sourceByName.TRACK_HUD,
+    swapVariants: [
+      { id: 'v1', theme: 'telemetry', en: 'v1 Street', zh: 'v1 街道', code: sourceByName.TELEMETRY_HUD },
+      { id: 'v2', theme: 'track', en: 'v2 Track', zh: 'v2 赛道', code: sourceByName.TRACK_HUD },
+    ],
   },
   {
     id: 'counter',
@@ -511,6 +501,9 @@ const deletedUndo = ref(null); // { kind: 'text' | 'asset', path: string, conten
 let deletedUndoTimer;
 let dragDepth = 0;
 const pinnedPreviewIdx = ref(null);
+const activeSwapVariantId = ref('v1');
+const hotReloadNotice = ref(null); // { models: number, seq: number } | null
+let hotReloadNoticeTimer;
 const bundleTheme = ref(initialPresetObj.theme);
 const localeZh = ref(false);
 const status = ref('loading');
@@ -649,6 +642,11 @@ const activeProjectObj = computed(() =>
   activeProjectId.value ? (studioProjects.value.find(p => p.id === activeProjectId.value) || null) : null,
 );
 const currentPresetObj = computed(() => PRESETS.find(p => p.id === activePreset.value) || PRESETS[0]);
+const activeSwapVariants = computed(() => (
+  !activeProjectObj.value && !isCompact.value
+    ? (currentPresetObj.value?.swapVariants || [])
+    : []
+));
 const currentWorkspaceTitle = computed(() => {
   if (activeProjectObj.value) return activeProjectObj.value.name;
   return zh.value ? currentPresetObj.value.zh : currentPresetObj.value.en;
@@ -1758,6 +1756,7 @@ function draw() {
 function release() {
   generation++;
   clearTimeout(autoCompileTimer);
+  clearTimeout(hotReloadNoticeTimer);
   clearInterval(pollTimer);
   clearInterval(matrixTimer);
   if (rafId !== undefined) {
@@ -1964,6 +1963,12 @@ function compileNow() {
     }
     if (next.is_reload) {
       reloadCount.value += 1;
+      const modelCount = next.models?.length || modelSlots.value.length || 0;
+      hotReloadNotice.value = { models: modelCount, seq: reloadCount.value };
+      clearTimeout(hotReloadNoticeTimer);
+      hotReloadNoticeTimer = setTimeout(() => {
+        hotReloadNotice.value = null;
+      }, 2200);
     }
     if (activePreset.value === 'counter' && (allRsSource.value.includes('add(10)') || (next.previews?.length || 0) >= 4)) {
       challengeDone.value.add('counter');
@@ -2030,16 +2035,50 @@ function togglePreviewTheme() {
   }
 }
 
+function swapModuleVariant(variant) {
+  if (!variant || activeSwapVariantId.value === variant.id) return;
+  activeSwapVariantId.value = variant.id;
+  bundleTheme.value = variant.theme || currentPresetObj.value.theme;
+  const nextFiles = { ...files.value, 'lib.rs': variant.code };
+  files.value = nextFiles;
+  activeBinaryAsset.value = null;
+  activeTab.value = 'code';
+  if (activeFile.value !== 'lib.rs') {
+    activeFile.value = 'lib.rs';
+    cmEditor?.switchFile('lib.rs', variant.code);
+  } else {
+    cmEditor?.setValue(variant.code);
+  }
+  scheduleStudioPersist();
+  compileNow();
+  if (activePreset.value === 'telemetry' && variant.id === 'v2') {
+    const rpmField = modelSlots.value
+      .flatMap(s => s.fields || [])
+      .find(f => f.name === 'rpm');
+    if (rpmField && Number(rpmField.value) >= 6000) {
+      challengeDone.value.add('telemetry');
+    }
+  }
+}
+
 function selectPreset(preset) {
   presetPickerOpen.value = false;
   colorPicker.value = null;
   sharedBanner.value = false;
   activeProjectId.value = null;
   activePreset.value = preset.id;
+  activeSwapVariantId.value = preset.swapVariants?.[0]?.id || 'v1';
   bundleTheme.value = preset.theme;
   const savedDraft = isStudio.value ? presetDrafts.value?.[preset.id] : null;
   const nextFiles = savedDraft ? normalizeProjectFiles(savedDraft) : presetFilesOf(preset);
   loadVirtualFilesIntoEditor(nextFiles, 'lib.rs', savedDraft?.binaryAssets);
+  if (preset.swapVariants?.length) {
+    const matchedVar = preset.swapVariants.find(v => v.code === nextFiles['lib.rs']);
+    if (matchedVar) {
+      activeSwapVariantId.value = matchedVar.id;
+      bundleTheme.value = matchedVar.theme;
+    }
+  }
   activeLine.value = 1;
   activePreviewIdx.value = 0;
   deviceFrame.value = 'free';
@@ -2065,6 +2104,8 @@ function resetPresetSource() {
   if (isStudio.value && !activeProjectId.value) {
     presetDrafts.value = clearPresetDraft(activePreset.value);
   }
+  activeSwapVariantId.value = currentPresetObj.value.swapVariants?.[0]?.id || 'v1';
+  bundleTheme.value = currentPresetObj.value.theme;
   loadVirtualFilesIntoEditor(presetFilesOf(currentPresetObj.value), activeFile.value);
   compileNow();
 }
@@ -2778,13 +2819,30 @@ onMounted(() => {
     fileTreeOpen.value = isMultiFileMap(nextFiles);
     if (isStudio.value) sharedBanner.value = true;
   } else if (queryPreset && !isCompact.value) {
-    const matched = PRESETS.find(p => p.id === queryPreset);
+    const resolvedId = queryPreset === 'track' ? 'telemetry' : queryPreset;
+    const matched = PRESETS.find(p => p.id === resolvedId);
     if (matched) {
       activePreset.value = matched.id;
-      bundleTheme.value = matched.theme;
-      const draft = isStudio.value ? presetDrafts.value?.[matched.id] : null;
-      files.value = draft ? normalizeProjectFiles(draft) : presetFilesOf(matched);
-      pendingBinaryAssetsMap.value = draft ? normalizeBinaryAssetsMap(draft.binaryAssets) : {};
+      if (queryPreset === 'track' && matched.swapVariants?.[1]) {
+        const v2 = matched.swapVariants[1];
+        activeSwapVariantId.value = v2.id;
+        bundleTheme.value = v2.theme;
+        files.value = { 'lib.rs': v2.code };
+        pendingBinaryAssetsMap.value = {};
+      } else {
+        activeSwapVariantId.value = matched.swapVariants?.[0]?.id || 'v1';
+        bundleTheme.value = matched.theme;
+        const draft = isStudio.value ? presetDrafts.value?.[matched.id] : null;
+        files.value = draft ? normalizeProjectFiles(draft) : presetFilesOf(matched);
+        pendingBinaryAssetsMap.value = draft ? normalizeBinaryAssetsMap(draft.binaryAssets) : {};
+        if (matched.swapVariants?.length) {
+          const matchedVar = matched.swapVariants.find(v => v.code === files.value['lib.rs']);
+          if (matchedVar) {
+            activeSwapVariantId.value = matchedVar.id;
+            bundleTheme.value = matchedVar.theme;
+          }
+        }
+      }
       activeFile.value = orderProjectFiles(files.value)[0] || 'lib.rs';
       fileTreeOpen.value = isMultiFileMap(files.value) || Object.keys(pendingBinaryAssetsMap.value).length > 0;
     }
@@ -2804,13 +2862,22 @@ onMounted(() => {
         fileTreeOpen.value = isMultiFileMap(files.value) || Object.keys(pendingBinaryAssetsMap.value).length > 0;
       }
     } else if (last?.presetId) {
-      const matched = PRESETS.find(p => p.id === last.presetId);
+      const resolvedId = last.presetId === 'track' ? 'telemetry' : last.presetId;
+      const matched = PRESETS.find(p => p.id === resolvedId);
       if (matched) {
         activePreset.value = matched.id;
+        activeSwapVariantId.value = matched.swapVariants?.[0]?.id || 'v1';
         bundleTheme.value = matched.theme;
         const draft = presetDrafts.value?.[matched.id];
         files.value = draft ? normalizeProjectFiles(draft) : presetFilesOf(matched);
         pendingBinaryAssetsMap.value = draft ? normalizeBinaryAssetsMap(draft.binaryAssets) : {};
+        if (matched.swapVariants?.length) {
+          const matchedVar = matched.swapVariants.find(v => v.code === files.value['lib.rs']);
+          if (matchedVar) {
+            activeSwapVariantId.value = matchedVar.id;
+            bundleTheme.value = matchedVar.theme;
+          }
+        }
         activeFile.value = (last.activeFile && files.value[last.activeFile] !== undefined)
           ? last.activeFile
           : (orderProjectFiles(files.value)[0] || 'lib.rs');
@@ -2861,9 +2928,6 @@ onMounted(() => {
       },
       onCompile: () => compileNow(),
       onScrub: () => {
-        if (activePreset.value === 'track') {
-          challengeDone.value.add('track');
-        }
         scheduleStudioPersist();
         scheduleAutoCompile(75);
       },
@@ -3634,8 +3698,13 @@ onBeforeUnmount(() => {
               </div>
             </template>
             <template v-else>
-              <span class="mv-dot ok"></span>
-              <span class="mv-budget-line">
+              <span class="mv-dot ok" :class="{ pulse: Boolean(hotReloadNotice) }"></span>
+              <span v-if="hotReloadNotice" class="mv-reload-pill">
+                {{ hotReloadNotice.models > 0
+                  ? (zh ? `已热替换 · 保留 ${hotReloadNotice.models} 个 Model 状态` : `Hot-reloaded · ${hotReloadNotice.models} model${hotReloadNotice.models > 1 ? 's' : ''} kept`)
+                  : (zh ? '已热替换' : 'Hot-reloaded') }}
+              </span>
+              <span v-else class="mv-budget-line">
                 {{ report.mirx_bytes >= 1024 ? (report.mirx_bytes / 1024).toFixed(1) + ' KB' : report.mirx_bytes + ' B' }} .mirx · {{ frameStats.last_frame_us }} µs/f · {{ frameStats.entity_count }} nodes · 0 B/f
               </span>
               <span class="mv-editor-hint">
@@ -3691,6 +3760,24 @@ onBeforeUnmount(() => {
               >
                 <span>{{ item.preview.name }}</span>
                 <span class="mv-preview-tab-dim">{{ item.preview.width }}×{{ item.preview.height }}</span>
+              </button>
+            </div>
+            <div
+              v-if="activeSwapVariants.length"
+              class="mv-hotswap-seg"
+              role="group"
+              :aria-label="zh ? 'OTA 热替换版本切换' : 'Live OTA hot-swap version'"
+              :title="zh ? '一键原子热替换模块源码并保留当前 Model 运行时状态' : 'Atomically hot-swap module source while preserving live Model state'"
+            >
+              <button
+                v-for="v in activeSwapVariants"
+                :key="v.id"
+                type="button"
+                class="mv-hotswap-btn"
+                :class="{ active: activeSwapVariantId === v.id }"
+                @click="swapModuleVariant(v)"
+              >
+                {{ zh ? v.zh : v.en }}
               </button>
             </div>
             <button
@@ -5173,9 +5260,17 @@ html.mv-lock-scroll {
 .mv-diag-item { display: flex; flex-wrap: wrap; gap: 5px; border: 0; padding: 2px 4px; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mv-diag-item:hover { background: rgba(224, 49, 49, 0.14); }
 .mv-budget-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv-reload-pill {
+  color: #2f9e44;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .mv-editor-hint { margin-left: auto; color: var(--site-faint); white-space: nowrap; }
 .mv-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
 .mv-dot.ok { background: #2f9e44; }
+.mv-dot.ok.pulse { box-shadow: 0 0 0 3px rgba(47, 158, 68, 0.28); }
 .mv-dot.warn { background: #e67700; }
 .mv-dot.err { background: #e03131; }
 
@@ -5263,6 +5358,35 @@ html.mv-lock-scroll {
 }
 .mv-pin-toggle:hover { color: var(--site-ink); background: var(--site-hover); }
 .mv-pin-toggle.active { border-color: var(--vp-c-brand-1); background: var(--site-blue-wash); color: var(--site-blue-ink); }
+.mv-hotswap-seg {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: 0 0 auto;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+}
+.mv-hotswap-btn {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--site-muted);
+  font: 600 10.5px/1 var(--font-ui, sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+.mv-hotswap-btn:hover { color: var(--site-ink); }
+.mv-hotswap-btn.active {
+  background: var(--site-blue-wash);
+  color: var(--site-blue-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vp-c-brand-1) 40%, transparent);
+}
 .mv-matrix-toggle {
   display: inline-flex;
   align-items: center;
