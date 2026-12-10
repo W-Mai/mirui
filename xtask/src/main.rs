@@ -699,6 +699,7 @@ fn cmd_bump(level: &str) -> Result {
         let next_minor = format!("{}.{}", parts[0], parts[1]);
         let doc_paths = [
             format!("{root}/README.md"),
+            format!("{root}/README.zh-CN.md"),
             format!("{root}/docs/quickstart.md"),
             format!("{root}/docs/zh/quickstart.md"),
             format!("{root}/src/lib.rs"),

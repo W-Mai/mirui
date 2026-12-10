@@ -6,7 +6,7 @@
 <div align="center">
   <p><strong>A <code>no_std</code>, ECS-driven UI framework for embedded, mobile, desktop, Linux, and WebAssembly</strong></p>
 
-  <p>Q24.8 fixed-point layout · dirty-region redraw · software, GPU &amp; Web backends</p>
+  <p>Q24.8 fixed-point layout · dirty-region redraw · hot-swappable <code>no_std</code> VM · software, GPU &amp; Web backends</p>
 
   <p>
     <a href="https://crates.io/crates/mirui"><img src="https://img.shields.io/crates/v/mirui?style=flat-square&amp;logo=rust&amp;color=ce422b" alt="Crates.io" /></a>
@@ -17,10 +17,16 @@
   </p>
 
   <p>
+    <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+  </p>
+
+  <p>
     <a href="https://mirui.rs/">Live Gallery</a>
+    · <a href="https://mirui.rs/docs/playground/">Playground Studio</a>
     · <a href="https://mirui.rs/docs/">Manual</a>
     · <a href="#quick-start">Quick Start</a>
     · <a href="#architecture--targets">Architecture</a>
+    · <a href="#dynamic-modules--live-previews-mircc--mirvm">Dynamic Modules</a>
     · <a href="#live-gallery--examples">Examples</a>
     · <a href="#feature-flags">Features</a>
     · <a href="#documentation">Docs</a>
@@ -92,6 +98,7 @@ fn build_root() {
 - **Q24.8 fixed-point pipeline** — Flexbox, absolute positioning, hit testing, HiDPI scaling, and dirty-region partial refresh share integer geometry.
 - **Subpixel rendering & shaped typography** — scanline coverage anti-aliasing on arbitrary `Path`s, SDF / 2×2 supersample fast paths for transformed quads, plus bounded Unicode/bidi/curved-path layout via [TextFlow](https://github.com/W-Mai/textflow).
 - **Zero-`World` application API** — declarative `ui!` DSL (powered by [xrune](https://github.com/W-Mai/xrune)), typed `#[model]` / `#[view]` hooks, and ordered ECS `SystemSlot` scheduling.
+- **Dual-mode dynamic UI (`mircc` + `mirvm`)** — compile the exact same Rust UI source either statically into firmware (AOT) or into self-contained `.mirx` bytecode modules executed inside a `#![no_std]` zero-steady-state-allocation sandbox with atomic hot-swap.
 
 ### Backends
 
@@ -133,7 +140,7 @@ The `default` field owns the target; routed fields implement `RenderEngine<Targe
 
 ## Live Gallery & Examples
 
-Try interactive browser demos with live Rust source at [mirui.rs](https://mirui.rs/), or launch native builds from the workspace:
+Try interactive browser demos at [mirui.rs](https://mirui.rs/), edit and hot-reload multi-file `.mirx` projects right in the browser with [Playground Studio](https://mirui.rs/docs/playground/) (including the 2.5D **Flight PID Deck** and live `v1 ⇄ v2` **Telemetry HUD** hot-swap), or launch native builds from the workspace:
 
 | Demo | Focus | Native Command |
 | --- | --- | --- |
@@ -353,13 +360,87 @@ Custom plugins implement `mirui::app::plugin::Plugin`.
 
 ---
 
+## Dynamic Modules & Live Previews (`mircc` + `mirvm`)
+
+<p align="center">
+  <img src="docs/assets/readme-mirvm.svg" alt="mirui dual-mode dynamic modules: a single Rust source with #[model(export)], #[compose(export)], #[preview], and mirvm.toml compiles either statically via mirui-macros or through miril and mircc into a self-contained .mirx bundle executed by the no_std mirvm sandbox with atomic hot-swap and browser WebAssembly Studio previews" width="1200" />
+</p>
+
+`mircc` and `mirvm` bring hot-swappable, sandboxed dynamic UI to embedded and desktop Rust without leaving the mirui authoring model:
+
+- **Dual-mode single source** — one module written with `#[model(export)]`, `#[compose(export)]`, `#[system(..., export)]`, `#[timer(..., export)]`, `style!`, and `ui!` compiles statically into firmware via `mirui-macros` or into `MRVM` bytecode via `mircc`. Both paths share the `miril` frontend and deterministic `mirui-schema` ABI fingerprint.
+- **`#![no_std]` zero-steady-state-alloc sandbox** — `mirvm` runs a single-pass bytecode verifier, enforces instruction and stack budgets with zero `unsafe`, and isolates mount faults (`mirvm::mount` renders a non-panicking fault box instead of taking down host firmware).
+- **Atomic hot-swap with state preservation** — reloading a `.mirx` module atomically replaces its UI trees, systems, and timers while preserving live `#[model]` field state across compatible schemas, enabling OTA skin/feature updates without resetting user state.
+- **Self-contained `.mirx` bundles & extension seams** — `mirvm.toml` packages multi-file Rust sources alongside fonts, images, vectors, i18n tables, and extension assets (such as 2.5D `SpriteStack` models) into one `.mirx` file, auto-generating typed `mod assets;` constants. Extensions plug in without hand-written glue via `#[mirui::native(commands(...))]`, `mirui::ecs::DeferredCommands`, and `ModuleResourcesPlugin::with_asset::<A>()`.
+- **First-class `#[preview]` & browser Studio** — `#[preview(name, size, theme)]` drives headless simulation tests and multi-variant previews alike; the full `mircc` + `mirvm` stack runs compiled to WebAssembly in [Playground Studio](https://mirui.rs/docs/playground/) with multi-file editing, 2D/3D layer inspection, live State/Theme injection, and `.mirx` export.
+
+```rust
+// 1. Author once (compiles both AOT and via `mircc` into `hud.mirx`):
+#[model(export)]
+pub struct Telemetry {
+    #[observe]
+    pub rpm: i32,
+}
+
+#[compose(export)]
+pub fn panel(state: model!(Telemetry)) -> Entity {
+    ui! {
+        Column (padding: 14, gap: 10, bg_color: ColorToken::Surface) {
+            Text (font_size: 28, ${ format_args!("{} RPM", state.rpm()) })
+            Button ("+400 RPM") on Tap { state.rev(400); }
+        }
+    }
+}
+
+#[preview(name = "HUD · Dark", size = (440, 260), theme = "dark")]
+pub fn hud_preview(state: model!(Telemetry)) -> Entity {
+    ui! { panel(state) }
+}
+```
+
+```rust
+// 2. Host mounts the `.mirx` bundle with zero `World` boilerplate:
+use mirvm::ModuleResourcesPlugin;
+
+app.add_plugin(
+    ModuleResourcesPlugin::new()
+        .with_native_api::<SpriteStackApi>()
+        .with_asset::<SpriteStackAssets>()
+        .with_watched_file("hud", "hud.mirx"), // or `.with_mirx("hud", include_bytes!("hud.mirx").as_slice())`
+);
+
+// Inside any `#[compose]` tree — hot-reloads in place while keeping `Telemetry::rpm`:
+ui! {
+    Column (grow: 1.0) {
+        mirvm::mount("hud::panel")
+    }
+};
+```
+
+<details>
+<summary>Dynamic module crate architecture</summary>
+
+| Crate | Responsibility | Target |
+| --- | --- | --- |
+| **`mirui-schema`** | Stable numeric IDs for widgets, styles, events, tokens, icons, `schema_abi_fingerprint()`, and native `ApiCatalog` wire format | `#![no_std]` |
+| **`miril`** | Shared `syn` + `xrune` frontend, HIR/name resolution, `ApiCatalog`-driven type inference, and THIR lowering for AOT & VM | Host / build |
+| **`mircc`** | Safe Rust-subset compiler (`mircc::Compiler` & CLI) emitting verified `MRVM` bytecode, `#[preview]` tables, and typed `.bind.rs` | `std` & `wasm32` |
+| **`mirvm`** | Single-pass bytecode verifier, native linker, `ModuleResourcesPlugin`, `mirvm::mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` |
+| **`mirx`** | Checked binary container bundling `MODULE` bytecode with `FONT`, `IMAGE`, `FRAMES`, `VECTOR`, `META` (i18n), and extension chunks | `#![no_std]` |
+
+</details>
+
+See [`docs/dynamic-modules.md`](docs/dynamic-modules.md) for the full compiler subset, host binding, and OTA workflow.
+
+---
+
 ## MIRX Assets & Sprite Stack
 
 <p align="center">
   <img src="docs/assets/readme-mirx.svg" alt="MIRX checked media pipeline: gen-mirx encodes images, fonts, and tile frames into checked MIRX containers planned under DecodeRequest for zero-copy flash borrowing and caller-owned workspace playback" width="1200" />
 </p>
 
-`mirx` is the checked binary asset format for `IMAGE`, `FONT`, and `FRAMES` timelines, supporting RAW (zero-copy borrowed), native pixel, RLE, LZ4, reversible frequency, and quantized frequency coding with explicit `DecodeRequest` memory, alignment, and cache contracts:
+`mirx` is the checked binary container behind both static media (`IMAGE`, `FONT`, `FRAMES`) and self-contained dynamic UI packages (`MODULE` + extension chunks), supporting RAW (zero-copy borrowed), native pixel, RLE, LZ4, reversible frequency, and quantized frequency coding with explicit `DecodeRequest` memory, alignment, and cache contracts:
 
 ```sh
 cargo xtask gen-mirx image  --in logo.png --out logo.mirx --format rgba8888 --coding frequency-quantized --quality 75
