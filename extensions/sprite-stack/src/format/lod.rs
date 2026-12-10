@@ -57,6 +57,7 @@ pub struct StackLods<'a> {
     stride: u8,
 }
 impl<'a> StackLods<'a> {
+    #[cfg(feature = "widget")]
     pub(crate) fn from_validated_parts(
         payload: &'a [u8],
         ramp_end: usize,
@@ -73,6 +74,7 @@ impl<'a> StackLods<'a> {
         }
     }
 
+    #[cfg(feature = "widget")]
     pub(crate) fn parts(&self) -> (&'a [u8], usize, usize, u16, u8) {
         let ramp_end = HEADER + self.ramps.len();
         let table_end = ramp_end + self.table.len();
