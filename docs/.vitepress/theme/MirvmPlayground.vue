@@ -214,7 +214,7 @@ pub fn counter_preview(state: model!(Counter)) -> Entity {
 }`;
 
 const PRESET_CATEGORIES = [
-  { id: 'hot-swap', en: 'Hot-Swap & #[preview]', zh: '热替换与 #[preview]' },
+  { id: 'hot-swap', en: 'Basics & Hot-Swap', zh: '基础与热替换' },
   { id: 'motion-ecs', en: 'Motion & ECS', zh: '动效与 ECS' },
   { id: 'canvas-3d', en: 'Canvas & 3D', zh: 'Canvas 绘图与 3D' },
   { id: 'widgets-safety', en: 'Widgets & Sandbox', zh: '控件与安全沙箱' },
@@ -253,10 +253,10 @@ const PRESETS = [
     id: 'counter',
     category: 'hot-swap',
     theme: 'minimal',
-    en: 'Counter (#[preview])',
-    zh: '计数器（#[preview]）',
-    descEn: 'Minimal multi-variant #[preview] starter sharing 1 blueprint',
-    descZh: '最简多变体 #[preview] 模板 · 3 变体共用 1 份蓝图',
+    en: 'Counter',
+    zh: '计数器',
+    descEn: 'Minimal counter with 3 preview variants sharing 1 blueprint',
+    descZh: '最简计数器 · 3 个预览变体共用 1 份蓝图',
     tipEn: '3 stacked #[preview] variants sharing one blueprint. Try typing `Button` + Tab for snippet expansion, or add a 4th #[preview].',
     tipZh: '3 个叠加 #[preview] 共用同一份蓝图。试试在代码里输入 `Button` 按 Tab 展开代码片段，或新增第 4 个 #[preview]。',
     challengeEn: 'Change `state.add(5)` to `state.add(10)` or add a 4th `#[preview(...)]`.',
