@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.61.0] - 2026-12-10
+
+### Added
+
+- **First-class `#[preview]` macro & discovery (`mirui-macros`, `miril`, `mircc`, `mirvm`)**:
+  - `#[preview(name = "...", size = (w, h), theme = "...", locale = "...")]` attaches stackable preview variants to compose functions, composes with `App` and polymorphic `SimAnchor` (`Entity` or `&str` ID) for zero-`World` simulation tests, and optionally registers native release previews through `linkme`.
+  - `mircc` exports declared previews into `MRVM` `SectionKind::Previews` with source file metadata, structured diagnostics, `mircc previews` inspection, and `--strip-previews` for firmware size trimming.
+- **Public `mirui::ecs::DeferredCommands` & parameterized `#[mirui::native(commands(...))]`**:
+  - `DeferredCommands` is exported at `mirui::ecs::DeferredCommands` for external command extensions.
+  - `#[mirui::native(commands(accessor))]` and parameterized `#[mirui::native(commands(accessor(arg: Ty, ...)))]` generate command sub-handle descriptors and thunks automatically, replacing hand-written `__native_commands_*` glue in `mirui-sprite-stack` and test fixtures.
+- **Self-contained `ModuleAsset` extension bus & multi-file `mirvm.toml` bundling**:
+  - `mirui::api::ModuleAsset`, `ModuleResourcesPlugin::with_asset::<A>()`, and `VmRuntime::with_asset::<A>()` decode extension binary assets packed as `BundleAssetKind::Ext` inside `.mirx` bundles, with `SpriteStackAssets` wired through the standard asset bus.
+  - `mircc` multi-file projects parse `[assets.ext.*]` in `mirvm.toml` and emit read-only typed `mod assets;` constants.
+- **Playground Studio (`/playground/`) & documentation**:
+  - Added dedicated `/playground/` Studio, compact homepage live editor, and main-site Flight PID live studio backed by browser WebAssembly `mircc` + `mirvm`.
+  - Studio features multi-file virtual projects with animated collapsible/resizable file explorer, per-file `#[preview]` follow/pin, real `.mirx` container chunk inspection and thumbnail rendering, generic `.mirx` upload with `localStorage` persistence, in-place delete confirmation with 6-second undo, 2D/3D layer inspection, live `Model` / `Theme` `ColorToken` injection, custom multi-space ColorPicker, DSL syntax highlighting, scope-aware completions and Tab snippets, Telemetry `v1 Street ⇄ v2 Track` live OTA hot-swap toggle, and a global hot-reload state-preservation status indicator.
+  - Added `mircc` + `mirvm` architecture documentation and `docs/assets/readme-mirvm.svg` to `README.md`, plus a full Chinese `README.zh-CN.md` tracked by `cargo xtask bump`.
+
+### Changed
+
+- **Compiler & VM performance (`miril`, `mircc`, `mirvm`, `mirui`)**:
+  - Cached prelude definitions, scopes, impl tables, and O(1) `ApiIndex` lookups across `miril` and `mircc`.
+  - Added canonical 1-slot ops, doubling repeat init, local slot sorting, `LocalRef` folding, copy propagation, and bytecode peephole passes in `mircc`.
+  - Added load-time predecoded superinstructions, flattened `FastModule` buffers, frame-local stack slices, scoped borrow arenas for `put_ref`, and reused `BorrowedResource` marker handles in `mirvm`.
+  - Eliminated O(N²) slot scans and skipped signal allocation for unobserved fields in reactive `#[model]` codegen.
+- **Breaking:** `#[mirui::native(commands(...))]` uses identifier syntax (`commands(text_input)`, `commands(stage(stage: &StackStageHandle))`); string-literal `commands("...")` syntax is removed.
+
+### Fixed
+
+- `BackgroundBlur` now executes before `Style` and crops blur output to rounded bounds.
+- `mirui-sprite-stack` gates `StackLods` widget helpers behind `#[cfg(feature = "widget")]` so `default-features = false` build-script consumers compile with zero `dead_code` warnings.
+- Fixed CodeMirror theme desynchronization on dark/light reload, 3D inspect click-to-source navigation, and `480×160` bar viewport frame persistence in Playground Studio.
+
 ## [0.60.0] - 2026-12-09
 
 ### Added
