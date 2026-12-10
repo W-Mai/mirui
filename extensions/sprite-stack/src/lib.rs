@@ -114,7 +114,7 @@ mod native_api {
             crate::asset::SpriteStackAssets,
         ];
         commands: [
-            crate::stage::StageCommands,
+            crate::stage::commands::StageCommands,
         ];
         widgets: [
             crate::widget::SpriteStack,

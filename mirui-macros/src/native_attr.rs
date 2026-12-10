@@ -21,6 +21,12 @@ fn p() -> TokenStream {
     quote!(::mirui::api)
 }
 
+/// `commands(accessor)` or `commands(accessor(arg: Ty, ..))`.
+struct CommandsAccessor {
+    name: Ident,
+    params: Vec<syn::PatType>,
+}
+
 #[derive(Default)]
 pub(crate) struct Args {
     opaque: bool,
@@ -51,8 +57,8 @@ pub(crate) struct Args {
     /// Module path override for a free fn or module constant (re-exported
     /// items keep their defining path; this replaces it).
     path: Option<String>,
-    /// `commands.<accessor>()` wrapper whose methods are `commands` methods.
-    commands: Option<String>,
+    /// `commands.<accessor>(..)` wrapper whose methods are `commands` methods.
+    commands: Option<CommandsAccessor>,
     namespace: Option<String>,
     direction: Option<String>,
     children: Option<String>,
@@ -228,7 +234,29 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
                 _ => {
                     let content;
                     syn::parenthesized!(content in meta.input);
-                    args.commands = Some(content.parse::<LitStr>()?.value());
+                    let name: Ident = content.parse()?;
+                    let mut params = Vec::new();
+                    if content.peek(syn::token::Paren) {
+                        let inner;
+                        syn::parenthesized!(inner in content);
+                        let parsed =
+                            Punctuated::<syn::PatType, Token![,]>::parse_terminated(&inner)?;
+                        for pt in parsed {
+                            if !matches!(*pt.pat, Pat::Ident(_)) {
+                                return Err(Error::new(
+                                    pt.pat.span(),
+                                    "expected `name: Type` parameter in `commands(accessor(..))`",
+                                ));
+                            }
+                            params.push(pt);
+                        }
+                    }
+                    if !content.is_empty() {
+                        return Err(content.error(
+                            "expected `commands(accessor)` or `commands(accessor(name: Type, ..))`",
+                        ));
+                    }
+                    args.commands = Some(CommandsAccessor { name, params });
                     return Ok(());
                 }
             }
@@ -770,8 +798,9 @@ enum Target {
     Path(TokenStream),
     /// A function next to the thunk, called by its bare name.
     Free,
-    /// `commands.name(..)`, or `commands.accessor().name(..)` for a wrapper.
-    Commands(Option<Ident>),
+    /// `commands.name(..)`, or `commands.accessor(acc_args..).name(method_args..)`
+    /// for a command sub-handle wrapper.
+    Commands(Option<(Ident, usize)>),
     /// A model handle decoded from the receiver slot.
     Handle(Box<Type>),
     /// A prepared local of this model type (an opaque handle to the value).
@@ -1513,8 +1542,11 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             wrap_ret(quote!(#name #turbofish(#(#call_args),*)))
         }
         Target::Commands(None) => wrap_ret(quote!(__A::commands(__cx)?.#name(#(#call_args),*))),
-        Target::Commands(Some(accessor)) => {
-            wrap_ret(quote!(__A::commands(__cx)?.#accessor().#name(#(#call_args),*)))
+        Target::Commands(Some((accessor, acc_count))) => {
+            let (acc_args, method_args) = call_args.split_at(*acc_count);
+            wrap_ret(
+                quote!(__A::commands(__cx)?.#accessor(#(#acc_args),*).#name(#(#method_args),*)),
+            )
         }
     };
     let write_back = if write_recv && borrowed {
@@ -1952,7 +1984,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         .ok_or_else(|| Error::new(self_ty.span(), "expected a named type"))?
         .clone();
     let is_commands = self_ident == "DeferredCommands" || args.commands.is_some();
-    let accessor = args.commands.as_ref().map(|a| format_ident!("{}", a));
+    let accessor = args.commands.as_ref();
     let trait_path: Option<Path> = item.trait_.as_ref().map(|(_, path, _)| path.clone());
     let marker_name = args.name.clone().unwrap_or_else(|| match &trait_path {
         Some(tp) => {
@@ -2015,7 +2047,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         None => quote!(<#self_ty>),
     };
     let target = if is_commands {
-        Target::Commands(accessor.clone())
+        Target::Commands(accessor.map(|a| (a.name.clone(), a.params.len())))
     } else {
         Target::Path(path_tokens.clone())
     };
@@ -2067,7 +2099,30 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             if is_commands {
                 extra |= COMMANDS;
             }
-            let mut c = analyze_sig(&f.sig, Some(&self_ty), &assoc, extra)?;
+            let sig_for_analyze = if let Some(acc) = accessor
+                && !acc.params.is_empty()
+            {
+                let mut combined = f.sig.clone();
+                let mut inputs = Punctuated::new();
+                for arg in &f.sig.inputs {
+                    if matches!(arg, FnArg::Receiver(_)) {
+                        inputs.push(arg.clone());
+                    }
+                }
+                for pt in &acc.params {
+                    inputs.push(FnArg::Typed(pt.clone()));
+                }
+                for arg in &f.sig.inputs {
+                    if !matches!(arg, FnArg::Receiver(_)) {
+                        inputs.push(arg.clone());
+                    }
+                }
+                combined.inputs = inputs;
+                combined
+            } else {
+                f.sig.clone()
+            };
+            let mut c = analyze_sig(&sig_for_analyze, Some(&self_ty), &assoc, extra)?;
             if a.read_world || (args.read_world && c.recv == Recv::Ref) {
                 c.caps |= READ;
             }
@@ -2113,10 +2168,10 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             if let Some(name) = a.name {
                 c.name = name;
             }
-            if let Some(accessor) = &accessor {
+            if let Some(acc) = accessor {
                 // Described as `accessor.method`, called as
-                // `commands.accessor().method(..)`.
-                c.name = format!("{accessor}.{}", c.name);
+                // `commands.accessor(acc_args..).method(method_args..)`.
+                c.name = format!("{}.{}", acc.name, c.name);
             }
             fns.push(fn_desc(&c)?);
             thunks.push((format_ident!("__fn_{}", f.sig.ident), body));

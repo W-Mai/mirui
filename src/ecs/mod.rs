@@ -11,7 +11,8 @@ pub mod world;
 
 pub use bundle::{Component, IntoBundle};
 pub use commands::{
-    CommandCapacity, CommandCommitError, CommandError, DeferredOperation, StagedCommands,
+    CommandCapacity, CommandCommitError, CommandError, DeferredCommands, DeferredOperation,
+    StagedCommands,
 };
 pub use entity::Entity;
 pub use query::QueryBuilder;

@@ -414,7 +414,7 @@ impl CommandCapacity {
         self.entity_value::<()>(count)
     }
 }
-#[mirui::native(commands("clipboard"))]
+#[mirui::native(commands(clipboard))]
 impl ClipboardCommands<'_, '_> {
     pub fn copy(&mut self, target: Entity) {
         self.0.apply(target, (), |world, target, ()| {

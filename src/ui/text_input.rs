@@ -162,7 +162,7 @@ impl CommandCapacity {
         self.resource_value::<Request>(count)
     }
 }
-#[mirui::native(commands("text_input"))]
+#[mirui::native(commands(text_input))]
 impl TextInputCommands<'_, '_> {
     pub fn preedit(
         &mut self,

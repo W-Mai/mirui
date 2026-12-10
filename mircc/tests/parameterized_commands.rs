@@ -7,8 +7,7 @@ use mirui::app::App;
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 
 mod ext_stage {
-    use mirui::__macro_support::DeferredCommands;
-    use mirui::ecs::{CommandCommitError, DeferredOperation, Entity, World};
+    use mirui::ecs::{CommandCommitError, DeferredCommands, DeferredOperation, Entity, World};
 
     #[mirui::model(export)]
     #[derive(Clone)]
@@ -66,6 +65,7 @@ mod ext_stage {
         stage: &'a StageHandle,
     }
 
+    #[mirui::native(commands(stage(stage: &StageHandle)))]
     impl StageCmds<'_, '_> {
         pub fn attach(&mut self, entity: Entity, tag: i32) {
             self.commands.enqueue(AttachOp {
@@ -88,6 +88,7 @@ mod ext_stage {
         channel: i32,
     }
 
+    #[mirui::native(commands(channel(channel: i32)))]
     impl ChannelCmds<'_, '_> {
         pub fn send(&mut self, value: i32) {
             self.commands.enqueue(SendOp {
@@ -151,145 +152,12 @@ mod ext_stage {
         }
     }
 
-    #[doc(hidden)]
-    #[allow(non_camel_case_types)]
-    pub struct __native_commands_StageCmds(());
-
-    impl __native_commands_StageCmds {
-        fn attach<A: mirui::api::NativeAbi>(
-            cx: &mut A::Cx<'_>,
-            args: &[A::Slot],
-            out: &mut [A::Slot],
-        ) -> Result<(), A::Trap> {
-            use mirui::api::{ApiType, ApiValue};
-            let s0 = <StageHandle as ApiType>::SLOTS;
-            let s1 = <Entity as ApiType>::SLOTS;
-            let s2 = <i32 as ApiType>::SLOTS;
-            mirui::api::__check_slots::<A>(s0 + s1 + s2, args.len())?;
-            mirui::api::__check_slots::<A>(0, out.len())?;
-            let stage = <StageHandle as ApiValue>::read::<A>(cx, &args[..s0], 0)?;
-            let entity = <Entity as ApiValue>::read::<A>(cx, &args[s0..s0 + s1], s0)?;
-            let tag = <i32 as ApiValue>::read::<A>(cx, &args[s0 + s1..], s0 + s1)?;
-            let mut commands = A::commands(cx)?;
-            commands.stage(&stage).attach(entity, tag);
-            Ok(())
-        }
-
-        fn transfer<A: mirui::api::NativeAbi>(
-            cx: &mut A::Cx<'_>,
-            args: &[A::Slot],
-            out: &mut [A::Slot],
-        ) -> Result<(), A::Trap> {
-            use mirui::api::{ApiType, ApiValue};
-            let s0 = <StageHandle as ApiType>::SLOTS;
-            let s1 = <Entity as ApiType>::SLOTS;
-            mirui::api::__check_slots::<A>(s0 + s1, args.len())?;
-            mirui::api::__check_slots::<A>(0, out.len())?;
-            let stage = <StageHandle as ApiValue>::read::<A>(cx, &args[..s0], 0)?;
-            let entity = <Entity as ApiValue>::read::<A>(cx, &args[s0..], s0)?;
-            let mut commands = A::commands(cx)?;
-            commands.stage(&stage).transfer(entity);
-            Ok(())
-        }
-
-        fn send<A: mirui::api::NativeAbi>(
-            cx: &mut A::Cx<'_>,
-            args: &[A::Slot],
-            out: &mut [A::Slot],
-        ) -> Result<(), A::Trap> {
-            use mirui::api::{ApiType, ApiValue};
-            let s0 = <i32 as ApiType>::SLOTS;
-            let s1 = <i32 as ApiType>::SLOTS;
-            mirui::api::__check_slots::<A>(s0 + s1, args.len())?;
-            mirui::api::__check_slots::<A>(0, out.len())?;
-            let channel = <i32 as ApiValue>::read::<A>(cx, &args[..s0], 0)?;
-            let value = <i32 as ApiValue>::read::<A>(cx, &args[s0..], s0)?;
-            let mut commands = A::commands(cx)?;
-            commands.channel(channel).send(value);
-            Ok(())
-        }
-    }
-
-    impl mirui::api::NativeFragment for __native_commands_StageCmds {
-        type Desc = &'static [mirui::api::FnDesc];
-        const DESC: &'static [mirui::api::FnDesc] = &[
-            mirui::api::FnDesc {
-                name: "stage.attach",
-                receiver: mirui::api::Receiver::None,
-                params: &[
-                    mirui::api::ParamDesc {
-                        name: "stage",
-                        ty: mirui::api::TyRef::Ref(&<StageHandle as mirui::api::ApiType>::TY),
-                    },
-                    mirui::api::ParamDesc {
-                        name: "entity",
-                        ty: <Entity as mirui::api::ApiType>::TY,
-                    },
-                    mirui::api::ParamDesc {
-                        name: "tag",
-                        ty: <i32 as mirui::api::ApiType>::TY,
-                    },
-                ],
-                ret: mirui::api::TyRef::Unit,
-                caps: mirui::api::Caps::COMMANDS,
-                is_const: false,
-                erased: &[],
-            },
-            mirui::api::FnDesc {
-                name: "stage.transfer",
-                receiver: mirui::api::Receiver::None,
-                params: &[
-                    mirui::api::ParamDesc {
-                        name: "stage",
-                        ty: mirui::api::TyRef::Ref(&<StageHandle as mirui::api::ApiType>::TY),
-                    },
-                    mirui::api::ParamDesc {
-                        name: "entity",
-                        ty: <Entity as mirui::api::ApiType>::TY,
-                    },
-                ],
-                ret: mirui::api::TyRef::Unit,
-                caps: mirui::api::Caps::COMMANDS,
-                is_const: false,
-                erased: &[],
-            },
-            mirui::api::FnDesc {
-                name: "channel.send",
-                receiver: mirui::api::Receiver::None,
-                params: &[
-                    mirui::api::ParamDesc {
-                        name: "channel",
-                        ty: <i32 as mirui::api::ApiType>::TY,
-                    },
-                    mirui::api::ParamDesc {
-                        name: "value",
-                        ty: <i32 as mirui::api::ApiType>::TY,
-                    },
-                ],
-                ret: mirui::api::TyRef::Unit,
-                caps: mirui::api::Caps::COMMANDS,
-                is_const: false,
-                erased: &[],
-            },
-        ];
-
-        fn thunks<A: mirui::api::NativeAbi>() -> &'static [mirui::api::Thunk<A>] {
-            const {
-                &[
-                    Self::attach::<A> as mirui::api::Thunk<A>,
-                    Self::transfer::<A>,
-                    Self::send::<A>,
-                ]
-            }
-        }
-    }
-
     mirui::native_manifest! {
         pub ExtStage;
         version = 1;
         types: [Marker, Log];
         resources: [Log];
-        commands: [StageCmds];
+        commands: [StageCmds, ChannelCmds];
         components: [Marker];
         models: [Stage];
     }

@@ -45,7 +45,7 @@ impl CommandCapacity {
     }
 }
 
-#[mirui::native(commands("selection"))]
+#[mirui::native(commands(selection))]
 impl SelectionCommands<'_, '_> {
     /// Select the target's complete content without changing keyboard focus.
     pub fn select_all(&mut self, target: Entity) {

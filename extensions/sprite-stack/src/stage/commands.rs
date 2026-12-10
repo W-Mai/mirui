@@ -2,9 +2,8 @@ use super::{Members, Membership, StackStageHandle, members};
 use crate::{Pose, StackVisual, StackVisualInput, visual::OnModelRetirement};
 use alloc::rc::Rc;
 use mirui::{
-    __macro_support::DeferredCommands,
     core::{model::BindingOwner, reactive::Effect},
-    ecs::{CommandCommitError, DeferredOperation, Entity, IntoBundle, World},
+    ecs::{CommandCommitError, DeferredCommands, DeferredOperation, Entity, IntoBundle, World},
 };
 
 /// StackStage operations on Mirui's deferred command batch.
@@ -27,8 +26,10 @@ pub struct StageCommands<'a, 'queue> {
     stage: &'a StackStageHandle,
 }
 
+#[mirui::native(commands(stage(stage: &StackStageHandle)))]
 impl StageCommands<'_, '_> {
     /// Create an entity and attach its visual during command commit.
+    #[native(skip)]
     pub fn spawn<B: IntoBundle + 'static>(
         &mut self,
         bundle: B,
@@ -65,166 +66,6 @@ impl StageCommands<'_, '_> {
             entity,
             pose,
         });
-    }
-}
-
-/// Native command fragment exposing `stage.attach` and `stage.transfer`.
-#[doc(hidden)]
-#[allow(non_camel_case_types)]
-pub struct __native_commands_StageCommands(());
-
-impl __native_commands_StageCommands {
-    fn attach<A: mirui::api::NativeAbi>(
-        cx: &mut A::Cx<'_>,
-        args: &[A::Slot],
-        out: &mut [A::Slot],
-    ) -> Result<(), A::Trap> {
-        use mirui::api::{ApiType, ApiValue};
-        let stage_slots = <StackStageHandle as ApiType>::SLOTS;
-        let entity_slots = <Entity as ApiType>::SLOTS;
-        let visual_slots = <StackVisualInput as ApiType>::SLOTS;
-        mirui::api::__check_slots::<A>(stage_slots + entity_slots + visual_slots, args.len())?;
-        mirui::api::__check_slots::<A>(0, out.len())?;
-        let stage = <StackStageHandle as ApiValue>::read::<A>(cx, &args[..stage_slots], 0)?;
-        let entity = <Entity as ApiValue>::read::<A>(
-            cx,
-            &args[stage_slots..stage_slots + entity_slots],
-            stage_slots,
-        )?;
-        let visual = <StackVisualInput as ApiValue>::read::<A>(
-            cx,
-            &args[stage_slots + entity_slots..],
-            stage_slots + entity_slots,
-        )?;
-        let mut commands = A::commands(cx)?;
-        commands.stage(&stage).attach(entity, visual);
-        Ok(())
-    }
-
-    fn transfer<A: mirui::api::NativeAbi>(
-        cx: &mut A::Cx<'_>,
-        args: &[A::Slot],
-        out: &mut [A::Slot],
-    ) -> Result<(), A::Trap> {
-        use mirui::api::{ApiType, ApiValue};
-        let stage_slots = <StackStageHandle as ApiType>::SLOTS;
-        let entity_slots = <Entity as ApiType>::SLOTS;
-        mirui::api::__check_slots::<A>(stage_slots + entity_slots, args.len())?;
-        mirui::api::__check_slots::<A>(0, out.len())?;
-        let stage = <StackStageHandle as ApiValue>::read::<A>(cx, &args[..stage_slots], 0)?;
-        let entity = <Entity as ApiValue>::read::<A>(
-            cx,
-            &args[stage_slots..stage_slots + entity_slots],
-            stage_slots,
-        )?;
-        let mut commands = A::commands(cx)?;
-        commands.stage(&stage).transfer(entity);
-        Ok(())
-    }
-
-    fn set_pose<A: mirui::api::NativeAbi>(
-        cx: &mut A::Cx<'_>,
-        args: &[A::Slot],
-        out: &mut [A::Slot],
-    ) -> Result<(), A::Trap> {
-        use mirui::api::{ApiType, ApiValue};
-        let stage_slots = <StackStageHandle as ApiType>::SLOTS;
-        let entity_slots = <Entity as ApiType>::SLOTS;
-        let pose_slots = <Pose as ApiType>::SLOTS;
-        mirui::api::__check_slots::<A>(stage_slots + entity_slots + pose_slots, args.len())?;
-        mirui::api::__check_slots::<A>(0, out.len())?;
-        let stage = <StackStageHandle as ApiValue>::read::<A>(cx, &args[..stage_slots], 0)?;
-        let entity = <Entity as ApiValue>::read::<A>(
-            cx,
-            &args[stage_slots..stage_slots + entity_slots],
-            stage_slots,
-        )?;
-        let pose = <Pose as ApiValue>::read::<A>(
-            cx,
-            &args[stage_slots + entity_slots..],
-            stage_slots + entity_slots,
-        )?;
-        let mut commands = A::commands(cx)?;
-        commands.stage(&stage).set_pose(entity, pose);
-        Ok(())
-    }
-}
-
-impl mirui::api::NativeFragment for __native_commands_StageCommands {
-    type Desc = &'static [mirui::api::FnDesc];
-    const DESC: &'static [mirui::api::FnDesc] = &[
-        mirui::api::FnDesc {
-            name: "stage.attach",
-            receiver: mirui::api::Receiver::None,
-            params: &[
-                mirui::api::ParamDesc {
-                    name: "stage",
-                    ty: mirui::api::TyRef::Ref(&<StackStageHandle as mirui::api::ApiType>::TY),
-                },
-                mirui::api::ParamDesc {
-                    name: "entity",
-                    ty: <Entity as mirui::api::ApiType>::TY,
-                },
-                mirui::api::ParamDesc {
-                    name: "visual",
-                    ty: mirui::api::TyRef::Into(&<StackVisualInput as mirui::api::ApiType>::TY),
-                },
-            ],
-            ret: mirui::api::TyRef::Unit,
-            caps: mirui::api::Caps::COMMANDS,
-            is_const: false,
-            erased: &[],
-        },
-        mirui::api::FnDesc {
-            name: "stage.transfer",
-            receiver: mirui::api::Receiver::None,
-            params: &[
-                mirui::api::ParamDesc {
-                    name: "stage",
-                    ty: mirui::api::TyRef::Ref(&<StackStageHandle as mirui::api::ApiType>::TY),
-                },
-                mirui::api::ParamDesc {
-                    name: "entity",
-                    ty: <Entity as mirui::api::ApiType>::TY,
-                },
-            ],
-            ret: mirui::api::TyRef::Unit,
-            caps: mirui::api::Caps::COMMANDS,
-            is_const: false,
-            erased: &[],
-        },
-        mirui::api::FnDesc {
-            name: "stage.set_pose",
-            receiver: mirui::api::Receiver::None,
-            params: &[
-                mirui::api::ParamDesc {
-                    name: "stage",
-                    ty: mirui::api::TyRef::Ref(&<StackStageHandle as mirui::api::ApiType>::TY),
-                },
-                mirui::api::ParamDesc {
-                    name: "entity",
-                    ty: <Entity as mirui::api::ApiType>::TY,
-                },
-                mirui::api::ParamDesc {
-                    name: "pose",
-                    ty: <Pose as mirui::api::ApiType>::TY,
-                },
-            ],
-            ret: mirui::api::TyRef::Unit,
-            caps: mirui::api::Caps::COMMANDS,
-            is_const: false,
-            erased: &[],
-        },
-    ];
-
-    fn thunks<A: mirui::api::NativeAbi>() -> &'static [mirui::api::Thunk<A>] {
-        const {
-            &[
-                Self::attach::<A> as mirui::api::Thunk<A>,
-                Self::transfer::<A>,
-                Self::set_pose::<A>,
-            ]
-        }
     }
 }
 

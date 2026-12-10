@@ -8,9 +8,7 @@ use mirui::{
     ecs::{CommandCommitError, Entity, World},
 };
 
-mod commands;
-#[doc(hidden)]
-pub use commands::__native_commands_StageCommands;
+pub(crate) mod commands;
 pub use commands::{StackStageCommands, StageCommands};
 
 /// The entities and terrain displayed together by a set of stack viewports.

@@ -47,8 +47,9 @@ use support::conformance::{compile_with, dump_tree, pixels, tap, text};
 mod ext_full {
     use core::ops::Add;
 
-    use mirui::__macro_support::DeferredCommands;
-    use mirui::ecs::{CommandCommitError, Component, DeferredOperation, Entity, World};
+    use mirui::ecs::{
+        CommandCommitError, Component, DeferredCommands, DeferredOperation, Entity, World,
+    };
     use mirui::input::event::contract::{
         EntityBubble, EntityNotification, EntitySource, Event, EventOptions,
     };

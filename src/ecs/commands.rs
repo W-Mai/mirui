@@ -595,11 +595,11 @@ impl Drop for CommandBatch<'_> {
     }
 }
 
-/// Deferred structural changes emitted by generated system wrappers.
+/// Deferred structural changes queued during a system, timer, or event callback.
 ///
-/// This type is public only so proc-macro expansions can cross the crate
-/// boundary. Author code receives the higher-level `commands!` facade.
-#[doc(hidden)]
+/// Framework extensions implement custom command sets as extension traits on
+/// `DeferredCommands<'_>` calling [`Self::enqueue`] with a [`DeferredOperation`].
+/// Application authors receive this via the higher-level `commands!()` role.
 pub struct DeferredCommands<'queue> {
     queue: &'queue mut CommandQueue,
 }

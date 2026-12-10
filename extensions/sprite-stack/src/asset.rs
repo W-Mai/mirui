@@ -336,8 +336,9 @@ fn decode_owned_atlas(
                 .map_err(|_| MirxLoadError::AllocationSizeOverflow)?;
             let ws_align = usize::try_from(plan.workspace_requirements().base_alignment().get())
                 .map_err(|_| MirxLoadError::AllocationSizeOverflow)?;
-            let mut output = AlignedBytes::zeroed(memory.buffer_requirements().byte_len(), out_align)
-                .ok_or(MirxLoadError::AllocationSizeOverflow)?;
+            let mut output =
+                AlignedBytes::zeroed(memory.buffer_requirements().byte_len(), out_align)
+                    .ok_or(MirxLoadError::AllocationSizeOverflow)?;
             let mut workspace =
                 AlignedBytes::zeroed(plan.workspace_requirements().byte_len(), ws_align)
                     .ok_or(MirxLoadError::AllocationSizeOverflow)?;
@@ -441,7 +442,12 @@ impl SpriteStackAssets {
         }
     }
 
-    pub(crate) fn insert_scoped(&self, module_id: u32, name: &str, asset: Handle<SpriteStackAsset>) {
+    pub(crate) fn insert_scoped(
+        &self,
+        module_id: u32,
+        name: &str,
+        asset: Handle<SpriteStackAsset>,
+    ) {
         let mut store = self.inner.borrow_mut();
         if let Some((_, _, slot)) = store
             .scoped

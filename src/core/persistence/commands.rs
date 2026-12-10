@@ -41,7 +41,7 @@ impl CommandCapacity {
     }
 }
 
-#[mirui::native(commands("persistence"))]
+#[mirui::native(commands(persistence))]
 impl PersistenceCommands<'_, '_> {
     /// Queue a save by Model, Signal, resource borrow, or non-Model key. Only identity is recorded; current data is read after callback borrows end, including changes made after this call. Source registration is resolved at submission, and ambiguous sources require a key.
     #[native(skip)]
