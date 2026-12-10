@@ -189,9 +189,7 @@ impl Manifest {
             out.push_str(&format!("\npub mod {mod_name} {{\n"));
             for &name in names {
                 let const_name = sanitize_const_ident(name);
-                out.push_str(&format!(
-                    "    pub const {const_name}: &str = {name:?};\n"
-                ));
+                out.push_str(&format!("    pub const {const_name}: &str = {name:?};\n"));
             }
             out.push_str("}\n");
         };

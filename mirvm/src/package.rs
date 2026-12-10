@@ -833,7 +833,9 @@ impl<'a> ModulePackage<'a> {
                 },
                 PackagedAsset::Ext { bytes, .. } => {
                     let ext = Extension::borrowed(EXT_ASSET_CHUNK_TYPE, bytes.as_ref())
-                        .with_policy(Policy::infer().with_relocation(Relocation::AssumeRelocatable));
+                        .with_policy(
+                            Policy::infer().with_relocation(Relocation::AssumeRelocatable),
+                        );
                     doc.push_extension(ext)?;
                 }
             }
