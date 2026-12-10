@@ -867,7 +867,7 @@ function makeEditorTheme(dark) {
         backgroundColor: dark ? 'rgba(111, 130, 255, 0.28) !important' : 'rgba(52, 82, 255, 0.18) !important',
         transition: 'background-color 0.35s ease',
       },
-      /* MirUI DSL syntax highlighting inside ui! { ... } & style! { ... } */
+      /* mirui DSL syntax highlighting inside ui! { ... } & style! { ... } */
       '.cm-dsl-widget': { color: dark ? '#7dd3fc' : '#0284c7', fontWeight: '600' },
       '.cm-dsl-prop': { color: dark ? '#a5b4fc' : '#4f46e5' },
       '.cm-dsl-dsl-kw': { color: dark ? '#f472b6' : '#db2777', fontWeight: '600' },
@@ -1673,6 +1673,9 @@ export function createMirvmEditor({
       flashTimer = setTimeout(() => {
         view.dispatch({ effects: setFlashLineEffect.of(null) });
       }, 1400);
+    },
+    requestMeasure() {
+      view.requestMeasure();
     },
     destroy() {
       clearTimeout(flashTimer);
