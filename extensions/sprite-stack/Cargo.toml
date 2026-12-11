@@ -1,6 +1,6 @@
 [package]
 name = "mirui-sprite-stack"
-version = "0.61.1"
+version = "0.61.2"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/W-Mai/mirui"
@@ -12,13 +12,13 @@ default = ["widget"]
 widget = ["dep:mirui"]
 
 [dependencies]
-mirx = { version = "0.61.1", path = "../../mirx" }
-mirui = { version = "0.61.1", path = "../..", default-features = false, optional = true }
+mirx = { version = "0.61.2", path = "../../mirx" }
+mirui = { version = "0.61.2", path = "../..", default-features = false, optional = true }
 
 [dev-dependencies]
-mirui = { version = "0.61.1", path = "../..", default-features = false, features = ["std"] }
-mirvm = { version = "0.61.1", path = "../../mirvm", features = ["std"] }
-mircc = { version = "0.61.1", path = "../../mircc", default-features = false }
+mirui = { version = "0.61.2", path = "../..", default-features = false, features = ["std"] }
+mirvm = { version = "0.61.2", path = "../../mirvm", features = ["std"] }
+mircc = { version = "0.61.2", path = "../../mircc", default-features = false }
 
 [[example]]
 name = "turntable"
