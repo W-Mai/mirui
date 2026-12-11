@@ -1,0 +1,17 @@
+# mirui-live
+
+Transport-agnostic live hot-reload and bidirectional mirroring extension for `mirui` & `mirvm`.
+
+## Feature Layers
+
+- **`default-features = false` (`wire`)** — Pure `core` (`#![no_std]`, zero `alloc`): canonical streaming COBS + CRC16 framing, `ByteStream` / `PacketStream` / `LiveLink` transport traits, and typed zero-copy `HostMsg` / `DeviceMsg` codecs.
+- **`device` (default)** — `#![no_std]` + `alloc` runtime [`device::LiveHost`] for ESP32, NuttX, LinuxFb, SDL, wgpu, or any `mirui::app::App`:
+  - `.mirx` dynamic module hot-reload with `Model` state preservation and transfer watchdog timeout
+  - Live Theme, `ColorToken`, Locale, Playback, X-Ray, and remote Pointer control
+  - **Bidirectional Mirroring**: real ECS `ComputedRect` layout snapshots (`QueryLayout` → `LayoutSnapshot`), live device-to-host VM `Model` delta pushing (`ModelDelta`), and physical pointer mirroring (`DevicePointer`)
+- **`host`** — `std` [`host::HostClient`] with `Hello`/`Welcome` capability negotiation, sliding-window chunk uploads, `seq`-matched ACKs, and built-in `SerialLink` (USB-CDC / UART) + `TcpLink` (`TCP_NODELAY`) transports.
+
+## Transports
+
+- **UART / USB-CDC / Bluetooth SPP / TCP / SPI stream**: implement [`wire::ByteStream`] and wrap in [`wire::CobsLink`].
+- **BLE GATT / UDP / WebSocket / ESP-NOW**: implement [`wire::PacketStream`] and wrap in [`wire::PacketLink`].
