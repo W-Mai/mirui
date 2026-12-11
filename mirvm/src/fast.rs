@@ -7,7 +7,6 @@
 //! `#![no_std]` compatible, and preserves bit-exact fuel accounting and trap
 //! PCs via the per-instruction [`FastModule::orig_pc`] table.
 
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::format::{FunctionFlags, Inst, ModuleView, Op};
@@ -174,10 +173,10 @@ pub(crate) struct FastFnMeta {
 /// finalized representation occupies at most 4 contiguous allocations and
 /// guarantees 0 allocations on every function call (including the first).
 pub(crate) struct FastModule {
-    fns: Box<[FastFnMeta]>,
-    code: Box<[FastInst]>,
-    orig_pc: Box<[u16]>,
-    switch_targets: Box<[u16]>,
+    fns: Vec<FastFnMeta>,
+    code: Vec<FastInst>,
+    orig_pc: Vec<u16>,
+    switch_targets: Vec<u16>,
 }
 
 impl FastModule {
@@ -529,10 +528,10 @@ impl FastModule {
         }
 
         Self {
-            fns: fns.into_boxed_slice(),
-            code: all_code.into_boxed_slice(),
-            orig_pc: all_orig_pc.into_boxed_slice(),
-            switch_targets: all_switch_targets.into_boxed_slice(),
+            fns,
+            code: all_code,
+            orig_pc: all_orig_pc,
+            switch_targets: all_switch_targets,
         }
     }
 
