@@ -1,0 +1,403 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { miruiLiveLink } from './mirvm-live-link.js';
+
+const props = defineProps({
+  zh: { type: Boolean, default: false },
+  link: { type: Object, default: () => miruiLiveLink },
+});
+
+const emit = defineEmits(['toggle-sync']);
+
+const menuOpen = ref(false);
+const rootEl = ref(null);
+const BAUD_RATES = [115200, 230400, 460800, 921600];
+
+const store = computed(() => props.link || miruiLiveLink);
+
+const activeProvider = computed(() => {
+  const list = store.value.transports;
+  return list.find((t) => t.id === store.value.transportId.value) || list[0];
+});
+
+const transportNames = computed(() =>
+  store.value.transports.map((t) => (props.zh ? t.labelZh : t.label)).join(' / '),
+);
+
+const pillTitle = computed(() => {
+  const s = store.value;
+  if (s.error.value) return s.error.value;
+  if (s.connected.value) {
+    const ms = s.lastMs.value ? ` (${s.lastMs.value}ms)` : '';
+    const vp = s.viewport.value;
+    const dim = vp?.w && vp?.h ? ` · ${vp.w}×${vp.h}` : '';
+    return `${s.statusText.value}${dim} · ${s.fps.value.toFixed(1)} fps · ${s.heapKb.value} KB free · ${s.reloads.value} reloads${ms}`;
+  }
+  const p = activeProvider.value;
+  return props.zh
+    ? `${p.labelZh} — 点击连接支持 mirui-live v2 协议的设备`
+    : `${p.label} — click to connect any mirui-live v2 device`;
+});
+
+function onPillClick() {
+  const s = store.value;
+  if (s.connected.value) {
+    emit('toggle-sync');
+  } else if (activeProvider.value?.needsUserGesture && activeProvider.value?.supported) {
+    s.connect();
+  } else {
+    menuOpen.value = !menuOpen.value;
+  }
+}
+
+async function onPickTransport(item) {
+  if (!item.supported) return;
+  menuOpen.value = false;
+  await store.value.selectTransport(item.id, { connectNow: true });
+}
+
+function onBaudChange(ev) {
+  store.value.setSerialBaud(Number(ev.target.value));
+}
+
+function onDocPointerDown(ev) {
+  if (!menuOpen.value) return;
+  if (rootEl.value && !rootEl.value.contains(ev.target)) {
+    menuOpen.value = false;
+  }
+}
+
+function onKeyDown(ev) {
+  if (ev.key === 'Escape') menuOpen.value = false;
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocPointerDown);
+  document.addEventListener('keydown', onKeyDown);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown);
+  document.removeEventListener('keydown', onKeyDown);
+});
+</script>
+
+<template>
+  <div ref="rootEl" class="mv-live-wrap">
+    <div class="mv-live-group" role="group">
+      <button
+        type="button"
+        class="mv-live-pill"
+        :class="{
+          online: store.connected.value && store.syncEnabled.value,
+          paused: store.connected.value && !store.syncEnabled.value,
+          err: Boolean(store.error.value),
+        }"
+        :title="pillTitle"
+        @click="onPillClick"
+      >
+        <span class="mv-live-led"></span>
+        <span class="mv-live-badge">{{ activeProvider?.shortLabel }}</span>
+        <span>{{ store.connected.value ? store.deviceName.value : (zh ? '连接设备' : 'Device') }}</span>
+        <span v-if="store.connected.value && store.heapKb.value" class="mv-live-meta">{{ store.heapKb.value }}K</span>
+      </button>
+
+      <button
+        type="button"
+        class="mv-live-btn"
+        :title="zh ? `选择连接方式（${transportNames}）` : `Choose transport (${transportNames})`"
+        :aria-expanded="menuOpen"
+        @click="menuOpen = !menuOpen"
+      >
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+
+      <button
+        v-if="store.connected.value"
+        type="button"
+        class="mv-live-btn"
+        :title="zh ? '重连设备并推送当前 .mirx' : 'Reconnect & push .mirx'"
+        @click="store.reconnect()"
+      >
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M13.2 8a5.2 5.2 0 1 1-1.3-3.5M13.2 2.6v2.5h-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+    </div>
+
+    <div v-if="menuOpen" class="mv-live-pop" role="menu">
+      <div class="mv-live-pop-head">
+        <span>{{ zh ? 'mirui-live 协议连接' : 'mirui-live Transport' }}</span>
+        <span v-if="store.connected.value" class="mv-live-pop-state online">
+          {{ store.viewport.value.w }}×{{ store.viewport.value.h }} · {{ store.heapKb.value }}K
+        </span>
+      </div>
+
+      <div class="mv-live-list">
+        <button
+          v-for="item in store.transports"
+          :key="item.id"
+          type="button"
+          class="mv-live-opt"
+          :class="{ active: item.id === store.transportId.value, disabled: !item.supported }"
+          :disabled="!item.supported"
+          @click="onPickTransport(item)"
+        >
+          <span class="mv-live-opt-dot" :class="{ on: item.id === store.transportId.value }"></span>
+          <span class="mv-live-opt-body">
+            <strong>
+              {{ zh ? item.labelZh : item.label }}
+              <em v-if="!item.supported" class="mv-live-unavail">
+                {{ zh ? '浏览器不支持' : 'Unavailable' }}
+              </em>
+            </strong>
+            <small>{{ zh ? item.descriptionZh : item.description }}</small>
+          </span>
+        </button>
+      </div>
+
+      <div v-if="store.transportId.value === 'webserial'" class="mv-live-baud">
+        <label for="mv-serial-baud">{{ zh ? '波特率' : 'Baud' }}</label>
+        <select id="mv-serial-baud" :value="store.serialBaud.value" @change="onBaudChange">
+          <option v-for="b in BAUD_RATES" :key="b" :value="b">{{ b }}</option>
+        </select>
+      </div>
+
+      <div v-if="store.error.value" class="mv-live-err">{{ store.error.value }}</div>
+
+      <div class="mv-live-pop-foot">
+        <button
+          type="button"
+          class="mv-live-act primary"
+          @click="menuOpen = false; store.connect()"
+        >
+          {{ store.connected.value ? (zh ? '切换设备' : 'Switch Device') : (zh ? '连接设备' : 'Connect') }}
+        </button>
+        <button
+          v-if="store.connected.value"
+          type="button"
+          class="mv-live-act"
+          @click="menuOpen = false; store.disconnect()"
+        >
+          {{ zh ? '断开' : 'Disconnect' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.mv-live-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.mv-live-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  overflow: hidden;
+}
+.mv-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: none;
+  background: transparent;
+  color: var(--site-muted);
+  font: 600 11.5px/1 var(--font-mono);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.mv-live-pill:hover { background: var(--site-hover); color: var(--site-ink); }
+.mv-live-pill.online { color: #2f9e44; background: rgba(47, 158, 68, 0.11); }
+.mv-live-pill.paused { color: #d97706; background: rgba(217, 119, 6, 0.11); }
+.mv-live-pill.err { color: #d9534f; background: rgba(217, 83, 79, 0.12); }
+.mv-live-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--site-muted);
+  opacity: 0.65;
+  flex: 0 0 auto;
+}
+.mv-live-pill.online .mv-live-led {
+  background: #22c55e;
+  opacity: 1;
+  box-shadow: 0 0 7px rgba(34, 197, 94, 0.75);
+}
+.mv-live-pill.paused .mv-live-led { background: #f59e0b; opacity: 1; }
+.mv-live-pill.err .mv-live-led { background: #d9534f; opacity: 1; }
+.mv-live-meta {
+  font-size: 10px;
+  opacity: 0.78;
+}
+.mv-live-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 28px;
+  border: none;
+  border-left: 1px solid var(--site-rule-strong);
+  background: transparent;
+  color: var(--site-muted);
+  cursor: pointer;
+}
+.mv-live-btn:hover { background: var(--site-hover); color: var(--site-ink); }
+.mv-live-badge {
+  font-size: 9.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.16);
+  color: inherit;
+  opacity: 0.9;
+}
+.mv-live-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 292px;
+  padding: 10px;
+  border-radius: 11px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel, #14171f);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mv-live-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 11px/1.2 var(--font-mono);
+  color: var(--site-muted);
+  padding: 0 2px;
+}
+.mv-live-pop-state.online {
+  color: #22c55e;
+}
+.mv-live-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mv-live-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--site-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.mv-live-opt:hover:not(:disabled) {
+  background: var(--site-hover);
+}
+.mv-live-opt.active {
+  border-color: color-mix(in srgb, var(--vp-c-brand-1) 55%, var(--site-rule-strong));
+  background: var(--site-blue-wash);
+}
+.mv-live-opt.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mv-live-opt-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 999px;
+  border: 1.5px solid var(--site-muted);
+  flex: 0 0 auto;
+}
+.mv-live-opt-dot.on {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-1);
+}
+.mv-live-opt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mv-live-opt-body strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11.5px/1.25 var(--font-ui, sans-serif);
+}
+.mv-live-opt-body small {
+  font: 450 10.5px/1.3 var(--font-ui, sans-serif);
+  color: var(--site-muted);
+}
+.mv-live-unavail {
+  font: 600 9.5px/1 var(--font-mono);
+  font-style: normal;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(217, 83, 79, 0.16);
+  color: #e06c75;
+}
+.mv-live-baud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--site-panel-2);
+  font: 550 11px/1 var(--font-mono);
+  color: var(--site-muted);
+}
+.mv-live-baud select {
+  background: transparent;
+  color: var(--site-ink);
+  border: 1px solid var(--site-rule-strong);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font: 600 11px/1 var(--font-mono);
+}
+.mv-live-err {
+  font: 500 10.5px/1.3 var(--font-mono);
+  color: #e06c75;
+  background: rgba(217, 83, 79, 0.11);
+  border-radius: 6px;
+  padding: 5px 7px;
+  word-break: break-word;
+}
+.mv-live-pop-foot {
+  display: flex;
+  gap: 6px;
+  padding-top: 2px;
+}
+.mv-live-act {
+  flex: 1 1 0;
+  height: 27px;
+  border-radius: 7px;
+  border: 1px solid var(--site-rule-strong);
+  background: var(--site-panel-2);
+  color: var(--site-ink);
+  font: 600 11px/1 var(--font-ui, sans-serif);
+  cursor: pointer;
+}
+.mv-live-act.primary {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-1);
+  color: #fff;
+}
+.mv-live-act:hover {
+  filter: brightness(1.06);
+}
+</style>

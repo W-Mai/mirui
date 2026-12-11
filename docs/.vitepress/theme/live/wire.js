@@ -1,0 +1,327 @@
+// Binary wire codecs for `mirui-live` protocol v2 (matching `extensions/live/src/wire/*`).
+
+export const PROTOCOL_VERSION = 2;
+export const DEFAULT_MAX_CHUNK = 224;
+export const MAX_XRAY_BOXES = 24;
+
+export const MSG = {
+  // Host -> Device
+  HELLO: 0x01,
+  PING: 0x02,
+  MODULE_BEGIN: 0x03,
+  MODULE_CHUNK: 0x04,
+  MODULE_COMMIT: 0x05,
+  MODULE_ABORT: 0x06,
+  SELECT_PREVIEW: 0x07,
+  SET_THEME: 0x08,
+  SET_COLOR_TOKEN: 0x09,
+  RESET_COLOR_TOKENS: 0x0a,
+  SET_LOCALE: 0x0b,
+  SET_XRAY: 0x0c,
+  POINTER: 0x0d,
+  SET_MODEL_FIELD: 0x0e,
+  SET_PLAYBACK: 0x0f,
+  QUERY_LAYOUT: 0x10,
+  QUERY_MODELS: 0x11,
+
+  // Device -> Host
+  WELCOME: 0x81,
+  PONG: 0x82,
+  ACK: 0x83,
+  MODULE_STATUS: 0x84,
+  TELEMETRY: 0x85,
+  LOG: 0x86,
+  LAYOUT_SNAPSHOT: 0x87,
+  MODEL_DELTA: 0x88,
+  DEVICE_POINTER: 0x89,
+};
+
+export const STATUS = {
+  OK: 0,
+  TOO_LARGE: 1,
+  OUT_OF_MEMORY: 2,
+  OUT_OF_ORDER: 3,
+  INCOMPLETE: 4,
+  CRC_MISMATCH: 5,
+  INVALID_PAYLOAD: 6,
+  NOT_FOUND: 7,
+  BUSY: 8,
+  UNSUPPORTED: 9,
+  TIMEOUT: 10,
+  VM_ERROR: 11,
+};
+
+const POINTER_NAMES = ['down', 'move', 'up'];
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+export class WireWriter {
+  constructor(capacity = 512) {
+    this.buf = new Uint8Array(capacity);
+    this.view = new DataView(this.buf.buffer);
+    this.pos = 0;
+  }
+
+  u8(v) {
+    this.buf[this.pos++] = v & 0xff;
+  }
+  bool(v) {
+    this.u8(v ? 1 : 0);
+  }
+  u16(v) {
+    this.view.setUint16(this.pos, v & 0xffff, true);
+    this.pos += 2;
+  }
+  i16(v) {
+    this.view.setInt16(this.pos, Math.max(-32768, Math.min(32767, Math.round(v || 0))), true);
+    this.pos += 2;
+  }
+  u32(v) {
+    this.view.setUint32(this.pos, v >>> 0, true);
+    this.pos += 4;
+  }
+  i32(v) {
+    this.view.setInt32(this.pos, v | 0, true);
+    this.pos += 4;
+  }
+  bytes(arr) {
+    this.buf.set(arr, this.pos);
+    this.pos += arr.length;
+  }
+  strU8(str, maxLen = 64) {
+    const raw = textEncoder.encode(String(str || ''));
+    const len = Math.min(raw.length, maxLen, 255);
+    this.u8(len);
+    this.bytes(raw.subarray(0, len));
+  }
+  rect(r) {
+    const x = r ? r.x : 0;
+    const y = r ? r.y : 0;
+    const w = r ? r.w : 0;
+    const h = r ? r.h : 0;
+    this.i16(x);
+    this.i16(y);
+    this.u16(w);
+    this.u16(h);
+  }
+  wireVal(kind, rawValue) {
+    const s = String(rawValue ?? '').trim();
+    if (kind === 'Bool' || (!kind && (s === 'true' || s === 'false'))) {
+      this.u8(1);
+      this.bool(s === 'true' || s === '1');
+      return;
+    }
+    if (kind === 'I32' || (!kind && /^-?\d+$/.test(s))) {
+      this.u8(2);
+      this.i32(parseInt(s, 10) || 0);
+      return;
+    }
+    if (kind === 'Fixed' || (!kind && /^-?\d+\.\d+$/.test(s))) {
+      this.u8(3);
+      this.i32(Math.round((parseFloat(s) || 0) * 256));
+      return;
+    }
+    this.u8(4);
+    this.strU8(s, 128);
+  }
+
+  finish() {
+    return this.buf.subarray(0, this.pos);
+  }
+}
+
+export class WireReader {
+  constructor(bytes) {
+    this.bytes = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    this.pos = 0;
+  }
+
+  has(n) {
+    return this.pos + n <= this.bytes.length;
+  }
+  u8() {
+    if (!this.has(1)) return null;
+    return this.bytes[this.pos++];
+  }
+  bool() {
+    const b = this.u8();
+    return b === null ? null : b !== 0;
+  }
+  u16() {
+    if (!this.has(2)) return null;
+    const v = this.view.getUint16(this.pos, true);
+    this.pos += 2;
+    return v;
+  }
+  i16() {
+    if (!this.has(2)) return null;
+    const v = this.view.getInt16(this.pos, true);
+    this.pos += 2;
+    return v;
+  }
+  u32() {
+    if (!this.has(4)) return null;
+    const v = this.view.getUint32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+  i32() {
+    if (!this.has(4)) return null;
+    const v = this.view.getInt32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+  strU8() {
+    const len = this.u8();
+    if (len === null || !this.has(len)) return null;
+    const s = textDecoder.decode(this.bytes.subarray(this.pos, this.pos + len));
+    this.pos += len;
+    return s;
+  }
+  wireVal() {
+    const tag = this.u8();
+    if (tag === 1) return { kind: 'Bool', value: this.bool() };
+    if (tag === 2) return { kind: 'I32', value: this.i32() };
+    if (tag === 3) {
+      const bits = this.i32();
+      return bits === null ? null : { kind: 'Fixed', value: bits / 256.0 };
+    }
+    if (tag === 4) return { kind: 'Str', value: this.strU8() };
+    return null;
+  }
+}
+
+export function encodeFrame(msgId, seq, writeBody, capacity = 320) {
+  const w = new WireWriter(capacity);
+  w.u8(msgId);
+  w.u16(seq);
+  if (writeBody) writeBody(w);
+  return w.finish();
+}
+
+export function decodeDeviceFrame(frame) {
+  if (!frame || frame.length < 3) return null;
+  const r = new WireReader(frame);
+  const msgId = r.u8();
+  const seq = r.u16();
+
+  const decoder = DEVICE_DECODERS[msgId];
+  if (!decoder) return { type: 'custom', msg_id: msgId, seq, body: frame.subarray(3) };
+  const parsed = decoder(r, seq);
+  return parsed ? { ...parsed, _seq: seq } : null;
+}
+
+const DEVICE_DECODERS = {
+  [MSG.WELCOME]: (r) => ({
+    type: 'welcome',
+    proto_version: r.u8(),
+    w: r.u16(),
+    h: r.u16(),
+    max_frame: r.u16(),
+    max_chunk: r.u16(),
+    max_module_bytes: r.u32(),
+    window_size: r.u8(),
+    caps: r.u32(),
+    free_heap: r.u32(),
+    device_name: r.strU8() || 'mirui-device',
+  }),
+  [MSG.PONG]: (r) => ({
+    type: 'pong',
+    seq: r.u32(),
+    w: r.u16(),
+    h: r.u16(),
+    free_heap: r.u32(),
+    fps: (r.u16() || 0) / 10.0,
+    reloads: r.u16(),
+    xray_on: Boolean(r.bool()),
+  }),
+  [MSG.ACK]: (r) => ({
+    type: 'ack',
+    req_seq: r.u16(),
+    req_type: r.u8(),
+    status: r.u8(),
+    arg: r.u32(),
+  }),
+  [MSG.MODULE_STATUS]: (r) => ({
+    type: 'module_status',
+    ok: Boolean(r.bool()),
+    load_ms: r.u16(),
+    free_heap: r.u32(),
+    preview_count: r.u8(),
+    msg: r.strU8() || '',
+  }),
+  [MSG.TELEMETRY]: (r) => ({
+    type: 'telemetry',
+    free_heap: r.u32(),
+    fps: (r.u16() || 0) / 10.0,
+    reloads: r.u16(),
+    last_frame_us: r.u32(),
+    mirx_bytes: r.u32(),
+    xray_on: Boolean(r.bool()),
+  }),
+  [MSG.LOG]: (r) => ({
+    type: 'log',
+    level: r.u8(),
+    msg: r.strU8() || '',
+  }),
+  [MSG.LAYOUT_SNAPSHOT]: (r) => {
+    const w = r.u16();
+    const h = r.u16();
+    const total = r.u16();
+    const offset = r.u16();
+    const count = r.u8() || 0;
+    const nodes = [];
+    for (let i = 0; i < count; i++) {
+      if (!r.has(21)) break;
+      nodes.push({
+        entity_id: r.u32(),
+        parent_id: r.u32(),
+        x: r.i16(),
+        y: r.i16(),
+        w: r.u16(),
+        h: r.u16(),
+        pad: [r.u8(), r.u8(), r.u8(), r.u8()],
+        kind: r.u8(),
+      });
+    }
+    return { type: 'layout_snapshot_page', w, h, total, offset, nodes };
+  },
+  [MSG.MODEL_DELTA]: (r) => {
+    const slot = r.u32();
+    const field_idx = r.u16();
+    const val = r.wireVal();
+    if (!val) return null;
+    return { type: 'model_delta', slot, field_idx, kind: val.kind, value: val.value };
+  },
+  [MSG.DEVICE_POINTER]: (r) => {
+    const k = r.u8();
+    return {
+      type: 'device_pointer',
+      kind: POINTER_NAMES[k] || 'up',
+      x: r.i16(),
+      y: r.i16(),
+    };
+  },
+};
+
+export function encodeXrayBody(w, p) {
+  let flags = 0;
+  if (p.enabled) flags |= 1;
+  if (p.show_all) flags |= 2;
+  if (p.show_padding) flags |= 4;
+  w.u8(flags);
+  w.rect(p.selected);
+  w.rect(p.hovered);
+  const pad = p.pad || [0, 0, 0, 0];
+  w.u8(pad[0] || 0);
+  w.u8(pad[1] || 0);
+  w.u8(pad[2] || 0);
+  w.u8(pad[3] || 0);
+  const boxes = Array.isArray(p.boxes) ? p.boxes.slice(0, MAX_XRAY_BOXES) : [];
+  w.u8(boxes.length);
+  for (const b of boxes) {
+    w.rect(b);
+    w.u8(b.kind || 0);
+  }
+}
