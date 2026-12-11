@@ -1,0 +1,342 @@
+//! Device-side `#![no_std]` + `alloc` runtime host for `mirui` & `mirvm`.
+//!
+//! Composes four independent domain services ([`session`], [`transfer`], [`appearance`],
+//! [`mirror`]) plus user-supplied [`DeviceHandler`] extensions over any [`LiveLink`].
+
+mod appearance;
+pub mod channel;
+mod mirror;
+mod session;
+mod transfer;
+
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use mirui::app::{App, RendererFactory};
+use mirui::ecs::MonoClock;
+use mirui::surface::Surface;
+use mirui::ui::theme::Theme;
+use mirvm::ModuleId;
+
+pub use channel::{DeviceHandler, DeviceTx};
+
+use appearance::AppearanceService;
+use mirror::MirrorService;
+use session::SessionService;
+use transfer::TransferService;
+
+use crate::wire::{
+    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, LiveLink, PointerEventKind, XrayState,
+    decode_header,
+};
+
+/// ECS resource holding the latest X-Ray overlay state pushed by the host.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveXray(pub XrayState);
+
+/// Resource limits and timing budgets for [`LiveHost`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveLimits {
+    pub max_module_bytes: usize,
+    pub min_free_heap_reserve: usize,
+    pub max_chunk_bytes: u16,
+    pub window_size: u8,
+    pub transfer_timeout_ms: u32,
+    pub telemetry_interval_ms: u32,
+    pub model_sync_interval_ms: u32,
+    pub max_frames_per_poll: u16,
+    pub frame_interval_ns: u64,
+}
+
+impl LiveLimits {
+    /// Conservative limits tuned for 256 KB SRAM MCUs (e.g. ESP32-C3).
+    pub const fn mcu_256k() -> Self {
+        Self {
+            max_module_bytes: 24 * 1024,
+            min_free_heap_reserve: 24 * 1024,
+            max_chunk_bytes: DEFAULT_MAX_CHUNK as u16,
+            window_size: 4,
+            transfer_timeout_ms: 2500,
+            telemetry_interval_ms: 500,
+            model_sync_interval_ms: 80,
+            max_frames_per_poll: 32,
+            frame_interval_ns: 16_000_000,
+        }
+    }
+
+    /// Generous limits for Linux/macOS/Windows/PSRAM devices.
+    pub const fn desktop() -> Self {
+        Self {
+            max_module_bytes: 256 * 1024,
+            min_free_heap_reserve: 0,
+            max_chunk_bytes: DEFAULT_MAX_CHUNK as u16,
+            window_size: 8,
+            transfer_timeout_ms: 4000,
+            telemetry_interval_ms: 500,
+            model_sync_interval_ms: 50,
+            max_frames_per_poll: 64,
+            frame_interval_ns: 16_000_000,
+        }
+    }
+}
+
+impl Default for LiveLimits {
+    fn default() -> Self {
+        Self::mcu_256k()
+    }
+}
+
+/// Summary returned by [`LiveHost::poll`] and [`LiveHost::tick`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LivePollReport {
+    pub frames_handled: u16,
+    pub force_full_render: bool,
+    pub transfer_active: bool,
+    pub model_deltas_sent: u16,
+}
+
+/// Device-side live hot-reload & bidirectional mirroring coordinator for `mirui::app::App`.
+pub struct LiveHost<L> {
+    link: L,
+    limits: LiveLimits,
+    session: SessionService,
+    transfer: TransferService,
+    appearance: AppearanceService,
+    mirror: MirrorService,
+    rx_buf: Vec<u8>,
+    tx_buf: Vec<u8>,
+}
+
+impl<L: LiveLink> LiveHost<L> {
+    pub fn new(link: L) -> Self {
+        let cap = link.max_frame_bytes().max(DEFAULT_MAX_FRAME);
+        Self {
+            link,
+            limits: LiveLimits::default(),
+            session: SessionService::new(),
+            transfer: TransferService::new(),
+            appearance: AppearanceService::new(),
+            mirror: MirrorService::new(),
+            rx_buf: vec![0u8; cap],
+            tx_buf: vec![0u8; cap],
+        }
+    }
+
+    pub fn with_device_name(mut self, name: impl Into<String>) -> Self {
+        self.session.set_device_name(name.into());
+        self
+    }
+
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.transfer.set_default_token(token.into());
+        self
+    }
+
+    pub fn with_limits(mut self, limits: LiveLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    pub fn with_free_heap_fn(mut self, f: impl Fn() -> usize + 'static) -> Self {
+        self.session.set_free_heap_fn(f);
+        self
+    }
+
+    pub fn with_theme_resolver(mut self, f: impl Fn(bool) -> Theme + 'static) -> Self {
+        self.appearance.set_resolver(f);
+        self
+    }
+
+    pub fn link(&self) -> &L {
+        &self.link
+    }
+
+    pub fn link_mut(&mut self) -> &mut L {
+        &mut self.link
+    }
+
+    /// Shared handle to live [`XrayState`] for zero-copy display flush callbacks.
+    pub fn xray_shared(&self) -> Rc<RefCell<XrayState>> {
+        self.mirror.xray_shared()
+    }
+
+    pub fn active_module_id(&self) -> Option<ModuleId> {
+        self.transfer.active_module_id()
+    }
+
+    pub fn reloads(&self) -> u16 {
+        self.transfer.reloads()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.session.is_paused()
+    }
+
+    pub fn record_frame_us(&mut self, frame_us: u32) {
+        self.session.record_frame_us(frame_us);
+    }
+
+    /// Register `ModuleResourcesPlugin` and `LiveXray` resource on `app`.
+    pub fn attach<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>) {
+        app.add_resource(LiveXray::default());
+        self.transfer
+            .attach_plugin(app, self.limits.max_module_bytes);
+    }
+
+    pub fn send_log(&mut self, level: u8, msg: &str) {
+        DeviceTx::new(&mut self.link, &mut self.tx_buf).log(level, msg);
+    }
+
+    /// Mirror a physical device pointer event back to the host.
+    pub fn notify_device_pointer(&mut self, kind: PointerEventKind, x: i16, y: i16) {
+        DeviceTx::new(&mut self.link, &mut self.tx_buf).send(0, &DevicePointer { kind, x, y });
+    }
+
+    /// Poll incoming frames, enforce transfer watchdog, dispatch to domain services,
+    /// and push debounced device-to-host `ModelDelta` updates.
+    pub fn poll<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        now_ms: u64,
+    ) -> LivePollReport {
+        self.poll_with_handlers::<B, F, NoopHandler>(app, now_ms, &mut [])
+    }
+
+    /// Same as [`Self::poll`], additionally delegating unrecognized message IDs to custom
+    /// [`DeviceHandler`]s.
+    pub fn poll_with_handlers<B, F, H>(
+        &mut self,
+        app: &mut App<B, F>,
+        now_ms: u64,
+        custom: &mut [H],
+    ) -> LivePollReport
+    where
+        B: Surface,
+        F: RendererFactory<B>,
+        H: DeviceHandler<B, F, L>,
+    {
+        let mut report = LivePollReport::default();
+
+        {
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+            self.transfer.check_watchdog(&mut tx, now_ms, &self.limits);
+        }
+
+        while report.frames_handled < self.limits.max_frames_per_poll {
+            let frame_len = match self.link.poll_frame(&mut self.rx_buf) {
+                Ok(Some(frame)) => frame.len(),
+                Ok(None) | Err(_) => break,
+            };
+            report.frames_handled += 1;
+
+            let Some(hdr) = decode_header(&self.rx_buf[..frame_len]) else {
+                continue;
+            };
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+            let handled = self.session.handle(
+                app,
+                &mut tx,
+                hdr,
+                &self.limits,
+                self.transfer.reloads(),
+                self.mirror.xray_enabled(),
+            ) || self.transfer.handle(
+                app,
+                &mut tx,
+                hdr,
+                now_ms,
+                &self.limits,
+                self.session.free_heap_opt(),
+                &mut self.appearance,
+                &mut self.mirror,
+                &mut report,
+            ) || self.appearance.handle(app, &mut tx, hdr, &mut report)
+                || self.mirror.handle(
+                    app,
+                    &mut tx,
+                    hdr,
+                    self.transfer.active_module_id(),
+                    &mut report,
+                );
+
+            if !handled {
+                for h in custom.iter_mut() {
+                    if h.handle(app, &mut tx, hdr, &mut report) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if !self.transfer.is_active() {
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+            report.model_deltas_sent = self.mirror.maybe_sync_models(
+                &app.world,
+                &mut tx,
+                self.transfer.active_module_id(),
+                now_ms,
+                &self.limits,
+            );
+        }
+
+        report.transfer_active = self.transfer.is_active();
+        report
+    }
+
+    /// All-in-one bare-metal / embedded main-loop step.
+    pub fn tick<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        now_ns: u64,
+    ) -> LivePollReport {
+        let now_ms = now_ns / 1_000_000;
+        let report = self.poll(app, now_ms);
+
+        if !report.transfer_active
+            && self
+                .session
+                .should_step(now_ns, report.force_full_render, &self.limits)
+        {
+            let sim_ns = self.session.advance_sim_clock(now_ns);
+            if let Some(clock) = app.world.resource_mut::<MonoClock>() {
+                clock.set_ns(sim_ns);
+            }
+            let dirty = app.step();
+            if report.force_full_render {
+                let _ = app.render();
+                self.session.on_frame_rendered();
+            } else if dirty {
+                let _ = app.render_dirty();
+                self.session.on_frame_rendered();
+            }
+        }
+
+        let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+        self.session.maybe_emit_telemetry(
+            &mut tx,
+            now_ms,
+            &self.limits,
+            self.transfer.reloads(),
+            self.transfer.current_mirx_bytes(),
+            self.mirror.xray_enabled(),
+        );
+        report
+    }
+}
+
+struct NoopHandler;
+
+impl<B: Surface, F: RendererFactory<B>, L: LiveLink> DeviceHandler<B, F, L> for NoopHandler {
+    fn handle(
+        &mut self,
+        _app: &mut App<B, F>,
+        _tx: &mut DeviceTx<'_, L>,
+        _hdr: crate::wire::FrameHeader<'_>,
+        _report: &mut LivePollReport,
+    ) -> bool {
+        false
+    }
+}
