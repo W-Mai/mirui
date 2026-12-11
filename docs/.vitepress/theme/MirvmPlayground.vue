@@ -20,8 +20,10 @@ import { highlightMirvmCode } from './mirvm-editor';
 import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmEntityInspector from './MirvmEntityInspector.vue';
 import MirvmInspect3D from './MirvmInspect3D.vue';
+import MirvmLiveLinkControl from './MirvmLiveLinkControl.vue';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
 import MirvmProjectModal from './MirvmProjectModal.vue';
+import { miruiLiveLink } from './mirvm-live-link.js';
 import {
   computeLineDiff,
   createMirvmEditor,
@@ -61,7 +63,10 @@ import {
 const props = defineProps({
   mode: { type: String, default: 'embedded' }, // 'studio' | 'embedded' | 'compact'
   initialPreset: { type: String, default: '' },
+  liveLink: { type: Object, default: () => miruiLiveLink },
 });
+
+const liveLink = computed(() => props.liveLink || miruiLiveLink);
 
 const { lang, isDark } = useData();
 const isStudio = computed(() => props.mode === 'studio');
@@ -1924,6 +1929,13 @@ async function boot() {
       }
       if (rafId === undefined) draw();
     }
+    if (isStudio.value && playground && report.value.ok) {
+      liveLink.value.pushMirx(playground.download_mirx(), {
+        previewIdx: activePreviewIdx.value,
+        dark: previewDark.value,
+        themeId: savedThemeId.value || 'studio',
+      });
+    }
   } catch (err) {
     if (generation !== current) return;
     console.warn('[mirvm-playground] wasm bundle unavailable:', err);
@@ -1931,7 +1943,7 @@ async function boot() {
   }
 }
 
-function compileNow() {
+function compileNow(forceDevice = false) {
   if (!playground) return;
   const raw = isMultiFile.value && typeof playground.compile_and_reload_project === 'function'
     ? playground.compile_and_reload_project(JSON.stringify(files.value), bundleTheme.value)
@@ -1985,6 +1997,14 @@ function compileNow() {
     }
   }
   pollRuntimeTelemetry();
+  if (isStudio.value && next.ok && playground) {
+    liveLink.value.pushMirx(playground.download_mirx(), {
+      previewIdx: activePreviewIdx.value,
+      dark: previewDark.value,
+      themeId: savedThemeId.value || 'studio',
+      force: forceDevice === true,
+    });
+  }
   if (rafId === undefined) draw();
 }
 
@@ -2015,6 +2035,7 @@ function selectPreviewVariant(idx, opts = {}) {
     if (p?.locale) {
       localeZh.value = p.locale.toLowerCase().startsWith('zh');
     }
+    if (isStudio.value) liveLink.value.selectPreview(idx);
     pollRuntimeTelemetry();
     if (rafId === undefined) draw();
   }
@@ -2030,6 +2051,7 @@ function togglePreviewTheme() {
   }
   if (playground) {
     playground.set_dark(previewDark.value);
+    if (isStudio.value) liveLink.value.setTheme(previewDark.value, 'studio');
     syncLivePalette();
     if (rafId === undefined) draw();
   }
@@ -2202,6 +2224,84 @@ const xraySelectedNode = computed(() => {
   return xrayNodes.value.find(n => n.entity === selectedEntityId.value) || null;
 });
 
+function pushLiveXrayState(force = false) {
+  if (!isStudio.value) return;
+  liveLink.value.syncXray(
+    {
+      enabled: xrayEnabled.value || inspect3d.value,
+      nodes: xrayNodes.value,
+      hovered: xrayHovered.value,
+      selected: xraySelectedNode.value,
+      canvasW: canvas.value?.clientWidth || stageCanvasSize.value.w || 156,
+      canvasH: canvas.value?.clientHeight || stageCanvasSize.value.h || 156,
+    },
+    force,
+  );
+}
+
+watch(
+  [
+    xrayEnabled,
+    inspect3d,
+    xrayHovered,
+    xraySelectedNode,
+    xrayNodes,
+    () => liveLink.value.syncEnabled.value,
+    () => liveLink.value.connected.value,
+  ],
+  () => pushLiveXrayState(false),
+);
+
+let livePointerDown = false;
+let livePostClickSyncTimer = 0;
+function onCanvasLivePointerDown(ev) {
+  canvas.value?.focus();
+  if (!isStudio.value || xrayEnabled.value || !canvas.value) return;
+  livePointerDown = true;
+  liveLink.value.sendPointer('down', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
+}
+function onCanvasLivePointerMove(ev) {
+  if (!livePointerDown || xrayEnabled.value || !canvas.value) return;
+  liveLink.value.sendPointer('move', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
+}
+function onCanvasLivePointerUp(ev) {
+  if (!livePointerDown || !canvas.value) return;
+  livePointerDown = false;
+  liveLink.value.sendPointer('up', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
+  clearTimeout(livePostClickSyncTimer);
+  livePostClickSyncTimer = setTimeout(() => {
+    const link = liveLink.value;
+    if (!playground || !link.connected.value || !link.syncEnabled.value) return;
+    const prev = new Map(prevFieldVals.value);
+    pollRuntimeTelemetry();
+    for (const slot of modelSlots.value) {
+      for (const field of slot.fields || []) {
+        const key = `${slot.slot}:${field.index}`;
+        if (
+          prev.get(key) !== field.value
+          && (field.kind === 'I32' || field.kind === 'Bool' || field.kind === 'Fixed')
+        ) {
+          link.setModelField(slot.slot, field.index, field.value, field.kind);
+        }
+      }
+    }
+  }, 45);
+}
+
+function toggleLiveSync() {
+  const link = liveLink.value;
+  link.syncEnabled.value = !link.syncEnabled.value;
+  if (link.syncEnabled.value && playground && report.value.ok) {
+    link.pushMirx(playground.download_mirx(), {
+      previewIdx: activePreviewIdx.value,
+      dark: previewDark.value,
+      themeId: savedThemeId.value || 'studio',
+      force: true,
+    });
+    pushLiveXrayState(true);
+  }
+}
+
 function visibleCompCount(node) {
   if (!node?.components?.length) return 0;
   return node.components.filter(c => !c.internal).length;
@@ -2210,6 +2310,7 @@ function visibleCompCount(node) {
 function togglePaused() {
   paused.value = !paused.value;
   playground?.set_paused(paused.value);
+  if (isStudio.value) liveLink.value.setPlayback(paused.value, timeScale.value);
   syncMatrixLiveLoop();
 }
 
@@ -2218,6 +2319,7 @@ function setSpeed(scale) {
   paused.value = false;
   playground?.set_paused(false);
   playground?.set_time_scale(scale);
+  if (isStudio.value) liveLink.value.setPlayback(false, scale);
   syncMatrixLiveLoop();
   if (scale < 1 && activePreset.value === 'motion') {
     challengeDone.value.add('motion');
@@ -2265,6 +2367,7 @@ function commitModelValue(slot, field, raw) {
   if (!playground) return false;
   const ok = playground.set_model_field(slot.slot, field.index, String(raw));
   if (ok) {
+    if (isStudio.value) liveLink.value.setModelField(slot.slot, field.index, String(raw), field.kind || '');
     pollRuntimeTelemetry();
     if (matrixMode.value) renderMatrixTiles();
     if (rafId === undefined) draw();
@@ -2483,7 +2586,9 @@ function applyPickedColor({ rust, hex }) {
 function applyOverrideThemeToken({ name, rgba, hex }) {
   if (!playground || !name) return;
   if (typeof playground.set_theme_token === 'function') {
-    playground.set_theme_token(name, rgba.r, rgba.g, rgba.b, rgba.a ?? 255);
+    const a = rgba.a ?? 255;
+    playground.set_theme_token(name, rgba.r, rgba.g, rgba.b, a);
+    if (isStudio.value) liveLink.value.setColorToken(name, rgba.r, rgba.g, rgba.b, a);
     syncLivePalette();
     if (colorPicker.value && colorPicker.value.tokenName === name) {
       colorPicker.value = { ...colorPicker.value, color: hex };
@@ -2514,6 +2619,7 @@ function injectCustomThemeToken() {
   if (!clean || !playground) return;
   customTokenDraft.value = '';
   playground.set_theme_token(clean, 111, 130, 255, 255);
+  if (isStudio.value) liveLink.value.setColorToken(clean, 111, 130, 255, 255);
   syncLivePalette();
   if (rafId === undefined) draw();
 }
@@ -2522,6 +2628,7 @@ function selectThemeById(themeId) {
   if (!playground || typeof playground.select_theme_id !== 'function') return;
   if (playground.select_theme_id(themeId)) {
     syncLivePalette();
+    if (isStudio.value) liveLink.value.setTheme(previewDark.value, themeId);
     savedThemeId.value = themeId;
     savedPreviewTheme.value = previewDark.value ? 'dark' : 'light';
     if (!isCompact.value) {
@@ -2541,6 +2648,7 @@ function selectThemeById(themeId) {
 function resetThemeTokens() {
   if (!playground || typeof playground.reset_theme_tokens !== 'function') return;
   playground.reset_theme_tokens();
+  if (isStudio.value) liveLink.value.resetColorTokens();
   syncLivePalette();
   if (colorPicker.value?.tokenName) {
     const restored = liveTokenHexMap.value.get(colorPicker.value.tokenName);
@@ -2777,6 +2885,7 @@ watch(zh, isZh => {
   detachFrame?.setLocale?.(isZh);
   if (playground) {
     playground.set_locale(isZh);
+    if (isStudio.value) liveLink.value.setLocale(isZh ? 'zh-CN' : 'en-US');
     if (rafId === undefined) draw();
   }
 });
@@ -2791,8 +2900,17 @@ function triggerBootOnce() {
   boot();
 }
 
+let unsubLiveModelDelta = null;
+
 onMounted(() => {
   if (isStudio.value) {
+    liveLink.value.init();
+    unsubLiveModelDelta = liveLink.value.onModelDelta((delta) => {
+      if (!playground || !liveLink.value.syncEnabled.value) return;
+      if (typeof delta?.slot !== 'number' || typeof delta?.field_idx !== 'number') return;
+      playground.set_model_field(delta.slot, delta.field_idx, String(delta.value));
+      pollRuntimeTelemetry();
+    });
     syncStudioLangFromStorage();
     studioProjects.value = loadStudioProjects();
     presetDrafts.value = loadPresetDrafts();
@@ -2993,6 +3111,9 @@ onBeforeUnmount(() => {
   clearTimeout(autoSaveTimer);
   clearTimeout(saveBadgeTimer);
   clearTimeout(prefsSaveTimer);
+  clearTimeout(livePostClickSyncTimer);
+  unsubLiveModelDelta?.();
+  unsubLiveModelDelta = null;
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener('keydown', onGlobalKeydown);
   window.removeEventListener('pointerdown', onGlobalPointerDown);
@@ -3161,6 +3282,12 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
+            <MirvmLiveLinkControl
+              v-if="isStudio"
+              :zh="zh"
+              :link="liveLink"
+              @toggle-sync="toggleLiveSync"
+            />
             <button
               v-if="isStudio"
               type="button"
@@ -3264,7 +3391,7 @@ onBeforeUnmount(() => {
                 class="mv-reload-run"
                 :disabled="status !== 'ready'"
                 :title="zh ? '立即编译并原子热重载 (⌘↵ / Ctrl+Enter)' : 'Compile & atomic hot-reload (⌘↵ / Ctrl+Enter)'"
-                @click="compileNow"
+                @click="compileNow(true)"
               >
                 <span>{{ zh ? '热重载' : 'Reload' }}</span>
                 <kbd>⌘↵</kbd>
@@ -3861,6 +3988,7 @@ onBeforeUnmount(() => {
                 :zh="zh"
                 :dark="previewDark"
                 @select-node="node => selectInspectedNode(node, true)"
+                @hover-node="node => { xrayHovered = node; }"
               />
             </Transition>
 
@@ -3879,7 +4007,10 @@ onBeforeUnmount(() => {
                     ref="canvas"
                     tabindex="0"
                     :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
-                    @pointerdown="canvas?.focus()"
+                    @pointerdown="onCanvasLivePointerDown"
+                    @pointermove="onCanvasLivePointerMove"
+                    @pointerup="onCanvasLivePointerUp"
+                    @pointercancel="onCanvasLivePointerUp"
                     @keydown="onCanvasKeydown"
                   ></canvas>
                   <div
@@ -3889,6 +4020,17 @@ onBeforeUnmount(() => {
                     @mouseleave="xrayHovered = null"
                     @click="onXrayClick"
                   >
+                    <div
+                      v-for="node in xrayNodes.filter(n => n.depth >= 2 && n.w > 0 && n.h > 0)"
+                      :key="'wf-' + node.entity"
+                      class="mv-xray-wire"
+                      :style="{
+                        left: node.x + 'px',
+                        top: node.y + 'px',
+                        width: node.w + 'px',
+                        height: node.h + 'px',
+                      }"
+                    ></div>
                     <div
                       v-if="xraySelectedNode && (!xrayHovered || xrayHovered.entity !== xraySelectedNode.entity)"
                       class="mv-xray-box mv-xray-selected"
@@ -5792,6 +5934,7 @@ html.mv-lock-scroll {
 .mv-challenge-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--site-rule-strong); background: var(--site-panel-2); color: var(--site-muted); font: 550 11px/1.35 var(--font-ui, sans-serif); }
 .mv-challenge-pill.done { border-color: rgba(47, 158, 68, 0.45); background: rgba(47, 158, 68, 0.14); color: #2f9e44; }
 .mv-unavail-sub { max-width: 300px; font-size: 12px; color: var(--site-muted); text-align: center; }
+.mv-xray-wire { position: absolute; pointer-events: none; border: 1px solid rgba(56, 189, 248, 0.34); box-sizing: border-box; }
 
 @media (max-width: 900px) {
   .mv-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, auto) minmax(340px, 1fr); height: auto; }

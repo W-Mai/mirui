@@ -11,7 +11,7 @@ const props = defineProps({
   dark: { type: Boolean, default: true },
 });
 
-const emit = defineEmits(['select-node']);
+const emit = defineEmits(['select-node', 'hover-node']);
 
 const rotX = ref(0);
 const rotY = ref(0);
@@ -25,6 +25,11 @@ const wireframe = ref(false);
 const hoveredId = ref(null);
 const selectedId = ref(props.selectedEntity);
 const basePreviewCanvas = ref(null);
+
+watch(hoveredId, id => {
+  const node = id == null ? null : props.nodes.find(n => n.entity === id) || null;
+  emit('hover-node', node);
+});
 
 watch(() => props.selectedEntity, val => {
   selectedId.value = val;
