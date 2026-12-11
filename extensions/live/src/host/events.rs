@@ -1,0 +1,284 @@
+//! Host-side owned device events and paginated layout snapshot reassembly.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use std::collections::VecDeque;
+
+use crate::wire::{
+    Ack, Caps, DeviceLayoutNode, DevicePointer, FrameHeader, LayoutSnapshot, Log, ModelDelta,
+    ModuleStatus, PointerEventKind, Pong, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
+    WireVal,
+};
+
+/// Negotiated device capabilities returned by `Hello` / `Welcome`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub proto_version: u8,
+    pub viewport_w: u16,
+    pub viewport_h: u16,
+    pub max_frame: u16,
+    pub max_chunk: u16,
+    pub max_module_bytes: u32,
+    pub window_size: u8,
+    pub caps: Caps,
+    pub free_heap: u32,
+    pub device_name: String,
+}
+
+/// Owned counterpart of [`WireVal`] for host event queues.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnedWireVal {
+    Bool(bool),
+    I32(i32),
+    FixedBits(i32),
+    Str(String),
+}
+
+impl OwnedWireVal {
+    pub fn from_wire(v: WireVal<'_>) -> Self {
+        match v {
+            WireVal::Bool(b) => Self::Bool(b),
+            WireVal::I32(n) => Self::I32(n),
+            WireVal::FixedBits(bits) => Self::FixedBits(bits),
+            WireVal::Str(s) => Self::Str(s.to_string()),
+        }
+    }
+
+    pub fn as_wire(&self) -> WireVal<'_> {
+        match self {
+            Self::Bool(b) => WireVal::Bool(*b),
+            Self::I32(n) => WireVal::I32(*n),
+            Self::FixedBits(bits) => WireVal::FixedBits(*bits),
+            Self::Str(s) => WireVal::Str(s.as_str()),
+        }
+    }
+}
+
+/// Complete reassembled real hardware ECS layout snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceLayoutSnapshot {
+    pub viewport_w: u16,
+    pub viewport_h: u16,
+    pub nodes: Vec<DeviceLayoutNode>,
+}
+
+/// High-level events received from a connected device (including raw `Custom` frames).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostEvent {
+    Welcome(DeviceInfo),
+    Pong {
+        timestamp_ms: u32,
+        viewport_w: u16,
+        viewport_h: u16,
+        free_heap: u32,
+        fps_x10: u16,
+        reloads: u16,
+        xray_on: bool,
+    },
+    ModuleStatus {
+        ok: bool,
+        load_ms: u16,
+        free_heap: u32,
+        preview_count: u8,
+        msg: String,
+    },
+    Telemetry {
+        free_heap: u32,
+        fps_x10: u16,
+        reloads: u16,
+        last_frame_us: u32,
+        mirx_bytes: u32,
+        xray_on: bool,
+    },
+    Log {
+        level: u8,
+        msg: String,
+    },
+    LayoutSnapshot(DeviceLayoutSnapshot),
+    ModelDelta {
+        slot: u32,
+        field_idx: u16,
+        value: OwnedWireVal,
+    },
+    DevicePointer {
+        kind: PointerEventKind,
+        x: i16,
+        y: i16,
+    },
+    /// Extensible escape hatch for custom device message IDs (`0xC0..=0xFF`).
+    Custom {
+        msg_id: u8,
+        seq: u16,
+        body: Vec<u8>,
+    },
+}
+
+struct PendingLayout {
+    seq: u16,
+    viewport_w: u16,
+    viewport_h: u16,
+    total_nodes: usize,
+    nodes: Vec<DeviceLayoutNode>,
+}
+
+pub(crate) struct EventInbox {
+    pub(crate) events: VecDeque<HostEvent>,
+    pub(crate) acks: VecDeque<(u16, u8, StatusCode, u32)>,
+    pending_layout: Option<PendingLayout>,
+}
+
+impl EventInbox {
+    pub(crate) fn new() -> Self {
+        Self {
+            events: VecDeque::new(),
+            acks: VecDeque::new(),
+            pending_layout: None,
+        }
+    }
+
+    pub(crate) fn ingest(&mut self, hdr: FrameHeader<'_>) -> Option<DeviceInfo> {
+        let mut r = WireReader::new(hdr.body);
+        match hdr.msg_id {
+            Welcome::ID => {
+                let m = Welcome::decode_body(&mut r)?;
+                let info = DeviceInfo {
+                    proto_version: m.proto_version,
+                    viewport_w: m.viewport_w,
+                    viewport_h: m.viewport_h,
+                    max_frame: m.max_frame,
+                    max_chunk: m.max_chunk,
+                    max_module_bytes: m.max_module_bytes,
+                    window_size: m.window_size,
+                    caps: m.caps,
+                    free_heap: m.free_heap,
+                    device_name: m.device_name.to_string(),
+                };
+                self.events.push_back(HostEvent::Welcome(info.clone()));
+                Some(info)
+            }
+            Pong::ID => {
+                let m = Pong::decode_body(&mut r)?;
+                self.events.push_back(HostEvent::Pong {
+                    timestamp_ms: m.timestamp_ms,
+                    viewport_w: m.viewport_w,
+                    viewport_h: m.viewport_h,
+                    free_heap: m.free_heap,
+                    fps_x10: m.fps_x10,
+                    reloads: m.reloads,
+                    xray_on: m.xray_on,
+                });
+                None
+            }
+            Ack::ID => {
+                let m = Ack::decode_body(&mut r)?;
+                self.acks
+                    .push_back((m.req_seq, m.req_type, m.status, m.arg));
+                None
+            }
+            ModuleStatus::ID => {
+                let m = ModuleStatus::decode_body(&mut r)?;
+                self.events.push_back(HostEvent::ModuleStatus {
+                    ok: m.ok,
+                    load_ms: m.load_ms,
+                    free_heap: m.free_heap,
+                    preview_count: m.preview_count,
+                    msg: m.msg.to_string(),
+                });
+                None
+            }
+            Telemetry::ID => {
+                let m = Telemetry::decode_body(&mut r)?;
+                self.events.push_back(HostEvent::Telemetry {
+                    free_heap: m.free_heap,
+                    fps_x10: m.fps_x10,
+                    reloads: m.reloads,
+                    last_frame_us: m.last_frame_us,
+                    mirx_bytes: m.mirx_bytes,
+                    xray_on: m.xray_on,
+                });
+                None
+            }
+            Log::ID => {
+                let m = Log::decode_body(&mut r)?;
+                self.events.push_back(HostEvent::Log {
+                    level: m.level,
+                    msg: m.msg.to_string(),
+                });
+                None
+            }
+            LayoutSnapshot::ID => {
+                let m = LayoutSnapshot::decode_body(&mut r)?;
+                self.ingest_layout_page(hdr.seq, m);
+                None
+            }
+            ModelDelta::ID => {
+                let m = ModelDelta::decode_body(&mut r)?;
+                self.events.push_back(HostEvent::ModelDelta {
+                    slot: m.slot,
+                    field_idx: m.field_idx,
+                    value: OwnedWireVal::from_wire(m.value),
+                });
+                None
+            }
+            DevicePointer::ID => {
+                let m = DevicePointer::decode_body(&mut r)?;
+                self.events.push_back(HostEvent::DevicePointer {
+                    kind: m.kind,
+                    x: m.x,
+                    y: m.y,
+                });
+                None
+            }
+            other => {
+                self.events.push_back(HostEvent::Custom {
+                    msg_id: other,
+                    seq: hdr.seq,
+                    body: hdr.body.to_vec(),
+                });
+                None
+            }
+        }
+    }
+
+    fn ingest_layout_page(&mut self, seq: u16, m: LayoutSnapshot<'_>) {
+        let total = usize::from(m.total_nodes);
+        if total == 0 {
+            self.pending_layout = None;
+            self.events
+                .push_back(HostEvent::LayoutSnapshot(DeviceLayoutSnapshot {
+                    viewport_w: m.viewport_w,
+                    viewport_h: m.viewport_h,
+                    nodes: Vec::new(),
+                }));
+            return;
+        }
+        let start_new = self
+            .pending_layout
+            .as_ref()
+            .is_none_or(|p| p.seq != seq || m.chunk_offset == 0);
+        if start_new {
+            self.pending_layout = Some(PendingLayout {
+                seq,
+                viewport_w: m.viewport_w,
+                viewport_h: m.viewport_h,
+                total_nodes: total,
+                nodes: Vec::with_capacity(total),
+            });
+        }
+        if let Some(mut assembly) = self.pending_layout.take() {
+            if usize::from(m.chunk_offset) == assembly.nodes.len() {
+                assembly.nodes.extend(m.nodes.iter());
+            }
+            if assembly.nodes.len() >= assembly.total_nodes {
+                self.events
+                    .push_back(HostEvent::LayoutSnapshot(DeviceLayoutSnapshot {
+                        viewport_w: assembly.viewport_w,
+                        viewport_h: assembly.viewport_h,
+                        nodes: assembly.nodes,
+                    }));
+            } else {
+                self.pending_layout = Some(assembly);
+            }
+        }
+    }
+}
