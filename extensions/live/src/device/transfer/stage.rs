@@ -1,0 +1,109 @@
+//! Module probing, `#[compose] stage_shell` mounting, and auto-bind export discovery.
+
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mirui::app::{App, RendererFactory};
+use mirui::ecs::Entity;
+use mirui::surface::Surface;
+use mirui::ui::despawn_subtree;
+use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView};
+use mirvm::{Module, mount};
+
+pub(super) struct ProbedPreview {
+    pub(super) preview_count: u8,
+    pub(super) target: String,
+    pub(super) theme: Option<String>,
+    pub(super) locale: Option<String>,
+}
+
+pub(super) fn probe_module(
+    token: &str,
+    bytes: &Rc<[u8]>,
+    preview_idx: usize,
+) -> Result<ProbedPreview, String> {
+    let module = Module::from_mirx(bytes.clone())
+        .or_else(|_| Module::from_mrvm(bytes.clone()))
+        .map_err(|e| format!("invalid mirx: {e}"))?;
+    let meta = module.meta();
+    let preview_count = meta.previews.len() as u8;
+    if let Some(pv) = meta
+        .previews
+        .get(preview_idx)
+        .or_else(|| meta.previews.first())
+    {
+        Ok(ProbedPreview {
+            preview_count,
+            target: format!("{token}::{}", pv.fn_name),
+            theme: pv.theme.clone(),
+            locale: pv.locale.clone(),
+        })
+    } else if let Some(c) = meta.composes.first() {
+        Ok(ProbedPreview {
+            preview_count: 0,
+            target: format!("{token}::{c}"),
+            theme: None,
+            locale: None,
+        })
+    } else {
+        Err(String::from("module has no #[preview] or #[compose]"))
+    }
+}
+
+#[mirui::compose]
+fn stage_shell(target: String) -> Entity {
+    use mirui::prelude::*;
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: 0,
+            align: AlignItems::Stretch,
+            justify: JustifyContent::Center,
+            bg_color: ColorToken::SurfaceVariant
+        ) {
+            mount (target)
+        }
+    }
+}
+
+pub(super) fn mount_stage_shell<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    target: String,
+) {
+    let prev_root = app.root;
+    let new_root = app.spawn_root().id();
+    if let Some(old) = prev_root
+        && old != new_root
+    {
+        despawn_subtree(&mut app.world, old);
+    }
+    app.compose(new_root, stage_shell(target));
+}
+
+pub(super) fn scheduled_installs(view: ModuleView<'_>) -> Vec<String> {
+    let mut installs = Vec::new();
+    for index in 0..view.export_count() {
+        let Some(export) = view.get_export(index) else {
+            continue;
+        };
+        if export.kind != ExportKind::Install {
+            continue;
+        }
+        let Some(name) = view.get_str(export.name_str_idx) else {
+            continue;
+        };
+        let Some(desc) = view.get_system(export.target_idx) else {
+            continue;
+        };
+        if desc.init_param_types[..usize::from(desc.init_param_count)]
+            .iter()
+            .all(|&tag| tag == INIT_MODEL_SLOT)
+        {
+            installs.push(String::from(name));
+        }
+    }
+    installs
+}

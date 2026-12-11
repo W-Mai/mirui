@@ -12,12 +12,13 @@ categories = ["gui", "embedded", "development-tools"]
 [features]
 default = ["device"]
 alloc = []
-device = ["alloc", "dep:mirui", "dep:mirvm"]
+device = ["alloc", "dep:mirui", "dep:mirui-schema", "dep:mirvm"]
 std = ["alloc", "dep:libc"]
 host = ["std"]
 
 [dependencies]
 mirui = { version = "0.61.1", path = "../..", default-features = false, optional = true }
+mirui-schema = { version = "0.61.1", path = "../../mirui-schema", default-features = false, optional = true }
 mirvm = { version = "0.61.1", path = "../../mirvm", default-features = false, features = ["builtins"], optional = true }
 
 [target.'cfg(unix)'.dependencies]

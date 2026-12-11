@@ -1,0 +1,206 @@
+//! Session handshake, ping/pong, playback scaling, and periodic telemetry service.
+
+use alloc::boxed::Box;
+use alloc::string::String;
+
+use mirui::app::{App, RendererFactory};
+use mirui::surface::Surface;
+
+use super::LiveLimits;
+use super::channel::DeviceTx;
+use crate::wire::{
+    Caps, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, SetPlayback, StatusCode,
+    Telemetry, Welcome, WireMessage, WireReader,
+};
+
+pub(crate) type FreeHeapFn = Box<dyn Fn() -> usize>;
+
+pub(crate) struct SessionService {
+    device_name: String,
+    free_heap_fn: Option<FreeHeapFn>,
+    paused: bool,
+    time_scale_x100: u16,
+    sim_clock_ns: u64,
+    last_tick_ns: u64,
+    last_frame_us: u32,
+    fps_frames: u32,
+    fps_window_ms: u64,
+    fps_x10: u16,
+    last_telemetry_ms: u64,
+}
+
+impl SessionService {
+    pub(crate) fn new() -> Self {
+        Self {
+            device_name: String::from("mirui-device"),
+            free_heap_fn: None,
+            paused: false,
+            time_scale_x100: 100,
+            sim_clock_ns: 0,
+            last_tick_ns: 0,
+            last_frame_us: 0,
+            fps_frames: 0,
+            fps_window_ms: 0,
+            fps_x10: 0,
+            last_telemetry_ms: 0,
+        }
+    }
+
+    pub(crate) fn set_device_name(&mut self, name: String) {
+        self.device_name = name;
+    }
+
+    pub(crate) fn set_free_heap_fn(&mut self, f: impl Fn() -> usize + 'static) {
+        self.free_heap_fn = Some(Box::new(f));
+    }
+
+    pub(crate) fn free_heap_opt(&self) -> Option<usize> {
+        self.free_heap_fn.as_ref().map(|f| f())
+    }
+
+    pub(crate) fn free_heap_u32(&self) -> u32 {
+        self.free_heap_opt().unwrap_or(0) as u32
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub(crate) fn record_frame_us(&mut self, frame_us: u32) {
+        self.last_frame_us = frame_us;
+    }
+
+    pub(crate) fn should_step(&self, now_ns: u64, force_render: bool, limits: &LiveLimits) -> bool {
+        force_render || now_ns.saturating_sub(self.last_tick_ns) >= limits.frame_interval_ns
+    }
+
+    pub(crate) fn advance_sim_clock(&mut self, now_ns: u64) -> u64 {
+        let dt_ns = now_ns.saturating_sub(self.last_tick_ns);
+        self.last_tick_ns = now_ns;
+        if !self.paused {
+            let capped_ns = dt_ns.min(100_000_000);
+            let scaled = (capped_ns / 100).saturating_mul(u64::from(self.time_scale_x100));
+            self.sim_clock_ns = self.sim_clock_ns.saturating_add(scaled);
+        }
+        self.sim_clock_ns
+    }
+
+    pub(crate) fn on_frame_rendered(&mut self) {
+        self.fps_frames = self.fps_frames.saturating_add(1);
+    }
+
+    pub(crate) fn maybe_emit_telemetry<L: LiveLink>(
+        &mut self,
+        tx: &mut DeviceTx<'_, L>,
+        now_ms: u64,
+        limits: &LiveLimits,
+        reloads: u16,
+        mirx_bytes: u32,
+        xray_on: bool,
+    ) {
+        let fps_elapsed = now_ms.saturating_sub(self.fps_window_ms);
+        if fps_elapsed >= 1000 {
+            self.fps_x10 =
+                ((self.fps_frames.saturating_mul(10_000)) / (fps_elapsed as u32).max(1)) as u16;
+            self.fps_frames = 0;
+            self.fps_window_ms = now_ms;
+        }
+        if limits.telemetry_interval_ms > 0
+            && now_ms.saturating_sub(self.last_telemetry_ms)
+                >= u64::from(limits.telemetry_interval_ms)
+        {
+            self.last_telemetry_ms = now_ms;
+            tx.send(
+                0,
+                &Telemetry {
+                    free_heap: self.free_heap_u32(),
+                    fps_x10: self.fps_x10,
+                    reloads,
+                    last_frame_us: self.last_frame_us,
+                    mirx_bytes,
+                    xray_on,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn handle<B: Surface, F: RendererFactory<B>, L: LiveLink>(
+        &mut self,
+        app: &App<B, F>,
+        tx: &mut DeviceTx<'_, L>,
+        hdr: FrameHeader<'_>,
+        limits: &LiveLimits,
+        reloads: u16,
+        xray_on: bool,
+    ) -> bool {
+        let mut r = WireReader::new(hdr.body);
+        match hdr.msg_id {
+            Hello::ID => {
+                if let Some(msg) = Hello::decode_body(&mut r) {
+                    let (viewport_w, viewport_h) = app.viewport().logical_size();
+                    let link_max = tx.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
+                    let max_frame = link_max.min(msg.max_frame.max(64));
+                    let max_chunk = limits
+                        .max_chunk_bytes
+                        .min(max_frame.saturating_sub(16).max(32));
+                    let window_size = limits.window_size.min(msg.window_size.max(1)).max(1);
+                    tx.send(
+                        hdr.seq,
+                        &Welcome {
+                            proto_version: PROTOCOL_VERSION,
+                            viewport_w,
+                            viewport_h,
+                            max_frame,
+                            max_chunk,
+                            max_module_bytes: limits.max_module_bytes as u32,
+                            window_size,
+                            caps: supported_caps(),
+                            free_heap: self.free_heap_u32(),
+                            device_name: &self.device_name,
+                        },
+                    );
+                }
+                true
+            }
+            Ping::ID => {
+                if let Some(msg) = Ping::decode_body(&mut r) {
+                    let (viewport_w, viewport_h) = app.viewport().logical_size();
+                    tx.send(
+                        hdr.seq,
+                        &Pong {
+                            timestamp_ms: msg.timestamp_ms,
+                            viewport_w,
+                            viewport_h,
+                            free_heap: self.free_heap_u32(),
+                            fps_x10: self.fps_x10,
+                            reloads,
+                            xray_on,
+                        },
+                    );
+                }
+                true
+            }
+            SetPlayback::ID => {
+                if let Some(msg) = SetPlayback::decode_body(&mut r) {
+                    self.paused = msg.paused;
+                    self.time_scale_x100 = msg.time_scale_x100.min(400);
+                    tx.ack(hdr.seq, SetPlayback::ID, StatusCode::Ok, 0);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+const fn supported_caps() -> Caps {
+    Caps::HOT_RELOAD
+        .union(Caps::XRAY_OVERLAY)
+        .union(Caps::REMOTE_INPUT)
+        .union(Caps::COLOR_TOKENS)
+        .union(Caps::MODEL_MIRROR)
+        .union(Caps::LAYOUT_MIRROR)
+        .union(Caps::PLAYBACK)
+        .union(Caps::LOCALE)
+        .union(Caps::MULTI_TARGET)
+}
