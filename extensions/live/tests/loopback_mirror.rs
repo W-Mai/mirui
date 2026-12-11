@@ -14,9 +14,9 @@ use mirui::ecs::MonoClock;
 use mirui::types::Color;
 use mirui::ui::theme::ColorToken;
 use mirui_live::device::{LiveHost, LiveLimits, LiveXray};
-use mirui_live::host::{HostClient, HostEvent, OwnedWireVal, TcpByteStream, TransportEndpoint};
+use mirui_live::host::{HostClient, HostEvent, OwnedWireVal, TcpByteStream, TransportRegistry};
 use mirui_live::wire::{
-    ByteStream, Caps, CobsLink, DEFAULT_MAX_ENCODED_FRAME, LiveLink, PointerEventKind, WireVal,
+    ByteStream, Caps, CobsLink, DEFAULT_MAX_ENCODED_FRAME, ModuleBegin, PointerEventKind, WireVal,
     XRAY_FLAG_ENABLED, XrayRect, XrayState,
 };
 use mirvm::{ModelSlotId, ModulePackage, Val, VmRuntime};
@@ -177,7 +177,6 @@ fn full_bidirectional_session_over_tcp_socket() {
     let device_mutate_flag = Arc::new(AtomicBool::new(false));
     let device_mutate_rx = Arc::clone(&device_mutate_flag);
 
-    // Spawn a real headless `mirui::App` + `LiveHost` listening on TCP.
     let device_thread = thread::spawn(move || {
         let (stream, _) = listener.accept().expect("accept");
         let link = CobsLink::<TcpByteStream, 2048>::new(
@@ -204,7 +203,6 @@ fn full_bidirectional_session_over_tcp_socket() {
                 let _ = app.render();
             }
 
-            // Simulate a hardware-side button/model mutation when requested by the test.
             if device_mutate_rx.swap(false, Ordering::SeqCst) {
                 let _ =
                     VmRuntime::set_model_field(&mut app.world, ModelSlotId(0), 0, Val::i32(777));
@@ -217,26 +215,25 @@ fn full_bidirectional_session_over_tcp_socket() {
             thread::sleep(Duration::from_millis(2));
         }
 
-        // Verify static text hot-reload + ColorToken reset state before exit.
         let title_text = app
             .find_by_id("title")
             .and_then(|e| app.text_of(e))
             .map(|c| c.into_owned());
         let primary = app.theme().resolve(ColorToken::Primary);
+        let shadow = app.theme().resolve(ColorToken::Shadow);
         let xray = app
             .world
             .resource::<LiveXray>()
             .map(|r| r.0)
             .unwrap_or_default();
-        (title_text, primary, xray)
+        (title_text, primary, shadow, xray)
     });
 
-    // Host connects via `TransportEndpoint::parse("tcp://...")`!
-    let endpoint = TransportEndpoint::parse(&format!("tcp://{addr}")).expect("parse tcp");
-    let (link, _label) = endpoint.open().expect("connect tcp");
+    // Host connects via extensible `TransportRegistry` (zero hardcoded transport enum!)
+    let registry = TransportRegistry::with_defaults();
+    let (link, _label) = registry.open(&format!("tcp://{addr}")).expect("open tcp");
     let mut client = HostClient::new(link);
 
-    // 1. Handshake & capability negotiation
     let info = client.hello(Duration::from_secs(2)).expect("hello");
     assert_eq!(info.device_name, "Headless-TCP");
     assert_eq!((info.viewport_w, info.viewport_h), (128, 128));
@@ -244,7 +241,6 @@ fn full_bidirectional_session_over_tcp_socket() {
     assert!(info.caps.contains(Caps::LAYOUT_MIRROR));
     assert!(info.window_size >= 4);
 
-    // 2. Sliding-window upload V1
     let st1 = client
         .upload_module("playground", &v1_bytes, 0, true, "")
         .expect("upload v1");
@@ -253,13 +249,11 @@ fn full_bidirectional_session_over_tcp_socket() {
         "unexpected st1: {st1:?}"
     );
 
-    // 3. Host -> Device Model mutation (42 -> 500)
     client
         .set_model_field(0, 0, WireVal::I32(500))
         .expect("set model");
     thread::sleep(Duration::from_millis(30));
 
-    // Verify Host -> Device edit does NOT echo back as a spurious ModelDelta
     let mut events = Vec::new();
     client.drain_events(&mut events).unwrap();
     assert!(
@@ -269,13 +263,12 @@ fn full_bidirectional_session_over_tcp_socket() {
         "host-originated model edit must be echo-suppressed"
     );
 
-    // 4. Hot-reload V2 ("RPM" -> "RPM2") while preserving Counter.value == 500
     let st2 = client
         .upload_module("playground", &v2_bytes, 0, true, "")
         .expect("upload v2");
     assert!(matches!(st2, HostEvent::ModuleStatus { ok: true, .. }));
 
-    // 5. Bidirectional Layout Mirroring (Device -> Host real ECS rects)
+    // Bidirectional real ECS LayoutSnapshot
     client.query_layout().expect("query layout");
     let mut layout = None;
     for _ in 0..100 {
@@ -292,13 +285,9 @@ fn full_bidirectional_session_over_tcp_socket() {
     }
     let layout = layout.expect("must receive real device LayoutSnapshot");
     assert_eq!((layout.viewport_w, layout.viewport_h), (128, 128));
-    assert!(
-        layout.nodes.len() >= 3,
-        "expected real widget layout nodes from ECS, got {}",
-        layout.nodes.len()
-    );
+    assert!(layout.nodes.len() >= 3);
 
-    // 6. Bidirectional Model & Pointer Mirroring (Device -> Host)
+    // Bidirectional ModelDelta & DevicePointer
     device_mutate_flag.store(true, Ordering::SeqCst);
     let mut saw_model_777 = false;
     let mut saw_device_pointer = false;
@@ -325,19 +314,16 @@ fn full_bidirectional_session_over_tcp_socket() {
         }
         thread::sleep(Duration::from_millis(5));
     }
-    assert!(
-        saw_model_777,
-        "device-side model mutation must mirror to host"
-    );
-    assert!(
-        saw_device_pointer,
-        "device-side pointer must mirror to host"
-    );
+    assert!(saw_model_777);
+    assert!(saw_device_pointer);
 
-    // 7. ColorToken override + X-Ray push
+    // Schema-backed ColorToken override (including Shadow!) + X-Ray push
     client
         .set_color_token("Primary", [0x12, 0x34, 0x56, 0xFF])
-        .expect("set token");
+        .expect("set primary");
+    client
+        .set_color_token("Shadow", [0x01, 0x02, 0x03, 0x80])
+        .expect("set shadow");
     let mut xray = XrayState::empty();
     xray.flags = XRAY_FLAG_ENABLED;
     xray.selected = XrayRect {
@@ -350,9 +336,10 @@ fn full_bidirectional_session_over_tcp_socket() {
     thread::sleep(Duration::from_millis(30));
 
     stop.store(true, Ordering::Relaxed);
-    let (title_text, primary, final_xray) = device_thread.join().expect("device thread");
+    let (title_text, primary, shadow, final_xray) = device_thread.join().expect("device thread");
     assert_eq!(title_text.as_deref(), Some("RPM2"));
     assert_eq!(primary, Color::rgba(0x12, 0x34, 0x56, 0xFF));
+    assert_eq!(shadow, Color::rgba(0x01, 0x02, 0x03, 0x80));
     assert_eq!(final_xray, xray);
 }
 
@@ -376,31 +363,17 @@ fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
     ))
     .with_poll_sleep(Duration::ZERO);
 
-    // Manually send a ModuleBegin with no following chunks (simulating host crash/disconnect)
-    let mut frame = [0u8; 64];
-    let n = mirui_live::wire::encode_host_msg(
-        1,
-        &mirui_live::wire::HostMsg::ModuleBegin {
-            total_len: 1024,
-            crc32: 0x1234_5678,
-            token: "playground",
-        },
-        &mut frame,
-    )
+    // Send a ModuleBegin via generic `HostClient::send()` with no chunks following.
+    host.send(&ModuleBegin {
+        total_len: 1024,
+        crc32: 0x1234_5678,
+        token: "playground",
+    })
     .unwrap();
-    host.link_mut().send_frame(&frame[..n]).unwrap();
 
-    // At t=100ms, device enters transfer_active = true
-    let r1 = device.poll(&mut app, 100);
-    assert!(r1.transfer_active);
-
-    // At t=400ms (still under 500ms timeout), still active
-    let r2 = device.poll(&mut app, 400);
-    assert!(r2.transfer_active);
-
-    // At t=650ms (> 500ms idle), watchdog auto-aborts so device UI never freezes!
-    let r3 = device.poll(&mut app, 650);
-    assert!(!r3.transfer_active);
+    assert!(device.poll(&mut app, 100).transfer_active);
+    assert!(device.poll(&mut app, 400).transfer_active);
+    assert!(!device.poll(&mut app, 650).transfer_active);
 
     let mut events = Vec::new();
     host.drain_events(&mut events).unwrap();
