@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.61.2] - 2026-12-12
+
+### Added
+
+- **Protocol-only Web Live-Link in Playground Studio (`docs/.vitepress/theme/`)**:
+  - Added browser-native `mirui-live` v2 transports (**Web Serial**, **WebHID**, and **Web Bluetooth / BLE NUS**) directly in the official `mirui` Playground Studio (`live/{cobs,wire,client,store}.js`, `live/transports/{webserial,webhid,webble}.js`, `MirvmLiveLinkControl.vue`) with zero vendor/chip detection and zero native bridge requirement.
+  - Wired live `.mirx` hot-reload, preview switching, theme/color-token overrides, playback speed, 2D X-Ray / 3D Inspector hover highlighting, remote pointer injection, and bidirectional `ModelDelta` sync against any `mirui-live` v2 device.
+
+### Changed
+
+- **Modular miruistic refactor of `mirui-live` (`extensions/live`)**:
+  - Replaced monolithic `HostMsg`/`DeviceMsg` enums with trait-based `WireMessage<'a>` codecs organized into focused domain modules (`wire/{cobs,io,link,types,geometry,session,module,appearance,mirror}.rs`) and a blanket `LiveLink` impl for `Box<L>`.
+  - Split `LiveHost` into composable domain services (`device/{channel,session,appearance,mirror,transfer}.rs`) with extensible `DeviceHandler` hooks and `mirui_schema::color::color_token_by_name` lookup.
+  - Replaced hardcoded `DynamicLink`/`TransportEndpoint` enums with `BoxedLink` and an extensible `TransportRegistry` / `TransportScheme` (`SerialScheme`, `TcpScheme`).
+- **Lower hot-reload memory peak (`mirvm`)**:
+  - Kept `FastModule` instruction/metadata buffers as `Vec` instead of calling `.into_boxed_slice()` (`shrink_to_fit`), avoiding duplicate contiguous allocations and heap fragmentation spikes during hot-reload on constrained MCUs.
+
+### Fixed
+
+- **`mirui-live` device target switching (`extensions/live/src/device/transfer.rs`)**:
+  - Saved and despawned the previous root entity before calling `app.spawn_root()` and `app.reload_module_token()` when switching to a module with a different `#[preview]` / `#[compose]` entry, fixing `VM function or compose entry not found` reload failures.
+
 ## [0.61.1] - 2026-12-11
 
 ### Added
