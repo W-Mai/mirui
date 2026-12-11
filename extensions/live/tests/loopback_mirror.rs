@@ -1,0 +1,413 @@
+#![cfg(all(feature = "device", feature = "host"))]
+
+use std::net::TcpListener;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread;
+use std::time::Duration;
+
+use mircc::Compiler;
+use mirui::app::App;
+use mirui::ecs::MonoClock;
+use mirui::types::Color;
+use mirui::ui::theme::ColorToken;
+use mirui_live::device::{LiveHost, LiveLimits, LiveXray};
+use mirui_live::host::{HostClient, HostEvent, OwnedWireVal, TcpByteStream, TransportEndpoint};
+use mirui_live::wire::{
+    ByteStream, Caps, CobsLink, DEFAULT_MAX_ENCODED_FRAME, LiveLink, PointerEventKind, WireVal,
+    XRAY_FLAG_ENABLED, XrayRect, XrayState,
+};
+use mirvm::{ModelSlotId, ModulePackage, Val, VmRuntime};
+
+const SOURCE_V1: &str = r#"
+use mirui::prelude::*;
+use mirui::ui::widgets::{Button, Text};
+
+#[model(export)]
+pub struct Counter {
+    #[observe]
+    pub value: i32,
+}
+
+#[model]
+impl Counter {
+    pub fn new() -> Self {
+        Self { value: 42 }
+    }
+
+    pub fn inc(&mut self) {
+        self.value = self.value + 10;
+    }
+}
+
+#[compose(export)]
+pub fn counter_card(counter: model!(Counter)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: 8,
+            gap: 4
+        ) {
+            Text (id: "title", "RPM")
+            Text (id: "val", "${ counter.value() }")
+            Button (id: "inc", height: 24, "+10") on Tap {
+                counter.inc();
+            }
+        }
+    }
+}
+
+#[preview(name = "Main", size = (128, 128), theme = "dark")]
+pub fn preview_main(counter: model!(Counter)) -> Entity {
+    ui! { counter_card(counter) }
+}
+"#;
+
+const SOURCE_V2: &str = r#"
+use mirui::prelude::*;
+use mirui::ui::widgets::{Button, Text};
+
+#[model(export)]
+pub struct Counter {
+    #[observe]
+    pub value: i32,
+}
+
+#[model]
+impl Counter {
+    pub fn new() -> Self {
+        Self { value: 42 }
+    }
+
+    pub fn inc(&mut self) {
+        self.value = self.value + 10;
+    }
+}
+
+#[compose(export)]
+pub fn counter_card(counter: model!(Counter)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: 8,
+            gap: 4
+        ) {
+            Text (id: "title", "RPM2")
+            Text (id: "val", "${ counter.value() }")
+            Button (id: "inc", height: 24, "+10") on Tap {
+                counter.inc();
+            }
+        }
+    }
+}
+
+#[preview(name = "Main", size = (128, 128), theme = "dark")]
+pub fn preview_main(counter: model!(Counter)) -> Entity {
+    ui! { counter_card(counter) }
+}
+"#;
+
+fn compile_demo(source: &str) -> Vec<u8> {
+    let compiled = Compiler::new()
+        .with_module_name("playground")
+        .compile_str(source)
+        .expect("compile demo");
+    ModulePackage::new(compiled.mrvm_bytes)
+        .encode_mirx()
+        .expect("encode mirx")
+}
+
+#[derive(Clone, Default)]
+struct PipeEnd {
+    rx: Arc<Mutex<std::collections::VecDeque<u8>>>,
+    tx: Arc<Mutex<std::collections::VecDeque<u8>>>,
+}
+
+fn memory_pipe_pair() -> (PipeEnd, PipeEnd) {
+    let a_to_b = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    let b_to_a = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    (
+        PipeEnd {
+            rx: Arc::clone(&b_to_a),
+            tx: Arc::clone(&a_to_b),
+        },
+        PipeEnd {
+            rx: a_to_b,
+            tx: b_to_a,
+        },
+    )
+}
+
+impl ByteStream for PipeEnd {
+    type Error = std::io::Error;
+
+    fn read_nonblocking(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut q = self.rx.lock().unwrap();
+        let mut n = 0;
+        while n < buf.len() {
+            let Some(b) = q.pop_front() else {
+                break;
+            };
+            buf[n] = b;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    fn write_nonblocking(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let mut q = self.tx.lock().unwrap();
+        q.extend(data);
+        Ok(data.len())
+    }
+}
+
+#[test]
+fn full_bidirectional_session_over_tcp_socket() {
+    let v1_bytes = compile_demo(SOURCE_V1);
+    let v2_bytes = compile_demo(SOURCE_V2);
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind tcp");
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_device = Arc::clone(&stop);
+    let device_mutate_flag = Arc::new(AtomicBool::new(false));
+    let device_mutate_rx = Arc::clone(&device_mutate_flag);
+
+    // Spawn a real headless `mirui::App` + `LiveHost` listening on TCP.
+    let device_thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept");
+        let link = CobsLink::<TcpByteStream, 2048>::new(
+            TcpByteStream::from_stream(stream).expect("tcp stream"),
+        );
+
+        let mut app = App::headless(128, 128);
+        app.with_default_widgets().with_default_systems();
+        app.add_resource(MonoClock::manual(0));
+
+        let mut limits = LiveLimits::desktop();
+        limits.telemetry_interval_ms = 0;
+        limits.model_sync_interval_ms = 5;
+
+        let mut live = LiveHost::new(link)
+            .with_device_name("Headless-TCP")
+            .with_limits(limits);
+        live.attach(&mut app);
+
+        let mut now_ms: u64 = 0;
+        while !stop_device.load(Ordering::Relaxed) {
+            let report = live.poll(&mut app, now_ms);
+            if report.force_full_render {
+                let _ = app.render();
+            }
+
+            // Simulate a hardware-side button/model mutation when requested by the test.
+            if device_mutate_rx.swap(false, Ordering::SeqCst) {
+                let _ =
+                    VmRuntime::set_model_field(&mut app.world, ModelSlotId(0), 0, Val::i32(777));
+                app.step();
+                let _ = app.render();
+                live.notify_device_pointer(PointerEventKind::Down, 64, 64);
+            }
+
+            now_ms += 5;
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Verify static text hot-reload + ColorToken reset state before exit.
+        let title_text = app
+            .find_by_id("title")
+            .and_then(|e| app.text_of(e))
+            .map(|c| c.into_owned());
+        let primary = app.theme().resolve(ColorToken::Primary);
+        let xray = app
+            .world
+            .resource::<LiveXray>()
+            .map(|r| r.0)
+            .unwrap_or_default();
+        (title_text, primary, xray)
+    });
+
+    // Host connects via `TransportEndpoint::parse("tcp://...")`!
+    let endpoint = TransportEndpoint::parse(&format!("tcp://{addr}")).expect("parse tcp");
+    let (link, _label) = endpoint.open().expect("connect tcp");
+    let mut client = HostClient::new(link);
+
+    // 1. Handshake & capability negotiation
+    let info = client.hello(Duration::from_secs(2)).expect("hello");
+    assert_eq!(info.device_name, "Headless-TCP");
+    assert_eq!((info.viewport_w, info.viewport_h), (128, 128));
+    assert!(info.caps.contains(Caps::MODEL_MIRROR));
+    assert!(info.caps.contains(Caps::LAYOUT_MIRROR));
+    assert!(info.window_size >= 4);
+
+    // 2. Sliding-window upload V1
+    let st1 = client
+        .upload_module("playground", &v1_bytes, 0, true, "")
+        .expect("upload v1");
+    assert!(
+        matches!(st1, HostEvent::ModuleStatus { ok: true, .. }),
+        "unexpected st1: {st1:?}"
+    );
+
+    // 3. Host -> Device Model mutation (42 -> 500)
+    client
+        .set_model_field(0, 0, WireVal::I32(500))
+        .expect("set model");
+    thread::sleep(Duration::from_millis(30));
+
+    // Verify Host -> Device edit does NOT echo back as a spurious ModelDelta
+    let mut events = Vec::new();
+    client.drain_events(&mut events).unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, HostEvent::ModelDelta { .. })),
+        "host-originated model edit must be echo-suppressed"
+    );
+
+    // 4. Hot-reload V2 ("RPM" -> "RPM2") while preserving Counter.value == 500
+    let st2 = client
+        .upload_module("playground", &v2_bytes, 0, true, "")
+        .expect("upload v2");
+    assert!(matches!(st2, HostEvent::ModuleStatus { ok: true, .. }));
+
+    // 5. Bidirectional Layout Mirroring (Device -> Host real ECS rects)
+    client.query_layout().expect("query layout");
+    let mut layout = None;
+    for _ in 0..100 {
+        events.clear();
+        client.drain_events(&mut events).unwrap();
+        if let Some(HostEvent::LayoutSnapshot(snap)) = events
+            .drain(..)
+            .find(|e| matches!(e, HostEvent::LayoutSnapshot(_)))
+        {
+            layout = Some(snap);
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let layout = layout.expect("must receive real device LayoutSnapshot");
+    assert_eq!((layout.viewport_w, layout.viewport_h), (128, 128));
+    assert!(
+        layout.nodes.len() >= 3,
+        "expected real widget layout nodes from ECS, got {}",
+        layout.nodes.len()
+    );
+
+    // 6. Bidirectional Model & Pointer Mirroring (Device -> Host)
+    device_mutate_flag.store(true, Ordering::SeqCst);
+    let mut saw_model_777 = false;
+    let mut saw_device_pointer = false;
+    for _ in 0..100 {
+        events.clear();
+        client.drain_events(&mut events).unwrap();
+        for ev in events.drain(..) {
+            match ev {
+                HostEvent::ModelDelta {
+                    slot: 0,
+                    field_idx: 0,
+                    value: OwnedWireVal::I32(777),
+                } => saw_model_777 = true,
+                HostEvent::DevicePointer {
+                    kind: PointerEventKind::Down,
+                    x: 64,
+                    y: 64,
+                } => saw_device_pointer = true,
+                _ => {}
+            }
+        }
+        if saw_model_777 && saw_device_pointer {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        saw_model_777,
+        "device-side model mutation must mirror to host"
+    );
+    assert!(
+        saw_device_pointer,
+        "device-side pointer must mirror to host"
+    );
+
+    // 7. ColorToken override + X-Ray push
+    client
+        .set_color_token("Primary", [0x12, 0x34, 0x56, 0xFF])
+        .expect("set token");
+    let mut xray = XrayState::empty();
+    xray.flags = XRAY_FLAG_ENABLED;
+    xray.selected = XrayRect {
+        x: 8,
+        y: 8,
+        w: 64,
+        h: 24,
+    };
+    client.set_xray(&xray).expect("set xray");
+    thread::sleep(Duration::from_millis(30));
+
+    stop.store(true, Ordering::Relaxed);
+    let (title_text, primary, final_xray) = device_thread.join().expect("device thread");
+    assert_eq!(title_text.as_deref(), Some("RPM2"));
+    assert_eq!(primary, Color::rgba(0x12, 0x34, 0x56, 0xFF));
+    assert_eq!(final_xray, xray);
+}
+
+#[test]
+fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut app = App::headless(128, 128);
+    app.with_default_widgets().with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+
+    let mut limits = LiveLimits::mcu_256k();
+    limits.transfer_timeout_ms = 500;
+    let mut device = LiveHost::new(CobsLink::<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>::new(
+        dev_pipe,
+    ))
+    .with_limits(limits);
+    device.attach(&mut app);
+
+    let mut host = HostClient::new(CobsLink::<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>::new(
+        host_pipe,
+    ))
+    .with_poll_sleep(Duration::ZERO);
+
+    // Manually send a ModuleBegin with no following chunks (simulating host crash/disconnect)
+    let mut frame = [0u8; 64];
+    let n = mirui_live::wire::encode_host_msg(
+        1,
+        &mirui_live::wire::HostMsg::ModuleBegin {
+            total_len: 1024,
+            crc32: 0x1234_5678,
+            token: "playground",
+        },
+        &mut frame,
+    )
+    .unwrap();
+    host.link_mut().send_frame(&frame[..n]).unwrap();
+
+    // At t=100ms, device enters transfer_active = true
+    let r1 = device.poll(&mut app, 100);
+    assert!(r1.transfer_active);
+
+    // At t=400ms (still under 500ms timeout), still active
+    let r2 = device.poll(&mut app, 400);
+    assert!(r2.transfer_active);
+
+    // At t=650ms (> 500ms idle), watchdog auto-aborts so device UI never freezes!
+    let r3 = device.poll(&mut app, 650);
+    assert!(!r3.transfer_active);
+
+    let mut events = Vec::new();
+    host.drain_events(&mut events).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, HostEvent::Log { msg, .. } if msg.contains("timeout"))),
+        "device should emit timeout abort log"
+    );
+}
