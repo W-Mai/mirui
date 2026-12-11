@@ -2,74 +2,75 @@
 
 use super::cobs::{CobsStreamDecoder, decode_packet_crc16, encode_cobs_crc16, encode_packet_crc16};
 
-/// Non-blocking byte-stream transport (UART, USB-Serial-JTAG, TCP, Bluetooth SPP, SPI stream).
-///
-/// Wrap any `ByteStream` in [`CobsLink`] to obtain a CRC16-verified [`LiveLink`].
+/// Non-blocking byte-stream transport (UART, USB-CDC, TCP, Bluetooth SPP, SPI stream).
 pub trait ByteStream {
     type Error;
 
-    /// Read available bytes without blocking. Return `Ok(0)` when no bytes are ready.
     fn read_nonblocking(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error>;
-
-    /// Write bytes without blocking indefinitely. Return the number of bytes written.
     fn write_nonblocking(&mut self, data: &[u8]) -> Result<usize, Self::Error>;
-
-    /// Flush pending outgoing bytes if applicable.
     fn flush(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
 }
 
 /// Non-blocking packet-oriented transport (BLE GATT, UDP, WebSocket binary frames, ESP-NOW).
-///
-/// Wrap any `PacketStream` in [`PacketLink`] to add CRC16 verification without COBS overhead.
 pub trait PacketStream {
     type Error;
 
-    /// Receive one complete raw packet if available. Return `Ok(None)` when idle.
     fn recv_packet(&mut self, buf: &mut [u8]) -> Result<Option<usize>, Self::Error>;
-
-    /// Transmit one complete raw packet.
     fn send_packet(&mut self, packet: &[u8]) -> Result<(), Self::Error>;
-
-    /// Maximum raw packet payload (including 2-byte CRC16) supported by this medium.
     fn mtu(&self) -> usize;
 }
 
 /// Error returned by a [`LiveLink`] implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkError<E> {
-    /// Underlying transport error.
     Transport(E),
-    /// Frame exceeded the link's maximum transmission unit.
     FrameTooLarge,
 }
 
-/// Unified frame-level transport consumed by both `LiveHost` (device) and `HostClient` (host).
+/// Dyn-compatible frame-level transport shared by device and host runtimes.
 pub trait LiveLink {
     type Error;
 
-    /// Poll for one complete, integrity-checked protocol frame into `buf`.
     fn poll_frame<'a>(
         &mut self,
         buf: &'a mut [u8],
     ) -> Result<Option<&'a [u8]>, LinkError<Self::Error>>;
-
-    /// Send one complete protocol frame.
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError<Self::Error>>;
-
-    /// Maximum unencoded frame body size supported by this link.
     fn max_frame_bytes(&self) -> usize;
 
-    /// Optional leading sync delimiter emitted before critical handshakes/transfers
-    /// on noisy byte streams. Packet links can leave this as a no-op.
     fn send_sync_pulse(&mut self) -> Result<(), LinkError<Self::Error>> {
         Ok(())
     }
 }
 
-/// Adapts any [`ByteStream`] (UART, USB-CDC, TCP, SPP, SPI) into a [`LiveLink`]
-/// using canonical COBS framing + CRC16 checksums with zero heap allocations.
+/// Blanket impl so `Box<dyn LiveLink<Error = E>>` works seamlessly as a [`LiveLink`].
+#[cfg(feature = "alloc")]
+impl<L: LiveLink + ?Sized> LiveLink for alloc::boxed::Box<L> {
+    type Error = L::Error;
+
+    fn poll_frame<'a>(
+        &mut self,
+        buf: &'a mut [u8],
+    ) -> Result<Option<&'a [u8]>, LinkError<Self::Error>> {
+        (**self).poll_frame(buf)
+    }
+
+    fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError<Self::Error>> {
+        (**self).send_frame(frame)
+    }
+
+    fn max_frame_bytes(&self) -> usize {
+        (**self).max_frame_bytes()
+    }
+
+    fn send_sync_pulse(&mut self) -> Result<(), LinkError<Self::Error>> {
+        (**self).send_sync_pulse()
+    }
+}
+
+/// Adapts any [`ByteStream`] into a CRC16-verified [`LiveLink`] via canonical COBS framing.
 pub struct CobsLink<S, const MAX_ENCODED: usize = 308> {
     stream: S,
     decoder: CobsStreamDecoder<MAX_ENCODED>,
@@ -158,7 +159,6 @@ impl<S: ByteStream, const MAX_ENCODED: usize> LiveLink for CobsLink<S, MAX_ENCOD
     }
 
     fn max_frame_bytes(&self) -> usize {
-        // Reserve overhead for COBS framing + 2B CRC16 + delimiter.
         MAX_ENCODED.saturating_sub(MAX_ENCODED / 254 + 5)
     }
 
@@ -171,8 +171,7 @@ impl<S: ByteStream, const MAX_ENCODED: usize> LiveLink for CobsLink<S, MAX_ENCOD
     }
 }
 
-/// Adapts any [`PacketStream`] (BLE GATT, UDP, WebSocket, ESP-NOW) into a [`LiveLink`]
-/// with CRC16 integrity protection and zero COBS stuffing overhead.
+/// Adapts any [`PacketStream`] into a CRC16-verified [`LiveLink`] without COBS overhead.
 pub struct PacketLink<P, const MAX_PACKET: usize = 512> {
     packet: P,
     rx_buf: [u8; MAX_PACKET],
