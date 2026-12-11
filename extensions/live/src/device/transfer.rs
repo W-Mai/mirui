@@ -340,13 +340,16 @@ impl TransferService {
                 .unwrap_or_else(|| Err(String::from("initial mount did not sync")));
         }
 
-        if self.active_target.as_deref() != Some(target) {
+        let target_changed = self.active_target.as_deref() != Some(target);
+        if target_changed {
+            let prev_root = app.root;
             let placeholder = app.spawn_root().id();
-            if let Some(old_root) = app.root
+            if let Some(old_root) = prev_root
                 && old_root != placeholder
             {
                 despawn_subtree(&mut app.world, old_root);
             }
+            self.active_target = None;
         }
         let res = match app.reload_module_token(token) {
             Ok(()) => {
@@ -362,7 +365,7 @@ impl TransferService {
                 Err(format!("reload token: {err:?}"))
             }
         };
-        if res.is_ok() {
+        if res.is_ok() && target_changed {
             mount_stage_shell(app, String::from(target));
             app.step();
         }
