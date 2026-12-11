@@ -332,6 +332,8 @@ fn cmd_riscv_clippy() -> Result {
             "mirui-pixel-flight",
             "-p",
             "mirui-flux-run",
+            "-p",
+            "mirui-live",
             "--target",
             "riscv32imc-unknown-none-elf",
             "--",
@@ -346,6 +348,20 @@ fn cmd_riscv_clippy() -> Result {
             "builtins",
             "-p",
             "mirvm",
+            "--target",
+            "riscv32imc-unknown-none-elf",
+            "--",
+            "-D",
+            "warnings",
+        ])?;
+        cargo(&[
+            "clippy",
+            "--lib",
+            "--no-default-features",
+            "--features",
+            "device",
+            "-p",
+            "mirui-live",
             "--target",
             "riscv32imc-unknown-none-elf",
             "--",
@@ -672,6 +688,7 @@ fn cmd_bump(level: &str) -> Result {
         "mirvm",
         "mircc",
         "mirui-sprite-stack",
+        "mirui-live",
     ];
     let cargo_toml_paths = [
         format!("{root}/Cargo.toml"),
@@ -681,6 +698,7 @@ fn cmd_bump(level: &str) -> Result {
         format!("{root}/mircc/Cargo.toml"),
         format!("{root}/gallery/Cargo.toml"),
         format!("{root}/extensions/sprite-stack/Cargo.toml"),
+        format!("{root}/extensions/live/Cargo.toml"),
     ];
     for cargo_toml in &cargo_toml_paths {
         for dep in &workspace_deps {
@@ -957,6 +975,7 @@ fn cmd_publish(dry_run: bool) -> Result {
         "mirvm",
         "mircc",
         "mirui-sprite-stack",
+        "mirui-live",
     ] {
         let mut args = vec![
             "publish",
