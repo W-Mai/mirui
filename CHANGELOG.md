@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.61.1] - 2026-12-11
+
+### Added
+
+- **`mirui-live` official extension crate (`extensions/live`)**:
+  - Added transport-agnostic live hot-reload and bidirectional mirroring extension gated by features: pure `#![no_std]` zero-alloc `core` wire protocol (`--no-default-features`), `#![no_std]` + `alloc` device runtime (`device`, default), and `std` host client + transports (`host`).
+  - **Wire & transport layer (`mirui_live::wire`)**: canonical streaming COBS + CRC16/CRC32 framing with overflow-safe `CobsStreamDecoder`, `ByteStream` / `PacketStream` / `LiveLink` / `CobsLink` / `PacketLink` abstractions (UART, USB-CDC, TCP, SPI, BLE, UDP), `Hello`/`Welcome` capability negotiation, sequence-numbered ACKs, and compact zero-copy `HostMsg` / `DeviceMsg` / `WireVal` codecs.
+  - **Device runtime & bidirectional mirroring (`mirui_live::device`)**: `LiveHost<L>` attaches to any `mirui::app::App` with `LiveXray` ECS resource, sequential chunk validation, stalled-transfer watchdog timeout, static-edit hot-reload with `Model` preservation, real ECS layout tree snapshots (`QueryLayout` -> `LayoutSnapshot`), live device-to-host VM `Model` delta pushing (`ModelDelta`), and physical pointer mirroring (`DevicePointer`).
+  - **Host client & built-in transports (`mirui_live::host`)**: `HostClient<L>` with negotiated sliding-window uploads, `OutOfOrder` rewind, `SerialLink` (configurable baud + USB-CDC/UART auto-discovery), `TcpLink` (`TCP_NODELAY`), and `TransportEndpoint` URI parsing (`serial://...`, `tcp://...`).
+  - Included `mirui-live` in `xtask` version bumping, crates.io publishing, and `riscv32imc-unknown-none-elf` clippy checks.
+
 ## [0.61.0] - 2026-12-10
 
 ### Added

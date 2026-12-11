@@ -1,6 +1,6 @@
 [package]
 name = "mirui-live"
-version = "0.61.0"
+version = "0.61.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/W-Mai/mirui"
@@ -17,13 +17,13 @@ std = ["alloc", "dep:libc"]
 host = ["std"]
 
 [dependencies]
-mirui = { version = "0.61.0", path = "../..", default-features = false, optional = true }
-mirvm = { version = "0.61.0", path = "../../mirvm", default-features = false, features = ["builtins"], optional = true }
+mirui = { version = "0.61.1", path = "../..", default-features = false, optional = true }
+mirvm = { version = "0.61.1", path = "../../mirvm", default-features = false, features = ["builtins"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
-mirui = { version = "0.61.0", path = "../..", default-features = false, features = ["std"] }
-mirvm = { version = "0.61.0", path = "../../mirvm", features = ["std", "builtins"] }
-mircc = { version = "0.61.0", path = "../../mircc", default-features = false }
+mirui = { version = "0.61.1", path = "../..", default-features = false, features = ["std"] }
+mirvm = { version = "0.61.1", path = "../../mirvm", features = ["std", "builtins"] }
+mircc = { version = "0.61.1", path = "../../mircc", default-features = false }
