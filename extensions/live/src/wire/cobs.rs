@@ -1,6 +1,4 @@
 //! Canonical zero-allocation COBS framing and CRC16/CRC32 checksums.
-//!
-//! All functions operate purely on caller-provided slices (`#![no_std]`, zero `alloc`).
 
 /// CRC16-CCITT (poly `0x1021`, init `0xFFFF`).
 pub fn crc16(data: &[u8]) -> u16 {
@@ -31,8 +29,7 @@ pub fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Maximum COBS-encoded size (including the trailing `0x00` delimiter) for a raw
-/// payload + 2-byte CRC16 of `raw_len` bytes.
+/// Maximum COBS-encoded size (including trailing `0x00`) for `raw_len` bytes + 2-byte CRC16.
 pub const fn max_cobs_len(raw_len: usize) -> usize {
     let with_crc = raw_len + 2;
     with_crc + (with_crc / 254) + 2
@@ -47,10 +44,7 @@ struct CobsWriter<'a> {
 
 impl<'a> CobsWriter<'a> {
     fn new(out: &'a mut [u8]) -> Option<Self> {
-        if out.len() < 2 {
-            return None;
-        }
-        Some(Self {
+        (out.len() >= 2).then_some(Self {
             out,
             code_idx: 0,
             write_idx: 1,
@@ -99,7 +93,7 @@ impl<'a> CobsWriter<'a> {
 }
 
 /// Streaming canonical COBS-encode `frame` + little-endian CRC16 into `out`,
-/// terminated by a trailing `0x00` delimiter. Zero intermediate stack copies.
+/// terminated by `0x00`. Zero intermediate stack copies.
 pub fn encode_cobs_crc16(frame: &[u8], out: &mut [u8]) -> Option<usize> {
     let crc = crc16(frame).to_le_bytes();
     let mut writer = CobsWriter::new(out)?;
@@ -111,8 +105,7 @@ pub fn encode_cobs_crc16(frame: &[u8], out: &mut [u8]) -> Option<usize> {
     writer.finish()
 }
 
-/// Decode one COBS packet (excluding the trailing `0x00` delimiter) into `out`
-/// and verify its trailing CRC16. Returns the verified inner frame slice.
+/// Decode one COBS packet (excluding `0x00` delimiter) into `out` and verify CRC16.
 pub fn decode_cobs_crc16<'a>(encoded: &[u8], out: &'a mut [u8]) -> Option<&'a [u8]> {
     if encoded.is_empty() {
         return None;
@@ -147,15 +140,11 @@ pub fn decode_cobs_crc16<'a>(encoded: &[u8], out: &'a mut [u8]) -> Option<&'a [u
         return None;
     }
     let body_len = write_idx - 2;
-    let expected_crc = u16::from_le_bytes([out[body_len], out[body_len + 1]]);
-    if crc16(&out[..body_len]) != expected_crc {
-        return None;
-    }
-    Some(&out[..body_len])
+    let expected = u16::from_le_bytes([out[body_len], out[body_len + 1]]);
+    (crc16(&out[..body_len]) == expected).then_some(&out[..body_len])
 }
 
-/// Append a 2-byte little-endian CRC16 for packet-framed links (BLE GATT, UDP, ESP-NOW)
-/// that already have native packet boundaries and do not need COBS stuffing.
+/// Append a 2-byte little-endian CRC16 for natively packet-framed links (BLE GATT, UDP, ESP-NOW).
 pub fn encode_packet_crc16(frame: &[u8], out: &mut [u8]) -> Option<usize> {
     let need = frame.len() + 2;
     if out.len() < need {
@@ -168,22 +157,17 @@ pub fn encode_packet_crc16(frame: &[u8], out: &mut [u8]) -> Option<usize> {
     Some(need)
 }
 
-/// Verify and strip the trailing CRC16 from a packet-framed link payload.
+/// Verify and strip the trailing CRC16 from a packet-framed payload.
 pub fn decode_packet_crc16(packet: &[u8]) -> Option<&[u8]> {
     if packet.len() < 2 {
         return None;
     }
     let body_len = packet.len() - 2;
     let expected = u16::from_le_bytes([packet[body_len], packet[body_len + 1]]);
-    if crc16(&packet[..body_len]) != expected {
-        return None;
-    }
-    Some(&packet[..body_len])
+    (crc16(&packet[..body_len]) == expected).then_some(&packet[..body_len])
 }
 
-/// Stateful byte-by-byte COBS + CRC16 stream decoder shared by both device firmware
-/// and host transports. Properly discards overflowing corrupted frames until the next
-/// `0x00` delimiter so tail garbage is never misread as a new frame.
+/// Stateful byte-by-byte COBS + CRC16 stream decoder shared by device and host links.
 pub struct CobsStreamDecoder<const MAX_ENCODED: usize> {
     buf: [u8; MAX_ENCODED],
     len: usize,
@@ -210,18 +194,15 @@ impl<const MAX_ENCODED: usize> CobsStreamDecoder<MAX_ENCODED> {
         self.overflow = false;
     }
 
-    /// Feed a single byte from the stream. Returns `Some(frame)` when a complete,
-    /// CRC16-verified frame has been decoded into `out`.
     pub fn push_byte<'a>(&mut self, byte: u8, out: &'a mut [u8]) -> Option<&'a [u8]> {
         if byte == 0x00 {
             let len = self.len;
             let overflow = self.overflow;
             self.len = 0;
             self.overflow = false;
-            if !overflow && len > 0 {
-                return decode_cobs_crc16(&self.buf[..len], out);
-            }
-            return None;
+            return (!overflow && len > 0)
+                .then(|| decode_cobs_crc16(&self.buf[..len], out))
+                .flatten();
         }
         if !self.overflow {
             if self.len < MAX_ENCODED {

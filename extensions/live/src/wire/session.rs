@@ -1,0 +1,237 @@
+//! Session, handshake, acknowledgment, playback, telemetry, and log messages.
+
+use super::io::{WireMessage, WireReader, WireWriter};
+use super::types::{Caps, StatusCode};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hello {
+    pub proto_version: u8,
+    pub max_frame: u16,
+    pub window_size: u8,
+}
+
+impl WireMessage<'_> for Hello {
+    const ID: u8 = 0x01;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u8(self.proto_version)?;
+        w.u16(self.max_frame)?;
+        w.u8(self.window_size)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        Some(Self {
+            proto_version: r.u8()?,
+            max_frame: r.u16()?,
+            window_size: r.u8()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ping {
+    pub timestamp_ms: u32,
+}
+
+impl WireMessage<'_> for Ping {
+    const ID: u8 = 0x02;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u32(self.timestamp_ms)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        Some(Self {
+            timestamp_ms: r.u32()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetPlayback {
+    pub paused: bool,
+    pub time_scale_x100: u16,
+}
+
+impl WireMessage<'_> for SetPlayback {
+    const ID: u8 = 0x0F;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.bool(self.paused)?;
+        w.u16(self.time_scale_x100)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        Some(Self {
+            paused: r.bool()?,
+            time_scale_x100: r.u16()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Welcome<'a> {
+    pub proto_version: u8,
+    pub viewport_w: u16,
+    pub viewport_h: u16,
+    pub max_frame: u16,
+    pub max_chunk: u16,
+    pub max_module_bytes: u32,
+    pub window_size: u8,
+    pub caps: Caps,
+    pub free_heap: u32,
+    pub device_name: &'a str,
+}
+
+impl<'a> WireMessage<'a> for Welcome<'a> {
+    const ID: u8 = 0x81;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u8(self.proto_version)?;
+        w.u16(self.viewport_w)?;
+        w.u16(self.viewport_h)?;
+        w.u16(self.max_frame)?;
+        w.u16(self.max_chunk)?;
+        w.u32(self.max_module_bytes)?;
+        w.u8(self.window_size)?;
+        w.u32(self.caps.0)?;
+        w.u32(self.free_heap)?;
+        w.str_u8(self.device_name, 48)
+    }
+
+    fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
+        Some(Self {
+            proto_version: r.u8()?,
+            viewport_w: r.u16()?,
+            viewport_h: r.u16()?,
+            max_frame: r.u16()?,
+            max_chunk: r.u16()?,
+            max_module_bytes: r.u32()?,
+            window_size: r.u8()?,
+            caps: Caps(r.u32()?),
+            free_heap: r.u32()?,
+            device_name: r.str_u8()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pong {
+    pub timestamp_ms: u32,
+    pub viewport_w: u16,
+    pub viewport_h: u16,
+    pub free_heap: u32,
+    pub fps_x10: u16,
+    pub reloads: u16,
+    pub xray_on: bool,
+}
+
+impl WireMessage<'_> for Pong {
+    const ID: u8 = 0x82;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u32(self.timestamp_ms)?;
+        w.u16(self.viewport_w)?;
+        w.u16(self.viewport_h)?;
+        w.u32(self.free_heap)?;
+        w.u16(self.fps_x10)?;
+        w.u16(self.reloads)?;
+        w.bool(self.xray_on)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        Some(Self {
+            timestamp_ms: r.u32()?,
+            viewport_w: r.u16()?,
+            viewport_h: r.u16()?,
+            free_heap: r.u32()?,
+            fps_x10: r.u16()?,
+            reloads: r.u16()?,
+            xray_on: r.bool()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ack {
+    pub req_seq: u16,
+    pub req_type: u8,
+    pub status: StatusCode,
+    pub arg: u32,
+}
+
+impl WireMessage<'_> for Ack {
+    const ID: u8 = 0x83;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u16(self.req_seq)?;
+        w.u8(self.req_type)?;
+        w.u8(self.status as u8)?;
+        w.u32(self.arg)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        Some(Self {
+            req_seq: r.u16()?,
+            req_type: r.u8()?,
+            status: StatusCode::from_u8(r.u8()?),
+            arg: r.u32()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Telemetry {
+    pub free_heap: u32,
+    pub fps_x10: u16,
+    pub reloads: u16,
+    pub last_frame_us: u32,
+    pub mirx_bytes: u32,
+    pub xray_on: bool,
+}
+
+impl WireMessage<'_> for Telemetry {
+    const ID: u8 = 0x85;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u32(self.free_heap)?;
+        w.u16(self.fps_x10)?;
+        w.u16(self.reloads)?;
+        w.u32(self.last_frame_us)?;
+        w.u32(self.mirx_bytes)?;
+        w.bool(self.xray_on)
+    }
+
+    fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
+        Some(Self {
+            free_heap: r.u32()?,
+            fps_x10: r.u16()?,
+            reloads: r.u16()?,
+            last_frame_us: r.u32()?,
+            mirx_bytes: r.u32()?,
+            xray_on: r.bool()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Log<'a> {
+    pub level: u8,
+    pub msg: &'a str,
+}
+
+impl<'a> WireMessage<'a> for Log<'a> {
+    const ID: u8 = 0x86;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u8(self.level)?;
+        w.str_u8(self.msg, 180)
+    }
+
+    fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
+        Some(Self {
+            level: r.u8()?,
+            msg: r.str_u8()?,
+        })
+    }
+}
