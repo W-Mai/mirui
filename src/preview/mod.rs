@@ -42,7 +42,7 @@ impl PreviewApp {
     pub fn new(spec: &'static PreviewSpec) -> Self {
         let mut app = App::headless(spec.width, spec.height);
         app.add_resource(MonoClock::manual(0));
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         Self { app, spec, root }
     }
