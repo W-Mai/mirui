@@ -184,7 +184,7 @@ fn full_bidirectional_session_over_tcp_socket() {
         );
 
         let mut app = App::headless(128, 128);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
 
         let mut limits = LiveLimits::desktop();
@@ -347,7 +347,7 @@ fn full_bidirectional_session_over_tcp_socket() {
 fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
 
     let mut limits = LiveLimits::mcu_256k();
