@@ -97,11 +97,36 @@ pub fn model(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// Read-only `query!` parameters share system query syntax and can fetch other entities. Required items, optional items, and presence filters declare static component dependencies; changes invalidate this widget's instances according to its policy. Queries need a required item or `with` filter as their driver and cannot request mutable component access.
 ///
-/// ```ignore
-/// #[view(component = TabContent, name = "TabPages", systems = [update_pages::system()])]
-/// fn tab_pages_view() {}
+/// Spawn a value with `function_name::bind(value)` to select its View.
+/// Two instances of the same declaration install its systems once per App.
+/// For explicit setup, use `app.with_widget(function_name::view())`.
 ///
-/// app.with_widget(tab_pages_view::view());
+/// ```
+/// use mirui::prelude::*;
+///
+/// #[component]
+/// struct Watch;
+///
+/// #[system]
+/// fn tick(ticks: res!(Signal<u32>)) {
+///     ticks.update(|n| *n += 1);
+/// }
+///
+/// #[view(component = Watch, systems = [tick::system()])]
+/// fn watch() {}
+///
+/// fn main() {
+///     let mut app = App::headless(64, 32);
+///     let ticks = Signal::new(0_u32);
+///     app.add_resource(ticks.clone());
+///     let root = app.spawn_root().id();
+///     app.compose(root, |ui| {
+///         ui.spawn(watch::bind(Watch));
+///         ui.spawn(watch::bind(Watch));
+///     });
+///     app.step();
+///     assert_eq!(ticks.get(), 1);
+/// }
 /// ```
 #[proc_macro_attribute]
 pub fn view(attr: TokenStream, item: TokenStream) -> TokenStream {
