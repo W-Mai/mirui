@@ -128,7 +128,7 @@ fn handle_and_multi_slot_component_fields_match_native_and_survive_reload() {
         compile_with(&Compiler::new(), module::SOURCE).unwrap_or_else(|e| panic!("{e}"));
 
     let mut native: Headless = App::headless(120, 120);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     native.add_resource(MonoClock::manual(0));
     install_themes(&mut native);
     let native_root = native.spawn_root().id();
@@ -136,7 +136,7 @@ fn handle_and_multi_slot_component_fields_match_native_and_survive_reload() {
     native.step();
 
     let mut vm: Headless = App::headless(120, 120);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.add_resource(MonoClock::manual(0));
     install_themes(&mut vm);
     let vm_root = vm.spawn_root().id();

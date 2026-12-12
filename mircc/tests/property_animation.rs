@@ -153,14 +153,14 @@ fn aot_and_vm_match_at_mount_midflight_and_settle() {
 
 fn aot_and_vm_match_at_mount_midflight_and_settle_with(compiler: &mircc::Compiler) {
     let mut aot = App::headless(180, 150);
-    aot.with_default_widgets().with_default_systems();
+    aot.with_default_systems();
     aot.world.insert_resource(MonoClock::manual(0));
     let root = aot.spawn_root().id();
     let state = aot.add_model(native::State::new()).finish();
     aot.compose(root, native::scene(state.clone()));
 
     let mut vm = App::headless(180, 150);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.world.insert_resource(MonoClock::manual(0));
     let root = vm.spawn_root().id();
     let compiled = compiler
@@ -268,7 +268,7 @@ fn retained_vm_compose_snaps_projection_on_show_and_retires_on_unload_with(
     compiler: &mircc::Compiler,
 ) {
     let mut app = App::headless(180, 150);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.world.insert_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     let compiled = compiler.compile_str(SOURCE).unwrap();

@@ -193,7 +193,6 @@ fn snapshot(app: &mut Headless, status_id: &str, stack_id: &str) -> (String, Vec
 fn navigation_stack_single_slot_route_matches_native_push_pop_clear_and_tap() {
     let mut native: Headless = App::headless(120, 80);
     native
-        .with_default_widgets()
         .with_widget(mirui::ui::widgets::navigation::view::<u32>())
         .with_default_systems();
     native.with_offscreen_pool_budget(100_000);
@@ -217,8 +216,7 @@ fn navigation_stack_single_slot_route_matches_native_push_pop_clear_and_tap() {
     );
 
     let mut vm: Headless = App::headless(120, 80);
-    vm.with_default_widgets()
-        .with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
+    vm.with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
         .with_default_systems();
     vm.with_offscreen_pool_budget(100_000);
     vm.world.insert_resource(MonoClock::manual(0));
@@ -424,7 +422,6 @@ dual_module!(multi_slot_nav {
 fn navigation_stack_multi_slot_route_and_reactive_transition_match_native() {
     let mut native: Headless = App::headless(120, 80);
     native
-        .with_default_widgets()
         .with_widget(mirui::ui::widgets::navigation::view::<multi_slot_nav::Dest>())
         .with_default_systems();
     native.with_offscreen_pool_budget(100_000);
@@ -448,8 +445,7 @@ fn navigation_stack_multi_slot_route_and_reactive_transition_match_native() {
     );
 
     let mut vm: Headless = App::headless(120, 80);
-    vm.with_default_widgets()
-        .with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
+    vm.with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
         .with_default_systems();
     vm.with_offscreen_pool_budget(100_000);
     vm.world.insert_resource(MonoClock::manual(0));

@@ -264,7 +264,6 @@ fn vm_app(compiler: &Compiler) -> (Headless, mirvm::ModuleHandle) {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app: Headless = App::headless(64, 48);
-    app.with_default_widgets();
     match app.world.resource_mut::<VmRuntime>() {
         Some(rt) => rt.registry.register_native::<ext_comp::ExtComp>().unwrap(),
         None => app.world.insert_resource(
@@ -289,7 +288,6 @@ fn compiler() -> Compiler {
 #[test]
 fn described_component_queries_match_native() {
     let mut native: Headless = App::headless(64, 48);
-    native.with_default_widgets();
     let root = native.spawn_root().id();
     native.compose(root, native::panel());
     native.step();
@@ -486,7 +484,6 @@ fn filters_mix_local_and_described_components() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app: Headless = App::headless(64, 48);
-    app.with_default_widgets();
     match app.world.resource_mut::<VmRuntime>() {
         Some(rt) => rt.registry.register_native::<ext_comp::ExtComp>().unwrap(),
         None => app.world.insert_resource(
@@ -688,7 +685,6 @@ fn staged_state(world: &World) -> (Vec<bool>, Total, Option<Meter>) {
 fn described_components_are_staged_and_looked_up_by_entity() {
     const SYSTEMS: [&str; 4] = ["reset", "flip", "frozen_sum", "meter"];
     let mut native: Headless = App::headless(64, 48);
-    native.with_default_widgets();
     let root = native.spawn_root().id();
     native.compose(root, native::panel());
     native.step();
@@ -730,7 +726,6 @@ fn staged_vm(systems: &[&str]) -> (Headless, mirvm::ModuleHandle) {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     match vm.world.resource_mut::<VmRuntime>() {
         Some(rt) => rt.registry.register_native::<ext_comp::ExtComp>().unwrap(),
         None => vm.world.insert_resource(
@@ -832,7 +827,6 @@ fn opaque_row_methods_change_components_in_place() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_comp::ExtComp>()
@@ -908,7 +902,6 @@ fn text_rows_change_in_place_like_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(VmRuntime::new());
     let root = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
@@ -972,7 +965,6 @@ fn bounded_text_updates_allocate_nothing_like_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_comp::ExtComp>()
@@ -1062,7 +1054,6 @@ fn ui_transitions_and_presence_install_like_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_comp::ExtComp>()
@@ -1155,7 +1146,6 @@ fn text_construction_steps_run_like_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_comp::ExtComp>()
@@ -1270,7 +1260,6 @@ fn erased_page_setters_run_like_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_comp::ExtComp>()
@@ -1397,7 +1386,6 @@ fn literal_texts_mount_without_leaking_static_strings() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     let root = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");
@@ -1464,7 +1452,6 @@ fn transform_value_types_build_like_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_comp::ExtComp>()
@@ -1558,7 +1545,6 @@ fn erased_page_inserts_run_like_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_comp::ExtComp>()
@@ -1652,7 +1638,6 @@ fn theme_id_as_str_paragraph_fields_and_fixed64_match_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     vm.world.insert_resource(Theme::light());
     let root = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
@@ -1736,7 +1721,6 @@ fn text_layout_capacity_const_and_limits_match_native() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     let root = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");

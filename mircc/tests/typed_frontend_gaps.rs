@@ -446,7 +446,7 @@ fn model_read_update_and_slice_walks_match_native() {
         compile_with(&Compiler::new(), ui_mod::SOURCE).unwrap_or_else(|e| panic!("{e}"));
 
     let mut native: Headless = App::headless(200, 300);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     native.add_resource(MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let outer = native.add_model(ui_mod::Outer::new()).finish();
@@ -455,7 +455,7 @@ fn model_read_update_and_slice_walks_match_native() {
     native.step();
 
     let mut vm: Headless = App::headless(200, 300);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.add_resource(MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let mod_id = vm.load_module(&module).unwrap().id();

@@ -108,14 +108,14 @@ fn reactive_phrase_and_locale_bindings_update_on_set_locale_like_native() {
     );
 
     let mut native: Headless = App::headless(120, 120);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     native.add_resource(I18n::new(Locale::EnUs));
     let ncounter = native.add_model(i18n_mod::Counter::new()).finish();
     let nroot = native.spawn_root().id();
     native.compose(nroot, i18n_mod::panel(ncounter.clone()));
 
     let mut vm: Headless = App::headless(120, 120);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.add_resource(I18n::new(Locale::EnUs));
     let vroot = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();

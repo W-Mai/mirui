@@ -58,7 +58,6 @@ fn typed_fields_survive_a_reload() {
     let compiler = Compiler::new();
     let module = || compile_with(&compiler, SOURCE).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 80);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = app.load_module(&module()).expect("load").id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");
@@ -158,7 +157,6 @@ fn in_place_changes_through_a_model_field_notify() {
     let compiler = Compiler::new();
     let module = compile_with(&compiler, IN_PLACE).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = app.load_module(&module).expect("load").id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");
@@ -228,7 +226,6 @@ fn element_writes_through_a_model_vector_notify() {
     let compiler = Compiler::new();
     let module = compile_with(&compiler, ELEMENT_WRITES).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = app.load_module(&module).expect("load").id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");

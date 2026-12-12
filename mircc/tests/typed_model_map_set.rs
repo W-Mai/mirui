@@ -450,7 +450,7 @@ fn model_map_and_set_all_operations_and_ord_parity() {
 
     // Native run
     let mut native_app: Headless = App::headless(160, 120);
-    native_app.with_default_widgets().with_default_systems();
+    native_app.with_default_systems();
     let native_root = native_app.spawn_root().id();
     let native_reg = native_app.add_model(ops_mod::Registry::new()).finish();
     native_reg.run_all_ops();
@@ -463,7 +463,7 @@ fn model_map_and_set_all_operations_and_ord_parity() {
 
     // VM run
     let mut vm_app: Headless = App::headless(160, 120);
-    vm_app.with_default_widgets().with_default_systems();
+    vm_app.with_default_systems();
     let vm_root = vm_app.spawn_root().id();
     let id = vm_app.load_module(&module).unwrap().id();
     let slot = vm_app.module_model_slot(id, "Registry").unwrap();
@@ -578,7 +578,7 @@ pub fn bag_view(bag: model!(Bag)) -> Entity {
 
     let module = compile(src).unwrap_or_else(|e| panic!("compile failed: {e}"));
     let mut app: Headless = App::headless(16, 16);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let id = app.load_module(&module).unwrap().id();
     let slot = app.module_model_slot(id, "Bag").unwrap();
@@ -675,14 +675,14 @@ fn reactive_ui_walk_over_model_map_and_set_matches_native() {
 
     // Native mount
     let mut native_app: Headless = App::headless(120, 120);
-    native_app.with_default_widgets().with_default_systems();
+    native_app.with_default_systems();
     let native_root = native_app.spawn_root().id();
     let native_board = native_app.add_model(ui_walk_mod::Board::new()).finish();
     native_app.compose(native_root, ui_walk_mod::board_view(native_board.clone()));
 
     // VM mount
     let mut vm_app: Headless = App::headless(120, 120);
-    vm_app.with_default_widgets().with_default_systems();
+    vm_app.with_default_systems();
     let vm_root = vm_app.spawn_root().id();
     let id = vm_app.load_module(&module).unwrap().id();
     let slot = vm_app.module_model_slot(id, "Board").unwrap();
@@ -794,7 +794,7 @@ pub fn view(state: model!(State)) -> Entity {
 
     let module = compile(src).unwrap_or_else(|e| panic!("compile failed: {e}"));
     let mut app: Headless = App::headless(120, 120);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let id = app.load_module(&module).unwrap().id();
     let slot = app.module_model_slot(id, "State").unwrap();

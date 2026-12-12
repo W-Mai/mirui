@@ -214,7 +214,7 @@ fn inline_event_macros_and_staged_commands_match_native() {
     let module = typed_module();
 
     let mut native: Headless = App::headless(120, 100);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let state = native.add_model(module::State::new()).finish();
     let native_target = native.compose(native_root, module::receiver(state.clone()));
@@ -222,7 +222,7 @@ fn inline_event_macros_and_staged_commands_match_native() {
     native.add_system(module::count_badges::system(state.clone()));
 
     let mut vm: Headless = App::headless(120, 100);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let handle = vm.load_module(&module).unwrap();
     let mod_id = handle.id();

@@ -38,7 +38,7 @@ fn bracket_components_attach_like_native() {
     let module = typed_module();
     for k in [0, 3] {
         let mut aot: Headless = App::headless(80, 40);
-        aot.with_default_widgets().with_default_systems();
+        aot.with_default_systems();
         let aot_root = aot.spawn_root().id();
         aot.compose(aot_root, native::panel(k));
         aot.add_system(native::seeded::system());
@@ -47,7 +47,7 @@ fn bracket_components_attach_like_native() {
         aot.add_system(native::step::system());
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_widgets().with_default_systems();
+        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[Val::i32(k)]).unwrap();

@@ -227,7 +227,6 @@ pub fn drive(
     let module = mirvm::Module::from_mrvm(compiled.mrvm_bytes).expect("verify module");
 
     let mut app = App::headless(16, 16);
-    app.with_default_widgets();
     app.world.insert_resource(ext_stage::Log::default());
     app.world.insert_resource(
         VmRuntime::new()

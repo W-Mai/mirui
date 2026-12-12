@@ -827,11 +827,10 @@ fn named_create_page_callback_and_quick_wins_parity() {
     );
     let module = mirvm::Module::from_mirx(bytes).expect("valid module");
     let mut app = App::headless(240, 160);
-    app.with_default_widgets()
-        .with_widget(mirui::ui::widgets::navigation::view::<
-            mirui::api::DynValue<0>,
-        >())
-        .with_default_systems();
+    app.with_widget(mirui::ui::widgets::navigation::view::<
+        mirui::api::DynValue<0>,
+    >())
+    .with_default_systems();
     let root = app.spawn_root().id();
     let id = app.load_module(&module).expect("load module").id();
 

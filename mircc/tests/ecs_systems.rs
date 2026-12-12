@@ -44,7 +44,6 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     let out = Compiler::new().compile_str(SOURCE).unwrap();
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
@@ -129,7 +128,6 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
         .unwrap();
     };
     let mut aot = App::headless(32, 20);
-    aot.with_default_widgets();
     let aot_root = aot.spawn_root().id();
     aot.compose(aot_root, native::panel());
     aot.world.insert_resource(DeltaTimeMs(2));
@@ -328,7 +326,6 @@ fn computed_rects_are_written_in_place_as_natively() {
     let out = Compiler::new().compile_str(source).unwrap();
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
@@ -386,7 +383,7 @@ fn stages_extension_enchants_and_rechecks_animated_retirement_ownership() {
         .unwrap();
     let module = Module::from_mrvm(result.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.world.insert_resource(MonoClock::manual(0));
     app.world.insert_resource(
         VmRuntime::new()

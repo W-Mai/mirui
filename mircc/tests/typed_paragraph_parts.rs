@@ -68,12 +68,12 @@ fn paragraphs(world: &World) -> Vec<String> {
 fn paragraph_parts_write_over_the_paragraph_like_native() {
     let module = typed_module();
     let mut native: Headless = App::headless(200, 200);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     let native_root = native.spawn_root().id();
     native.compose(native_root, module::panel());
 
     let mut vm: Headless = App::headless(200, 200);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[]).unwrap();
@@ -136,12 +136,12 @@ fn text_paths_follow_the_paths_a_compose_makes_like_native() {
         "the typed pipeline owns `panel`"
     );
     let mut native: Headless = App::headless(200, 200);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     let native_root = native.spawn_root().id();
     native.compose(native_root, paths::panel());
 
     let mut vm: Headless = App::headless(200, 200);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[]).unwrap();

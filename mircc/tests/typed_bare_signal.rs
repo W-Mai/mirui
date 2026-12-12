@@ -110,7 +110,7 @@ fn bare_signal_reads_match_native_across_props_text_and_control_flow() {
 
     // 1. Props, class, text and prop! bare `$` reads.
     let mut native: Headless = App::headless(120, 120);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     native.world.insert_resource(sheet());
     let native_root = native.spawn_root().id();
     native.compose(
@@ -119,7 +119,7 @@ fn bare_signal_reads_match_native_across_props_text_and_control_flow() {
     );
 
     let mut vm: Headless = App::headless(120, 120);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.world.insert_resource(sheet());
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
@@ -159,12 +159,12 @@ fn bare_signal_reads_match_native_across_props_text_and_control_flow() {
 
     // 2. Bounded text, Signal parameter, `if $ flag`, and `match $ count` (with binding).
     let mut native: Headless = App::headless(120, 120);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     let native_root = native.spawn_root().id();
     native.compose(native_root, module::branches_and_param());
 
     let mut vm: Headless = App::headless(120, 120);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "branches_and_param", &[]).unwrap();

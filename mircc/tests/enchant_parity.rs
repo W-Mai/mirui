@@ -135,7 +135,7 @@ type TestApp = App<mirui::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalR
 
 fn app() -> TestApp {
     let mut app = App::headless(100, 100);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.with_offscreen_pool_budget(120_000);
     app
 }

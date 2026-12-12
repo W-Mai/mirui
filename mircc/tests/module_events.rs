@@ -283,7 +283,6 @@ fn a_reload_leaves_no_listener_of_the_old_revision() {
     let compiler = Compiler::new();
     let compile = |n| compile_with(&compiler, &source(n)).unwrap_or_else(|e| panic!("{e}"));
     let mut app: Headless = App::headless(160, 80);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = app.load_module(&compile(1)).expect("load").id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");
@@ -483,14 +482,12 @@ fn described_events_emit_and_handle_in_native_order() {
     let module = compile_with(&compiler, DESCRIBED).unwrap_or_else(|e| panic!("{e}"));
 
     let mut native: Headless = App::headless(160, 80);
-    native.with_default_widgets();
     let root = native.spawn_root().id();
     let model = native.add_model(described_native::P::new()).finish();
     native.compose(root, described_native::panel(model));
     native.step();
 
     let mut vm: Headless = App::headless(160, 80);
-    vm.with_default_widgets();
     match vm.world.resource_mut::<VmRuntime>() {
         Some(rt) => rt.registry.register_native::<ext_ev::ExtEv>().unwrap(),
         None => vm

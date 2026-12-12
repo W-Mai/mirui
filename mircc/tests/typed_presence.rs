@@ -111,13 +111,13 @@ fn presence_and_transitions_animate_like_native() {
     let module = typed_module();
     for k in [0, 5] {
         let mut native: Headless = App::headless(80, 60);
-        native.with_default_widgets().with_default_systems();
+        native.with_default_systems();
         let native_root = native.spawn_root().id();
         let meter = native.add_model(module::Meter::new()).finish();
         native.compose(native_root, module::moving(meter.clone(), k));
 
         let mut vm: Headless = App::headless(80, 60);
-        vm.with_default_widgets().with_default_systems();
+        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, vm_root, id, "moving", &[Val::i32(k)]).unwrap();

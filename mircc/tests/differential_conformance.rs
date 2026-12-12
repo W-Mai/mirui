@@ -231,7 +231,6 @@ const TELEMETRY_HUD_SRC: &str = r#"
 fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
     // 1. Setup AOT App
     let mut app_aot = App::headless(320, 160);
-    app_aot.with_default_widgets();
     let root_aot = app_aot.spawn_root().id();
     let state_aot = app_aot
         .add_model(telemetry_hud_aot::TelemetryState::new())
@@ -262,7 +261,6 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
         .fn_idx;
 
     let mut app_vm = App::headless(320, 160);
-    app_vm.with_default_widgets();
     let root_vm = app_vm.spawn_root().id();
     let module_id = VmRuntime::instantiate_module(
         &mut app_vm.world,
@@ -412,8 +410,6 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     // 3. Dual-App parallel isolation across reload
     let mut app_1 = App::headless(320, 160);
     let mut app_2 = App::headless(320, 160);
-    app_1.with_default_widgets();
-    app_2.with_default_widgets();
     let r1 = app_1.spawn_root().id();
     let r2 = app_2.spawn_root().id();
     let mirx_rc: Rc<[u8]> = Rc::from(compiled_mirx);

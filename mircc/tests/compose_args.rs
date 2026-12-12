@@ -32,13 +32,13 @@ fn native_and_vm_follow_compose_arguments_alike() {
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
 
     let mut aot = App::headless(320, 480);
-    aot.with_default_widgets().with_default_systems();
+    aot.with_default_systems();
     let aot_root = aot.spawn_root().id();
     let gauge = aot.add_model(native::Gauge::new()).finish();
     aot.compose(aot_root, native::panel(gauge.clone()));
 
     let mut vm = App::headless(320, 480);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[]).unwrap();

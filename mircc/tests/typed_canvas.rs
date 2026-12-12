@@ -74,7 +74,6 @@ fn ops(app: &Headless) -> Vec<CanvasOp> {
 #[test]
 fn canvas_drawing_matches_native() {
     let mut native: Headless = App::headless(80, 60);
-    native.with_default_widgets();
     let root = native.spawn_root().id();
     native.compose(root, native::panel());
     native.add_system(native::draw::system());
@@ -92,7 +91,6 @@ fn canvas_drawing_matches_native() {
         "the typed pipeline owns `panel`"
     );
     let mut vm: Headless = App::headless(80, 60);
-    vm.with_default_widgets();
     let root = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     VmRuntime::mount(&mut vm.world, root, handle.id(), "panel", &[]).expect("mount");

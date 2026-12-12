@@ -97,12 +97,10 @@ impl Dual {
             .unwrap_or_else(|error| panic!("mircc rejected: {error}"));
 
         let mut native: Headless = App::headless(size.0, size.1);
-        native.with_default_widgets();
         let native_root = native.spawn_root().id();
         mount_native(&mut native, native_root);
 
         let mut vm: Headless = App::headless(size.0, size.1);
-        vm.with_default_widgets();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).expect("load module").id();
         VmRuntime::mount(&mut vm.world, vm_root, id, compose, &[]).expect("mount compose");

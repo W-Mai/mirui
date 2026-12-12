@@ -35,13 +35,13 @@ fn native_and_vm_order_reactive_walk_rows_alike() {
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
 
     let mut aot = App::headless(320, 480);
-    aot.with_default_widgets().with_default_systems();
+    aot.with_default_systems();
     let aot_root = aot.spawn_root().id();
     let rows = aot.add_model(native::Rows::new()).finish();
     aot.compose(aot_root, native::panel(rows.clone()));
 
     let mut vm = App::headless(320, 480);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[]).unwrap();
@@ -123,7 +123,7 @@ fn a_reloaded_mount_keeps_its_position_beside_a_host_walk() {
     .unwrap();
     for host_first in [false, true] {
         let mut app = App::headless(320, 480);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         let rows = app.add_model(native::Rows::new()).finish();
         let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();

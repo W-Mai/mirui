@@ -42,13 +42,13 @@ fn native_and_vm_share_documents_alike() {
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
 
     let mut aot = App::headless(320, 480);
-    aot.with_default_widgets().with_default_systems();
+    aot.with_default_systems();
     let aot_root = aot.spawn_root().id();
     let notes = aot.add_model(native::Notes::new()).finish();
     aot.compose(aot_root, native::panel(notes));
 
     let mut vm = App::headless(320, 480);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[]).unwrap();
@@ -143,7 +143,7 @@ fn documents_survive_reload_and_restart_after_unload() {
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
 
     let mut app = App::headless(320, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let title = |app: &App<_, _>| {
         let editor = entity(&app.world, "title");

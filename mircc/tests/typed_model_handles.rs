@@ -31,14 +31,14 @@ fn handles_held_as_values_reach_the_model_like_native() {
     let module = typed_module();
     for k in [0, 4] {
         let mut aot: Headless = App::headless(80, 40);
-        aot.with_default_widgets().with_default_systems();
+        aot.with_default_systems();
         let aot_root = aot.spawn_root().id();
         let board = aot.add_model(native::Board::new()).finish();
         aot.compose(aot_root, native::panel(board.clone(), k));
         aot.add_system(native::taps::system(board.clone()));
 
         let mut vm: Headless = App::headless(80, 40);
-        vm.with_default_widgets().with_default_systems();
+        vm.with_default_systems();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         let slot = vm.module_model_slot(id, "Board").unwrap();

@@ -211,7 +211,6 @@ fn definitions_require_installation_and_extraction_validates_arguments() {
 #[test]
 fn reload_rebinds_and_recovers_after_a_trap_or_incompatible_export() {
     let mut app = App::headless(20, 20);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = app.load_module(&compile(LIFECYCLE)).unwrap().id();
     let slot = app.module_model_slot(id, "Count").unwrap();
@@ -353,7 +352,6 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
     "#,
     );
     let mut app = App::headless(20, 20);
-    app.with_default_widgets();
     app.add_resource(MonoClock::manual(0));
     app.add_resource(DeltaTimeMs(1));
     let root = app.spawn_root().id();

@@ -44,7 +44,6 @@ fn systems_run_alike_natively_and_in_the_vm() {
     assert!(ops("tag").contains(&Op::CmdInsertLocalComp));
 
     let mut aot = App::headless(40, 28);
-    aot.with_default_widgets();
     let root = aot.spawn_root().id();
     let tally = aot.add_model(native::Tally::new()).finish();
     aot.compose(root, native::panel());
@@ -55,7 +54,6 @@ fn systems_run_alike_natively_and_in_the_vm() {
     aot.add_system(native::tag::system());
 
     let mut vm = App::headless(40, 28);
-    vm.with_default_widgets();
     let root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Tally").unwrap();

@@ -51,7 +51,7 @@ fn make_app() -> App<QueuedSurface, mirui::render::SwRendererFactory> {
         events: VecDeque::new(),
     };
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app
 }
 

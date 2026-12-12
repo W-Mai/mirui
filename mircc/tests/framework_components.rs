@@ -240,7 +240,6 @@ fn vm_app() -> (Headless, mirvm::ModuleHandle) {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app: Headless = App::headless(64, 48);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let handle = app.load_module(&module).expect("load");
     VmRuntime::mount(&mut app.world, root, handle.id(), "panel", &[]).expect("mount");
@@ -255,7 +254,6 @@ fn vm_app() -> (Headless, mirvm::ModuleHandle) {
 #[test]
 fn framework_components_and_resources_match_native() {
     let mut native: Headless = App::headless(64, 48);
-    native.with_default_widgets();
     let root = native.spawn_root().id();
     native.compose(root, native::panel());
     native.step();

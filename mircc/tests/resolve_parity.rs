@@ -141,13 +141,13 @@ fn widgets_start_in_the_same_state_in_both_builds() {
     let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
 
     let mut aot = App::headless(320, 480);
-    aot.with_default_widgets().with_default_systems();
+    aot.with_default_systems();
     aot.install(native::setup);
     let root = aot.spawn_root().id();
     aot.compose(root, native::panel());
 
     let mut vm = App::headless(320, 480);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let id = vm.load_module(&module).unwrap().id();
     vm.install_module((id, "setup")).unwrap();
     let root = vm.spawn_root().id();

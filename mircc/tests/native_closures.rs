@@ -127,7 +127,6 @@ fn a_trap_in_the_closure_aborts_the_callback() {
     let compiler = Compiler::new();
     let module = compile_with(&compiler, SOURCE).unwrap_or_else(|error| panic!("{error}"));
     let mut app: Headless = App::headless(160, 80);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = app.load_module(&module).expect("load").id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount");

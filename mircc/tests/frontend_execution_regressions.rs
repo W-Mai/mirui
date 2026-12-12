@@ -653,7 +653,7 @@ fn p1_4_query_cloned_produces_independent_owned_clone_for_string_and_theme_id() 
 
     let module = load_mirx(out.mrvm_bytes);
     let mut app = App::headless(120, 120);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     install_themes(&mut app);
     let root = app.spawn_root().id();
@@ -835,7 +835,7 @@ fn p1_4_direct_and_reactive_handle_field_writes_preserve_lifecycle() {
 
     let module = load_mirx(out.mrvm_bytes);
     let mut app = App::headless(120, 120);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     install_themes(&mut app);
     let root = app.spawn_root().id();

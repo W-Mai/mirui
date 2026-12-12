@@ -93,14 +93,12 @@ fn compose_component_reads_run_like_native() {
     let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for target in ["fast", "plain"] {
         let mut native: Headless = App::headless(40, 20);
-        native.with_default_widgets();
         let native_root = native.spawn_root().id();
         native.compose(native_root, module::panel());
         let native_target = entity(&native.world, target);
         native.compose(native_root, module::probe(native_target));
 
         let mut vm: Headless = App::headless(40, 20);
-        vm.with_default_widgets();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[]).unwrap();
@@ -129,12 +127,10 @@ fn resource_references_and_row_patterns_run_like_native() {
     let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
     for (motion, focused) in [(MotionPolicy::Reduced, true), (MotionPolicy::Normal, false)] {
         let mut native: Headless = App::headless(40, 20);
-        native.with_default_widgets();
         let native_root = native.spawn_root().id();
         native.compose(native_root, module::panel());
 
         let mut vm: Headless = App::headless(40, 20);
-        vm.with_default_widgets();
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, vm_root, id, "panel", &[]).unwrap();

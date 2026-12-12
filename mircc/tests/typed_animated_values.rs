@@ -68,14 +68,14 @@ fn animated_values_follow_the_native_tween() {
     let module = compile_with(&Compiler::new(), module::SOURCE).unwrap();
 
     let mut native: Headless = App::headless(120, 80);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     native.world.insert_resource(MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let level = native.add_model(module::Level::new()).finish();
     native.compose(native_root, module::panel(level.clone()));
 
     let mut vm: Headless = App::headless(120, 80);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.world.insert_resource(MonoClock::manual(0));
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();

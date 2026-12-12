@@ -101,7 +101,6 @@ fn run(compiler: &Compiler, systems: &[&str]) -> Vec<Vec<Val>> {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
@@ -278,7 +277,6 @@ fn labeled_query_loops_close_their_cursors() {
         .unwrap_or_else(|e| panic!("{e}"));
     let module = Module::from_mrvm(out.mrvm_bytes).unwrap();
     let mut app = App::headless(32, 20);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();

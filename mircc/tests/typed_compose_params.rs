@@ -49,7 +49,7 @@ fn wider_parameter_types_read_like_native() {
     let tint = Color::rgb(10, 20, 30);
 
     let mut native: Headless = App::headless(120, 60);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     let native_root = native.spawn_root().id();
     native.compose(
         native_root,
@@ -65,7 +65,7 @@ fn wider_parameter_types_read_like_native() {
     );
 
     let mut vm: Headless = App::headless(120, 60);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(

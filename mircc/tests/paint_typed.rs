@@ -213,19 +213,18 @@ fn scene() {
 
 fn app() -> Headless {
     let mut app: Headless = App::headless(48, 48);
-    app.with_default_widgets()
-        .with_widget(mirui::__macro_support::assemble_view::<Probe>(
-            mirui::__macro_support::ViewDescriptor {
-                name: "Probe",
-                paint: Some((70, render)),
-                attach: None,
-                input: None,
-                observation: None,
-                query_dependencies: &[],
-                systems: &[],
-                invalidation: mirui::ui::ViewInvalidation::Visual,
-            },
-        ));
+    app.with_widget(mirui::__macro_support::assemble_view::<Probe>(
+        mirui::__macro_support::ViewDescriptor {
+            name: "Probe",
+            paint: Some((70, render)),
+            attach: None,
+            input: None,
+            observation: None,
+            query_dependencies: &[],
+            systems: &[],
+            invalidation: mirui::ui::ViewInvalidation::Visual,
+        },
+    ));
     let root = app.spawn_root().id();
     app.compose(root, scene());
     app

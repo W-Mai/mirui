@@ -44,7 +44,6 @@ fn progress_bar_binds_value_changed() {
     let module =
         Module::from_mrvm(Compiler::new().compile_str(SOURCE).unwrap().mrvm_bytes).unwrap();
     let mut app = App::headless(100, 8);
-    app.with_default_widgets();
     app.with_default_systems();
     app.with_event_capacity(EventCapacity::new().notifications::<ValueChanged>(1));
     let root = app.spawn_root().id();

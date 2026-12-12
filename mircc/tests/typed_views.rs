@@ -154,7 +154,6 @@ dual_module!(basic_mod {
 #[test]
 fn basic_view_paint_component_entity_res_theme_and_dirty_isolation() {
     let mut native: Headless = App::headless(48, 48);
-    native.with_default_widgets();
     native.with_widget(basic_mod::draw_mark::view());
     let nroot = native.spawn_root().id();
     native.compose(nroot, basic_mod::scene());
@@ -173,7 +172,6 @@ fn basic_view_paint_component_entity_res_theme_and_dirty_isolation() {
     }
 
     let mut vm: Headless = App::new(FramebufSurface::new(48, 48, flush));
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let builtins = registered(&vm);
     let handle = vm.load_module(&module).expect("load module");
@@ -403,7 +401,6 @@ dual_module!(query_mod {
 #[test]
 fn query_view_reads_other_entity_module_component_and_style_parity() {
     let mut native: Headless = App::headless(48, 32);
-    native.with_default_widgets();
     let ntrigger = native.add_model(query_mod::Trigger::new()).finish();
     native.with_widget(query_mod::draw_reader::view());
     native.add_system(query_mod::apply_step::system(ntrigger.clone()));
@@ -431,7 +428,6 @@ fn query_view_reads_other_entity_module_component_and_style_parity() {
     }
 
     let mut vm: Headless = App::new(FramebufSurface::new(48, 32, flush));
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     let id = handle.id();
@@ -607,7 +603,6 @@ dual_module!(watch_mod {
 #[test]
 fn model_watch_required_and_optional_component_fields_match_native() {
     let mut native: Headless = App::headless(72, 24);
-    native.with_default_widgets();
     native.with_widget(watch_mod::draw_required::view());
     native.with_widget(watch_mod::draw_optional::view());
     let ncounter = native.add_model(watch_mod::Counter::new()).finish();
@@ -630,7 +625,6 @@ fn model_watch_required_and_optional_component_fields_match_native() {
     }
 
     let mut vm: Headless = App::new(FramebufSurface::new(72, 24, flush));
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     let id = handle.id();
@@ -758,14 +752,12 @@ fn module_model_watch_view_triggers_and_matches_native_pixels() {
 
     let render_native = |value: i32| {
         let mut app: Headless = App::headless(32, 16);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         app.compose(root, native_bar(value));
         pixels(&mut app)
     };
 
     let mut vm: Headless = App::new(FramebufSurface::new(32, 16, flush));
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     let id = handle.id();
@@ -881,7 +873,6 @@ dual_module!(revision_mod {
 #[test]
 fn model_watch_revision_view_matches_native_triggers_and_pixels() {
     let mut native: Headless = App::headless(32, 16);
-    native.with_default_widgets();
     native.with_widget(revision_mod::draw_gauge::view());
     let ngauge = native.add_model(revision_mod::Gauge::new()).finish();
     let nroot = native.spawn_root().id();
@@ -890,7 +881,6 @@ fn model_watch_revision_view_matches_native_triggers_and_pixels() {
 
     let (module, _) = compile_typed("revision_view", revision_mod::SOURCE);
     let mut vm: Headless = App::new(FramebufSurface::new(32, 16, flush));
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     let id = handle.id();
@@ -999,7 +989,6 @@ fn hot_reload_and_unload_compiled_view_module() {
     let (v2, _) = compile_typed("reload_v2", v2_src);
 
     let mut vm: Headless = App::new(FramebufSurface::new(24, 24, flush));
-    vm.with_default_widgets();
     let root = vm.spawn_root().id();
     let builtins = registered(&vm);
 

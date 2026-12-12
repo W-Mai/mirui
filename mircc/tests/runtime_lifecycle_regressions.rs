@@ -288,7 +288,6 @@ fn retained_erased_signal_strings_survive_hot_reload_and_rollback() {
     .unwrap();
 
     let mut app: Headless = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let id = app.load_module(&m1).expect("load v1").id();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount v1");
@@ -419,7 +418,6 @@ fn local_component_vec_and_string_replace_remove_despawn_and_trapped_batch_recla
     let module = Module::from_mrvm(out.mrvm_bytes).expect("verify");
 
     let mut app: Headless = App::headless(32, 32);
-    app.with_default_widgets();
     // Tight budgets: 40 cycles of 16-slot Vecs (128+ B each) + 24-byte strings
     // would blow `heap_bytes` (2048 B) and `string_bytes` (512 B) if ANY path leaked!
     let limits = VmLimits {
@@ -595,7 +593,6 @@ fn zero_child_native_compose_props_do_not_accumulate_on_surviving_parent() {
     let mod_v2 = compile_src(SRC_V2);
 
     let mut app: Headless = App::headless(32, 32);
-    app.with_default_widgets();
     app.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_zero_child::ExtZeroChild>()

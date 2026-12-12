@@ -1152,7 +1152,7 @@ fn bench_3_reactive_hud_frame() {
 
     // Native app
     let mut nat_app = App::headless(240, 120);
-    nat_app.with_default_widgets().with_default_systems();
+    nat_app.with_default_systems();
     let nat_model = nat_app.add_model(native_hud::NativeHud::new()).finish();
     let nat_root = nat_app.spawn_root().id();
     nat_app.compose(nat_root, native_hud::panel(nat_model.clone()));
@@ -1173,7 +1173,7 @@ fn bench_3_reactive_hud_frame() {
         .compile_str(SRC_SMALL_HUD)
         .expect("compile hud");
     let mut vm_app = App::headless(240, 120);
-    vm_app.with_default_widgets().with_default_systems();
+    vm_app.with_default_systems();
     let module = Module::from_mrvm(out.mrvm_bytes).expect("module");
     let handle = vm_app.load_module(&module).expect("load");
     let id = handle.id();
@@ -1378,7 +1378,7 @@ fn bench_6_ecs_and_custom_view() {
 
     // 6a. 200-entity ECS query + commands.set::<prop::Left>
     let mut app = App::headless(320, 240);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let limits = VmLimits {
         fuel_per_callback: 5_000_000,
         ..Default::default()
@@ -1405,7 +1405,7 @@ fn bench_6_ecs_and_custom_view() {
 
     // 6b. 64-widget custom #[view] paint: Native vs VM
     let mut nat_app = App::headless(256, 64);
-    nat_app.with_default_widgets().with_default_systems();
+    nat_app.with_default_systems();
     nat_app.with_widget(native_view_bench::tile_render::view());
     let nat_root = nat_app.spawn_root().id();
     nat_app.compose(nat_root, native_view_bench::grid64());
@@ -1420,7 +1420,7 @@ fn bench_6_ecs_and_custom_view() {
     });
 
     let mut vm_app = App::headless(256, 64);
-    vm_app.with_default_widgets().with_default_systems();
+    vm_app.with_default_systems();
     let limits = VmLimits {
         fuel_per_callback: 5_000_000,
         ..Default::default()
@@ -1471,7 +1471,7 @@ fn bench_7_native_compose_and_put_ref() {
     let module = Module::from_mrvm(out.mrvm_bytes).expect("module");
 
     let mut app = App::headless(200, 80);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_plugin(ModuleResourcesPlugin::new().with_native_api::<bench_ext::BenchExt>());
     app.world
         .insert_resource(PathStore::new(16).expect("path store"));
@@ -1513,7 +1513,7 @@ fn bench_8_hot_reload_churn() {
     let mod_v2 = Module::from_mrvm_with(v2_bytes, &limits).expect("mod_v2");
 
     let mut app = App::headless(240, 80);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let handle = app.load_module(&mod_v1).expect("load v1");
     let id = handle.id();
     let root = app.spawn_root().id();

@@ -639,7 +639,7 @@ fn full_nine_capability_extension_matches_native_tree_state_and_pixels() {
 
     // Native side
     let mut native: Headless = App::headless(240, 180);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     native.world.insert_resource(ext_full::Telemetry::default());
     let native_root = native.spawn_root().id();
     let native_local = native.add_model(full_app::LocalState::new()).finish();
@@ -652,7 +652,7 @@ fn full_nine_capability_extension_matches_native_tree_state_and_pixels() {
 
     // VM side
     let mut vm: Headless = App::headless(240, 180);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.world.insert_resource(ext_full::Telemetry::default());
     register_ext_full(&mut vm);
     let vm_root = vm.spawn_root().id();
@@ -802,7 +802,6 @@ fn host_function_capability_bits_are_enforced() {
     // And when HOST_READ is allowed, it reads the Telemetry resource cleanly.
     let ok_mod = Module::from_mirx(Rc::from(mirx.as_slice())).expect("verify with HOST_READ");
     let mut ok_app: Headless = App::headless(80, 40);
-    ok_app.with_default_widgets();
     ok_app.world.insert_resource(ext_full::Telemetry {
         ticks: 77,
         ..Default::default()
@@ -828,7 +827,6 @@ fn host_function_capability_bits_are_enforced() {
     "#;
     let io_mod = compile_with(&compiler, io_src).expect("compile io_src");
     let mut app: Headless = App::headless(80, 40);
-    app.with_default_widgets();
     register_ext_full(&mut app);
     let root = app.spawn_root().id();
     let id = app.load_module(&io_mod).expect("load io_mod").id();
@@ -879,7 +877,6 @@ fn host_function_capability_bits_are_enforced() {
     "#;
     let zw_mod = compile_with(&compiler, zero_widget_src).expect("compile zero_widget_src");
     let mut zw: Headless = App::headless(160, 80);
-    zw.with_default_widgets();
     register_ext_full(&mut zw);
     let zw_root = zw.spawn_root().id();
     let zw_id = zw.load_module(&zw_mod).expect("load zw_mod").id();
@@ -980,13 +977,11 @@ fn two_extensions_with_identical_names_link_and_run_without_collision() {
         .unwrap_or_else(|e| panic!("compile dual_ns failed: {e}"));
 
     let mut native: Headless = App::headless(160, 60);
-    native.with_default_widgets();
     let native_root = native.spawn_root().id();
     native.compose(native_root, dual_ns_native::panel(4));
     native.step();
 
     let mut vm: Headless = App::headless(160, 60);
-    vm.with_default_widgets();
     vm.world.insert_resource(
         VmRuntime::new()
             .with_native_api::<ext_alpha::ExtAlpha>()
@@ -1052,7 +1047,6 @@ fn description_fingerprint_mismatch_rejects_module_load_before_execution() {
     );
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_widgets();
     let mut rt = VmRuntime::new();
     rt.registry
         .register_native_parts(&STALE_ALPHA, Vec::new())

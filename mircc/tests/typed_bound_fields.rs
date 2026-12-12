@@ -196,13 +196,13 @@ fn meter(world: &World) -> (i32, i32, i32, i32, i32, i32) {
 fn bound_fields_follow_their_values_like_native() {
     let module = typed_module();
     let mut native: Headless = App::headless(120, 60);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     let native_root = native.spawn_root().id();
     let gauge = native.add_model(module::Gauge::new()).finish();
     native.compose(native_root, module::panel(gauge.clone()));
 
     let mut vm: Headless = App::headless(120, 60);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     match vm.world.resource_mut::<VmRuntime>() {
         Some(rt) => rt
             .registry
@@ -251,14 +251,14 @@ fn animated_component_fields_match_native() {
     );
 
     let mut native: Headless = App::headless(160, 60);
-    native.with_default_widgets().with_default_systems();
+    native.with_default_systems();
     native.world.insert_resource(MonoClock::manual(0));
     let native_root = native.spawn_root().id();
     let gauge = native.add_model(module::Gauge::new()).finish();
     native.compose(native_root, module::animated_panel(gauge.clone()));
 
     let mut vm: Headless = App::headless(160, 60);
-    vm.with_default_widgets().with_default_systems();
+    vm.with_default_systems();
     vm.world.insert_resource(MonoClock::manual(0));
     match vm.world.resource_mut::<VmRuntime>() {
         Some(rt) => rt

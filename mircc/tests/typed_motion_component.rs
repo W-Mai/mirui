@@ -47,14 +47,12 @@ fn motions_in_components_step_and_retire_like_native() {
     assert!(view.find_function("panel#spawn").is_some());
 
     let mut aot = App::headless(40, 16);
-    aot.with_default_widgets();
     let root = aot.spawn_root().id();
     aot.compose(root, native::panel());
     aot.add_system(native::start::system());
     aot.add_system(native::pulse::system());
 
     let mut vm = App::headless(40, 16);
-    vm.with_default_widgets();
     let root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();

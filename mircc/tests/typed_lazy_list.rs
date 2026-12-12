@@ -149,7 +149,6 @@ fn visible_cell_entities(app: &Headless, list_id: &str) -> Vec<mirui::ecs::Entit
 fn lazy_list_create_cell_rebinds_and_updates_like_native() {
     // --- Native ---
     let mut native: Headless = App::headless(120, 80);
-    native.with_default_widgets();
     let nstate = native.add_model(list_mod::ListState::new()).finish();
     let nroot = native.spawn_root().id();
     native.compose(nroot, list_mod::panel(nstate.clone()));
@@ -172,7 +171,6 @@ fn lazy_list_create_cell_rebinds_and_updates_like_native() {
     );
 
     let mut vm: Headless = App::headless(120, 80);
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     let id = handle.id();

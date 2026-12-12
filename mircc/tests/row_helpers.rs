@@ -163,7 +163,6 @@ fn paint_and_view_row_helpers_match_native_pixels_with_zero_steady_allocs() {
     let module = compile_typed("paint_view_row_helpers", paint_view_mod::SOURCE);
 
     let mut native: Headless = App::headless(48, 48);
-    native.with_default_widgets();
     native.with_widget(paint_view_mod::draw_frame::view());
     let nroot = native.spawn_root().id();
     native.compose(nroot, paint_view_mod::scene());
@@ -171,7 +170,6 @@ fn paint_and_view_row_helpers_match_native_pixels_with_zero_steady_allocs() {
     let native_px = pixels(&mut native);
 
     let mut vm: Headless = App::headless(48, 48);
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     VmRuntime::mount(&mut vm.world, vroot, handle.id(), "scene", &[]).expect("mount");
@@ -306,14 +304,12 @@ fn query_and_component_row_helpers_specialize_value_row_and_chains() {
     let module = compile_typed("query_helpers", query_helpers_mod::SOURCE);
 
     let mut native: Headless = App::headless(64, 48);
-    native.with_default_widgets();
     let nroot = native.spawn_root().id();
     native.compose(nroot, query_helpers_mod::panel());
     native.add_system(query_helpers_mod::tick::system());
     native.step();
 
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     VmRuntime::mount(&mut vm.world, vroot, handle.id(), "panel", &[]).expect("mount");
@@ -407,14 +403,12 @@ fn fn_pointer_uses_value_instance_and_rejects_component_row_args() {
     let module = compile_typed("fn_ptr_value", fn_ptr_value_mod::SOURCE);
 
     let mut native: Headless = App::headless(64, 48);
-    native.with_default_widgets();
     let nroot = native.spawn_root().id();
     native.compose(nroot, fn_ptr_value_mod::panel());
     native.add_system(fn_ptr_value_mod::run::system());
     native.step();
 
     let mut vm: Headless = App::headless(64, 48);
-    vm.with_default_widgets();
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
     VmRuntime::mount(&mut vm.world, vroot, handle.id(), "panel", &[]).expect("mount");

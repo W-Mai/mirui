@@ -171,19 +171,18 @@ fn scene() {
 /// What the native view draws with `painter`.
 fn native(painter: Option<NativePaint>) -> Vec<u8> {
     let mut app: Headless = App::headless(48, 48);
-    app.with_default_widgets()
-        .with_widget(mirui::__macro_support::assemble_view::<Probe>(
-            mirui::__macro_support::ViewDescriptor {
-                name: "Probe",
-                paint: Some((70, render)),
-                attach: None,
-                input: None,
-                observation: None,
-                query_dependencies: &[],
-                systems: &[],
-                invalidation: mirui::ui::ViewInvalidation::Visual,
-            },
-        ));
+    app.with_widget(mirui::__macro_support::assemble_view::<Probe>(
+        mirui::__macro_support::ViewDescriptor {
+            name: "Probe",
+            paint: Some((70, render)),
+            attach: None,
+            input: None,
+            observation: None,
+            query_dependencies: &[],
+            systems: &[],
+            invalidation: mirui::ui::ViewInvalidation::Visual,
+        },
+    ));
     let root = app.spawn_root().id();
     app.compose(root, scene());
     PAINTER.with(|p| p.set(painter));
@@ -230,7 +229,6 @@ fn module_views_paint_repaint_and_follow_reload_and_unload() {
     assert_ne!(crossed, blank);
 
     let mut vm: Headless = App::new(FramebufSurface::new(48, 48, flush));
-    vm.with_default_widgets();
     let root = vm.spawn_root().id();
     let builtins = registered(&vm);
     let id = vm.load_module(&module(&["mark"])).expect("load").id();

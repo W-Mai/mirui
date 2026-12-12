@@ -114,7 +114,6 @@ fn pages_build_and_switch_like_native() {
     for k in [0, 4] {
         let mut native: Headless = App::headless(100, 80);
         native
-            .with_default_widgets()
             .with_widget(mirui::ui::widgets::page_view::view::<u32>())
             .with_default_systems();
         native.with_offscreen_pool_budget(100_000);
@@ -124,8 +123,7 @@ fn pages_build_and_switch_like_native() {
         native.compose(native_root, module::pages(pager.clone(), k));
 
         let mut vm: Headless = App::headless(100, 80);
-        vm.with_default_widgets()
-            .with_widget(mirui::ui::widgets::page_view::view::<Route>())
+        vm.with_widget(mirui::ui::widgets::page_view::view::<Route>())
             .with_default_systems();
         vm.with_offscreen_pool_budget(100_000);
         vm.world.insert_resource(MonoClock::manual(0));
@@ -373,7 +371,6 @@ fn page_event_handlers_capture_routes_like_native() {
     let k = 7;
     let mut native: Headless = App::headless(80, 40);
     native
-        .with_default_widgets()
         .with_widget(mirui::ui::widgets::page_view::view::<u32>())
         .with_widget(mirui::ui::widgets::page_view::view::<page_events_mod::Spot>())
         .with_default_systems();
@@ -382,8 +379,7 @@ fn page_event_handlers_capture_routes_like_native() {
     native.compose(native_root, page_events_mod::page_events(log.clone(), k));
 
     let mut vm: Headless = App::headless(80, 40);
-    vm.with_default_widgets()
-        .with_widget(mirui::ui::widgets::page_view::view::<Route>())
+    vm.with_widget(mirui::ui::widgets::page_view::view::<Route>())
         .with_widget(mirui::ui::widgets::page_view::view::<SpotRoute>())
         .with_default_systems();
     let vm_root = vm.spawn_root().id();

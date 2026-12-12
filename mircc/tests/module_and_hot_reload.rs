@@ -1085,7 +1085,6 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
     "#;
 
     let mut app = App::headless(120, 40);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let hud = app.load_module(&compile(v1)).unwrap();
     let slot = app.module_model_slot(&hud, "Telemetry").unwrap();
