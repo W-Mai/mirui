@@ -538,3 +538,21 @@ macro_rules! __mirui_native_slots {
 pub fn slot_count_error<A: NativeAbi>(expected: usize, got: usize) -> Result<(), A::Trap> {
     Err(A::trap(NativeTrap::SlotCount { expected, got }))
 }
+
+/// Share one decoder for all derived comparisons on a type. Lend the
+/// argument before borrowing the receiver, as in an ordinary method thunk.
+/// Keeping the method behind a function pointer lets each operator reuse
+/// both the slot checks and the cleanup of shared handles.
+#[inline(never)]
+pub fn compare<A: NativeAbi, T: ApiValue>(
+    cx: &mut A::Cx<'_>,
+    args: &[A::Slot],
+    out: &mut [A::Slot],
+    method: fn(&T, &T) -> bool,
+) -> Result<(), A::Trap> {
+    crate::api::__check_slots!(A, args => T::SLOTS * 2, out => 1);
+    let other = T::__lend::<A>(cx, &args[T::SLOTS..], T::SLOTS)?;
+    let result = T::__with_ref::<A, _>(cx, &args[..T::SLOTS], 0, |this| method(this, &other))?;
+    out[0] = A::put_bool(result);
+    Ok(())
+}

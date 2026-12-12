@@ -3242,10 +3242,17 @@ fn derived_fragment(ident: &Ident, derives: u16) -> Result<TokenStream> {
                 ));
             }
             fns.push(fn_desc(&c)?);
-            thunks.push((
-                format_ident!("__{}_{}", name, sig.ident),
-                thunk_body(&c, &target, Some(&self_ty))?,
-            ));
+            let body = if matches!(name, "PartialEq" | "PartialOrd") {
+                let method = &sig.ident;
+                quote! {
+                    #p::__private::compare::<__A, #self_ty>(
+                        __cx, __args, __out, <#self_ty as #path>::#method,
+                    )
+                }
+            } else {
+                thunk_body(&c, &target, Some(&self_ty))?
+            };
+            thunks.push((format_ident!("__{}_{}", name, sig.ident), body));
         }
         impls.push(quote!(#p::ImplDesc {
             self_ty: #self_tr,

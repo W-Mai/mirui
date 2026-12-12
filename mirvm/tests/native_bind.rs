@@ -1349,6 +1349,8 @@ fn derived_trait_methods_call_the_native_impls() {
         a.clamp(b, Fixed::ONE)
     );
     assert_eq!(fx("lt", &[a, b]).as_bool().unwrap(), a < b);
+    assert_eq!(fx("le", &[a, a]).as_bool().unwrap(), a <= a);
+    assert_eq!(fx("gt", &[a, b]).as_bool().unwrap(), a > b);
     assert_eq!(fx("ge", &[a, b]).as_bool().unwrap(), a >= b);
     assert_eq!(fx("eq", &[a, a]).as_bool().unwrap(), a == a);
     assert_eq!(fx("ne", &[a, b]).as_bool().unwrap(), a != b);
@@ -1390,6 +1392,43 @@ fn derived_trait_methods_call_the_native_impls() {
     );
     for ty in ["Theme", "ThemeCatalog"] {
         assert!(r.find_method("mirui", ty, "default").is_some(), "{ty}");
+    }
+}
+
+#[test]
+fn derived_comparisons_validate_both_operands_before_writing() {
+    let r = registry();
+    let mut cx = NativeCx::pure();
+    let mut out = [Val::u32(81)];
+    let ok = Val::i32(3);
+    let bad = Val::UNIT;
+    for name in ["eq", "ne"] {
+        let op = method(&r, "ext_a", "Vec2", name);
+        let args = [bad, ok, ok, bad];
+        assert_eq!(
+            r.call(op, &mut cx, &args[..3], &mut []),
+            Err(Trap::SlotCount {
+                expected: 4,
+                got: 3
+            })
+        );
+        assert_eq!(
+            r.call(op, &mut cx, &args, &mut []),
+            Err(Trap::SlotCount {
+                expected: 1,
+                got: 0
+            })
+        );
+        // The argument is borrowed before the receiver, as in other &self calls.
+        assert_eq!(
+            r.call(op, &mut cx, &args, &mut out),
+            Err(Trap::BadSlot { index: 3 })
+        );
+        assert_eq!(
+            r.call(op, &mut cx, &[ok, bad, ok, ok], &mut out),
+            Err(Trap::BadSlot { index: 1 })
+        );
+        assert_eq!(out, [Val::u32(81)]);
     }
 }
 
@@ -4618,6 +4657,13 @@ fn owned_opaque_values_move_into_by_value_arguments() {
     let mut out = [Val::UNIT];
     r.call(new, &mut cx, &[Val::u32(7)], &mut out).unwrap();
     let ticket = out[0];
+    // Aliasing both operands must neither move the ticket nor leave it shared.
+    let eq = method(&r, ns, "Ticket", "eq");
+    let allocations = tracking_allocator::tracked_allocations(|| {
+        r.call(eq, &mut cx, &[ticket, ticket], &mut out).unwrap();
+    });
+    assert_eq!(allocations, 0);
+    assert!(out[0].as_bool().unwrap());
     for _ in 0..2 {
         r.call(f("peek"), &mut cx, &[ticket], &mut out).unwrap();
         assert_eq!(out[0].as_u32().unwrap(), 7);
