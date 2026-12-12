@@ -167,125 +167,238 @@ const fn const_str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, CallableRef)> + 'static {
-    let impls = d.impls.iter().flat_map(|owner| {
-        owner
-            .consts
-            .iter()
-            .map(move |item| CallableRef::Const { owner, item })
-            .chain(
-                owner
-                    .fns
-                    .iter()
-                    .map(move |item| CallableRef::Method { owner, item }),
-            )
-    });
-    let modules = d.modules.iter().flat_map(|module| {
-        module
-            .consts
-            .iter()
-            .map(move |item| CallableRef::ModuleConst { module, item })
-            .chain(
-                module
-                    .fns
-                    .iter()
-                    .map(move |item| CallableRef::Fn { module, item }),
-            )
-    });
-    let resources = d.resources.iter().flat_map(|r| {
-        core::iter::once(CallableRef::ResourceGet(r))
-            .chain(r.writable.then_some(CallableRef::ResourceSet(r)))
-            .chain(core::iter::once(CallableRef::ResourceTryGet(r)))
-    });
-    let commands = d.commands.iter().map(CallableRef::Command);
-    let events = d.events.iter().flat_map(|e| {
-        core::iter::once(CallableRef::EventPayload(e))
-            .chain(e.emittable.then_some(CallableRef::EventEmit(e)))
-            .chain(core::iter::once(CallableRef::EventBind(e)))
-    });
-    let widgets = d.widgets.iter().flat_map(|widget| {
-        core::iter::once(CallableRef::WidgetSpawn(widget))
-            .chain(
-                widget
-                    .props
-                    .iter()
-                    .map(move |prop| CallableRef::PropApply { widget, prop }),
-            )
-            .chain(core::iter::once(CallableRef::WidgetInsert(widget)))
-    });
-    let common_props = d.common_props.iter().map(CallableRef::CommonPropApply);
-    // Per component: new, builders.., insert, remove, get, write, query,
-    // attach, then a reader and a writer per field.
-    let components = d.components.iter().flat_map(|component| {
-        core::iter::once(CallableRef::ComponentNew(component))
-            .chain(
-                component
-                    .builders
-                    .iter()
-                    .map(move |item| CallableRef::ComponentBuilder { component, item }),
-            )
-            .chain([
-                CallableRef::ComponentInsert(component),
-                CallableRef::ComponentRemove(component),
-                CallableRef::ComponentGet(component),
-                CallableRef::ComponentWrite(component),
-                CallableRef::ComponentQuery(component),
-                CallableRef::ComponentAttach(component),
-            ])
-            .chain(component.fields.iter().flat_map(move |field| {
-                [false, true].map(move |write| CallableRef::ComponentField {
-                    component,
-                    field,
-                    write,
-                })
-            }))
-    });
-    let models = d.models.iter().flat_map(|model| {
-        model
-            .fields
-            .iter()
-            .map(move |field| CallableRef::ModelGet { model, field })
-            .chain(
-                model
-                    .methods
-                    .iter()
-                    .map(move |item| CallableRef::ModelMethod { model, item }),
-            )
-            .chain(
-                model
-                    .constructors
-                    .iter()
-                    .map(move |item| CallableRef::ModelNew { model, item }),
-            )
-            .chain(
-                model
-                    .prepared
-                    .iter()
-                    .map(move |item| CallableRef::ModelPrepared { model, item }),
-            )
-            .chain(model.adoptable().then_some(CallableRef::ModelAdopt(model)))
-    });
-    let composes = d.composes.iter().flat_map(|compose| {
-        core::iter::once(CallableRef::ComposeMount(compose)).chain(
-            compose
-                .params
-                .iter()
-                .filter(|param| prop_inner(&param.ty).is_some())
-                .map(move |param| CallableRef::ComposePropSet { compose, param }),
-        )
-    });
-    impls
-        .chain(modules)
-        .chain(resources)
-        .chain(commands)
-        .chain(events)
-        .chain(widgets)
-        .chain(common_props)
-        .chain(components)
-        .chain(models)
-        .chain(composes)
-        .enumerate()
-        .map(|(i, c)| (i as u16, c))
+/// Callable entries in local-ID order. The compiler iterates these directly.
+/// Native manifests can run the same traversal during constant evaluation.
+#[derive(Clone)]
+pub struct Callables<'a> {
+    api: &'a ApiDescription,
+    section: Section,
+    row: usize,
+    slot: usize,
+    id: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Section {
+    Impls,
+    Modules,
+    Resources,
+    Commands,
+    Events,
+    Widgets,
+    CommonProps,
+    Components,
+    Models,
+    Composes,
+    End,
+}
+
+impl<'a> Callables<'a> {
+    pub(super) const fn new(api: &'a ApiDescription) -> Self {
+        Self {
+            api,
+            section: Section::Impls,
+            row: 0,
+            slot: 0,
+            id: 0,
+        }
+    }
+
+    /// Advance the same cursor as `Iterator::next`, including in a const context.
+    pub const fn next_entry(&mut self) -> Option<(u16, CallableRef)> {
+        use CallableRef as C;
+        // Each description row contributes a variable number of adjacent IDs.
+        // An exhausted row advances without consuming an ID.
+        loop {
+            macro_rules! row {
+                ($field:ident, $next:ident) => {{
+                    if self.row >= self.api.$field.len() {
+                        self.section = Section::$next;
+                        self.row = 0;
+                        continue;
+                    }
+                    &self.api.$field[self.row]
+                }};
+            }
+            let i = self.slot;
+            let entry = match self.section {
+                Section::Impls => {
+                    let owner = row!(impls, Modules);
+                    if i < owner.consts.len() {
+                        Some(C::Const {
+                            owner,
+                            item: &owner.consts[i],
+                        })
+                    } else if i - owner.consts.len() < owner.fns.len() {
+                        Some(C::Method {
+                            owner,
+                            item: &owner.fns[i - owner.consts.len()],
+                        })
+                    } else {
+                        None
+                    }
+                }
+                Section::Modules => {
+                    let module = row!(modules, Resources);
+                    if i < module.consts.len() {
+                        Some(C::ModuleConst {
+                            module,
+                            item: &module.consts[i],
+                        })
+                    } else if i - module.consts.len() < module.fns.len() {
+                        Some(C::Fn {
+                            module,
+                            item: &module.fns[i - module.consts.len()],
+                        })
+                    } else {
+                        None
+                    }
+                }
+                Section::Resources => {
+                    let r = row!(resources, Commands);
+                    match (i, r.writable) {
+                        (0, _) => Some(C::ResourceGet(r)),
+                        (1, true) => Some(C::ResourceSet(r)),
+                        (1, false) | (2, true) => Some(C::ResourceTryGet(r)),
+                        _ => None,
+                    }
+                }
+                Section::Commands => {
+                    let command = row!(commands, Events);
+                    if i == 0 {
+                        Some(C::Command(command))
+                    } else {
+                        None
+                    }
+                }
+                Section::Events => {
+                    let e = row!(events, Widgets);
+                    match (i, e.emittable) {
+                        (0, _) => Some(C::EventPayload(e)),
+                        (1, true) => Some(C::EventEmit(e)),
+                        (1, false) | (2, true) => Some(C::EventBind(e)),
+                        _ => None,
+                    }
+                }
+                Section::Widgets => {
+                    let widget = row!(widgets, CommonProps);
+                    match i {
+                        0 => Some(C::WidgetSpawn(widget)),
+                        _ if i <= widget.props.len() => Some(C::PropApply {
+                            widget,
+                            prop: &widget.props[i - 1],
+                        }),
+                        _ if i == widget.props.len() + 1 => Some(C::WidgetInsert(widget)),
+                        _ => None,
+                    }
+                }
+                Section::CommonProps => {
+                    let prop = row!(common_props, Components);
+                    if i == 0 {
+                        Some(C::CommonPropApply(prop))
+                    } else {
+                        None
+                    }
+                }
+                Section::Components => component_entry(row!(components, Models), i),
+                Section::Models => model_entry(row!(models, Composes), i),
+                Section::Composes => {
+                    let compose = row!(composes, End);
+                    if i == 0 {
+                        Some(C::ComposeMount(compose))
+                    } else if i <= compose.params.len() {
+                        let param = &compose.params[i - 1];
+                        if prop_inner(&param.ty).is_none() {
+                            self.slot += 1;
+                            continue;
+                        }
+                        Some(C::ComposePropSet { compose, param })
+                    } else {
+                        None
+                    }
+                }
+                Section::End => return None,
+            };
+            if let Some(entry) = entry {
+                let id = self.id;
+                self.id += 1;
+                self.slot += 1;
+                return Some((id as u16, entry));
+            }
+            self.row += 1;
+            self.slot = 0;
+        }
+    }
+}
+
+impl Iterator for Callables<'_> {
+    type Item = (u16, CallableRef);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_entry()
+    }
+}
+
+const fn component_entry(component: &'static ComponentDesc, i: usize) -> Option<CallableRef> {
+    use CallableRef as C;
+    if i == 0 {
+        return Some(C::ComponentNew(component));
+    }
+    if i <= component.builders.len() {
+        return Some(C::ComponentBuilder {
+            component,
+            item: &component.builders[i - 1],
+        });
+    }
+    match i - component.builders.len() {
+        1 => Some(C::ComponentInsert(component)),
+        2 => Some(C::ComponentRemove(component)),
+        3 => Some(C::ComponentGet(component)),
+        4 => Some(C::ComponentWrite(component)),
+        5 => Some(C::ComponentQuery(component)),
+        6 => Some(C::ComponentAttach(component)),
+        offset @ 7.. if (offset - 7) / 2 < component.fields.len() => Some(C::ComponentField {
+            component,
+            field: &component.fields[(offset - 7) / 2],
+            write: (offset - 7) % 2 != 0,
+        }),
+        _ => None,
+    }
+}
+
+const fn model_entry(model: &'static ModelDesc, mut i: usize) -> Option<CallableRef> {
+    use CallableRef as C;
+    if i < model.fields.len() {
+        return Some(C::ModelGet {
+            model,
+            field: &model.fields[i],
+        });
+    }
+    i -= model.fields.len();
+    if i < model.methods.len() {
+        return Some(C::ModelMethod {
+            model,
+            item: &model.methods[i],
+        });
+    }
+    i -= model.methods.len();
+    if i < model.constructors.len() {
+        return Some(C::ModelNew {
+            model,
+            item: &model.constructors[i],
+        });
+    }
+    i -= model.constructors.len();
+    if i < model.prepared.len() {
+        return Some(C::ModelPrepared {
+            model,
+            item: &model.prepared[i],
+        });
+    }
+    if i == model.prepared.len() && model.adoptable() {
+        return Some(C::ModelAdopt(model));
+    }
+    None
 }
 
 /// A catalog hit: the item, the namespace it came from, and its callable

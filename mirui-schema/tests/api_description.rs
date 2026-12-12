@@ -138,6 +138,122 @@ const DESC: ApiDescription = ApiDescription {
 .sealed();
 
 #[test]
+fn constant_and_runtime_ids_skip_empty_rows_and_non_prop_parameters() {
+    use CallableRef::*;
+    const API: ApiDescription = ApiDescription {
+        impls: &[ImplDesc {
+            consts: &[],
+            fns: &[],
+            ..DESC.impls[0]
+        }],
+        resources: &[ResourceDesc {
+            writable: false,
+            ..DESC.resources[0]
+        }],
+        commands: DESC.modules[0].fns,
+        events: &[EventDesc {
+            emittable: true,
+            ..DESC.events[0]
+        }],
+        components: &[ComponentDesc {
+            name: "Marker",
+            kind: ComponentKind::Component,
+            params: &[],
+            builders: DESC.impls[0].fns,
+            fields: &[FieldDesc {
+                name: "x",
+                ty: TyRef::I32,
+            }],
+            supports_id_ref: false,
+            run_before_props: false,
+        }],
+        models: &[ModelDesc {
+            name: "Point",
+            generics: &[],
+            fields: &[FieldDesc {
+                name: "x",
+                ty: TyRef::I32,
+            }],
+            methods: DESC.impls[0].fns,
+            constructors: DESC.modules[0].fns,
+            prepared: DESC.impls[0].fns,
+        }],
+        composes: &[ComposeDesc {
+            name: "Row",
+            params: &[
+                ParamDesc {
+                    name: "key",
+                    ty: TyRef::U32,
+                },
+                ParamDesc {
+                    name: "x",
+                    ty: TyRef::Named(TypePath {
+                        namespace: "mirui",
+                        name: "Prop",
+                        args: &[TyRef::I32],
+                    }),
+                },
+                ParamDesc {
+                    name: "count",
+                    ty: TyRef::U32,
+                },
+            ],
+        }],
+        ..ApiDescription::EMPTY
+    };
+    const COUNT: usize = API.callable_count();
+    const TABLE: [Option<(u16, CallableRef)>; COUNT] = {
+        let mut entries = [None; COUNT];
+        let mut cursor = API.callables();
+        let mut i = 0;
+        while i < COUNT {
+            entries[i] = cursor.next_entry();
+            i += 1;
+        }
+        assert!(cursor.next_entry().is_none());
+        entries
+    };
+    assert!(matches!(
+        TABLE.map(|entry| entry.unwrap().1),
+        [
+            ResourceGet(_),
+            ResourceTryGet(_),
+            Command(_),
+            EventPayload(_),
+            EventEmit(_),
+            EventBind(_),
+            ComponentNew(_),
+            ComponentBuilder { .. },
+            ComponentInsert(_),
+            ComponentRemove(_),
+            ComponentGet(_),
+            ComponentWrite(_),
+            ComponentQuery(_),
+            ComponentAttach(_),
+            ComponentField { write: false, .. },
+            ComponentField { write: true, .. },
+            ModelGet { .. },
+            ModelMethod { .. },
+            ModelNew { .. },
+            ModelPrepared { .. },
+            ModelAdopt(_),
+            ComposeMount(_),
+            ComposePropSet {
+                param: ParamDesc { name: "x", .. },
+                ..
+            }
+        ]
+    ));
+    let mut runtime = API.callables();
+    for (id, entry) in TABLE.into_iter().enumerate() {
+        assert_eq!(entry.unwrap().0, id as u16);
+        assert_eq!(runtime.next(), entry);
+    }
+    assert!(runtime.next().is_none());
+    assert!(runtime.next().is_none());
+}
+
+#[test]
 fn callable_ids_follow_section_order() {
     let ids: Vec<_> = DESC
         .callables()

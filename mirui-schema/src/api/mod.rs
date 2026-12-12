@@ -20,7 +20,8 @@ pub mod wire;
 #[cfg(feature = "alloc")]
 pub use catalog::ConstNative;
 pub use catalog::{
-    ApiCatalog, ApiPath, CallableRef, CatalogEntry, RawSlot, SliceCatalog, prop_inner, split_path,
+    ApiCatalog, ApiPath, CallableRef, Callables, CatalogEntry, RawSlot, SliceCatalog, prop_inner,
+    split_path,
 };
 pub use fingerprint::description_fingerprint;
 
@@ -695,11 +696,16 @@ impl ApiDescription {
 
     /// Every callable entry in local-ID order. The VM thunk table generated
     /// for this description follows the same order.
-    pub fn callables(&self) -> impl Iterator<Item = (u16, CallableRef)> + '_ {
-        catalog::callables(self)
+    pub const fn callables(&self) -> Callables<'_> {
+        Callables::new(self)
     }
 
-    pub fn callable_count(&self) -> usize {
-        self.callables().count()
+    pub const fn callable_count(&self) -> usize {
+        let mut cursor = self.callables();
+        let mut len = 0;
+        while cursor.next_entry().is_some() {
+            len += 1;
+        }
+        len
     }
 }
