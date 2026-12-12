@@ -4,7 +4,6 @@ use crate::types::Fixed;
 use crate::ui::dirty::Dirty;
 use crate::ui::widgets::tabbar::{INDICATOR_TWEEN_MS, TabBar, TabBarPrev, TabIndicatorTween};
 use crate::ui::{Hidden, Parent};
-use alloc::vec::Vec;
 
 /// Marker placed on each tab's content widget. The `tab_pages_system`
 /// keeps `Hidden` synced: only the entity whose `index` matches the
@@ -31,8 +30,11 @@ fn drive_indicator_tweens(world: &mut World) {
     let dt = world
         .resource::<crate::ecs::DeltaTimeMs>()
         .map_or(16, |d| d.0);
-    let entities: Vec<Entity> = world.query::<TabIndicatorTween>().collect();
-    for e in entities {
+    // Removing a finished tween moves the last entry into its slot.
+    // Visit the tail first so that entry has already advanced this tick.
+    let key = core::any::TypeId::of::<TabIndicatorTween>();
+    for index in (0..world.component_count(key)).rev() {
+        let e = world.component_entities(key)[index];
         let (value, done) = {
             let Some(t) = world.get_mut::<TabIndicatorTween>(e) else {
                 continue;
@@ -54,15 +56,14 @@ fn drive_indicator_tweens(world: &mut World) {
 /// indicator tween. `tabbar_handler` syncs `TabBarPrev` itself, so tap
 /// path doesn't double-fire here.
 fn detect_programmatic_selection_changes(world: &mut World) {
-    let bars: Vec<Entity> = world.query::<TabBar>().collect();
-    for bar in bars {
+    world.for_each_stable::<TabBar>(|world, bar| {
         let current = match world.get::<TabBar>(bar) {
             Some(tb) => tb.selected,
-            None => continue,
+            None => return,
         };
         let previous = world.get::<TabBarPrev>(bar).map(|p| p.selected);
         match previous {
-            Some(prev) if prev == current => continue,
+            Some(prev) if prev == current => return,
             Some(prev) => {
                 let from = Fixed::from_int(prev as i32);
                 let to = Fixed::from_int(current as i32);
@@ -80,20 +81,19 @@ fn detect_programmatic_selection_changes(world: &mut World) {
             }
         }
         world.insert(bar, TabBarPrev { selected: current });
-    }
+    });
 }
 
 fn apply_visibility(world: &mut World) {
-    let entities: Vec<Entity> = world.query::<TabContent>().collect();
-    for e in entities {
+    world.for_each_stable::<TabContent>(|world, e| {
         let Some(tc) = world.get::<TabContent>(e) else {
-            continue;
+            return;
         };
         let bar = tc.tab_bar;
         let index = tc.index;
         let bar_selected = match world.get::<TabBar>(bar) {
             Some(tb) => tb.selected,
-            None => continue,
+            None => return,
         };
         let want_hidden = index != bar_selected;
         let is_hidden = world.get::<Hidden>(e).is_some();
@@ -122,7 +122,7 @@ fn apply_visibility(world: &mut World) {
             }
             _ => {}
         }
-    }
+    });
 }
 
 #[crate::view(component = TabContent, name = "TabPages", systems = [tab_pages_system::system()])]
@@ -151,6 +151,71 @@ mod tests {
             },
         );
         e
+    }
+
+    #[test]
+    fn warmed_pages_and_indicators_do_not_allocate_during_ticks() {
+        use crate::test_support::tracked_allocations;
+
+        let mut world = World::default();
+        let bar = make_bar(&mut world, 2);
+        let first = make_content(&mut world, bar, 0);
+        let second = make_content(&mut world, bar, 1);
+        tab_pages_system(&mut world).unwrap();
+        let idle = tracked_allocations(|| tab_pages_system(&mut world).unwrap());
+        world.get_mut::<TabBar>(bar).unwrap().selected = 1;
+        tab_pages_system(&mut world).unwrap();
+        tab_pages_system(&mut world).unwrap();
+        let active = tracked_allocations(|| {
+            for _ in 0..20 {
+                tab_pages_system(&mut world).unwrap();
+            }
+        });
+        assert!(world.has::<Hidden>(first));
+        assert!(!world.has::<Hidden>(second));
+        assert_eq!(
+            world.get::<TabBar>(bar).unwrap().indicator_offset,
+            Fixed::ONE
+        );
+        assert!(!world.has::<TabIndicatorTween>(bar));
+        assert_eq!((idle, active), (0, 0));
+    }
+
+    #[test]
+    fn finishing_indicators_do_not_skip_or_double_tick_other_bars() {
+        let mut world = World::default();
+        world.insert_resource(crate::ecs::DeltaTimeMs(16));
+        let bars = core::array::from_fn::<_, 5, _>(|_| make_bar(&mut world, 2));
+        tab_pages_system(&mut world).unwrap();
+        for (index, bar) in bars.iter().copied().enumerate() {
+            let duration = if index % 2 == 0 {
+                16
+            } else {
+                INDICATOR_TWEEN_MS
+            };
+            world.insert(
+                bar,
+                TabIndicatorTween {
+                    tween: Tween::ease_to(Fixed::ZERO, Fixed::ONE, duration),
+                },
+            );
+        }
+        let mut expected = Tween::ease_to(Fixed::ZERO, Fixed::ONE, INDICATOR_TWEEN_MS);
+        expected.tick(16);
+        tab_pages_system(&mut world).unwrap();
+        for (index, bar) in bars.into_iter().enumerate() {
+            let finished = index % 2 == 0;
+            assert_eq!(world.has::<TabIndicatorTween>(bar), !finished);
+            assert_eq!(
+                world.get::<TabBar>(bar).unwrap().indicator_offset,
+                if finished {
+                    Fixed::ONE
+                } else {
+                    expected.value()
+                },
+            );
+            assert!(world.has::<Dirty>(bar));
+        }
     }
 
     #[test]
