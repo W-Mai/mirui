@@ -160,7 +160,6 @@ fn cancellation_resize_and_boundary_contact_do_not_leave_old_motion_running() {
 #[test]
 fn nested_motion_plans_final_inner_positions_without_chasing_each_frame() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {

@@ -95,7 +95,7 @@ mod tests {
 
     fn make_app() -> App<TestSurface> {
         let mut app = crate::app::App::headless(64, 64);
-        app.with_default_widgets();
+        app.with_widget(crate::ui::widgets::text::view());
         app
     }
 

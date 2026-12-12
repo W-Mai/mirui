@@ -75,8 +75,7 @@ fn panel() -> (Entity, Entity, Entity, Entity) {
 fn consumer_native_priority_preserves_every_mandatory_source_and_single_execution() {
     for (budget, native_consumer) in [(native_bytes() + 128, true), (native_bytes(), false)] {
         let mut app = App::headless(16, 16);
-        app.with_default_widgets()
-            .with_widget(producer::view())
+        app.with_widget(producer::view())
             .with_widget(preview::view())
             .with_offscreen_pool_budget(budget);
         let root = app.spawn_root().id();
@@ -134,8 +133,7 @@ fn differently_sized_dependency() -> (Entity, Entity) {
 #[test]
 fn native_support_is_queried_for_each_real_layout_without_a_capability_probe() {
     let mut app = App::headless(16, 16);
-    app.with_default_widgets()
-        .with_widget(producer::view())
+    app.with_widget(producer::view())
         .with_widget(preview::view())
         .with_offscreen_pool_budget(4096);
     let root = app.spawn_root().id();
@@ -164,8 +162,7 @@ fn native_support_is_queried_for_each_real_layout_without_a_capability_probe() {
 fn actual_native_allocation_cannot_consume_the_protected_dependency_capacity() {
     let budget = native_bytes() + 128;
     let mut app = App::headless(16, 16);
-    app.with_default_widgets()
-        .with_widget(producer::view())
+    app.with_widget(producer::view())
         .with_widget(preview::view())
         .with_offscreen_pool_budget(budget);
     let root = app.spawn_root().id();
@@ -196,8 +193,7 @@ fn actual_native_allocation_cannot_consume_the_protected_dependency_capacity() {
 #[test]
 fn native_metadata_allocation_failure_keeps_the_existing_admission_path() {
     let mut app = App::headless(16, 16);
-    app.with_default_widgets()
-        .with_widget(producer::view())
+    app.with_widget(producer::view())
         .with_widget(preview::view())
         .with_offscreen_pool_budget(4096);
     let root = app.spawn_root().id();
@@ -245,8 +241,7 @@ type SharedApp = crate::app::App<
 
 fn shared_app(budget: usize) -> SharedApp {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets()
-        .with_widget(producer::view())
+    app.with_widget(producer::view())
         .with_widget(preview::view())
         .with_offscreen_pool_budget(budget);
     app
@@ -328,8 +323,7 @@ fn cpu_preference_keeps_a_reusable_native_source_when_replacement_has_no_spare_c
 #[test]
 fn dependency_consumers_sample_native_outputs_and_cpu_effects_read_each_revision_once() {
     let mut app = App::headless(16, 16);
-    app.with_default_widgets()
-        .with_widget(producer::view())
+    app.with_widget(producer::view())
         .with_widget(preview::view())
         .with_offscreen_pool_budget(4096);
     let root = app.spawn_root().id();
@@ -351,8 +345,9 @@ fn dependency_consumers_sample_native_outputs_and_cpu_effects_read_each_revision
     assert_eq!(renderer.bindings, bindings);
     assert_eq!(renderer.device.reads.get(), 0);
 
-    app.world
-        .insert(temporal, TemporalMix::new(source).with_mix(128));
+    app.compose(root, |cx| {
+        cx.attach(temporal, TemporalMix::new(source).with_mix(128))
+    });
     app.dirty_regions().unwrap();
     crate::ui::render_system::render(&app.world, root, &viewport, &mut renderer).unwrap();
     assert_eq!(renderer.device.reads.get(), 1);

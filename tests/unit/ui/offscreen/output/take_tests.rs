@@ -99,7 +99,7 @@ fn transfer_rejects_busy_history_stale_and_incompatible_storage_without_detachin
 #[test]
 fn app_transfer_reconciles_lifecycle_and_can_render_the_source_again() {
     let mut app = crate::app::App::headless(4, 4);
-    app.with_default_widgets().with_offscreen_pool_budget(512);
+    app.with_offscreen_pool_budget(512);
     let root = app.spawn_root().id();
     app.world.insert(root, crate::ui::OffscreenRender::new());
     app.render().unwrap();
@@ -128,12 +128,13 @@ fn capture_pair() -> (Entity, Entity) {
 #[test]
 fn app_transfer_observes_new_and_removed_output_consumers() {
     let mut app = crate::app::App::headless(4, 8);
-    app.with_default_widgets().with_offscreen_pool_budget(1024);
+    app.with_offscreen_pool_budget(1024);
     let root = app.spawn_root().id();
     let (source, consumer) = app.compose(root, capture_pair());
     app.render().unwrap();
-    app.world
-        .insert(consumer, crate::ui::widgets::MirrorOf::new(source));
+    app.compose(root, |cx| {
+        cx.attach(consumer, crate::ui::widgets::MirrorOf::new(source))
+    });
     assert!(app.take_widget_output(source).unwrap().is_none());
     app.world.remove::<crate::ui::widgets::MirrorOf>(consumer);
     app.render().unwrap();

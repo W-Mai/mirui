@@ -21,7 +21,6 @@ type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalR
 
 fn setup() -> (TestApp, Entity, Entity) {
     let mut app = App::headless(160, 160);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let list = app.compose(root, panel());
     (app, root, list)

@@ -170,7 +170,7 @@ type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalR
 type ProviderModel = <Provider as BindType>::Shared;
 fn fixture() -> (TestApp, Entity, Entity, ProviderModel) {
     let mut app = App::headless(200, 100);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let provider = app.add_model(Provider::default()).finish();
     app.with_input_method(InputMethod::software(
         (changed::callback(provider.clone()),),

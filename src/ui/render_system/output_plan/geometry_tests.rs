@@ -19,7 +19,7 @@ const YELLOW: Color = Color::rgb(255, 255, 0);
 
 fn app() -> (TestApp, Entity) {
     let mut app = App::headless(SIZE as u16, SIZE as u16);
-    app.with_default_widgets().with_offscreen_pool_budget(4096);
+    app.with_offscreen_pool_budget(4096);
     let root = app.spawn_root().bg_color(BLACK).id();
     (app, root)
 }

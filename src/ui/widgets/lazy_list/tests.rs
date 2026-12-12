@@ -21,7 +21,6 @@ type TestApp =
     App<crate::surface::framebuf::FramebufSurface<fn(&[u8], crate::types::PhysicalRect)>>;
 fn setup(count: u32) -> (TestApp, Entity) {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let list = app.compose(root, panel(count));
     (app, list)
@@ -119,7 +118,6 @@ fn colored_row(event: event!(CreateCell)) -> Entity {
 #[test]
 fn warmed_rebinding_and_property_updates_allocate_nothing() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let list = app.compose(root, |tree| {
         let list = tree.spawn(LazyList::new(1000, 40));
@@ -268,7 +266,6 @@ fn first_layout_and_both_axes_share_clipping_with_pointer_hits() {
     use crate::types::Viewport;
     for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
         let mut app = App::headless(200, 200);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let clip = app.compose(root, clipped_list());
         let list = app.world.get::<Children>(clip).unwrap().0[0];
@@ -323,7 +320,6 @@ fn nested_row(_event: event!(CreateCell)) -> Entity {
 #[test]
 fn nested_lists_construct_and_settle_in_the_first_layout() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let list = app.compose(root, |tree| {
         let list = tree.spawn(LazyList::new(2, 80));

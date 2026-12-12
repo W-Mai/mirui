@@ -9,7 +9,6 @@ pub(super) type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8]
 
 pub(super) fn setup() -> (TestApp, Entity, Entity, Entity) {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -172,7 +171,6 @@ fn user_takeover_cancels_pending_requests_before_the_next_preparation() {
 #[test]
 fn nested_reveal_uses_resolved_inner_offsets_and_newly_changed_layout() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -259,7 +257,6 @@ fn virtual_list(items: ListItems) -> Entity {
 #[test]
 fn virtual_indices_realize_only_the_destination_and_reuse_the_cell_pool() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let list = app.compose(root, virtual_list(65_536_u32.into()));
     let mut queue = queue();
@@ -312,7 +309,6 @@ impl ItemData {}
 fn virtual_member_requests_follow_identity_and_reject_replaced_sources_or_providers() {
     use crate::core::model::ModelList;
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let mut data = ModelList::with_capacity(8);
     for value in 0..8 {

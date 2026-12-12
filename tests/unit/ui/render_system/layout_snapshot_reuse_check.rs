@@ -480,7 +480,6 @@ fn failed_text_preparation_does_not_confirm_parked_maintenance() {
     use crate::ui::widgets::{Placeholder, TextInput};
 
     let mut app = crate::app::App::headless(96, 48);
-    app.with_default_widgets();
     app.with_text_layout_limits(crate::text::TextLayoutLimits {
         text_bytes: 2,
         ..crate::text::TextLayoutLimits::default()
@@ -555,7 +554,6 @@ fn children_only_hidden_branches_restore_painted_pixels() {
     }
 
     let mut app = crate::app::App::headless(64, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let red = widget(&mut app.world, 64);
     let red_child = widget(&mut app.world, 16);
@@ -613,7 +611,7 @@ fn visible_property_keeps_snapshot_storage_and_never_renders_stale_text() {
     }
 
     let mut app = crate::app::App::headless(64, 64);
-    app.with_default_widgets();
+    app.with_widget(crate::ui::widgets::text::view());
     let mut world = app.world;
     let root = widget(&mut world, 64);
     let label = child(&mut world, root, Some("VISIBLE"));

@@ -20,7 +20,7 @@ type TestApp =
 
 fn fixture() -> (TestApp, Entity) {
     let mut app = crate::app::App::headless(128, 64);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_system(sim_input_system::system());
     let document = app.add_model(TextDocument::new()).finish();
     document.set_text("ABCDEF").unwrap();
@@ -36,9 +36,8 @@ fn editor_drag_policy_preserves_explicit_component_configuration() {
     use crate::input::event::scroll::TouchAction;
     for policy in [None, Some(TouchAction::None), Some(TouchAction::PanX)] {
         let mut app = App::headless(128, 64);
-        app.with_default_widgets();
         let node = app.spawn_root().id();
-        app.world.insert(node, TextEditing::default());
+        app.compose(node, |cx| cx.attach(node, TextEditing::default()));
         if let Some(policy) = policy {
             app.world.insert(node, policy);
         }

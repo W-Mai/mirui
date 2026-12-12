@@ -93,8 +93,7 @@ type TestApp =
 
 fn fixture() -> (TestApp, [Entity; 2]) {
     let mut app = App::headless(32, 16);
-    app.with_default_widgets()
-        .with_widget(raster_sample::view())
+    app.with_widget(raster_sample::view())
         .with_offscreen_pool_budget(4096);
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
     app.compose(root, scene());

@@ -199,9 +199,7 @@ mod tests {
     use crate::ui::view::PaintCtx;
 
     fn make_world() -> World {
-        let mut app = crate::app::App::headless(64, 64);
-        app.with_default_widgets();
-        app.world
+        crate::app::App::headless(64, 64).world
     }
 
     fn world_with_rotary_root() -> World {

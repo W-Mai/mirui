@@ -22,11 +22,7 @@ fn spawn(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
 }
 
 fn make_world() -> World {
-    {
-        let mut app = crate::app::App::headless(64, 64);
-        app.with_default_widgets();
-        app.world
-    }
+    crate::app::App::headless(64, 64).world
 }
 
 #[test]

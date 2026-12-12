@@ -554,7 +554,6 @@ mod tests {
     #[test]
     fn effect_dependencies_keep_independent_sources_and_consumer_transform() {
         let mut app = App::headless(24, 8);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         app.compose(root, effect_sources());
         let shadow_source = app.world.find_by_id("shadow_source").unwrap();

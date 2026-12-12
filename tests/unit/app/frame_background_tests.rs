@@ -51,7 +51,6 @@ fn frame_write_boundary_preserves_background_sampling() {
         ColorFormat::RGBA8888,
         (|_, _| {}) as fn(&[u8], PhysicalRect),
     ));
-    app.with_default_widgets();
     let root = app.spawn_root().bg_color(Color::rgb(30, 50, 100)).id();
     app.compose(root, layers());
     let a = app.world.find_by_id("a").unwrap();
@@ -88,7 +87,6 @@ fn retained_frames_reconstruct_transparency_after_queries_moves_hiding_and_delet
                 format,
                 (|_, _| {}) as fn(&[u8], PhysicalRect),
             ));
-            app.with_default_widgets();
             let root = app.spawn_root().bg_color(Color::rgba(30, 50, 100, 90)).id();
             app.compose(root, layers());
             let a = app.world.find_by_id("a").unwrap();

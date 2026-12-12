@@ -221,7 +221,7 @@ fn tapped_document_edits_keep_partial_and_full_frames_identical() {
         crate::render::texture::ColorFormat::RGB565Swapped,
         |_, _| {},
     ));
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_resource(crate::ecs::MonoClock::new(|| 600_000_000));
     app.add_system(sim_input_system::system());
     let root = app
@@ -596,7 +596,7 @@ fn stacked_inputs() {
 fn an_input_without_a_height_is_its_line_and_the_padding_above_and_below() {
     use crate::prelude::*;
     let mut app = App::headless(200, 200);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app
         .spawn_root()
         .direction(crate::ui::layout::FlexDirection::Column)
@@ -1134,7 +1134,6 @@ fn placeholder_uses_the_glyph_layout_without_moving_the_empty_caret() {
 #[test]
 fn builder_installs_appearance_and_document_and_preserves_explicit_capability() {
     let mut app = crate::app::App::headless(64, 32);
-    app.with_default_widgets();
     let root = app
         .spawn_root()
         .direction(crate::ui::layout::FlexDirection::Column)
@@ -1159,7 +1158,6 @@ fn builder_installs_appearance_and_document_and_preserves_explicit_capability() 
 #[test]
 fn bare_appearance_attachment_installs_the_editing_capability() {
     let mut app = crate::app::App::headless(64, 32);
-    app.with_default_widgets();
     let root = app
         .spawn_root()
         .direction(crate::ui::layout::FlexDirection::Column)

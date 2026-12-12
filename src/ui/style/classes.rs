@@ -1003,7 +1003,7 @@ mod transition_tests {
         const TWEEN: Transition = Transition::tween(300, &ease::LINEAR);
         const INLINE: StylePreset = style!(animate: (rotate = TWEEN));
         let mut app = App::headless(40, 40);
-        app.with_default_widgets().add_plugin(
+        app.add_plugin(
             StyleSheetPlugin::new()
                 .class(
                     "base",

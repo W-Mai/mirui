@@ -387,9 +387,7 @@ mod hover_press_e2e {
     }
 
     fn make_world_with_button() -> (World, Entity) {
-        let mut app = crate::app::App::headless(64, 64);
-        app.with_default_widgets();
-        let mut world = app.world;
+        let mut world = crate::app::App::headless(64, 64).world;
         let root = world.spawn_empty();
         world.insert(root, Widget);
         world.insert(

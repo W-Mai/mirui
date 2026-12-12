@@ -91,8 +91,7 @@ fn effect_scene(origin_x: i32, origin_y: i32) {
 
 fn test_app(origin: (i32, i32), budget: usize) -> TestApp {
     let mut app = App::headless(24, 24);
-    app.with_default_widgets()
-        .with_offscreen_pool_budget(budget);
+    app.with_offscreen_pool_budget(budget);
     let root = app.spawn_root().bg_color(BLACK).id();
     app.compose(root, effect_scene(origin.0, origin.1));
     app

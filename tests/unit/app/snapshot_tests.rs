@@ -81,11 +81,9 @@ fn app(format: ColorFormat, scale: Fixed, trace: Trace) -> App<TestSurface> {
     let flush: Flush = Box::new(move |_, _| {
         trace.borrow_mut().push("present");
     });
-    let mut app = App::new(FramebufSurface::with_scale_and_format(
+    App::new(FramebufSurface::with_scale_and_format(
         24, 18, scale, format, flush,
-    ));
-    app.with_default_widgets();
-    app
+    ))
 }
 
 #[test]
@@ -201,7 +199,6 @@ fn failed_drawing_skips_readback_and_surface_submission() {
 #[test]
 fn snapshot_baseline_supports_subsequent_dirty_rendering() {
     let mut app = App::headless(24, 18);
-    app.with_default_widgets();
     let root = app.spawn_root().bg_color(Color::rgb(255, 0, 0)).id();
     let captured = app.snapshot().unwrap().unwrap();
     app.world.get_mut::<Style>(root).unwrap().bg_color = Some(Color::rgb(0, 0, 255).into());
@@ -228,7 +225,6 @@ fn snapshot_baseline_supports_subsequent_dirty_rendering() {
 #[test]
 fn hidden_root_snapshot_contains_the_same_clear_as_render() {
     let mut app = App::headless(24, 18);
-    app.with_default_widgets();
     let root = app.spawn_root().bg_color(Color::rgb(255, 0, 0)).id();
     app.render().unwrap();
     app.world.insert(root, crate::ui::Hidden);
@@ -374,7 +370,6 @@ fn frame_submission_failure_never_presents_or_accepts_full_dirty_or_snapshot_fra
             fail: fail.clone(),
         },
     );
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.render().unwrap();
     assert_eq!(&*trace.borrow(), &["submit", "present"]);

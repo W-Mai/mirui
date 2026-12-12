@@ -49,8 +49,7 @@ fn scene() {
 
 fn fixture() -> (TestApp, Entity, Entity, Entity) {
     let mut app = App::headless(128, 128);
-    app.with_default_widgets()
-        .with_widget(geometry_reader::view());
+    app.with_widget(geometry_reader::view());
     let root = app.spawn_root().id();
     app.compose(root, scene());
     let scroller = app.world.find_by_id("scroller").unwrap();

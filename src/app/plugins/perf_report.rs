@@ -234,7 +234,6 @@ mod tests {
     fn reports_borrow_reused_storage_and_duplicate_consumers_do_not_reset_it() {
         let _serial = crate::core::perf::tests::SERIAL.lock().unwrap();
         let mut app = App::headless(8, 8);
-        app.with_default_widgets();
         app.spawn_root().id();
         app.add_plugin(PerfReportPlugin::new(1).with_sink(|report| {
             assert_eq!(report.operations, 1);

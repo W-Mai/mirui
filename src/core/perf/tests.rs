@@ -226,7 +226,6 @@ fn trace_macros_gate_guard_construction_without_changing_capture_lifetimes() {
 fn full_and_dirty_frames_trace_the_same_paint_acknowledgement_boundary() {
     let _serial = SERIAL.lock().unwrap();
     let mut app = crate::app::App::headless(16, 16);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let mut capture = Capture::new(DEFAULT_TRACE_BUDGET).unwrap();
     for full in [true, false] {

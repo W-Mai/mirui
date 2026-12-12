@@ -102,7 +102,6 @@ impl crate::ui::prepared_layout::LayoutParticipant for PreparedProbe {
 fn prepared_participants_settle_visual_changes_without_layout_or_text_work() {
     use crate::ui::property::PropertyChange;
     let mut app = App::headless(80, 60);
-    app.with_default_widgets();
     app.with_widget(
         crate::ui::View::systems_only("PreparedProbe", &[]).with_prepared_layout::<PreparedProbe>(),
     );
@@ -163,7 +162,6 @@ fn prepared_participants_settle_visual_changes_without_layout_or_text_work() {
 fn programmatic_scroll_motion_and_its_idle_state_skip_layout_and_text_preparation() {
     use crate::input::event::scroll::ScrollConfig;
     let mut app = App::headless(80, 60);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -208,7 +206,7 @@ fn programmatic_scroll_motion_and_its_idle_state_skip_layout_and_text_preparatio
 #[test]
 fn local_scope_preserves_geometry_hits_scroll_events_and_dirty_pixels() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let calls = Rc::new(Cell::new(0));
     let observed = calls.clone();
@@ -303,7 +301,6 @@ fn local_scope_preserves_geometry_hits_scroll_events_and_dirty_pixels() {
 #[test]
 fn structural_viewport_pending_and_flex_changes_force_complete_solves() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -362,7 +359,6 @@ fn structural_viewport_pending_and_flex_changes_force_complete_solves() {
 #[test]
 fn constrained_text_keeps_the_complete_second_solve() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -443,7 +439,6 @@ fn content_box_changes_keep_follower_publication() {
     use crate::ui::widgets::FollowBounds;
 
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -500,7 +495,6 @@ fn content_box_changes_keep_follower_publication() {
 #[test]
 fn effective_safe_area_inputs_match_complete_layout() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.world.remove::<RespectSafeArea>(root);
     app.compose(root, |cx| {
@@ -544,7 +538,6 @@ fn effective_safe_area_inputs_match_complete_layout() {
 #[test]
 fn incremental_leaf_prepares_only_its_inputs_and_keeps_untouched_text_alive() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -660,7 +653,6 @@ fn incremental_leaf_prepares_only_its_inputs_and_keeps_untouched_text_alive() {
 #[test]
 fn parked_dirty_nodes_do_not_block_active_leaf_preparation() {
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -695,7 +687,6 @@ fn incremental_text_inputs_reuse_arenas_and_reflow_at_changed_width() {
     use crate::ui::property::{apply_to_world, prop};
 
     let mut app = App::headless(160, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -881,7 +872,7 @@ fn retained_inputs_check_provider_revision_without_manager_replacement() {
     });
     let fonts = crate::render::font::FontManager::new(crate::core::cache::MaxSize::Unbound, font);
     let mut app = App::headless(120, 90);
-    app.with_default_widgets().with_fonts(fonts);
+    app.with_fonts(fonts);
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {
@@ -908,7 +899,6 @@ fn clean_wrapped_text_does_not_trigger_redundant_second_layout_pass() {
     use crate::ui::property::{apply_to_world, prop};
 
     let mut app = App::headless(120, 90);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {

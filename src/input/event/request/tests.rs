@@ -192,7 +192,6 @@ fn selection_command_can_invoke_requests_from_an_active_gesture_snapshot() {
 #[test]
 fn text_selection_targets_one_instance_and_keeps_shared_content_unchanged() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let document = app
         .add_model(crate::ui::widgets::TextDocument::new())
         .finish();

@@ -5,7 +5,6 @@ use crate::types::Viewport;
 #[test]
 fn retained_descendants_and_subtree_rendering_respect_hidden_ancestors() {
     let mut app = App::headless(160, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, outline_scene());
     app.render().unwrap();
@@ -47,7 +46,6 @@ fn retained_descendants_and_subtree_rendering_respect_hidden_ancestors() {
 #[test]
 fn visibility_cycles_reuse_storage_and_retire_only_successful_coverage() {
     let mut app = App::headless(160, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, outline_scene());
     let container = app.world.find_by_id("container").unwrap();
@@ -98,7 +96,6 @@ fn outline_scene() {
 fn hiding_and_retirement_preserve_border_gaps_and_erase_visible_pixels() {
     for operation in 0..4 {
         let mut app = App::headless(160, 120);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         app.compose(root, outline_scene());
         let container = app.world.find_by_id("container").unwrap();

@@ -26,7 +26,6 @@
 //! }
 //!
 //! let mut app = App::headless(128, 64);
-//! app.with_default_widgets();
 //! let root = app.spawn_root().id();
 //! // Include every concurrently retained pixel slot in the budget.
 //! // Local RGBA output uses four bytes per pixel.

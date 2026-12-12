@@ -115,7 +115,6 @@ fn recycling_a_cell_during_dispatch_cancels_its_unread_gesture() {
     }
 
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let list = app.compose(root, |tree| {
         let list = tree.spawn(LazyList::new(100, 40));

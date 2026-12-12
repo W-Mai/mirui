@@ -440,7 +440,6 @@ fn unchanged_layout_handles_do_not_publish_query_changes() {
     use crate::surface::Surface;
 
     let mut app = crate::app::App::headless(32, 16);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         crate::ui! {
@@ -474,7 +473,6 @@ fn unchanged_layout_handles_do_not_publish_query_changes() {
 #[test]
 fn replacing_the_layout_cache_repaints_queries_when_handle_numbers_are_reused() {
     let mut app = crate::app::App::headless(32, 16);
-    app.with_default_widgets();
     app.with_widget(follow_layout::view());
     app.add_resource(core::cell::Cell::new(0_usize));
     let root = app.spawn_root().id();

@@ -180,7 +180,6 @@ fn completing_action_does_not_advance_a_timeline_installed_by_its_callback() {
     mock::set_ns(0);
     let mut app = crate::app::App::headless(32, 32);
     app.add_resource(MonoClock::from_time_source());
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         crate::ui! {
@@ -1102,7 +1101,6 @@ use crate::ui::widgets::tab_pages::{TabContent, tab_pages_system};
 use crate::ui::widgets::tabbar::TabBar;
 fn build_widget_world() -> (World, Entity, Entity, Entity) {
     let mut app = crate::app::App::headless(128, 128);
-    app.with_default_widgets();
     let root = app
         .spawn_root()
         .layout(LayoutStyle {

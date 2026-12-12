@@ -720,7 +720,6 @@ fn extracted_native_images_use_standard_source_preparation_and_errors() {
         .into_texture();
     let source = Handle::new(texture);
     let mut app = crate::app::App::headless(4, 4);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         crate::ui! { Image(src: source.clone(), width: 4, height: 4) }
@@ -789,8 +788,7 @@ fn output_production_reserves_binding_and_paint_workspaces_together() {
     for budget in [native_bytes() + 95, native_bytes() + 96] {
         let mut app = App::headless(4, 4);
         app.world.insert_resource(Calls(Cell::new(0)));
-        app.with_default_widgets()
-            .with_offscreen_pool_budget(budget);
+        app.with_offscreen_pool_budget(budget);
         app.with_widget(View::new("Workspace", 90, paint).with_measurement(measure));
         let root = app.spawn_root().id();
         let config = crate::ui::OffscreenRender::new();
@@ -1021,8 +1019,7 @@ fn retained_native_pixels_do_not_require_binding_workspace_for_software_producti
 
     for paint_bytes in [0, 64] {
         let mut app = App::headless(4, 4);
-        app.with_default_widgets()
-            .with_offscreen_pool_budget(native_bytes() + 64 + paint_bytes);
+        app.with_offscreen_pool_budget(native_bytes() + 64 + paint_bytes);
         app.world.insert_resource(Scene {
             workspace: false,
             calls: Cell::new(0),
@@ -1152,8 +1149,7 @@ fn automatic_native_failure_runs_the_view_once_and_does_not_publish_or_retry_in_
         });
     }
     let mut app = App::headless(4, 4);
-    app.with_default_widgets()
-        .with_offscreen_pool_budget(native_bytes());
+    app.with_offscreen_pool_budget(native_bytes());
     app.world.insert_resource(Calls(Cell::new(0)));
     app.with_widget(View::new("FailingNative", 90, paint));
     let root = app.spawn_root().id();

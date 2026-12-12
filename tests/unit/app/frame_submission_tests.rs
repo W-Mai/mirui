@@ -97,7 +97,6 @@ fn fixture() -> (App<CheckedSurface>, Entity) {
         invalid: true,
         transient: false,
     });
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, marker());
     let node = app.world.find_by_id("marker").unwrap();

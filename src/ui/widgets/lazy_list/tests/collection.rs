@@ -52,7 +52,6 @@ type Rows = <ModelList<RowData> as BindType>::Shared;
 
 fn setup_collection() -> (TestApp, Entity, Rows, Entity) {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let rows = app.add_model(data()).finish();
     let list = app.compose(root, collection(rows.clone()));
@@ -80,7 +79,6 @@ fn press(world: &mut World, cell: Entity) {
 #[test]
 fn source_binding_uses_the_installed_provider_and_latest_data_before_creating_cells() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let rows = app.add_model(data()).finish();
     let list = app.compose(root, collection(rows.clone()));
@@ -241,7 +239,6 @@ fn source_and_provider_replacement_retire_old_cells_and_their_models() {
 #[test]
 fn map_rows_follow_sorted_member_ids_and_reject_foreign_or_retired_sources() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let mut data = ModelMap::with_capacity(4);
     let (b, _) = data.try_insert("b", RowData { title: "B" }).unwrap();
@@ -315,7 +312,6 @@ fn replacing_a_removed_member_never_reuses_its_cell_identity() {
 #[test]
 fn structural_subscription_marks_an_empty_list_dirty_without_row_effects() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let rows = app
         .add_model(ModelList::<RowData>::with_capacity(4))
@@ -359,7 +355,6 @@ fn inactive_collection_cells_settle_without_repeated_retirement() {
 #[test]
 fn retiring_the_source_disposes_cells_without_reading_expired_models() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let (registration, rows) = crate::core::model::register(&mut app.world, data());
     let list = app.compose(root, collection(rows));
@@ -391,7 +386,6 @@ fn clear_during_creation(rows: model!(ModelList<RowData>), _event: event!(Create
 #[test]
 fn creation_rechecks_source_after_user_mutation_without_leaking_a_partial_cell() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let rows = app.add_model(data()).finish();
     let list = app.compose(root, |tree| {
@@ -441,7 +435,6 @@ fn create_interactive(rows: model!(ModelList<RowData>), event: event!(CreateCell
 #[test]
 fn collection_callbacks_resolve_current_identity_after_reordering_and_slot_reuse() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let rows = app.add_model(data()).finish();
     let list = app.compose(root, interactive_collection(rows.clone()));

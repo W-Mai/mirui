@@ -19,8 +19,7 @@ const SHARED_BUDGET: usize = 2 * SMALL_BYTES + LARGE_BYTES + LARGE_BYTES;
 
 fn test_app(width: u16, height: u16, budget: usize) -> TestApp {
     let mut app = App::headless(width, height);
-    app.with_default_widgets()
-        .with_offscreen_pool_budget(budget);
+    app.with_offscreen_pool_budget(budget);
     app
 }
 

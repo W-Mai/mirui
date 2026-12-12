@@ -27,7 +27,6 @@ fn finished(event: event!(ClipboardFinished), results: res!(mut Results)) {
 
 fn fixture() -> (TestApp, Entity) {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     app.add_resource(Results::default());
     let root = app.spawn_root().id();
     let editor = TextEditing::default().with_text("A中🙂Z").unwrap();

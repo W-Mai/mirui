@@ -29,7 +29,7 @@ fn native_fixture() -> (TestApp, Entity, WgpuRuntime) {
         }
     }
     let mut app = App::headless(200, 100);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let editor = app.compose(root, editor());
     app.world.resource_mut::<FocusState>().unwrap().focused = Some(editor);

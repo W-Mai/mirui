@@ -238,7 +238,7 @@ fn text_paints_from_the_padded_content_origin() {
     }
 
     let mut app = crate::app::App::headless(64, 64);
-    app.with_default_widgets();
+    app.with_widget(crate::ui::widgets::text::view());
     let mut world = app.world;
     let root = spawn(
         &mut world,
@@ -335,7 +335,7 @@ fn clipped_text_uses_its_own_rect_as_draw_clip() {
     }
 
     let mut app = crate::app::App::headless(64, 64);
-    app.with_default_widgets();
+    app.with_widget(crate::ui::widgets::text::view());
     let mut world = app.world;
     let root = spawn(
         &mut world,
@@ -409,7 +409,7 @@ fn rendering_reuses_the_constrained_text_layout_snapshot() {
     }
 
     let mut app = crate::app::App::headless(64, 64);
-    app.with_default_widgets();
+    app.with_widget(crate::ui::widgets::text::view());
     let mut world = app.world;
     let root = spawn(
         &mut world,
@@ -805,7 +805,7 @@ fn fallback_faces_share_the_paragraph_ppem() {
 #[test]
 fn path_text_intrinsic_size_ignores_widget_padding() {
     let mut app = crate::app::App::headless(96, 96);
-    app.with_default_widgets();
+    app.with_widget(crate::ui::widgets::text::view());
     let mut world = app.world;
     let mut baseline = crate::render::path::Path::new();
     baseline
@@ -860,7 +860,6 @@ fn input_layout_is_prepared_before_paint_and_tracks_its_display_content() {
     }
 
     let mut app = crate::app::App::headless(96, 48);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     assert!(!prepare_text_geometry(&mut app.world, &[root]).unwrap());
     let input = app.compose(root, input());
@@ -942,7 +941,6 @@ fn input_layout_recycles_bounded_storage_across_content_updates() {
     use crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle;
 
     let mut app = crate::app::App::headless(64, 32);
-    app.with_default_widgets();
     app.require_text_layout_capacity(TextLayoutCapacity {
         layout_slots: 2,
         measurements: 0,
@@ -994,7 +992,6 @@ fn input_layout_failure_is_reported_before_paint() {
         crate::ui!(TextInput(width: 64, height: 20) [Placeholder::new("Type")] {})
     }
     let mut app = crate::app::App::headless(96, 48);
-    app.with_default_widgets();
     app.with_text_layout_limits(crate::text::TextLayoutLimits {
         text_bytes: 2,
         ..crate::text::TextLayoutLimits::default()
@@ -1073,8 +1070,7 @@ fn path_placements_are_ready_before_paint_and_survive_idle_and_visual_updates() 
     line.move_to(Point::new(0, 20)).line_to(Point::new(64, 20));
     let path = paths.insert(line).unwrap();
     let mut app = crate::app::App::headless(96, 96);
-    app.with_default_widgets()
-        .with_widget(demand::geometry_demand::view())
+    app.with_widget(demand::geometry_demand::view())
         .add_resource(paths);
     let root = app.spawn_root().id();
     let label = app.compose(root, label(path));
@@ -1239,8 +1235,8 @@ fn path_text_ink_drives_culling_and_damage_outside_layout_bounds() {
     }
 
     let mut app = crate::app::App::headless(96, 96);
-    app.with_default_widgets()
-        .with_widget(demand::geometry_demand::view());
+    app.with_widget(crate::ui::widgets::text::view());
+    app.with_widget(demand::geometry_demand::view());
     let mut world = app.world;
     let root = spawn(
         &mut world,
@@ -1493,7 +1489,7 @@ fn path_text_uses_the_ancestor_clip_without_changing_placed_geometry() {
     }
 
     let mut app = crate::app::App::headless(96, 96);
-    app.with_default_widgets();
+    app.with_widget(crate::ui::widgets::text::view());
     let mut world = app.world;
     let root = spawn(
         &mut world,
@@ -1723,7 +1719,7 @@ fn auto_width_nowrap_text_clips_to_clamped_rect_during_paint() {
     }
 
     let mut app = crate::app::App::headless(64, 32);
-    app.with_default_widgets();
+    app.with_widget(crate::ui::widgets::text::view());
     let mut world = app.world;
     let root = spawn(
         &mut world,

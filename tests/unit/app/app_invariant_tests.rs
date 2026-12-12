@@ -127,7 +127,6 @@ fn paint_bounds_advance_after_scroll_render_without_a_descendant_redraw() {
     use crate::ui::dirty::PaintedCoverage;
 
     let mut app = App::headless(48, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, painted_bounds_scene());
     let scroll = app.world.find_by_id("scroll").unwrap();
@@ -215,7 +214,6 @@ fn nested_painted_scroll_scene() {
 fn nested_scroll_plan_uses_painted_sources_and_repaints_final_exposure() {
     use crate::input::event::scroll::ScrollOffset;
     let mut app = App::headless(64, 64);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, nested_painted_scroll_scene());
     let outer = app.world.find_by_id("outer").unwrap();
@@ -256,7 +254,6 @@ fn positioning_and_collection_preserve_painted_bounds() {
     use crate::ui::dirty::{PaintInflate, PaintedCoverage};
 
     let mut app = App::headless(48, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, painted_bounds_scene());
     let marker = app.world.find_by_id("marker").unwrap();
@@ -301,7 +298,6 @@ struct FailedFrame {
 #[test]
 fn queries_preserve_pending_pixels_and_reuse_the_plan() {
     let mut app = App::headless(48, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, painted_bounds_scene());
     let marker = app.world.find_by_id("marker").unwrap();
@@ -352,7 +348,6 @@ fn queries_preserve_pending_pixels_and_reuse_the_plan() {
 fn repeated_queries_preserve_nested_scroll_transfers() {
     use crate::input::event::scroll::ScrollOffset;
     let mut app = App::headless(64, 64);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, nested_painted_scroll_scene());
     let outer = app.world.find_by_id("outer").unwrap();
@@ -405,7 +400,6 @@ fn repeated_queries_preserve_nested_scroll_transfers() {
 fn nested_scroll_repaints_moved_and_shrunken_content_from_painted_bounds() {
     use crate::input::event::scroll::ScrollOffset;
     let mut app = App::headless(64, 64);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, nested_painted_scroll_scene());
     let outer = app.world.find_by_id("outer").unwrap();
@@ -444,7 +438,6 @@ fn painted_bounds_record_only_pixels_inside_the_committed_clip() {
     use crate::input::event::scroll::ScrollOffset;
     use crate::ui::dirty::PaintedCoverage;
     let mut app = App::headless(48, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, painted_bounds_scene());
     let scroll = app.world.find_by_id("scroll").unwrap();
@@ -478,7 +471,6 @@ fn nested_scroll_erases_hidden_and_retired_content_after_a_query() {
     use crate::input::event::scroll::ScrollOffset;
     for retire in [false, true] {
         let mut app = App::headless(64, 64);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         app.compose(root, nested_painted_scroll_scene());
         let outer = app.world.find_by_id("outer").unwrap();
@@ -532,7 +524,7 @@ fn interrupted_drawing_requires_a_complete_frame_before_reusing_pixels() {
 
     for full in [false, true] {
         let mut app = App::headless(48, 32);
-        app.with_default_widgets().with_widget(failed_frame::view());
+        app.with_widget(failed_frame::view());
         let root = app.spawn_root().id();
         app.compose(root, painted_bounds_scene());
         app.world.insert(root, FailedFrame::default());
@@ -686,7 +678,6 @@ fn full_and_dirty_frames_share_the_same_rotating_buffer_baseline() {
         advances: 0,
         persistence: crate::surface::BackbufferPersistence::Persistent,
     });
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, painted_bounds_scene());
     let marker = app.world.find_by_id("marker").unwrap();
@@ -729,7 +720,6 @@ fn transient_queries_preserve_full_redraw_without_advancing_buffers() {
         advances: 0,
         persistence: crate::surface::BackbufferPersistence::Transient,
     });
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, painted_bounds_scene());
     app.render().unwrap();
@@ -872,7 +862,6 @@ fn text_capacity(slots: usize, workspace_glyphs: usize) -> crate::text::TextLayo
 #[test]
 fn text_requirements_merge_across_named_subtrees_before_layout() {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     let left = text_capacity(3, 16);
     let right = text_capacity(4, 24);
     app.require_text_layout_capacity(left).unwrap();
@@ -937,7 +926,6 @@ fn text_requirements_merge_across_named_subtrees_before_layout() {
 #[test]
 fn text_requirement_overflow_and_failed_preparation_are_atomic() {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     let first = text_capacity(3, 16);
     app.require_text_layout_capacity(first).unwrap();
     let overflow = crate::text::TextLayoutCapacity {
@@ -1087,7 +1075,6 @@ fn text_absolute_capacity_and_requirements_cannot_be_mixed() {
 #[test]
 fn text_requirement_cannot_follow_unbounded_layout_even_after_limit_replacement() {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     app.spawn_root().id();
     app.render().unwrap();
     app.with_text_layout_limits(crate::text::TextLayoutLimits::HOST);
@@ -1117,7 +1104,6 @@ fn layout_limit_replacement_resets_path_frames_only_after_success() {
 
     for bounded in [false, true] {
         let mut app = App::headless(64, 32);
-        app.with_default_widgets();
         if bounded {
             app.with_text_layout_capacity(text_capacity(2, 8)).unwrap();
         }
@@ -1176,7 +1162,6 @@ fn input_layout_is_prepared_after_cache_replacement_without_manual_invalidation(
             .map(|layout| layout.glyphs().len())
     };
     let mut app = App::headless(64, 24);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let input = app.compose(root, |cx| {
         cx.spawn(
@@ -1257,7 +1242,7 @@ fn font_manager_replacement_refreshes_input_layout_in_a_dirty_frame() {
         fonts
     };
     let mut app = App::headless(64, 32);
-    app.with_default_widgets().with_fonts(fonts_at_size(8));
+    app.with_fonts(fonts_at_size(8));
     let root = app.spawn_root().id();
     let input = app.compose(root, |cx| {
         cx.spawn(
@@ -1294,7 +1279,6 @@ fn font_manager_replacement_refreshes_input_layout_in_a_dirty_frame() {
 #[test]
 fn pending_text_requirement_cannot_discard_a_low_level_layout() {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     let capacity = text_capacity(4, 24);
     app.require_text_layout_capacity(capacity).unwrap();
     let root = app.spawn_root().id();
@@ -1328,7 +1312,6 @@ fn pending_text_requirement_cannot_discard_a_low_level_layout() {
 #[test]
 fn direct_render_prepares_pending_text_capacity_before_layout() {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     app.require_text_layout_capacity(text_capacity(4, 24))
         .unwrap();
     let root = app.spawn_root().id();
@@ -1347,7 +1330,6 @@ fn direct_render_prepares_pending_text_capacity_before_layout() {
 #[test]
 fn zero_text_requirement_is_bounded_and_rejects_later_text() {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     let capacity = crate::text::TextLayoutCapacity::default();
     app.require_text_layout_capacity(capacity).unwrap();
     let root = app.spawn_root().id();
@@ -1377,7 +1359,6 @@ fn zero_text_requirement_is_bounded_and_rejects_later_text() {
 #[test]
 fn text_limit_failure_keeps_the_last_frame_and_recovers_in_full_and_dirty_render() {
     let mut app = App::headless(48, 24);
-    app.with_default_widgets();
     app.with_text_layout_limits(crate::text::TextLayoutLimits {
         text_bytes: 2,
         ..crate::text::TextLayoutLimits::HOST
@@ -1390,7 +1371,7 @@ fn text_limit_failure_keeps_the_last_frame_and_recovers_in_full_and_dirty_render
             ..LayoutStyle::default()
         })
         .id();
-    app.world.insert(label, Text::from("OK"));
+    crate::ui::view::insert_component(&mut app.world, label, Text::from("OK"));
     app.world.insert(label, Parent(root));
     app.world.get_mut::<Children>(root).unwrap().0.push(label);
 
@@ -1508,7 +1489,6 @@ fn text_limit_failure_keeps_the_last_frame_and_recovers_in_full_and_dirty_render
 fn dirty_queries_distinguish_idle_damage_and_layout_failure() {
     let mut app = App::headless(48, 24);
     assert_eq!(app.dirty_region(), Ok(None));
-    app.with_default_widgets();
     app.with_text_layout_limits(crate::text::TextLayoutLimits {
         text_bytes: 2,
         ..crate::text::TextLayoutLimits::HOST
@@ -1521,7 +1501,7 @@ fn dirty_queries_distinguish_idle_damage_and_layout_failure() {
             ..LayoutStyle::default()
         })
         .id();
-    app.world.insert(label, Text::from("OK"));
+    crate::ui::view::insert_component(&mut app.world, label, Text::from("OK"));
     app.world.insert(label, Parent(root));
     app.world.get_mut::<Children>(root).unwrap().0.push(label);
     app.render().unwrap();
@@ -1596,7 +1576,6 @@ fn dirty_queries_distinguish_idle_damage_and_layout_failure() {
 #[test]
 fn text_layout_budget_failure_reports_the_layout_stage_and_recovers() {
     let mut app = App::headless(48, 24);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let label = WidgetBuilder::new(&mut app.world)
         .layout(LayoutStyle {
@@ -1639,7 +1618,6 @@ fn text_layout_budget_failure_reports_the_layout_stage_and_recovers() {
 #[test]
 fn active_and_idle_frames_retain_plan_storage() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let target = WidgetBuilder::new(&mut app.world)
         .layout(LayoutStyle {
@@ -1696,7 +1674,6 @@ fn active_and_idle_frames_retain_plan_storage() {
 #[test]
 fn viewport_change_invalidates_retained_layout_snapshot() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.world.insert(root, Dirty);
     app.render().unwrap();
@@ -1718,7 +1695,6 @@ fn resized_app_reuses_snapshot_and_updates_pixels_and_hit_geometry() {
     use crate::types::Color;
 
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let target = WidgetBuilder::new(&mut app.world)
         .layout(LayoutStyle {
@@ -1806,7 +1782,6 @@ fn hiding_root_clears_previous_pixels_once() {
     use crate::ui::Hidden;
 
     let mut app = App::headless(16, 16);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.world
         .get_mut::<crate::ui::Style>(root)

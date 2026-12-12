@@ -51,8 +51,7 @@ fn shared_text_scene() {
 
 fn fixture() -> (TestApp, Entity, Entity) {
     let mut app = App::headless(96, 48);
-    app.with_default_widgets()
-        .with_widget(geometry_demand::view());
+    app.with_widget(geometry_demand::view());
     let root = app.spawn_root().id();
     app.compose(root, shared_text_scene());
     let source = app.world.find_by_id("geometry_source").unwrap();
@@ -406,8 +405,7 @@ fn ancestor_visual_geometry_changes_repaint_separate_consumers_before_acknowledg
 
     for scrolls in [false, true] {
         let mut app = App::headless(96, 48);
-        app.with_default_widgets()
-            .with_widget(geometry_marker::view());
+        app.with_widget(geometry_marker::view());
         let root = app.spawn_root().bg_color(MARKER_BACKGROUND).id();
         app.compose(root, ancestor_geometry_scene());
         let parent = app.world.find_by_id("geometry_parent").unwrap();

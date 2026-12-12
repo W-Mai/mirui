@@ -382,7 +382,6 @@ mod tests {
             }
         }
         let mut app = App::headless(8, 8);
-        app.with_default_widgets();
         app.spawn_root().id();
         app.add_resource(crate::ecs::MonoClock::new(counted_clock));
         let values = Rc::new(RefCell::new(Vec::new()));
@@ -414,7 +413,6 @@ mod tests {
     fn nested_draws_count_actual_acceptances_even_before_later_failure() {
         let _serial = crate::core::perf::tests::SERIAL.lock().unwrap();
         let mut app = App::headless(8, 8);
-        app.with_default_widgets();
         app.spawn_root().id();
         let samples = Rc::new(RefCell::new(Vec::new()));
         app.add_plugin(Samples(samples.clone()));

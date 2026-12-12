@@ -398,7 +398,6 @@ mod tests {
     fn render_publishes_audio_state_before_layout() {
         let trace = Rc::new(RefCell::new(Trace::default()));
         let mut app = app();
-        app.with_default_widgets();
         app.add_plugin(AudioPlugin::<_, 4>::with_capacity(MockSink(trace), &BANK));
         let audio = app.audio().unwrap();
         let state = audio.state_signal().unwrap();

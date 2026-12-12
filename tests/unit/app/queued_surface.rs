@@ -82,7 +82,6 @@ fn clipboard_acknowledgments_complete_once_in_active_and_suspended_apps() {
     use crate::ui::widgets::{TextEditing, TextInput, TextSelection};
     for suspended in [false, true] {
         let mut app = App::new(QueuedSurface::new(64, 32, Fixed::ONE));
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let mut editor = TextEditing::default().with_text("copy me").unwrap();
         editor
@@ -145,7 +144,6 @@ fn clipboard_reads_apply_once_in_active_and_suspended_apps() {
     use crate::ui::widgets::{TextEditing, TextInput, TextSelection};
     for suspended in [false, true] {
         let mut app = App::new(QueuedSurface::new(64, 32, Fixed::ONE));
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let mut editor = TextEditing::default().with_text("hello world").unwrap();
         editor
@@ -215,7 +213,6 @@ fn native_editor_context_is_updated_before_poll_and_after_layout() {
         }
     }
     let mut app = App::new(QueuedSurface::new(400, 200, Fixed::from_int(2)));
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let editor = app.compose(root, panel());
     app.render().unwrap();
@@ -251,7 +248,6 @@ fn input_boundary_establishes_a_session_and_edits_without_rendering() {
         }
     }
     let mut app = App::new(QueuedSurface::new(200, 100, Fixed::ONE));
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let editor = app.compose(root, panel());
     app.render().unwrap();

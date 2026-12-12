@@ -182,7 +182,6 @@ fn translated_pair() {
 fn shared_ancestor_motion_preserves_local_bounds_and_updates_clipping_without_layout_dirt() {
     use crate::ui::property::{apply_to_world, prop};
     let mut app = App::headless(128, 96);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, translated_pair());
     app.render().unwrap();
@@ -268,8 +267,7 @@ fn scene() {
 
 pub(super) fn fixture() -> (TestApp, Entity, Entity, Entity) {
     let mut app = App::headless(128, 96);
-    app.with_default_widgets()
-        .with_offscreen_pool_budget(128 * 96 * 12);
+    app.with_offscreen_pool_budget(128 * 96 * 12);
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
     app.compose(root, scene());
     let source = app.world.find_by_id("source").unwrap();
@@ -401,7 +399,6 @@ fn transformed_offscreen_followers_keep_source_clipping() {
 #[test]
 fn long_reverse_dependency_chains_resolve_in_one_frame_and_recover_from_cycles() {
     let mut app: TestApp = App::headless(128, 96);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let (source, followers) = app.compose(root, |tree| {
         let source = tree.spawn(Style {
@@ -417,7 +414,7 @@ fn long_reverse_dependency_chains_resolve_in_one_frame_and_recover_from_cycles()
     });
     for (index, &entity) in followers.iter().enumerate() {
         let target = followers.get(index + 1).copied().unwrap_or(source);
-        app.world.insert(entity, FollowBounds::new(target));
+        app.compose(root, |cx| cx.attach(entity, FollowBounds::new(target)));
     }
     app.render().unwrap();
     for &follower in &followers {

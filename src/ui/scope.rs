@@ -395,7 +395,7 @@ mod tests {
         use crate::ui::{OffscreenRender, Outputs, Style, WidgetTexture};
 
         let mut app = crate::prelude::App::headless(20, 20);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app.with_offscreen_pool_budget(32_000);
         let root = app.spawn_root().id();
         let node = super::super::construction::spawn_widget(&mut app.world);

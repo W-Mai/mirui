@@ -23,11 +23,7 @@ fn spawn(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
 }
 
 fn make_world() -> World {
-    {
-        let mut app = crate::app::App::headless(32, 32);
-        app.with_default_widgets();
-        app.world
-    }
+    crate::app::App::headless(32, 32).world
 }
 
 #[test]
@@ -35,7 +31,7 @@ fn disabled_subtree_paints_blended_raw_bg() {
     let mut world = make_world();
     let theme = world
         .resource::<Theme>()
-        .expect("Theme present after with_default_widgets")
+        .expect("Theme present at App construction")
         .clone();
     let red = Color::rgb(248, 81, 73);
     let root = spawn(

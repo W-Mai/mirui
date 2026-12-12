@@ -65,7 +65,6 @@ type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalR
 
 fn fixture() -> (TestApp, Entity) {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     app.add_resource(Observed::default());
     let root = app.spawn_root().id();
     let editor = app.compose(root, |cx| {

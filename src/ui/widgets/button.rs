@@ -424,7 +424,6 @@ mod tests {
     #[test]
     fn regular_metrics_center_text_content() {
         let mut app = crate::app::App::headless(100, 40);
-        app.with_default_widgets();
         let button = app.world.spawn_empty();
         app.world.insert(button, crate::ui::Widget);
         app.world.insert(button, Button::new());
@@ -474,7 +473,6 @@ mod tests {
     #[test]
     fn explicit_twenty_pixel_height_keeps_label_inside_button() {
         let mut app = crate::app::App::headless(80, 20);
-        app.with_default_widgets();
         let button = app.world.spawn_empty();
         app.world.insert(button, crate::ui::Widget);
         app.world.insert(button, Button::new());
@@ -550,7 +548,7 @@ mod tests {
             let flush: fn(&[u8], crate::types::PhysicalRect) = |_, _| {};
             let backend = FramebufSurface::with_format(60, 30, ColorFormat::RGBA8888, flush);
             let mut app = App::new(backend);
-            app.with_default_widgets().with_default_systems();
+            app.with_default_systems();
             let root = app.spawn_root().id();
             app.compose(root, fixture());
             app.set_root(root);

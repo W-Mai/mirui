@@ -71,8 +71,7 @@ fn damage_scan_reuses_only_tracked_inputs_and_resets_at_plan_boundaries() {
 
 fn app(width: u16, height: u16) -> TestApp {
     let mut app = App::headless(width, height);
-    app.with_default_widgets()
-        .with_offscreen_pool_budget(8 * 1024);
+    app.with_offscreen_pool_budget(8 * 1024);
     app
 }
 

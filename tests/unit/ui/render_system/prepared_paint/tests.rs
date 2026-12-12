@@ -46,7 +46,6 @@ fn scene() {
 #[test]
 fn only_observed_local_measurements_are_reused_within_a_paint_batch() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     app.with_widget(probe_render::view().with_measurement(measure));
     let root = app.spawn_root().id();
     app.compose(root, scene());
@@ -126,7 +125,6 @@ fn prepared_leaf_culling_preserves_overflow_and_partial_pixels_after_mutation() 
         };
     }
     let mut app = App::headless(48, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, overlapping_leaves());
     app.render().unwrap();
@@ -195,7 +193,6 @@ fn prepared_leaf_culling_preserves_overflow_and_partial_pixels_after_mutation() 
 #[test]
 fn successful_frames_acknowledge_the_measured_coverage() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     app.with_widget(probe_render::view().with_measurement(measure));
     let root = app.spawn_root().id();
     app.compose(root, scene());
@@ -255,7 +252,6 @@ fn successful_frames_acknowledge_the_measured_coverage() {
 fn querying_damage_does_not_publish_or_reuse_geometry_after_mutation() {
     use crate::ui::widgets::WidgetTransform;
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     app.with_widget(probe_render::view().with_measurement(measure));
     let root = app.spawn_root().id();
     app.compose(root, scene());
@@ -348,8 +344,7 @@ fn offscreen_changes_after_damage_queries_are_applied_before_drawing() {
 
     for budget in [0, 32 * 1024] {
         let mut app = App::headless(32, 32);
-        app.with_default_widgets()
-            .with_offscreen_pool_budget(budget);
+        app.with_offscreen_pool_budget(budget);
         let root = app.spawn_root().id();
         app.world.get_mut::<Style>(root).unwrap().bg_color = Some(Color::rgb(0, 0, 0).into());
         app.compose(root, scene());
@@ -406,7 +401,6 @@ fn visibility_refreshes_with_the_batch_and_preserves_follow_clipping() {
         };
     }
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, nodes());
     app.render().unwrap();
@@ -487,7 +481,6 @@ fn queries_before_visibility_changes_do_not_reuse_the_previous_batch() {
     use crate::surface::FramebufferAccess;
 
     let mut app = App::headless(32, 24);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let entity = app.compose(root, |cx| {
         ui! { View (width: 20, height: 12, bg_color: Color::rgb(180, 20, 40)) }
@@ -604,7 +597,6 @@ fn state_preparation_preserves_priority_and_resets_without_allocating() {
 fn new_app_batch_discards_state_prepared_before_mutation() {
     use crate::surface::FramebufferAccess;
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, scene());
     app.render().unwrap();
@@ -733,7 +725,6 @@ fn affine_preparation_resets_between_batches_and_preserves_projective_compositio
 #[test]
 fn successful_frames_retain_membership_and_refresh_component_changes() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     app.with_widget(probe_render::view().with_measurement(measure));
     let root = app.spawn_root().id();
     app.compose(root, scene());

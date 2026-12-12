@@ -3,14 +3,14 @@ use super::*;
 #[test]
 fn into_backend_reuse_keeps_systems_bounded() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let baseline = app.systems.iter().count();
     assert!(baseline > 0);
 
     for _ in 0..5 {
         let backend = app.into_backend();
         app = App::new(backend);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         assert_eq!(
             app.systems.iter().count(),
             baseline,

@@ -219,9 +219,7 @@ mod tests {
     use crate::ui::{HitTarget, Style};
 
     fn make_world() -> World {
-        let mut app = crate::app::App::headless(128, 128);
-        app.with_default_widgets();
-        app.world
+        crate::app::App::headless(128, 128).world
     }
 
     #[test]

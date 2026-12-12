@@ -171,7 +171,7 @@ mod damage_tests {
         use crate::prelude::*;
         use crate::surface::FramebufferAccess;
         let mut app = App::headless(100, 80);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         app.compose(root, |cx| {
             ui! {
@@ -244,7 +244,6 @@ mod damage_tests {
         use crate::surface::FramebufferAccess;
 
         let mut app = App::headless(40, 30);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let scroller = app.compose(root, |cx| {
             ui! {
@@ -327,7 +326,7 @@ mod damage_tests {
         use crate::surface::FramebufferAccess;
         for radius in [0, 8] {
             let mut app = crate::app::App::headless(100, 80);
-            app.with_default_widgets().with_default_systems();
+            app.with_default_systems();
             app.with_offscreen_pool_budget(32 * 1024);
             let root = app.spawn_root().id();
             app.compose(root, scroll_scene(radius));
