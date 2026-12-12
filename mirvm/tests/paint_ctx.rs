@@ -152,19 +152,18 @@ type TestApp =
 fn setup() -> (TestApp, ModuleId, Fns) {
     let (bytes, fns) = module();
     let mut app = App::headless(64, 64);
-    app.with_default_widgets()
-        .with_widget(mirui::__macro_support::assemble_view::<Probe>(
-            mirui::__macro_support::ViewDescriptor {
-                name: "Probe",
-                paint: Some((70, render)),
-                attach: None,
-                input: None,
-                observation: None,
-                query_dependencies: &[],
-                systems: &[],
-                invalidation: mirui::ui::ViewInvalidation::Visual,
-            },
-        ));
+    app.with_widget(mirui::__macro_support::assemble_view::<Probe>(
+        mirui::__macro_support::ViewDescriptor {
+            name: "Probe",
+            paint: Some((70, render)),
+            attach: None,
+            input: None,
+            observation: None,
+            query_dependencies: &[],
+            systems: &[],
+            invalidation: mirui::ui::ViewInvalidation::Visual,
+        },
+    ));
     let id = VmRuntime::load_mrvm(&mut app.world, Rc::from(bytes)).expect("load");
     let root = app.spawn_root().id();
     app.compose(root, scene());

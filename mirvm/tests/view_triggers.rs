@@ -48,9 +48,7 @@ fn on_flush(_: &[u8], _: PhysicalRect) {
 
 fn new_app() -> TestApp {
     let flush: fn(&[u8], PhysicalRect) = on_flush;
-    let mut app = App::new(FramebufSurface::new(48, 48, flush));
-    app.with_default_widgets();
-    app
+    App::new(FramebufSurface::new(48, 48, flush))
 }
 
 fn repaints(app: &mut TestApp) -> bool {

@@ -2995,7 +2995,6 @@ fn exported_models_and_composes_share_the_export_annotations() {
     assert_eq!(badge.item.params[1].ty, TyRef::I32);
 
     let mut app = App::headless(64, 64);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let counter = app
         .add_model(ext_m::Counter {

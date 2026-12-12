@@ -1057,7 +1057,6 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
 
     // --- Native reference app ---
     let mut native = App::headless(128, 64);
-    native.with_default_widgets();
     native
         .world
         .insert_resource(I18n::new(Locale::EnUs).with_translations(TABLE));
@@ -1205,7 +1204,6 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
     b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
 
     let mut vm = App::headless(128, 64);
-    vm.with_default_widgets();
     vm.world
         .insert_resource(I18n::new(Locale::EnUs).with_translations(TABLE));
     vm.world.insert_resource(VmRuntime::new());
@@ -1354,7 +1352,6 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
 
     // --- Native reference app ---
     let mut native = App::headless(120, 60);
-    native.with_default_widgets();
     let nroot = native.spawn_root().id();
     native.compose(nroot, |cx| {
         mirui::ui! {
@@ -1507,7 +1504,6 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
 
     let mut vm = App::headless(120, 60);
-    vm.with_default_widgets();
     vm.world.insert_resource(VmRuntime::new());
     let vroot = vm.spawn_root().id();
     let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
@@ -1608,7 +1604,6 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     // --- Native reference app ---
     let mut native = App::headless(120, 60);
     native
-        .with_default_widgets()
         .with_widget(mirui::ui::widgets::navigation::view::<u32>())
         .with_default_systems();
     let nroot = native.spawn_root().id();
@@ -1894,8 +1889,7 @@ fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     b.add_export(ExportKind::Compose, "mount", mount_fn, 0);
 
     let mut vm = App::headless(120, 60);
-    vm.with_default_widgets()
-        .with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
+    vm.with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
         .with_default_systems();
     vm.world.insert_resource(VmRuntime::new());
     let vroot = vm.spawn_root().id();
@@ -2291,7 +2285,6 @@ fn described_key_text_committed_and_size_changed_match_native() {
     let run_native = || -> Vec<String> {
         trace_ext::clear();
         let mut app = App::headless(200, 100);
-        app.with_default_widgets();
         app.on_event(Key::EVENT, trace_ext::app_key::callback());
         let root = app.spawn_root().id();
         app.compose(root, |cx| {
@@ -2500,7 +2493,6 @@ fn described_key_text_committed_and_size_changed_match_native() {
 
     trace_ext::clear();
     let mut vm = App::headless(200, 100);
-    vm.with_default_widgets();
     vm.on_event(Key::EVENT, trace_ext::app_key::callback());
     vm.world.insert_resource(
         VmRuntime::new()
