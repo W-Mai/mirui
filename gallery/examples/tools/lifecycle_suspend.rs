@@ -113,7 +113,7 @@ fn build_ui(counters: LifecycleCounters) {
 fn main() {
     let backend = SdlSurface::new("mirui - lifecycle suspend", 480, 240);
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(AutoSuspendPlugin);
 

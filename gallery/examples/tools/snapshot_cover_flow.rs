@@ -147,7 +147,7 @@ fn render_at(scroll_x_raw: i32) -> Vec<u8> {
         *cap_cb.borrow_mut() = buf.to_vec();
     });
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
 
     app.add_system(layout_system::system());

@@ -92,7 +92,7 @@ fn main() {
     let backend = SlowSurface::new(SdlSurface::new("perf collect", 320, 320), 50);
 
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
 
     app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(PerfReportPlugin::new(60).with_perfetto_writer("/tmp/mirui-perf.ndjson"));

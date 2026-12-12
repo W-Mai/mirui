@@ -155,7 +155,6 @@ fn build_tiles<B: Surface + FramebufferAccess>(
 fn run_scene_image_heavy(count: u32, label: &str) {
     let backend = FramebufSurface::new(W, H, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets();
     app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
 
@@ -180,7 +179,6 @@ fn run_scene_image_heavy(count: u32, label: &str) {
 fn run_scene_no_image(count: u32, label: &str) {
     let backend = FramebufSurface::new(W, H, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets();
     app.add_plugin(StdInstantClockPlugin);
     let root = build_tiles(&mut app, count, false);
     let info = app.backend.display_info();

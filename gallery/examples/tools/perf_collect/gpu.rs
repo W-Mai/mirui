@@ -134,7 +134,7 @@ pub(super) fn run() -> Result<(), String> {
     let backend = SdlGpuSurface::with_config("Mirui GPU perf", width, height, config)
         .map_err(|error| error.to_string())?;
     let mut app = App::with_factory(backend, SdlGpuFactory::new());
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().ignore_safe_area().id();
     let mut counter = None;

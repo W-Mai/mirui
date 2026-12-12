@@ -201,8 +201,7 @@ fn main() {
     });
 
     let mut app = App::new(backend);
-    app.with_default_widgets()
-        .with_default_systems()
+    app.with_default_systems()
         .with_theme(Theme::dark())
         .with_offscreen_pool_budget(1024 * 1024);
     app.add_system(animate_x::system());

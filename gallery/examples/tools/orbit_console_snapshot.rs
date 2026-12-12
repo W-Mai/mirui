@@ -133,7 +133,7 @@ fn main() {
         .unwrap_or(0);
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
 
     let root = app.spawn_root().id();
     orbit_console::setup(&mut app, root, DemoRunMode::Capture);

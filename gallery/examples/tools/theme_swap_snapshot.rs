@@ -131,7 +131,7 @@ fn main() {
 
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
     let mut app: App<_, _> = App::new(backend);
-    app.with_theme(dark_with_accent()).with_default_widgets();
+    app.with_theme(dark_with_accent());
 
     let root = app
         .spawn_root()

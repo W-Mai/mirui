@@ -19,7 +19,6 @@ fn colored_tiles() {
 
 fn main() {
     let mut app = App::headless(W as u16, H as u16);
-    app.with_default_widgets();
 
     let root = app
         .spawn_root()

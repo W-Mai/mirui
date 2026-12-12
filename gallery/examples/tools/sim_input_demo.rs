@@ -83,7 +83,7 @@ fn input_targets() -> (Entity, Entity) {
 fn main() {
     let backend = SdlSurface::new("mirui - simulated input demo", 320, 240);
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.with_event_capacity(
         EventCapacity::new().commands(
             CommandCapacity::new()

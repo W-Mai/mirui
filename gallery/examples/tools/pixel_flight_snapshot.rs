@@ -59,7 +59,7 @@ fn capture<B: Surface, F: RendererFactory<B>>(
     compact: bool,
 ) {
     use mirui::input::event::input::PhysicalKey;
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = if compact {
         pixel_flight::setup_compact_app(&mut app, root)

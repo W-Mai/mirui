@@ -58,7 +58,7 @@ pub(super) fn run() {
 }
 
 fn collect<B: Surface, F: RendererFactory<B>>(mut app: App<B, F>, frames: usize) {
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().ignore_safe_area().id();
     mirui::gallery::demos::glass_light_toggle::setup_app(&mut app, root);
     app.add_resource(MonoClock::new(clock));
