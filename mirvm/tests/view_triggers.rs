@@ -1344,7 +1344,14 @@ fn view_querying_native_component_and_unlinked_rejection() {
         (f, o)
     });
     vm.world.insert(v_other, NativeUnrelated { level: 0 });
-    let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
+    let bytes: Rc<[u8]> = Rc::from(b.encode());
+    let module = Module::from_mrvm(bytes.clone()).unwrap();
+    let runtime = vm.world.resource::<VmRuntime>().unwrap();
+    assert_eq!(
+        tracked_allocations(|| runtime.check_native_imports(&module).unwrap()),
+        0
+    );
+    let mod_id = VmRuntime::load_mrvm(&mut vm.world, bytes).expect("load");
     let follower_key = dyn_key(&vm, mod_id, follower);
     let tag_key = dyn_key(&vm, mod_id, style_tag);
     assert!(vm.world.insert_dynamic(
@@ -1428,7 +1435,15 @@ fn view_querying_native_component_and_unlinked_rejection() {
         query_deps: vec![NATIVE_COMP_BIT | non_query_imp],
         watches: Vec::new(),
     });
-    let err = VmRuntime::load_mrvm(&mut vm.world, Rc::from(bad.encode())).unwrap_err();
+    let bytes: Rc<[u8]> = Rc::from(bad.encode());
+    let module = Module::from_mrvm(bytes.clone()).unwrap();
+    let checked = vm
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .check_native_imports(&module);
+    let err = VmRuntime::load_mrvm(&mut vm.world, bytes).unwrap_err();
+    assert_eq!(checked, Err(err.clone()));
     assert!(
         matches!(err, VmError::ImportNotLinked { index } if index == non_query_imp),
         "expected ImportNotLinked, got {err:?}"

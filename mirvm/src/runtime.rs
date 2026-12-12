@@ -2523,67 +2523,93 @@ impl VmRuntime {
         self
     }
 
-    /// Resolve a module's native imports to runtime thunk indices. Every
-    /// dependency must match a registered description's namespace, version
-    /// and fingerprint.
+    /// Check the declared native dependencies, imports and component queries
+    /// of a verified module without installing it or allocating a link table.
+    /// Assets, memory budgets and application callbacks are checked separately.
+    pub fn check_native_imports(&self, module: &Module) -> Result<(), VmError> {
+        let view = module.view().ok_or(VmError::MissingModuleChunk)?;
+        self.link_native_imports(view, None)
+    }
+
     pub(crate) fn resolve_natives(&self, view: ModuleView<'_>) -> Result<Vec<u32>, VmError> {
-        use crate::native::{NativeDependency, NativeImport, NativeLinkError};
+        let mut links = Vec::new();
+        self.link_native_imports(view, Some(&mut links))?;
+        Ok(links)
+    }
+
+    fn link_native_imports(
+        &self,
+        view: ModuleView<'_>,
+        mut links: Option<&mut Vec<u32>>,
+    ) -> Result<(), VmError> {
+        use crate::native::NativeDependency;
         if view.native_import_count() == 0 && view.native_dep_count() == 0 {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let mut deps = Vec::with_capacity(usize::from(view.native_dep_count()));
+        let natives = self.registry.natives();
+        let dependency = |index| {
+            let mismatch = || VmError::NativeDependencyMismatch { index };
+            let dep = view.get_native_dep(index).ok_or_else(mismatch)?;
+            let namespace = view.get_str(dep.namespace_str_idx).ok_or_else(mismatch)?;
+            natives
+                .resolve_dependency(NativeDependency {
+                    namespace,
+                    version: dep.version,
+                    fingerprint: dep.fingerprint,
+                })
+                .map_err(|_| mismatch())
+        };
+
+        // A dependency can be declared even when no instruction uses it.
+        // Remember the last range for runs of imports from the same namespace.
+        let mut last = None;
         for index in 0..view.native_dep_count() {
-            let dep = view
-                .get_native_dep(index)
-                .ok_or(VmError::NativeDependencyMismatch { index })?;
-            deps.push(NativeDependency {
-                namespace: view
-                    .get_str(dep.namespace_str_idx)
-                    .ok_or(VmError::NativeDependencyMismatch { index })?,
-                version: dep.version,
-                fingerprint: dep.fingerprint,
-            });
+            last = Some((index, dependency(index)?));
         }
-        let mut imports = Vec::with_capacity(usize::from(view.native_import_count()));
-        for index in 0..view.native_import_count() {
+        let mut resolve = |index| {
             let import = view
                 .get_native_import(index)
                 .ok_or(VmError::ImportNotLinked { index })?;
-            imports.push(NativeImport {
-                dependency: import.dependency,
-                local_id: import.local_id,
-            });
-        }
-        let links = self
-            .registry
-            .natives()
-            .link(&deps, &imports)
-            .map_err(|error| match error {
-                NativeLinkError::MissingNamespace(namespace)
-                | NativeLinkError::FingerprintMismatch { namespace, .. } => {
-                    let index = deps
-                        .iter()
-                        .position(|dep| dep.namespace == namespace)
-                        .unwrap_or(0);
-                    VmError::NativeDependencyMismatch {
-                        index: index as u16,
-                    }
+            let range = match last {
+                Some((dep, range)) if dep == import.dependency => range,
+                _ => {
+                    let range = dependency(import.dependency)?;
+                    last = Some((import.dependency, range));
+                    range
                 }
-                NativeLinkError::BadImport(bad) => VmError::ImportNotLinked {
-                    index: imports.iter().position(|i| *i == bad).unwrap_or(0) as u16,
-                },
-                _ => VmError::NativeDependencyMismatch { index: 0 },
-            })?;
-        self.check_native_components(view, &links)?;
-        Ok(links)
+            };
+            range
+                .resolve(import.local_id)
+                .ok_or(VmError::ImportNotLinked { index })
+        };
+        if let Some(out) = &mut links {
+            out.reserve_exact(usize::from(view.native_import_count()));
+        }
+        for index in 0..view.native_import_count() {
+            let target = resolve(index)?;
+            if let Some(out) = &mut links {
+                out.push(target);
+            }
+        }
+        Self::check_native_components(view, |index| {
+            let target = match &links {
+                Some(out) => out.get(usize::from(index)).copied(),
+                None => resolve(index).ok(),
+            };
+            target
+                .and_then(|slot| natives.component_type(slot))
+                .is_some()
+        })
     }
 
     /// Every native component a query names must be a `ComponentQuery`
     /// import.
-    fn check_native_components(&self, view: ModuleView<'_>, links: &[u32]) -> Result<(), VmError> {
+    fn check_native_components(
+        view: ModuleView<'_>,
+        mut is_component: impl FnMut(u16) -> bool,
+    ) -> Result<(), VmError> {
         use crate::format::{Inst, Op};
         use mirui_schema::ecs::{BUILTIN_COMP_BIT, NATIVE_COMP_BIT};
-        let natives = self.registry.natives();
         for index in 0..view.function_count() {
             let Some(code) = view
                 .get_function(index)
@@ -2604,10 +2630,7 @@ impl VmRuntime {
                     continue;
                 }
                 let import = inst.imm & !NATIVE_COMP_BIT;
-                let named = links
-                    .get(usize::from(import))
-                    .and_then(|&l| natives.component_type(l));
-                if named.is_none() {
+                if !is_component(import) {
                     return Err(VmError::ImportNotLinked { index: import });
                 }
             }
@@ -2621,10 +2644,7 @@ impl VmRuntime {
                     continue;
                 }
                 let import = dep & !NATIVE_COMP_BIT;
-                let named = links
-                    .get(usize::from(import))
-                    .and_then(|&l| natives.component_type(l));
-                if named.is_none() {
+                if !is_component(import) {
                     return Err(VmError::ImportNotLinked { index: import });
                 }
             }

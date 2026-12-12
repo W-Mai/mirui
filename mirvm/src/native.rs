@@ -1209,9 +1209,22 @@ pub enum NativeLinkError {
     BadImport(NativeImport),
 }
 
-struct Registered {
-    desc: &'static ApiDescription,
+#[derive(Clone, Copy)]
+pub(crate) struct NativeRange {
     base: u32,
+    count: u32,
+}
+
+impl NativeRange {
+    pub(crate) fn resolve(self, local_id: u16) -> Option<u32> {
+        let offset = u32::from(local_id);
+        (offset < self.count).then(|| self.base + offset)
+    }
+}
+
+pub(crate) enum DependencyMismatch {
+    Missing,
+    Definition(u64),
 }
 
 /// Native API descriptions and their thunks, registered per VM runtime.
@@ -1221,8 +1234,10 @@ struct Registered {
 /// those indices when it loads.
 #[derive(Default)]
 pub struct NativeRegistry {
-    registered: Vec<Registered>,
     descriptions: Vec<&'static ApiDescription>,
+    // One range per description, in registration order. Keep the checked
+    // callable count so linking never walks a description's methods again.
+    ranges: Vec<NativeRange>,
     thunks: Vec<NativeThunk>,
     /// What each callable needs from the World, by thunk index.
     accesses: Vec<crate::Access>,
@@ -1266,9 +1281,9 @@ impl NativeRegistry {
     ) -> Result<(), NativeLinkError> {
         use alloc::string::ToString;
         if self
-            .registered
+            .descriptions
             .iter()
-            .any(|r| r.desc.namespace == desc.namespace)
+            .any(|other| other.namespace == desc.namespace)
         {
             return Err(NativeLinkError::DuplicateNamespace(
                 desc.namespace.to_string(),
@@ -1322,9 +1337,41 @@ impl NativeRegistry {
                             && !item.params.iter().any(|p| ty_has_closure(&p.ty))
                 )
             }));
-        self.registered.push(Registered { desc, base });
         self.descriptions.push(desc);
+        self.ranges.push(NativeRange {
+            base,
+            count: callables as u32,
+        });
         Ok(())
+    }
+
+    pub(crate) fn resolve_dependency(
+        &self,
+        dep: NativeDependency<'_>,
+    ) -> Result<NativeRange, DependencyMismatch> {
+        let (range, version, fingerprint) = if dep.namespace == crate::lang::NAMESPACE {
+            // The VM owns this namespace, so it has no registry entry.
+            (
+                NativeRange {
+                    base: crate::lang::LINK_BIT,
+                    count: crate::lang::INTRINSICS.len() as u32,
+                },
+                0,
+                0,
+            )
+        } else {
+            let (index, desc) = self
+                .descriptions
+                .iter()
+                .enumerate()
+                .find(|(_, desc)| desc.namespace == dep.namespace)
+                .ok_or(DependencyMismatch::Missing)?;
+            (self.ranges[index], desc.version, desc.fingerprint)
+        };
+        if version != dep.version || fingerprint != dep.fingerprint {
+            return Err(DependencyMismatch::Definition(fingerprint));
+        }
+        Ok(range)
     }
 
     /// Check `dependencies` against the registered descriptions and map every
@@ -1335,44 +1382,27 @@ impl NativeRegistry {
         imports: &[NativeImport],
     ) -> Result<Vec<u32>, NativeLinkError> {
         use alloc::string::ToString;
-        let mut bases = Vec::with_capacity(dependencies.len());
-        for dep in dependencies {
-            if dep.namespace == crate::lang::NAMESPACE {
-                // The VM's own namespace: always present, never registered.
-                if dep.fingerprint != 0 || dep.version != 0 {
-                    return Err(NativeLinkError::FingerprintMismatch {
-                        namespace: dep.namespace.to_string(),
-                        expected: dep.fingerprint,
-                        found: 0,
-                    });
+        let mut ranges = Vec::with_capacity(dependencies.len());
+        for &dep in dependencies {
+            let range = self.resolve_dependency(dep).map_err(|error| match error {
+                DependencyMismatch::Missing => {
+                    NativeLinkError::MissingNamespace(dep.namespace.to_string())
                 }
-                bases.push((crate::lang::LINK_BIT, crate::lang::INTRINSICS.len() as u32));
-                continue;
-            }
-            let reg = self
-                .registered
-                .iter()
-                .find(|r| r.desc.namespace == dep.namespace)
-                .ok_or_else(|| NativeLinkError::MissingNamespace(dep.namespace.to_string()))?;
-            if reg.desc.fingerprint != dep.fingerprint || reg.desc.version != dep.version {
-                return Err(NativeLinkError::FingerprintMismatch {
+                DependencyMismatch::Definition(found) => NativeLinkError::FingerprintMismatch {
                     namespace: dep.namespace.to_string(),
                     expected: dep.fingerprint,
-                    found: reg.desc.fingerprint,
-                });
-            }
-            bases.push((reg.base, reg.desc.callable_count() as u32));
+                    found,
+                },
+            })?;
+            ranges.push(range);
         }
         imports
             .iter()
             .map(|import| {
-                let (base, count) = *bases
-                    .get(import.dependency as usize)
-                    .ok_or(NativeLinkError::BadImport(*import))?;
-                if u32::from(import.local_id) >= count {
-                    return Err(NativeLinkError::BadImport(*import));
-                }
-                Ok(base + u32::from(import.local_id))
+                ranges
+                    .get(usize::from(import.dependency))
+                    .and_then(|range| range.resolve(import.local_id))
+                    .ok_or(NativeLinkError::BadImport(*import))
             })
             .collect()
     }

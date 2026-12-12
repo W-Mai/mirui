@@ -380,6 +380,59 @@ fn fuel_exhaustion_halts_infinite_loop() {
 }
 
 #[test]
+fn native_import_checks_match_loading_and_allocate_nothing() {
+    use mirvm::Module;
+    let mut app = App::headless(32, 32);
+    VmRuntime::ensure_installed(&mut app.world);
+    let check = |app: &mut App<_>, module: Module, expected: Result<(), VmError>| {
+        let runtime = app.world.resource::<VmRuntime>().unwrap();
+        let (checked, calls) = count_allocs(|| runtime.check_native_imports(&module));
+        assert_eq!(checked, expected);
+        assert_eq!(calls, 0);
+        assert_eq!(
+            VmRuntime::instantiate_module(&mut app.world, &module).map(|_| ()),
+            expected
+        );
+    };
+    check(&mut app, Module::empty(), Err(VmError::MissingModuleChunk));
+    check(
+        &mut app,
+        load_mirx_mod(build_counter_mirx("ok", false)),
+        Ok(()),
+    );
+    let desc = mirui::api::Mirui::description();
+    for (namespace, version, fingerprint) in [
+        ("unavailable", 1, 0),
+        (
+            desc.namespace,
+            desc.version.wrapping_add(1),
+            desc.fingerprint,
+        ),
+        (desc.namespace, desc.version, desc.fingerprint ^ 1),
+    ] {
+        let mut builder = ModuleBuilder::new();
+        builder.add_native_dependency(mirvm::lang::NAMESPACE, 0, 0);
+        builder.add_native_dependency(namespace, version, fingerprint);
+        check(
+            &mut app,
+            Module::from_mrvm(builder.encode()).unwrap(),
+            Err(VmError::NativeDependencyMismatch { index: 1 }),
+        );
+    }
+    let mut builder = ModuleBuilder::new();
+    let lang = builder.add_native_dependency(mirvm::lang::NAMESPACE, 0, 0);
+    let ui = builder.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+    builder.add_native_import(lang, mirvm::lang::intrinsic_id("fmt::i32").unwrap(), 6, 0);
+    builder.add_native_import(ui, 0, 0, 0);
+    builder.add_native_import(lang, u16::MAX, 0, 0);
+    check(
+        &mut app,
+        Module::from_mrvm(builder.encode()).unwrap(),
+        Err(VmError::ImportNotLinked { index: 2 }),
+    );
+}
+
+#[test]
 fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
     let mirx_bytes = build_counter_mirx("Count: ", false);
     let mut app = App::headless(240, 120);
