@@ -1,6 +1,8 @@
 //! Widget-kind descriptors and registration.
 //!
-//! Each [`View`] combines independent paint, attach, input, observation, and system capabilities. Paint priority affects only the paint traversal; per-entity hooks retain registration order, and systems keep their scheduling slots.
+//! Each [`View`] combines paint, attach, input, observation, and system capabilities.
+//! Built-in input hooks and equal-priority paints use catalog order regardless
+//! of first use. Explicit registrations retain their relative order.
 
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -13,10 +15,13 @@ use crate::render::scratch::PlaneLayout;
 use crate::types::Rect;
 use crate::ui::outputs::OutputDependency;
 
+mod catalog;
 mod paint;
 mod paint_api;
 mod registry;
 
+#[doc(hidden)]
+pub use catalog::{Declaration, bind, insert_component};
 #[doc(hidden)]
 pub use paint::__native_derived_PaintCtx;
 #[doc(hidden)]
@@ -287,6 +292,9 @@ struct LayoutUpdate {
 
 struct ViewDefinition {
     layout_update: Option<LayoutUpdate>,
+    source: Option<fn() -> TypeId>,
+    // Built-ins precede explicit additions for equal paint priorities.
+    order: usize,
     name: &'static str,
     paint: Option<ViewPaint>,
     auto_attach: Option<crate::input::event::view_attach::Attachment>,
@@ -336,6 +344,8 @@ impl View {
         Self {
             definition: ViewDefinition {
                 layout_update: None,
+                source: None,
+                order: usize::MAX,
                 name: descriptor.name,
                 paint,
                 auto_attach: descriptor.attach.map(Into::into),
@@ -462,6 +472,12 @@ impl<Systems> View<Systems> {
             update,
         });
         self
+    }
+    pub(crate) fn has_input_hooks(&self) -> bool {
+        self.auto_attach().is_some()
+            || self.inputs().is_some()
+            || self.reconcile().is_some()
+            || self.retire().is_some()
     }
 
     pub(crate) fn with_reconcile(mut self, reconcile: fn(&mut World, Entity) -> bool) -> Self {

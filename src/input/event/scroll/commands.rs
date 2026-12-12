@@ -492,7 +492,8 @@ impl LayoutParticipant for ScrollPreparation {
 #[crate::view(component = ScrollOffset, name = "Scroll", systems = [animation::programmatic_scroll_system::system()])]
 fn scroll_view() {}
 
-/// Register programmatic scrolling when installing widget capabilities individually.
+pub(crate) use scroll_view::declaration as view_declaration;
+/// Register programmatic scrolling for a container assembled through raw ECS operations.
 pub fn view() -> crate::ui::View {
     scroll_view::view()
         .with_prepared_layout::<ScrollPreparation>()

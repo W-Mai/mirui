@@ -305,6 +305,7 @@ fn slider_attach(entity: entity!(), commands: commands!()) {
     commands.insert(entity, crate::input::event::scroll::TouchAction::PanY);
 }
 
+pub(crate) use slider_render::declaration as view_declaration;
 pub use slider_render::view;
 
 #[cfg(test)]

@@ -184,6 +184,7 @@ fn mix_into(
     unfinished
 }
 
+pub(crate) use temporal_mix_render::declaration as view_declaration;
 pub fn view() -> View {
     temporal_mix_render::view().with_measurement(temporal_measurement)
 }

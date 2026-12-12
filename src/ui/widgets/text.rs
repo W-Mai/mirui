@@ -1784,8 +1784,10 @@ fn static_glyph_run_render(
     });
 }
 
+pub(crate) use text_render::declaration as view_declaration;
 pub use text_render::view;
 
+pub(crate) use static_glyph_run_render::declaration as static_glyph_run_view_declaration;
 pub use static_glyph_run_render::view as static_glyph_run_view;
 
 #[cfg(test)]

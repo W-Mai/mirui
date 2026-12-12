@@ -78,11 +78,7 @@ impl InputAttach {
             Some(crate::ecs::ComponentKey::Dynamic(_)) => return None,
         };
         let attach = view.auto_attach().cloned();
-        (attach.is_some()
-            || view.inputs().is_some()
-            || view.reconcile().is_some()
-            || view.retire().is_some())
-        .then(|| Self {
+        view.has_input_hooks().then(|| Self {
             registration: view.registration_id(),
             component_filter,
             attach,
@@ -180,8 +176,8 @@ fn input_attach_plan(world: &World) -> Option<alloc::rc::Rc<alloc::vec::Vec<Inpu
 }
 
 fn plan_is_ready(plan: &[InputAttach]) -> bool {
-    plan.last()
-        .is_none_or(|hook| hook.instances.tracking_ready.get())
+    // A newly demanded builtin can precede hooks already in the plan.
+    plan.iter().all(|hook| hook.instances.tracking_ready.get())
 }
 
 fn prepare_plan(world: &mut World, plan: &[InputAttach]) {

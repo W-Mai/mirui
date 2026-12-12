@@ -128,6 +128,7 @@ fn apply_visibility(world: &mut World) {
 #[crate::view(component = TabContent, name = "TabPages", systems = [tab_pages_system::system()])]
 fn tab_pages_view() {}
 
+pub(crate) use tab_pages_view::declaration as view_declaration;
 pub use tab_pages_view::view;
 
 #[cfg(test)]

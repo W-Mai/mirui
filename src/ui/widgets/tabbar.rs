@@ -194,6 +194,7 @@ fn tabbar_tap(
     true
 }
 
+pub(crate) use tab_bar_render::declaration as view_declaration;
 pub use tab_bar_render::view;
 
 #[cfg(test)]

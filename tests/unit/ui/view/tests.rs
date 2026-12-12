@@ -102,6 +102,32 @@ fn tick_behavior(ticks: res!(mut BehaviorTicks)) {
 fn behavior_only_view() {}
 
 #[test]
+fn binding_a_view_installs_its_system_once_when_composition_returns() {
+    let mut app = crate::app::App::headless(32, 32);
+    app.add_resource(BehaviorTicks(0));
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        cx.spawn(BehaviorOnlyTile);
+    });
+    assert!(!app.systems.iter().any(|s| s.name == "tick_behavior"));
+
+    for _ in 0..2 {
+        app.compose(root, |cx| {
+            cx.spawn(behavior_only_view::bind(BehaviorOnlyTile));
+        });
+    }
+    assert_eq!(
+        app.systems
+            .iter()
+            .filter(|s| s.name == "tick_behavior")
+            .count(),
+        1
+    );
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.world.resource::<BehaviorTicks>().unwrap().0, 1);
+}
+
+#[test]
 fn empty_view_installs_its_system_only_when_registered_without_paint() {
     let mut app = crate::app::App::headless(32, 32);
     app.world.insert_resource(BehaviorTicks(0));

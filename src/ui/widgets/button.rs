@@ -310,6 +310,7 @@ fn button_attach(
     commands.insert(entity, InteractionFeedback);
 }
 
+pub(crate) use button_render::declaration as view_declaration;
 pub use button_render::view;
 
 #[cfg(test)]

@@ -415,6 +415,7 @@ fn text_input_attach(
     }
 }
 
+pub(crate) use text_input_render::declaration as view_declaration;
 pub use text_input_render::view;
 
 #[cfg(test)]

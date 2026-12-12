@@ -151,6 +151,7 @@ fn checkbox_tap(
     true
 }
 
+pub(crate) use checkbox_render::declaration as view_declaration;
 pub use checkbox_render::view;
 
 #[cfg(test)]

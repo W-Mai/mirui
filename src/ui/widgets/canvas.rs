@@ -423,6 +423,7 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
     }
 }
 
+pub(crate) use canvas_render::declaration as view_declaration;
 pub use canvas_render::view;
 
 #[cfg(all(test, feature = "std"))]

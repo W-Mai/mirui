@@ -270,6 +270,7 @@ pub(crate) fn set_switch_on(
     Some(PropertyChange::Visual)
 }
 
+pub(crate) use switch_render::declaration as view_declaration;
 pub use switch_render::view;
 
 #[cfg(test)]

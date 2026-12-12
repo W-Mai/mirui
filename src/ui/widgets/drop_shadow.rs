@@ -75,6 +75,8 @@ fn drop_shadow_render(
     );
 }
 
+pub(crate) use drop_glow_render::declaration as glow_view_declaration;
+pub(crate) use drop_shadow_render::declaration as view_declaration;
 pub fn view() -> View {
     drop_shadow_render::view().with_measurement(shadow_measurement)
 }

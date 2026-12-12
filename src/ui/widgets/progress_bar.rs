@@ -181,6 +181,7 @@ fn progress_drag(
     true
 }
 
+pub(crate) use progress_bar_render::declaration as view_declaration;
 pub use progress_bar_render::view;
 
 #[cfg(test)]

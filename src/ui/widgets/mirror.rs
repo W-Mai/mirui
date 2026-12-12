@@ -190,6 +190,7 @@ fn flip_rgb565(
     }
 }
 
+pub(crate) use mirror_render::declaration as view_declaration;
 pub fn view() -> View {
     mirror_render::view().with_measurement(mirror_measurement)
 }

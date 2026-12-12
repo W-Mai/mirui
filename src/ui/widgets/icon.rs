@@ -81,6 +81,7 @@ fn icon_render(icon: component!(), theme: res!(crate::ui::Theme), paint: paint!(
     super::image::draw_vector_transformed(paint, &icon.path, color, transform);
 }
 
+pub(crate) use icon_render::declaration as view_declaration;
 pub use icon_render::view;
 
 #[cfg(test)]

@@ -597,6 +597,16 @@ fn lower(function: ItemFn, args: ViewArgs, bindings: Vec<BindingSpec>) -> syn::R
 
             #observation
 
+            /// Request this View for the App when the component is spawned.
+            pub fn bind #factory_impl_generics (value: #factory_component) -> impl ::mirui::__macro_support::WidgetRecipe #factory_where_clause {
+                ::mirui::ui::view::bind(value, declaration #call_generics)
+            }
+
+            #[doc(hidden)]
+            pub fn declaration #factory_impl_generics () -> ::mirui::ui::view::Declaration<#factory_component> #factory_where_clause {
+                struct Identity;
+                ::mirui::ui::view::Declaration::of::<Identity>(view #call_generics)
+            }
             pub fn view #factory_impl_generics () -> ::mirui::ui::view::View #factory_where_clause {
                 #type_checks
                 ::mirui::__macro_support::assemble_view::<#factory_component>(
@@ -612,7 +622,7 @@ fn lower(function: ItemFn, args: ViewArgs, bindings: Vec<BindingSpec>) -> syn::R
                         systems: #systems,
                         invalidation: #invalidation,
                     },
-                )
+                ).declared(declaration #call_generics ())
             }
         }
     })

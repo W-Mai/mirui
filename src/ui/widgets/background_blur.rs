@@ -140,6 +140,7 @@ fn background_blur_render(bg: component!(), paint: paint!()) {
     }
 }
 
+pub(crate) use background_blur_render::declaration as view_declaration;
 pub use background_blur_render::view;
 
 #[cfg(test)]

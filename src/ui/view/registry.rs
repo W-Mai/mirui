@@ -9,6 +9,7 @@ use crate::ui::{self, Style, outputs::relations::OutputRelations};
 #[derive(Default)]
 pub struct ViewRegistry {
     layout_updates: Option<Rc<Vec<super::LayoutUpdate>>>,
+    pub(super) pending_systems: bool,
     pub(super) views: Vec<View>,
     input_attach_plan: Option<Rc<Vec<crate::ui::lifecycle::InputAttach>>>,
     prepared_layout_plan: Option<Rc<Vec<ui::prepared_layout::RegisteredLayout>>>,
@@ -32,6 +33,25 @@ pub(super) struct ViewBinding {
 }
 
 impl ViewRegistry {
+    // Automatic installation can happen during composition or while the
+    // scheduler is running. Keep the static templates on their View until
+    // composition returns to App or the next systems pass starts.
+    pub(crate) fn install_pending(&mut self, scheduler: &mut crate::ecs::SystemScheduler) {
+        if !core::mem::take(&mut self.pending_systems) {
+            return;
+        }
+        while let Some(view) = self
+            .views
+            .iter_mut()
+            .filter(|v| !v.systems.is_empty())
+            .min_by_key(|v| v.definition.order)
+        {
+            for system in core::mem::take(&mut view.systems) {
+                scheduler.add(system.into());
+            }
+        }
+    }
+
     /// Rebind changed components before layout and paint inspect their state.
     pub(crate) fn reconcile_observations(world: &mut World) {
         ui::lifecycle::prepare(world);
@@ -44,10 +64,9 @@ impl ViewRegistry {
                 }
             }
             if world.resource::<OutputRelations>().is_none()
-                && registry
-                    .views
-                    .iter()
-                    .any(|view| !view.definition.output_dependencies.is_empty())
+                && registry.views.iter().any(|view| {
+                    view.measurement().is_some() || !view.definition.output_dependencies.is_empty()
+                })
             {
                 world.insert_resource(OutputRelations::default());
             }
@@ -313,39 +332,6 @@ impl ViewRegistry {
         }
     }
 
-    /// Pre-populated registry containing every built-in widget kind.
-    /// `App::with_default_widgets` iterates this to wire each widget's
-    /// `View::systems` into the scheduler before storing the registry
-    /// as a `World` resource.
-    pub fn with_builtins() -> Self {
-        let mut reg = Self::default();
-        reg.insert(ui::children_view::view());
-        reg.insert(ui::style_view::view());
-        reg.insert(crate::ui::widgets::button::view());
-        reg.insert(crate::ui::widgets::checkbox::view());
-        reg.insert(crate::ui::widgets::progress_bar::view());
-        reg.insert(crate::ui::widgets::tabbar::view());
-        reg.insert(crate::ui::widgets::text_input::view());
-        reg.insert(crate::ui::widgets::text_editing::view());
-        reg.insert(crate::ui::widgets::image::view());
-        reg.insert(crate::ui::widgets::text::view());
-        reg.insert(crate::ui::widgets::text::static_glyph_run_view());
-        reg.insert(crate::ui::widgets::slider::view());
-        reg.insert(crate::ui::widgets::switch::view());
-        reg.insert(crate::ui::widgets::tab_pages::view());
-        reg.insert(crate::ui::widgets::lazy_list::view());
-        reg.insert(crate::ui::widgets::follow_bounds::view());
-        reg.insert(crate::input::event::scroll::view());
-        reg.insert(crate::ui::widgets::mirror::view());
-        reg.insert(crate::ui::widgets::temporal_mix::view());
-        reg.insert(crate::ui::widgets::background_blur::view());
-        reg.insert(crate::ui::widgets::drop_shadow::view());
-        reg.insert(crate::ui::widgets::drop_shadow::glow_view());
-        reg.insert(crate::ui::widgets::icon::view());
-        reg.insert(crate::ui::widgets::canvas::view());
-        reg
-    }
-
     pub(crate) fn has_layout_updates(world: &World) -> bool {
         world
             .resource::<Self>()
@@ -396,12 +382,20 @@ impl ViewRegistry {
                 .get_or_insert_with(|| Rc::new(Vec::new()));
             Rc::make_mut(plan).push(update);
         }
+        let order = view.definition.order;
         let paint_priority = view.priority();
         if let Some(hook) = crate::ui::lifecycle::InputAttach::for_view(&view) {
             let plan = self
                 .input_attach_plan
                 .get_or_insert_with(|| Rc::new(Vec::new()));
-            Rc::make_mut(plan).push(hook);
+            let pos = self
+                .views
+                .iter()
+                .filter(|other| {
+                    other.definition.order <= view.definition.order && other.has_input_hooks()
+                })
+                .count();
+            Rc::make_mut(plan).insert(pos, hook);
         }
         if let Some(hook) = view.definition.prepared_layout {
             let plan = self
@@ -419,7 +413,11 @@ impl ViewRegistry {
             let pos = self
                 .paint_order
                 .iter()
-                .position(|&index| self.views[index].priority().is_some_and(|p| p > priority))
+                .position(|&index| {
+                    self.views[index].priority().is_some_and(|p| {
+                        (p, self.views[index].definition.order) > (priority, order)
+                    })
+                })
                 .unwrap_or(self.paint_order.len());
             self.paint_order.insert(pos, index);
             self.paint_revision = self.paint_revision.wrapping_add(1);

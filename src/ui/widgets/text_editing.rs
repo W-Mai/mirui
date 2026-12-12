@@ -218,6 +218,7 @@ impl TextEditing {
 )]
 fn text_editing_state(_document: model!(optional component.document, watch(revision, capacity))) {}
 
+pub(crate) use text_editing_state::declaration as view_declaration;
 pub use text_editing_state::view;
 
 #[cfg(test)]

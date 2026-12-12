@@ -890,6 +890,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .unwrap_or_default()
     }
 
+    fn install_view_systems(&mut self) {
+        if let Some(registry) = self.world.resource_mut::<ViewRegistry>() {
+            registry.install_pending(&mut self.systems);
+        }
+    }
+
     pub fn with_default_systems(&mut self) -> &mut Self {
         if !self.property_animation_registered {
             if self
@@ -1264,6 +1270,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             let mut cx = crate::ui::UiScope::new(&mut self.world, parent);
             f(&mut cx)
         };
+        self.install_view_systems();
         self.prepare_dirty_storage();
         output
     }

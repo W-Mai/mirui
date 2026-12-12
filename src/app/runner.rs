@@ -373,6 +373,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             plugin.on_tick(&mut self.world);
         }
 
+        self.install_view_systems();
         let mut systems_failed = false;
         {
             crate::trace_span!("frame.systems");

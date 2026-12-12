@@ -426,6 +426,7 @@ fn image_render(
     });
 }
 
+pub(crate) use image_render::declaration as view_declaration;
 pub fn view() -> crate::ui::view::View {
     image_render::view()
         .with_observation(observe_image, 1)

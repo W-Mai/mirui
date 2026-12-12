@@ -100,7 +100,8 @@ pub(crate) struct FollowPlan {
 #[crate::view(component = FollowBounds, invalidation = Visual)]
 fn follow_bounds() {}
 
-/// Register layout following. Included by `App::with_default_widgets()`.
+pub(crate) use follow_bounds::declaration as view_declaration;
+/// Registers the layout behavior for followers created through raw ECS operations.
 pub fn view() -> View {
     follow_bounds::view()
         .with_prepared_layout::<FollowPlan>()

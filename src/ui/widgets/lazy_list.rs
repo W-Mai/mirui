@@ -614,6 +614,7 @@ pub(crate) fn lazy_list_system(world: &mut World) -> Result<(), crate::ecs::Comm
 crate::ecs::system::framework_system!(pub lazy_list_system, LazyList, expect = [LazyList]);
 #[crate::view(component = LazyList, name = "LazyList", attach = attach_list::callback(), systems = [lazy_list_system::system()])]
 fn lazy_list_view() {}
+pub(crate) use lazy_list_view::declaration as view_declaration;
 pub fn view() -> crate::ui::View {
     lazy_list_view::view().with_layout_update::<LazyList>(reconcile)
 }
