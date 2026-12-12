@@ -777,3 +777,6 @@ fn refreshing_an_alias_reopens_its_resolved_key_without_mutating_old_pixels() {
     );
     assert_eq!(old.read_pixels().unwrap().bytes(), &[255, 0, 0, 255]);
 }
+
+#[path = "source_loading/static_plugin.rs"]
+mod static_plugin;

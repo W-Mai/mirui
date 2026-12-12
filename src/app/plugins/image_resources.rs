@@ -55,6 +55,7 @@ const FALLBACK_META: TextureMeta = TextureMeta {
     format: ColorFormat::RGBA8888,
 };
 
+type ImageManager = ResourceManager<Texture<'static>>;
 type StaticEntry = (Cow<'static, str>, Texture<'static>);
 type MirxEntry = (Cow<'static, str>, &'static [u8], MirxTextureOptions);
 type LoaderEntry = Box<dyn FnOnce(&ResourceManager<Texture<'static>>) + 'static>;
@@ -68,6 +69,11 @@ type LoaderEntry = Box<dyn FnOnce(&ResourceManager<Texture<'static>>) + 'static>
 /// - system: owner-thread loader polling when loaders or sources are configured
 /// - hooks: `on_start` binds named byte providers
 pub struct ImageResourcesPlugin {
+    // Only the corresponding builder methods reference the decoders and
+    // polling system. Static textures need none of these code paths.
+    load_bytes: Option<fn(&mut Self, &ImageManager)>,
+    bind: Option<fn(&Self, &World)>,
+    poll: Option<fn() -> crate::ecs::System>,
     values_budget: MaxSize,
     probes_budget: MaxSize,
     decode_budget: usize,
@@ -84,6 +90,9 @@ impl Default for ImageResourcesPlugin {
             values_budget: DEFAULT_VALUES_BUDGET,
             probes_budget: DEFAULT_PROBES_BUDGET,
             decode_budget: DEFAULT_DECODE_BUDGET,
+            load_bytes: None,
+            bind: None,
+            poll: None,
             bundle_thumbs_up: true,
             statics: alloc::vec::Vec::new(),
             mirx_bytes: alloc::vec::Vec::new(),
@@ -102,6 +111,8 @@ impl ImageResourcesPlugin {
         name: &'static str,
         resolve: impl Fn(&str) -> Option<Cow<'static, str>> + 'static,
     ) -> Self {
+        self.bind = Some(Self::bind_sources);
+        self.poll = Some(poll_images::system);
         self.sources.push(SourceBinding::new(name, resolve));
         self
     }
@@ -154,6 +165,7 @@ impl ImageResourcesPlugin {
         bytes: &'static [u8],
         options: MirxTextureOptions,
     ) -> Self {
+        self.load_bytes = Some(Self::install_bytes);
         self.mirx_bytes.push((token.into(), bytes, options));
         self
     }
@@ -162,6 +174,7 @@ impl ImageResourcesPlugin {
     where
         L: FnOnce(&ResourceManager<Texture<'static>>) + 'static,
     {
+        self.poll = Some(poll_images::system);
         self.loaders.push(Box::new(configure));
         self
     }
@@ -173,7 +186,6 @@ where
     F: RendererFactory<B>,
 {
     fn build(&mut self, app: &mut App<B, F>) {
-        let poll_loaders = !self.loaders.is_empty() || !self.sources.is_empty();
         let manager =
             ResourceManager::<Texture<'static>>::new(self.values_budget, FALLBACK_TEXTURE)
                 .with_probes(self.probes_budget, FALLBACK_META);
@@ -185,21 +197,16 @@ where
         for (token, tex) in self.statics.drain(..) {
             manager.add_static(token, tex);
         }
-        for (token, bytes, options) in self.mirx_bytes.drain(..) {
-            // Errors here mean the user gave us bad bytes during plugin
-            // construction; surfacing via panic is the right call —
-            // there's no other reasonable place to report it.
-            if let Err(e) = manager.add_mirx_bytes_with(token.clone(), bytes, options) {
-                panic!("ImageResourcesPlugin: bad mirx bytes for {token:?}: {e:?}");
-            }
+        if let Some(install) = self.load_bytes {
+            install(self, &manager);
         }
         for configure in self.loaders.drain(..) {
             configure(&manager);
         }
 
         app.world.insert_resource(manager);
-        if poll_loaders {
-            app.add_system(poll_images::system());
+        if let Some(poll) = self.poll {
+            app.add_system(poll());
         }
     }
 
@@ -208,6 +215,30 @@ where
     }
 
     fn on_start(&mut self, world: &mut World) {
+        if let Some(bind) = self.bind {
+            bind(self, world);
+        }
+        crate::app::plugins::ResourcePlugin::bind_manager_sources::<Texture<'static>>(
+            world,
+            core::mem::take(&mut self.sources),
+        )
+        .expect("unknown image byte source");
+    }
+}
+
+impl ImageResourcesPlugin {
+    fn install_bytes(&mut self, manager: &ResourceManager<Texture<'static>>) {
+        for (token, bytes, options) in self.mirx_bytes.drain(..) {
+            // Errors here mean the user gave us bad bytes during plugin
+            // construction; surfacing via panic is the right call —
+            // there's no other reasonable place to report it.
+            if let Err(e) = manager.add_mirx_bytes_with(token.clone(), bytes, options) {
+                panic!("ImageResourcesPlugin: bad mirx bytes for {token:?}: {e:?}");
+            }
+        }
+    }
+
+    fn bind_sources(&self, world: &World) {
         let images = world
             .resource::<ResourceManager<Texture<'static>>>()
             .expect("image resources installed");
@@ -216,11 +247,6 @@ where
                 self.decode_budget,
             ));
         }
-        crate::app::plugins::ResourcePlugin::bind_manager_sources::<Texture<'static>>(
-            world,
-            core::mem::take(&mut self.sources),
-        )
-        .expect("unknown image byte source");
     }
 }
 
