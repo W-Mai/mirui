@@ -53,6 +53,14 @@ fn finish_snapshot(
     renderer.viewport = viewport;
     render_system::render(&app.world, parent, &viewport, &mut renderer).unwrap();
 
+    framebuffer_colours(app, width, height)
+}
+
+fn framebuffer_colours(
+    app: &mut SnapshotApp,
+    width: u16,
+    height: u16,
+) -> alloc::collections::BTreeSet<(u8, u8, u8)> {
     let tex = app.backend.framebuffer();
     let pixel_view = tex.read_pixels().expect("read pixels");
     let pixels = pixel_view.bytes();
@@ -110,34 +118,20 @@ macro_rules! basic_demo_scoped {
     };
 }
 
-// These demos depend on multi-frame state evolution that a single
-// `systems.run_all + render` snapshot can't reproduce: WidgetTransform3D
-// composition, Custom View animation seeds, or LazyList pool warm-up.
-// They are validated end-to-end via `cargo run -p gallery --example
-// <name>_demo` and ESP feature builds; this snapshot harness only
-// gates the in-place layout fix, which all 40 other demos exercise.
-macro_rules! viewport_demo_ignored_scoped {
+// Exercise the same View registrations and animation systems as the Gallery.
+// Cover Flow needs its layout system to position the cards before painting.
+macro_rules! animated_demo {
     ($name:ident, $w:expr, $h:expr) => {
         #[test]
-        #[ignore = "needs multi-frame example loop, see module note above"]
         fn $name() {
-            let cs = render_app_demo($w, $h, |app, parent| {
-                app.compose(parent, mirui::gallery::demos::$name::build_widgets($w, $h));
-            });
-            assert_renders(stringify!($name), cs);
-        }
-    };
-}
-
-macro_rules! viewport_demo_ignored_noargs_scoped {
-    ($name:ident, $w:expr, $h:expr) => {
-        #[test]
-        #[ignore = "needs multi-frame example loop, see module note above"]
-        fn $name() {
-            let cs = render_app_demo($w, $h, |app, parent| {
-                app.compose(parent, mirui::gallery::demos::$name::build_widgets());
-            });
-            assert_renders(stringify!($name), cs);
+            let mut app = App::headless($w, $h);
+            app.with_default_widgets().with_default_systems();
+            let root = app.spawn_root().id();
+            mirui::gallery::demos::$name::setup_app(&mut app, root);
+            for _ in 0..3 {
+                assert!(!app.step());
+            }
+            assert_renders(stringify!($name), framebuffer_colours(&mut app, $w, $h));
         }
     };
 }
@@ -252,10 +246,10 @@ fn life_compact() {
     assert_renders("life_compact", cs);
 }
 
-viewport_demo_ignored_noargs_scoped!(butterfly, 480, 480);
-viewport_demo_ignored_scoped!(cover_flow, 640, 360);
-viewport_demo_ignored_noargs_scoped!(flip_card, 480, 320);
-viewport_demo_ignored_noargs_scoped!(shapes, 480, 480);
+animated_demo!(butterfly, 480, 480);
+animated_demo!(cover_flow, 640, 360);
+animated_demo!(flip_card, 480, 320);
+animated_demo!(shapes, 480, 480);
 
 fn render_typography_lab(light: bool) -> alloc::collections::BTreeSet<(u8, u8, u8)> {
     let (width, height) = mirui::gallery::demos::typography_lab::VIEWPORT;
