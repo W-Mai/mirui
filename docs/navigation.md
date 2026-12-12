@@ -35,7 +35,7 @@ fn selection() {
 }
 
 let mut app = App::headless(240, 120);
-app.with_default_widgets();
+
 let root = app.spawn_root().id();
 app.compose(root, selection());
 app.render().unwrap();
@@ -43,7 +43,7 @@ app.render().unwrap();
 
 `with_content(true)` selects the target's content box after resolved padding. `with_outset(value)` expands the mapped rectangle; negative values inset it. `with_offset(x, y)` translates it. Both use the follower parent's logical coordinates. Rotation maps to an axis-aligned bounding rectangle rather than matching an arbitrary outline.
 
-The follower respects its own ancestor clips and the target's ancestor clip. Hidden, deleted, detached, cyclic, or unmappable targets make the follower unavailable for drawing, input, and output reads until the relation becomes valid. Self-targets and targets inside the follower subtree are cyclic. Removing `FollowBounds` restores the authored `Style`; the component never overwrites that style. Use `follow_bounds::view()` for selective widget registration, or `with_default_widgets()` to include it automatically.
+The follower respects its own ancestor clips and the target's ancestor clip. Hidden, deleted, detached, cyclic, or unmappable targets make the follower unavailable for drawing, input, and output reads until the relation becomes valid. Self-targets and targets inside the follower subtree are cyclic. Removing `FollowBounds` restores the authored `Style`. The component leaves that style intact. Attaching `FollowBounds` through the UI installs its View.
 
 Bounds update immediately by default. Add `.with_transition(mirui::anim::SNAPPY)` or pass a `TweenConfig` to animate position and size changes. The first valid placement and recovery from an unavailable target are immediate. Retargeting preserves each axis's displayed position; springs also retain velocity. Rendering and hit testing use the displayed bounds, clipped to the current source viewport. `transition: None` or zero duration switches immediately. Only animated followers allocate motion component storage, prepared when animation is enabled; advancing and retargeting reuse it.
 
@@ -112,7 +112,7 @@ assert!(path.is_empty());
 
 ## Retained navigation stacks {#retained-navigation-stacks}
 
-`NavigationStack` binds a path to a page factory. Its ordinary children are the root page; the factory handles every pushed destination. Register `navigation::view::<Route>()` once per route type, not once per page. Multiple independent navigation areas use separate path instances.
+`NavigationStack` binds a path to a page factory. Its ordinary children form the root page. The factory handles each new destination. `ui!` installs the View for each route type on first use. Multiple independent navigation areas use separate path instances.
 
 <MiruiSnippet recipe="nav-stack" label="NavigationStack" file="recipes.rs" height="220px">
 
@@ -127,7 +127,7 @@ Click `Push Devices →`, then `Inspect #7 →` to push two routes onto `Navigat
 ```rust
 use mirui::prelude::*;
 use mirui::ui::widgets::{Button, Text};
-use mirui::ui::widgets::navigation::{self, CreatePage, NavigationPath, NavigationStack, PageTransition};
+use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, NavigationStack, PageTransition};
 use mirui::anim::SMOOTH;
 
 #[derive(Clone, Copy)]
@@ -195,8 +195,7 @@ fn back(path: model!(NavigationPath<Route>)) -> Entity {
 
 fn main() {
     let mut app = App::headless(320, 240);
-    app.with_default_widgets();
-    app.with_widget(navigation::view::<Route>());
+
     let root = app.spawn_root().id();
     let path = app.add_model(NavigationPath::with_capacity(8)).finish();
     app.compose(root, shell(path.clone()));
@@ -216,7 +215,7 @@ Page creation may allocate, including cloning an owned route payload. Path mutat
 
 ## Pages selected by application state {#pages-selected-by-application-state}
 
-`PageView` follows an application value without keeping a history. Register its View once for each route type, then provide a `CreatePage` callback. The callback returns one newly constructed page root. Equal page values retain the existing subtree; a different value constructs its replacement before retiring the old subtree. Failed construction leaves the displayed page intact and is not retried until the selection or factory changes.
+`PageView` follows an application value without keeping a history. `ui!` installs the View for the route type. Provide a `CreatePage` callback. The callback returns one newly constructed page root. Equal page values retain the existing subtree. When the value changes, the framework constructs a replacement before retiring the old subtree. Failed construction leaves the displayed page intact and is not retried until the selection or factory changes.
 
 <MiruiSnippet recipe="nav-pageview" label="PageView" file="recipes.rs" height="210px">
 
@@ -231,7 +230,7 @@ Click `Overview`, `Metrics`, or `Logs` to switch `session.page()` and drive `Pag
 ```rust
 use mirui::prelude::*;
 use mirui::ui::widgets::Text;
-use mirui::ui::widgets::page_view::{self, CreatePage, PageView};
+use mirui::ui::widgets::page_view::{CreatePage, PageView};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page { Home, Settings }
@@ -265,8 +264,7 @@ fn panel(session: model!(Session)) -> Entity {
 
 fn main() {
     let mut app = App::headless(320, 240);
-    app.with_default_widgets();
-    app.with_widget(page_view::view::<Page>());
+
     let root = app.spawn_root().id();
     let session = app.add_model(Session { page: Page::Home }).finish();
     app.compose(root, panel(session.clone()));
@@ -276,7 +274,7 @@ fn main() {
 }
 ```
 
-`PageView::new(page)` supports non-macro composition. Its `page` field stores `Option<R>`; `None` selects no page, and ordinary DSL field conversion accepts an `R` directly. Routes need `Clone + PartialEq`, not `Default`. Page construction can allocate; an unchanged selection does not clone its route or rebuild its widgets. The factory also accepts the ordinary inline closure and `on CreatePage { ... }` forms.
+When passing `PageView::new(page)` directly to `cx.spawn`, first call `app.with_widget(mirui::ui::widgets::page_view::view::<Route>())` once for that route type. The `page` field stores `Option<R>`. `None` selects no page, and ordinary DSL field conversion accepts an `R` directly. Routes need `Clone + PartialEq`. Page construction can allocate. An unchanged selection does not clone its route or rebuild its widgets. The factory also accepts the ordinary inline closure and `on CreatePage { ... }` forms.
 
 ## Page transitions {#page-transitions}
 

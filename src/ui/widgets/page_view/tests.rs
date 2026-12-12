@@ -50,8 +50,6 @@ type TestApp =
 
 fn setup() -> (TestApp, Entity, SelectionModelHandle) {
     let mut app = App::headless(120, 80);
-    app.with_default_widgets();
-    app.with_widget(view::<Route>());
     let root = app.spawn_root().id();
     let selection = app
         .add_model(SelectionModel {
@@ -140,7 +138,6 @@ fn redirected(selection: model!(SelectionModel)) -> Entity {
 #[test]
 fn factory_mutations_are_reconciled_without_retaining_an_obsolete_page() {
     let mut app = App::headless(120, 80);
-    app.with_default_widgets();
     app.with_widget(view::<Route>());
     let root = app.spawn_root().id();
     let selection = app

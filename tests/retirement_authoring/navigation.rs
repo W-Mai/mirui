@@ -74,7 +74,6 @@ fn stack(path: model!(NavigationPath<Route>), document: model!(Document)) -> Ent
 #[test]
 fn retained_pages_pause_observation_and_release_callbacks_when_retired() {
     let mut app = App::headless(80, 80);
-    app.with_default_widgets();
     app.with_widget(navigation::view::<Route>());
     app.add_resource(Pages::default());
     let root = app.spawn_root().id();
@@ -159,7 +158,6 @@ fn removing_an_animated_container_releases_both_pages_and_the_selection_binding(
         mirui::anim::TweenConfig::new(300, &mirui::anim::ease::OUT_CUBIC).into(),
     ] {
         let mut app = App::headless(80, 80);
-        app.with_default_widgets();
         app.with_widget(page_view::view::<u8>());
         app.add_resource(Pages::default());
         let root = app.spawn_root().id();

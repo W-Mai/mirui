@@ -25,6 +25,11 @@ pub struct NavigationStack<R: Clone + 'static> {
     no_panic = "World::insert skips a dead entity"
 )]
 pub fn insert_navigation_stack<R: Clone + 'static>(world: &mut World, entity: Entity) {
+    if world.is_alive(entity) {
+        navigation_stack::declaration::<R>()
+            .using(view::<R>)
+            .ensure(world);
+    }
     world.insert(entity, NavigationStack::<R>::default());
 }
 

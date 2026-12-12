@@ -178,8 +178,6 @@ type TestApp =
 
 fn setup(initial: usize) -> (TestApp, Entity, super::Path<Route>) {
     let mut app = App::headless(120, 80);
-    app.with_default_widgets();
-    app.with_widget(view::<Route>());
     let root = app.spawn_root().id();
     let path = app.add_model(NavigationPath::with_capacity(3)).finish();
     for id in 0..initial {
@@ -423,7 +421,6 @@ fn reentrant_panel(path: model!(NavigationPath<Route>)) -> Entity {
 #[test]
 fn factory_navigation_retires_obsolete_construction_before_mounting_the_latest_entry() {
     let mut app = App::headless(120, 80);
-    app.with_default_widgets();
     app.with_widget(view::<Route>());
     let root = app.spawn_root().id();
     let path = app.add_model(NavigationPath::with_capacity(3)).finish();

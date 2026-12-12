@@ -234,6 +234,9 @@ fn reconcile<R: Clone + PartialEq + 'static>(world: &mut World, entity: Entity) 
     no_panic = "World::insert skips a dead entity"
 )]
 pub fn insert_page_view<R: Clone + PartialEq + 'static>(world: &mut World, entity: Entity) {
+    if world.is_alive(entity) {
+        page_view::declaration::<R>().using(view::<R>).ensure(world);
+    }
     world.insert(entity, PageView::<R>::default());
 }
 

@@ -33,7 +33,7 @@ fn selection() {
 }
 
 let mut app = App::headless(240, 120);
-app.with_default_widgets();
+
 let root = app.spawn_root().id();
 app.compose(root, selection());
 app.render().unwrap();
@@ -41,7 +41,7 @@ app.render().unwrap();
 
 `with_content(true)` 选取目标扣除已解析内边距后的内容框；`with_outset(value)` 向外扩张映射矩形（负数向内收缩）；`with_offset(x, y)` 在跟随者父容器逻辑坐标系中附加平移偏移。若目标存在旋转，会映射为轴对齐外接矩形而非贴合任意旋转轮廓。
 
-跟随者同时遵循自身祖先裁剪区与目标祖先裁剪区。当目标隐藏、已删除、未挂载、成环或无法映射时，跟随者在关系恢复合法前对绘制、输入与输出读取保持不可用（指向自身或自身子树内的目标均视为成环）。移除 `FollowBounds` 会恢复原本书写的 `Style`，该组件从不覆写原始样式。按需注册控件时使用 `follow_bounds::view()`，或通过 `with_default_widgets()` 自动包含。
+跟随者同时遵循自身祖先裁剪区与目标祖先裁剪区。当目标隐藏、已删除、未挂载、成环或无法映射时，跟随者在关系恢复合法前对绘制、输入与输出读取保持不可用（指向自身或自身子树内的目标均视为成环）。移除 `FollowBounds` 会恢复原本书写的 `Style`，该组件从不覆写原始样式。通过 UI 挂载 `FollowBounds` 时会自动注册它的 View。
 
 默认情况下边界立即更新；加上 `.with_transition(mirui::anim::SNAPPY)` 或传入 `TweenConfig` 即可为位置与尺寸变化启用动画。首次有效定位与从不可用目标恢复时均立即到位。途中切换目标（retargeting）保留各轴当前显示位置，弹簧过渡还会保留当前速度。渲染与命中测试均使用当前显示边界并裁剪至源视口。`transition: None` 或零时长立即切换。仅启用动画的跟随者才在开启动画时分配运动组件存储，后续推进与重定向原地复用。
 
@@ -108,7 +108,7 @@ assert!(path.is_empty());
 
 ## 保留状态的导航栈 (`NavigationStack`) {#retained-navigation-stacks}
 
-`NavigationStack` 将路径绑定到页面工厂：其直接子节点即为根页面，工厂负责构造每个压入目标。每种路由类型只需调用一次 `navigation::view::<Route>()`（无需按页面重复注册）；多个独立导航区使用各自独立的路径实例：
+`NavigationStack` 将路径绑定到页面工厂。直接子节点组成根页面，工厂负责构造新压入的页面。`ui!` 会按路由类型自动安装 View。各导航区使用独立的路径实例。
 
 <MiruiSnippet recipe="nav-stack" label="NavigationStack" file="recipes.rs" height="220px">
 
@@ -123,7 +123,7 @@ assert!(path.is_empty());
 ```rust
 use mirui::prelude::*;
 use mirui::ui::widgets::{Button, Text};
-use mirui::ui::widgets::navigation::{self, CreatePage, NavigationPath, NavigationStack, PageTransition};
+use mirui::ui::widgets::navigation::{CreatePage, NavigationPath, NavigationStack, PageTransition};
 use mirui::anim::SMOOTH;
 
 #[derive(Clone, Copy)]
@@ -191,8 +191,7 @@ fn back(path: model!(NavigationPath<Route>)) -> Entity {
 
 fn main() {
     let mut app = App::headless(320, 240);
-    app.with_default_widgets();
-    app.with_widget(navigation::view::<Route>());
+
     let root = app.spawn_root().id();
     let path = app.add_model(NavigationPath::with_capacity(8)).finish();
     app.compose(root, shell(path.clone()));
@@ -212,7 +211,7 @@ fn main() {
 
 ## 受应用状态直接驱动的单页视图 (`PageView`) {#pages-selected-by-application-state}
 
-`PageView` 直接跟随应用状态值切换页面而不维护历史栈。为每种路由类型注册一次 `page_view::view::<Page>()` 并提供返回新页面根实体的 `CreatePage` 回调：路由值相等时保留现有子树，值变化时先构造新子树再退役旧子树；构造失败保留当前页面，直到选中值或工厂变更前不再重试：
+`PageView` 直接跟随应用状态值切换页面而不维护历史栈。`ui!` 会按路由类型自动安装 View。请提供返回新页面根实体的 `CreatePage` 回调。路由值相等时保留现有子树，值变化时先构造新子树再移除旧子树。构造失败时保留当前页面，待选中值或工厂变更后再试。
 
 <MiruiSnippet recipe="nav-pageview" label="PageView" file="recipes.rs" height="210px">
 
@@ -227,7 +226,7 @@ fn main() {
 ```rust
 use mirui::prelude::*;
 use mirui::ui::widgets::Text;
-use mirui::ui::widgets::page_view::{self, CreatePage, PageView};
+use mirui::ui::widgets::page_view::{CreatePage, PageView};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page { Home, Settings }
@@ -261,8 +260,7 @@ fn panel(session: model!(Session)) -> Entity {
 
 fn main() {
     let mut app = App::headless(320, 240);
-    app.with_default_widgets();
-    app.with_widget(page_view::view::<Page>());
+
     let root = app.spawn_root().id();
     let session = app.add_model(Session { page: Page::Home }).finish();
     app.compose(root, panel(session.clone()));
@@ -272,7 +270,7 @@ fn main() {
 }
 ```
 
-非宏组合可使用 `PageView::new(page)`；其 `page` 字段存储 `Option<R>`（`None` 表示不选页面，DSL 中可直接传入 `R`）。路由类型仅需实现 `Clone + PartialEq`，无需 `Default`。页面构造允许分配，选中值未变时不克隆路由也不重建控件；工厂同样支持内联闭包与 `on CreatePage { ... }` 形式。
+直接把 `PageView::new(page)` 传给 `cx.spawn` 时，需先为该路由类型调用一次 `app.with_widget(mirui::ui::widgets::page_view::view::<Route>())`。其 `page` 字段存储 `Option<R>`（`None` 表示不选页面，DSL 中可直接传入 `R`）。路由类型仅需实现 `Clone + PartialEq`，无需 `Default`。页面构造允许分配，选中值未变时不克隆路由也不重建控件。工厂同样支持内联闭包与 `on CreatePage { ... }` 形式。
 
 ## 页面转场动画 (`PageTransition`) {#page-transitions}
 
