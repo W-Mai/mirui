@@ -465,6 +465,8 @@ fn source_regions_preserve_padded_geometry_and_warm_reads_do_not_allocate() {
         ));
         assert_eq!(before, control.reads.get());
         let area = Region::new(3, 13, 7, 4).unwrap();
+        assert!(texture.pixels_in(area).unwrap().is_none());
+        assert_eq!(before, control.reads.get());
         let read = region(&texture, area).unwrap();
         for y in area.y()..area.bottom() {
             for x in area.x()..area.right() {
@@ -490,7 +492,10 @@ fn source_regions_preserve_padded_geometry_and_warm_reads_do_not_allocate() {
         let before = control.reads.get();
         let allocations = tracking_allocator::tracked_allocations(|| {
             for _ in 0..8 {
-                let subset = region(&texture, Region::new(4, 14, 2, 2).unwrap()).unwrap();
+                let area = Region::new(4, 14, 2, 2).unwrap();
+                let cached = texture.pixels_in(area).unwrap().unwrap();
+                let subset = region(&texture, area).unwrap();
+                assert_eq!(cached.get_pixel(4, 14), subset.get_pixel(4, 14));
                 assert_eq!(subset.get_pixel(4, 14), read.get_pixel(4, 14));
             }
         });

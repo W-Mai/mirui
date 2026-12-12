@@ -280,7 +280,19 @@ struct IndexedPixels {
     palette: Handle<CachedPixels>,
 }
 
+// Only a decoded source should keep the regional reader and its codecs
+// reachable from the renderer. Static and mapped textures never construct one.
+struct RegionReader {
+    cached: fn(&DecodedTexture, Region) -> Result<Option<TexturePixels<'static>>, RenderError>,
+    poll: fn(
+        &DecodedTexture,
+        Region,
+        &mut Context<'_>,
+    ) -> Poll<Result<TexturePixels<'static>, RenderError>>,
+}
+
 pub(super) struct DecodedTexture {
+    reader: &'static RegionReader,
     state: State<ReadState>,
     pool: Pool,
     source: u64,
@@ -319,6 +331,10 @@ impl DecodedTexture {
         };
         Ok(Texture::from_layout(
             TexBuf::Decoded(Box::new(Self {
+                reader: &RegionReader {
+                    cached: Self::cached_region,
+                    poll: Self::poll_source,
+                },
                 state: State::new(ReadState {
                     source,
                     pending: None,
@@ -359,6 +375,10 @@ impl DecodedTexture {
         &self,
         region: Region,
     ) -> Result<Option<TexturePixels<'static>>, RenderError> {
+        (self.reader.cached)(self, region)
+    }
+
+    fn cached_region(&self, region: Region) -> Result<Option<TexturePixels<'static>>, RenderError> {
         self.pool
             .try_with(|pool| {
                 pool.view(
@@ -371,6 +391,14 @@ impl DecodedTexture {
     }
 
     pub(super) fn poll_pixels_in(
+        &self,
+        region: Region,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<TexturePixels<'static>, RenderError>> {
+        (self.reader.poll)(self, region, cx)
+    }
+
+    fn poll_source(
         &self,
         region: Region,
         cx: &mut Context<'_>,
