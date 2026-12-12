@@ -958,7 +958,7 @@ pub(crate) fn try_collect_dirty_regions_into(
     use ui::dirty::Dirty;
     let mut has_layout_dirty = ui::dirty::has_visible_dirty::<Dirty>(world, root);
     let has_visual_dirty = ui::dirty::has_visible_dirty::<ui::dirty::VisualDirty>(world, root);
-    if !has_layout_dirty && has_visual_dirty && ui::widgets::lazy_list::reconcile(world) {
+    if !has_layout_dirty && has_visual_dirty && ui::view::ViewRegistry::update_layout(world) {
         crate::core::reactive::flush_signal_dirty(world);
         ui::view::ViewRegistry::invalidate_queries(world);
         has_layout_dirty = true;

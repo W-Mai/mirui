@@ -3189,3 +3189,25 @@ fn dynamic_views_observe_queries_and_models_and_tear_down_on_remove() {
     assert!(!app.world.has::<VisualDirty>(b));
     HOLDER_KEY.with(|k| k.set(None));
 }
+
+#[test]
+fn layout_updates_run_in_order_even_if_the_first_changes_geometry() {
+    let mut app = crate::app::App::headless(8, 8);
+    app.add_resource(Vec::<u8>::new());
+    app.with_widget(
+        make_view("first", 50).with_layout_update::<crate::ui::Style>(|world| {
+            world.resource_mut::<Vec<u8>>().unwrap().push(1);
+            true
+        }),
+    );
+    app.with_widget(
+        make_view("second", 50).with_layout_update::<crate::ui::Style>(|world| {
+            world.resource_mut::<Vec<u8>>().unwrap().push(2);
+            false
+        }),
+    );
+    app.spawn_root().id();
+    assert!(ViewRegistry::has_layout_updates(&app.world));
+    assert!(ViewRegistry::update_layout(&mut app.world));
+    assert_eq!(app.world.resource::<Vec<u8>>().unwrap(), &[1, 2]);
+}

@@ -8,6 +8,7 @@ use crate::ui::{self, Style, outputs::relations::OutputRelations};
 
 #[derive(Default)]
 pub struct ViewRegistry {
+    layout_updates: Option<Rc<Vec<super::LayoutUpdate>>>,
     pub(super) views: Vec<View>,
     input_attach_plan: Option<Rc<Vec<crate::ui::lifecycle::InputAttach>>>,
     prepared_layout_plan: Option<Rc<Vec<ui::prepared_layout::RegisteredLayout>>>,
@@ -345,6 +346,29 @@ impl ViewRegistry {
         reg
     }
 
+    pub(crate) fn has_layout_updates(world: &World) -> bool {
+        world
+            .resource::<Self>()
+            .and_then(|registry| registry.layout_updates.as_deref())
+            .is_some_and(|plan| plan.iter().any(|entry| (entry.active)(world)))
+    }
+
+    // Updating a list may construct more widgets and extend this plan.
+    // Visit a stable snapshot and pick up new participants on the next pass.
+    pub(crate) fn update_layout(world: &mut World) -> bool {
+        let Some(plan) = world
+            .resource::<Self>()
+            .and_then(|registry| registry.layout_updates.clone())
+        else {
+            return false;
+        };
+        let mut changed = false;
+        for entry in plan.iter() {
+            changed |= (entry.update)(world);
+        }
+        changed
+    }
+
     /// Add a View descriptor in registration order and index its optional
     /// paint hook independently by paint priority. Returns its registration
     /// id, which [`Self::remove`] takes.
@@ -366,6 +390,12 @@ impl ViewRegistry {
             .checked_add(1)
             .expect("View registration identity exhausted");
         let index = self.views.len();
+        if let Some(update) = view.definition.layout_update {
+            let plan = self
+                .layout_updates
+                .get_or_insert_with(|| Rc::new(Vec::new()));
+            Rc::make_mut(plan).push(update);
+        }
         let paint_priority = view.priority();
         if let Some(hook) = crate::ui::lifecycle::InputAttach::for_view(&view) {
             let plan = self
@@ -415,7 +445,7 @@ impl ViewRegistry {
                 assert!(
                     definition.auto_attach.is_none()
                         && definition.input.is_none()
-                        && definition.reconcile.is_none()
+                        && definition.reconcile.is_none() && definition.layout_update.is_none()
                         && definition.retire.is_none()
                         && definition.prepared_layout.is_none()
                         && definition.output_dependencies.is_empty(),

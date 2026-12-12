@@ -279,7 +279,14 @@ pub struct View<Systems = &'static [crate::ecs::System]> {
     systems: Systems,
 }
 
+#[derive(Clone, Copy)]
+struct LayoutUpdate {
+    active: fn(&World) -> bool,
+    update: fn(&mut World) -> bool,
+}
+
 struct ViewDefinition {
+    layout_update: Option<LayoutUpdate>,
     name: &'static str,
     paint: Option<ViewPaint>,
     auto_attach: Option<crate::input::event::view_attach::Attachment>,
@@ -328,6 +335,7 @@ impl View {
         };
         Self {
             definition: ViewDefinition {
+                layout_update: None,
                 name: descriptor.name,
                 paint,
                 auto_attach: descriptor.attach.map(Into::into),
@@ -438,6 +446,21 @@ impl<Systems> View<Systems> {
     ) -> Self {
         self.definition.prepared_layout =
             Some(&const { super::prepared_layout::LayoutHook::new::<P>() });
+        self
+    }
+
+    pub(crate) fn with_layout_update<C: crate::ecs::Component>(
+        mut self,
+        update: fn(&mut World) -> bool,
+    ) -> Self {
+        self.definition.layout_update = Some(LayoutUpdate {
+            active: |world| {
+                world
+                    .storage::<C>()
+                    .is_some_and(|values| !values.is_empty())
+            },
+            update,
+        });
         self
     }
 

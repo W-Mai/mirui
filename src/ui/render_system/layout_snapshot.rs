@@ -884,12 +884,7 @@ pub(super) fn reconcile_layout_snapshot(
         .map_or(0, |storage| storage.len())
         + crate::input::event::runtime::size_observer_count(world)
         + ui::view::ViewRegistry::prepared_layout_count(world);
-    let update_budget = if world
-        .query::<ui::widgets::LazyList>()
-        .iter()
-        .next()
-        .is_some()
-    {
+    let update_budget = if ViewRegistry::has_layout_updates(world) {
         MAX_LAYOUT_BINDING_UPDATES
     } else {
         binding_count
@@ -958,7 +953,7 @@ pub(super) fn reconcile_layout_snapshot(
         let mut changed =
             participated.changed() | ui::layout_binding::apply_layout_bindings(world, invoke);
         if invoke {
-            changed |= ui::widgets::lazy_list::reconcile(world);
+            changed |= ui::view::ViewRegistry::update_layout(world);
         }
         if let Some(sizes) = sizes {
             changed |= sizes.changed;
@@ -1090,7 +1085,7 @@ pub(crate) fn prepare_input_geometry(
     ui::view::ViewRegistry::invalidate_queries(world);
     let (width, height) = viewport.logical_size();
     let (_, visual_changed) = hit_test::geometry_changes(world);
-    if visual_changed && ui::widgets::lazy_list::reconcile(world) {
+    if visual_changed && ui::view::ViewRegistry::update_layout(world) {
         ui::flush_bindings(world);
         ui::view::ViewRegistry::invalidate_queries(world);
     }
