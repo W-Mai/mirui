@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- ESP32-C3 builds with `--cfg mirui_esp32c3` and debug assertions disabled place the shared ECS component and resource lookups in instruction RAM.
+
 ## [0.61.2] - 2026-12-12
 
 ### Added

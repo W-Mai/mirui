@@ -893,3 +893,14 @@ impl AudioSink for I2sAudioSink {
 | **[`esp32c3-animation`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-animation)** | ESP32-C3 Super Mini + ST7735S `128×128` SPI 屏（`SCK=GPIO5`、`SDA=GPIO4`、`CS=GPIO6`、`DC=GPIO7`、`RST=GPIO3`、`LED=GPIO2`） | 全量画廊演示、`RGB565Swapped` 26 MHz SPI 局部脏区刷新（可达 160 FPS），以及 Espressif QEMU 串口离屏帧校验（`esp-test-offscreen`）。 |
 | **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)** | ESP32-C3 Super Mini + ST7735S + BLE 射频（`esp-radio` + `trouble-host`） | 基于 Embassy 异步运行时的浏览器 BLE GATT 曲谱下发，与 `128×128` 屏上的节拍同步和弦提词 UI 并行运行。 |
 | **[`nuttx_demo`](https://github.com/W-Mai/mirui-examples/tree/main/examples/nuttx_demo)** | Apache NuttX `rv-virt:fb`（QEMU `virtio-gpu`） | 通过 `nuttx` 后端特性接入 POSIX `/dev/fb0`（支持 `RGB565` / `RGBA8888`）、触控与键盘轮询以及局部刷新。 |
+
+### ESP32-C3 指令 RAM {#esp32c3-iram}
+
+使用 esp-hal 的 ESP32-C3 工程在目标的 `.cargo/config.toml` 中标明板型。已有 `rustflags` 时保留原参数，追加最后两项即可。
+
+```toml
+[target.riscv32imc-unknown-none-elf]
+rustflags = ["-C", "link-arg=-Tlinkall.x", "--cfg", "mirui_esp32c3"]
+```
+
+关闭调试断言时，mirui 将四个共用的 ECS 组件和资源查询函数放入 esp-hal 的 `.rwtext` 段。实际大小取决于构建配置。C3 的指令与数据共享片上 RAM，请检查链接后的栈预留，并在实际负载下测量栈用量。去掉板型标记即可沿用普通代码布局。其他芯片也可能使用相同的 Rust 目标三元组。

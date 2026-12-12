@@ -13,6 +13,9 @@ keywords = ["ui", "gui", "ecs", "embedded", "no-std"]
 categories = ["gui", "embedded"]
 rust-version = "1.85"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(mirui_esp32c3)'] }
+
 [workspace]
 members = [".", "xtask", "mirui-schema", "miril", "mirui-macros", "mirx", "mirvm", "mircc", "gallery", "gallery/web", "gallery/pixel-flight", "gallery/flux-run", "gallery/continuum", "extensions/sprite-stack", "extensions/live", "docs/examples/first-app", "docs/examples/mirvm-playground"]
 

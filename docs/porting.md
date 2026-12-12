@@ -893,3 +893,14 @@ Complete board bring-up implementations live in [`W-Mai/mirui-examples`](https:/
 | **[`esp32c3-animation`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-animation)** | ESP32-C3 Super Mini + ST7735S `128×128` SPI TFT (`SCK=GPIO5`, `SDA=GPIO4`, `CS=GPIO6`, `DC=GPIO7`, `RST=GPIO3`, `LED=GPIO2`) | Full gallery demos, `RGB565Swapped` partial SPI flushes (up to 160 FPS dirty refresh at 26 MHz SPI), and an Espressif QEMU UART offscreen diagnostic (`esp-test-offscreen`). |
 | **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)** | ESP32-C3 Super Mini + ST7735S + BLE radio (`esp-radio` + `trouble-host`) | Async Embassy runtime combining BLE GATT song uploads from a browser controller with real-time beat-aligned chord prompting on a `128×128` TFT. |
 | **[`nuttx_demo`](https://github.com/W-Mai/mirui-examples/tree/main/examples/nuttx_demo)** | Apache NuttX `rv-virt:fb` (QEMU `virtio-gpu`) | POSIX `/dev/fb0` framebuffer (`RGB565` / `RGBA8888`), touch + keyboard event polling, and partial refresh via the `nuttx` backend feature. |
+
+### ESP32-C3 instruction RAM {#esp32c3-iram}
+
+For ESP32-C3 boards using esp-hal, identify the board in the target's `.cargo/config.toml`. The entry below keeps the standard linker script. Merge the last two arguments into any existing target flags.
+
+```toml
+[target.riscv32imc-unknown-none-elf]
+rustflags = ["-C", "link-arg=-Tlinkall.x", "--cfg", "mirui_esp32c3"]
+```
+
+With debug assertions disabled, mirui places four shared ECS component and resource lookup functions in esp-hal's `.rwtext` section. Their size depends on the build. Check the linked stack reservation and measure stack use under load, since instruction RAM shares space with data on this chip. Omit the board flag to keep the normal code placement. Other boards can use the same Rust target triple.
