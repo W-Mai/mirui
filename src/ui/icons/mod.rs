@@ -190,15 +190,16 @@ macro_rules! builtin_icon_fragment {
                 ],
                 fns: &[],
             };
-            fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
-                const {
-                    &[
-                        $(
-                            read_builtin_icon::<A, { IconId::$id as u8 }> as crate::api::Thunk<A>,
-                        )+
-                    ]
-                }
-            }
+        }
+
+        impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A>
+            for __native_const_BUILTIN_ICONS
+        {
+            const THUNKS: &'static [crate::api::Thunk<A>] = &[
+                $(
+                    read_builtin_icon::<A, { IconId::$id as u8 }> as crate::api::Thunk<A>,
+                )+
+            ];
         }
     };
 }

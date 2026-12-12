@@ -239,9 +239,10 @@ impl NativeFragment for __native_type_DrawCommand {
         // The native command is `Clone + Copy`; typed code copies it.
         derives: Derives::COPY,
     };
-    fn thunks<A: NativeAbi>() -> &'static [Thunk<A>] {
-        &[]
-    }
+}
+
+impl<A: NativeAbi> crate::api::__private::NativeThunks<A> for __native_type_DrawCommand {
+    const THUNKS: &'static [Thunk<A>] = &[];
 }
 
 #[doc(hidden)]
@@ -251,9 +252,10 @@ pub struct __native_derived_DrawCommand(());
 impl NativeFragment for __native_derived_DrawCommand {
     type Desc = &'static [ImplDesc];
     const DESC: &'static [ImplDesc] = &[];
-    fn thunks<A: NativeAbi>() -> &'static [Thunk<A>] {
-        &[]
-    }
+}
+
+impl<A: NativeAbi> crate::api::__private::NativeThunks<A> for __native_derived_DrawCommand {
+    const THUNKS: &'static [Thunk<A>] = &[];
 }
 
 /// The largest value a reference field of a command refers to.

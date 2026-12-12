@@ -2,6 +2,9 @@
 //! thunk table: the `mirui` description, a minimal extension exercising every
 //! capability kind, namespace isolation, and fingerprint checks at load.
 
+#[path = "../../tests/support/tracking_allocator.rs"]
+mod tracking_allocator;
+
 use mirui::api::{ApiCatalog, CallableRef, Caps, NativeApi};
 use mirui::ecs::World;
 use mirui::types::{Color, Fixed};
@@ -569,6 +572,46 @@ fn call(registry: &NativeRegistry, index: u32, args: &[Val], out_len: usize) -> 
         .call(index, &mut NativeCx::pure(), args, &mut out)
         .unwrap();
     out
+}
+
+mirui::native_manifest! {
+    Empty;
+    namespace = "empty";
+}
+
+#[test]
+fn generated_thunk_tables_need_no_heap_and_share_indices_with_owned_tables() {
+    use mirvm::native::VmAbi;
+
+    let allocations = tracking_allocator::tracked_allocations(|| {
+        std::hint::black_box(mirui::api::Mirui::thunks::<VmAbi>());
+        std::hint::black_box(ext_a::ExtA::thunks::<VmAbi>());
+        assert!(Empty::thunks::<VmAbi>().is_empty());
+    });
+    assert_eq!(allocations, 0);
+
+    let mut registry = NativeRegistry::new();
+    registry.register::<ext_a::ExtA>().unwrap();
+    registry.register::<Empty>().unwrap();
+    let owned = ext_b::ExtB::thunks::<VmAbi>().to_vec();
+    registry
+        .register_parts(ext_b::ExtB::description(), owned)
+        .unwrap();
+    registry.register::<mirui::api::Mirui>().unwrap();
+    let first = ext_a::ExtA::description().callable_count() as u32;
+    let second = first + ext_b::ExtB::description().callable_count() as u32;
+    let end = second + mirui::api::Mirui::description().callable_count() as u32;
+    assert_eq!(link(&registry, "ext_b", 0), first);
+    assert_eq!(link(&registry, "mirui", 0), second);
+    assert!(registry.thunk(end - 1).is_some());
+    assert!(registry.thunk(end).is_none());
+    assert!(registry.thunk(u32::MAX).is_none());
+    let dot = registry.find_fn("ext_b", "ext_b::dot").unwrap().id.unwrap();
+    let inputs = [Val::i32(3), Val::i32(5), Val::i32(2), Val::i32(7)];
+    assert_eq!(
+        call(&registry, link(&registry, "ext_b", dot), &inputs, 1),
+        [Val::i32(11)]
+    );
 }
 
 #[test]

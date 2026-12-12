@@ -992,8 +992,12 @@ macro_rules! prop_set_commands {
                     },
                 )+
             ];
+        }
 
-            fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
+        impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A>
+            for __native_commands_prop_set
+        {
+            const THUNKS: &'static [crate::api::Thunk<A>] = {
                 fn set_thunk<P, A>(
                     cx: &mut A::Cx<'_>,
                     args: &[A::Slot],
@@ -1017,7 +1021,7 @@ macro_rules! prop_set_commands {
                 }
 
                 &[$(set_thunk::<prop::$prop, A>),+]
-            }
+            };
         }
     };
 }

@@ -1793,7 +1793,7 @@ fn fragment(
     fragment_with(marker, generics, desc_ty, desc, thunks, TokenStream::new())
 }
 
-/// [`fragment`] with extra items in the `NativeFragment` impl.
+/// [`fragment`] with extra items in the `NativeThunks` impl.
 fn fragment_with(
     marker: &Ident,
     generics: &syn::Generics,
@@ -1810,6 +1810,11 @@ fn fragment_with(
         quote!(::core::marker::PhantomData<fn() -> (#(#type_params,)*)>)
     };
     let (impl_g, ty_g, where_g) = generics.split_for_impl();
+    let mut abi_generics = generics.clone();
+    abi_generics
+        .params
+        .push(syn::parse_quote!(__A: #p::NativeAbi));
+    let (abi_impl, _, _) = abi_generics.split_for_impl();
     let thunk_items = thunks
         .iter()
         .map(|(ident, body)| thunk_fn(ident, body.clone()));
@@ -1829,9 +1834,10 @@ fn fragment_with(
         impl #impl_g #p::NativeFragment for #marker #ty_g #where_g {
             type Desc = #desc_ty;
             const DESC: Self::Desc = #desc;
-            fn thunks<__A: #p::NativeAbi>() -> &'static [#p::Thunk<__A>] {
-                const { &[#(#thunk_refs),*] }
-            }
+        }
+
+        impl #abi_impl #p::__private::NativeThunks<__A> for #marker #ty_g #where_g {
+            const THUNKS: &'static [#p::Thunk<__A>] = &[#(#thunk_refs),*];
             #extra
         }
     }
@@ -3898,12 +3904,8 @@ fn component_fragment(
             quote!(<#b as #p::NativeFragment>::DESC.ctor),
             quote!(<#b as #p::NativeFragment>::DESC.builders),
             quote! {
-                fn push_thunks<__A: #p::NativeAbi>(
-                    out: &mut ::mirui::__alloc::vec::Vec<#p::Thunk<__A>>,
-                ) {
-                    <#b as #p::NativeFragment>::push_thunks::<__A>(out);
-                    out.extend_from_slice(Self::thunks::<__A>());
-                }
+                const PREFIX: &'static [#p::Thunk<__A>] =
+                    <#b as #p::__private::NativeThunks<__A>>::THUNKS;
             },
         )
     } else {
@@ -4427,10 +4429,15 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     fn description() -> &'static #p::ApiDescription {
                         &DESC
                     }
-                    fn thunks<__A: #p::NativeAbi>() -> ::mirui::__alloc::vec::Vec<#p::Thunk<__A>> {
-                        let mut out = ::mirui::__alloc::vec::Vec::new();
-                        #(<#order as #p::NativeFragment>::push_thunks::<__A>(&mut out);)*
-                        out
+                    fn thunks<__A: #p::NativeAbi>() -> &'static [#p::Thunk<__A>] {
+                        const {
+                            &#p::__private::join_thunks::<__A, { DESC.callable_count() }>(&[
+                                #(
+                                    <#order as #p::__private::NativeThunks<__A>>::PREFIX,
+                                    <#order as #p::__private::NativeThunks<__A>>::THUNKS,
+                                )*
+                            ])
+                        }
                     }
                     fn module_assets() -> &'static [#p::ModuleAssetVtable] {
                         const { &[#(#p::module_asset_vtable::<#assets>()),*] }
@@ -4529,9 +4536,12 @@ fn deferred_fragment_with_bounds(
         impl<__G: 'static> #p::NativeFragment for #marker<__G> where #(#preds,)* {
             type Desc = #desc_ty;
             const DESC: Self::Desc = #desc;
-            fn thunks<__A: #p::NativeAbi>() -> &'static [#p::Thunk<__A>] {
-                const { &[#(#thunk_refs),*] }
-            }
+        }
+
+        impl<__G: 'static, __A: #p::NativeAbi> #p::__private::NativeThunks<__A>
+            for #marker<__G> where #(#preds,)*
+        {
+            const THUNKS: &'static [#p::Thunk<__A>] = &[#(#thunk_refs),*];
         }
     }
 }

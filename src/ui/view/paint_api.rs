@@ -310,24 +310,22 @@ impl NativeFragment for __native_impl_PaintCtx {
             ),
         ],
     };
+}
 
-    fn thunks<A: NativeAbi>() -> &'static [Thunk<A>] {
-        const {
-            &[
-                Self::rect::<A> as Thunk<A>,
-                Self::clip::<A>,
-                Self::transform::<A>,
-                Self::quad::<A>,
-                Self::state::<A>,
-                Self::output_scale::<A>,
-                Self::background_handled::<A>,
-                Self::request_frame::<A>,
-                Self::set_background_handled::<A>,
-                Self::style::<A>,
-                Self::draw::<A>,
-                Self::draw_clipped::<A>,
-                Self::with_clip_path::<A>,
-            ]
-        }
-    }
+impl<A: NativeAbi> crate::api::__private::NativeThunks<A> for __native_impl_PaintCtx {
+    const THUNKS: &'static [Thunk<A>] = &[
+        Self::rect::<A> as Thunk<A>,
+        Self::clip::<A>,
+        Self::transform::<A>,
+        Self::quad::<A>,
+        Self::state::<A>,
+        Self::output_scale::<A>,
+        Self::background_handled::<A>,
+        Self::request_frame::<A>,
+        Self::set_background_handled::<A>,
+        Self::style::<A>,
+        Self::draw::<A>,
+        Self::draw_clipped::<A>,
+        Self::with_clip_path::<A>,
+    ];
 }

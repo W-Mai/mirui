@@ -7,6 +7,7 @@
 //! interpreter hands them a [`NativeCx`] carrying exactly the World access the
 //! callable's capability bits allow.
 
+use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1222,6 +1223,11 @@ impl NativeRange {
     }
 }
 
+struct NativeTable {
+    range: NativeRange,
+    thunks: Cow<'static, [NativeThunk]>,
+}
+
 pub(crate) enum DependencyMismatch {
     Missing,
     Definition(u64),
@@ -1235,10 +1241,8 @@ pub(crate) enum DependencyMismatch {
 #[derive(Default)]
 pub struct NativeRegistry {
     descriptions: Vec<&'static ApiDescription>,
-    // One range per description, in registration order. Keep the checked
-    // callable count so linking never walks a description's methods again.
-    ranges: Vec<NativeRange>,
-    thunks: Vec<NativeThunk>,
+    // Generated tables stay in flash even with multiple namespaces.
+    tables: Vec<NativeTable>,
     /// What each callable needs from the World, by thunk index.
     accesses: Vec<crate::Access>,
     /// Capability bits declared by each callable that require an upfront check
@@ -1271,13 +1275,21 @@ impl NativeRegistry {
 
     /// Register the description and thunks a `native_manifest!` produced.
     pub fn register<N: NativeApi>(&mut self) -> Result<(), NativeLinkError> {
-        self.register_parts(N::description(), N::thunks::<VmAbi>())
+        self.register_table(N::description(), Cow::Borrowed(N::thunks::<VmAbi>()))
     }
 
     pub fn register_parts(
         &mut self,
         desc: &'static ApiDescription,
         thunks: Vec<NativeThunk>,
+    ) -> Result<(), NativeLinkError> {
+        self.register_table(desc, Cow::Owned(thunks))
+    }
+
+    fn register_table(
+        &mut self,
+        desc: &'static ApiDescription,
+        thunks: Cow<'static, [NativeThunk]>,
     ) -> Result<(), NativeLinkError> {
         use alloc::string::ToString;
         if self
@@ -1300,7 +1312,10 @@ impl NativeRegistry {
                 thunks: thunks.len(),
             });
         }
-        let base = self.thunks.len() as u32;
+        let base = self
+            .tables
+            .last()
+            .map_or(0, |last| last.range.base + last.range.count);
         for (id, callable) in desc.callables() {
             if let mirui_schema::api::CallableRef::ComponentQuery(_) = callable {
                 let mut cx = NativeCx::pure();
@@ -1312,7 +1327,6 @@ impl NativeRegistry {
                 }
             }
         }
-        self.thunks.extend(thunks);
         self.accesses
             .extend(desc.callables().map(|(_, callable)| access(callable)));
         self.required_caps.extend(
@@ -1338,9 +1352,12 @@ impl NativeRegistry {
                 )
             }));
         self.descriptions.push(desc);
-        self.ranges.push(NativeRange {
-            base,
-            count: callables as u32,
+        self.tables.push(NativeTable {
+            range: NativeRange {
+                base,
+                count: callables as u32,
+            },
+            thunks,
         });
         Ok(())
     }
@@ -1366,7 +1383,7 @@ impl NativeRegistry {
                 .enumerate()
                 .find(|(_, desc)| desc.namespace == dep.namespace)
                 .ok_or(DependencyMismatch::Missing)?;
-            (self.ranges[index], desc.version, desc.fingerprint)
+            (self.tables[index].range, desc.version, desc.fingerprint)
         };
         if version != dep.version || fingerprint != dep.fingerprint {
             return Err(DependencyMismatch::Definition(fingerprint));
@@ -1461,7 +1478,10 @@ impl NativeRegistry {
     }
 
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {
-        self.thunks.get(index as usize).copied()
+        self.tables.iter().find_map(|table| {
+            let local = index.checked_sub(table.range.base)?;
+            table.thunks.get(local as usize).copied()
+        })
     }
 
     /// Call the thunk at a linked runtime index.

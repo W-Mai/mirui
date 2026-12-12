@@ -124,7 +124,8 @@ pub const fn module_asset_vtable<A: ModuleAsset>() -> ModuleAssetVtable {
 /// order. Implemented by [`native_manifest!`](crate::native_manifest).
 pub trait NativeApi {
     fn description() -> &'static ApiDescription;
-    fn thunks<A: NativeAbi>() -> alloc::vec::Vec<Thunk<A>>;
+    /// Shared by every runtime using this ABI. Indexed by local callable ID.
+    fn thunks<A: NativeAbi>() -> &'static [Thunk<A>];
     fn module_assets() -> &'static [ModuleAssetVtable] {
         &[]
     }
@@ -166,6 +167,7 @@ pub fn write_description_file<N: NativeApi>(
 
 #[doc(hidden)]
 pub mod __private {
+    pub use super::abi::{NativeThunks, join_thunks};
     pub use super::fmt::{FmtValue, format_spec};
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};

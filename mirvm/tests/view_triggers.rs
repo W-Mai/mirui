@@ -180,7 +180,7 @@ fn test_paint_id(name: &str) -> u16 {
 fn install_vm_with_test_paint(app: &mut TestApp) {
     let mut rt = VmRuntime::new();
     let desc = paint_ext::TestPaint::description();
-    let mut thunks: Vec<NativeThunk> = paint_ext::TestPaint::thunks::<VmAbi>();
+    let mut thunks: Vec<NativeThunk> = paint_ext::TestPaint::thunks::<VmAbi>().to_vec();
     thunks[usize::from(test_paint_id("draw_level"))] = thunk_draw_level;
     thunks[usize::from(test_paint_id("draw_alt"))] = thunk_draw_alt;
     thunks[usize::from(test_paint_id("draw_logged"))] = thunk_draw_logged;

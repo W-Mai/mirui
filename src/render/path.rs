@@ -95,9 +95,11 @@ impl crate::api::NativeFragment for __native_impl_Path {
             erased: &[],
         }],
     };
-    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
-        const { &[Self::from_static::<A> as crate::api::Thunk<A>] }
-    }
+}
+
+impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A> for __native_impl_Path {
+    const THUNKS: &'static [crate::api::Thunk<A>] =
+        &[Self::from_static::<A> as crate::api::Thunk<A>];
 }
 
 #[mirui::native(name = "Path_methods")]

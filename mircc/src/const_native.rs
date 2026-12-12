@@ -224,7 +224,7 @@ fn val(r: RawSlot) -> Val {
     }
 }
 
-type LinkedThunks = (&'static str, Vec<Thunk<ConstAbi>>);
+type LinkedThunks = (&'static str, &'static [Thunk<ConstAbi>]);
 
 struct NsIndex {
     desc: &'static ApiDescription,

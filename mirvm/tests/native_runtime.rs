@@ -223,7 +223,7 @@ fn take_calls() -> Vec<Result<i32, Trap>> {
 
 fn runtime(limits: VmLimits) -> VmRuntime {
     let mut rt = VmRuntime::new().with_vm_limits(limits);
-    let mut thunks: Vec<NativeThunk> = VmRt::thunks::<VmAbi>();
+    let mut thunks: Vec<NativeThunk> = VmRt::thunks::<VmAbi>().to_vec();
     thunks[usize::from(local_id("tap_x"))] = read_tap_x;
     thunks[usize::from(local_id("repeat"))] = repeat;
     rt.registry

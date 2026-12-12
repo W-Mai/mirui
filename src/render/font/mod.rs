@@ -1254,10 +1254,13 @@ impl crate::api::NativeFragment for __native_resource_FontManagerMirror {
         writable: false,
         notify: false,
     };
+}
 
-    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
-        const { &[Self::get::<A> as crate::api::Thunk<A>, Self::try_get::<A>] }
-    }
+impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A>
+    for __native_resource_FontManagerMirror
+{
+    const THUNKS: &'static [crate::api::Thunk<A>] =
+        &[Self::get::<A> as crate::api::Thunk<A>, Self::try_get::<A>];
 }
 
 #[doc(hidden)]
@@ -1571,23 +1574,23 @@ impl crate::api::NativeFragment for __native_impl_FontManagerMirror {
             },
         ],
     };
+}
 
-    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
-        const {
-            &[
-                Self::resolve::<A> as crate::api::Thunk<A>,
-                Self::resident::<A>,
-                Self::prefetch::<A>,
-                Self::is_failed::<A>,
-                Self::clear_failed::<A>,
-                Self::clear_all_failed::<A>,
-                Self::add_static::<A>,
-                Self::add_resident::<A>,
-                Self::set_fallback::<A>,
-                Self::remove_token::<A>,
-            ]
-        }
-    }
+impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A>
+    for __native_impl_FontManagerMirror
+{
+    const THUNKS: &'static [crate::api::Thunk<A>] = &[
+        Self::resolve::<A> as crate::api::Thunk<A>,
+        Self::resident::<A>,
+        Self::prefetch::<A>,
+        Self::is_failed::<A>,
+        Self::clear_failed::<A>,
+        Self::clear_all_failed::<A>,
+        Self::add_static::<A>,
+        Self::add_resident::<A>,
+        Self::set_fallback::<A>,
+        Self::remove_token::<A>,
+    ];
 }
 
 /// Native description for `Handle<Font>::get` and `AsRef<Font>::as_ref`.
@@ -1627,10 +1630,12 @@ impl crate::api::NativeFragment for __native_impl_Handle_Font_get {
             erased: &[],
         }],
     };
+}
 
-    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
-        const { &[Self::get::<A> as crate::api::Thunk<A>] }
-    }
+impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A>
+    for __native_impl_Handle_Font_get
+{
+    const THUNKS: &'static [crate::api::Thunk<A>] = &[Self::get::<A> as crate::api::Thunk<A>];
 }
 
 #[doc(hidden)]
@@ -1653,10 +1658,13 @@ impl crate::api::NativeFragment for __native_impl_AsRef_for_Handle_Font {
             erased: &[],
         }],
     };
+}
 
-    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
-        const { &[__native_impl_Handle_Font_get::get::<A> as crate::api::Thunk<A>] }
-    }
+impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A>
+    for __native_impl_AsRef_for_Handle_Font
+{
+    const THUNKS: &'static [crate::api::Thunk<A>] =
+        &[__native_impl_Handle_Font_get::get::<A> as crate::api::Thunk<A>];
 }
 
 /// Build the default font manager: an unbounded-budget

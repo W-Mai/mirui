@@ -226,8 +226,8 @@ fn const_rejects_static_reads_and_non_pure_framework_calls() {
             &DESC
         }
 
-        fn thunks<A: NativeAbi>() -> Vec<Thunk<A>> {
-            vec![dummy_world_fn::<A> as Thunk<A>]
+        fn thunks<A: NativeAbi>() -> &'static [Thunk<A>] {
+            const { &[dummy_world_fn::<A> as Thunk<A>] }
         }
     }
 

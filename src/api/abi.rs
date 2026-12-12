@@ -476,18 +476,44 @@ pub type Thunk<A> = for<'w> fn(
     &mut [<A as NativeAbi>::Slot],
 ) -> Result<(), <A as NativeAbi>::Trap>;
 
-/// What one annotated item contributes to its crate's description: a
-/// description entry and its thunks in callable order.
+/// Description contributed by one annotated item, independent of the VM ABI.
 pub trait NativeFragment {
     type Desc: Copy + 'static;
     const DESC: Self::Desc;
-    fn thunks<A: NativeAbi>() -> &'static [Thunk<A>];
+}
 
-    /// Append this fragment's thunks in callable order; a fragment that
-    /// interleaves another fragment's thunks overrides this.
-    fn push_thunks<A: NativeAbi>(out: &mut alloc::vec::Vec<Thunk<A>>) {
-        out.extend_from_slice(Self::thunks::<A>());
+/// Thunks for the same fragment, specialized for the caller's slot ABI.
+#[doc(hidden)]
+pub trait NativeThunks<A: NativeAbi> {
+    /// A component's constructor and builder methods precede its own operations.
+    const PREFIX: &'static [Thunk<A>] = &[];
+    const THUNKS: &'static [Thunk<A>];
+}
+
+/// Flatten the manifest in callable order once, during constant evaluation.
+pub const fn join_thunks<A: NativeAbi, const N: usize>(fragments: &[&[Thunk<A>]]) -> [Thunk<A>; N] {
+    fn vacant<A: NativeAbi>(
+        _: &mut A::Cx<'_>,
+        _: &[A::Slot],
+        _: &mut [A::Slot],
+    ) -> Result<(), A::Trap> {
+        unreachable!()
     }
+    let mut table = [vacant::<A> as Thunk<A>; N];
+    let mut at = 0;
+    let mut f = 0;
+    while f < fragments.len() {
+        let fragment = fragments[f];
+        let mut i = 0;
+        while i < fragment.len() {
+            table[at] = fragment[i];
+            at += 1;
+            i += 1;
+        }
+        f += 1;
+    }
+    assert!(at == N, "native manifest and thunk table differ in length");
+    table
 }
 
 #[doc(hidden)]

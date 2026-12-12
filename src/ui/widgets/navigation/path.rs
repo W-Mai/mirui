@@ -508,9 +508,10 @@ mod native_api {
             constructors: &[],
             prepared: &[],
         };
-        fn thunks<A: NativeAbi>() -> &'static [Thunk<A>] {
-            &[]
-        }
+    }
+
+    impl<A: NativeAbi> crate::api::__private::NativeThunks<A> for __native_model_NavigationPath {
+        const THUNKS: &'static [Thunk<A>] = &[];
     }
 
     #[doc(hidden)]
@@ -524,28 +525,31 @@ mod native_api {
             constructors: CONSTRUCTORS,
             prepared: PREPARED,
         };
-        fn thunks<A: NativeAbi>() -> &'static [Thunk<A>] {
-            &[
-                handle_len::<A>,
-                handle_is_empty::<A>,
-                handle_capacity::<A>,
-                handle_revision::<A>,
-                handle_top::<A>,
-                handle_push::<A>,
-                handle_pop::<A>,
-                handle_clear::<A>,
-                ctor_with_capacity::<A>,
-                prepared_len::<A>,
-                prepared_is_empty::<A>,
-                prepared_capacity::<A>,
-                prepared_revision::<A>,
-                prepared_top::<A>,
-                prepared_push::<A>,
-                prepared_pop::<A>,
-                prepared_clear::<A>,
-                adopt::<A>,
-            ]
-        }
+    }
+
+    impl<A: NativeAbi> crate::api::__private::NativeThunks<A>
+        for __native_model_methods_NavigationPath
+    {
+        const THUNKS: &'static [Thunk<A>] = &[
+            handle_len::<A>,
+            handle_is_empty::<A>,
+            handle_capacity::<A>,
+            handle_revision::<A>,
+            handle_top::<A>,
+            handle_push::<A>,
+            handle_pop::<A>,
+            handle_clear::<A>,
+            ctor_with_capacity::<A>,
+            prepared_len::<A>,
+            prepared_is_empty::<A>,
+            prepared_capacity::<A>,
+            prepared_revision::<A>,
+            prepared_top::<A>,
+            prepared_push::<A>,
+            prepared_pop::<A>,
+            prepared_clear::<A>,
+            adopt::<A>,
+        ];
     }
 }
 

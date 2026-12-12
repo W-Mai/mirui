@@ -173,8 +173,10 @@ impl crate::api::NativeFragment for __native_trait_ModelCodec {
             ],
         }
     };
+}
 
-    fn thunks<A: crate::api::NativeAbi>() -> &'static [crate::api::Thunk<A>] {
-        &[]
-    }
+impl<A: crate::api::NativeAbi> crate::api::__private::NativeThunks<A>
+    for __native_trait_ModelCodec
+{
+    const THUNKS: &'static [crate::api::Thunk<A>] = &[];
 }
