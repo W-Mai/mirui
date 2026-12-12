@@ -1,18 +1,14 @@
 //! Gallery shared runner. Backend chosen by feature flag (priority:
 //! `web-canvas` on wasm32 > `wgpu` > `sdl-gpu` > `sdl`).
 //!
-//! ```ignore
+//! ```no_run
 //! use gallery::prelude::*;
 //!
 //! fn main() {
 //!     gallery::run("my demo", 480, 320, |setup| {
-//!         let root = setup.app.spawn_root()
+//!         setup.app.spawn_root()
 //!             .bg_color(Color::rgb(30, 30, 46))
-//!             .id();
-//!         // optional plugins/systems on the App:
-//!         //   setup.app.add_system(my_system::system());
-//!         //   setup.app.add_plugin(StdInstantClockPlugin::default());
-//!         root
+//!             .id()
 //!     });
 //! }
 //! ```
