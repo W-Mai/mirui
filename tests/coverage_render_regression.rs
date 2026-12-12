@@ -33,7 +33,7 @@ fn render_coverage_text(text: &str) -> Vec<u8> {
     let height: u16 = 48;
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
 
     let font = Font::from_mirx(
         "MiSans-Regular",

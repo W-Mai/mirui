@@ -159,7 +159,6 @@ fn parent_and_child_typed_view_watches_follow_real_dirty_pixels() {
         }));
     });
     let mut app = App::new(backend);
-    app.with_default_widgets();
     let counts = Rc::new(Cell::new([0; 2]));
     app.add_resource(PaintCounts(Rc::clone(&counts)));
     app.with_widgets([root_view::view(), child_view::view()]);

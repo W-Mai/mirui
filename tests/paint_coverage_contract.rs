@@ -82,7 +82,6 @@ fn render_border_sequence(radius: f32, scale: f32, follow: bool) {
         |_, _| {},
     );
     let mut app = App::new(surface);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let frame = app
         .add_model(Frame {
@@ -166,7 +165,6 @@ fn render_border_sequence(radius: f32, scale: f32, follow: bool) {
 #[test]
 fn unchanged_structure_reuses_coverage_and_region_storage() {
     let mut app = App::headless(160, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let frame = app
         .add_model(Frame {

@@ -43,7 +43,6 @@ fn bounded_panel(reading: model!(Reading)) {
 #[test]
 fn bounded_text_and_button_bindings_keep_storage_and_recover_after_overflow() {
     let mut app = App::headless(80, 40);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let reading = app.add_model(Reading { value: 7 }).finish();
     let bound = reading.share();
@@ -162,7 +161,6 @@ fn bounded_text_and_button_bindings_keep_storage_and_recover_after_overflow() {
 #[test]
 fn bounded_text_formats_locals_inside_static_and_reactive_blocks() {
     let mut app = App::headless(64, 24);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let reading = app.add_model(Reading { value: 7 }).finish();
     let bound = reading.share();
@@ -249,7 +247,6 @@ fn custom_component_keeps_its_own_capacity_field() {
 #[test]
 fn composed_bounded_binding_tracks_its_model() {
     let mut app = App::headless(64, 24);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let reading = app.add_model(Reading { value: 5 }).finish();
     app.compose(root, bounded_panel(reading.clone()));
@@ -285,7 +282,6 @@ fn first_bounded_value_overflow_has_no_valid_content_until_recovery() {
     let mut app = App::new(FramebufSurface::new(64, 24, move |_, _| {
         flush_count.set(flush_count.get() + 1);
     }));
-    app.with_default_widgets();
     let root = app.spawn_root().id();
 
     app.compose(root, |cx| {
@@ -350,7 +346,6 @@ fn first_bounded_value_overflow_has_no_valid_content_until_recovery() {
 #[test]
 fn property_binding_preserves_bounded_content_after_overflow() {
     let mut app = App::headless(64, 24);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
 
     app.compose(root, |cx| {
@@ -379,7 +374,6 @@ fn property_binding_preserves_bounded_content_after_overflow() {
 #[test]
 fn reactive_initial_overflow_recovers_without_rebuilding_widgets() {
     let mut app = App::headless(64, 24);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let reading = app.add_model(Reading { value: 10000 }).finish();
     let bound = reading.share();

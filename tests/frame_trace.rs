@@ -26,7 +26,6 @@ fn capture_start_inside_business_hook_waits_for_the_next_operation() {
         }
     }
     let mut app = App::headless(16, 16);
-    app.with_default_widgets();
     app.spawn_root().id();
     let capture = Rc::new(RefCell::new(None));
     app.add_plugin(StartCapture {
@@ -61,7 +60,6 @@ fn render_span_ends_before_surface_submission_and_reporting() {
     use mirui::core::perf;
 
     let mut app = mirui::app::App::headless(16, 16);
-    app.with_default_widgets();
     app.spawn_root().id();
     let mut capture = perf::Capture::new(perf::DEFAULT_TRACE_BUDGET).unwrap();
     let result = app.render_dirty();
@@ -92,7 +90,6 @@ fn direct_capture_controls_operation_cpu_without_a_report_plugin() {
 
     let _capture = CAPTURE.lock().unwrap();
     let mut app = mirui::app::App::headless(16, 16);
-    app.with_default_widgets();
     app.spawn_root().id();
     let mut capture = perf::Capture::new(perf::DEFAULT_TRACE_BUDGET).unwrap();
     for enabled in [false, true, false] {

@@ -64,7 +64,6 @@ fn move_content(offsets: query!(mut ScrollOffset), pending: res!(mut Pending)) {
 #[test]
 fn all_callback_forms_observe_system_writes_on_containers_and_lazy_lists() {
     let mut app = App::headless(80, 120);
-    app.with_default_widgets();
     app.add_resource(Pending(false));
     let counters =
         core::array::from_fn::<_, 3, _>(|_| app.add_model(Count { changes: 0 }).finish());

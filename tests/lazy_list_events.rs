@@ -81,7 +81,6 @@ fn geometry(
 #[test]
 fn data_shrink_suspends_expired_cells_before_property_evaluation_and_reuses_them() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let mut scheduler = SystemScheduler::new();
     scheduler.add(lazy_list_system::system());
     let data = app
@@ -135,7 +134,6 @@ fn data_shrink_suspends_expired_cells_before_property_evaluation_and_reuses_them
 #[test]
 fn replacing_a_creation_callback_rebuilds_cells_and_rejects_an_existing_root() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let mut scheduler = SystemScheduler::new();
     scheduler.add(lazy_list_system::system());
     let data = app
@@ -175,7 +173,6 @@ fn replacing_a_creation_callback_rebuilds_cells_and_rejects_an_existing_root() {
 #[test]
 fn multiple_roots_are_disposed_instead_of_leaking_partial_cells() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     let mut scheduler = SystemScheduler::new();
     scheduler.add(lazy_list_system::system());
     let root = app.spawn_root().id();
@@ -221,7 +218,6 @@ fn rejected_commands(_event: event!(CreateCell), commands: commands!()) -> Entit
 #[test]
 fn failed_command_submission_discards_the_new_cell() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets();
     app.with_event_capacity(
         EventCapacity::new()
             .commands(CommandCapacity::new().insert::<mirui::ui::widgets::TextEditing>(4)),
@@ -280,7 +276,7 @@ fn panicking(_event: event!(CreateCell)) -> Entity {
 #[test]
 fn cell_attachment_uses_the_real_parent_and_unwinding_cleans_new_roots() {
     let mut app = App::headless(200, 200);
-    app.with_default_widgets().with_widget(mounted_view::view());
+    app.with_widget(mounted_view::view());
     let mut scheduler = SystemScheduler::new();
     scheduler.add(lazy_list_system::system());
     let root = app.spawn_root().id();

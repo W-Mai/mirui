@@ -52,7 +52,6 @@ fn budget_uses_current_closed_draw_after_business_hook() {
     OBSERVED.with(|value| value.set(false));
     let mut app = App::headless(32, 32);
     app.add_resource(MonoClock::new(clock));
-    app.with_default_widgets();
     app.spawn_root().id();
     app.add_plugin(
         BudgetReportPlugin::new(1)

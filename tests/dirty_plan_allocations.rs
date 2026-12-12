@@ -9,7 +9,6 @@ use tracking_allocator::tracked_allocations;
 #[test]
 fn first_dirty_render_reuses_prepared_plan_and_last_regions() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
 
     let last = app.world.resource::<LastDirtyRegions>().unwrap();
@@ -30,7 +29,6 @@ fn first_dirty_render_reuses_prepared_plan_and_last_regions() {
 #[test]
 fn direct_first_dirty_frame_and_root_replacement_keep_prepared_storage() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let last = app.world.resource::<LastDirtyRegions>().unwrap();
     let last_ptr = last as *const LastDirtyRegions;

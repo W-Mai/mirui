@@ -151,7 +151,6 @@ fn set_theme_swaps_resource_and_marks_tree_dirty() {
 
     let backend = FramebufSurface::new(64, 64, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets();
 
     let root = app.spawn_root().id();
     let (child_a, child_b) = app.compose(root, |tree| {
@@ -185,7 +184,6 @@ fn set_root_publishes_widget_root_resource() {
 
     let backend = FramebufSurface::new(64, 64, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let selected = app.compose(root, |tree| tree.spawn(Style::default()));
     app.set_root(selected);

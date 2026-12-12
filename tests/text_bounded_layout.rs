@@ -51,7 +51,6 @@ fn capacity() -> TextLayoutCapacity {
 #[test]
 fn bounded_text_match_switches_without_layout_allocations_and_reports_overflow() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets();
     app.with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(64 * 1024));
     app.with_text_layout_capacity(capacity()).unwrap();
     let root = app.spawn_root().id();
@@ -183,7 +182,6 @@ fn bounded_text_match_switches_without_layout_allocations_and_reports_overflow()
 #[test]
 fn failed_bounded_reservation_preserves_existing_app_cache() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets();
     app.with_text_layout_capacity(capacity()).unwrap();
     app.with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(9 * 1024));
     assert!(matches!(

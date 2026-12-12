@@ -41,7 +41,6 @@ fn panel(scene: model!(Scene)) {
 
 fn render_sequence(queries: usize) -> Vec<u8> {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let scene = app
         .add_model(Scene {
@@ -106,7 +105,6 @@ fn model_and_cached_branch_updates_are_independent_of_query_count() {
 #[test]
 fn retained_query_is_a_snapshot_while_model_changes_remain_pending() {
     let mut app = App::headless(64, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let scene = app
         .add_model(Scene {

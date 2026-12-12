@@ -146,7 +146,7 @@ fn deleting_a_parent_in_an_event_retires_descendants_before_the_next_input() {
         pixels: FramebufSurface::new(32, 32, |_, _| {}),
         events: VecDeque::new(),
     });
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let state = app.add_model(State::default()).finish();
     app.with_widget(part_view::view().with_systems([observe_parts::system(state.clone())]));
     let root = app.spawn_root().id();

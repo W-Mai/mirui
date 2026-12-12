@@ -31,7 +31,6 @@ fn report_sink_and_perfetto_line_sink_both_run() {
     REPORT_CALLS_LINE.store(0, Ordering::Relaxed);
     let backend = FramebufSurface::new(32, 32, noop_flush);
     let mut app = App::new(backend);
-    app.with_default_widgets();
 
     let line_count: std::rc::Rc<Cell<u32>> = Default::default();
     let line_count_for_sink = std::rc::Rc::clone(&line_count);
@@ -66,7 +65,6 @@ fn with_perfetto_writer_keeps_report_sink() {
     REPORT_CALLS_WRITER.store(0, Ordering::Relaxed);
     let backend = FramebufSurface::new(32, 32, noop_flush);
     let mut app = App::new(backend);
-    app.with_default_widgets();
 
     let path = std::env::temp_dir().join("mirui_perf_report_builder.ndjson");
     let _ = std::fs::remove_file(&path);

@@ -29,7 +29,6 @@ impl Mode {
 #[test]
 fn retained_text_branch_switch_reuses_prepared_handle_storage() {
     let mut app = App::headless(128, 128);
-    app.with_default_widgets();
     app.with_text_layout_capacity(TextLayoutCapacity {
         layout_slots: 6,
         measurements: 6,

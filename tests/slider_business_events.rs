@@ -40,7 +40,6 @@ mod tests {
 
     fn slider_app() -> (HeadlessApp, Entity) {
         let mut app = App::headless(128, 128);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let slider = app.compose(root, |cx| {
             ui! {
@@ -263,7 +262,6 @@ mod tests {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         reset();
         let mut app = App::headless(128, 128);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let slider = app.compose(root, |cx| {
             ui! {

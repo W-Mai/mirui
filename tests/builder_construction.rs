@@ -62,7 +62,6 @@ fn preset_widgets() {
 #[test]
 fn presets_merge_through_dsl_and_builder_construction() {
     let mut app = App::headless(100, 100);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, preset_widgets());
     let row = app.world.find_by_id("styled-row").unwrap();
@@ -128,7 +127,7 @@ fn mounted_view() {}
 #[test]
 fn static_tuples_finalize_once_before_properties_and_children() {
     let mut app = App::headless(100, 100);
-    app.with_default_widgets().with_widget(mounted_view::view());
+    app.with_widget(mounted_view::view());
     let root = app.spawn_root().id();
     let mounts = Rc::new(Cell::new(0));
     let observed = mounts.clone();
@@ -182,7 +181,6 @@ fn dispatch(world: &mut World, event: &GestureEvent, now_ms: u32) -> BubbleContr
 #[test]
 fn typed_builders_and_completed_nodes_share_reactive_events() {
     let mut app = App::headless(100, 100);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let controls = app
         .add_model(Controls {

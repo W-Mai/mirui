@@ -97,7 +97,7 @@ fn cached_reactive_paragraphs_repaint_without_geometry_subscribers() {
     for (size, bytes) in [(12, MENU), (24, TITLE)] {
         let font = Font::from_mirx("Nearby", size, bytes, &Default::default()).unwrap();
         let mut app = App::headless(128, 160);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app.with_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font));
         let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
         let document = app.add_model(Document { text: "A\nB" }).finish();

@@ -74,7 +74,6 @@ fn moved_model_attachment(game: model!(AttachmentModel)) {
 #[test]
 fn attachment_model_move_preserves_binding_capture_and_updates() {
     let mut app = mirui::app::App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let game = app.add_model(AttachmentModel { value: 7 }).finish();
     app.compose(root, moved_model_attachment(game.clone()));
@@ -134,7 +133,6 @@ fn static_label_with_consuming_capture(label: String) {
 #[test]
 fn static_bounded_value_precedes_consuming_binding_capture() {
     let mut app = mirui::app::App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(
         root,
@@ -198,8 +196,7 @@ fn static_attachment_tree(flag: mirui::core::reactive::Signal<bool>) {
 #[test]
 fn static_attachments_initialize_once_before_reactive_values() {
     let mut app = mirui::app::App::headless(32, 32);
-    app.with_default_widgets()
-        .with_widget(mount_seed_view::view());
+    app.with_widget(mount_seed_view::view());
     app.add_resource(MountProbe::default());
     let root = app.spawn_root().id();
     let flag = mirui::core::reactive::Signal::new(true);

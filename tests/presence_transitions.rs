@@ -52,7 +52,7 @@ fn const_presets_tuple_classes_and_direct_declarations_cascade_by_phase() {
         0
     );
     let mut app = App::headless(96, 96);
-    app.with_default_widgets().add_plugin(
+    app.add_plugin(
         StyleSheetPlugin::new().class("slide", style!().with_enter(ENTER).with_exit(EXIT)),
     );
     let root = app.spawn_root().id();
@@ -140,7 +140,6 @@ fn initially_empty_cached_if_enters_and_can_reverse_an_exit() {
 #[test]
 fn cached_if_else_and_match_pin_the_exiting_arm_and_restore_its_layout() {
     let mut app = App::headless(96, 96);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let selected = Signal::new(false);
     let (read_if, read_match) = (selected.clone(), selected.clone());
@@ -223,8 +222,7 @@ fn cached_if_else_and_match_pin_the_exiting_arm_and_restore_its_layout() {
 #[test]
 fn dynamic_match_and_indexed_walk_mount_then_retire_behind_new_live_roots() {
     let mut app = App::headless(128, 128);
-    app.with_default_widgets()
-        .add_plugin(StyleSheetPlugin::new().class("slide", SLIDE));
+    app.add_plugin(StyleSheetPlugin::new().class("slide", SLIDE));
     let root = app.spawn_root().id();
     let selected = Signal::new(Some(16));
     let count = Signal::new(2usize);
@@ -302,8 +300,7 @@ impl Item {}
 #[test]
 fn keyed_rows_paint_after_reflowed_siblings_and_isolate_deleted_model_reads() {
     let mut app = App::headless(96, 96);
-    app.with_default_widgets()
-        .add_plugin(StyleSheetPlugin::new().class("slide", SLIDE));
+    app.add_plugin(StyleSheetPlugin::new().class("slide", SLIDE));
     let root = app.spawn_root().id();
     let items = app
         .add_model(ModelList::from([Item { width: 12 }, Item { width: 20 }]))
@@ -353,7 +350,7 @@ fn keyed_rows_paint_after_reflowed_siblings_and_isolate_deleted_model_reads() {
 #[test]
 fn cached_and_visible_class_presence_cycles_reuse_allocations_and_fade_offscreen() {
     let mut app = App::headless(96, 96);
-    app.with_default_widgets().add_plugin(
+    app.add_plugin(
         StyleSheetPlugin::new().class("motion", style!(enter: ENTER.fade(), exit: EXIT.fade())),
     );
     let root = app.spawn_root().id();

@@ -177,7 +177,6 @@ fn macro_factories_return_linked_entities_from_builder_children() {
     use mirui::ui::{Children, Parent, Style};
 
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let (panel, (source, target)) =
         app.compose(root, |tree| tree.children(Style::default(), linked_nodes()));

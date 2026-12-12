@@ -42,7 +42,7 @@ fn inline_withdrawal_uses_the_final_class_rule_and_final_membership() {
     let reads = Rc::new(Cell::new(0));
     let watched = height.clone();
     let count = reads.clone();
-    app.with_default_widgets().add_plugin(
+    app.add_plugin(
         StyleSheetPlugin::new()
             .class("base", style!(width: 28, height: 34, min_height: 19))
             .bind_class("selected", move || {
@@ -106,7 +106,7 @@ fn inline_withdrawal_uses_the_final_class_rule_and_final_membership() {
 #[test]
 fn class_builders_and_class_property_share_the_existing_entity() {
     let mut app = App::headless(100, 100);
-    app.with_default_widgets().add_plugin(
+    app.add_plugin(
         StyleSheetPlugin::new()
             .class("label", style!(font_size: 16))
             .class(
@@ -175,7 +175,6 @@ fn controls(compact: Signal<bool>) {
 #[test]
 fn reactive_styles_forward_and_withdraw_on_the_same_entity() {
     let mut app = App::headless(100, 100);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let compact = Signal::new(true);
     app.compose(root, controls(compact.clone()));
@@ -203,7 +202,6 @@ fn reactive_styles_forward_and_withdraw_on_the_same_entity() {
 #[test]
 fn reactive_builder_respects_direct_bindings_and_explicit_defaults() {
     let mut app = App::headless(100, 100);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let selected = Signal::new(true);
     let state = selected.clone();
@@ -289,7 +287,6 @@ fn stack_spacer_frame_and_integer_flex_factors_work_in_ui_macro() {
 
     let frame_evals = Cell::new(0i32);
     let mut app = App::headless(200, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, layout_page(&frame_evals));
     app.render().unwrap();
@@ -376,7 +373,6 @@ fn style_preset_tuples_arrays_and_with_compose_without_allocating() {
     ));
 
     let mut app = App::headless(160, 100);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(
         root,
@@ -451,7 +447,6 @@ fn zero_grow_page_fills_viewport_and_propagates_scroll_flexibility() {
     }
 
     let mut app = App::headless(200, 140);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, zero_grow_page());
     app.render().unwrap();
@@ -508,7 +503,6 @@ fn const_style_padding_border_and_implicit_absolute_work() {
     }
 
     let mut app = App::headless(200, 140);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, phase2_page());
     app.render().unwrap();
@@ -601,7 +595,6 @@ fn text_paragraph_shorthands_work_in_const_style_and_ui() {
     }
 
     let mut app = App::headless(200, 120);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, text_shorthand_page());
     app.render().unwrap();

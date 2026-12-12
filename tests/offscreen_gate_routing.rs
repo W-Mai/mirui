@@ -72,7 +72,6 @@ impl Renderer for MockOuter {
 
 fn make_world(with_outputs: bool) -> (World, mirui::ecs::Entity) {
     let mut app = mirui::app::App::headless(64, 64);
-    app.with_default_widgets();
     if with_outputs {
         app.with_offscreen_pool_budget(64 * 1024);
     }

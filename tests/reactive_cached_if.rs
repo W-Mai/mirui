@@ -197,7 +197,6 @@ fn reactive_if_keeps_all_roots_and_state_at_a_stable_position() {
 #[test]
 fn hidden_if_branches_leave_layout_and_hit_testing() {
     let mut app = mirui::app::App::headless(80, 80);
-    app.with_default_widgets();
     let app_root = app.spawn_root().id();
     let root = app.compose(app_root, |tree| tree.spawn(Style::default()));
     let selected = Signal::new(false);
@@ -348,7 +347,6 @@ fn branch_visibility_does_not_override_a_roots_own_visible_binding() {
 #[test]
 fn model_observation_switches_a_cached_branch_without_allocating() {
     let mut app = mirui::app::App::headless(64, 64);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let model = app.add_model(VisibilityModel { enabled: false }).finish();
     let condition = model.share();

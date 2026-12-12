@@ -54,7 +54,6 @@ fn text_notifications_share_authoring_forms_and_respect_key_consumption() {
     use mirui::input::event::focus::FocusState;
     use mirui::input::event::input::{InputEvent, KEY_RETURN};
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let counters =
         core::array::from_fn::<_, 3, _>(|_| app.add_model(EventCounter { value: 0 }).finish());
@@ -378,8 +377,7 @@ fn event_capacity() -> mirui::app::EventCapacity {
 
 fn fresh_app() -> (TestApp, Entity) {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets()
-        .with_event_capacity(event_capacity());
+    app.with_event_capacity(event_capacity());
     let root = app.spawn_root().id();
     (app, root)
 }
@@ -669,8 +667,7 @@ fn ordinary_captures_preserve_value_semantics_and_model_access_guards() {
 #[test]
 fn warmed_model_event_and_commands_do_not_allocate() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets()
-        .with_event_capacity(event_capacity());
+    app.with_event_capacity(event_capacity());
     let root = app.spawn_root().id();
     let counter = app.add_model(EventCounter { value: 0 }).finish();
     app.compose(root, model_event(counter.clone()));
@@ -853,7 +850,7 @@ mod third_party_notifications {
                 .notifications::<PadHit>(1)
                 .flush_limit(1),
         );
-        app.with_default_widgets().with_widget(paint_pad::view());
+        app.with_widget(paint_pad::view());
         app.add_resource(PaintProbe(paints.clone()));
         let receipts = app
             .add_model(Receipts {

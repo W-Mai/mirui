@@ -19,7 +19,7 @@ const CARD: StylePreset = style! {
 #[test]
 fn direct_and_preset_transitions_snap_mount_and_follow_precedence() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets().add_plugin(
+    app.add_plugin(
         StyleSheetPlugin::new().class("base", style!(animate: (border_radius = SMOOTH))),
     );
     let root = app.spawn_root().id();

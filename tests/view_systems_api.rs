@@ -105,7 +105,6 @@ fn owned_systems_keep_each_binding_and_repaint_once_without_warm_allocations() {
         }));
     });
     let mut app = App::new(backend);
-    app.with_default_widgets();
     app.add_resource(PaintProbe(painted.clone()));
     let first = app.add_model(Counter { value: 0 }).finish();
     let second = app.add_model(Counter { value: 10 }).finish();

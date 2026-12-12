@@ -36,7 +36,7 @@ type TestApp = App<FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
 fn app() -> (TestApp, Entity) {
     let mut app = App::headless(320, 240);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     (app, root)
 }

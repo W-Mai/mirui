@@ -4,7 +4,7 @@ use mirui::prelude::*;
 #[test]
 fn builder_projection_drives_multiple_bindings_through_the_app() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let source = Signal::new(12);
     let read = source.clone();

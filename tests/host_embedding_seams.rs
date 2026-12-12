@@ -31,7 +31,6 @@ fn sized_style(width: i32, height: i32) -> Style {
 #[test]
 fn hit_test_and_wants_pointer_and_keyboard_report_active_ui_capture() {
     let mut app = App::headless(120, 100);
-    app.with_default_widgets();
     let root = app
         .spawn_root()
         .transparent()
@@ -140,7 +139,6 @@ fn manual_mono_clock_drives_independent_app_instances_without_globals() {
 fn hidden_transparent_root_clears_to_transparent_not_surface() {
     for use_transparent_helper in [true, false] {
         let mut app = App::headless(16, 16);
-        app.with_default_widgets();
         let root = if use_transparent_helper {
             app.spawn_root().transparent().id()
         } else {

@@ -207,7 +207,6 @@ fn view_execution_rejects_model_writes_and_restores_permissions_after_failure() 
         }),
     ] {
         let mut app = App::headless(32, 32);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let model = app.add_model(PaintModel { value: 1 }).finish();
         app.with_widget(descriptor);
@@ -248,7 +247,6 @@ fn external_crate_registers_a_multi_model_view() {
 fn typed_view_tracks_real_render_and_component_rebinding() {
     PAINT_COUNT.store(0, Ordering::Relaxed);
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let first = app.add_model(PaintModel { value: 1 }).finish();
     let second = app.add_model(PaintModel { value: 7 }).finish();
@@ -310,7 +308,6 @@ fn first_model_view_update_paints_without_allocating() {
         red_on_flush.set(pixels[0]);
         flushes_on_flush.set(flushes_on_flush.get() + 1);
     }));
-    app.with_default_widgets();
     app.with_widget(paint_pixel_tile::view());
     let root = app.spawn_root().id();
     let model = app.add_model(PaintModel { value: 1 }).finish();
@@ -341,7 +338,6 @@ fn shared_views_update_together_while_other_instances_stay_independent() {
         count.store(0, Ordering::Relaxed);
     }
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     app.with_widget(paint_shared_tile::view());
     let shared = app.add_model(PaintModel { value: 1 }).finish();
     let independent = app.add_model(PaintModel { value: 7 }).finish();
@@ -426,7 +422,6 @@ fn shared_views_update_together_while_other_instances_stay_independent() {
 #[test]
 fn dropping_app_releases_typed_view_subscriptions() {
     let mut app = App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let model = app.add_model(PaintModel { value: 1 }).finish();
     app.with_widget(paint_drop::view());

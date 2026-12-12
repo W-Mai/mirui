@@ -40,7 +40,7 @@ impl Renderer for GracefulSkipRenderer {
 #[test]
 fn background_blur_skips_empty_readback() {
     let mut app = mirui::app::App::headless(64, 64);
-    app.with_default_widgets();
+    app.with_widget(mirui::ui::widgets::background_blur::view());
     let mut world = app.world;
     let widget = world.spawn((
         Style {
@@ -99,7 +99,7 @@ fn background_blur_reports_unsupported_readback() {
     }
 
     let mut app = mirui::app::App::headless(64, 64);
-    app.with_default_widgets();
+    app.with_widget(mirui::ui::widgets::background_blur::view());
     let mut world = app.world;
     let widget = world.spawn((
         Style {

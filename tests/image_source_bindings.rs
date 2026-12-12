@@ -35,7 +35,6 @@ fn dynamic_sources_reuse_the_image_and_follow_the_new_resource() {
         .with_static("red", texture(&RED))
         .with_static("blue", texture(&BLUE));
     let mut app = App::headless(8, 8);
-    app.with_default_widgets();
     app.add_resource(manager);
     let root = app.spawn_root().id();
     let source = Rc::new(Signal::new("red"));
@@ -78,7 +77,6 @@ fn dynamic_sources_reuse_the_image_and_follow_the_new_resource() {
 #[test]
 fn builder_and_dsl_sources_resume_after_hidden_updates() {
     let mut app = App::headless(16, 8);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let source = Rc::new(Signal::new(ImageSource::from("red")));
     let builder_read = source.clone();
@@ -130,7 +128,6 @@ fn direct_texture_handles_cross_compose_and_update_the_existing_image() {
     let source = Signal::new(first);
     let read = source.clone();
     let mut app = App::headless(8, 8);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let image = app.compose(root, |cx| {
         ui! { forwarded_picture (${ read.get() }) }
@@ -172,7 +169,6 @@ fn model_picture(picture: model!(PictureModel)) -> Entity {
 fn observed_model_sources_use_existing_bindings_for_tokens_paths_and_handles() {
     let source = ImageSource::from(texture(&RED));
     let mut app = App::headless(8, 8);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let model = app
         .add_model(PictureModel {

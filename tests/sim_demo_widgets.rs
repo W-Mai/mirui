@@ -31,7 +31,6 @@ const SLIDER_Y: i32 = 47;
 /// root → TabBar + 3 TabContent pages, Slider on page 1, Switch on page 2. Returns (world, scheduler, root, slider, switch, tab_bar).
 fn build() -> (World, SystemScheduler, Entity, Entity, Entity, Entity) {
     let mut app = mirui::app::App::headless(W, H);
-    app.with_default_widgets();
     let root = app
         .spawn_root()
         .layout(LayoutStyle {

@@ -9,7 +9,6 @@ use mirui::ui::widgets::Text;
 #[test]
 fn dsl_and_builder_install_the_same_text_path_component() {
     let mut app = mirui::app::App::headless(32, 32);
-    app.with_default_widgets();
     app.add_resource(PathStore::new(4).unwrap());
     let root = app.spawn_root().id();
     let path = app.paths().insert(Path::new()).unwrap();
@@ -30,7 +29,6 @@ fn dsl_and_builder_install_the_same_text_path_component() {
 #[test]
 fn static_overrides_subscribe_only_to_the_final_path() {
     let mut app = mirui::app::App::headless(32, 32);
-    app.with_default_widgets();
     app.add_resource(PathStore::new(4).unwrap());
     let root = app.spawn_root().id();
     let first = app.paths().insert(Path::new()).unwrap();

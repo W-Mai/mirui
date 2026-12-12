@@ -39,8 +39,7 @@ mod tests {
 
     #[test]
     fn render_system_produces_draw_commands() {
-        let mut app = mirui::app::App::headless(64, 64);
-        app.with_default_widgets();
+        let app = mirui::app::App::headless(64, 64);
         let mut world = app.world;
 
         let child = world.spawn((
@@ -106,8 +105,7 @@ mod tests {
 
     #[test]
     fn render_system_respects_layout() {
-        let mut app = mirui::app::App::headless(64, 64);
-        app.with_default_widgets();
+        let app = mirui::app::App::headless(64, 64);
         let mut world = app.world;
 
         let c1 = world.spawn((

@@ -147,7 +147,6 @@ fn rendered_fills_and_hit(world: &mut World, root: Entity) -> (Vec<Color>, Optio
 #[test]
 fn observed_model_switches_cached_match_paint_and_hit_target_in_both_directions() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let mode = app.add_model(Mode { selected: 0 }).finish();
     let selection = mode.share();
@@ -247,7 +246,6 @@ fn observed_model_switches_cached_match_paint_and_hit_target_in_both_directions(
 #[test]
 fn first_nested_bounded_text_branch_switch_reuses_full_frame_storage() {
     let mut app = App::headless(128, 96);
-    app.with_default_widgets();
     app.with_text_layout_capacity(TextLayoutCapacity {
         layout_slots: 6,
         measurements: 6,
@@ -406,7 +404,6 @@ fn first_nested_bounded_text_branch_switch_reuses_full_frame_storage() {
 #[test]
 fn cached_branch_routes_taps_and_reveals_hidden_state_without_rebuilding() {
     let mut app = App::headless(128, 96);
-    app.with_default_widgets();
     app.with_text_layout_capacity(TextLayoutCapacity {
         layout_slots: 4,
         measurements: 4,

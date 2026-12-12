@@ -165,7 +165,6 @@ fn later_input_hits_layout_changed_by_an_earlier_callback_in_the_same_burst() {
     use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
     for simulated in [false, true] {
         let mut app = app([]);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let layout = app.add_model(HitLayout { expanded: false }).finish();
         app.compose(root, moving_targets(layout));
@@ -241,7 +240,6 @@ fn reactive_hiding_from_one_tap_is_visible_to_the_next_tap_in_the_burst() {
 
     for simulated in [false, true] {
         let mut app = app([]);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         let gate = app.add_model(InputGate { visible: true }).finish();
         let shared = gate.share();
@@ -325,7 +323,6 @@ fn native_and_scheduled_input_deliver_taps_before_the_following_key() {
             },
         ];
         let mut app = app([]);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         app.compose(root, |cx| {
             mirui::ui! {
@@ -568,7 +565,6 @@ fn host_loss_cancels_active_drag_before_the_notice_and_late_release() {
         InputEvent::HostVisibility { visible: false },
     ] {
         let mut app = app([]);
-        app.with_default_widgets();
         app.on_event(HostFocusChanged::EVENT, host_focus::callback())
             .on_event(HostVisibilityChanged::EVENT, host_visibility::callback());
         let root = app.spawn_root().id();
@@ -637,7 +633,6 @@ fn raw_press_lifecycle_precedes_tap_and_host_notifications() {
         Some(InputEvent::AppSuspend),
     ] {
         let mut app = app([]);
-        app.with_default_widgets();
         app.on_event(HostFocusChanged::EVENT, host_focus::callback());
         let root = app.spawn_root().id();
         app.compose(root, press_target());

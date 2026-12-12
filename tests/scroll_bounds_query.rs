@@ -49,7 +49,7 @@ fn panel() -> Entity {
 #[test]
 fn published_geometry_is_readable_from_view_and_event_queries() {
     let mut app = App::headless(80, 80);
-    app.with_default_widgets().with_widget(readout::view());
+    app.with_widget(readout::view());
     let observed = Rc::new(Cell::new(None));
     app.add_resource(Observed(observed.clone()));
     let root = app.spawn_root().id();
@@ -93,7 +93,6 @@ fn list() -> Entity {
 #[test]
 fn lazy_list_bounds_cover_logical_items_instead_of_retained_cells() {
     let mut app = App::headless(80, 80);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let list = app.compose(root, list());
     app.render().unwrap();
