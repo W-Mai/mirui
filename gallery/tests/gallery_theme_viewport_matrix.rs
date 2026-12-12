@@ -49,7 +49,7 @@ macro_rules! render_demo {
         let width = $width;
         let height = $height;
         let mut app = App::headless(width, height);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = setup_demo(stringify!($module), &mut app).expect("registered demo");
         app.set_root(root);
         app.set_theme($theme).unwrap();
@@ -64,7 +64,7 @@ macro_rules! render_persistence_counter {
         let width = $width;
         let height = $height;
         let mut app = App::headless(width, height);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         let count = Signal::new(0_i32);
         app.compose(
@@ -166,7 +166,7 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
             for (width, height) in [(320, 568), (480, 320), (1024, 640)] {
                 for theme in [Theme::light(), Theme::dark()] {
                     let mut app = App::headless(width, height);
-                    app.with_default_widgets().with_default_systems();
+                    app.with_default_systems();
                     let root = setup_demo(stringify!($module), &mut app).expect("registered demo");
                     app.set_root(root);
                     app.set_theme(theme).unwrap();

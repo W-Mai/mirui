@@ -67,7 +67,7 @@ where
     B: Surface,
     F: RendererFactory<B>,
 {
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.with_widget(texture_parity_render::view());
     let root = app
         .spawn_root()

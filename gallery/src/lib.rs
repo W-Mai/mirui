@@ -396,7 +396,7 @@ mod backend {
         factory: ActiveFactory,
     ) -> App<ActiveSurface, ActiveFactory> {
         let mut app = App::with_factory(backend, factory);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app
     }
 }
@@ -427,7 +427,7 @@ mod backend {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
         let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
         let mut app = App::new(backend);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app
     }
 }
@@ -450,7 +450,7 @@ mod backend {
         let backend = WgpuSurface::new(title, w, h).expect("WGPU surface initialization");
         let factory = WgpuRendererFactory::new().with_target_edit_budget(DEMO_TARGET_EDIT_BYTES);
         let mut app = App::with_factory(backend, factory);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app
     }
 }
@@ -476,7 +476,7 @@ mod backend {
         let factory = SdlGpuFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]));
         let mut app = App::with_factory(backend, factory);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app
     }
 }
@@ -498,7 +498,7 @@ mod backend {
     pub fn build_app(title: &str, w: u16, h: u16) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlSurface::new(title, w, h);
         let mut app = App::new(backend);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app
     }
 }
@@ -534,7 +534,7 @@ mod backend {
         })
         .expect("open /dev/fb0");
         let mut app = App::with_factory(backend, SwRendererFactory::new());
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app
     }
 }
@@ -589,7 +589,7 @@ mod backend {
         })
         .expect("open DRM card");
         let mut app = App::with_factory(backend, SwRendererFactory::new());
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app
     }
 }
@@ -757,7 +757,7 @@ mod appearance_tests {
             assert!(app.themes().get(id).is_some());
             app.set_theme(id).unwrap();
         }
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let iris = app.spawn_root().id();
         mirui::gallery::demos::iris::setup_app(&mut app, iris);
         for dark in [false, true] {
