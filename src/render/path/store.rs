@@ -380,8 +380,7 @@ impl __native_impl_PathStore_get {
 
         const ERR_SLOTS: usize = <PathStoreError as ApiType>::SLOTS;
         const RET_SLOTS: usize = 1 + if ERR_SLOTS > 1 { ERR_SLOTS } else { 1 };
-        crate::api::__check_slots::<A>(1 + <PathId as ApiType>::SLOTS, args.len())?;
-        crate::api::__check_slots::<A>(RET_SLOTS, out.len())?;
+        crate::api::__check_slots!(A, args => 1 + <PathId as ApiType>::SLOTS, out => RET_SLOTS);
         let id = <PathId as ApiValue>::read::<A>(cx, &args[1..1 + <PathId as ApiType>::SLOTS], 1)?;
         let res = crate::api::__private::with_borrowed_resource::<A, PathStore, _>(
             cx,

@@ -516,11 +516,25 @@ pub const fn join_thunks<A: NativeAbi, const N: usize>(fragments: &[&[Thunk<A>]]
     table
 }
 
+/// Check slice lengths before decoding any slot. The branch at the call site
+/// lets the compiler prove subsequent indexing is in bounds. Only the error
+/// path needs to construct and return an ABI-specific trap.
 #[doc(hidden)]
-pub fn check_slots<A: NativeAbi>(expected: usize, got: usize) -> Result<(), A::Trap> {
-    if expected == got {
-        Ok(())
-    } else {
-        Err(A::trap(NativeTrap::SlotCount { expected, got }))
-    }
+#[macro_export]
+macro_rules! __mirui_native_slots {
+    ($abi:ty, $($slots:ident => $expected:expr),+ $(,)?) => {
+        $({
+            let expected: usize = $expected;
+            let got = $slots.len();
+            if got != expected {
+                return $crate::api::__private::slot_count_error::<$abi>(expected, got);
+            }
+        })+
+    };
+}
+
+#[cold]
+#[inline(never)]
+pub fn slot_count_error<A: NativeAbi>(expected: usize, got: usize) -> Result<(), A::Trap> {
+    Err(A::trap(NativeTrap::SlotCount { expected, got }))
 }

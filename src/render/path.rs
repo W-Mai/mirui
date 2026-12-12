@@ -67,8 +67,7 @@ impl __native_impl_Path {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        crate::api::__check_slots::<A>(2, args.len())?;
-        crate::api::__check_slots::<A>(1, out.len())?;
+        crate::api::__check_slots!(A, args => 2, out => 1);
         let cmds = A::static_slice::<PathCmd>(cx, args, 0)?;
         let key = (cmds.as_ptr() as usize, cmds.len());
         out[0] = A::put_kept_handle(cx, key, || Path::from_static(cmds))?;

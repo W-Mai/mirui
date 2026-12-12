@@ -1008,10 +1008,7 @@ macro_rules! prop_set_commands {
                     P::Value: crate::api::ApiType + crate::api::ApiValue + 'static,
                     A: crate::api::NativeAbi,
                 {
-                    crate::api::__check_slots::<A>(
-                        1 + <P::Value as crate::api::ApiType>::SLOTS,
-                        args.len(),
-                    )?;
+                    crate::api::__check_slots!(A, args => 1 + <P::Value as crate::api::ApiType>::SLOTS);
                     let entity = <Entity as crate::api::ApiValue>::read::<A>(cx, &args[..1], 0)?;
                     let value =
                         <P::Value as crate::api::ApiValue>::read::<A>(cx, &args[1..], 1)?;

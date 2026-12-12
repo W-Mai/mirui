@@ -2980,6 +2980,45 @@ fn bounded_vec_methods_through_thunks() {
 }
 
 #[test]
+fn native_slot_counts_are_checked_before_decoding_or_writing() {
+    let r = registry();
+    let ratio = method(&r, "mirui", "Fixed", "from_ratio");
+    let mut cx = NativeCx::pure();
+    let sentinel = Val::u32(123);
+    let mut output = [sentinel; 2];
+
+    // Invalid slot tags would trap during decoding. Both counts take priority,
+    // with the input count reported first when both are wrong.
+    let inputs = [Val::UNIT; 3];
+    for (argc, outc, expected, got) in [
+        (0, 0, 2, 0),
+        (1, 1, 2, 1),
+        (3, 2, 2, 3),
+        (2, 0, 1, 0),
+        (2, 2, 1, 2),
+    ] {
+        assert_eq!(
+            r.call(ratio, &mut cx, &inputs[..argc], &mut output[..outc]),
+            Err(Trap::SlotCount { expected, got }),
+        );
+        assert_eq!(output, [sentinel; 2]);
+    }
+    assert_eq!(
+        r.call(ratio, &mut cx, &inputs[..2], &mut output[..1]),
+        Err(Trap::BadSlot { index: 0 }),
+    );
+    assert_eq!(output, [sentinel; 2]);
+    r.call(
+        ratio,
+        &mut cx,
+        &[Val::i32(1), Val::i32(2)],
+        &mut output[..1],
+    )
+    .unwrap();
+    assert_eq!(output, [Val::fixed(Fixed::from_ratio(1, 2)), sentinel]);
+}
+
+#[test]
 fn checked_preconditions_trap_instead_of_panicking() {
     let r = registry();
     let fail = |index: u32, args: &[Val], out_len: usize| {

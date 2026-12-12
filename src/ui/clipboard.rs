@@ -99,8 +99,11 @@ impl __native_impl_SelectionState_new {
         use crate::api::{ApiType, ApiValue, DynValue};
         let bool_slots = <bool as ApiType>::SLOTS;
         let ctx_slots = <DynValue<0> as ApiType>::SLOTS;
-        crate::api::__check_slots::<A>(bool_slots + ctx_slots, args.len())?;
-        crate::api::__check_slots::<A>(<SelectionState as ApiType>::SLOTS, out.len())?;
+        crate::api::__check_slots!(
+            A,
+            args => bool_slots + ctx_slots,
+            out => <SelectionState as ApiType>::SLOTS,
+        );
         let selected = <bool as ApiValue>::read::<A>(cx, &args[..bool_slots], 0)?;
         let context = <DynValue<0> as ApiValue>::read::<A>(cx, &args[bool_slots..], bool_slots)?;
         SelectionState::new(selected, context).write::<A>(cx, out)

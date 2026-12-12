@@ -277,8 +277,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<usize as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <usize as ApiType>::SLOTS);
         let handle = read_handle::<A>(cx, args[0], false)?;
         handle.len().write::<A>(cx, out)
     }
@@ -288,8 +287,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<bool as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <bool as ApiType>::SLOTS);
         let handle = read_handle::<A>(cx, args[0], false)?;
         handle.is_empty().write::<A>(cx, out)
     }
@@ -299,8 +297,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<usize as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <usize as ApiType>::SLOTS);
         let handle = read_handle::<A>(cx, args[0], false)?;
         handle.capacity().write::<A>(cx, out)
     }
@@ -310,8 +307,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<u64 as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <u64 as ApiType>::SLOTS);
         let handle = read_handle::<A>(cx, args[0], false)?;
         handle.revision().write::<A>(cx, out)
     }
@@ -321,8 +317,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<Option<ErasedRoute> as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <Option<ErasedRoute> as ApiType>::SLOTS);
         let handle = read_handle::<A>(cx, args[0], false)?;
         handle.top().write::<A>(cx, out)
     }
@@ -332,8 +327,11 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1 + <ErasedRoute as ApiType>::SLOTS, args.len())?;
-        api::__check_slots::<A>(<Result<(), NavigationError> as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(
+            A,
+            args => 1 + <ErasedRoute as ApiType>::SLOTS,
+            out => <Result<(), NavigationError> as ApiType>::SLOTS,
+        );
         let handle = read_handle::<A>(cx, args[0], true)?;
         let route = <ErasedRoute as ApiValue>::read::<A>(cx, &args[1..], 1)?;
         handle.push(route).write::<A>(cx, out)
@@ -344,8 +342,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<Result<(), NavigationError> as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <Result<(), NavigationError> as ApiType>::SLOTS);
         let handle = read_handle::<A>(cx, args[0], true)?;
         handle.pop().write::<A>(cx, out)
     }
@@ -355,8 +352,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<Result<(), NavigationError> as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <Result<(), NavigationError> as ApiType>::SLOTS);
         let handle = read_handle::<A>(cx, args[0], true)?;
         handle.clear().write::<A>(cx, out)
     }
@@ -366,8 +362,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(<usize as ApiType>::SLOTS, args.len())?;
-        api::__check_slots::<A>(1, out.len())?;
+        api::__check_slots!(A, args => <usize as ApiType>::SLOTS, out => 1);
         let capacity = <usize as ApiValue>::read::<A>(cx, args, 0)?;
         out[0] = A::put_handle::<ErasedPath>(cx, ErasedPath::with_capacity(capacity))?;
         Ok(())
@@ -378,8 +373,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<usize as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <usize as ApiType>::SLOTS);
         let path = A::get_handle::<ErasedPath>(cx, args[0])?;
         path.len().write::<A>(cx, out)
     }
@@ -389,8 +383,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<bool as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <bool as ApiType>::SLOTS);
         let path = A::get_handle::<ErasedPath>(cx, args[0])?;
         path.is_empty().write::<A>(cx, out)
     }
@@ -400,8 +393,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<usize as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <usize as ApiType>::SLOTS);
         let path = A::get_handle::<ErasedPath>(cx, args[0])?;
         path.capacity().write::<A>(cx, out)
     }
@@ -411,8 +403,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<u64 as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <u64 as ApiType>::SLOTS);
         let path = A::get_handle::<ErasedPath>(cx, args[0])?;
         path.revision().write::<A>(cx, out)
     }
@@ -422,8 +413,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(<Option<ErasedRoute> as ApiType>::SLOTS, out.len())?;
+        api::__check_slots!(A, args => 1, out => <Option<ErasedRoute> as ApiType>::SLOTS);
         let path = A::get_handle::<ErasedPath>(cx, args[0])?;
         path.top().write::<A>(cx, out)
     }
@@ -433,11 +423,11 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1 + <ErasedRoute as ApiType>::SLOTS, args.len())?;
-        api::__check_slots::<A>(
-            1 + <Result<(), NavigationError> as ApiType>::SLOTS,
-            out.len(),
-        )?;
+        api::__check_slots!(
+            A,
+            args => 1 + <ErasedRoute as ApiType>::SLOTS,
+            out => 1 + <Result<(), NavigationError> as ApiType>::SLOTS,
+        );
         let mut path = A::get_handle::<ErasedPath>(cx, args[0])?;
         let route = <ErasedRoute as ApiValue>::read::<A>(cx, &args[1..], 1)?;
         let result = path.push(route);
@@ -450,11 +440,11 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(
-            1 + <Result<(), NavigationError> as ApiType>::SLOTS,
-            out.len(),
-        )?;
+        api::__check_slots!(
+            A,
+            args => 1,
+            out => 1 + <Result<(), NavigationError> as ApiType>::SLOTS,
+        );
         let mut path = A::get_handle::<ErasedPath>(cx, args[0])?;
         let result = path.pop();
         out[0] = A::put_handle::<ErasedPath>(cx, path)?;
@@ -466,11 +456,11 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(
-            1 + <Result<(), NavigationError> as ApiType>::SLOTS,
-            out.len(),
-        )?;
+        api::__check_slots!(
+            A,
+            args => 1,
+            out => 1 + <Result<(), NavigationError> as ApiType>::SLOTS,
+        );
         let mut path = A::get_handle::<ErasedPath>(cx, args[0])?;
         let result = path.clear();
         out[0] = A::put_handle::<ErasedPath>(cx, path)?;
@@ -482,8 +472,7 @@ mod native_api {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        api::__check_slots::<A>(1, args.len())?;
-        api::__check_slots::<A>(1, out.len())?;
+        api::__check_slots!(A, args => 1, out => 1);
         let path = A::get_handle::<ErasedPath>(cx, args[0])?;
         let handle =
             <<ErasedPath as Model>::Persistence as ModelRegistration<ErasedPath>>::register(

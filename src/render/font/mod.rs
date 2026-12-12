@@ -1231,8 +1231,7 @@ impl __native_resource_FontManagerMirror {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        crate::api::__check_slots::<A>(0, args.len())?;
-        crate::api::__check_slots::<A>(1, out.len())?;
+        crate::api::__check_slots!(A, args => 0, out => 1);
         crate::api::__private::get_borrowed_resource::<A, FontManager>(cx, out)
     }
 
@@ -1241,8 +1240,7 @@ impl __native_resource_FontManagerMirror {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        crate::api::__check_slots::<A>(0, args.len())?;
-        crate::api::__check_slots::<A>(2, out.len())?;
+        crate::api::__check_slots!(A, args => 0, out => 2);
         crate::api::__private::try_get_borrowed_resource::<A, FontManager>(cx, out)
     }
 }
@@ -1274,11 +1272,11 @@ impl __native_impl_FontManagerMirror {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         use crate::api::{ApiType, ApiValue};
-        crate::api::__check_slots::<A>(2, args.len())?;
-        crate::api::__check_slots::<A>(
-            <crate::core::cache::Handle<Font> as ApiType>::SLOTS,
-            out.len(),
-        )?;
+        crate::api::__check_slots!(
+            A,
+            args => 2,
+            out => <crate::core::cache::Handle<Font> as ApiType>::SLOTS,
+        );
         let token = A::lend_str(cx, args[1])?;
         let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
             cx,
@@ -1295,11 +1293,11 @@ impl __native_impl_FontManagerMirror {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         use crate::api::{ApiType, ApiValue};
-        crate::api::__check_slots::<A>(2, args.len())?;
-        crate::api::__check_slots::<A>(
-            <Option<crate::core::cache::Handle<Font>> as ApiType>::SLOTS,
-            out.len(),
-        )?;
+        crate::api::__check_slots!(
+            A,
+            args => 2,
+            out => <Option<crate::core::cache::Handle<Font>> as ApiType>::SLOTS,
+        );
         let token = A::lend_str(cx, args[1])?;
         let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
             cx,
@@ -1315,8 +1313,7 @@ impl __native_impl_FontManagerMirror {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        crate::api::__check_slots::<A>(2, args.len())?;
-        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__check_slots!(A, args => 2, out => 0);
         let token = A::lend_str(cx, args[1])?;
         let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
             cx,
@@ -1333,8 +1330,7 @@ impl __native_impl_FontManagerMirror {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         use crate::api::ApiValue;
-        crate::api::__check_slots::<A>(2, args.len())?;
-        crate::api::__check_slots::<A>(1, out.len())?;
+        crate::api::__check_slots!(A, args => 2, out => 1);
         let token = A::lend_str(cx, args[1])?;
         let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
             cx,
@@ -1350,8 +1346,7 @@ impl __native_impl_FontManagerMirror {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        crate::api::__check_slots::<A>(2, args.len())?;
-        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__check_slots!(A, args => 2, out => 0);
         let token = A::lend_str(cx, args[1])?;
         let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
             cx,
@@ -1367,8 +1362,7 @@ impl __native_impl_FontManagerMirror {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        crate::api::__check_slots::<A>(1, args.len())?;
-        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__check_slots!(A, args => 1, out => 0);
         crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
             manager.clear_all_failed();
         })
@@ -1380,8 +1374,7 @@ impl __native_impl_FontManagerMirror {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         use crate::api::{ApiType, ApiValue};
-        crate::api::__check_slots::<A>(2 + <Font as ApiType>::SLOTS, args.len())?;
-        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__check_slots!(A, args => 2 + <Font as ApiType>::SLOTS, out => 0);
         let token = <Cow<'static, str> as ApiValue>::read::<A>(cx, &args[1..2], 1)?;
         let font = <Font as ApiValue>::read::<A>(cx, &args[2..2 + <Font as ApiType>::SLOTS], 2)?;
         crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
@@ -1395,8 +1388,7 @@ impl __native_impl_FontManagerMirror {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         use crate::api::{ApiType, ApiValue};
-        crate::api::__check_slots::<A>(2 + <Font as ApiType>::SLOTS, args.len())?;
-        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__check_slots!(A, args => 2 + <Font as ApiType>::SLOTS, out => 0);
         let token = <Cow<'static, str> as ApiValue>::read::<A>(cx, &args[1..2], 1)?;
         let font = <Font as ApiValue>::read::<A>(cx, &args[2..2 + <Font as ApiType>::SLOTS], 2)?;
         crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
@@ -1410,8 +1402,7 @@ impl __native_impl_FontManagerMirror {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         use crate::api::{ApiType, ApiValue};
-        crate::api::__check_slots::<A>(1 + <Font as ApiType>::SLOTS, args.len())?;
-        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__check_slots!(A, args => 1 + <Font as ApiType>::SLOTS, out => 0);
         let font = <Font as ApiValue>::read::<A>(cx, &args[1..1 + <Font as ApiType>::SLOTS], 1)?;
         crate::api::__private::with_borrowed_resource::<A, FontManager, _>(cx, args[0], |manager| {
             manager.set_fallback(font);
@@ -1423,8 +1414,7 @@ impl __native_impl_FontManagerMirror {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        crate::api::__check_slots::<A>(2, args.len())?;
-        crate::api::__check_slots::<A>(0, out.len())?;
+        crate::api::__check_slots!(A, args => 2, out => 0);
         let token = A::lend_str(cx, args[1])?;
         let res = crate::api::__private::with_borrowed_resource::<A, FontManager, _>(
             cx,
@@ -1605,8 +1595,7 @@ impl __native_impl_Handle_Font_get {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         use crate::api::{ApiType, ApiValue};
-        crate::api::__check_slots::<A>(1, args.len())?;
-        crate::api::__check_slots::<A>(<Font as ApiType>::SLOTS, out.len())?;
+        crate::api::__check_slots!(A, args => 1, out => <Font as ApiType>::SLOTS);
         let font = A::with_receiver::<crate::core::cache::Handle<Font>, _>(cx, args[0], |h| {
             h.get().clone()
         })?;

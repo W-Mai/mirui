@@ -40,11 +40,11 @@ mod manifest;
 mod mirx;
 mod route;
 
+#[doc(hidden)]
+pub use crate::__mirui_native_slots as __check_slots;
 pub use abi::CLOSURE_SLOTS as __CLOSURE_SLOTS;
 #[doc(hidden)]
 pub use abi::Lent as __Lent;
-#[doc(hidden)]
-pub use abi::check_slots as __check_slots;
 pub use abi::{ApiType, ApiValue, EventHandler, NativeAbi, NativeFragment, NativeTrap, Thunk};
 pub use erased::DynValue;
 pub use manifest::Mirui;
@@ -173,7 +173,7 @@ pub fn write_description_file<N: NativeApi>(
 
 #[doc(hidden)]
 pub mod __private {
-    pub use super::abi::{NativeThunks, join_thunks};
+    pub use super::abi::{NativeThunks, join_thunks, slot_count_error};
     pub use super::fmt::{FmtValue, write_formatted};
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};

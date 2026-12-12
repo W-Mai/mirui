@@ -1579,8 +1579,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         // The constructed value becomes a prepared local.
         return Ok(quote! {
             #gate
-            #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
-            #p::__check_slots::<__A>(1, __out.len())?;
+            #p::__check_slots!(__A, __args => #(#arg_slots)+*, __out => 1);
             #[allow(unused_mut, unused_variables, unused_assignments)]
             let mut __at = 0usize;
             #(#decode)*
@@ -1607,7 +1606,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         // The closure wrote the result slots, sized by the call site.
         return Ok(quote! {
             #gate
-            #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
+            #p::__check_slots!(__A, __args => #(#arg_slots)+*);
             if __out.len() < #out_recv {
                 return Err(__A::trap(#p::NativeTrap::SlotCount {
                     expected: #out_recv,
@@ -1639,8 +1638,11 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         };
         return Ok(quote! {
             #gate
-            #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
-            #p::__check_slots::<__A>(#out_recv + 1usize #(+ #in_out_slots)*, __out.len())?;
+            #p::__check_slots!(
+                __A,
+                __args => #(#arg_slots)+*,
+                __out => #out_recv + 1usize #(+ #in_out_slots)*,
+            );
             #[allow(unused_mut, unused_variables, unused_assignments)]
             let mut __at = 0usize;
             #(#decode)*
@@ -1668,8 +1670,11 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     };
     Ok(quote! {
         #gate
-        #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
-        #p::__check_slots::<__A>(#out_recv + #ret_sl #(+ #in_out_slots)*, __out.len())?;
+        #p::__check_slots!(
+            __A,
+            __args => #(#arg_slots)+*,
+            __out => #out_recv + #ret_sl #(+ #in_out_slots)*,
+        );
         #[allow(unused_mut, unused_variables, unused_assignments)]
         let mut __at = 0usize;
         #(#decode)*
@@ -2088,8 +2093,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             thunks.push((
                 thunk,
                 quote! {
-                    #p::__check_slots::<__A>(0, __args.len())?;
-                    #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __out.len())?;
+                    #p::__check_slots!(__A, __args => 0, __out => <#ty as #p::ApiType>::SLOTS);
                     <#ty as #p::ApiValue>::write::<__A>(#path_tokens::#ident, __cx, __out)
                 },
             ));
@@ -2449,8 +2453,7 @@ fn expand_module_const(
     let path = module_path_tokens(&args);
     let marker = format_ident!("__native_const_{}", ident);
     let body = quote! {
-        #p::__check_slots::<__A>(0, __args.len())?;
-        #p::__check_slots::<__A>(<#value_ty as #p::ApiType>::SLOTS, __out.len())?;
+        #p::__check_slots!(__A, __args => 0, __out => <#value_ty as #p::ApiType>::SLOTS);
         <#value_ty as #p::ApiValue>::write::<__A>(#value, __cx, __out)
     };
     let frag = fragment(
@@ -3158,8 +3161,7 @@ fn fmt_impl(self_ty: &Type, trait_name: &str) -> Result<(TokenStream, (Ident, To
     });
     let body = quote! {
         const __S: usize = <#self_ty as #p::ApiType>::SLOTS;
-        #p::__check_slots::<__A>(__S + 4, __args.len())?;
-        #p::__check_slots::<__A>(1, __out.len())?;
+        #p::__check_slots!(__A, __args => __S + 4, __out => 1);
         let __v = <#self_ty as #p::ApiValue>::read::<__A>(__cx, &__args[..__S], 0)?;
         #p::__private::write_formatted::<__A>(
             #p::__private::FmtValue::#variant(&__v),
@@ -3339,8 +3341,7 @@ fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Re
         thunks.push((
             format_ident!("__get_{}", name),
             quote! {
-                #p::__check_slots::<__A>(1, __args.len())?;
-                #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __out.len())?;
+                #p::__check_slots!(__A, __args => 1, __out => <#ty as #p::ApiType>::SLOTS);
                 let __f: #ty = <#ident as #p::ApiValue>::__with_ref::<__A, _>(__cx, __args, 0, |__v| {
                     ::core::clone::Clone::clone(&__v.#access)
                 })?;
@@ -3350,8 +3351,7 @@ fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Re
         thunks.push((
             format_ident!("__set_{}", name),
             quote! {
-                #p::__check_slots::<__A>(1 + <#ty as #p::ApiType>::SLOTS, __args.len())?;
-                #p::__check_slots::<__A>(1, __out.len())?;
+                #p::__check_slots!(__A, __args => 1 + <#ty as #p::ApiType>::SLOTS, __out => 1);
                 let __f: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
                 <#ident as #p::ApiValue>::__with_mut::<__A, _>(__cx, &__args[..1], 0, __out, |__v| {
                     __v.#access = __f;
@@ -3382,16 +3382,14 @@ fn resource_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
             (
                 format_ident!("__get"),
                 quote! {
-                    #p::__check_slots::<__A>(0, __args.len())?;
-                    #p::__check_slots::<__A>(1, __out.len())?;
+                    #p::__check_slots!(__A, __args => 0, __out => 1);
                     #p::__private::get_borrowed_resource::<__A, #ident>(__cx, __out)
                 },
             ),
             (
                 format_ident!("__try_get"),
                 quote! {
-                    #p::__check_slots::<__A>(0, __args.len())?;
-                    #p::__check_slots::<__A>(2, __out.len())?;
+                    #p::__check_slots!(__A, __args => 0, __out => 2);
                     #p::__private::try_get_borrowed_resource::<__A, #ident>(__cx, __out)
                 },
             ),
@@ -3400,8 +3398,7 @@ fn resource_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
         let mut thunks = vec![(
             format_ident!("__get"),
             quote! {
-                #p::__check_slots::<__A>(0, __args.len())?;
-                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+                #p::__check_slots!(__A, __args => 0, __out => <#ident as #p::ApiType>::SLOTS);
                 let __v: #ident = __A::world(__cx)?
                     .resource::<#ident>()
                     .cloned()
@@ -3413,8 +3410,7 @@ fn resource_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
             thunks.push((
                 format_ident!("__set"),
                 quote! {
-                    #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __args.len())?;
-                    #p::__check_slots::<__A>(0, __out.len())?;
+                    #p::__check_slots!(__A, __args => <#ident as #p::ApiType>::SLOTS, __out => 0);
                     let __v: #ident = <#ident as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
                     __A::world_mut(__cx)?.insert_resource(__v);
                     Ok(())
@@ -3424,8 +3420,11 @@ fn resource_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
         thunks.push((
             format_ident!("__try_get"),
             quote! {
-                #p::__check_slots::<__A>(0, __args.len())?;
-                #p::__check_slots::<__A>(<::core::option::Option<#ident> as #p::ApiType>::SLOTS, __out.len())?;
+                #p::__check_slots!(
+                    __A,
+                    __args => 0,
+                    __out => <::core::option::Option<#ident> as #p::ApiType>::SLOTS,
+                );
                 let __v: ::core::option::Option<#ident> =
                     __A::world(__cx)?.resource::<#ident>().cloned();
                 <::core::option::Option<#ident> as #p::ApiValue>::write::<__A>(__v, __cx, __out)
@@ -3455,8 +3454,7 @@ fn event_fragment(ident: &Ident, name: &str, args: &Args) -> Result<TokenStream>
     let mut thunks = vec![(
         format_ident!("__payload"),
         quote! {
-            #p::__check_slots::<__A>(0, __args.len())?;
-            #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+            #p::__check_slots!(__A, __args => 0, __out => <#ident as #p::ApiType>::SLOTS);
             let __v: #ident = __A::event(__cx)?
                 .downcast_ref::<#ident>()
                 .cloned()
@@ -3469,8 +3467,11 @@ fn event_fragment(ident: &Ident, name: &str, args: &Args) -> Result<TokenStream>
             (
                 format_ident!("__emit"),
                 quote! {
-                    #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
-                    #p::__check_slots::<__A>(0, __out.len())?;
+                    #p::__check_slots!(
+                        __A,
+                        __args => 1 + <#ident as #p::ApiType>::SLOTS,
+                        __out => 0,
+                    );
                     let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
                     let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
                     __A::commands(__cx)?.emit(__e, __v);
@@ -3486,7 +3487,7 @@ fn event_fragment(ident: &Ident, name: &str, args: &Args) -> Result<TokenStream>
                 <#event::Options as #p::ApiEventOptions>::SLOTS <= #p::MAX_EVENT_OPTION_SLOTS,
                 "event options take more argument slots than a binding passes",
             );
-            #p::__check_slots::<__A>(0, __out.len())?;
+            #p::__check_slots!(__A, __out => 0);
             #p::__bind_event::<#ident, __A>(__cx, __args)
         },
     ));
@@ -3566,11 +3567,11 @@ fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
             format_ident!("__prop_{}", name),
             quote! {
                 const __S: usize = <#value as #p::ApiType>::SLOTS;
-                #p::__check_slots::<__A>(2 + __S, __args.len())?;
+                #p::__check_slots!(__A, __args => 2 + __S);
                 // Asked for a result, it says whether a plain write changed
                 // the widget, as a layout binding reports.
                 if !__out.is_empty() {
-                    #p::__check_slots::<__A>(1, __out.len())?;
+                    #p::__check_slots!(__A, __out => 1);
                 }
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
                 let __v: #value = <#value as #p::ApiValue>::read::<__A>(__cx, &__args[1..1 + __S], 1)?;
@@ -3717,8 +3718,7 @@ fn widget_fragment(
     let mut thunks = vec![(
         format_ident!("__spawn"),
         quote! {
-            #p::__check_slots::<__A>(1, __args.len())?;
-            #p::__check_slots::<__A>(1, __out.len())?;
+            #p::__check_slots!(__A, __args => 1, __out => 1);
             let __parent = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
             let __e = #spawn;
             <#p::__private::Entity as #p::ApiValue>::write::<__A>(__e, __cx, __out)
@@ -3826,8 +3826,7 @@ fn widget_fragment(
             format_ident!("__prop_{}", fname),
             quote! {
                 const __S: usize = <#ty as #p::ApiType>::SLOTS;
-                #p::__check_slots::<__A>(2 + __S, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
+                #p::__check_slots!(__A, __args => 2 + __S, __out => 0);
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
                 let __v: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..1 + __S], 1)?;
                 let __mode = <#p::PropMode as #p::ApiValue>::read::<__A>(__cx, &__args[1 + __S..], 1 + __S)?;
@@ -3848,8 +3847,7 @@ fn widget_fragment(
                 Err(__A::trap(#p::NativeTrap::Unsupported))
             },
             None => quote! {
-                #p::__check_slots::<__A>(1, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
+                #p::__check_slots!(__A, __args => 1, __out => 0);
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
                 let __world = __A::world_mut(__cx)?;
                 ::mirui::ui::view::insert_component(__world, __e, <#ident as ::core::default::Default>::default());
@@ -3928,8 +3926,11 @@ fn component_fragment(
         thunks.push((
             format_ident!("__new"),
             quote! {
-                #p::__check_slots::<__A>(#(#slots)+*, __args.len())?;
-                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+                #p::__check_slots!(
+                    __A,
+                    __args => #(#slots)+*,
+                    __out => <#ident as #p::ApiType>::SLOTS,
+                );
                 #[allow(unused_mut, unused_assignments)]
                 let mut __at = 0usize;
                 #(#decode)*
@@ -3945,8 +3946,11 @@ fn component_fragment(
         thunks[0] = (
             format_ident!("__new"),
             quote! {
-                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __args.len())?;
-                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+                #p::__check_slots!(
+                    __A,
+                    __args => <#ident as #p::ApiType>::SLOTS,
+                    __out => <#ident as #p::ApiType>::SLOTS,
+                );
                 __out.copy_from_slice(__args);
                 Ok(())
             },
@@ -3956,8 +3960,7 @@ fn component_fragment(
     thunks.push((
         format_ident!("__insert"),
         quote! {
-            #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
-            #p::__check_slots::<__A>(0, __out.len())?;
+            #p::__check_slots!(__A, __args => 1 + <#ident as #p::ApiType>::SLOTS, __out => 0);
             let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
             let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
             __A::commands(__cx)?.insert(__e, __v);
@@ -3967,8 +3970,7 @@ fn component_fragment(
     thunks.push((
         format_ident!("__remove"),
         quote! {
-            #p::__check_slots::<__A>(1, __args.len())?;
-            #p::__check_slots::<__A>(0, __out.len())?;
+            #p::__check_slots!(__A, __args => 1, __out => 0);
             let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
             __A::commands(__cx)?.remove::<#ident>(__e);
             Ok(())
@@ -3977,8 +3979,7 @@ fn component_fragment(
     thunks.push((
         format_ident!("__get"),
         quote! {
-            #p::__check_slots::<__A>(1, __args.len())?;
-            #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+            #p::__check_slots!(__A, __args => 1, __out => <#ident as #p::ApiType>::SLOTS);
             let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
             let __v: #ident = __A::world(__cx)?
                 .get::<#ident>(__e)
@@ -3990,8 +3991,7 @@ fn component_fragment(
     thunks.push((
         format_ident!("__write"),
         quote! {
-            #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
-            #p::__check_slots::<__A>(0, __out.len())?;
+            #p::__check_slots!(__A, __args => 1 + <#ident as #p::ApiType>::SLOTS, __out => 0);
             let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
             let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
             let __c = __A::world_mut(__cx)?
@@ -4004,16 +4004,14 @@ fn component_fragment(
     thunks.push((
         format_ident!("__query"),
         quote! {
-            #p::__check_slots::<__A>(0, __args.len())?;
-            #p::__check_slots::<__A>(0, __out.len())?;
+            #p::__check_slots!(__A, __args => 0, __out => 0);
             __A::component_type(__cx, ::core::any::TypeId::of::<#ident>())
         },
     ));
     thunks.push((
         format_ident!("__attach"),
         quote! {
-            #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
-            #p::__check_slots::<__A>(0, __out.len())?;
+            #p::__check_slots!(__A, __args => 1 + <#ident as #p::ApiType>::SLOTS, __out => 0);
             let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
             let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
             ::mirui::ui::view::insert_component(__A::world_mut(__cx)?,__e,__v);
@@ -4027,8 +4025,7 @@ fn component_fragment(
         thunks.push((
             format_ident!("__field_{}", fname),
             quote! {
-                #p::__check_slots::<__A>(1, __args.len())?;
-                #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __out.len())?;
+                #p::__check_slots!(__A, __args => 1, __out => <#ty as #p::ApiType>::SLOTS);
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
                 let __v: #ty = ::core::clone::Clone::clone(
                     &__A::world(__cx)?
@@ -4042,8 +4039,7 @@ fn component_fragment(
         thunks.push((
             format_ident!("__set_field_{}", fname),
             quote! {
-                #p::__check_slots::<__A>(1 + <#ty as #p::ApiType>::SLOTS, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
+                #p::__check_slots!(__A, __args => 1 + <#ty as #p::ApiType>::SLOTS, __out => 0);
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
                 let __v: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
                 __A::world_mut(__cx)?
@@ -4075,8 +4071,7 @@ fn component_fragment(
         vec![(
             format_ident!("__const_DEFAULT_GREEDY_VIEWPORT"),
             quote! {
-                #p::__check_slots::<__A>(0, __args.len())?;
-                #p::__check_slots::<__A>(1, __out.len())?;
+                #p::__check_slots!(__A, __args => 0, __out => 1);
                 <bool as #p::ApiValue>::write::<__A>(
                     <#ident as ::mirui::ecs::Component>::DEFAULT_GREEDY_VIEWPORT,
                     __cx,
@@ -4607,8 +4602,7 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
         thunks.push((
             format_ident!("__get_{}", fname),
             quote! {
-                #p::__check_slots::<__A>(1, __args.len())?;
-                #p::__check_slots::<__A>(#sl, __out.len())?;
+                #p::__check_slots!(__A, __args => 1, __out => #sl);
                 let __h = <#handle as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
                 if !::mirui::core::model::ModelHandle::ready(&__h, false) {
                     return Err(__A::trap(#p::NativeTrap::InvalidHandle));
@@ -4821,8 +4815,7 @@ pub(crate) fn model_methods(
         thunks.push((
             format_ident!("__adopt"),
             quote! {
-                #p::__check_slots::<__A>(1, __args.len())?;
-                #p::__check_slots::<__A>(1, __out.len())?;
+                #p::__check_slots!(__A, __args => 1, __out => 1);
                 let __v: #raw = <#p::__private::Defer<__G, #raw> as #p::__private::DeferredHandle>::get::<__A>(__cx, __args[0])?;
                 let __h = <<#raw as ::mirui::core::model::Model>::Persistence as
                     ::mirui::core::model::ModelRegistration<#raw>>::register(
@@ -4989,8 +4982,7 @@ pub(crate) fn compose_export(
 
                 let setter_ident = format_ident!("__prop_set_{}", i);
                 let setter_body = quote! {
-                    #p::__check_slots::<__A>(3usize + #sl, __args.len())?;
-                    #p::__check_slots::<__A>(1, __out.len())?;
+                    #p::__check_slots!(__A, __args => 3usize + #sl, __out => 1);
                     let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
                     let __mode = <#p::PropMode as #p::ApiValue>::read::<__A>(__cx, &__args[1..2], 1)?;
                     let __slot = if __mode == #p::PropMode::BindInitial {
@@ -5048,8 +5040,7 @@ pub(crate) fn compose_export(
     });
     let body = quote! {
         #gate
-        #p::__check_slots::<__A>(#(#slots)+*, __args.len())?;
-        #p::__check_slots::<__A>(1, __out.len())?;
+        #p::__check_slots!(__A, __args => #(#slots)+*, __out => 1);
         let __parent = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
         #[allow(unused_mut, unused_assignments)]
         let mut __at = 1usize;

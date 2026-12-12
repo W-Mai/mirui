@@ -167,8 +167,7 @@ fn read_builtin_icon<A: crate::api::NativeAbi, const ID: u8>(
     args: &[A::Slot],
     out: &mut [A::Slot],
 ) -> Result<(), A::Trap> {
-    crate::api::__check_slots::<A>(0, args.len())?;
-    crate::api::__check_slots::<A>(<IconAsset as crate::api::ApiType>::SLOTS, out.len())?;
+    crate::api::__check_slots!(A, args => 0, out => <IconAsset as crate::api::ApiType>::SLOTS);
     let id = IconId::from_u8(ID).ok_or_else(|| A::trap(crate::api::NativeTrap::BadSlot(0)))?;
     <IconAsset as crate::api::ApiValue>::write::<A>(IconAsset::from(id), cx, out)
 }

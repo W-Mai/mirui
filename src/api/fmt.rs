@@ -39,8 +39,7 @@ pub fn write_formatted<A: super::NativeAbi>(
     out: &mut [A::Slot],
 ) -> Result<(), A::Trap> {
     use super::{ApiValue, NativeTrap};
-    super::abi::check_slots::<A>(4, spec.len())?;
-    super::abi::check_slots::<A>(1, out.len())?;
+    super::__check_slots!(A, spec => 4, out => 1);
     let fill = char::read::<A>(cx, spec, base)?;
     let flags = u32::read::<A>(cx, &spec[1..], base + 1)?;
     let width = u32::read::<A>(cx, &spec[2..], base + 2)?;

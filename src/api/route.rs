@@ -2,7 +2,8 @@
 
 use mirui_schema::api::{EventSourceDesc, ParamDesc, RouteKind, TyRef};
 
-use super::abi::{ApiType, ApiValue, NativeAbi, NativeTrap, check_slots};
+use super::__check_slots;
+use super::abi::{ApiType, ApiValue, NativeAbi, NativeTrap};
 use crate::ecs::Entity;
 use crate::input::event::contract::{
     AppNotification, AppSource, EntityBubble, EntityNotification, EntityRequest, EntitySource,
@@ -130,10 +131,10 @@ where
 {
     let slots = <E::Options as ApiEventOptions>::SLOTS;
     let key = if args.len() == 1 || slots == 0 {
-        check_slots::<A>(1, args.len())?;
+        __check_slots!(A, args => 1);
         EventKey::<E>::new()
     } else {
-        check_slots::<A>(1 + slots, args.len())?;
+        __check_slots!(A, args => 1 + slots);
         match <E::Options as ApiEventOptions>::__configure::<A>(cx, &args[1..])? {
             Ok(options) => EventKey::__from_options(options),
             Err(error) => {

@@ -52,8 +52,7 @@ fn getter<A: NativeAbi, T: ApiValue>(
     out: &mut [A::Slot],
     get: impl FnOnce(&PaintCtx<'_>) -> T,
 ) -> Result<(), A::Trap> {
-    __check_slots::<A>(1, args.len())?;
-    __check_slots::<A>(T::SLOTS, out.len())?;
+    __check_slots!(A, args => 1, out => T::SLOTS);
     let value = A::with_paint(cx, args[0], |ctx| get(ctx))?;
     value.write::<A>(cx, out)
 }
@@ -125,8 +124,7 @@ impl __native_impl_PaintCtx {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        __check_slots::<A>(1, args.len())?;
-        __check_slots::<A>(1, out.len())?;
+        __check_slots!(A, args => 1, out => 1);
         A::with_paint(cx, args[0], |ctx| ctx.request_frame())?;
         out[0] = args[0];
         Ok(())
@@ -137,8 +135,7 @@ impl __native_impl_PaintCtx {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        __check_slots::<A>(2, args.len())?;
-        __check_slots::<A>(1, out.len())?;
+        __check_slots!(A, args => 2, out => 1);
         let handled = bool::read::<A>(cx, &args[1..2], 1)?;
         A::with_paint(cx, args[0], |ctx| ctx.set_background_handled(handled))?;
         out[0] = args[0];
@@ -151,8 +148,7 @@ impl __native_impl_PaintCtx {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        __check_slots::<A>(1, args.len())?;
-        __check_slots::<A>(1, out.len())?;
+        __check_slots!(A, args => 1, out => 1);
         out[0] = A::paint_style(cx, args[0])?;
         Ok(())
     }
@@ -162,8 +158,7 @@ impl __native_impl_PaintCtx {
         args: &[A::Slot],
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
-        __check_slots::<A>(1 + COMMAND_SLOTS, args.len())?;
-        __check_slots::<A>(1, out.len())?;
+        __check_slots!(A, args => 1 + COMMAND_SLOTS, out => 1);
         with_command::<A, _>(cx, &args[1..], 1, |cx, command| {
             A::with_paint(cx, args[0], |ctx| ctx.draw(command))
         })?;
@@ -177,8 +172,7 @@ impl __native_impl_PaintCtx {
         out: &mut [A::Slot],
     ) -> Result<(), A::Trap> {
         let rect = <Rect as ApiType>::SLOTS;
-        __check_slots::<A>(1 + COMMAND_SLOTS + rect, args.len())?;
-        __check_slots::<A>(1, out.len())?;
+        __check_slots!(A, args => 1 + COMMAND_SLOTS + rect, out => 1);
         let at = 1 + COMMAND_SLOTS;
         let clip = Rect::read::<A>(cx, &args[at..at + rect], at)?;
         with_command::<A, _>(cx, &args[1..at], 1, |cx, command| {
@@ -197,8 +191,7 @@ impl __native_impl_PaintCtx {
     ) -> Result<(), A::Trap> {
         let transform = <Transform as ApiType>::SLOTS;
         let fill_rule = <FillRule as ApiType>::SLOTS;
-        __check_slots::<A>(2 + transform + fill_rule + CALLABLE_SLOTS, args.len())?;
-        __check_slots::<A>(1, out.len())?;
+        __check_slots!(A, args => 2 + transform + fill_rule + CALLABLE_SLOTS, out => 1);
         let path = A::share_handle::<Path>(cx, args[1])?;
         let mut at = 2;
         let tf = Transform::read::<A>(cx, &args[at..at + transform], at)?;
