@@ -939,7 +939,7 @@ fn minimal_rgba_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
 /// Run with:
 /// `MIRCC_ICU=/path/to/icu cargo test -p mircc --test pack_cli real_icu_e2e -- --ignored --nocapture`
 #[test]
-#[ignore = "requires a real W-Mai/icu binary (>= mirui 0.59) via MIRCC_ICU or PATH"]
+#[ignore = "requires icu with convert and bake-font via MIRCC_ICU or PATH, plus a TTF font"]
 fn real_icu_e2e_png_svg_ttf_pack_and_headless_render() {
     let ws = TempWorkspace::new("real-icu-e2e");
     ws.write("src/module.rs", sample_module_rs().as_bytes());
