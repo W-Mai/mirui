@@ -1057,8 +1057,11 @@ mod tests {
             assert!(expanded.contains("input : :: core :: option :: Option :: None"));
             assert!(expanded.contains("observation : :: core :: option :: Option :: None"));
             assert!(expanded.contains("systems : & []"));
-            assert!(!expanded.contains("View :: new"));
-            assert!(!expanded.contains("View :: systems_only"));
+            // BoundView::new builds the recipe. Only direct View constructors bypass assembly.
+            let tokens: Vec<_> = expanded.split_whitespace().collect();
+            for path in tokens.windows(3) {
+                assert!(!matches!(path, ["View", "::", "new" | "systems_only"]));
+            }
         }
     }
 
