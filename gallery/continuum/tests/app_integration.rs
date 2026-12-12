@@ -18,7 +18,7 @@ fn dump_texture(tex: &Texture<'_>, name: &str) {
 fn desktop_banner_and_compact_apps_render_full_frames_headlessly() {
     // 1. Desktop widescreen app with CAD longitudinal profile & radar overlay
     let mut app = App::headless(960, 540);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = setup_app(&mut app, root);
     for _ in 0..20 {
@@ -59,7 +59,7 @@ fn desktop_banner_and_compact_apps_render_full_frames_headlessly() {
 
     // 4. Ultra-wide Desk Banner (`720 × 200`, auto SideScroll《千里江山图》wallpaper mode!)
     let mut banner_app = App::headless(720, 200);
-    banner_app.with_default_widgets().with_default_systems();
+    banner_app.with_default_systems();
     let b_root = banner_app.spawn_root().id();
     let b_model = setup_app(&mut banner_app, b_root);
     b_model.select_style(StyleId::Qianjiang);
@@ -75,7 +75,7 @@ fn desktop_banner_and_compact_apps_render_full_frames_headlessly() {
 
     // 5. Compact 128×128 Embedded Desk Toy (`ViewportOutput::Bounded`)
     let mut compact_app = App::headless(128, 128);
-    compact_app.with_default_widgets().with_default_systems();
+    compact_app.with_default_systems();
     let c_root = compact_app.spawn_root().id();
     let c_model = setup_compact_app(&mut compact_app, c_root);
     c_model.jump_to_world(WorldId::Coast);
