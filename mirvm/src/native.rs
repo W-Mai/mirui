@@ -14,7 +14,6 @@ use alloc::vec::Vec;
 use core::any::Any;
 
 use mirui::__macro_support::DeferredCommands;
-use mirui::api::ApiCatalog;
 use mirui::api::{ApiDescription, CallPolicy, Caps, NativeAbi, NativeApi, NativeTrap, Thunk};
 use mirui::ecs::{Entity, World};
 use mirui::types::{Color, Fixed};
@@ -1246,13 +1245,18 @@ pub(crate) enum DependencyMismatch {
     Definition(u64),
 }
 
-/// Native API descriptions and their thunks, registered per VM runtime.
+/// Native dependencies and their thunks, registered per VM runtime.
+///
+/// The `native-catalog` feature also keeps the compiler's full descriptions
+/// for name-based lookup via [`mirui::api::ApiCatalog`]. Linking and checking
+/// imports always use the same namespace, version and fingerprint.
 ///
 /// Every description gets a contiguous range of runtime thunk indices; a
 /// module's `NativeCall` operands are linked from `(namespace, local ID)` to
 /// those indices when it loads.
 #[derive(Default)]
 pub struct NativeRegistry {
+    #[cfg(feature = "native-catalog")]
     descriptions: Vec<&'static ApiDescription>,
     // Generated thunks and policies stay in flash even with multiple namespaces.
     tables: Vec<NativeTable>,
@@ -1276,6 +1280,7 @@ impl NativeRegistry {
 
     /// Register a manifest using its compile-time policy and thunk tables.
     pub fn register<N: NativeApi>(&mut self) -> Result<(), NativeLinkError> {
+        // Project only the identity fields so firmware can discard the full catalog.
         let dependency = const { NativeDependency::from_description(N::BINDING.description) };
         let policies = N::BINDING.policies;
         let thunks = N::thunks::<VmAbi>();
@@ -1286,6 +1291,7 @@ impl NativeRegistry {
             thunks.len(),
         )?;
         self.install(dependency, Cow::Borrowed(policies), Cow::Borrowed(thunks));
+        #[cfg(feature = "native-catalog")]
         self.descriptions.push(N::BINDING.description);
         Ok(())
     }
@@ -1303,6 +1309,7 @@ impl NativeRegistry {
         let mut policies = Vec::with_capacity(count);
         policies.extend(desc.callables().map(|(_, call)| CallPolicy::for_call(call)));
         self.install(dependency, Cow::Owned(policies), Cow::Owned(thunks));
+        #[cfg(feature = "native-catalog")]
         self.descriptions.push(desc);
         Ok(())
     }
@@ -1500,7 +1507,8 @@ impl NativeRegistry {
     }
 }
 
-impl ApiCatalog for NativeRegistry {
+#[cfg(feature = "native-catalog")]
+impl mirui::api::ApiCatalog for NativeRegistry {
     fn descriptions(&self) -> &[&'static ApiDescription] {
         &self.descriptions
     }

@@ -21,3 +21,24 @@ For example, `mirui::render::scene::MirxColor` is a re-export and a call
 to its `rgb` constructor can import `mirx`. Enable `mirx-api` or register
 `mirui::api::Mirx` explicitly with `with_native_api` for such modules.
 Cargo combines the features requested by dependencies of the same build.
+
+## Keeping a compiler catalog
+
+A device can link and run compiled modules without storing type names,
+method signatures or property descriptions. Each generated manifest supplies
+its namespace, version, fingerprint, callable checks and function table.
+`NativeRegistry::dependency` and import validation work in every configuration.
+
+The default `native-catalog` feature also implements `ApiCatalog` on
+`NativeRegistry` for hosts that look up entries by name. A host that
+only executes bytecode can select these features on its `mirvm` dependency.
+
+| Required by the device | Features with `default-features = false` |
+| --- | --- |
+| Built-ins and the `mirui` script API | `["builtins"]` |
+| Also expose the `mirx` script API | `["builtins", "mirx-api"]` |
+
+Calling `NativeApi::description()` directly still retains the corresponding
+description. `register_parts` validates a supplied description and builds its
+policy table at registration time. Prefer `register::<MyApi>()` for generated
+manifests so the VM can borrow both tables from static storage.

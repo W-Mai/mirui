@@ -1037,7 +1037,7 @@ impl ModuleResourcesPlugin {
             reg.register_native::<N>().unwrap_or_else(|err| {
                 panic!(
                     "ModuleResourcesPlugin: failed to register native API `{}`: {err:?}",
-                    N::description().namespace
+                    const { N::BINDING.description.namespace }
                 )
             });
         }));

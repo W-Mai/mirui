@@ -454,8 +454,56 @@ mod ext_m {
     }
 }
 
-fn registry() -> NativeRegistry {
-    let mut registry = NativeRegistry::with_mirui();
+#[cfg(feature = "native-catalog")]
+use mirvm::native::NativeRegistry as Bindings;
+
+#[cfg(not(feature = "native-catalog"))]
+use compiler::Bindings;
+
+#[cfg(not(feature = "native-catalog"))]
+mod compiler {
+    use super::*;
+    use mirui::api::ApiDescription;
+
+    // Keep the test compiler's name lookup separate from the firmware registry.
+    // A failed registration must not make the namespace available to the test.
+    #[derive(Default)]
+    pub(super) struct Bindings {
+        runtime: NativeRegistry,
+        descriptions: Vec<&'static ApiDescription>,
+    }
+
+    impl Bindings {
+        pub(super) fn with_mirui() -> Self {
+            let mut bindings = Self::default();
+            bindings.register::<mirui::api::Mirui>().unwrap();
+            bindings
+        }
+
+        pub(super) fn register<N: NativeApi>(&mut self) -> Result<(), NativeLinkError> {
+            self.runtime.register::<N>()?;
+            self.descriptions.push(N::description());
+            Ok(())
+        }
+    }
+
+    impl core::ops::Deref for Bindings {
+        type Target = NativeRegistry;
+
+        fn deref(&self) -> &NativeRegistry {
+            &self.runtime
+        }
+    }
+
+    impl ApiCatalog for Bindings {
+        fn descriptions(&self) -> &[&'static ApiDescription] {
+            &self.descriptions
+        }
+    }
+}
+
+fn registry() -> Bindings {
+    let mut registry = Bindings::with_mirui();
     registry.register::<ext_a::ExtA>().unwrap();
     registry.register::<ext_b::ExtB>().unwrap();
     registry
@@ -475,7 +523,7 @@ fn link(registry: &NativeRegistry, namespace: &str, id: u16) -> u32 {
         .unwrap()[0]
 }
 
-fn method(registry: &NativeRegistry, ns: &str, ty: &str, name: &str) -> u32 {
+fn method(registry: &Bindings, ns: &str, ty: &str, name: &str) -> u32 {
     let entry = registry
         .find_method(ns, ty, name)
         .unwrap_or_else(|| panic!("{ns}::{ty}::{name}"));
@@ -606,7 +654,11 @@ fn generated_thunk_tables_need_no_heap_and_share_indices_with_owned_tables() {
     assert!(registry.thunk(end - 1).is_some());
     assert!(registry.thunk(end).is_none());
     assert!(registry.thunk(u32::MAX).is_none());
-    let dot = registry.find_fn("ext_b", "ext_b::dot").unwrap().id.unwrap();
+    let dot = mirui::api::SliceCatalog(&[ext_b::ExtB::description()])
+        .find_fn("ext_b", "ext_b::dot")
+        .unwrap()
+        .id
+        .unwrap();
     let inputs = [Val::i32(3), Val::i32(5), Val::i32(2), Val::i32(7)];
     assert_eq!(
         call(&registry, link(&registry, "ext_b", dot), &inputs, 1),
@@ -650,7 +702,7 @@ fn wrapper_commands_and_feature_namespaces_link() {
         assert!(desc.commands.iter().any(|c| c.name == name), "{name}");
     }
 
-    let mut r = NativeRegistry::with_mirui();
+    let mut r = Bindings::with_mirui();
     r.register::<mirui::api::MiruiAudio>().unwrap();
     r.register::<mirui::api::MiruiPersistence>().unwrap();
     for (desc, count) in [
@@ -1342,7 +1394,7 @@ fn derived_trait_methods_call_the_native_impls() {
 }
 
 /// Runtime index of `<ty as trait_name>::name` in `ns`.
-fn trait_method(r: &NativeRegistry, ns: &str, ty: &str, trait_name: &str, name: &str) -> u32 {
+fn trait_method(r: &Bindings, ns: &str, ty: &str, trait_name: &str, name: &str) -> u32 {
     let d = r.descriptions().iter().find(|d| d.namespace == ns).unwrap();
     let id = d
         .callables()
@@ -1363,7 +1415,7 @@ fn trait_method(r: &NativeRegistry, ns: &str, ty: &str, trait_name: &str, name: 
 /// `self_ty::name` whose first non-receiver parameter has type `param` (or
 /// that has none, for `None`), found with the catalog's exact-owner query.
 fn method_of(
-    r: &NativeRegistry,
+    r: &Bindings,
     self_ty: mirui::api::TyRef,
     name: &str,
     param: Option<mirui::api::TyRef>,
@@ -3024,7 +3076,7 @@ fn exported_models_and_composes_share_the_export_annotations() {
     use mirui::api::TyRef;
     use mirui::prelude::*;
 
-    let mut r = NativeRegistry::with_mirui();
+    let mut r = Bindings::with_mirui();
     r.register::<ext_m::ExtM>().unwrap();
     let ns = "native_bind";
     let model = r.find_model(ns, "Counter").unwrap();

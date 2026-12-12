@@ -11,7 +11,9 @@ rust-version = "1.85"
 publish = true
 
 [features]
-default = ["builtins", "mirx-api"]
+default = ["builtins", "mirx-api", "native-catalog"]
+# Retain full compiler descriptions for reflection through NativeRegistry.
+native-catalog = []
 # Register the mirx script namespace. Package and asset readers are always available.
 mirx-api = []
 builtins = []

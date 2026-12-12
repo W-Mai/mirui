@@ -183,8 +183,8 @@ impl ModuleRegistry {
         self.natives.register_parts(desc, thunks)
     }
 
-    /// Registered native descriptions and thunks; also the compiler-facing
-    /// [`mirui::api::ApiCatalog`].
+    /// Registered dependencies and thunks. With `native-catalog`, this also
+    /// implements [`mirui::api::ApiCatalog`] for reflection.
     pub fn natives(&self) -> &crate::native::NativeRegistry {
         &self.natives
     }

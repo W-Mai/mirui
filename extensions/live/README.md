@@ -29,3 +29,8 @@ At transfer completion, the device checks the module's native imports against
 the installed VM before changing the preview or theme. A missing or incompatible
 API returns a failed `ModuleStatus` with the namespace in its message.
 The current preview stays active, so the host can retry with a compatible module.
+
+The device linker also works without a compiler catalog. If the host needs
+name-based lookup through `ApiCatalog`, enable `native-catalog` on `mirvm`.
+Cargo combines build features across dependencies. Inspect the resolved
+set with `cargo tree -e features -i mirvm` in the firmware project.
