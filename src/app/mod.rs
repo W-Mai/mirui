@@ -870,14 +870,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
-    /// Register all built-in mirui widgets in render-priority order.
-    pub fn with_default_widgets(&mut self) -> &mut Self {
-        ViewRegistry::for_each_widget(|view| {
-            self.with_widget(view);
-        });
-        self
-    }
-
     pub fn set_motion_policy(&mut self, policy: crate::anim::MotionPolicy) {
         if let Some(installed) = self.world.resource_mut::<crate::anim::MotionPolicy>() {
             *installed = policy;

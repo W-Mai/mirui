@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking** — Remove `app.with_default_widgets()` from application setup. Apps start with Children and Style, and typed UI construction installs other built-in Views on first use. Keep `app.with_default_systems()` for the standard runtime systems. Explicitly register Views before raw ECS insertion or when passing generic route data directly to `UiScope::spawn`.
+- The static image plugin path, style class matching and lazy list layout now let release builds omit unused loading and layout code.
 - ESP32-C3 builds with `--cfg mirui_esp32c3` and debug assertions disabled place the shared ECS component and resource lookups in instruction RAM.
 
 ## [0.61.2] - 2026-12-12
