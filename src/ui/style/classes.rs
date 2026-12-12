@@ -158,6 +158,8 @@ enum Definition {
 /// to widgets that use the corresponding names.
 #[mirui::native(opaque(owned))]
 pub struct StyleSheet {
+    // Only constructing a sheet should link the rule matcher into the app.
+    refresh: fn(&mut World),
     rules: Vec<Rule>,
     members_pending: Vec<Entity>,
     rules_pending: bool,
@@ -172,6 +174,7 @@ pub struct StyleSheet {
 impl Default for StyleSheet {
     fn default() -> Self {
         Self {
+            refresh: reconcile_pending,
             rules: Vec::new(),
             members_pending: Vec::new(),
             rules_pending: false,
@@ -717,6 +720,10 @@ pub(crate) fn reconcile_classes(world: &mut World) {
     if !sheet.rules_pending && !sheet.rules_changed && sheet.members_pending.is_empty() {
         return;
     }
+    (sheet.refresh)(world);
+}
+
+fn reconcile_pending(world: &mut World) {
     prepare_rules(world);
     world.with_resource_box::<StyleSheet, _>(|sheet, world| {
         if sheet.rules_changed {
