@@ -83,17 +83,39 @@ pub(crate) struct Field {
 /// The rectangle an input lays its text out in, for a widget drawn in `rect`.
 #[cfg(test)]
 pub(crate) fn content_rect_of(world: &World, entity: Entity, rect: Rect) -> Option<Rect> {
-    with_layout_request(world, entity, rect, |_, _, _, field| Ok(field.content))
-        .ok()
-        .flatten()
+    let editing = editor(world, entity)?;
+    with_layout_request(editing, world, entity, rect, |_, _, _, field| {
+        Ok(field.content)
+    })
+    .ok()
+    .flatten()
 }
 
-pub(crate) fn prepare_layout(
+fn editor(world: &World, entity: Entity) -> Option<&TextEditing> {
+    world
+        .get::<TextEditing>(entity)
+        .filter(|editor| editor.usable(world))
+}
+
+type PreparedLayout =
+    Result<Option<crate::text::TextLayoutHandle>, crate::ui::render_system::TextLayoutFailure>;
+
+pub(super) type PrepareLayout = fn(&TextEditing, &World, Entity, Rect) -> PreparedLayout;
+
+pub(crate) fn prepare_layout(world: &World, entity: Entity, rect: Rect) -> PreparedLayout {
+    let Some(editing) = editor(world, entity) else {
+        return Ok(None);
+    };
+    (editing.prepare)(editing, world, entity, rect)
+}
+
+pub(super) fn layout_editor(
+    editing: &TextEditing,
     world: &World,
     entity: Entity,
     rect: Rect,
-) -> Result<Option<crate::text::TextLayoutHandle>, crate::ui::render_system::TextLayoutFailure> {
-    with_layout_request(world, entity, rect, |fonts, request, fingerprint, _| {
+) -> PreparedLayout {
+    with_layout_request(editing, world, entity, rect, |fonts, request, key, _| {
         let outputs = world.resource::<Outputs<TextGeometry>>().unwrap();
         fonts
             .with_typefaces(
@@ -102,7 +124,7 @@ pub(crate) fn prepare_layout(
                 |typefaces| {
                     outputs.storage_mut().layouts.layout_cached(
                         u64::from(entity.id) | (u64::from(entity.generation) << 32),
-                        fingerprint,
+                        key,
                         request,
                         typefaces,
                     )
@@ -119,6 +141,7 @@ pub(crate) fn prepare_layout(
 }
 
 fn with_layout_request<R>(
+    input: &TextEditing,
     world: &World,
     entity: Entity,
     rect: Rect,
@@ -131,12 +154,6 @@ fn with_layout_request<R>(
 ) -> Result<Option<R>, crate::ui::render_system::TextLayoutFailure> {
     use crate::ui::render_system::{TextLayoutFailure, TextLayoutStage};
 
-    let Some(input) = world
-        .get::<TextEditing>(entity)
-        .filter(|input| input.usable(world))
-    else {
-        return Ok(None);
-    };
     let Some(style) = world.get::<crate::ui::Style>(entity) else {
         return Ok(None);
     };
@@ -262,9 +279,7 @@ pub(crate) fn viewport(layout: &TextLayout<'_>, editing: &TextEditing, field: &F
 }
 
 pub(super) fn hit_caret(world: &World, entity: Entity, point: Point) -> Option<usize> {
-    let editing = world
-        .get::<TextEditing>(entity)
-        .filter(|editor| editor.usable(world))?;
+    let editing = editor(world, entity)?;
     let (rect, affine, projective) = crate::ui::geometry::widget_render_geometry(world, entity)?;
     let point = if projective.is_identity() {
         affine.inverse()?.apply_point(point)
@@ -272,13 +287,13 @@ pub(super) fn hit_caret(world: &World, entity: Entity, point: Point) -> Option<u
         projective.inverse()?.apply_point(point)?
     };
     let handle = world.get::<TextEditingLayoutHandle>(entity)?.0;
-    with_layout_request(world, entity, rect, |_, request, fingerprint, field| {
+    with_layout_request(editing, world, entity, rect, |_, request, key, field| {
         let outputs = world.resource::<Outputs<TextGeometry>>().unwrap();
         let storage = outputs.storage();
         let Some(layout) = storage.layouts.get_matching(
             handle,
             u64::from(entity.id) | (u64::from(entity.generation) << 32),
-            fingerprint,
+            key,
             request,
         ) else {
             return Ok(None);
@@ -316,18 +331,16 @@ fn nearest(
 }
 
 pub(crate) fn caret_rect(world: &World, entity: Entity) -> Option<Rect> {
-    let editing = world
-        .get::<TextEditing>(entity)
-        .filter(|editor| editor.usable(world))?;
+    let editing = editor(world, entity)?;
     let (rect, affine, projective) = crate::ui::geometry::widget_render_geometry(world, entity)?;
     let handle = world.get::<TextEditingLayoutHandle>(entity)?.0;
-    with_layout_request(world, entity, rect, |_, request, fingerprint, field| {
+    with_layout_request(editing, world, entity, rect, |_, request, key, field| {
         let outputs = world.resource::<Outputs<TextGeometry>>().unwrap();
         let storage = outputs.storage();
         let Some(layout) = storage.layouts.get_matching(
             handle,
             u64::from(entity.id) | (u64::from(entity.generation) << 32),
-            fingerprint,
+            key,
             request,
         ) else {
             return Ok(None);
@@ -367,18 +380,16 @@ pub(crate) enum Motion {
 /// Where the caret goes for `motion`, as an offset in the document. Up and
 /// down keep to the column they are in, as far as the line they go to has one.
 pub(crate) fn visual_target(world: &World, entity: Entity, motion: Motion) -> Option<usize> {
-    let editing = world
-        .get::<TextEditing>(entity)
-        .filter(|editor| editor.usable(world))?;
+    let editing = editor(world, entity)?;
     let (rect, _, _) = crate::ui::geometry::widget_render_geometry(world, entity)?;
     let handle = world.get::<TextEditingLayoutHandle>(entity)?.0;
-    with_layout_request(world, entity, rect, |_, request, fingerprint, _| {
+    with_layout_request(editing, world, entity, rect, |_, request, key, _| {
         let outputs = world.resource::<Outputs<TextGeometry>>().unwrap();
         let storage = outputs.storage();
         let Some(layout) = storage.layouts.get_matching(
             handle,
             u64::from(entity.id) | (u64::from(entity.generation) << 32),
-            fingerprint,
+            key,
             request,
         ) else {
             return Ok(None);

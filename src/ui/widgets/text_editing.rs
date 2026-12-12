@@ -63,6 +63,9 @@ impl TextSelection {
 #[mirui::native(opaque, component(builders))]
 #[derive(Clone)]
 pub struct TextEditing {
+    // Keep editor shaping reachable from editor construction. The layout
+    // pass also visits nodes without a registered View.
+    prepare: geometry::PrepareLayout,
     local: Option<TextDocument>,
     document: model!(optional TextDocument),
     selection: TextSelection,
@@ -76,6 +79,7 @@ pub struct TextEditing {
 impl Default for TextEditing {
     fn default() -> Self {
         Self {
+            prepare: geometry::layout_editor,
             local: Some(TextDocument::new()),
             document: None,
             selection: TextSelection::default(),
@@ -92,6 +96,7 @@ impl Default for TextEditing {
 impl TextEditing {
     pub fn new(document: <TextDocument as BindType>::Shared) -> Self {
         Self {
+            prepare: geometry::layout_editor,
             local: None,
             document: Some(document),
             selection: TextSelection::default(),

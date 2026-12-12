@@ -245,3 +245,35 @@ fn shared_document_binding_keeps_model_owner_and_lifetime_guards() {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| editor.read(|_| ()))).is_err()
     );
 }
+
+#[test]
+fn layout_accepts_local_and_shared_editors_without_a_registered_view() {
+    use crate::types::Rect;
+
+    let mut app = App::headless(96, 32);
+    let node = app.spawn_root().id();
+    let rect = Rect::new(0, 0, 96, 24);
+    let document = app.add_model(TextDocument::new()).finish();
+    document.set_text("shared").unwrap();
+
+    for editor in [
+        TextEditing::default().with_text("local").unwrap(),
+        TextEditing::new(document),
+    ] {
+        app.world.insert(node, editor);
+        let handle = geometry::prepare_layout(&app.world, node, rect)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            geometry::prepare_layout(&app.world, node, rect),
+            Ok(Some(handle))
+        );
+        app.world.remove::<TextEditing>(node);
+        assert_eq!(geometry::prepare_layout(&app.world, node, rect), Ok(None));
+    }
+
+    let mut other = App::headless(96, 32);
+    let foreign = other.add_model(TextDocument::new()).finish();
+    app.world.insert(node, TextEditing::new(foreign));
+    assert_eq!(geometry::prepare_layout(&app.world, node, rect), Ok(None));
+}
