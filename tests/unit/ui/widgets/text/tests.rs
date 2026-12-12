@@ -555,6 +555,31 @@ fn string_is_owned() {
 }
 
 #[test]
+fn zero_capacity_is_distinct_from_unbounded_and_survives_cloning() {
+    let plain = Text::new("");
+    assert_eq!(plain.capacity(), None);
+    let mut empty = plain.with_capacity(0).unwrap().clone();
+    assert_eq!(empty.capacity(), Some(0));
+    assert_eq!(empty.try_set_str(""), Ok(false));
+    assert_eq!(
+        empty.try_set_str("a"),
+        Err(TextContentError::Capacity {
+            required: 1,
+            capacity: 0
+        })
+    );
+    let mut resized = empty.with_capacity(1).unwrap();
+    assert_eq!(resized.capacity(), Some(1));
+    assert_eq!(resized.try_set_str("a"), Ok(true));
+    assert_eq!(
+        Text::new_bounded(usize::MAX).unwrap_err(),
+        TextContentError::ReserveFailed {
+            capacity: usize::MAX
+        }
+    );
+}
+
+#[test]
 fn bounded_text_formats_utf8_without_replacing_valid_content_on_error() {
     let mut text = Text::new_bounded(8).unwrap();
     assert!(!text.has_valid_content());

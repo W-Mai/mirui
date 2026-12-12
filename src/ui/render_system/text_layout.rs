@@ -3,6 +3,7 @@ use crate::text::TextGeometry;
 use crate::types::{Dimension, Fixed, Rect, Transform, Transform3D};
 use crate::ui::geometry::widget_render_geometry;
 use crate::ui::layout::LayoutNode;
+use crate::ui::widgets::text::Text;
 use crate::ui::{self, Outputs, Style, Widget};
 
 /// Stage at which a text widget failed to prepare its layout.
@@ -99,18 +100,29 @@ struct LaidOutText {
     measure: crate::text::TextMeasure,
 }
 
+type LabelLayoutResult = Result<Option<LaidOutText>, TextLayoutFailure>;
+
+// Constructing Text links both label layout passes. Nodes without a label
+// still run the independent input layout pass.
+pub(in crate::ui) struct TextLayoutOps {
+    measure: fn(&Text, &World, Entity, &mut LayoutNode) -> Result<(), TextLayoutFailure>,
+    resolve: fn(&Text, &World, Entity, Fixed, TextInputReuse) -> LabelLayoutResult,
+}
+
+pub(in crate::ui) static TEXT_LAYOUT: TextLayoutOps = TextLayoutOps {
+    measure: measure_text,
+    resolve: layout_text,
+};
+
 fn layout_text(
+    text: &Text,
     world: &World,
     entity: Entity,
     width: Fixed,
     reuse_inputs: TextInputReuse,
-) -> Result<Option<LaidOutText>, TextLayoutFailure> {
+) -> LabelLayoutResult {
     use crate::render::font::ResolvedFontStack;
-    use crate::ui::widgets::text::Text;
 
-    let Some(text) = world.get::<Text>(entity) else {
-        return Ok(None);
-    };
     let Some(style) = world.get::<Style>(entity) else {
         return Ok(None);
     };
@@ -284,7 +296,7 @@ pub(super) fn publish_text_geometry(
     use crate::text::baseline::{DEFAULT_TOLERANCE, PlacementKey};
     use crate::text::geometry::TextGeometryRecord;
     use crate::text::{TextLayoutHandle, TextPath};
-    use crate::ui::widgets::text::{Text, linear_text_content_rect, vertical_offset};
+    use crate::ui::widgets::text::{linear_text_content_rect, vertical_offset};
 
     let Some(outputs) = world.resource::<Outputs<TextGeometry>>() else {
         return Ok(());
@@ -482,7 +494,9 @@ pub(super) fn layout_text_node(
     use crate::types::fixed::from_textflow;
 
     let mut intrinsic_changed = false;
-    if let Some(layout) = layout_text(world, entity, node.rect.w, reuse_inputs)? {
+    if let Some(text) = world.get::<Text>(entity)
+        && let Some(layout) = (text.layout.resolve)(text, world, entity, node.rect.w, reuse_inputs)?
+    {
         let measured_width = from_textflow(layout.measure.width);
         let measured_height = from_textflow(layout.measure.height);
         let (width, height) = if world.get::<crate::text::TextPath>(entity).is_none() {
@@ -522,13 +536,21 @@ pub(crate) fn apply_text_intrinsic(
     entity: Entity,
     node: &mut LayoutNode,
 ) -> Result<(), TextLayoutFailure> {
-    use crate::render::font::ResolvedFontStack;
-    use crate::types::fixed::from_textflow;
-    use crate::ui::widgets::text::Text;
-
     let Some(text) = world.get::<Text>(entity) else {
         return Ok(());
     };
+    (text.layout.measure)(text, world, entity, node)
+}
+
+fn measure_text(
+    text: &Text,
+    world: &World,
+    entity: Entity,
+    node: &mut LayoutNode,
+) -> Result<(), TextLayoutFailure> {
+    use crate::render::font::ResolvedFontStack;
+    use crate::types::fixed::from_textflow;
+
     #[cfg(test)]
     super::local_layout_tests::record_text_preparation(true);
     let style = world.get::<Style>(entity).expect("text widget style");

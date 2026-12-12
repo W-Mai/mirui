@@ -2,6 +2,7 @@ use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use core::num::NonZeroUsize;
 use core::ops::Range;
 
 use crate::core::i18n::{I18n, Locale, Localized, Phrase};
@@ -469,18 +470,32 @@ impl fmt::Write for BoundedSliceWriter<'_> {
 
 #[mirui::native(opaque(owned), component)]
 #[crate::component]
-#[derive(Debug)]
 pub struct Text {
     content: TextContent,
     paragraph: ParagraphStyle,
-    capacity: Option<usize>,
+    // A zero-byte limit is valid. Store limit + 1 so the layout reference
+    // and the optional limit together still occupy two words.
+    capacity_plus_one: Option<NonZeroUsize>,
+    pub(in crate::ui) layout: &'static crate::ui::render_system::TextLayoutOps,
     last_content_error: Option<TextContentError>,
     has_valid_content: bool,
 }
 
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Text")
+            .field("content", &self.content)
+            .field("paragraph", &self.paragraph)
+            .field("capacity", &self.capacity())
+            .field("last_content_error", &self.last_content_error)
+            .field("has_valid_content", &self.has_valid_content)
+            .finish()
+    }
+}
+
 impl Clone for Text {
     fn clone(&self) -> Self {
-        let content = match (&self.content, self.capacity) {
+        let content = match (&self.content, self.capacity()) {
             (TextContent::Plain(value), Some(capacity)) => {
                 let mut storage = String::with_capacity(capacity);
                 storage.push_str(value);
@@ -491,7 +506,8 @@ impl Clone for Text {
         Self {
             content,
             paragraph: self.paragraph.clone(),
-            capacity: self.capacity,
+            capacity_plus_one: self.capacity_plus_one,
+            layout: self.layout,
             last_content_error: self.last_content_error,
             has_valid_content: self.has_valid_content,
         }
@@ -520,7 +536,8 @@ impl Text {
         Self {
             content: content.into(),
             paragraph: ParagraphStyle::default(),
-            capacity: None,
+            capacity_plus_one: None,
+            layout: &crate::ui::render_system::TEXT_LAYOUT,
             last_content_error: None,
             has_valid_content: true,
         }
@@ -534,7 +551,7 @@ impl Text {
     }
 
     pub fn with_capacity(mut self, capacity: usize) -> Result<Self, TextContentError> {
-        let already_bounded = self.capacity.is_some();
+        let already_bounded = self.capacity_plus_one.is_some();
         let TextContent::Plain(value) = &self.content else {
             return Err(TextContentError::Localized);
         };
@@ -544,13 +561,17 @@ impl Text {
                 capacity,
             });
         }
+        let limit = capacity
+            .checked_add(1)
+            .and_then(NonZeroUsize::new)
+            .ok_or(TextContentError::ReserveFailed { capacity })?;
         let mut storage = String::new();
         storage
             .try_reserve_exact(capacity)
             .map_err(|_| TextContentError::ReserveFailed { capacity })?;
         storage.push_str(value);
         self.content = TextContent::Plain(Cow::Owned(storage));
-        self.capacity = Some(capacity);
+        self.capacity_plus_one = Some(limit);
         if !already_bounded {
             self.last_content_error = None;
             self.has_valid_content = true;
@@ -600,7 +621,7 @@ impl Text {
     }
 
     pub fn capacity(&self) -> Option<usize> {
-        self.capacity
+        self.capacity_plus_one.map(|limit| limit.get() - 1)
     }
 
     pub fn last_content_error(&self) -> Option<TextContentError> {
@@ -629,7 +650,7 @@ impl Text {
         content: impl Into<TextContent>,
     ) -> Result<bool, TextContentError> {
         let content = content.into();
-        if let Some(capacity) = self.capacity {
+        if let Some(capacity) = self.capacity() {
             let TextContent::Plain(value) = content else {
                 return self.content_failure(TextContentError::Localized);
             };
@@ -653,7 +674,7 @@ impl Text {
     /// Update text content from a borrowed `&str`, writing directly into preallocated
     /// bounded storage without heap allocation when a capacity is declared.
     pub fn try_set_str(&mut self, value: &str) -> Result<bool, TextContentError> {
-        if let Some(capacity) = self.capacity {
+        if let Some(capacity) = self.capacity() {
             if value.len() > capacity {
                 return self.content_failure(TextContentError::Capacity {
                     required: value.len(),
@@ -680,7 +701,7 @@ impl Text {
         &mut self,
         formatted: Result<BoundedSliceWriter<'_>, fmt::Error>,
     ) -> Result<bool, TextContentError> {
-        let Some(capacity) = self.capacity else {
+        let Some(capacity) = self.capacity() else {
             return self.content_failure(TextContentError::Unbounded);
         };
         let Ok(writer) = formatted else {
@@ -718,7 +739,7 @@ impl Text {
         capacity: usize,
         formatted: Result<(&str, usize), fmt::Error>,
     ) -> Result<bool, TextContentError> {
-        let Some(declared) = self.capacity else {
+        let Some(declared) = self.capacity() else {
             return self.content_failure(TextContentError::Unbounded);
         };
         if declared != capacity {
