@@ -384,3 +384,129 @@ fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
         "device should emit timeout abort log"
     );
 }
+
+#[test]
+fn incompatible_native_api_preserves_splash_and_running_preview_until_retry() {
+    use mirui_live::wire::{ModuleChunk, ModuleCommit, crc32};
+    type Link = CobsLink<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>;
+
+    let plain = compile_demo(
+        r#"
+        use mirui::prelude::*;
+        #[compose(export)]
+        pub fn panel() -> Entity { ui! { Text(id: "out", "original") } }
+    "#,
+    );
+    let needs_mirx = compile_demo(
+        r#"
+        use mirui::prelude::*;
+        use mirui::render::scene::MirxColor;
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            let c = MirxColor::rgb(10, 20, 30);
+            let total = c.r as i32 + c.b as i32;
+            ui! { Text(id: "out", capacity: 32, "{}", total) }
+        }
+    "#,
+    );
+
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut host = HostClient::new(Link::new(host_pipe));
+    let mut device = LiveHost::new(Link::new(dev_pipe));
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    // Model firmware with the UI API and container reader but no MIRX script API.
+    let mut runtime = VmRuntime::new();
+    runtime.registry = mirvm::ModuleRegistry::new();
+    runtime
+        .registry
+        .register_native::<mirui::api::Mirui>()
+        .unwrap();
+    app.add_resource(runtime);
+    device.attach(&mut app);
+
+    let mut transfer =
+        |device: &mut LiveHost<Link>, app: &mut App<_>, token: &str, bytes: &[u8], dark| {
+            host.send(&ModuleBegin {
+                total_len: bytes.len() as u32,
+                crc32: crc32(bytes),
+                token,
+            })
+            .unwrap();
+            assert!(device.poll(app, 0).transfer_active);
+            for (i, data) in bytes.chunks(256).enumerate() {
+                host.send(&ModuleChunk {
+                    offset: (i * 256) as u32,
+                    data,
+                })
+                .unwrap();
+                device.poll(app, 0);
+            }
+            host.send(&ModuleCommit {
+                preview_idx: 0,
+                dark,
+                theme: "",
+            })
+            .unwrap();
+            let report = device.poll(app, 0);
+            assert!(!report.transfer_active);
+            let mut events = Vec::new();
+            host.drain_events(&mut events).unwrap();
+            let outcome = events
+                .into_iter()
+                .find_map(|event| match event {
+                    HostEvent::ModuleStatus { ok, msg, .. } => {
+                        Some(if ok { Ok(()) } else { Err(msg) })
+                    }
+                    _ => None,
+                })
+                .expect("module status");
+            assert_eq!(report.force_full_render, outcome.is_ok());
+            outcome
+        };
+
+    let splash = app.spawn_root().id();
+    app.with_theme(mirui::ui::theme::Theme::light());
+    let light = app.theme().resolve(ColorToken::Surface);
+    let invalid = transfer(&mut device, &mut app, "playground", b"bad data", true).unwrap_err();
+    assert!(invalid.contains("invalid mirx"), "{invalid}");
+    assert_eq!(app.root, Some(splash));
+    assert_eq!(app.theme().resolve(ColorToken::Surface), light);
+
+    let err = transfer(&mut device, &mut app, "playground", &needs_mirx, true).unwrap_err();
+    assert_eq!(app.root, Some(splash));
+    assert_eq!(app.theme().resolve(ColorToken::Surface), light);
+    assert_eq!(device.active_module_id(), None);
+    assert_eq!(device.reloads(), 0);
+    assert_eq!(err, "missing or incompatible native API mirx");
+
+    transfer(&mut device, &mut app, "playground", &plain, false).unwrap();
+    let active = device.active_module_id().unwrap();
+    let root = app.root;
+    let original = app.find_by_id("out").unwrap();
+    for token in ["playground", "other"] {
+        let err = transfer(&mut device, &mut app, token, &needs_mirx, true).unwrap_err();
+        assert_eq!(err, "missing or incompatible native API mirx");
+        assert_eq!(device.active_module_id(), Some(active));
+        assert_eq!(device.reloads(), 1);
+        assert_eq!(app.root, root);
+        assert_eq!(app.theme().resolve(ColorToken::Surface), light);
+        assert_eq!(app.find_by_id("out"), Some(original));
+        assert_eq!(app.text_of(original).as_deref(), Some("original"));
+    }
+
+    app.world
+        .resource_mut::<VmRuntime>()
+        .unwrap()
+        .registry
+        .register_native::<mirui::api::Mirx>()
+        .unwrap();
+    transfer(&mut device, &mut app, "playground", &needs_mirx, true).unwrap();
+    assert_eq!(device.reloads(), 2);
+    assert_ne!(app.theme().resolve(ColorToken::Surface), light);
+    assert_eq!(
+        app.text_of(app.find_by_id("out").unwrap()).as_deref(),
+        Some("40")
+    );
+}

@@ -24,3 +24,8 @@ that uses MIRX only as a container or asset format, select
 If the firmware also uses `mirvm` directly, select
 `default-features = false` and `features = ["builtins"]` there as well.
 A module that imports the `mirx` namespace requires a host with that API.
+
+At transfer completion, the device checks the module's native imports against
+the installed VM before changing the preview or theme. A missing or incompatible
+API returns a failed `ModuleStatus` with the namespace in its message.
+The current preview stays active, so the host can retry with a compatible module.

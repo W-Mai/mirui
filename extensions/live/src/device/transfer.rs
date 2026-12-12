@@ -270,13 +270,15 @@ impl TransferService {
         };
 
         let mirx_len = mirx_rc.len() as u32;
-        appearance.clear_overrides();
-        appearance.apply_theme(app, dark, theme_name);
-
-        let probed = match probe_module(&token, &mirx_rc, preview_idx) {
+        let Some(runtime) = app.world.resource::<VmRuntime>() else {
+            return send_err(tx, seq, free_heap, "VM runtime is unavailable");
+        };
+        let probed = match probe_module(runtime, &token, &mirx_rc, preview_idx) {
             Ok(p) => p,
             Err(msg) => return send_err(tx, seq, free_heap, &msg),
         };
+        appearance.clear_overrides();
+        appearance.apply_theme(app, dark, theme_name);
         appearance.apply_preview_metadata(app, probed.theme.as_deref(), probed.locale.as_deref());
 
         let first_mount = self.active_module_id.is_none() || self.active_token != token;

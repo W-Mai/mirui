@@ -10,7 +10,7 @@ use mirui::ecs::Entity;
 use mirui::surface::Surface;
 use mirui::ui::despawn_subtree;
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView};
-use mirvm::{Module, mount};
+use mirvm::{Module, VmError, VmRuntime, mount};
 
 pub(super) struct ProbedPreview {
     pub(super) preview_count: u8,
@@ -20,6 +20,7 @@ pub(super) struct ProbedPreview {
 }
 
 pub(super) fn probe_module(
+    runtime: &VmRuntime,
     token: &str,
     bytes: &Rc<[u8]>,
     preview_idx: usize,
@@ -27,6 +28,17 @@ pub(super) fn probe_module(
     let module = Module::from_mirx(bytes.clone())
         .or_else(|_| Module::from_mrvm(bytes.clone()))
         .map_err(|e| format!("invalid mirx: {e}"))?;
+    runtime.check_native_imports(&module).map_err(|err| {
+        if let VmError::NativeDependencyMismatch { index } = err
+            && let Some(view) = module.view()
+            && let Some(dep) = view.get_native_dep(index)
+            && let Some(name) = view.get_str(dep.namespace_str_idx)
+        {
+            // ModuleStatus allows 200 bytes, including multi-byte names.
+            return format!("missing or incompatible native API {name:.40}");
+        }
+        format!("{err}")
+    })?;
     let meta = module.meta();
     let preview_count = meta.previews.len() as u8;
     if let Some(pv) = meta
