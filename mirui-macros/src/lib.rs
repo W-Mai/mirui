@@ -342,13 +342,36 @@ pub fn timer(args: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Declares the typed update body for a motion component.
 ///
-/// ```rust,ignore
+/// ```
+/// use mirui::anim::{Motion, Tween};
+/// use mirui::prelude::*;
+///
 /// #[animate(component = AnimateX)]
 /// fn apply_x(value: motion!(), style: component!(mut Style)) {
 ///     style.layout.left = Dimension::Px(value);
 /// }
 ///
-/// app.add_system(AnimateX::system());
+/// fn main() {
+///     let mut app = App::headless(64, 32);
+///     app.with_default_systems().add_system(AnimateX::system());
+///     let root = app.spawn_root().id();
+///     let tile = app.compose(root, |ui| {
+///         let mut style = Style::default();
+///         style.layout.position = Position::Absolute;
+///         style.layout.width = Dimension::px(8);
+///         style.layout.height = Dimension::px(8);
+///         let tween = Tween::ease_to(Fixed::ZERO, Fixed::from_int(32), 100);
+///         ui.spawn((style, AnimateX(Motion::from(tween))))
+///     });
+///
+///     app.render().unwrap();
+///     assert_eq!(app.rect_of(tile).unwrap().x, Fixed::ZERO);
+///     app.advance_ms(50);
+///     let halfway = app.rect_of(tile).unwrap().x;
+///     assert!(halfway > Fixed::ZERO && halfway < Fixed::from_int(32));
+///     app.advance_ms(50);
+///     assert_eq!(app.rect_of(tile).unwrap().x, Fixed::from_int(32));
+/// }
 /// ```
 #[proc_macro_attribute]
 pub fn animate(args: TokenStream, item: TokenStream) -> TokenStream {
