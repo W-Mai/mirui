@@ -30,9 +30,9 @@ use mirui::types::{Transform, Transform3D};
 use mirui::ui::clipboard::ClipboardFinished;
 use mirui::ui::widgets::image::ImageSource;
 use mirui::ui::widgets::navigation::{
-    self, CreatePage as StackCreatePage, NavigationPath, NavigationStack, PageTransition,
+    CreatePage as StackCreatePage, NavigationPath, NavigationStack, PageTransition,
 };
-use mirui::ui::widgets::page_view::{self, CreatePage as ViewCreatePage, PageView};
+use mirui::ui::widgets::page_view::{CreatePage as ViewCreatePage, PageView};
 use mirui::ui::widgets::{
     BackgroundBlur, Button, Checkbox, DropShadow, FollowBounds, Icon, Image, ParagraphStyle,
     Placeholder, ProgressBar, Slider, Switch, Text, TextAlign, TextDocument, TextEditing,
@@ -276,14 +276,12 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
             app.compose(root, editor_shared_scene(form));
         }
         Recipe::NavStack => {
-            app.with_widget(navigation::view::<StackRoute>());
             let path = app
                 .add_model(NavigationPath::<StackRoute>::with_capacity(6))
                 .finish();
             app.compose(root, nav_stack_scene(path, reduced));
         }
         Recipe::NavPageView => {
-            app.with_widget(page_view::view::<ViewPage>());
             let session = app.add_model(ViewSession::default()).finish();
             app.compose(root, nav_pageview_scene(session, reduced));
         }

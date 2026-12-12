@@ -239,7 +239,6 @@ pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>
         let w: u16 = 160;
         let h: u16 = 120;
         let mut app = App::headless(w, h);
-        app.with_default_widgets();
         app.with_offscreen_pool_budget(2 * 1024 * 1024);
         app.add_plugin(SpriteStackPlugin);
         let handle = mirui::core::cache::Handle::new(asset);
@@ -299,7 +298,6 @@ pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>
         let w: u16 = 160;
         let h: u16 = 120;
         let mut app = App::headless(w, h);
-        app.with_default_widgets();
         let src = mirui::ui::widgets::ImageSource::Handle(mirui::core::cache::Handle::new(tex));
 
         #[compose]
@@ -888,7 +886,7 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     pub fn new(mut app: App<B, F>, dark: bool) -> Result<Self, String> {
         app.with_theme(palette::studio(dark));
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app.with_offscreen_pool_budget(4 * 1024 * 1024);
         let limits = &mirx::reader::PayloadLimits::HOST;
         let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits)
@@ -2225,7 +2223,7 @@ pub fn render_preview_variant_rgba(
 
     let mut app = App::headless(w, h);
     app.with_theme(palette::studio(dark));
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.with_offscreen_pool_budget(2 * 1024 * 1024);
     let limits = &mirx::reader::PayloadLimits::HOST;
     if let Ok(base_font) = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits) {

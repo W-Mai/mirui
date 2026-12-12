@@ -55,7 +55,7 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     storage: Option<StorageHandle>,
 ) -> Option<TasksHandle> {
     app.with_theme(palette::book(app.theme().id().as_str() == "dark"));
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let font = Font::from_mirx("Geist", 14, UI_FONT, &Default::default())
         .expect("decode the bundled tutorial font");
     app.with_fonts(FontManager::new(MaxSize::Unbound, font));
@@ -135,7 +135,7 @@ pub fn install_named_recipe<B: Surface, F: RendererFactory<B>>(
     storage: Option<StorageHandle>,
 ) {
     app.with_theme(palette::book(app.theme().id().as_str() == "dark"));
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let font = Font::from_mirx("Geist", 14, UI_FONT, &Default::default())
         .expect("decode the bundled tutorial font");
     app.with_fonts(FontManager::new(MaxSize::Unbound, font));
