@@ -3,15 +3,12 @@
 #![cfg(feature = "sdl")]
 
 use mirui::surface::sdl::SdlSurface;
-use mirui::surface::{InputEvent, Surface};
+use mirui::surface::{InputEvent, PointerKind, Surface};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Mod, Scancode};
 use sdl2::mouse::MouseButton;
 
 #[test]
-// sdl2 0.37 panics decoding SDL event 0x207 (LOCALECHANGED, added in SDL 2.0.14+);
-// the dummy driver injects one during init. Re-enable after sdl2 binding catches up.
-#[ignore = "sdl2 0.37 binding misses event 0x207"]
 fn poll_event_recovers_burst_and_window_leave() {
     // SAFETY: must run before SDL_Init.
     unsafe {
@@ -97,23 +94,18 @@ fn poll_event_recovers_burst_and_window_leave() {
     })
     .expect("push Window Leave");
 
-    let mut leave_move: Option<(u8, i32, i32)> = None;
+    let mut leaves = 0;
     while let Some(e) = surface.poll_event() {
-        if let InputEvent::PointerMove {
-            kind: mirui::input::event::input::PointerKind::Mouse,
-            id,
-            x,
-            y,
-        } = e
-        {
-            if x.to_int() < -1000 {
-                leave_move = Some((id, x.to_int(), y.to_int()));
+        match e {
+            InputEvent::PointerLeave { kind, id } => {
+                assert_eq!((kind, id), (PointerKind::Mouse, 0));
+                leaves += 1;
             }
+            InputEvent::PointerMove { .. } | InputEvent::PointerUp { .. } => {
+                panic!("leaving the window synthesized {e:?}");
+            }
+            _ => {}
         }
     }
-    let (id, x, y) =
-        leave_move.expect("WindowEvent::Leave should produce a far-off-screen PointerMove");
-    assert_eq!(id, 0, "leave PointerMove id");
-    assert_eq!(x, i16::MIN as i32, "leave PointerMove x");
-    assert_eq!(y, i16::MIN as i32, "leave PointerMove y");
+    assert_eq!(leaves, 1);
 }
