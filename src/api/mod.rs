@@ -133,18 +133,21 @@ pub trait NativeApi {
 /// Visits the APIs of the feature namespaces this build of mirui links (see
 /// [`visit_feature_apis`]).
 pub trait FeatureApiVisitor {
+    /// Include the script-callable MIRX value types. Compilers use the full
+    /// catalog even when a particular device omits these native functions.
+    const INCLUDE_MIRX: bool = true;
+
     fn visit<N: NativeApi>(&mut self);
 }
 
-/// Visit each namespace this build links beside `mirui`: `mirx`'s value
-/// types, and `mirui_persistence` with the `persistence` feature, so a
-/// compiler's catalog and a runtime's registry hold the same namespaces as
-/// the native build.
-pub fn visit_feature_apis(visitor: &mut impl FeatureApiVisitor) {
-    visitor.visit::<Mirx>();
+/// Visit the enabled namespaces beside `mirui`. Selecting the `mirx`
+/// namespace is independent of reading MIRX packages, fonts and images.
+pub fn visit_feature_apis<V: FeatureApiVisitor>(visitor: &mut V) {
+    if V::INCLUDE_MIRX {
+        visitor.visit::<Mirx>();
+    }
     #[cfg(feature = "persistence")]
     visitor.visit::<MiruiPersistence>();
-    let _ = visitor;
 }
 
 /// The description file (`mircc --extension <file>`) of a crate's API.

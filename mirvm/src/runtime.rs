@@ -1470,6 +1470,8 @@ impl VmRuntime {
                     .expect("the mirui API description is consistent");
                 struct Register<'r>(&'r mut ModuleRegistry);
                 impl mirui::api::FeatureApiVisitor for Register<'_> {
+                    const INCLUDE_MIRX: bool = cfg!(feature = "mirx-api");
+
                     fn visit<N: mirui::api::NativeApi>(&mut self) {
                         self.0
                             .register_native::<N>()
@@ -2362,6 +2364,10 @@ impl VmRuntime {
     }
 
     /// Create a runtime pre-populated with mirui's registered native APIs.
+    ///
+    /// The default `mirx-api` feature registers the `mirx` script namespace.
+    /// A host without it can still load MIRX packages and can explicitly add
+    /// [`mirui::api::Mirx`] with [`Self::with_native_api`].
     pub fn new() -> Self {
         Self::empty()
     }

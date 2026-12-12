@@ -15,3 +15,12 @@ Transport-agnostic live hot-reload and bidirectional mirroring extension for `mi
 
 - **UART / USB-CDC / Bluetooth SPP / TCP / SPI stream**: implement [`wire::ByteStream`] and wrap in [`wire::CobsLink`].
 - **BLE GATT / UDP / WebSocket / ESP-NOW**: implement [`wire::PacketStream`] and wrap in [`wire::PacketLink`].
+
+## Device firmware
+
+The default device build includes the `mirx` script namespace. For firmware
+that uses MIRX only as a container or asset format, select
+`default-features = false` and `features = ["device"]` on `mirui-live`.
+If the firmware also uses `mirvm` directly, select
+`default-features = false` and `features = ["builtins"]` there as well.
+A module that imports the `mirx` namespace requires a host with that API.

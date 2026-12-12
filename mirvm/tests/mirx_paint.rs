@@ -160,3 +160,67 @@ fn paint_and_gradients_are_described_in_the_mirx_namespace() {
         assert!(matches!(stops.ty, TyRef::Cow(_)), "{name}");
     }
 }
+
+#[test]
+fn container_support_is_independent_of_the_mirx_script_namespace() {
+    use mirui::api::{ApiCatalog, Mirx, SliceCatalog};
+    use mirvm::{MirvmAppExt, Module, ModulePackage, VmError};
+
+    let package = |b: ModuleBuilder| {
+        Module::from_mirx(ModulePackage::new(b.encode()).encode_mirx().unwrap()).unwrap()
+    };
+    let mut app = App::headless(64, 32);
+    app.load_module(&package(ModuleBuilder::new())).unwrap();
+
+    let registry = &app.world.resource::<VmRuntime>().unwrap().registry;
+    assert!(registry.natives().dependency("mirui").is_some());
+    assert_eq!(
+        registry.natives().dependency("mirx").is_some(),
+        cfg!(feature = "mirx-api")
+    );
+
+    let desc = Mirx::description();
+    let rgb = SliceCatalog(&[desc])
+        .find_method("mirx", "Color", "rgb")
+        .unwrap()
+        .id
+        .unwrap();
+    let mut builder = ModuleBuilder::new();
+    let dep = builder.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+    let returns = <mirx::types::Color as ApiType>::SLOTS as u16;
+    let call = builder.add_native_import(dep, rgb, 3, returns);
+    let test = builder.add_function_slots(
+        "color",
+        FunctionFlags::NONE,
+        FunctionSlots {
+            param_slots: 0,
+            ret_slots: returns,
+            local_slots: 0,
+            max_stack: returns.max(3),
+        },
+        vec![
+            Inst::new(Op::PushSmallI32, 0, 10),
+            Inst::new(Op::PushSmallI32, 0, 20),
+            Inst::new(Op::PushSmallI32, 0, 30),
+            Inst::new(Op::NativeCall, 0, call),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let module = package(builder);
+    if !cfg!(feature = "mirx-api") {
+        assert!(matches!(
+            app.load_module(&module),
+            Err(VmError::NativeDependencyMismatch { index: 0 })
+        ));
+        app.world
+            .resource_mut::<VmRuntime>()
+            .unwrap()
+            .registry
+            .register_native::<Mirx>()
+            .unwrap();
+    }
+    let id = app.load_module(&module).unwrap().id();
+    let mut values = [Val::UNIT; <mirx::types::Color as ApiType>::SLOTS];
+    VmRuntime::call_slots(&mut app.world, id, mirvm::FnId(test), &[], &mut values).unwrap();
+    assert_eq!(values, [10, 20, 30, 255].map(Val::u32));
+}
