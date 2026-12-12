@@ -70,6 +70,82 @@ fn one_to_one_interiors_match_masked_sampling_across_pixel_formats() {
 }
 
 #[test]
+fn translated_subrect_matches_masked_sampling_with_padding_and_half_pixel_ties() {
+    let bytes: [u8; 27 * 5] = core::array::from_fn(|i| (i * 83 + 23) as u8);
+    let src = Texture::from_ref(&bytes, 6, 5, ColorFormat::RGBA8888)
+        .unwrap()
+        .with_stride(27)
+        .unwrap();
+    let pixels = src.read_pixels().unwrap();
+    let mask = [255; 7 * 6];
+    for (w, h) in [(1, 1), (1, 3), (4, 1), (4, 3)] {
+        for x in [-383, -128, -1, 0, 127, 128, 129, 255, 1279] {
+            for y in [-129, 0, 128, 129, 895] {
+                let area = Rect::new(Fixed::from_ratio(x, 256), Fixed::from_ratio(y, 256), w, h);
+                for clip in [
+                    Rect::new(0, 0, 7, 6),
+                    Rect::new(Fixed::HALF, Fixed::HALF, 3, 2),
+                    Rect::new(1, 1, 1, 1),
+                ] {
+                    let render = |mask: Option<&[u8]>| {
+                        let mut buf = [71; 17 * 6];
+                        let mut dst = Texture::new(&mut buf, 7, 6, ColorFormat::RGB565Swapped)
+                            .unwrap()
+                            .with_stride(17)
+                            .unwrap();
+                        blit_fractional(
+                            &mut dst.pixels_mut().unwrap(),
+                            &pixels,
+                            (1, 1, w, h),
+                            area,
+                            clip,
+                            255,
+                            Fixed::ZERO,
+                            CompositeMode::SourceOver,
+                            mask,
+                        );
+                        buf
+                    };
+                    assert_eq!(render(None), render(Some(&mask)), "{area:?}, {clip:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn translated_blits_preserve_palette_alpha_and_fallback_outside_source() {
+    use mirx::{image::ColorFormat::I1, palette::ColorTableView};
+
+    let table = ColorTableView::from_rgba_bytes(&[1, 2, 3, 0, 91, 87, 129, 137]).unwrap();
+    let palette = Texture::from_indexed(&[0xa0, 0x50, 0xb0], 4, 3, I1, table).unwrap();
+    let direct = Texture::from_ref(&[213; 4 * 3 * 4], 4, 3, ColorFormat::RGBA8888).unwrap();
+    let area = Rect::new(Fixed::HALF, Fixed::from_ratio(3, 4), 4, 3);
+    for src in [&palette, &direct] {
+        let pixels = src.read_pixels().unwrap();
+        for (x, y) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let render = |mask: Option<&[u8]>| {
+                let mut buf = [31; 5 * 4 * 4];
+                let mut dst = Texture::new(&mut buf, 5, 4, ColorFormat::RGBA8888).unwrap();
+                blit_fractional(
+                    &mut dst.pixels_mut().unwrap(),
+                    &pixels,
+                    (x, y, 4, 3),
+                    area,
+                    Rect::new(0, 0, 5, 4),
+                    255,
+                    Fixed::ZERO,
+                    CompositeMode::SourceOver,
+                    mask,
+                );
+                buf
+            };
+            assert_eq!(render(None), render(Some(&[255; 20])), "{x}, {y}");
+        }
+    }
+}
+
+#[test]
 fn fractional_edges_match_quad_blits_with_opacity_masks_and_compositing() {
     let source_bytes = [201, 103, 47, 171].repeat(16);
     let source = Texture::from_ref(&source_bytes, 4, 4, ColorFormat::RGBA8888).unwrap();
