@@ -24,7 +24,7 @@
 use mirui::prelude::*;
 
 let mut app = App::headless(240, 120);
-app.with_default_widgets();
+
 app.spawn_root().id();
 let coverage = app.dirty_region()?;
 let pending = app.dirty_regions()?;

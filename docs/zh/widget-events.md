@@ -52,7 +52,7 @@ document.read(|text| assert_eq!(text, "Find"));
 
 SDL 将每次原生文本事件保留为一个独立片段；WGPU 保留每次文本或输入法提交片段，而不会拆散为单个字符。原生片段不保证对应完整的输入法组合会话或扩展字素簇（grapheme cluster）。Web 键盘源在输入法组合（composing）期间将按键交由输入法处理（包括回车、删除与方向键），既不取消浏览器默认行为，也不向编辑器或快捷键派发。组合生命周期与候选词窗口由平台各自管理，不由键盘源直接提供。
 
-`TextInput` 仅保存外观配置。当节点上未显式提供编辑能力时，`TextInput` 的挂载钩子会自动安装 `TextEditing`。请同时注册这两个视图，或直接调用 `App::with_default_widgets`。`TextEditing` 持有文档绑定、有向选区、焦点显示状态及光标闪烁动画。`TextInput` 在绘制时直接读取这些组件与已准备好的排版结果，不会维护第二份文本副本。
+`TextInput` 仅保存外观配置。当节点上未显式提供编辑能力时，`TextInput` 的挂载钩子会自动安装 `TextEditing`。框架会自动注册这两个视图。`TextEditing` 持有文档绑定、有向选区、焦点显示状态及光标闪烁动画。`TextInput` 在绘制时直接读取这些组件与已准备好的排版结果，不会维护第二份文本副本。
 
 通过 `TextEditing::read` 读取内容，通过 `selection()` 与 `cursor()` 获取位置。所有长度与位置均为 UTF-8 字节偏移。`set_selection(TextSelection { anchor, cursor })` 以原子方式校验两端点，并保留反向选区（`anchor > cursor`）。默认内联容量为 32 字节。可通过 `TextInput(capacity: 256)`、`TextInput::build().capacity(256)?` 或 `TextEditing::default().with_capacity(256)?` 在输入前准备更大的缓冲区。显式挂载的 `TextEditing` 会替代构造器默认创建的编辑组件。
 

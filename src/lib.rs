@@ -42,7 +42,7 @@
 //!     |_bytes: &[u8], _area: PhysicalRect| { /* push to the display */ },
 //! );
 //! let mut app = App::new(backend);
-//! app.with_default_widgets().with_default_systems();
+//! app.with_default_systems();
 //!
 //! let root = app.spawn_root().id();
 //! app.compose(root, build_ui());

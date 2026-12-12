@@ -24,7 +24,7 @@ Type into either editor (or click `Set 'SPI'`): both editors share the same `Tex
 
 </MiruiSnippet>
 
-Registering a View installs its behavior; inserting a Component supplies per-node state. These are separate operations. `App::with_default_widgets()` already registers TextInput and TextEditing, so an application using that preset only adds its custom View. The empty `search_view` body declares no paint hook. Its attachment preserves explicitly supplied editing and appearance components instead of overwriting them.
+Creating a TextInput installs both TextInput and TextEditing Views. A custom editor can use deferred component insertion to request the same behavior. The empty `search_view` body declares no paint hook. Its attachment preserves any editing and appearance components you supplied.
 
 `SearchEditor()` without a document creates a local document with 32 inline bytes. For a larger local buffer, attach `TextEditing::default().with_capacity(256)?` explicitly when composing the node. For a shared document, prepare capacity on the registered document before composing its editors. Capacity is a UTF-8 byte limit, not a character count; rejected edits leave the content unchanged. Capacity preparation may allocate, while replacements within prepared storage reuse that storage.
 
@@ -80,7 +80,7 @@ fn keyboard_panel(keyboard: model!(Keyboard)) {
 
 # fn main() {
 let mut app = App::headless(320, 160);
-app.with_default_widgets();
+
 let keyboard = app.add_model(Keyboard::default()).finish();
 app.with_input_method(InputMethod::software((context::callback(keyboard.clone()),)));
 let root = app.spawn_root().id();

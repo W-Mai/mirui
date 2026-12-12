@@ -54,7 +54,7 @@ use mirui::ui::widgets::{ParagraphStyle, Text};
 fn main() {
     let backend = SdlSurface::new("hello mirui", 480, 320);
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
 
     // Root fills the viewport with Surface background and Stack + Stretch layout by default.
     let root = app.spawn_root().id();

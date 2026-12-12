@@ -1,6 +1,12 @@
 # 内置控件总览 {#widgets}
 
-在应用初始化时调用一次 `app.with_default_widgets()` 即可注册全部标准控件（在 Flash 极度紧张的嵌入式设备上也可按需调用 `app.with_widget(...)` 单独注册）。所有内置控件默认使用 `ColorToken` 语义配色，支持在 `ui!` 中直接绑定 `${ ... }` 响应式属性，并无缝嵌套于 Flexbox 布局容器内。
+用 `ui!`、`UiScope::spawn` 或 `UiScope::attach` 构造界面时，框架会自动安装用到的内置 View。App 初始化时只安装 Children 和 Style。即使组件首次出现在动态分支中，同一份声明也只会自动注册一次，后续实例共享这份注册。
+
+自定义 View 或替换默认系统列表时，先调用 `app.with_widget(custom::view())`，再构造第一个实例。每次显式注册都会添加一份描述和对应系统。在已有组件上叠加额外的 View，也可以用 `cx.spawn(custom::bind(value))` 在构造时请求该声明。注册对整个 App 中所有匹配的实体生效。通过底层 `World::insert` 写入数据时需要显式注册所用的 View。
+
+对于泛型路由，[`ui!` 的导航语法](./navigation.md) 会按路由类型安装 View。直接把 `PageView<Route>` 或 `NavigationStack<Route>` 数据传给 `cx.spawn` 时，需先分别调用 `app.with_widget(page_view::view::<Route>())` 或 `app.with_widget(navigation::view::<Route>())`。这两个模块都位于 `mirui::ui::widgets` 下。
+
+所有内置控件默认使用 `ColorToken` 语义配色，支持在 `ui!` 中直接绑定 `${ ... }` 响应式属性，并无缝嵌套于 Flexbox 布局容器内。
 
 <MiruiSnippet recipe="controls-gallery" label="Button、Switch、Checkbox、Slider 与 ProgressBar" file="recipes.rs" height="230px">
 

@@ -1,6 +1,12 @@
 # Built-in widgets catalog {#widgets}
 
-Register all standard widgets once with `app.with_default_widgets()` (or register individual views via `app.with_widget(...)` on tight flash targets). Every built-in widget uses semantic `ColorToken` defaults, supports reactive `${ ... }` attributes inside `ui!`, and composes cleanly inside flexbox containers.
+A UI built with `ui!`, `UiScope::spawn`, or `UiScope::attach` installs the built-in Views it uses. The App starts with Children and Style. A declaration is installed once per App, including when the first instance appears in a conditional branch. Creating more instances reuses the same registration.
+
+Use `app.with_widget(custom::view())` to install a custom View or provide a replacement system list before building the first instance. Each explicit registration adds a descriptor and its systems. For an additional View on an existing component, `cx.spawn(custom::bind(value))` requests the declaration as part of construction. Its behavior applies to all matching entities in that App. Low-level ECS code using `World::insert` must explicitly register its Views.
+
+For generic routes, [the navigation forms of `ui!`](./navigation.md) install the View for the route type. If you pass a raw `PageView<Route>` or `NavigationStack<Route>` to `cx.spawn`, register `app.with_widget(page_view::view::<Route>())` or `app.with_widget(navigation::view::<Route>())` first. Both modules live under `mirui::ui::widgets`.
+
+Every built-in widget uses semantic `ColorToken` defaults, supports reactive `${ ... }` attributes inside `ui!`, and composes cleanly inside flexbox containers.
 
 <MiruiSnippet recipe="controls-gallery" label="Button, Switch, Checkbox, Slider & ProgressBar" file="recipes.rs" height="230px">
 

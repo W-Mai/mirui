@@ -126,7 +126,7 @@ fn build_ui() {
 fn main() {
     let backend = SdlSurface::new("hello mirui", 480, 320);
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
 
     let root = app.spawn_root().id();
     app.compose(root, build_ui());
@@ -196,7 +196,7 @@ let backend = FramebufSurface::with_format(
 );
 
 let mut app = App::new(backend);
-app.with_default_widgets().with_default_systems();
+app.with_default_systems();
 // 后续的 app.spawn_root()、构建 ui! 树与 app.run() 与桌面端完全一致。
 ```
 

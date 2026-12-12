@@ -24,7 +24,7 @@ Tap `Top (#1)`, `Middle (#4)`, or `Bottom (#7)` to call `commands.scroll_to` wit
 use mirui::prelude::*;
 
 let mut app = App::headless(240, 120);
-app.with_default_widgets();
+
 app.spawn_root().id();
 let coverage = app.dirty_region()?;
 let pending = app.dirty_regions()?;
@@ -64,7 +64,7 @@ fn show_selected(row: Entity, commands: commands!()) {
 }
 ```
 
-The latest request for each container replaces its pending request. Hidden, retired or reparented targets are skipped. User scrolling takes over pending requests; a retained page does not scroll again merely because it becomes visible. `App::with_default_widgets()` registers this capability. Applications that install individual widget kinds can register `mirui::input::event::scroll::view()` after their geometry-producing widgets. Explicit callback budgets use `CommandCapacity::scroll_into(count)` and `scroll_to(count)`.
+The latest request for each container replaces its pending request. Hidden, retired or reparented targets are skipped. User scrolling takes over pending requests. Showing a retained page leaves its scroll position unchanged. Creating a scroll container installs its scrolling behavior. Explicit callback budgets use `CommandCapacity::scroll_into(count)` and `scroll_to(count)`.
 
 Fixed-extent `LazyList` targets also accept a data index or stable `ModelItemId`, without requiring a realized cell:
 

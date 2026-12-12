@@ -109,7 +109,7 @@ let surface = FramebufSurface::with_format(
 .with_redraw_strategy(RedrawStrategy::BoundingBox);
 
 let mut app = App::new(surface);
-app.with_default_widgets().with_default_systems();
+app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
@@ -252,7 +252,7 @@ impl FramebufferAccess for BoardSurface {
 }
 
 let mut app = App::new(BoardSurface::new());
-app.with_default_widgets().with_default_systems();
+app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
@@ -783,7 +783,7 @@ let surface = FramebufSurface::new(240, 240, |_buf, _area| {
     FLUSHED.store(true, Ordering::Relaxed);
 });
 let mut app = App::new(surface);
-app.with_default_widgets().with_default_systems();
+app.with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 

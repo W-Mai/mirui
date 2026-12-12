@@ -24,7 +24,7 @@
 
 </MiruiSnippet>
 
-注册 `View` 用于安装一类控件的行为逻辑，而在节点上插入 `Component` 则是提供单节点的实例状态——这两者是彼此独立的操作。`App::with_default_widgets()` 已经预先注册了 `TextInput` 与 `TextEditing`，因此使用默认预设的应用只需额外注册自定义的 `search_view::view()`。上面空的 `search_view` 函数体表示该视图自身不执行绘制；它的 `attach` 钩子在插入默认组件前会先检查节点是否已经显式携带了 `TextEditing` 或 `TextInput`，避免覆盖调用方传入的定制配置。
+构造 `TextInput` 时，框架会安装 `TextInput` 和 `TextEditing` 两个 View。自定义编辑器也可以在挂载回调里通过延迟命令插入组件来启用相同的行为。示例中的 `search_view` 函数体为空，表示视图自身不绘制内容。`attach` 钩子会保留节点已有的 `TextEditing` 和 `TextInput`，只补齐缺少的组件。
 
 未传入 `document` 的 `SearchEditor()` 会创建一个 32 字节内联容量的本地文档。若需要更大的本地缓冲区，可在组装该节点时显式挂载 `TextEditing::default().with_capacity(256)?`。若使用的是共享文档，请在组装各编辑器之前，直接在已注册的 `TextDocument` 上调用 `set_capacity` 准备好容量。容量限制按 UTF-8 字节数（而非字符数）计算；被拒绝的越界编辑不会改动原有内容。扩容操作可能会分配内存，而在已准备好的容量范围内替换文本则会直接复用现有缓冲区。
 
@@ -80,7 +80,7 @@ fn keyboard_panel(keyboard: model!(Keyboard)) {
 
 # fn main() {
 let mut app = App::headless(320, 160);
-app.with_default_widgets();
+
 let keyboard = app.add_model(Keyboard::default()).finish();
 app.with_input_method(InputMethod::software((context::callback(keyboard.clone()),)));
 let root = app.spawn_root().id();

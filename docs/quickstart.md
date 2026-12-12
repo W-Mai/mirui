@@ -126,7 +126,7 @@ fn build_ui() {
 fn main() {
     let backend = SdlSurface::new("hello mirui", 480, 320);
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
 
     let root = app.spawn_root().id();
     app.compose(root, build_ui());
@@ -200,7 +200,7 @@ let backend = FramebufSurface::with_format(
 );
 
 let mut app = App::new(backend);
-app.with_default_widgets().with_default_systems();
+app.with_default_systems();
 // app.spawn_root(), build the ui! tree, app.run() — same as the desktop hello.
 ```
 

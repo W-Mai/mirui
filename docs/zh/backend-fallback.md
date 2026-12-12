@@ -273,8 +273,7 @@ fn panel() {
 
 fn main() -> Result<(), RenderError> {
     let mut app = App::headless(32, 16);
-    app.with_default_widgets()
-        .with_widget(preview::view())
+    app.with_widget(preview::view())
         .with_offscreen_pool_budget(64 * 1024);
     let root = app.spawn_root().id();
     app.compose(root, panel());

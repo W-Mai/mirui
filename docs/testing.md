@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TEST_CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000);
 
 let mut app = App::headless(320, 240);
-app.with_default_widgets().with_default_systems();
+app.with_default_systems();
 app.add_resource(MonoClock::new(|| TEST_CLOCK_NS.load(Ordering::Relaxed)));
 
 let root = app.spawn_root().id();

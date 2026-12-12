@@ -31,7 +31,7 @@ fn picture(source: prop!(ImageSource)) -> Entity {
 let texture = Texture::owned(32, 32, ColorFormat::RGBA8888).unwrap();
 let source = ImageSource::from(texture);
 let mut app = App::headless(32, 32);
-app.with_default_widgets();
+
 let root = app.spawn_root().id();
 app.compose(root, picture(source));
 ```
