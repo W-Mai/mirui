@@ -598,8 +598,13 @@ fn lower(function: ItemFn, args: ViewArgs, bindings: Vec<BindingSpec>) -> syn::R
             #observation
 
             /// Request this View for the App when the component is spawned.
-            pub fn bind #factory_impl_generics (value: #factory_component) -> impl ::mirui::__macro_support::WidgetRecipe #factory_where_clause {
-                ::mirui::ui::view::bind(value, declaration #call_generics)
+            pub fn bind #factory_impl_generics (value: #factory_component) ->
+                ::mirui::ui::view::BoundView<
+                    #factory_component,
+                    impl ::core::ops::FnOnce() -> ::mirui::ui::view::Declaration<#factory_component>,
+                > #factory_where_clause
+            {
+                ::mirui::ui::view::BoundView::new(value, declaration #call_generics)
             }
 
             #[doc(hidden)]

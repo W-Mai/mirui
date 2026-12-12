@@ -114,22 +114,23 @@ impl<C: 'static> Declaration<C> {
     }
 }
 
+// Keep the Component bound on insertion. Checking it again when constructing
+// the recipe would repeat the diagnostic from the generated View factory.
 #[doc(hidden)]
-pub fn bind<C: Component>(
-    value: C,
-    declaration: impl FnOnce() -> Declaration<C>,
-) -> impl WidgetRecipe {
-    Bound { value, declaration }
-}
-
-struct Bound<C, F> {
+pub struct BoundView<C, F> {
     value: C,
     declaration: F,
 }
 
-impl<C, F> recipe::sealed::Recipe for Bound<C, F> {}
+impl<C, F: FnOnce() -> Declaration<C>> BoundView<C, F> {
+    pub fn new(value: C, declaration: F) -> Self {
+        Self { value, declaration }
+    }
+}
 
-impl<C: Component, F: FnOnce() -> Declaration<C>> WidgetRecipe for Bound<C, F> {
+impl<C, F> recipe::sealed::Recipe for BoundView<C, F> {}
+
+impl<C: Component, F: FnOnce() -> Declaration<C>> WidgetRecipe for BoundView<C, F> {
     type Properties = ();
     type Events = ();
 

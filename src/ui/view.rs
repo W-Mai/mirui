@@ -21,7 +21,7 @@ mod paint_api;
 mod registry;
 
 #[doc(hidden)]
-pub use catalog::{Declaration, bind, insert_component};
+pub use catalog::{BoundView, Declaration, insert_component};
 #[doc(hidden)]
 pub use paint::__native_derived_PaintCtx;
 #[doc(hidden)]
