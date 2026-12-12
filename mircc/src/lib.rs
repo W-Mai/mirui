@@ -4,12 +4,27 @@
 //! compiles single-file or multi-file (`rs <-> rs`) Rust modules into verified
 //! `MRVM` bytecode, and emits typed `<name>.bind.rs` Rust bindings.
 //!
-//! Configure a reusable [`Compiler`] once and invoke any terminal method (`compile_str`,
-//! `compile_file`, `compile_sources`, `check_str`, `check_file`) repeatedly:
-//! ```ignore
-//! let cc = mircc::Compiler::new().with_api(MyExt::description());
-//! let panel = cc.compile_file("panel.rs")?;
-//! let badge = cc.compile_str(BADGE_SRC)?;
+//! Reuse a [`Compiler`] across modules. Use [`Compiler::with_api`] to register
+//! an extension once for all subsequent checks and compilations.
+//!
+//! ```
+//! # fn main() -> Result<(), mircc::CompileError> {
+//! let cc = mircc::Compiler::new();
+//! let panel = cc.check_str(r#"
+//!     use mirui::prelude::*;
+//!     #[compose(export)]
+//!     pub fn panel() -> Entity { ui! { Column() } }
+//! "#)?;
+//! let badge = cc.compile_str(r#"
+//!     use mirui::prelude::*;
+//!     #[compose(export)]
+//!     pub fn badge() -> Entity { ui! { Text("Ready") } }
+//! "#)?;
+//! assert_eq!(panel.composes[0].name, "panel");
+//! assert_eq!(badge.summary.composes[0].name, "badge");
+//! assert!(!badge.mrvm_bytes.is_empty());
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! Packaging `MRVM` bytecode (alone or with co-packaged `mirx` assets) into a
