@@ -34,20 +34,7 @@ pub enum WorldAccess<'a> {
     Borrowed,
 }
 
-/// What an instruction or a native call needs from the World, for
-/// [`WorldAccess::permits`]. Every opcode (`op_access`) and every kind of
-/// native callable (`NativeRegistry::access`) is classified.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    /// Reads the World or works on the module's own values.
-    Read,
-    /// Stages a command that applies after the run.
-    Stage,
-    /// Updates a model.
-    Model,
-    /// Changes the World directly or registers something with it.
-    World,
-}
+pub use mirui_schema::api::Access;
 
 /// A paint context lent to one paint call, under the handle `id` the call
 /// receives. Native calls reach it through that handle while the call runs;

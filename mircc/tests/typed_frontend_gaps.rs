@@ -173,23 +173,16 @@ fn consts_derefs_fn_values_and_struct_update_match_native() {
 
 #[test]
 fn const_rejects_static_reads_and_non_pure_framework_calls() {
-    use mirui::api::{
-        ApiDescription, Caps, FnDesc, ModuleDesc, NativeAbi, NativeApi, Receiver, Thunk, TyRef,
-    };
+    use mirui::api::{ApiDescription, Caps, FnDesc, ModuleDesc, Receiver, TyRef};
 
-    fn dummy_world_fn<A: NativeAbi>(
-        cx: &mut A::Cx<'_>,
-        _args: &[A::Slot],
-        _out: &mut [A::Slot],
-    ) -> Result<(), A::Trap> {
-        let _ = A::world(cx)?;
-        Ok(())
-    }
-
-    struct WorldExt;
-    impl NativeApi for WorldExt {
-        fn description() -> &'static ApiDescription {
-            static FNS: &[FnDesc] = &[FnDesc {
+    // Only the compiler's view is needed to reject the call.
+    static DESC: ApiDescription = ApiDescription {
+        namespace: "world_ext",
+        version: 1,
+        modules: &[ModuleDesc {
+            path: "",
+            consts: &[],
+            fns: &[FnDesc {
                 name: "read_world_count",
                 receiver: Receiver::None,
                 params: &[],
@@ -197,41 +190,12 @@ fn const_rejects_static_reads_and_non_pure_framework_calls() {
                 caps: Caps::READ_WORLD,
                 is_const: true,
                 erased: &[],
-            }];
-            static MODS: &[ModuleDesc] = &[ModuleDesc {
-                path: "",
-                consts: &[],
-                fns: FNS,
-            }];
-            static DESC: ApiDescription = ApiDescription {
-                namespace: "world_ext",
-                mount: "",
-                version: 1,
-                fingerprint: 0,
-                types: &[],
-                impls: &[],
-                modules: MODS,
-                aliases: &[],
-                type_aliases: &[],
-                resources: &[],
-                commands: &[],
-                events: &[],
-                widgets: &[],
-                common_props: &[],
-                components: &[],
-                models: &[],
-                composes: &[],
-                traits: &[],
-            };
-            &DESC
-        }
-
-        fn thunks<A: NativeAbi>() -> &'static [Thunk<A>] {
-            const { &[dummy_world_fn::<A> as Thunk<A>] }
-        }
+            }],
+        }],
+        ..ApiDescription::EMPTY
     }
-
-    let apis = frontend::catalog_apis(&[WorldExt::description()]);
+    .sealed();
+    let apis = frontend::catalog_apis(&[&DESC]);
 
     let bad_static_in_const = r#"
         static S: i32 = 10;

@@ -244,10 +244,24 @@ fn constant_and_runtime_ids_skip_empty_rows_and_non_prop_parameters() {
             }
         ]
     ));
+    const CHECKS: [CallPolicy; COUNT] = API.call_policies();
     let mut runtime = API.callables();
     for (id, entry) in TABLE.into_iter().enumerate() {
         assert_eq!(entry.unwrap().0, id as u16);
         assert_eq!(runtime.next(), entry);
+        let call = entry.unwrap().1;
+        let policy = CHECKS[id];
+        assert_eq!(
+            policy.is_component_query(),
+            matches!(call, ComponentQuery(_))
+        );
+        assert_eq!(
+            policy.reads_entity_arg(),
+            matches!(call, ComponentGet(_) | ComponentField { write: false, .. })
+        );
+        if matches!(call, ModelAdopt(_)) {
+            assert_eq!(policy.access(), Access::Model);
+        }
     }
     assert!(runtime.next().is_none());
     assert!(runtime.next().is_none());
@@ -334,6 +348,88 @@ fn callable_ids_follow_section_order() {
         &["T"]
     );
     assert!(catalog.find_type_alias("demo", "Coord").is_none());
+}
+
+#[test]
+fn call_policies_preserve_world_access_io_and_nested_closures() {
+    use CallableRef::*;
+    const NESTED: TyRef = TyRef::Option(&TyRef::Tuple(&[
+        TyRef::I32,
+        TyRef::Result(&TyRef::U32, &TyRef::Closure(&[], &TyRef::I32)),
+    ]));
+    const F: FnDesc = DESC.modules[0].fns[0];
+    const MODULE: ModuleDesc = ModuleDesc {
+        consts: &[],
+        fns: &[
+            F,
+            FnDesc {
+                params: &[ParamDesc {
+                    name: "nested",
+                    ty: NESTED,
+                }],
+                ..F
+            },
+            FnDesc {
+                caps: Caps::READ_WORLD,
+                ..F
+            },
+            FnDesc {
+                caps: Caps::COMMANDS.union(Caps::IO),
+                ..F
+            },
+            FnDesc {
+                caps: Caps::WRITE_WORLD.union(Caps::COMMANDS),
+                ..F
+            },
+        ],
+        ..DESC.modules[0]
+    };
+    const API: ApiDescription = ApiDescription {
+        modules: &[MODULE],
+        commands: &[FnDesc {
+            caps: Caps::WRITE_WORLD.union(Caps::IO),
+            ..F
+        }],
+        ..ApiDescription::EMPTY
+    }
+    .sealed();
+    const BINDING: NativeBinding = NativeBinding {
+        description: &API,
+        policies: &API.call_policies::<{ API.callable_count() }>(),
+    };
+    const { assert!(BINDING.is_sealed()) };
+    assert_eq!(core::mem::size_of::<CallPolicy>(), 1);
+    use Access::*;
+    let expected = [
+        (Read, Caps::PURE, true),
+        (Read, Caps::PURE, false),
+        (Read, Caps::PURE, false),
+        (Stage, Caps::IO, false),
+        (World, Caps::PURE, false),
+        (Stage, Caps::IO, false),
+    ];
+    assert_eq!(BINDING.policies.len(), expected.len());
+    for (policy, (access, caps, ambient)) in BINDING.policies.iter().zip(expected) {
+        assert_eq!(policy.access(), access);
+        assert_eq!(policy.required_caps(), caps);
+        assert_eq!(policy.ambient_world(), ambient);
+    }
+    // A correct fingerprint alone cannot authorize a different call policy.
+    const WRONG: NativeBinding = NativeBinding {
+        description: &API,
+        policies: &[CallPolicy::for_call(Fn {
+            module: &MODULE,
+            item: &F,
+        }); 6],
+    };
+    assert!(!WRONG.is_sealed());
+    assert!(
+        !NativeBinding {
+            description: &API,
+            policies: &[]
+        }
+        .is_sealed()
+    );
 }
 
 #[test]

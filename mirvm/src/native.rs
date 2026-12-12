@@ -14,7 +14,8 @@ use alloc::vec::Vec;
 use core::any::Any;
 
 use mirui::__macro_support::DeferredCommands;
-use mirui::api::{ApiCatalog, ApiDescription, Caps, NativeAbi, NativeApi, NativeTrap, Thunk};
+use mirui::api::ApiCatalog;
+use mirui::api::{ApiDescription, CallPolicy, Caps, NativeAbi, NativeApi, NativeTrap, Thunk};
 use mirui::ecs::{Entity, World};
 use mirui::types::{Color, Fixed};
 
@@ -1177,6 +1178,16 @@ pub struct NativeDependency<'a> {
     pub fingerprint: u64,
 }
 
+impl NativeDependency<'static> {
+    const fn from_description(desc: &'static ApiDescription) -> Self {
+        Self {
+            namespace: desc.namespace,
+            version: desc.version,
+            fingerprint: desc.fingerprint,
+        }
+    }
+}
+
 /// One `(dependency, local ID)` reference from a module's import table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeImport {
@@ -1224,7 +1235,9 @@ impl NativeRange {
 }
 
 struct NativeTable {
+    dependency: NativeDependency<'static>,
     range: NativeRange,
+    policies: Cow<'static, [CallPolicy]>,
     thunks: Cow<'static, [NativeThunk]>,
 }
 
@@ -1241,20 +1254,8 @@ pub(crate) enum DependencyMismatch {
 #[derive(Default)]
 pub struct NativeRegistry {
     descriptions: Vec<&'static ApiDescription>,
-    // Generated tables stay in flash even with multiple namespaces.
+    // Generated thunks and policies stay in flash even with multiple namespaces.
     tables: Vec<NativeTable>,
-    /// What each callable needs from the World, by thunk index.
-    accesses: Vec<crate::Access>,
-    /// Capability bits declared by each callable that require an upfront check
-    /// before invoking the thunk (e.g. `Caps::IO`).
-    required_caps: Vec<Caps>,
-    /// Whether `args[0]` is an `Entity` whose component the callable reads
-    /// (`ComponentGet` or a read-only `ComponentField`).
-    reads_entity_arg: Vec<bool>,
-    /// Whether the callable is a pure function/method without closure params,
-    /// so it never needs `cx.world` and can safely reborrow an active ambient
-    /// `with_world` scope (e.g. `locale()`, `Phrase::get()`, `Localized::fmt`).
-    ambient_world: Vec<bool>,
     /// Native type of every `ComponentQuery` callable, by thunk index.
     component_types: Vec<(u32, core::any::TypeId)>,
 }
@@ -1273,93 +1274,99 @@ impl NativeRegistry {
         registry
     }
 
-    /// Register the description and thunks a `native_manifest!` produced.
+    /// Register a manifest using its compile-time policy and thunk tables.
     pub fn register<N: NativeApi>(&mut self) -> Result<(), NativeLinkError> {
-        self.register_table(N::description(), Cow::Borrowed(N::thunks::<VmAbi>()))
+        let dependency = const { NativeDependency::from_description(N::BINDING.description) };
+        let policies = N::BINDING.policies;
+        let thunks = N::thunks::<VmAbi>();
+        self.validate(
+            dependency.namespace,
+            const { N::BINDING.is_sealed() },
+            policies.len(),
+            thunks.len(),
+        )?;
+        self.install(dependency, Cow::Borrowed(policies), Cow::Borrowed(thunks));
+        self.descriptions.push(N::BINDING.description);
+        Ok(())
     }
 
+    /// Register an owned table, validating its description and applying the
+    /// same classification used in generated manifests.
     pub fn register_parts(
         &mut self,
         desc: &'static ApiDescription,
         thunks: Vec<NativeThunk>,
     ) -> Result<(), NativeLinkError> {
-        self.register_table(desc, Cow::Owned(thunks))
+        let dependency = NativeDependency::from_description(desc);
+        let count = desc.callable_count();
+        self.validate(dependency.namespace, desc.is_sealed(), count, thunks.len())?;
+        let mut policies = Vec::with_capacity(count);
+        policies.extend(desc.callables().map(|(_, call)| CallPolicy::for_call(call)));
+        self.install(dependency, Cow::Owned(policies), Cow::Owned(thunks));
+        self.descriptions.push(desc);
+        Ok(())
     }
 
-    fn register_table(
-        &mut self,
-        desc: &'static ApiDescription,
-        thunks: Cow<'static, [NativeThunk]>,
+    fn validate(
+        &self,
+        namespace: &str,
+        sealed: bool,
+        callables: usize,
+        thunks: usize,
     ) -> Result<(), NativeLinkError> {
         use alloc::string::ToString;
-        if self
-            .descriptions
-            .iter()
-            .any(|other| other.namespace == desc.namespace)
-        {
-            return Err(NativeLinkError::DuplicateNamespace(
-                desc.namespace.to_string(),
-            ));
+        if self.dependency(namespace).is_some() {
+            return Err(NativeLinkError::DuplicateNamespace(namespace.to_string()));
         }
-        if !desc.is_sealed() {
-            return Err(NativeLinkError::Unsealed(desc.namespace.to_string()));
+        if !sealed {
+            return Err(NativeLinkError::Unsealed(namespace.to_string()));
         }
-        let callables = desc.callable_count();
-        if callables != thunks.len() {
+        if callables != thunks {
             return Err(NativeLinkError::ThunkCount {
-                namespace: desc.namespace.to_string(),
+                namespace: namespace.to_string(),
                 callables,
-                thunks: thunks.len(),
+                thunks,
             });
         }
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        dependency: NativeDependency<'static>,
+        policies: Cow<'static, [CallPolicy]>,
+        thunks: Cow<'static, [NativeThunk]>,
+    ) {
         let base = self
             .tables
             .last()
             .map_or(0, |last| last.range.base + last.range.count);
-        for (id, callable) in desc.callables() {
-            if let mirui_schema::api::CallableRef::ComponentQuery(_) = callable {
+        for (id, policy) in policies.iter().enumerate() {
+            if policy.is_component_query() {
                 let mut cx = NativeCx::pure();
-                let reported = thunks[usize::from(id)](&mut cx, &[], &mut [])
+                let reported = thunks[id](&mut cx, &[], &mut [])
                     .ok()
                     .and(cx.component_type());
                 if let Some(ty) = reported {
-                    self.component_types.push((base + u32::from(id), ty));
+                    self.component_types.push((base + id as u32, ty));
                 }
             }
         }
-        self.accesses
-            .extend(desc.callables().map(|(_, callable)| access(callable)));
-        self.required_caps.extend(
-            desc.callables()
-                .map(|(_, callable)| callable_io_caps(callable)),
-        );
-        self.reads_entity_arg
-            .extend(desc.callables().map(|(_, callable)| {
-                matches!(
-                    callable,
-                    mirui_schema::api::CallableRef::ComponentGet(_)
-                        | mirui_schema::api::CallableRef::ComponentField { write: false, .. }
-                )
-            }));
-        self.ambient_world
-            .extend(desc.callables().map(|(_, callable)| {
-                matches!(
-                    callable,
-                    mirui_schema::api::CallableRef::Fn { item, .. }
-                        | mirui_schema::api::CallableRef::Method { item, .. }
-                        if item.caps.is_pure()
-                            && !item.params.iter().any(|p| ty_has_closure(&p.ty))
-                )
-            }));
-        self.descriptions.push(desc);
         self.tables.push(NativeTable {
+            dependency,
             range: NativeRange {
                 base,
-                count: callables as u32,
+                count: thunks.len() as u32,
             },
+            policies,
             thunks,
         });
-        Ok(())
+    }
+
+    fn table(&self, namespace: &str) -> Option<&NativeTable> {
+        self.tables
+            .iter()
+            .find(|table| table.dependency.namespace == namespace)
     }
 
     pub(crate) fn resolve_dependency(
@@ -1377,13 +1384,14 @@ impl NativeRegistry {
                 0,
             )
         } else {
-            let (index, desc) = self
-                .descriptions
-                .iter()
-                .enumerate()
-                .find(|(_, desc)| desc.namespace == dep.namespace)
+            let table = self
+                .table(dep.namespace)
                 .ok_or(DependencyMismatch::Missing)?;
-            (self.tables[index].range, desc.version, desc.fingerprint)
+            (
+                table.range,
+                table.dependency.version,
+                table.dependency.fingerprint,
+            )
         };
         if version != dep.version || fingerprint != dep.fingerprint {
             return Err(DependencyMismatch::Definition(fingerprint));
@@ -1426,11 +1434,7 @@ impl NativeRegistry {
 
     /// The dependency record a compiler writes for `namespace`.
     pub fn dependency(&self, namespace: &str) -> Option<NativeDependency<'static>> {
-        self.description(namespace).map(|d| NativeDependency {
-            namespace: d.namespace,
-            version: d.version,
-            fingerprint: d.fingerprint,
-        })
+        self.table(namespace).map(|table| table.dependency)
     }
 
     /// The native type of the `ComponentQuery` callable at a linked runtime
@@ -1442,46 +1446,40 @@ impl NativeRegistry {
             .map(|(_, ty)| *ty)
     }
 
+    fn entry(&self, index: u32) -> Option<(&NativeTable, usize)> {
+        self.tables.iter().find_map(|table| {
+            let local = index.checked_sub(table.range.base)?;
+            (local < table.range.count).then_some((table, local as usize))
+        })
+    }
+
+    fn policy(&self, index: u32) -> Option<CallPolicy> {
+        let (table, local) = self.entry(index)?;
+        Some(table.policies[local])
+    }
+
     /// What the callable at a linked runtime index needs from the World.
     pub fn access(&self, index: u32) -> crate::Access {
-        self.accesses
-            .get(index as usize)
-            .copied()
-            .unwrap_or(crate::Access::World)
+        self.policy(index)
+            .map_or(crate::Access::World, CallPolicy::access)
     }
 
-    /// Whether the callable at `index` reads a component on `args[0]`.
     pub(crate) fn reads_entity_arg(&self, index: u32) -> bool {
-        self.reads_entity_arg
-            .get(index as usize)
-            .copied()
-            .unwrap_or(false)
+        self.policy(index).is_some_and(CallPolicy::reads_entity_arg)
     }
 
-    /// Whether the callable at `index` is a pure function/method without
-    /// closure arguments, eligible to reborrow an active ambient `with_world`
-    /// scope instead of holding `cx.world`.
     pub(crate) fn ambient_world(&self, index: u32) -> bool {
-        self.ambient_world
-            .get(index as usize)
-            .copied()
-            .unwrap_or(false)
+        self.policy(index).is_some_and(CallPolicy::ambient_world)
     }
 
-    /// Upfront capability bits (such as `Caps::IO`) the callable at `index`
-    /// requires before its thunk may run.
     pub(crate) fn required_caps(&self, index: u32) -> Caps {
-        self.required_caps
-            .get(index as usize)
-            .copied()
-            .unwrap_or(Caps::PURE)
+        self.policy(index)
+            .map_or(Caps::PURE, CallPolicy::required_caps)
     }
 
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {
-        self.tables.iter().find_map(|table| {
-            let local = index.checked_sub(table.range.base)?;
-            table.thunks.get(local as usize).copied()
-        })
+        let (table, local) = self.entry(index)?;
+        Some(table.thunks[local])
     }
 
     /// Call the thunk at a linked runtime index.
@@ -1492,8 +1490,9 @@ impl NativeRegistry {
         args: &[Val],
         out: &mut [Val],
     ) -> Result<(), Trap> {
-        let thunk = self.thunk(index).ok_or(Trap::Unlinked)?;
-        let required = self.required_caps(index);
+        let (table, local) = self.entry(index).ok_or(Trap::Unlinked)?;
+        let thunk = table.thunks[local];
+        let required = table.policies[local].required_caps();
         if !required.is_pure() {
             cx.check(required)?;
         }
@@ -1504,102 +1503,5 @@ impl NativeRegistry {
 impl ApiCatalog for NativeRegistry {
     fn descriptions(&self) -> &[&'static ApiDescription] {
         &self.descriptions
-    }
-}
-
-/// Non-World capability bits declared on `callable` (such as `Caps::IO`) that
-/// must be checked before the thunk runs because the thunk itself may not call
-/// a `NativeAbi` World accessor.
-fn callable_io_caps(callable: mirui_schema::api::CallableRef) -> Caps {
-    use mirui_schema::api::CallableRef as C;
-    let caps = match callable {
-        C::Method { item, .. }
-        | C::Fn { item, .. }
-        | C::Command(item)
-        | C::ComponentBuilder { item, .. }
-        | C::ModelMethod { item, .. }
-        | C::ModelNew { item, .. }
-        | C::ModelPrepared { item, .. } => item.caps,
-        _ => Caps::PURE,
-    };
-    if caps.contains(Caps::IO) {
-        Caps::IO
-    } else {
-        Caps::PURE
-    }
-}
-
-/// What `callable` needs from the World ([`crate::Access`]), which a run's
-/// [`crate::WorldAccess`] permits or refuses before the call. Every kind of
-/// callable is listed, so a new kind does not compile until it is
-/// classified. A function or method needs what its capabilities say: a
-/// World write, or staged commands; a method that updates a model through
-/// `&mut self` is a model update.
-pub(crate) fn access(callable: mirui_schema::api::CallableRef) -> crate::Access {
-    use crate::Access::{Model, Read, Stage, World};
-    use mirui_schema::api::{CallableRef as C, Receiver};
-    let by_caps = |caps: Caps| {
-        if caps.contains(Caps::WRITE_WORLD) {
-            World
-        } else if caps.contains(Caps::COMMANDS) {
-            Stage
-        } else {
-            Read
-        }
-    };
-    match callable {
-        C::Method { item, .. }
-        | C::Fn { item, .. }
-        | C::ComponentBuilder { item, .. }
-        | C::ModelNew { item, .. }
-        | C::ModelPrepared { item, .. } => by_caps(item.caps),
-        C::ModelMethod { item, .. } => {
-            if item.receiver == Receiver::RefMut {
-                Model
-            } else {
-                by_caps(item.caps)
-            }
-        }
-        C::ModelAdopt(_) => Model,
-        C::Const { .. }
-        | C::ModuleConst { .. }
-        | C::ResourceGet(_)
-        | C::ResourceTryGet(_)
-        | C::EventPayload(_)
-        | C::ComponentNew(_)
-        | C::ComponentGet(_)
-        | C::ComponentQuery(_)
-        | C::ModelGet { .. }
-        | C::ComponentField { write: false, .. } => Read,
-        C::Command(_) | C::EventEmit(_) | C::ComponentInsert(_) | C::ComponentRemove(_) => Stage,
-        C::ResourceSet(_)
-        | C::EventBind(_)
-        | C::WidgetSpawn(_)
-        | C::WidgetInsert(_)
-        | C::PropApply { .. }
-        | C::CommonPropApply(_)
-        | C::ComponentWrite(_)
-        | C::ComponentAttach(_)
-        | C::ComponentField { write: true, .. }
-        | C::ComposeMount(_)
-        | C::ComposePropSet { .. } => World,
-    }
-}
-
-fn ty_has_closure(ty: &mirui_schema::api::TyRef) -> bool {
-    use mirui_schema::api::TyRef;
-    match ty {
-        TyRef::Closure(..) => true,
-        TyRef::Option(t)
-        | TyRef::Array(t, _)
-        | TyRef::Slice(t)
-        | TyRef::Ref(t)
-        | TyRef::RefMut(t)
-        | TyRef::Vec(t)
-        | TyRef::BoundedVec(t, _)
-        | TyRef::Into(t) => ty_has_closure(t),
-        TyRef::Result(a, b) => ty_has_closure(a) || ty_has_closure(b),
-        TyRef::Tuple(ts) => ts.iter().any(ty_has_closure),
-        _ => false,
     }
 }

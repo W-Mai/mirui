@@ -123,7 +123,13 @@ pub const fn module_asset_vtable<A: ModuleAsset>() -> ModuleAssetVtable {
 /// One crate's native API: its description and its thunk table in callable
 /// order. Implemented by [`native_manifest!`](crate::native_manifest).
 pub trait NativeApi {
-    fn description() -> &'static ApiDescription;
+    #[doc(hidden)]
+    const BINDING: NativeBinding;
+
+    fn description() -> &'static ApiDescription {
+        Self::BINDING.description
+    }
+
     /// Shared by every runtime using this ABI. Indexed by local callable ID.
     fn thunks<A: NativeAbi>() -> &'static [Thunk<A>];
     fn module_assets() -> &'static [ModuleAssetVtable] {

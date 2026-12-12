@@ -14,6 +14,7 @@
 
 mod catalog;
 mod fingerprint;
+mod policy;
 #[cfg(feature = "alloc")]
 pub mod wire;
 
@@ -24,6 +25,7 @@ pub use catalog::{
     split_path,
 };
 pub use fingerprint::description_fingerprint;
+pub use policy::{Access, CallPolicy, NativeBinding};
 
 use crate::widget::DefaultDirection;
 

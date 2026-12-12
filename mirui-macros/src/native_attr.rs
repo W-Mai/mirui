@@ -4425,13 +4425,15 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                 }
                 .sealed();
 
+                const CALLS: usize = DESC.callable_count();
                 impl #p::NativeApi for #name {
-                    fn description() -> &'static #p::ApiDescription {
-                        &DESC
-                    }
+                    const BINDING: #p::NativeBinding = #p::NativeBinding {
+                        description: &DESC,
+                        policies: &DESC.call_policies::<CALLS>(),
+                    };
                     fn thunks<__A: #p::NativeAbi>() -> &'static [#p::Thunk<__A>] {
                         const {
-                            &#p::__private::join_thunks::<__A, { DESC.callable_count() }>(&[
+                            &#p::__private::join_thunks::<__A, CALLS>(&[
                                 #(
                                     <#order as #p::__private::NativeThunks<__A>>::PREFIX,
                                     <#order as #p::__private::NativeThunks<__A>>::THUNKS,
