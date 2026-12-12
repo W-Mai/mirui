@@ -271,8 +271,8 @@ fn apply_unwind_drops_remaining_payloads_once() {
                 id: 0,
                 generation: 0,
             }),
-            DropMarker(drops.clone()),
-            apply_insert::<DropMarker>,
+            Insert(DropMarker(drops.clone())),
+            apply_value::<Insert<DropMarker>>,
         );
         batch.finish(&mut world).unwrap();
     }));
@@ -494,15 +494,15 @@ fn bounded_storage_returns_rejected_ownership_without_mutating_records() {
         queue
             .try_push_payload(
                 Some(entity),
-                DropMarker(drops.clone()),
-                apply_insert::<DropMarker>
+                Insert(DropMarker(drops.clone())),
+                apply_value::<Insert<DropMarker>>
             )
             .is_ok()
     );
     let result = queue.try_push_payload(
         Some(entity),
-        DropMarker(drops.clone()),
-        apply_insert::<DropMarker>,
+        Insert(DropMarker(drops.clone())),
+        apply_value::<Insert<DropMarker>>,
     );
     let (error, rejected) = result.err().unwrap();
     assert_eq!(error, CommandError::RecordCapacity { available: 1 });

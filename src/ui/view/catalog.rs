@@ -176,3 +176,16 @@ pub fn insert_component<T: 'static>(world: &mut World, entity: Entity, component
         world.insert(entity, component);
     }
 }
+
+// Resolve the factory on commit. Aborted batches do not install Views.
+impl<C: Component> crate::ecs::commands::EntityOperation for crate::ecs::commands::Insert<C> {
+    fn apply(
+        self,
+        world: &mut World,
+        entity: Entity,
+        _event: Option<&dyn core::any::Any>,
+    ) -> Result<(), crate::ecs::CommandError> {
+        insert_component(world, entity, self.0);
+        Ok(())
+    }
+}

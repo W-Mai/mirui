@@ -19,7 +19,11 @@ pub trait DeferredOperation: 'static {
     fn apply(self, world: &mut World) -> Result<(), CommandCommitError>;
 }
 
-trait EntityOperation: 'static {
+// A typed insert uses exactly the space reserved by CommandCapacity::insert.
+#[repr(transparent)]
+pub(crate) struct Insert<C>(pub(crate) C);
+
+pub(crate) trait EntityOperation: 'static {
     fn apply(
         self,
         world: &mut World,
@@ -659,7 +663,7 @@ impl DeferredCommands<'_> {
     #[doc(hidden)]
     pub fn insert<T: Component>(&mut self, entity: Entity, component: T) {
         self.queue
-            .push_payload(Some(entity), component, apply_insert::<T>);
+            .push_payload(Some(entity), Insert(component), apply_value::<Insert<T>>);
         self.queue.mark_last_mutating();
     }
 
@@ -697,18 +701,6 @@ unsafe fn apply_operation<O: DeferredOperation>(
     unsafe { read_stored::<O>(payload) }
         .apply(world)
         .map_err(CommandError::Commit)
-}
-
-unsafe fn apply_insert<T: Component>(
-    world: &mut World,
-    target: Option<Entity>,
-    payload: *mut u8,
-    _event: Option<&dyn Any>,
-) -> Result<(), CommandError> {
-    // SAFETY: this apply function is paired with a stored T.
-    let component = unsafe { read_stored::<T>(payload) };
-    world.insert(target.expect("component command target"), component);
-    Ok(())
 }
 
 unsafe fn apply_value<T: EntityOperation>(

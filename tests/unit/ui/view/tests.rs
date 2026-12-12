@@ -3217,6 +3217,34 @@ fn dynamic_views_observe_queries_and_models_and_tear_down_on_remove() {
 }
 
 #[test]
+fn deferred_components_install_their_view_only_on_commit() {
+    use crate::ecs::{CommandCapacity, commands::CommandQueue};
+    use crate::ui::widgets::Checkbox;
+    let mut app = crate::app::App::headless(64, 40);
+    let node = app.spawn_root().id();
+    let installed = |world: &World| {
+        world
+            .resource::<ViewRegistry>()
+            .unwrap()
+            .iter()
+            .filter(|view| view.name() == "Checkbox")
+            .count()
+    };
+    let mut queue = CommandQueue::bounded(CommandCapacity::new().insert::<Checkbox>(1)).unwrap();
+    let mut rejected = queue.begin();
+    rejected.commands().insert(node, Checkbox::default());
+    rejected.commands().insert(node, Checkbox::default());
+    assert!(rejected.finish(&mut app.world).is_err());
+    assert_eq!(installed(&app.world), 0);
+    let mut batch = queue.begin();
+    batch.commands().insert(node, Checkbox::default());
+    assert_eq!(installed(&app.world), 0);
+    batch.finish(&mut app.world).unwrap();
+    assert_eq!(installed(&app.world), 1);
+    assert!(app.world.has::<Checkbox>(node));
+}
+
+#[test]
 fn layout_updates_run_in_order_even_if_the_first_changes_geometry() {
     let mut app = crate::app::App::headless(8, 8);
     app.add_resource(Vec::<u8>::new());
