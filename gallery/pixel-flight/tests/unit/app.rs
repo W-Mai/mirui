@@ -28,7 +28,7 @@ fn host_key(_event: event!(Key), counter: res!(mut u32)) -> bool {
 #[test]
 fn flight_shares_the_hosts_font_manager_and_only_consumes_applied_keys() {
     let mut app = App::headless(128, 128);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let fonts = app.world.resource::<FontManager>().unwrap();
     fonts.add_static("host-font", Font::default());
@@ -98,7 +98,7 @@ fn additional_scene_viewports_share_one_simulation_step() {
         }
     }
     let mut app = App::headless(40, 64);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let game = setup_compact_app(&mut app, root);
     let map = app.compose(root, minimap(game.clone()));
@@ -118,7 +118,7 @@ fn additional_scene_viewports_share_one_simulation_step() {
 #[test]
 fn moving_and_removing_the_ground_keeps_the_scene_and_cameras_live() {
     let mut app = App::headless(128, 128);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let game = setup_compact_app(&mut app, root);
     game.key(PhysicalKey::KeyE, true, false);
@@ -318,7 +318,7 @@ fn compact_keeps_all_views_and_bounds_workspaces_across_resizes() {
         assert!(scene.resident_bytes() + raster.bytes() + frame.bytes() < 128 * 1024);
     }
     let mut app = App::headless(128, 128);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = setup_compact_app(&mut app, root);
     for view in [CameraView::Overhead, CameraView::Chase, CameraView::Cockpit] {
@@ -355,7 +355,7 @@ fn host_focus_and_key_repeats_do_not_leave_stuck_controls() {
 #[test]
 fn app_delivers_flight_keys_and_resize_preserves_state() {
     let mut app = App::headless(640, 360);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = setup_app(&mut app, root);
     app.prepare_text_layout().unwrap();
@@ -363,7 +363,7 @@ fn app_delivers_flight_keys_and_resize_preserves_state() {
     assert_hint_fits(&app.world);
     for (width, height) in [(480, 320), (640, 360), (1280, 720), (720, 960)] {
         let mut preview = App::headless(width, height);
-        preview.with_default_widgets().with_default_systems();
+        preview.with_default_systems();
         let root = preview.spawn_root().id();
         let state = setup_app(&mut preview, root);
         for view in [CameraView::Overhead, CameraView::Chase, CameraView::Cockpit] {

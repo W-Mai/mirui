@@ -29,8 +29,7 @@ fn minimap(game: model!(FlightModel)) -> Entity {
 
 fn main() {
     let mut app = App::new(SdlSurface::new("Pixel Flight · Minimap", 720, 480));
-    app.with_default_widgets()
-        .with_default_systems()
+    app.with_default_systems()
         .add_plugin(StdInstantClockPlugin)
         .add_plugin(FrameRateCapPlugin::new(60));
     let root = app.spawn_root().id();
