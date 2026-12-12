@@ -1,5 +1,6 @@
 [target.aarch64-apple-darwin]
 rustflags = ["-L", "/opt/homebrew/lib"]
+rustdocflags = ["-L", "/opt/homebrew/lib"]
 
 [alias]
 xtask = "run --package xtask --"
