@@ -1229,10 +1229,6 @@ pub(crate) struct PathLineProvider<'a> {
 }
 
 impl PathLineProvider<'_> {
-    pub(crate) const fn line_count(&self) -> usize {
-        self.line_count
-    }
-
     fn line_path(&self, line: usize) -> Option<TextPath> {
         let offset = u16::try_from(line).ok()?;
         let subpath = self.text_path.subpath().checked_add(offset)?;
@@ -1648,6 +1644,43 @@ impl Default for PathPlacementCache {
     }
 }
 
+// Only constructing a TextPath should link the curve measurer and placement
+// code. Erase the width provider here too: coercing it in ordinary text
+// layout would keep its vtable and the measurement code alive.
+pub(super) struct PathLayout {
+    lines: for<'a> fn(
+        &'a mut PathBaselineCache,
+        &'a PathStore,
+        TextPath,
+        Fixed,
+        usize,
+    ) -> Result<PathLineProvider<'a>, PathBaselineError>,
+    widths: for<'a, 'b> fn(&'a PathLineProvider<'b>) -> &'a dyn textflow::layout::LineWidthProvider,
+    frames: fn(
+        &mut PathTextRuntime,
+        &PathStore,
+        PlacementKey,
+        &TextLayout<'_>,
+        FrameKind,
+    ) -> Result<(), PathBaselineError>,
+}
+
+enum FrameKind {
+    Glyph,
+    Caret,
+}
+
+pub(super) static PATH_LAYOUT: PathLayout = PathLayout {
+    lines: |cache, store, text_path, tolerance, limit| {
+        let id = text_path.path();
+        let path = store.get(id).map_err(PathBaselineError::Store)?;
+        let revision = store.revision(id).map_err(PathBaselineError::Store)?;
+        prepare_path_lines(cache, path, id, revision, text_path, tolerance, limit)
+    },
+    widths: |lines| lines,
+    frames: PathTextRuntime::prepare_frames,
+};
+
 pub(crate) struct PathTextRuntime {
     baselines: PathBaselineCache,
     placements: PathPlacementCache,
@@ -1709,24 +1742,11 @@ impl PathTextRuntime {
         text_path: TextPath,
         tolerance: Fixed,
         line_limit: usize,
-        inspect: impl FnOnce(&PathLineProvider<'_>) -> R,
+        inspect: impl FnOnce(&dyn textflow::layout::LineWidthProvider) -> R,
     ) -> Result<R, PathBaselineError> {
-        let path = store
-            .get(text_path.path())
-            .map_err(PathBaselineError::Store)?;
-        let revision = store
-            .revision(text_path.path())
-            .map_err(PathBaselineError::Store)?;
-        let lines = prepare_path_lines(
-            &mut self.baselines,
-            path,
-            text_path.path(),
-            revision,
-            text_path,
-            tolerance,
-            line_limit,
-        )?;
-        Ok(inspect(&lines))
+        let layout = text_path.layout;
+        let lines = (layout.lines)(&mut self.baselines, store, text_path, tolerance, line_limit)?;
+        Ok(inspect((layout.widths)(&lines)))
     }
 
     pub(crate) fn prepare_glyph_frames(
@@ -1735,34 +1755,7 @@ impl PathTextRuntime {
         key: PlacementKey,
         layout: &TextLayout<'_>,
     ) -> Result<(), PathBaselineError> {
-        if store
-            .revision(key.path.path())
-            .map_err(PathBaselineError::Store)?
-            != key.revision
-        {
-            return Err(PathBaselineError::Unavailable);
-        }
-        if self.placements.glyphs.pin(key) {
-            return Ok(());
-        }
-        let path = store
-            .get(key.path.path())
-            .map_err(PathBaselineError::Store)?;
-        let PathTextRuntime {
-            baselines,
-            placements,
-        } = self;
-        let lines = prepare_path_lines(
-            baselines,
-            path,
-            key.path.path(),
-            key.revision,
-            key.path,
-            key.tolerance,
-            layout.lines().len(),
-        )?;
-        placements.resolve_glyphs(key, layout, &lines)?;
-        Ok(())
+        (key.path.layout.frames)(self, store, key, layout, FrameKind::Glyph)
     }
 
     pub(crate) fn prepare_caret_frames(
@@ -1771,6 +1764,16 @@ impl PathTextRuntime {
         key: PlacementKey,
         layout: &TextLayout<'_>,
     ) -> Result<(), PathBaselineError> {
+        (key.path.layout.frames)(self, store, key, layout, FrameKind::Caret)
+    }
+
+    fn prepare_frames(
+        &mut self,
+        store: &PathStore,
+        key: PlacementKey,
+        layout: &TextLayout<'_>,
+        kind: FrameKind,
+    ) -> Result<(), PathBaselineError> {
         if store
             .revision(key.path.path())
             .map_err(PathBaselineError::Store)?
@@ -1778,7 +1781,11 @@ impl PathTextRuntime {
         {
             return Err(PathBaselineError::Unavailable);
         }
-        if self.placements.carets.pin(key) {
+        let pinned = match kind {
+            FrameKind::Glyph => self.placements.glyphs.pin(key),
+            FrameKind::Caret => self.placements.carets.pin(key),
+        };
+        if pinned {
             return Ok(());
         }
         let path = store
@@ -1797,7 +1804,14 @@ impl PathTextRuntime {
             key.tolerance,
             layout.lines().len(),
         )?;
-        placements.resolve_carets(key, layout, &lines)?;
+        match kind {
+            FrameKind::Glyph => {
+                placements.resolve_glyphs(key, layout, &lines)?;
+            }
+            FrameKind::Caret => {
+                placements.resolve_carets(key, layout, &lines)?;
+            }
+        };
         Ok(())
     }
 

@@ -16,30 +16,67 @@ pub enum PathDirection {
     Reverse,
 }
 
+// Share one discriminant so the layout reference fits the existing 32-bit
+// component and placement cache key. All fixed-point values remain valid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathLimits {
+    Natural,
+    End(Fixed),
+    Seam(Fixed),
+    Both { end: Fixed, seam: Fixed },
+}
+
 #[crate::component]
 #[mirui::native(opaque, component(builders))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct TextPath {
+    pub(super) layout: &'static super::baseline::PathLayout,
     path: PathId,
     subpath: u16,
     start: Fixed,
-    end: Option<Fixed>,
+    limits: PathLimits,
     offset: Fixed,
     direction: PathDirection,
-    seam: Option<Fixed>,
 }
+
+impl core::fmt::Debug for TextPath {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TextPath")
+            .field("path", &self.path)
+            .field("subpath", &self.subpath)
+            .field("start", &self.start)
+            .field("end", &self.end())
+            .field("offset", &self.offset)
+            .field("direction", &self.direction)
+            .field("seam", &self.seam())
+            .finish()
+    }
+}
+
+impl PartialEq for TextPath {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.subpath == other.subpath
+            && self.start == other.start
+            && self.limits == other.limits
+            && self.offset == other.offset
+            && self.direction == other.direction
+    }
+}
+
+impl Eq for TextPath {}
 
 #[mirui::native(builders)]
 impl TextPath {
     pub const fn new(path: PathId) -> Self {
         Self {
             path,
+            layout: &super::baseline::PATH_LAYOUT,
             subpath: 0,
             start: Fixed::ZERO,
-            end: None,
+            limits: PathLimits::Natural,
             offset: Fixed::ZERO,
             direction: PathDirection::Forward,
-            seam: None,
         }
     }
 }
@@ -59,7 +96,10 @@ impl TextPath {
     }
 
     pub const fn end(&self) -> Option<Fixed> {
-        self.end
+        match self.limits {
+            PathLimits::End(end) | PathLimits::Both { end, .. } => Some(end),
+            _ => None,
+        }
     }
 
     pub const fn offset(&self) -> Fixed {
@@ -71,7 +111,10 @@ impl TextPath {
     }
 
     pub const fn seam(&self) -> Option<Fixed> {
-        self.seam
+        match self.limits {
+            PathLimits::Seam(seam) | PathLimits::Both { seam, .. } => Some(seam),
+            _ => None,
+        }
     }
 
     pub const fn with_subpath(mut self, subpath: u16) -> Self {
@@ -81,7 +124,13 @@ impl TextPath {
 
     pub const fn with_range(mut self, range: Range<Fixed>) -> Self {
         self.start = range.start;
-        self.end = Some(range.end);
+        self.limits = match self.seam() {
+            Some(seam) => PathLimits::Both {
+                end: range.end,
+                seam,
+            },
+            None => PathLimits::End(range.end),
+        };
         self
     }
 
@@ -92,10 +141,8 @@ impl TextPath {
 
     /// Selects a fixed-width window whose origin advances along the path.
     pub fn with_window(mut self, offset: Fixed, extent: Fixed) -> Self {
-        self.start = Fixed::ZERO;
         self.offset = offset;
-        self.end = Some(offset + extent);
-        self
+        self.with_range(Fixed::ZERO..offset + extent)
     }
 
     pub const fn with_direction(mut self, direction: PathDirection) -> Self {
@@ -104,7 +151,10 @@ impl TextPath {
     }
 
     pub const fn with_seam(mut self, seam: Fixed) -> Self {
-        self.seam = Some(seam);
+        self.limits = match self.end() {
+            Some(end) => PathLimits::Both { end, seam },
+            None => PathLimits::Seam(seam),
+        };
         self
     }
 }
@@ -289,6 +339,33 @@ mod tests {
         assert_eq!(path.offset(), Fixed::ZERO);
         assert_eq!(path.direction(), PathDirection::Forward);
         assert_eq!(path.seam(), None);
+    }
+
+    #[test]
+    fn range_and_seam_can_be_set_and_replaced_independently() {
+        let mut store = PathStore::new(1).unwrap();
+        let id = store.insert(Path::new()).unwrap();
+        let path = TextPath::new(id);
+        let start = Fixed::from_int(1);
+        let end = Fixed::from_int(8);
+        let seam = Fixed::ZERO;
+        let range_only = path.with_range(start..end);
+        let seam_only = path.with_seam(seam);
+        assert_eq!((range_only.end(), range_only.seam()), (Some(end), None));
+        assert_eq!((seam_only.end(), seam_only.seam()), (None, Some(seam)));
+        let both = range_only.with_seam(seam);
+        assert_eq!(both, seam_only.with_range(start..end));
+        assert_ne!(both, range_only);
+        assert_ne!(both, seam_only);
+        let changed = both.with_seam(start).with_window(start, end);
+        assert_eq!(changed.seam(), Some(start));
+        assert_eq!(changed.start(), Fixed::ZERO);
+        assert_eq!(changed.offset(), start);
+        assert_eq!(changed.end(), Some(start + end));
+        assert_eq!(
+            changed.with_range(start..Fixed::ZERO).end(),
+            Some(Fixed::ZERO)
+        );
     }
 
     #[test]
