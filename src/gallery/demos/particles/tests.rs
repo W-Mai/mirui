@@ -7,7 +7,7 @@ use crate::ui::Children;
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(DEFAULT_VIEW.0, DEFAULT_VIEW.1);
-    app.with_default_widgets().with_widget(field_view());
+    app.with_widget(field_view());
     let swarm = app.add_model(Swarm::default()).finish();
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets(swarm));
@@ -87,7 +87,7 @@ fn painting_follows_the_frame_without_allocating() {
     }
 
     let mut app = App::headless(DEFAULT_VIEW.0, DEFAULT_VIEW.1);
-    app.with_default_widgets().with_widget(field_view());
+    app.with_widget(field_view());
     let swarm = app.add_model(Swarm::default()).finish();
     let node = app.world.spawn_empty();
     app.world.insert(

@@ -17,7 +17,7 @@ use crate::ui::{ComputedRect, Hidden};
 
 fn fixture() -> World {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);

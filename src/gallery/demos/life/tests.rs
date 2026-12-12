@@ -11,7 +11,7 @@ use crate::ui::render_system::try_update_layout;
 #[test]
 fn shared_setup_installs_board_view_and_timer() {
     let mut app = App::headless(320, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     super::setup_app(&mut app, root);
     let board = app.world.find_by_id("life_board").unwrap();
@@ -76,9 +76,7 @@ fn dims_track_viewport() {
 fn responsive_shell_contains_the_board_at_supported_viewports() {
     for (width, height) in [(320, 568), (480, 320), (1024, 640)] {
         let mut app = App::headless(width, height);
-        app.with_default_widgets()
-            .with_default_systems()
-            .with_widget(life_render::view());
+        app.with_default_systems().with_widget(life_render::view());
         let root = app.spawn_root().id();
         app.compose(root, build_widgets(width, height));
         app.set_root(root);

@@ -25,7 +25,7 @@ type Handles = (
 
 fn fixture() -> (World, Handles) {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let handles = shell::setup_test_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -112,7 +112,7 @@ fn blocked_direction(game: &<FoldModel as Model>::Handle) -> Direction4 {
 #[test]
 fn registered_keyboard_preserves_commands_and_bound_model_instances() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     let observer = game.clone();
@@ -222,7 +222,7 @@ fn registered_keyboard_preserves_commands_and_bound_model_instances() {
 #[test]
 fn keyboard_refetches_hints_and_preserves_observed_revision_contracts() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     let observer = game.clone();
@@ -397,7 +397,7 @@ fn assert_texts_fit(world: &World) {
 #[test]
 fn chapters_are_briefed_and_the_seal_counter_follows_the_hull() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     app.set_root(root);
@@ -441,7 +441,7 @@ fn chapters_are_briefed_and_the_seal_counter_follows_the_hull() {
 #[test]
 fn chinese_mode_relabels_every_screen_and_still_fits() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     app.set_root(root);
@@ -563,7 +563,7 @@ fn a_tap_or_a_swipe_rolls_the_hull() {
 #[test]
 fn rolls_travel_refusals_bump_and_a_clear_pops_its_stars() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     app.set_root(root);

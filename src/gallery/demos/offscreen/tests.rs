@@ -44,7 +44,6 @@ fn mode_changes_follow_animation_time_independently_of_render_measurements() {
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(360, 360);
-    app.with_default_widgets();
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     assert!(
@@ -57,7 +56,6 @@ fn build_widgets_smoke() {
 #[test]
 fn forced_redraw_tracks_the_app_root_without_dirtying_the_cached_panel() {
     let mut app = App::headless(360, 360);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, build_widgets());
     let panel = app.world.find_by_id("offscreen_panel").unwrap();
@@ -85,7 +83,7 @@ fn forced_redraw_tracks_the_app_root_without_dirtying_the_cached_panel() {
 fn panel_is_centered_and_contained_across_supported_viewports() {
     for (width, height) in [(320, 320), (320, 568), (1024, 640)] {
         let mut app = App::headless(width, height);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());
         try_update_layout(
@@ -107,7 +105,6 @@ fn panel_is_centered_and_contained_across_supported_viewports() {
 #[test]
 fn readout_updates_content_without_replacing_paragraph_style() {
     let mut app = App::headless(360, 360);
-    app.with_default_widgets();
     let mut timing = FrameTimings::new(crate::ecs::FrameOperation::Draw, true);
     timing.record(crate::ecs::FramePhase::Render, Some(0), Some(123_000));
     app.add_resource(timing);
@@ -132,7 +129,6 @@ fn readout_updates_content_without_replacing_paragraph_style() {
 #[test]
 fn readout_stays_clean_between_sample_windows() {
     let mut app = App::headless(360, 360);
-    app.with_default_widgets();
     let mut timing = FrameTimings::new(crate::ecs::FrameOperation::Draw, true);
     timing.record(crate::ecs::FramePhase::Render, Some(0), Some(123_000));
     app.add_resource(timing);

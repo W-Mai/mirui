@@ -21,8 +21,7 @@ fn build_widgets_smoke() {
     app.with_event_capacity(
         EventCapacity::new().commands(CommandCapacity::new().insert::<super::view::Diamond>(1)),
     );
-    app.with_default_widgets()
-        .with_widget(diamond_render::view());
+    app.with_widget(diamond_render::view());
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     assert!(
@@ -43,8 +42,7 @@ fn tap_cycles_diamond_color() {
     app.with_event_capacity(
         EventCapacity::new().commands(CommandCapacity::new().insert::<super::view::Diamond>(1)),
     );
-    app.with_default_widgets()
-        .with_widget(diamond_render::view());
+    app.with_widget(diamond_render::view());
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     let world = &mut app.world;

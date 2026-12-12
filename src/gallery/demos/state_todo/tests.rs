@@ -182,7 +182,6 @@ fn collection_changes_relayout_rows_and_keep_overflow_scrollable() {
     use crate::ui::ComputedRect;
 
     let (mut app, summary, original) = todo_app();
-    app.with_default_widgets();
     app.render_dirty().unwrap();
     let (list, [add, rotate, _]) = list_and_controls(&app.world, summary);
     let positions: [Rect; 3] =

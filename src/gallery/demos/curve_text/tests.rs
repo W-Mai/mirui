@@ -25,7 +25,7 @@ type TestApp = App<
 
 fn fixture() -> TestApp {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let parent = app.spawn_root().id();
     install(&mut app, parent);
     app.set_root(parent);

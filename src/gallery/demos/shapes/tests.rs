@@ -6,7 +6,7 @@ use crate::ui::Children;
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets().with_widget(shapes_view());
+    app.with_widget(shapes_view());
     let parent = app.spawn_root().id();
     assert!(app.world.resource::<MonoClock>().is_none());
     app.compose(parent, build_widgets());

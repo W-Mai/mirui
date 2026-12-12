@@ -947,7 +947,7 @@ fn detail_keys_remain_inside_the_modal_and_restore_the_original_game_action() {
     use crate::input::event::input::{Key, PhysicalKey};
     use launcher::Overlay;
     let mut app = App::headless(640, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = app.add_model(model::DisplayState::default()).finish();
     app.on_event(Key::EVENT, input::keyboard::callback(state.clone()));
@@ -1121,7 +1121,7 @@ fn menu_actor_targets_only_its_active_layout_independently_of_the_background() {
 fn level_menu_keys_adjust_values_without_entering_an_edit_mode_or_escaping() {
     use crate::input::event::input::{Key, PhysicalKey};
     let mut app = App::headless(640, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = app.add_model(model::DisplayState::default()).finish();
     app.on_event(Key::EVENT, input::keyboard::callback(state.clone()));
@@ -1290,7 +1290,7 @@ fn fixture() -> (TestApp, model::DisplayStateHandle) {
 
 fn fixture_at(width: u16, height: u16) -> (TestApp, model::DisplayStateHandle) {
     let mut app = App::headless(width, height);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
     state.launcher().close();
@@ -1553,7 +1553,7 @@ fn character_follows_the_active_choice_and_sessions_own_their_character() {
 fn initial_launcher_binds_focus_and_character_before_the_first_tick() {
     use crate::ui::{ComputedRect, Hidden, widgets::FollowBounds};
     let mut app = App::headless(640, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
     app.prepare_text_layout().unwrap();
@@ -1582,7 +1582,7 @@ fn initial_launcher_binds_focus_and_character_before_the_first_tick() {
 fn first_tick_keeps_entity_bindings_before_layout_geometry_exists() {
     use crate::ui::{Hidden, widgets::FollowBounds};
     let mut app = App::headless(640, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.tick();
@@ -3296,7 +3296,7 @@ fn client_discovery_connection_and_remote_events_are_distinct() {
 #[test]
 fn all_pages_render_through_one_registered_model() {
     let mut app = App::headless(640, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
     state.launcher().close();

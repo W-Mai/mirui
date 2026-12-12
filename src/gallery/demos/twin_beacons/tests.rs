@@ -28,7 +28,7 @@ type Handles = (
 
 fn fixture() -> (World, Handles) {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let handles = shell::setup_test_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -169,7 +169,7 @@ fn a_tap_on_a_board_moves_its_beacon_one_cell_toward_it() {
 #[test]
 fn registered_keyboard_preserves_commands_and_bound_model_instances() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     let observer = game.clone();
@@ -276,7 +276,7 @@ fn registered_keyboard_preserves_commands_and_bound_model_instances() {
 #[test]
 fn keyboard_refetches_the_required_hint_service_after_resource_changes() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     let observer = game.clone();
@@ -445,7 +445,7 @@ fn assert_texts_fit(world: &World) {
 #[test]
 fn the_route_rows_show_where_b_goes_and_chapter_two_is_briefed() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     app.set_root(root);
@@ -495,7 +495,7 @@ fn the_route_rows_show_where_b_goes_and_chapter_two_is_briefed() {
 #[test]
 fn chinese_mode_relabels_every_screen_and_still_fits() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     app.set_root(root);
@@ -556,7 +556,7 @@ fn chinese_mode_relabels_every_screen_and_still_fits() {
 #[test]
 fn moves_travel_refusals_bump_and_a_clear_pops_its_stars() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let (game, expedition) = shell::setup_test_app(&mut app, root);
     app.set_root(root);

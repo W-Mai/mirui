@@ -49,7 +49,7 @@ fn run_console_animation(world: &mut World, model: &ConsoleHandle, delta_ms: u16
 
 fn fixture() -> (World, Entity) {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let parent = app.spawn_root().id();
     setup(&mut app, parent, DemoRunMode::Capture);
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -335,7 +335,7 @@ fn controls_update_shared_state_and_visual_style() {
 fn setup_preserves_the_parent_background() {
     for run_mode in [DemoRunMode::Live, DemoRunMode::Capture] {
         let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let parent = app.spawn_root().bg_color(ColorToken::Primary).id();
 
         setup(&mut app, parent, run_mode);
@@ -357,7 +357,7 @@ fn setup_preserves_the_parent_background() {
 fn shell_and_instruments_resolve_the_active_theme() {
     let render = |theme_id| {
         let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         setup(&mut app, root, DemoRunMode::Capture);
         app.set_root(root);

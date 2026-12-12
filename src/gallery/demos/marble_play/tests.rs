@@ -72,8 +72,7 @@ fn multi_source_board_render(
 
 fn fixture() -> TestApp {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets()
-        .with_widget(board_render::view())
+    app.with_widget(board_render::view())
         .with_widget(scene_board_render::view())
         .with_widget(settings_panel_render::view());
     let model = app.add_model(MarbleModel::new()).finish();
@@ -152,7 +151,6 @@ fn composition_uses_real_text_and_button_widgets() {
 #[test]
 fn default_event_storage_routes_controls_through_real_setup() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     let board = app.world.find_by_id("marble_play_board").unwrap();
@@ -200,7 +198,6 @@ fn default_event_storage_routes_controls_through_real_setup() {
 #[test]
 fn declared_text_layout_capacity_covers_page_switches() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets();
     app.with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED);
     #[cfg(feature = "audio")]
     app.add_plugin(crate::app::plugins::AudioPlugin::new(
@@ -279,7 +276,6 @@ fn first_page_switch_keeps_dirty_storage_capacity_and_updates_output() {
 
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
 
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.prepare_text_layout().unwrap();
@@ -367,7 +363,6 @@ fn marble_boards_share_only_their_bound_model_instance() {
 
     let mut app = App::headless(480, 320);
 
-    app.with_default_widgets();
     app.with_widget(board_render::view());
     let shared = app.add_model(MarbleModel::new()).finish();
     let separate = app.add_model(MarbleModel::new()).finish();
@@ -443,7 +438,6 @@ fn marble_board_pixels_follow_only_their_bound_model() {
     let backend =
         FramebufSurface::with_format(1440, BOARD_HEIGHT as _, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets();
     app.with_widget(board_render::view());
     let shared = app.add_model(MarbleModel::new()).finish();
     let separate = app.add_model(MarbleModel::new()).finish();
@@ -563,7 +557,6 @@ fn independent_marble_boards_repaint_for_a_shared_selection_source() {
     let backend =
         FramebufSurface::with_format(960, BOARD_HEIGHT as _, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets();
     app.with_widget(multi_source_board_render::view());
     let first = app.add_model(MarbleModel::new()).finish();
     let second = app.add_model(MarbleModel::new()).finish();
@@ -666,7 +659,6 @@ fn installed_model_routes_pad_sound_to_the_shared_audio_core() {
 
     let mut app = App::headless(480, 320);
 
-    app.with_default_widgets();
     let core = crate::audio::SharedAudioCore::new(crate::audio::AudioBus::<32>::new());
     app.world
         .insert_resource(crate::audio::SharedAudioCore::handle(&core));
@@ -1147,7 +1139,6 @@ fn scene_card_tap_loads_selected_preset() {
 #[test]
 fn toasts_replace_the_status_line_and_fit_the_embedded_layout() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets();
     app.with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED);
     let root = app.spawn_root().id();
     setup_app(&mut app, root);

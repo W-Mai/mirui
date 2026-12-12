@@ -47,7 +47,7 @@ fn scheduled_clock() -> u64 {
 #[test]
 fn scheduled_frames_advance_the_showcase_clock() {
     let mut app = App::headless(390, 844);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup(&mut app, root, IrisRun::Capture);
     // The delta-time system reads the clock, so a stepped clock gives exact frames.
@@ -174,7 +174,7 @@ fn manual_focus_holds_the_distance() {
 fn render(width: u16, height: u16, theme: &'static str) -> (Rect, alloc::vec::Vec<u8>) {
     let surface = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(surface);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup(&mut app, root, IrisRun::Capture);
     app.set_root(root);
@@ -231,7 +231,7 @@ fn segment_taps_select_the_camera_modes() {
     use crate::ui::widgets::{Button, Text};
 
     let mut app = App::headless(1280, 800);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup(&mut app, root, IrisRun::Live);
     app.set_root(root);

@@ -9,7 +9,6 @@ use crate::ui::widgets::Text;
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(320, 320);
-    app.with_default_widgets();
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     crate::ui::render_system::try_update_layout(
@@ -73,7 +72,6 @@ fn incremental_scroll_preserves_the_stationary_list_frame() {
             |_, _| {},
         );
         let mut app = App::new(backend);
-        app.with_default_widgets();
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());
         app.render_dirty().unwrap();

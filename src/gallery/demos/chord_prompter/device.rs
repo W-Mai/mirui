@@ -12,7 +12,7 @@ use crate::ui::Theme;
 macro_rules! bench {
     ($app:ident, $session:ident) => {
         let mut $app = App::headless(128, 128);
-        $app.with_default_widgets().with_default_systems();
+        $app.with_default_systems();
         $app.add_resource(MonoClock::new(|| 0));
         let root = $app.spawn_root().id();
         let $session = install(&mut $app, root);

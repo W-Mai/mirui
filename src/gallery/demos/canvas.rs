@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn canvas_demo_renders_and_updates_each_frame() {
         let mut app = App::headless(480, 320);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         setup_app(&mut app, root);
         app.step();

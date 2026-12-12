@@ -152,9 +152,7 @@ mod tests {
 
     fn compact_layout(width: u16, height: u16) -> (Rect, Rect) {
         let mut app = App::headless(width, height);
-        app.with_default_widgets()
-            .with_default_systems()
-            .with_widget(life::life_view());
+        app.with_default_systems().with_widget(life::life_view());
         let root = app.spawn_root().id();
         install(&mut app, root);
         app.set_root(root);
@@ -185,9 +183,7 @@ mod tests {
     #[test]
     fn compact_life_reflows_after_live_viewport_changes() {
         let mut app = App::headless(128, 128);
-        app.with_default_widgets()
-            .with_default_systems()
-            .with_widget(life::life_view());
+        app.with_default_systems().with_widget(life::life_view());
         let root = app.spawn_root().id();
         install(&mut app, root);
         app.set_root(root);
@@ -220,9 +216,7 @@ mod tests {
     #[test]
     fn compact_life_renders_at_native_size() {
         let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-        app.with_default_widgets()
-            .with_default_systems()
-            .with_widget(life::life_view());
+        app.with_default_systems().with_widget(life::life_view());
         let root = app.spawn_root().id();
         install(&mut app, root);
         app.set_root(root);

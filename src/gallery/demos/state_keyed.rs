@@ -141,7 +141,6 @@ mod tests {
     #[test]
     fn rotate_keeps_widget_identity_per_key() {
         let mut app = App::headless(320, 320);
-        app.with_default_widgets();
         app.add_system(sim_input_system::system());
         let parent = app.spawn_root().id();
         app.compose(parent, build_widgets());
@@ -180,7 +179,6 @@ mod tests {
         use crate::surface::FramebufferAccess;
 
         let mut app = App::headless(320, 320);
-        app.with_default_widgets();
         app.add_system(sim_input_system::system());
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());

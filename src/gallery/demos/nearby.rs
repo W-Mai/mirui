@@ -80,8 +80,6 @@ pub fn setup_app<B: Surface, F: RendererFactory<B>>(
             .with_static("nearby_save_preview", saves_view::preview_texture()),
     );
     app.with_offscreen_pool_budget(8 * 1024 * 1024);
-    app.with_widget(crate::ui::widgets::page_view::view::<model::PageKey>());
-    app.with_widget(crate::ui::widgets::page_view::view::<launcher::Screen>());
     app.with_widget(input::selection_frame::view());
     app.with_widget(library::library_focus::view());
     app.with_widget(actor::actor_frame::view());

@@ -137,7 +137,7 @@ fn medium_portrait_cards_fill_the_single_column() {
 
     for (width, height) in [(539, 734), (320, 568)] {
         let mut app = App::headless(width, height);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let parent = app.spawn_root().id();
         setup_app(&mut app, parent);
         app.set_root(parent);

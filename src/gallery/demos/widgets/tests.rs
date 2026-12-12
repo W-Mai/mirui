@@ -33,7 +33,7 @@ fn timeline_ignores_other_lists_and_controls() {
     }
 
     let mut app = App::headless(320, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, unrelated_controls());
     assert!(app.compose(root, super::build_sim_timeline()).is_none());
@@ -69,7 +69,7 @@ fn installed_workbench_cycles_themes_without_autoplay() {
     let _guard = crate::core::time::mock::install();
     crate::core::time::mock::set_ms(0);
     let mut app = App::headless(DEFAULT_VIEW.0, DEFAULT_VIEW.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_resource(MonoClock::from_time_source());
     let root = app.spawn_root().id();
     super::install(&mut app, root, false);
@@ -126,7 +126,7 @@ fn slider_progress_sync_reuses_stable_traversal() {
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(DEFAULT_VIEW.0, DEFAULT_VIEW.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     let world = app.world;
@@ -144,7 +144,7 @@ fn build_widgets_smoke() {
 #[test]
 fn list_binding_updates_content_without_dropping_paragraph_style() {
     let mut app = App::headless(DEFAULT_VIEW.0, DEFAULT_VIEW.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     crate::ui::render_system::try_update_layout(
@@ -186,7 +186,7 @@ fn portrait_layout_keeps_the_workbench_inside_the_viewport() {
     use crate::ui::render_system::try_update_layout;
 
     let mut app = App::headless(320, 480);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, build_widgets());
     app.set_root(root);

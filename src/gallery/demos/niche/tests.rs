@@ -7,7 +7,7 @@ use crate::ui::{NicheMap, Parent};
 #[test]
 fn dirty_text_inside_slots_matches_full_render() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.render().unwrap();

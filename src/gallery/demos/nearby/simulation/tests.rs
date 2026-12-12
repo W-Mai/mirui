@@ -73,7 +73,7 @@ impl FramebufferAccess for Resizable {
 
 fn fixture(width: u16, height: u16) -> (App<Resizable>, super::super::model::DisplayStateHandle) {
     let mut app = App::new(Resizable::new(width, height));
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let state = super::super::setup_app(&mut app, root);
     app.world.remove_resource::<crate::ecs::MonoClock>();

@@ -53,7 +53,7 @@ fn build_widgets_smoke() {
 fn modal_is_centered_and_contained_across_supported_viewports() {
     for (width, height) in [(320, 320), (320, 568), (1024, 640)] {
         let mut app = App::headless(width, height);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());
         app.set_root(root);

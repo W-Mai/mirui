@@ -12,7 +12,6 @@ use crate::ui::{Children, ComputedRect, OffscreenRender, Parent, Theme, ViewRegi
 #[test]
 fn effect_dependencies_preserve_source_identity_and_paint_order() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, build_widgets());
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -56,7 +55,7 @@ fn effect_dependencies_preserve_source_identity_and_paint_order() {
 fn cards_stay_inside_portrait_landscape_and_desktop_viewports() {
     for (width, height) in [(320, 568), (480, 320), (1024, 640)] {
         let mut app = App::headless(width, height);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());
         app.set_root(root);
@@ -92,9 +91,7 @@ fn cards_stay_inside_portrait_landscape_and_desktop_viewports() {
 #[test]
 fn setup_keeps_the_callers_active_theme() {
     let mut app = App::headless(DEFAULT_VIEW.0, DEFAULT_VIEW.1);
-    app.with_default_widgets()
-        .with_default_systems()
-        .with_theme(Theme::light());
+    app.with_default_systems().with_theme(Theme::light());
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
 
@@ -110,7 +107,7 @@ fn setup_keeps_the_callers_active_theme() {
 #[test]
 fn blur_motion_updates_only_the_visual_transform() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     app.compose(root, build_widgets());
     app.set_root(root);

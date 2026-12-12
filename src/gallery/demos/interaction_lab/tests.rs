@@ -37,7 +37,7 @@ struct FixtureModel(InteractionHandle);
 
 fn fixture_tree() -> (World, Entity) {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let parent = app.spawn_root().id();
     let model = install(&mut app, parent);
     app.world.insert_resource(FixtureModel(model));
@@ -312,7 +312,7 @@ fn setup_installs_input_feedback() {
     use crate::input::event::sim::SimTimeline;
 
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
 
@@ -363,7 +363,7 @@ fn dirty_first_frame_reconciles_the_responsive_tree() {
     use crate::ui::render_system::try_collect_dirty_regions_into;
 
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let parent = app.spawn_root().id();
     setup_app(&mut app, parent);
     app.set_root(parent);
@@ -434,7 +434,7 @@ fn medium_portrait_cards_fill_the_single_column() {
 
     for (width, height) in [(672, 666), (666, 674), (502, 900), (320, 568)] {
         let mut app = App::headless(width, height);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         let parent = app.spawn_root().id();
         setup_app(&mut app, parent);
         app.set_root(parent);
@@ -521,7 +521,7 @@ fn scroll_notifications_update_the_model_and_header_from_real_input() {
     use crate::input::event::input::InputEvent;
     use crate::input::event::scroll::ScrollOffset;
     let mut app = App::headless(320, 568);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = install(&mut app, root);
     app.render().unwrap();

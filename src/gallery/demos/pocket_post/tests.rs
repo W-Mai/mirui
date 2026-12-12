@@ -11,7 +11,6 @@ use crate::ui::widgets::Text;
 
 fn fixture(width: u16, height: u16) -> World {
     let mut app = App::headless(width, height);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);

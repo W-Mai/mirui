@@ -17,7 +17,6 @@ type HeadlessApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], Physi
 
 fn fixture() -> World {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     ViewRegistry::reconcile_observations(&mut app.world);
@@ -253,7 +252,6 @@ fn a_harvest_pops_each_tiles_score_and_fades() {
 #[test]
 fn keys_pick_walk_place_and_undo() {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     let model = model_handle(&app.world);
@@ -304,7 +302,7 @@ fn assert_texts_fit(world: &World) {
 /// text fits, and returns the world with the totals on show.
 fn sail(locale: Locale) -> (HeadlessApp, TideModelHandle) {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);

@@ -216,7 +216,6 @@ mod tests {
     #[test]
     fn build_widgets_smoke() {
         let mut app = App::headless(320, 320);
-        app.with_default_widgets();
         let parent = app.spawn_root().id();
         setup_app(&mut app, parent);
         let world = &app.world;
@@ -245,7 +244,7 @@ mod tests {
         type TestApp = App<FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
         let mut app = App::headless(420, 360);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         app.add_system(sim_input_system::system());
         let root = app.spawn_root().id();
         setup_app(&mut app, root);

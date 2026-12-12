@@ -6,7 +6,6 @@ use crate::ui::widgets::{Checkbox, Slider};
 type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
 fn mount(app: &mut TestApp, settings: SettingsModelHandle) {
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, build_widgets(settings));
 }

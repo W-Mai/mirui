@@ -8,7 +8,7 @@ type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalR
 
 fn fixture() -> (TestApp, Entity, <model::EditorLab as BindType>::Shared) {
     let mut app = App::headless(440, 760);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
     app.with_widget(editors::search_view::view())
         .with_widget(editors::command_view::view())

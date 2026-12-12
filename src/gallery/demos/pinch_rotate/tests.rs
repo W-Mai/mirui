@@ -14,7 +14,7 @@ type TestApp = App<
 
 fn fixture(width: u16, height: u16) -> TestApp {
     let mut app = App::headless(width, height);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.set_root(root);
@@ -48,7 +48,7 @@ fn composition_installs_a_timeline_for_its_gesture_target() {
     }
 
     let mut app = App::headless(480, 360);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     let model = app.add_model(super::state::PinchModel::default()).finish();
     app.compose(root, super::composition::build_widgets(model.clone()));

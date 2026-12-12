@@ -169,7 +169,6 @@ mod tests {
         ];
         for (compose, id) in demos {
             let mut app = App::headless(480, 320);
-            app.with_default_widgets();
             let root = app.spawn_root().id();
             let sentinel = app.world.spawn_empty();
             app.world
@@ -197,7 +196,6 @@ mod tests {
     #[test]
     fn build_widgets_smoke() {
         let mut app = App::headless(480, 320);
-        app.with_default_widgets();
         let parent = app.spawn_root().layout(LayoutStyle::default()).id();
         app.compose(parent, build_widgets());
         let world = &mut app.world;

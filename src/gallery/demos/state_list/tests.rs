@@ -33,7 +33,6 @@ fn tap(world: &mut World, e: Entity) {
 #[test]
 fn list_grows_and_shrinks_by_signal() {
     let mut app = App::headless(320, 320);
-    app.with_default_widgets();
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     let mut world = app.world;

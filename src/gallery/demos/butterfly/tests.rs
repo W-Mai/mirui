@@ -9,7 +9,7 @@ use crate::ui::Children;
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets().with_widget(butterfly_view());
+    app.with_widget(butterfly_view());
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     assert_eq!(app.world.query::<Butterfly>().iter().count(), 1);
@@ -42,7 +42,7 @@ fn the_three_motions_wind_up_the_pose() {
     let _guard = crate::core::time::mock::install();
     crate::core::time::mock::set_ms(0);
     let mut app = App::headless(128, 128);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_resource(MonoClock::from_time_source());
     app.add_system(Flap::system())
         .add_system(DriftX::system())

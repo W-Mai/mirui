@@ -148,7 +148,6 @@ mod tests {
     #[test]
     fn submit_lights_up_only_when_both_set() {
         let mut app = App::headless(360, 280);
-        app.with_default_widgets();
         app.add_system(sim_input_system::system());
         let parent = app.spawn_root().id();
         app.compose(parent, build_widgets());

@@ -22,7 +22,6 @@ fn build_widgets_smoke() {
 #[test]
 fn tap_button_swaps_global_theme() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     super::setup_app(&mut app, root);
     let world = &mut app.world;
@@ -55,9 +54,7 @@ fn token_grid_stays_inside_landscape_and_portrait_viewports() {
     for (width, height) in [(480, 320), (320, 480)] {
         let mut app = App::headless(width, height);
         app.with_event_capacity(EventCapacity::new().commands(CommandCapacity::new().set_theme(1)));
-        app.with_default_widgets()
-            .with_default_systems()
-            .with_theme(dark_with_accent());
+        app.with_default_systems().with_theme(dark_with_accent());
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());
         app.set_root(root);

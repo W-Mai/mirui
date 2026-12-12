@@ -16,12 +16,10 @@ type Controls = <Studio as BindType>::Shared;
 
 fn fixture() -> (TestApp, Path, Controls) {
     let mut app = App::headless(960, 680);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_system(sim_input_system::system());
     app.add_resource(DeltaTimeMs(16));
     app.add_plugin(crate::gallery::play::font::PlayFontPlugin);
-    app.with_widget(navigation::view::<Route>())
-        .with_widget(page_view::view::<Scene>());
     app.with_offscreen_pool_budget(960 * 680 * 8);
     let root = app.spawn_root().id();
     let path = app.add_model(NavigationPath::with_capacity(8)).finish();
@@ -35,7 +33,7 @@ fn fixture() -> (TestApp, Path, Controls) {
 #[test]
 fn gallery_setup_registers_the_showcase_palettes() {
     let mut app = App::headless(960, 680);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     for theme in [

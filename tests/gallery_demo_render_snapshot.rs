@@ -18,7 +18,7 @@ fn snapshot_app(width: u16, height: u16) -> SnapshotApp {
     let flush: fn(&[u8], mirui::types::PhysicalRect) = |_, _| {};
     let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.add_plugin(mirui::app::plugins::StdInstantClockPlugin);
     app.add_plugin(mirui::app::plugins::ImageResourcesPlugin::default());
     app
@@ -125,7 +125,7 @@ macro_rules! animated_demo {
         #[test]
         fn $name() {
             let mut app = App::headless($w, $h);
-            app.with_default_widgets().with_default_systems();
+            app.with_default_systems();
             let root = app.spawn_root().id();
             mirui::gallery::demos::$name::setup_app(&mut app, root);
             for _ in 0..3 {
@@ -291,7 +291,7 @@ fn three_body_renders() {
 fn custom_view_renders() {
     let backend = FramebufSurface::with_format(480, 200, ColorFormat::RGBA8888, |_, _| {});
     let mut app = App::new(backend);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.with_widget(mirui::gallery::demos::custom_view::diamond_view());
 
     let root = app.spawn_root().id();

@@ -7,7 +7,7 @@ use crate::ui::Children;
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_widget(field_view());
+    app.with_widget(field_view());
     let orbit = app.add_model(Orbit::default()).finish();
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets(orbit));
@@ -116,7 +116,7 @@ fn painting_follows_the_simulation_without_allocating() {
     }
 
     let mut app = App::headless(480, 320);
-    app.with_default_widgets().with_widget(field_view());
+    app.with_widget(field_view());
     let orbit = app.add_model(Orbit::default()).finish();
     let node = app.world.spawn_empty();
     app.world.insert(

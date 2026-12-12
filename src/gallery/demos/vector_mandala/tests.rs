@@ -16,8 +16,7 @@ fn build_frame(cx: Fixed, cy: Fixed, petals: u8, spin_deg: Fixed) -> Scene {
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(64, 64);
-    app.with_default_widgets()
-        .with_widget(vector_mandala_view());
+    app.with_widget(vector_mandala_view());
     let parent = app.spawn_root().id();
     assert!(app.world.resource::<MonoClock>().is_none());
     app.compose(parent, build_widgets());
