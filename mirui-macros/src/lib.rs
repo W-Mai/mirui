@@ -299,14 +299,39 @@ pub fn scene(input: TokenStream) -> TokenStream {
 
 /// Declares a timer body and its schedule.
 ///
-/// ```rust,ignore
-/// #[timer(every = 3_000)]
-/// fn cycle(model: model!(CycleModel), timer: entity!(), commands: commands!()) {
-///     model.advance();
+/// ```
+/// use mirui::prelude::*;
+///
+/// #[model]
+/// struct Counter {
+///     #[observe]
+///     count: u32,
+/// }
+///
+/// #[model]
+/// impl Counter {
+///     fn advance(&mut self) { self.count += 1; }
+/// }
+///
+/// #[component]
+/// struct CycleMarker;
+///
+/// #[timer(every = 100)]
+/// fn cycle(counter: model!(Counter), timer: entity!(), commands: commands!()) {
+///     counter.advance();
 ///     commands.insert(timer, CycleMarker);
 /// }
 ///
-/// app.add_timer(cycle::timer(model));
+/// fn main() {
+///     let mut app = App::headless(64, 32);
+///     app.with_default_systems();
+///     let counter = app.add_model(Counter { count: 0 }).finish();
+///     app.add_timer(cycle::timer(counter.clone()));
+///     app.advance_ms(0).advance_ms(99);
+///     assert_eq!(counter.count(), 0);
+///     app.advance_ms(1);
+///     assert_eq!(counter.count(), 1);
+/// }
 /// ```
 #[proc_macro_attribute]
 pub fn timer(args: TokenStream, item: TokenStream) -> TokenStream {
