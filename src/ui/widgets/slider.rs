@@ -147,7 +147,7 @@ impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::Ent
     type Events = B;
 
     fn insert(self, world: &mut World, entity: Entity) -> (P, B) {
-        world.insert(entity, self.slider);
+        crate::ui::view::insert_component(world, entity, self.slider);
         if let Some(style) = self.style {
             world.insert(entity, style);
         }

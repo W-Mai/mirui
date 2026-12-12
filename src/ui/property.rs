@@ -222,7 +222,7 @@ pub fn apply_text_str(world: &mut World, entity: Entity, value: &str) -> Propert
     } else {
         crate::ui::widgets::Text::from(content)
     };
-    world.insert(entity, text);
+    crate::ui::view::insert_component(world, entity, text);
     invalidate_for_change(world, entity, PropertyChange::Layout);
     PropertyChange::Layout
 }
@@ -534,9 +534,17 @@ pub mod prop {
                 };
             }
             if is_button {
-                world.insert(entity, crate::ui::widgets::Text::label(value));
+                crate::ui::view::insert_component(
+                    world,
+                    entity,
+                    crate::ui::widgets::Text::label(value),
+                );
             } else {
-                world.insert(entity, crate::ui::widgets::Text::from(value));
+                crate::ui::view::insert_component(
+                    world,
+                    entity,
+                    crate::ui::widgets::Text::from(value),
+                );
             }
             PropertyChange::Layout
         }

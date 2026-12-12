@@ -14,7 +14,7 @@ use crate::ui::widgets::text::{ParagraphStyle, Text, TextContent, TextContentErr
     no_panic = "World::insert skips a dead entity"
 )]
 pub fn insert_text(world: &mut World, entity: Entity, text: Cow<'static, str>) {
-    world.insert(entity, Text::new(text));
+    crate::ui::view::insert_component(world, entity, Text::new(text));
 }
 
 /// Give `entity` a `Text` of `text` laid out with `paragraph`; a labelled
@@ -29,7 +29,7 @@ pub fn insert_text_paragraph(
     text: Cow<'static, str>,
     paragraph: ParagraphStyle,
 ) {
-    world.insert(entity, Text::new(text).with_paragraph(paragraph));
+    crate::ui::view::insert_component(world, entity, Text::new(text).with_paragraph(paragraph));
 }
 
 /// Give a labelled widget (`Button("..")`) its label `text`.
@@ -38,7 +38,7 @@ pub fn insert_text_paragraph(
     no_panic = "World::insert skips a dead entity"
 )]
 pub fn insert_label(world: &mut World, entity: Entity, text: Cow<'static, str>) {
-    world.insert(entity, Text::label(text));
+    crate::ui::view::insert_component(world, entity, Text::label(text));
 }
 
 /// Give `entity` an empty `Text` whose storage is reserved for `capacity`
@@ -57,7 +57,7 @@ pub fn insert_bounded_text(
     if let Some(paragraph) = paragraph {
         text = text.with_paragraph(paragraph);
     }
-    world.insert(entity, text);
+    crate::ui::view::insert_component(world, entity, text);
     Ok(())
 }
 
@@ -142,7 +142,7 @@ macro_rules! content_value {
     ($($ty:ty),+) => {$(
         impl TextValue for $ty {
             fn insert_text(self, world: &mut World, entity: Entity) {
-                world.insert(entity, Text::new(self));
+                crate::ui::view::insert_component(world, entity, Text::new(self));
             }
             fn insert_text_paragraph(
                 self,
@@ -150,10 +150,10 @@ macro_rules! content_value {
                 entity: Entity,
                 paragraph: ParagraphStyle,
             ) {
-                world.insert(entity, Text::new(self).with_paragraph(paragraph));
+                crate::ui::view::insert_component(world, entity, Text::new(self).with_paragraph(paragraph));
             }
             fn insert_label(self, world: &mut World, entity: Entity) {
-                world.insert(entity, Text::label(self));
+                crate::ui::view::insert_component(world, entity, Text::label(self));
             }
         }
     )+};
@@ -163,12 +163,16 @@ content_value!(Phrase, Localized, TextContent);
 
 impl TextValue for Text {
     fn insert_text(self, world: &mut World, entity: Entity) {
-        world.insert(entity, self);
+        crate::ui::view::insert_component(world, entity, self);
     }
     fn insert_text_paragraph(self, world: &mut World, entity: Entity, paragraph: ParagraphStyle) {
-        world.insert(entity, self.with_paragraph(paragraph));
+        crate::ui::view::insert_component(world, entity, self.with_paragraph(paragraph));
     }
     fn insert_label(self, world: &mut World, entity: Entity) {
-        world.insert(entity, self.with_paragraph(ParagraphStyle::label()));
+        crate::ui::view::insert_component(
+            world,
+            entity,
+            self.with_paragraph(ParagraphStyle::label()),
+        );
     }
 }

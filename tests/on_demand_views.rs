@@ -1,0 +1,205 @@
+use mirui::input::event::gesture::GestureEvent;
+use mirui::{
+    prelude::*,
+    ui::{
+        InteractionFeedback, UiScope, ViewRegistry,
+        widgets::{Button, Checkbox, TabBar, TextEditing, TextInput},
+    },
+};
+
+fn names(w: &mirui::ecs::World) -> Vec<&'static str> {
+    w.resource::<ViewRegistry>()
+        .unwrap()
+        .iter()
+        .map(|v| v.name())
+        .collect()
+}
+struct Plain;
+impl Component for Plain {}
+fn generic<T: Component>(tree: &mut UiScope<'_>, t: T) -> Entity {
+    tree.spawn(t)
+}
+
+#[test]
+fn arbitrary_data_stays_plain() {
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    let e = app.compose(root, |tree| generic(tree, Plain));
+    assert!(app.world.has::<Plain>(e));
+    assert_eq!(names(&app.world), ["Children", "Style"]);
+}
+
+#[test]
+fn checkbox_receives_first_tap_for_all_paths() {
+    for n in 0..4 {
+        let mut app = App::headless(64, 40);
+        let root = app.spawn_root().id();
+        let target = app.compose(root, |cx| match n {
+            0 => cx.spawn(Checkbox::build()),
+            1 => generic(cx, Checkbox::default()),
+            2 => ui! {Checkbox()},
+            _ => cx.spawn((Plain, Checkbox::new())),
+        });
+        assert_eq!(names(&app.world), ["Children", "Style", "Checkbox"]);
+        let tap = GestureEvent::Tap {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            target,
+        };
+        assert!(!app.world.get::<Checkbox>(target).unwrap().checked);
+        mirui::__macro_support::dispatch_entity_gesture(&mut app.world, &tap, 100).unwrap();
+        assert!(app.world.get::<Checkbox>(target).unwrap().checked);
+    }
+}
+
+#[test]
+fn input_and_implicit_editor() {
+    for n in 0..3 {
+        let mut app = App::headless(64, 40);
+        let root = app.spawn_root().id();
+        let id = app.compose(root, |cx| match n {
+            0 => ui! {TextInput()},
+            1 => generic(cx, TextInput::new()),
+            _ => cx.spawn(TextInput::build()),
+        });
+        assert_eq!(
+            names(&app.world),
+            ["Children", "Style", "TextInput", "TextEditing"]
+        );
+        assert!(app.world.has::<TextEditing>(id));
+    }
+}
+
+#[test]
+fn tab_bar_starts_indicator_without_tab_content() {
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    let id = app.compose(root, |cx| cx.spawn(TabBar::build(3)));
+    app.step();
+    assert_eq!(app.systems.iter().count(), 1);
+    app.world.get_mut::<TabBar>(id).unwrap().selected = 2;
+    for _ in 0..25 {
+        app.step();
+    }
+    assert_eq!(
+        app.world.get::<TabBar>(id).unwrap().indicator_offset,
+        Fixed::from_int(2)
+    );
+}
+
+#[mirui::view(component=Button,name="Button",priority=81)]
+fn third_party() {}
+
+#[mirui::view(component=Button,name="Button",priority=81)]
+fn extra() {}
+
+#[test]
+fn same_foreign_component_same_view_name_different_declarations() {
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    let id = app.compose(root, |cx| cx.spawn(third_party::bind(Button::default())));
+    assert!(app.world.has::<InteractionFeedback>(id));
+    app.compose(root, |cx| {
+        cx.spawn(third_party::bind(Button::default()));
+        cx.spawn(extra::bind(Button::default()));
+    });
+    assert_eq!(
+        names(&app.world),
+        ["Children", "Style", "Button", "Button", "Button"]
+    );
+}
+
+fn mixed(reversed: bool) -> Vec<u8> {
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    if reversed {
+        let id = app.world.spawn_empty();
+        mirui::ui::view::insert_component(&mut app.world, id, Checkbox::default());
+        app.world.despawn(id);
+    }
+    app.compose(
+        root,
+        |cx| ui! {Button(width:64,height:40) [Checkbox{checked:true,..Checkbox::default()}]},
+    );
+    let image = app.snapshot().unwrap().unwrap();
+    image.pixels().unwrap().unwrap().bytes().to_vec()
+}
+
+#[test]
+fn paint_ties_survive_different_first_use() {
+    let a = mixed(false);
+    let b = mixed(true);
+    assert_eq!(a.len(), 64 * 40 * 4);
+    assert_eq!(a.iter().zip(b).filter(|(x, y)| **x != *y).count(), 0);
+}
+
+#[test]
+fn typed_recipe_uses_no_extra_payload() {
+    let r = third_party::bind(Button::default());
+    assert_eq!(std::mem::size_of_val(&r), std::mem::size_of::<Button>());
+}
+
+#[test]
+fn generic_page_data_alone_is_outside_the_catalog() {
+    use mirui::ui::widgets::PageView;
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    let e = app.compose(root, |tree| generic(tree, PageView::new(1u8)));
+    assert!(app.world.has::<PageView<u8>>(e));
+    assert_eq!(names(&app.world), ["Children", "Style"]);
+}
+
+#[test]
+fn explicitly_installed_view_keeps_its_replacement_systems() {
+    let mut app = App::headless(64, 40);
+    app.with_widget(
+        mirui::ui::widgets::tab_pages::view().with_systems([] as [mirui::ecs::System; 0]),
+    );
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| cx.spawn(TabBar::build(2)));
+    app.step();
+    assert_eq!(
+        names(&app.world)
+            .iter()
+            .filter(|&&n| n == "TabPages")
+            .count(),
+        1
+    );
+    assert_eq!(app.systems.iter().count(), 0);
+}
+
+#[test]
+fn an_editor_first_used_in_a_dynamic_branch_attaches_before_the_first_paint() {
+    let mut app = App::headless(128, 64);
+    let root = app.spawn_root().id();
+    let visible = mirui::core::reactive::Signal::new(None::<i32>);
+    let read = visible.clone();
+    app.compose(root, move |cx| {
+        ui! {
+            Column () {
+                match ${ read.get() } {
+                    Some (width) => {
+                        TextInput(id: "editor", width: width, height: 32)
+                    }
+                    None => {}
+                }
+            }
+        }
+    });
+    app.render().unwrap();
+    assert!(!names(&app.world).contains(&"TextInput"));
+    for _ in 0..2 {
+        visible.set(Some(96));
+        app.render().unwrap();
+        let editor = app.world.find_by_id("editor").unwrap();
+        assert!(app.world.has::<TextEditing>(editor));
+        assert!(app.world.has::<mirui::ui::ComputedRect>(editor));
+        app.step();
+        assert_eq!(app.systems.iter().count(), 2);
+        visible.set(None);
+        app.step();
+    }
+    for name in ["TextInput", "TextEditing"] {
+        assert_eq!(names(&app.world).iter().filter(|&&n| n == name).count(), 1);
+    }
+}

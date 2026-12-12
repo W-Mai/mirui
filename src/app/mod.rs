@@ -366,7 +366,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         let info = backend.display_info();
         world.insert_resource(info);
         world.insert_resource(backend.safe_area_insets());
-        world.insert_resource(ViewRegistry::default());
+        world.insert_resource(ViewRegistry::base());
         world.insert_resource(ThemeCatalog::default());
         world.insert_resource(Theme::default());
         world.insert_resource(crate::render::font::default_font_manager());
@@ -849,6 +849,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
+    /// Register a custom View or install a built-in with replacement systems
+    /// before its first use. UI construction automatically requests built-ins.
+    /// Explicit registrations always add a new descriptor and its systems.
     pub fn with_widget<S>(&mut self, view: View<S>) -> &mut Self
     where
         S: IntoIterator,
@@ -869,7 +872,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     /// Register all built-in mirui widgets in render-priority order.
     pub fn with_default_widgets(&mut self) -> &mut Self {
-        self.with_widgets(ViewRegistry::with_builtins())
+        ViewRegistry::for_each_widget(|view| {
+            self.with_widget(view);
+        });
+        self
     }
 
     pub fn set_motion_policy(&mut self, policy: crate::anim::MotionPolicy) {
@@ -1257,7 +1263,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// }
     ///
     /// let mut app = App::headless(128, 128);
-    /// app.with_default_widgets();
     /// let root = app.spawn_root().id();
     /// let panel = app.compose(root, build_panel());
     /// ```

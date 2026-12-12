@@ -191,14 +191,14 @@ impl MiruiRune {
                 let editing =
                     (cmd.capacity.is_some() || cmd.preedit_capacity.is_some()).then(|| {
                         quote! {
-                            (#world).insert(#var,
+                            ::mirui::ui::view::insert_component(#world,#var,
                                 ::mirui::ui::widgets::TextEditing::default()
                                     #capacity #preedit_capacity
                             );
                         }
                     });
                 tokens.extend(quote! {
-                    (#world).insert(#var, #comp_name::new() #(#setters)*);
+                    ::mirui::ui::view::insert_component(#world,#var, #comp_name::new() #(#setters)*);
                     #editing
                 });
             } else if desc.is_some_and(WidgetDescriptor::is_page_widget) {
@@ -229,7 +229,7 @@ impl MiruiRune {
                         let mut __c = #comp_name::default();
                         #(#comp_fields)*
                         let __kind = ::mirui::__macro_support::component_type(&__c);
-                        (#world).insert(#var, __c);
+                        ::mirui::ui::view::insert_component(#world,#var, __c);
                         (__kind, #(#field_bindings,)*)
                     };
                 });
@@ -490,7 +490,7 @@ impl MiruiRune {
         let enchants = &cmd.enchants;
         for enchant in enchants {
             tokens.extend(quote! {
-                (#world).insert(#var, #enchant);
+                ::mirui::ui::view::insert_component(#world,#var, #enchant);
             });
         }
         if has_label || cmd.classes.is_some() {

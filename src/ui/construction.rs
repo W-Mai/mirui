@@ -13,7 +13,7 @@ use super::{Children, IdMap, NamedId, Parent, Style, Widget};
     no_panic = "World::insert skips a dead entity"
 )]
 pub fn init_scroll_container(world: &mut World, entity: Entity) {
-    world.insert(entity, ScrollOffset::default());
+    crate::ui::view::insert_component(world, entity, ScrollOffset::default());
     world.insert(
         entity,
         ScrollConfig {

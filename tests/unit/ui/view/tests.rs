@@ -1239,14 +1239,6 @@ fn children_changes_invalidate_only_the_modified_parent_without_paint() {
     use crate::ui::Children;
 
     let mut app = crate::app::App::headless(32, 32);
-    assert!(
-        !app.world
-            .resource::<ViewRegistry>()
-            .unwrap()
-            .iter()
-            .any(|view| view.name() == "Children")
-    );
-    app.with_default_widgets();
     let registry = app.world.resource::<ViewRegistry>().unwrap();
     let descriptor = registry
         .iter()
@@ -1295,7 +1287,6 @@ fn children_reorder_layout_settles_without_repeated_invalidation() {
     use crate::ui::{Children, ComputedRect, Style};
 
     let mut app = crate::app::App::headless(32, 32);
-    app.with_default_widgets();
     let root = app
         .spawn_root()
         .direction(crate::ui::layout::FlexDirection::Column)
@@ -1555,10 +1546,11 @@ fn bound_source_replacement_and_installation_transfer_callback_ownership() {
     drop(uninstalled);
     assert_eq!(Rc::strong_count(&retained), 1);
 
+    let before = app.world.resource::<ViewRegistry>().unwrap().len();
     app.with_widget(behavior_only_view::view().with_systems([make_system()]));
     let registry = app.world.resource::<ViewRegistry>().unwrap();
     assert!(registry.iter().all(|view| view.systems.is_empty()));
-    assert_eq!(registry.iter().count(), 1);
+    assert_eq!(registry.len(), before + 1);
     assert_eq!(Rc::strong_count(&retained), 2);
     app.systems.run_all(&mut app.world).unwrap();
     assert_eq!(retained.get(), 1);
@@ -1688,7 +1680,12 @@ fn observed_view_registration_tracks_its_component_type() {
     assert!(registry.bindings.iter().any(|binding| {
         binding.active
             && binding.entity == entity
-            && binding.registration_id == registry.views[0].registration_id()
+            && binding.registration_id
+                == registry
+                    .iter()
+                    .find(|view| view.name() == "observed")
+                    .unwrap()
+                    .registration_id()
     }));
 }
 
@@ -3002,7 +2999,6 @@ fn dynamic_views_follow_their_type_and_can_be_removed() {
     }
 
     let mut app = crate::app::App::headless(32, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     let shape = app.world.register_dynamic_component::<u32>(None);
     let other = app.world.register_dynamic_component::<u32>(None);
@@ -3117,7 +3113,6 @@ fn dynamic_views_observe_queries_and_models_and_tear_down_on_remove() {
     }
 
     let mut app = crate::app::App::headless(32, 32);
-    app.with_default_widgets();
     let root = app
         .spawn_root()
         .direction(crate::prelude::FlexDirection::Row)
@@ -3214,6 +3209,71 @@ fn dynamic_views_observe_queries_and_models_and_tear_down_on_remove() {
     assert!(!app.world.has::<VisualDirty>(a));
     assert!(!app.world.has::<VisualDirty>(b));
     HOLDER_KEY.with(|k| k.set(None));
+}
+
+mod catalog {
+    use crate::app::App;
+    use crate::test_support::tracked_allocations;
+    use crate::ui::{ViewRegistry, widgets::Checkbox};
+    fn names(w: &crate::ecs::World) -> Vec<&'static str> {
+        w.resource::<ViewRegistry>()
+            .unwrap()
+            .iter()
+            .map(|v| v.name())
+            .collect()
+    }
+    #[test]
+    fn matching_is_per_app_and_repeated_check_is_allocation_free() {
+        for _ in 0..2 {
+            let mut app = App::headless(64, 40);
+            let _root = app.spawn_root().id();
+            ViewRegistry::demand::<Checkbox>(&mut app.world);
+            let again = tracked_allocations(|| {
+                for _ in 0..1000 {
+                    ViewRegistry::demand::<Checkbox>(&mut app.world);
+                }
+            });
+            assert_eq!(again, 0);
+            assert_eq!(names(&app.world), ["Children", "Style", "Checkbox"]);
+        }
+    }
+    #[test]
+    fn all_fixed_declarations_match_their_actual_factory() {
+        use crate::ui::widgets::*;
+        let mut app = App::headless(64, 40);
+        macro_rules! demand {($($c:ty),+)=>{$(ViewRegistry::demand::<$c>(&mut app.world);)+};}
+        demand!(
+            Button,
+            Checkbox,
+            ProgressBar,
+            TabBar,
+            TextInput,
+            TextEditing,
+            Image,
+            Text,
+            StaticGlyphRun,
+            Slider,
+            Switch,
+            TabContent,
+            LazyList,
+            FollowBounds,
+            crate::input::event::scroll::ScrollOffset,
+            MirrorOf,
+            TemporalMix,
+            BackgroundBlur,
+            DropShadow,
+            DropGlow,
+            Icon,
+            Canvas
+        );
+        let mut actual = names(&app.world);
+        let full = ViewRegistry::with_builtins();
+        let mut expected: Vec<_> = full.iter().map(|v| v.name()).collect();
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.len(), 24);
+    }
 }
 
 #[test]

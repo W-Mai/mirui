@@ -243,7 +243,7 @@ impl<
     type Events = B;
 
     fn insert(mut self, world: &mut World, entity: Entity) -> ((C, S, P), B) {
-        world.insert(entity, self.button);
+        crate::ui::view::insert_component(world, entity, self.button);
         if let Some(style) = self.style {
             world.insert(entity, style);
         }

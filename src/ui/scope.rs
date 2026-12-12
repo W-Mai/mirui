@@ -42,7 +42,7 @@ impl<'w> UiScope<'w> {
                     ids.remove(&previous);
                 }
             }
-            self.world.insert(entity, component);
+            super::view::insert_component(self.world, entity, component);
         }
         self.finish_component_edit(entity);
     }

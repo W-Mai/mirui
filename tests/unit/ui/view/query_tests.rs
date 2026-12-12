@@ -138,7 +138,7 @@ fn a_view_cannot_shrink_its_scope_after_cross_entity_iteration() {
             .resource::<ViewRegistry>()
             .unwrap()
             .iter()
-            .next()
+            .find(|view| view.name() == "conditional")
             .unwrap()
             .definition
             .query_scope
@@ -219,7 +219,6 @@ fn text_changes_stay_local_and_cache_replacement_still_rebuilds_layout() {
     use crate::surface::FramebufferAccess;
     use crate::ui::widgets::Text;
     let mut app = crate::app::App::headless(64, 32);
-    app.with_default_widgets();
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         crate::ui! {

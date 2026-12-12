@@ -25,7 +25,7 @@ impl<T: Component> WidgetRecipe for T {
     type Events = ();
 
     fn insert(self, world: &mut World, entity: Entity) -> ((), ()) {
-        world.insert(entity, self);
+        crate::ui::view::insert_component(world, entity, self);
         ((), ())
     }
 }

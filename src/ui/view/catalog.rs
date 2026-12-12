@@ -72,13 +72,19 @@ impl ViewRegistry {
     /// Complete catalog for standalone ECS worlds that insert raw data.
     pub fn with_builtins() -> Self {
         let mut reg = Self::base();
+        Self::for_each_widget(|view| {
+            reg.insert(view);
+        });
+        reg
+    }
+
+    pub(crate) fn for_each_widget(mut install: impl FnMut(View)) {
         macro_rules! all {
             ($decl:expr $(, $extra:ty)?) => {
-                reg.insert(($decl.make)());
+                install(($decl.make)());
             };
         }
         catalog!(all);
-        reg
     }
 }
 
