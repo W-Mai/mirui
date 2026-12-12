@@ -28,6 +28,28 @@ pub enum FmtValue<'a> {
     Display(&'a dyn Display),
 }
 
+/// The receiver type has already been erased into a formatting trait object.
+/// Keep the remaining slot decoding and string write shared by all receivers.
+#[inline(never)]
+pub fn write_formatted<A: super::NativeAbi>(
+    value: FmtValue<'_>,
+    cx: &mut A::Cx<'_>,
+    spec: &[A::Slot],
+    base: usize,
+    out: &mut [A::Slot],
+) -> Result<(), A::Trap> {
+    use super::{ApiValue, NativeTrap};
+    super::abi::check_slots::<A>(4, spec.len())?;
+    super::abi::check_slots::<A>(1, out.len())?;
+    let fill = char::read::<A>(cx, spec, base)?;
+    let flags = u32::read::<A>(cx, &spec[1..], base + 1)?;
+    let width = u32::read::<A>(cx, &spec[2..], base + 2)?;
+    let precision = u32::read::<A>(cx, &spec[3..], base + 3)?;
+    let text = format_spec(value, fill, flags, width, precision)
+        .ok_or_else(|| A::trap(NativeTrap::BadSlot(base + 1)))?;
+    text.write::<A>(cx, out)
+}
+
 #[derive(Clone, Copy)]
 struct Opts {
     plus: bool,
@@ -157,7 +179,7 @@ fn write_with(out: &mut String, v: FmtValue<'_>, o: Opts, prefix: u8) -> core::f
 /// `fill` / `flags` / `width` / `precision`. `None` for options native
 /// code cannot express, a kind other than the value's trait, or an impl
 /// that returns an error.
-pub fn format_spec(
+fn format_spec(
     v: FmtValue<'_>,
     fill: char,
     flags: u32,

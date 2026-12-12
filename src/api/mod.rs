@@ -174,7 +174,7 @@ pub fn write_description_file<N: NativeApi>(
 #[doc(hidden)]
 pub mod __private {
     pub use super::abi::{NativeThunks, join_thunks};
-    pub use super::fmt::{FmtValue, format_spec};
+    pub use super::fmt::{FmtValue, write_formatted};
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};
     pub use crate::input::event::contract::{Event, EventSource};

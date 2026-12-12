@@ -1681,8 +1681,43 @@ fn debug_and_display_format_through_the_native_impls() {
     // A Display kind on the Debug impl is not a native placeholder.
     let mut out = [Val::UNIT];
     let mut cx = NativeCx::pure().with_strings(&mut strings);
-    let args = [&vs[..], &spec(' ', 0, NONE, NONE)].concat();
-    assert!(r.call(vec_debug, &mut cx, &args, &mut out).is_err());
+    let mut args = [&vs[..], &spec(' ', 0, NONE, NONE)].concat();
+    assert_eq!(
+        r.call(vec_debug, &mut cx, &args, &mut out),
+        Err(Trap::BadSlot { index: 3 }),
+    );
+    // The diagnostic indices include both receiver slots.
+    args[3] = Val::u32(DEBUG);
+    for (index, invalid) in [
+        (2, Val::u32(0xd800)),
+        (3, Val::UNIT),
+        (4, Val::UNIT),
+        (5, Val::UNIT),
+    ] {
+        let original = core::mem::replace(&mut args[index], invalid);
+        assert_eq!(
+            r.call(vec_debug, &mut cx, &args, &mut out),
+            Err(Trap::BadSlot {
+                index: index as u16
+            }),
+        );
+        args[index] = original;
+    }
+    assert_eq!(
+        r.call(vec_debug, &mut cx, &args[..5], &mut out),
+        Err(Trap::SlotCount {
+            expected: 6,
+            got: 5
+        })
+    );
+    assert_eq!(
+        r.call(vec_debug, &mut cx, &args, &mut []),
+        Err(Trap::SlotCount {
+            expected: 1,
+            got: 0
+        })
+    );
+    assert_eq!(out, [Val::UNIT]);
 }
 
 #[test]

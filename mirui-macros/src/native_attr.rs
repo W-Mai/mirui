@@ -3161,19 +3161,13 @@ fn fmt_impl(self_ty: &Type, trait_name: &str) -> Result<(TokenStream, (Ident, To
         #p::__check_slots::<__A>(__S + 4, __args.len())?;
         #p::__check_slots::<__A>(1, __out.len())?;
         let __v = <#self_ty as #p::ApiValue>::read::<__A>(__cx, &__args[..__S], 0)?;
-        let __fill = <char as #p::ApiValue>::read::<__A>(__cx, &__args[__S..], __S)?;
-        let __flags = <u32 as #p::ApiValue>::read::<__A>(__cx, &__args[__S + 1..], __S + 1)?;
-        let __width = <u32 as #p::ApiValue>::read::<__A>(__cx, &__args[__S + 2..], __S + 2)?;
-        let __prec = <u32 as #p::ApiValue>::read::<__A>(__cx, &__args[__S + 3..], __S + 3)?;
-        let __s = #p::__private::format_spec(
+        #p::__private::write_formatted::<__A>(
             #p::__private::FmtValue::#variant(&__v),
-            __fill,
-            __flags,
-            __width,
-            __prec,
+            __cx,
+            &__args[__S..],
+            __S,
+            __out,
         )
-        .ok_or_else(|| __A::trap(#p::NativeTrap::BadSlot(__S + 1)))?;
-        <::mirui::__alloc::string::String as #p::ApiValue>::write::<__A>(__s, __cx, __out)
     };
     Ok((desc, (format_ident!("__{}_fmt", trait_name), body)))
 }
