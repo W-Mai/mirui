@@ -137,7 +137,7 @@ fn public_camera_distance_controls_perspective_in_an_ordinary_viewport() {
         ui! { StackViewport(width: 32, height: 32, stage: stage, camera: ${camera.get()}) }
     }
     let mut app = App::headless(32, 32);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let subject = app
         .add_model(Subject {
@@ -189,7 +189,7 @@ fn public_camera_distance_controls_perspective_in_an_ordinary_viewport() {
 fn viewport_switches_between_indexed_or_rgba_levels_and_the_odd_sized_base() {
     for indexed in [false, true] {
         let mut app = App::headless(32, 16);
-        app.with_default_widgets().add_plugin(SpriteStackPlugin);
+        app.add_plugin(SpriteStackPlugin);
         let pose = Pose::at(-Fixed::HALF, 0, -Fixed::HALF);
         let mut stage = |has_levels| {
             let stage = app.add_model(StackStage::bounded(1)).finish();
@@ -286,7 +286,7 @@ fn directed_view_uses_projected_cell_size_for_authored_lods() {
         ui! { StackViewport(width: 16, height: 16, stage: stage) [ViewportContent::new(Background)] }
     }
     let mut app = App::headless(16, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let subject = app
         .add_model(Subject {
@@ -367,7 +367,7 @@ mod stage_material {
     #[test]
     fn both_viewports_preserve_lod_and_coverage() {
         let mut app = App::headless(32, 16);
-        app.with_default_widgets().add_plugin(SpriteStackPlugin);
+        app.add_plugin(SpriteStackPlugin);
         let stage = app.add_model(StackStage::bounded(1)).finish();
         let car = app
             .add_model(Car {

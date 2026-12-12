@@ -107,7 +107,7 @@ fn generated_hull_has_one_owned_copy_and_publishes_only_after_validation() {
     assert!(bytes > 0);
 
     let mut app = App::headless(48, 24);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     app.add_resource(Edit::default());
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let ship = app

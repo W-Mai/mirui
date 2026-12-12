@@ -83,7 +83,7 @@ fn screen(
 #[test]
 fn attached_overlay_observes_its_input_and_reuses_the_completed_frame() {
     let mut app = App::headless(32, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let root = app.spawn_root().id();
     let stage = app.add_model(StackStage::bounded(0)).finish();
     let ink = Signal::new(Color::rgb(179, 25, 40));

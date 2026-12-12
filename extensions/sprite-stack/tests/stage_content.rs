@@ -223,7 +223,7 @@ fn check_foreign_model() {
         Procedural(Rc::default(), ViewportOutput::Bounded),
     );
     let mut app = App::headless(16, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(0)).finish();
     let root = app.spawn_root().id();
     app.compose(root, one_screen(stage, content));
@@ -233,7 +233,7 @@ fn check_foreign_model() {
 
 fn check_pass(output: ViewportOutput) {
     let mut app = App::headless(32, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let field = app
         .add_model(
@@ -361,7 +361,7 @@ fn replace_content(change: res!(mut ContentChange), commands: commands!()) {
 #[test]
 fn content_replacement_rebinds_only_the_live_model() {
     let mut app = App::headless(16, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(0)).finish();
     let mut add_panel = |edge| {
         app.add_model(Panel {

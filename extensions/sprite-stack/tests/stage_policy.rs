@@ -222,7 +222,7 @@ fn retired_height_field_clears_role_and_ordinary_view_in_both_output_modes() {
             .unwrap()
         };
         let mut app = App::headless(64, 24);
-        app.with_default_widgets().add_plugin(SpriteStackPlugin);
+        app.add_plugin(SpriteStackPlugin);
         let stage = app.add_model(StackStage::bounded(2)).finish();
         let mut fields = ModelList::bounded(2);
         assert!(fields.try_push(make_field()).is_ok());
@@ -274,7 +274,7 @@ fn retired_height_field_clears_role_and_ordinary_view_in_both_output_modes() {
 #[test]
 fn one_view_replaces_only_the_selected_entity_of_a_shared_field() {
     let mut app = App::headless(64, 24);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(3)).finish();
     app.add_resource(Handle::new(
         HeightField::generate(
@@ -463,7 +463,7 @@ fn sampled_pixels(output: ViewportOutput, format: ColorFormat) -> Vec<Color> {
         (ViewportOutput::Bounded, ColorFormat::RGBA8888) => ColorFormat::RGB565,
         _ => format,
     };
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let paint = app
         .add_model(WidePaint {

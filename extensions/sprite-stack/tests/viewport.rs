@@ -79,7 +79,7 @@ fn attached_content_publishes_once_per_change_and_retries_failed_frames() {
     }
 
     let mut app = App::headless(16, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(0)).finish();
     let attempts = Rc::new(Cell::new(0));
     let root = app.spawn_root().id();
@@ -151,7 +151,7 @@ fn detach_fixture(members: query!(Entity, FixtureMember, StackVisual), commands:
 #[test]
 fn two_cameras_repaint_a_live_field_and_release_retired_sources() {
     let mut app = App::headless(32, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let grid = TerrainGrid::finite([1, 1], Fixed::from_int(2)).unwrap();
     let field = app
         .add_model(
@@ -312,7 +312,7 @@ fn edge_on_camera_draws_the_nearest_slice_cells_for_atlases_and_prepared_levels(
     }
 
     let mut app = App::headless(32, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(2)).finish();
     let root = app.spawn_root().id();
     app.compose(root, view(stage.clone()));
@@ -360,7 +360,7 @@ fn stage_solid_cells_cover_the_whole_side_at_zero_pitch() {
     }
 
     let mut app = App::headless(16, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(2)).finish();
     let root = app.spawn_root().id();
     app.compose(root, view(stage.clone()));
@@ -382,7 +382,7 @@ fn stage_solid_cells_cover_the_whole_side_at_zero_pitch() {
 #[test]
 fn translated_finite_source_uses_the_same_local_cell_for_height_and_drawing() {
     let mut app = App::headless(32, 16);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let grid = TerrainGrid::finite([1, 1], Fixed::from_int(2)).unwrap();
     let field = HeightField::generate(grid, &COLORS, |_| TerrainCell {
         level: 0,
@@ -446,7 +446,7 @@ fn sampled_models_use_all_layers_and_reuse_their_projection_across_viewport_band
         ui! { StackViewport(width:32,height:48,stage:stage,camera:Camera{scale:Fixed::from_int(2),..Camera::overhead()}) }
     }
     let mut app = App::headless(32, 48);
-    app.with_default_widgets().add_plugin(SpriteStackPlugin);
+    app.add_plugin(SpriteStackPlugin);
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let pose = Signal::new(Pose::at(0, 0, 6));
     let visual = StackVisual::from_model(&stage, {

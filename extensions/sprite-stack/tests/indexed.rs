@@ -71,8 +71,7 @@ fn indexed_aircraft_matches_direct_color_for_projected_and_edge_on_layers() {
     let yaw = Signal::new(Fixed::ZERO);
     let pitch = Signal::new(Fixed::ZERO);
     let mut app = App::headless(64, 64);
-    app.with_default_widgets()
-        .with_widget(view())
+    app.with_widget(view())
         .with_offscreen_pool_budget(96 * 1024);
     let root = app.spawn_root().id();
     app.compose(root, scene(asset.clone(), yaw.clone(), pitch.clone()));

@@ -337,8 +337,7 @@ fn viewports(
 #[test]
 fn two_viewports_draw_stage_updates_without_dirtying_another_stage() {
     let mut app = App::headless(48, 16);
-    app.with_default_widgets()
-        .add_plugin(crate::SpriteStackPlugin);
+    app.add_plugin(crate::SpriteStackPlugin);
     app.add_system(edit_stage::system());
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let other = app.add_model(StackStage::bounded(1)).finish();
@@ -423,8 +422,7 @@ fn two_viewports_draw_stage_updates_without_dirtying_another_stage() {
 fn a_bound_visual_tracks_the_current_live_geometry_until_detached() {
     const COLORS: [Color; 2] = [Color::rgb(180, 30, 40), Color::rgb(15, 180, 30)];
     let mut app = App::headless(48, 16);
-    app.with_default_widgets()
-        .add_plugin(crate::SpriteStackPlugin);
+    app.add_plugin(crate::SpriteStackPlugin);
     app.add_system(edit_stage::system());
     let stage = app.add_model(StackStage::bounded(1)).finish();
     let other = app.add_model(StackStage::bounded(0)).finish();
@@ -509,8 +507,7 @@ fn a_bound_visual_tracks_the_current_live_geometry_until_detached() {
 fn retired_height_field_disappears_from_both_viewports_and_bound_member_can_recover() {
     const COLORS: [Color; 1] = [Color::rgb(255, 255, 255)];
     let mut app = App::headless(48, 16);
-    app.with_default_widgets()
-        .add_plugin(crate::SpriteStackPlugin);
+    app.add_plugin(crate::SpriteStackPlugin);
     app.add_system(edit_stage::system());
     let stage = app.add_model(StackStage::bounded(2)).finish();
     let other = app.add_model(StackStage::bounded(0)).finish();
@@ -581,8 +578,7 @@ fn retired_height_field_disappears_from_both_viewports_and_bound_member_can_reco
 #[test]
 fn retired_stage_clears_its_viewports_and_members_can_transfer() {
     let mut app = App::headless(48, 16);
-    app.with_default_widgets()
-        .add_plugin(crate::SpriteStackPlugin);
+    app.add_plugin(crate::SpriteStackPlugin);
     app.add_system(edit_stage::system());
     let mut stages = ModelList::bounded(1);
     assert!(stages.try_push(StackStage::bounded(1)).is_ok());
@@ -637,9 +633,7 @@ fn a_stage_with_members_cannot_be_used_in_another_world() {
     let mut origin = App::headless(48, 16);
     let mut other = App::headless(48, 16);
     origin.add_system(edit_stage::system());
-    other
-        .with_default_widgets()
-        .add_plugin(crate::SpriteStackPlugin);
+    other.add_plugin(crate::SpriteStackPlugin);
     other.add_system(edit_stage::system());
     let mut stages = ModelList::bounded(1);
     assert!(stages.try_push(StackStage::bounded(2)).is_ok());

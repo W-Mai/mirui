@@ -224,8 +224,7 @@ fn course(race: model!(Race)) -> Entity {
 }
 
 fn setup<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> RaceHandle {
-    app.with_default_widgets()
-        .with_default_systems()
+    app.with_default_systems()
         .add_plugin(StdInstantClockPlugin)
         .add_plugin(SpriteStackPlugin);
     let surface = app.add_model(road_surface()).finish();
