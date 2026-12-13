@@ -10,7 +10,7 @@ error[E0631]: type mismatch in closure arguments
    |           found signature defined here
    |
    = note: expected closure signature `for<'a, 'event> fn(&'event mirui::prelude::Tap, &'a mut ()) -> _`
-              found closure signature `fn(&mut World, _) -> _`
+              found closure signature `fn(&mut mirui::ecs::World, _) -> _`
 note: required by a bound in `mirui::input::event::callback::<impl EventKey<E>>::__bind_plain`
   --> $WORKSPACE/src/input/event/callback.rs
    |
