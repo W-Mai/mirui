@@ -126,8 +126,8 @@ fn transformed_stroke_uses_physical_clip_once_at_hidpi_scale() {
     let mut path = Path::new();
     path.move_to(Point::new(0, 20)).line_to(Point::new(40, 20));
     let paint = Paint::Color(Color::rgb(255, 0, 0).into());
-    renderer.stroke_path_transformed(
-        &path,
+    renderer.stroke_commands_transformed(
+        path.commands(),
         Rect::new(0, 0, 16, 64),
         &Transform::IDENTITY,
         Fixed::from_int(2),

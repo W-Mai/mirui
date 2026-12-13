@@ -567,56 +567,24 @@ impl SwRenderer<'_> {
         miter_limit: Fixed,
         dash: &[Fixed],
     ) {
-        if opa == 0 || width <= Fixed::ZERO {
-            return;
-        }
-        let phys_tf = self.viewport.as_transform();
-        let phys_width = width * self.viewport.scale();
-        {
-            let scratch = &mut *self.scratch;
-            raster::offset_polygon_into(
-                commands,
-                Some(&phys_tf),
-                phys_width,
-                cap,
-                join,
-                miter_limit,
-                if dash.is_empty() { None } else { Some(dash) },
-                &mut scratch.stroke_outline,
-                &mut scratch.flatten_buf,
-                &mut scratch.subpath_scratch,
-                &mut scratch.semantic_joins,
-                &mut scratch.stroke_normals,
-                &mut scratch.stroke_rail,
-                &mut scratch.stroke_left_rail,
-                &mut scratch.stroke_arc,
-                &mut scratch.dash_segments,
-                &mut scratch.dash_scratch,
-                &mut scratch.dashed_semantic_joins,
-            );
-        }
-        let outline_cmds = core::mem::take(&mut self.scratch.stroke_outline);
-        let phys_clip = self.physical_draw_clip(*clip);
-        let paint_bbox = if !matches!(paint, Paint::Color(_)) {
-            stroked_paint_bbox(&outline_cmds, &phys_tf).unwrap_or(Rect::new(0, 0, 0, 0))
-        } else {
-            Rect::new(0, 0, 0, 0)
-        };
-        self.fill_physical_path_with_paint(
-            &outline_cmds,
-            &phys_clip,
+        self.stroke_commands_transformed(
+            commands,
+            self.physical_draw_clip(*clip),
+            &self.viewport.as_transform(),
+            width,
             paint,
             opa,
-            &phys_tf,
-            paint_bbox,
+            cap,
+            join,
+            miter_limit,
+            dash,
         );
-        self.scratch.stroke_outline = outline_cmds;
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn stroke_path_transformed(
+    pub(super) fn stroke_commands_transformed(
         &mut self,
-        path: &Path,
+        commands: &[PathCmd],
         phys_clip: Rect,
         phys_tf: &Transform,
         width: Fixed,
@@ -634,7 +602,7 @@ impl SwRenderer<'_> {
         {
             let scratch = &mut *self.scratch;
             raster::offset_polygon_into(
-                &path.cmds,
+                commands,
                 Some(phys_tf),
                 phys_width,
                 cap,

@@ -7,7 +7,7 @@ use mirui::render::font::Font;
 use mirui::render::path::Path;
 use mirui::render::raster::{FillRule, LineCap, LineJoin};
 use mirui::render::texture::{ColorFormat, Texture};
-use mirui::render::{PosedGlyphs, RendererFactory, SwRendererFactory};
+use mirui::render::{DrawCommand, DrawRequest, PosedGlyphs, RendererFactory, SwRendererFactory};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::text::{FlowPoint, GlyphId, PositionedGlyph};
 use mirui::types::{Color, Fixed, PhysicalRect, Point, Rect, Transform, Viewport};
@@ -168,4 +168,45 @@ fn warmed_software_arcs_reuse_path_storage_across_frames() {
     });
 
     assert_eq!(allocations, 0);
+}
+
+#[test]
+fn warmed_affine_lines_and_borders_use_borrowed_commands() {
+    use mirui::render::Renderer;
+    let mut surface = FramebufSurface::new(64, 64, |_, _| {});
+    let mut factory = SwRendererFactory::new();
+    let viewport = Viewport::new(64, 64, Fixed::ONE);
+    let clip = Rect::new(0, 0, 64, 64);
+    let transform = Transform::rotate_deg(Fixed::from_int(15));
+    let color = Color::rgb(80, 220, 150);
+    let width = Fixed::from_int(2);
+    let commands = [
+        DrawCommand::Line {
+            p1: Point::new(18, 8),
+            p2: Point::new(46, 35),
+            color,
+            width,
+            transform,
+            opa: 210,
+        },
+        DrawCommand::Border {
+            area: Rect::new(16, 8, 36, 32),
+            radius: Fixed::from_int(6),
+            color,
+            width,
+            transform,
+            quad: None,
+            opa: 255,
+        },
+    ];
+    let mut draw = || {
+        let mut renderer = factory.make(&mut surface, &viewport);
+        for command in &commands {
+            renderer
+                .draw_request(&DrawRequest::new(command, clip))
+                .unwrap();
+        }
+    };
+    draw();
+    assert_eq!(tracked_allocations(draw), 0);
 }

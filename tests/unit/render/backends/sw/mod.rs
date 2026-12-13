@@ -987,8 +987,8 @@ fn affine_arc_matches_explicit_path_and_retains_path_storage() {
         Ok(())
     );
     let path = Path::arc(center, radius, start, end);
-    expected.stroke_path_transformed(
-        &path,
+    expected.stroke_commands_transformed(
+        path.commands(),
         clip,
         &physical_transform,
         width,
@@ -3222,4 +3222,63 @@ fn projective_clip_masks_following_draws() {
         renderer.target.read_pixels().unwrap().get_pixel(6, 2),
         Color::rgba(0, 0, 0, 0)
     );
+}
+
+#[test]
+fn affine_line_and_border_match_stroked_paths() {
+    let transform = Transform::rotate_deg(Fixed::from_int(15));
+    let color = Color::rgb(80, 220, 150);
+    let paint = Paint::Color(color.into());
+    let width = Fixed::from_int(2);
+    let p1 = Point::new(16, 8);
+    let p2 = Point::new(36, 26);
+    let mut segment = Path::new();
+    segment.move_to(p1).line_to(p2);
+    let render = |cmd: &DrawCommand<'_>| {
+        let mut pixels = vec![0; 48 * 48 * 4];
+        let mut sw =
+            SwRenderer::new(Texture::new(&mut pixels, 48, 48, ColorFormat::RGBA8888).unwrap());
+        sw.draw_request(&DrawRequest::new(cmd, Rect::new(8, 8, 24, 27)))
+            .unwrap();
+        pixels
+    };
+    for (primitive, path) in [
+        (
+            DrawCommand::Line {
+                p1,
+                p2,
+                color,
+                width,
+                transform,
+                opa: 210,
+            },
+            segment,
+        ),
+        (
+            DrawCommand::Border {
+                area: Rect::new(16, 8, 24, 22),
+                radius: Fixed::from_int(6),
+                color,
+                width,
+                transform,
+                quad: None,
+                opa: 210,
+            },
+            Path::rounded_rect(17.into(), 9.into(), 22.into(), 20.into(), 5.into()),
+        ),
+    ] {
+        let expected = render(&DrawCommand::StrokePath {
+            path: &path,
+            transform,
+            paint: &paint,
+            width,
+            opa: 210,
+            line_cap: crate::render::raster::LineCap::Butt,
+            line_join: crate::render::raster::LineJoin::Miter,
+            miter_limit: Fixed::from_int(4),
+            dash: &[],
+        });
+        assert!(expected.iter().any(|&b| b != 0));
+        assert_eq!(render(&primitive), expected);
+    }
 }

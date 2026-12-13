@@ -343,8 +343,8 @@ impl<'a> SwRenderer<'a> {
                 dash,
                 ..
             } => {
-                self.stroke_path_transformed(
-                    path,
+                self.stroke_commands_transformed(
+                    path.commands(),
                     phys_clip,
                     &phys_tf,
                     *width,
@@ -364,7 +364,7 @@ impl<'a> SwRenderer<'a> {
                 opa,
                 ..
             } => {
-                let path = crate::render::path::Path::rounded_rect(
+                let path = crate::render::path::rounded_rect_commands(
                     area.x + *width / 2,
                     area.y + *width / 2,
                     area.w - *width,
@@ -372,8 +372,8 @@ impl<'a> SwRenderer<'a> {
                     (*radius - *width / 2).max(Fixed::ZERO),
                 );
                 let paint = Paint::Color((*color).into());
-                self.stroke_path_transformed(
-                    &path,
+                self.stroke_commands_transformed(
+                    path.commands(),
                     phys_clip,
                     &phys_tf,
                     *width,
@@ -393,11 +393,10 @@ impl<'a> SwRenderer<'a> {
                 opa,
                 ..
             } => {
-                let mut path = crate::render::path::Path::new();
-                path.move_to(*p1).line_to(*p2);
+                let commands = [PathCmd::MoveTo(*p1), PathCmd::LineTo(*p2)];
                 let paint = Paint::Color((*color).into());
-                self.stroke_path_transformed(
-                    &path,
+                self.stroke_commands_transformed(
+                    &commands,
                     phys_clip,
                     &phys_tf,
                     *width,
@@ -422,8 +421,8 @@ impl<'a> SwRenderer<'a> {
                 let mut path = core::mem::take(&mut self.scratch.primitive_path);
                 path.set_arc(*center, *radius, *start_angle, *end_angle);
                 let paint = Paint::Color((*color).into());
-                self.stroke_path_transformed(
-                    &path,
+                self.stroke_commands_transformed(
+                    path.commands(),
                     phys_clip,
                     &phys_tf,
                     *width,
@@ -1306,8 +1305,8 @@ impl SwRenderer<'_> {
                         .as_transform()
                         .compose(&Transform::translate(tx, ty));
                     let phys_clip = self.physical_draw_clip(*clip);
-                    self.stroke_path_transformed(
-                        path,
+                    self.stroke_commands_transformed(
+                        path.commands(),
                         phys_clip,
                         &phys_tf,
                         *width,
