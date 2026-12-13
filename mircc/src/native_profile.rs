@@ -9,7 +9,6 @@ use mirvm::{Module, lang};
 
 use super::{take_flag_value, write_output_file};
 
-mod callable;
 mod inspect;
 
 pub(super) use inspect::inspect;

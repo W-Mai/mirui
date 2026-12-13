@@ -1,3 +1,4 @@
+mod api_report;
 mod native_profile;
 
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ fn print_usage() {
          mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--frames <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
          mircc check <input.rs> [--extension <api.mrapi>]...\n  \
          mircc previews <path.rs|dir> [--json]\n  \
-         mircc inspect <input.mirx|input.mrvm>\n  \
+         mircc inspect <input.mirx|input.mrvm|api.mrapi>\n  \
          mircc inspect <device.rs> [--extension <api.mrapi>]...\n  \
          mircc native-profile <input.mirx|input.mrvm>... --out <file.rs> [--api <namespace=crate::Manifest>]...\n  \
          mircc --version"
@@ -529,8 +530,18 @@ fn format_capabilities(mask: CapabilityMask) -> String {
     }
 }
 
+fn write_report(report: &str) -> Result<(), String> {
+    use std::io::{self, Write};
+    match io::stdout().write_all(report.as_bytes()) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(err) => Err(format!("failed to write report ({err})")),
+    }
+}
+
 fn run_inspect(args: &[String]) -> Result<(), String> {
-    const INPUT: &str = "mircc inspect requires exactly one <input.mirx|input.mrvm|device.rs>";
+    const INPUT: &str =
+        "mircc inspect requires exactly one <input.mirx|input.mrvm|api.mrapi|device.rs>";
     let mut input = None;
     let mut extensions = Vec::new();
     let mut i = 0;
@@ -545,21 +556,22 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
     }
     let input = input.ok_or(INPUT)?;
     let bytes = std::fs::read(input).map_err(|err| format!("failed to read `{input}`: {err}"))?;
-    if !bytes.starts_with(b"MRVM")
-        && !bytes.starts_with(b"MIRX")
-        && (input.ends_with(".rs") || bytes.starts_with(b"::mirvm::native_profile!"))
-    {
-        let report = native_profile::inspect(&bytes, &extensions)
-            .map_err(|err| format!("{input}: {err}"))?;
-        use std::io::{self, Write};
-        return match io::stdout().write_all(report.as_bytes()) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-            Err(err) => Err(format!("failed to write report ({err})")),
-        };
-    }
-    if !extensions.is_empty() {
+    let module = bytes.starts_with(b"MRVM") || bytes.starts_with(b"MIRX");
+    let api = bytes.starts_with(b"MIRUIAPI") || (!module && input.ends_with(".mrapi"));
+    let profile = !module
+        && !api
+        && (input.ends_with(".rs") || bytes.starts_with(b"::mirvm::native_profile!"));
+    if !profile && !extensions.is_empty() {
         return Err("--extension is only supported for a native profile".into());
+    }
+    if api || profile {
+        let report = if api {
+            api_report::inspect(&bytes)
+        } else {
+            native_profile::inspect(&bytes, &extensions)
+        }
+        .map_err(|err| format!("{input}: {err}"))?;
+        return write_report(&report);
     }
     let report = if bytes.starts_with(b"MRVM") {
         inspect_mrvm(&bytes)

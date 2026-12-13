@@ -1,6 +1,7 @@
 //! Read the literal expression written by native-profile without evaluating Rust.
 
 use super::{Namespace, path_name};
+use crate::api_report::{Listing, count_label};
 use mirui::api::{ApiCatalog, ApiDescription, SliceCatalog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -103,20 +104,9 @@ fn describe(
         let (_, call) = calls
             .find(|&(n, _)| n == id)
             .ok_or_else(|| format!("unknown native call {name}#{id} ({total} calls in catalog)"))?;
-        let (kind, label) = super::callable::describe(name, call);
-        writeln!(
-            report,
-            "  {}#{id:<5}  {kind:<18}  {}",
-            name.escape_debug(),
-            label.escape_debug()
-        )
-        .unwrap();
+        Listing::Profile.write_call(report, name, id, call);
     }
     Ok(())
-}
-
-fn count_label(n: usize) -> String {
-    format!("{n} {}", if n == 1 { "call" } else { "calls" })
 }
 
 pub(crate) fn inspect(bytes: &[u8], extensions: &[&str]) -> Result<String, String> {

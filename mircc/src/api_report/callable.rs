@@ -1,9 +1,17 @@
 //! Human-readable labels for the entries in an API description.
 
-use mirui::api::{CallableRef as C, FnDesc, ImplDesc, TyRef as T};
+use super::Listing;
+use mirui::api::{
+    CallableRef as C, FnDesc, ImplDesc, ParamDesc, Receiver, TyRef as T, TypeParamDesc,
+};
 
-fn type_name(namespace: &str, t: &T) -> String {
-    let ty = |t: &T| type_name(namespace, t);
+pub(super) fn type_name(
+    namespace: &str,
+    t: &T,
+    generics: &[&str],
+    erased: &[TypeParamDesc],
+) -> String {
+    let ty = |t: &T| type_name(namespace, t, generics, erased);
     let types = |items: &[T]| items.iter().map(ty).collect::<Vec<_>>().join(", ");
     match t {
         T::Unit => "()".into(),
@@ -46,15 +54,19 @@ fn type_name(namespace: &str, t: &T) -> String {
         T::BoundedVec(v, n) => format!("BoundedVec<{}, {n}>", ty(v)),
         T::FnPtr(args, ret) => format!("fn({}) -> {}", types(args), ty(ret)),
         T::Closure(args, ret) => format!("closure({}) -> {}", types(args), ty(ret)),
-        T::Generic(i) => format!("T{i}"),
-        T::Param(i) => format!("P{i}"),
+        T::Generic(i) => generics
+            .get(usize::from(*i))
+            .map_or_else(|| format!("T{i}"), |s| (*s).into()),
+        T::Param(i) => erased
+            .get(usize::from(*i))
+            .map_or_else(|| format!("P{i}"), |p| p.name.into()),
         T::Into(v) => format!("Into<{}>", ty(v)),
         T::IntoIter(v) => format!("IntoIterator<Item = {}>", ty(v)),
         T::Cow(v) => format!("Cow<[{}]>", ty(v)),
     }
 }
 
-fn qualified(module: &str, name: &str) -> String {
+pub(super) fn qualified(module: &str, name: &str) -> String {
     if module.is_empty() {
         name.into()
     } else {
@@ -62,9 +74,34 @@ fn qualified(module: &str, name: &str) -> String {
     }
 }
 
-pub(super) fn describe(namespace: &str, call: C) -> (&'static str, String) {
-    let ty = |t: &T| type_name(namespace, t);
+fn parameters(receiver: Receiver, params: &[ParamDesc], ty: impl Fn(&T) -> String) -> String {
+    let receiver = match receiver {
+        Receiver::None => None,
+        Receiver::Value => Some("self"),
+        Receiver::Ref => Some("&self"),
+        Receiver::RefMut => Some("&mut self"),
+    };
+    receiver
+        .into_iter()
+        .map(str::to_owned)
+        .chain(params.iter().map(|p| format!("{}: {}", p.name, ty(&p.ty))))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(super) fn signature(namespace: &str, item: &FnDesc, generics: &[&str]) -> String {
+    let ty = |t: &T| type_name(namespace, t, generics, item.erased);
+    let args = parameters(item.receiver, item.params, ty);
+    format!("{}({args}) -> {}", item.name, ty(&item.ret))
+}
+
+pub(super) fn describe(namespace: &str, call: C, listing: Listing) -> (&'static str, String) {
+    let ty = |t: &T| type_name(namespace, t, &[], &[]);
+    let full = matches!(listing, Listing::Description);
     let function = |item: &FnDesc| {
+        if full {
+            return signature(namespace, item, &[]);
+        }
         let args = item
             .params
             .iter()
@@ -80,7 +117,7 @@ pub(super) fn describe(namespace: &str, call: C) -> (&'static str, String) {
             None => format!("{receiver}::{name}"),
         }
     };
-    match call {
+    let (kind, mut label) = match call {
         C::Const { owner, item } => ("const", member(owner, item.name)),
         C::Method { owner, item } => ("method", member(owner, &function(item))),
         C::ModuleConst { module, item } => (
@@ -129,5 +166,30 @@ pub(super) fn describe(namespace: &str, call: C) -> (&'static str, String) {
         C::ComposePropSet { compose, param } => {
             ("compose prop", format!("{}.{}", compose.name, param.name))
         }
+    };
+    if full {
+        let value = match call {
+            C::Const { item, .. } | C::ModuleConst { item, .. } => Some(&item.ty),
+            C::PropApply { prop, .. } | C::CommonPropApply(prop) => Some(&prop.ty),
+            C::ComponentField { field, .. } | C::ModelGet { field, .. } => Some(&field.ty),
+            C::ComposePropSet { param, .. } => Some(&param.ty),
+            C::EventPayload(event) => Some(&event.payload),
+            _ => None,
+        };
+        if let Some(t) = value {
+            label.push_str(": ");
+            label.push_str(&ty(t));
+        }
+        let params = match call {
+            C::ComponentNew(c) => Some(c.params),
+            C::ComposeMount(c) => Some(c.params),
+            _ => None,
+        };
+        if let Some(params) = params {
+            label.push('(');
+            label.push_str(&parameters(Receiver::None, params, ty));
+            label.push(')');
+        }
     }
+    (kind, label)
 }

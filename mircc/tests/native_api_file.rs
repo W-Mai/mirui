@@ -62,6 +62,125 @@ fn extension_file_loads_into_the_compiler_catalog() {
 }
 
 #[test]
+fn inspect_description_shows_types_signatures_and_the_same_ids_as_a_profile() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let file = dir.join("standalone.mrapi");
+    let bytes = wire::encode(&DESC);
+    std::fs::write(&file, &bytes).unwrap();
+    let inspect = |path: &std::path::Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_mircc"))
+            .arg("inspect")
+            .arg(path)
+            .output()
+            .unwrap()
+    };
+    let output = inspect(&file);
+    assert!(output.status.success(), "{output:?}");
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains(&format!("\"demo_ext\" v3  0x{:016x}", DESC.fingerprint)));
+    assert!(report.contains(&format!("MIRUIAPI v{API_FORMAT_VERSION}")));
+    assert!(report.contains("struct Knob { turns: Option<i32> }"));
+    assert!(report.contains("demo_ext#0"));
+    assert!(report.contains("spin(knob: Knob) -> (i64, bool)"));
+    assert!(!report.contains("unresolved"));
+
+    // Content identifies the format even without a filename extension.
+    let other = dir.join("native-description");
+    std::fs::write(&other, &bytes).unwrap();
+    assert_eq!(inspect(&other).stdout, report.as_bytes());
+
+    let extra = std::process::Command::new(env!("CARGO_BIN_EXE_mircc"))
+        .arg("inspect")
+        .arg(&file)
+        .arg("--extension")
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert!(!extra.status.success());
+    assert!(extra.stdout.is_empty());
+    assert!(
+        String::from_utf8(extra.stderr)
+            .unwrap()
+            .contains("only supported for a native profile")
+    );
+
+    let empty = ApiDescription {
+        namespace: "assets",
+        mount: "demo::assets",
+        ..ApiDescription::EMPTY
+    }
+    .sealed();
+    std::fs::write(&file, wire::encode(&empty)).unwrap();
+    let out = inspect(&file);
+    assert!(out.status.success());
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert!(report.contains("demo::assets"));
+    assert!(report.contains("0 calls"));
+    assert!(!report.contains("assets#"));
+}
+
+#[test]
+fn inspect_generated_apis_lists_every_local_id_in_manifest_order() {
+    use mirui::api::{Mirui, Mirx, NativeApi};
+
+    for api in [Mirui::description(), Mirx::description()] {
+        let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("{}.mrapi", api.namespace));
+        std::fs::write(&file, wire::encode(api)).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_mircc"))
+            .arg("inspect")
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        let report = String::from_utf8(out.stdout).unwrap();
+        assert!(report.contains(&format!("0x{:016x}", api.fingerprint)));
+        assert!(report.contains(&format!("{} calls", api.callable_count())));
+        let prefix = format!("{}#", api.namespace);
+        let ids = report.lines().filter_map(|line| {
+            let row = line.trim_start().strip_prefix(&prefix)?;
+            Some(
+                row.split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<u16>()
+                    .unwrap(),
+            )
+        });
+        assert!(ids.eq(api.callables().map(|(id, _)| id)));
+    }
+}
+
+#[test]
+fn inspect_rejects_invalid_description_without_a_partial_listing() {
+    let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("invalid.mrapi");
+    let mut corrupt = wire::encode(&DESC);
+    let name = corrupt.windows(4).position(|s| s == b"spin").unwrap();
+    corrupt[name] = b'X';
+    for (bytes, reason) in [
+        (&corrupt[..], "Fingerprint"),
+        (&b"MIRUIAPI"[..], "Truncated"),
+        (&b"MIRUIAPI\xff\xff"[..], "UnsupportedVersion"),
+        (&b"not an API"[..], "BadMagic"),
+    ] {
+        std::fs::write(&file, bytes).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_mircc"))
+            .arg("inspect")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains("invalid.mrapi") && err.contains("invalid API description"),
+            "{err}"
+        );
+        assert!(err.contains(reason), "{err}");
+    }
+}
+
+#[test]
 fn inspect_profile_resolves_extension_ids_only_with_a_matching_description() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let path = dir.join("inspect-demo.mrapi");
