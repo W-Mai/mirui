@@ -158,7 +158,7 @@ impl MirvmPlayground {
             output: compiled,
             ext_assets,
             ..
-        } = crate::compile_project_files(&files).map_err(|(e, _)| JsError::new(&e))?;
+        } = crate::compile_project_files(&files, false).map_err(|(e, _)| JsError::new(&e))?;
         let empty_assets = std::collections::BTreeMap::new();
         let (mirx, _) = crate::package_bundle_with_ext(
             compiled.mrvm_bytes,

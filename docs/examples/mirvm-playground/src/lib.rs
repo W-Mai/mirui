@@ -356,6 +356,7 @@ pub(crate) struct CompiledProject {
 
 pub(crate) fn compile_project_files(
     files: &BTreeMap<String, String>,
+    record_native_uses: bool,
 ) -> Result<CompiledProject, (String, Vec<StructuredDiagnostic>)> {
     let mut entry_name = String::from("lib.rs");
     let mut assets_rs: Option<String> = None;
@@ -382,10 +383,10 @@ pub(crate) fn compile_project_files(
         ext_assets = manifest.ext;
     }
 
-    let root_source = files
-        .get(&entry_name)
-        .or_else(|| files.get("lib.rs"))
-        .or_else(|| files.get("module.rs"))
+    let (entry_name, root_source) = files
+        .get_key_value(&entry_name)
+        .or_else(|| files.get_key_value("lib.rs"))
+        .or_else(|| files.get_key_value("module.rs"))
         .ok_or_else(|| {
             let msg = format!("missing entry file `{entry_name}` in virtual project");
             let diag = StructuredDiagnostic {
@@ -403,7 +404,7 @@ pub(crate) fn compile_project_files(
 
     let mut submodules = BTreeMap::new();
     for (k, v) in files {
-        if k != &entry_name && k != "mirvm.toml" && k.ends_with(".rs") {
+        if k != entry_name && k != "mirvm.toml" && k.ends_with(".rs") {
             submodules.insert(k.clone(), v.clone());
         }
     }
@@ -413,9 +414,26 @@ pub(crate) fn compile_project_files(
             .or_insert_with(|| gen_assets.clone());
     }
 
-    let compiled = playground_compiler()
+    // The compiler names its virtual root "lib.rs". Report the actual tab,
+    // and omit generated sources that have no editable buffer.
+    let mut compiled = playground_compiler()
+        .with_native_uses(record_native_uses)
         .compile_sources(root_source, &submodules)
-        .map_err(|err| (err.to_string(), err.structured_diagnostics()))?;
+        .map_err(|err| {
+            let mut diagnostics = err.structured_diagnostics();
+            for d in &mut diagnostics {
+                if d.file == "lib.rs" {
+                    d.file.clone_from(entry_name);
+                }
+            }
+            (err.to_string(), diagnostics)
+        })?;
+    compiled.native_uses.retain_mut(|site| {
+        if site.file == "lib.rs" {
+            site.file.clone_from(entry_name);
+        }
+        files.contains_key(&site.file)
+    });
     Ok(CompiledProject {
         output: compiled,
         assets_rs,
@@ -673,6 +691,8 @@ pub struct CompileReport {
     pub ok: bool,
     pub error: Option<String>,
     pub diagnostics: Vec<StructuredDiagnostic>,
+    /// Locations for the current successful bundle. Shared with the host's report.
+    pub native_uses: Rc<[mircc::NativeUse]>,
     pub mirx_bytes: usize,
     pub mrvm_bytes: usize,
     pub fn_count: usize,
@@ -705,7 +725,22 @@ impl CompileReport {
             }
             None => out.push_str("\"error\":null,"),
         }
-        out.push_str("\"diagnostics\":[");
+        out.push_str("\"native_uses\":[");
+        for (i, site) in self.native_uses.iter().enumerate() {
+            if i != 0 {
+                out.push(',');
+            }
+            out.push_str("{\"file\":");
+            push_json_str(&mut out, &site.file);
+            out.push_str(",\"namespace\":");
+            push_json_str(&mut out, &site.namespace);
+            let _ = write!(
+                out,
+                ",\"import\":{},\"local_id\":{},\"line\":{},\"col\":{},\"end_line\":{},\"end_col\":{}}}",
+                site.import, site.local_id, site.line, site.column, site.end_line, site.end_column,
+            );
+        }
+        out.push_str("],\"diagnostics\":[");
         for (i, d) in self.diagnostics.iter().enumerate() {
             if i > 0 {
                 out.push(',');
@@ -904,6 +939,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         app.add_plugin(SpriteStackPlugin);
 
         let initial_out = playground_compiler()
+            .with_native_uses(true)
             .compile_str(presets::TELEMETRY_HUD)
             .map_err(|err| err.to_string())?;
         let disasm = verify_module(&initial_out.mrvm_bytes, &VerifyLimits::default())
@@ -966,6 +1002,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 ok: true,
                 error: None,
                 diagnostics: Vec::new(),
+                native_uses: initial_out.native_uses.into(),
                 mirx_bytes: initial_mirx_len,
                 mrvm_bytes: mrvm_len,
                 fn_count: initial_out.summary.function_count,
@@ -1079,6 +1116,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             ok: false,
             error: Some(error),
             diagnostics,
+            native_uses: Rc::default(),
             mirx_bytes: self.last_report.mirx_bytes,
             mrvm_bytes: self.last_report.mrvm_bytes,
             fn_count: self.last_report.fn_count,
@@ -1120,7 +1158,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             output: compiled,
             assets_rs,
             ext_assets,
-        } = match compile_project_files(files) {
+        } = match compile_project_files(files, true) {
             Ok(out) => out,
             Err((msg, diags)) => return self.failed_report(msg, diags, elapsed_ms),
         };
@@ -1232,6 +1270,11 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
         let report = CompileReport {
             ok: error.is_none(),
+            native_uses: if error.is_none() {
+                compiled.native_uses.into()
+            } else {
+                Rc::default()
+            },
             error,
             diagnostics: Vec::new(),
             mirx_bytes: mirx_len,
@@ -2649,6 +2692,7 @@ mod tests {
         let bad =
             host.compile_and_reload("pub fn bad() { unsafe { } }", BundleTheme::Telemetry, 0.5);
         assert!(!bad.ok);
+        assert!(bad.native_uses.is_empty());
         assert!(bad.error.as_deref().unwrap_or("").contains("unsafe"));
         assert_eq!(host.app.read_model_field(slot, "rpm"), Ok(Val::i32(5500)));
 
@@ -2667,6 +2711,40 @@ mod tests {
         let json = recovered.to_json();
         assert!(json.contains("\"ok\":true"));
         assert!(json.contains("\"UI_TREE\""));
+    }
+
+    #[test]
+    fn report_maps_native_uses_to_the_entry_tab_only_for_the_active_build() {
+        let mut host = PlaygroundHost::new(App::headless(260, 240), false).unwrap();
+        let mut files = BTreeMap::from([
+            ("mirvm.toml".into(), "[module]\nentry = \"main.rs\"".into()),
+            ("main.rs".into(), presets::TELEMETRY_HUD.into()),
+        ]);
+        let report = host.compile_and_reload_project(&files, BundleTheme::Telemetry, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        assert!(!report.native_uses.is_empty());
+        assert!(report.native_uses.iter().all(|s| s.file == "main.rs"));
+        assert!(
+            report
+                .to_json()
+                .contains("\"native_uses\":[{\"file\":\"main.rs\"")
+        );
+        assert!(
+            compile_project_files(&files, false)
+                .unwrap()
+                .output
+                .native_uses
+                .is_empty()
+        );
+        files.insert("main.rs".into(), "fn bad() { unsafe {} }".into());
+        let failed = host.compile_and_reload_project(&files, BundleTheme::Telemetry, 0.0);
+        assert!(!failed.ok);
+        assert!(failed.native_uses.is_empty());
+        assert!(
+            failed.diagnostics.iter().all(|d| d.file == "main.rs"),
+            "{:?}",
+            failed.diagnostics
+        );
     }
 
     #[test]
