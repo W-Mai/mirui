@@ -240,6 +240,20 @@ fn full_bidirectional_session_over_tcp_socket() {
     assert!(info.caps.contains(Caps::MODEL_MIRROR));
     assert!(info.caps.contains(Caps::LAYOUT_MIRROR));
     assert!(info.window_size >= 4);
+    assert!(info.caps.contains(Caps::NATIVE_MANIFEST));
+    let bytes = client.query_caps(Duration::from_secs(2)).unwrap();
+    let manifest = mirui_live::manifest::DeviceManifest::decode(&bytes).unwrap();
+    assert!(manifest.apis.iter().any(|api| api.namespace == "mirui"));
+    #[cfg(feature = "preflight")]
+    {
+        let module = mirvm::Module::from_mirx(v1_bytes.clone()).unwrap();
+        assert!(
+            module
+                .native_issues(&manifest.native_support().unwrap())
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     let st1 = client
         .upload_module("playground", &v1_bytes, 0, true, "")

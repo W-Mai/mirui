@@ -15,6 +15,7 @@ alloc = []
 device = ["alloc", "dep:mirui", "dep:mirui-schema", "dep:mirvm"]
 std = ["alloc", "dep:libc"]
 host = ["std"]
+preflight = ["alloc", "dep:mirvm"]
 
 [dependencies]
 mirui = { version = "0.61.2", path = "../..", default-features = false, optional = true }

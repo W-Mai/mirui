@@ -1,5 +1,6 @@
 //! Host-side (`std`) live-preview client and extensible transport registry.
 
+mod capabilities;
 pub mod client;
 pub mod events;
 pub mod serial;

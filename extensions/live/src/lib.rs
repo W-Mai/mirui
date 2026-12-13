@@ -18,6 +18,9 @@ extern crate std;
 
 pub mod wire;
 
+#[cfg(feature = "alloc")]
+pub mod manifest;
+
 #[cfg(feature = "device")]
 pub mod device;
 

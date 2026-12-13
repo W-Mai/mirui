@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use super::events::{DeviceInfo, EventInbox, HostEvent};
 use super::uploader;
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, Hello, LinkError, LiveLink, ModuleAbort,
+    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, FrameHeader, Hello, LinkError, LiveLink, ModuleAbort,
     PROTOCOL_VERSION, Ping, Pointer, PointerEventKind, QueryLayout, QueryModels, ResetColorTokens,
     SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetTheme, SetXray,
-    StatusCode, WireMessage, WireVal, XrayFrame, XrayState, decode_header, encode_message,
+    StatusCode, Welcome, WireMessage, WireVal, XrayFrame, XrayState, decode_header, encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -54,6 +54,7 @@ pub struct HostClient<L> {
     negotiated_chunk: usize,
     negotiated_window: usize,
     device_info: Option<DeviceInfo>,
+    pub(super) hello_seq: Option<u16>,
     inbox: EventInbox,
     rx_buf: Vec<u8>,
     tx_buf: Vec<u8>,
@@ -69,6 +70,7 @@ impl<L: LiveLink> HostClient<L> {
             negotiated_chunk: DEFAULT_MAX_CHUNK,
             negotiated_window: 1,
             device_info: None,
+            hello_seq: None,
             inbox: EventInbox::new(),
             rx_buf: vec![0u8; cap],
             tx_buf: vec![0u8; cap],
@@ -127,17 +129,42 @@ impl<L: LiveLink> HostClient<L> {
     pub fn send<'m, M: WireMessage<'m>>(&mut self, msg: &M) -> Result<u16, HostError<L::Error>> {
         let seq = self.alloc_seq();
         let n = encode_message(seq, msg, &mut self.tx_buf).ok_or(HostError::FrameTooLarge)?;
+        if M::ID == Hello::ID {
+            self.hello_seq = None;
+            self.device_info = None;
+            self.negotiated_chunk = DEFAULT_MAX_CHUNK;
+            self.negotiated_window = 1;
+            self.inbox = EventInbox::new();
+        }
         self.link.send_frame(&self.tx_buf[..n])?;
+        if M::ID == Hello::ID {
+            self.hello_seq = Some(seq);
+        }
         Ok(seq)
     }
 
     /// Drain all pending frames from the transport into the event inbox.
     pub fn poll(&mut self) -> Result<(), HostError<L::Error>> {
+        self.poll_filtered(|_| false)
+    }
+
+    pub(super) fn poll_filtered(
+        &mut self,
+        mut consumed: impl FnMut(&FrameHeader<'_>) -> bool,
+    ) -> Result<(), HostError<L::Error>> {
         let mut rx_buf = core::mem::take(&mut self.rx_buf);
         let res = loop {
             match self.link.poll_frame(&mut rx_buf) {
                 Ok(Some(frame)) => {
-                    if let Some(hdr) = decode_header(frame)
+                    let Some(hdr) = decode_header(frame) else {
+                        continue;
+                    };
+                    if hdr.msg_id == Welcome::ID
+                        && (self.hello_seq != Some(hdr.seq) || self.device_info.is_some())
+                    {
+                        continue;
+                    }
+                    if !consumed(&hdr)
                         && let Some(info) = self.inbox.ingest(hdr)
                     {
                         self.negotiated_chunk =
@@ -192,6 +219,8 @@ impl<L: LiveLink> HostClient<L> {
 
     /// Perform `Hello` / `Welcome` capability negotiation.
     pub fn hello(&mut self, timeout: Duration) -> Result<DeviceInfo, HostError<L::Error>> {
+        self.hello_seq = None;
+        self.device_info = None;
         self.link.send_sync_pulse()?;
         let max_frame = self.link.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
         self.send(&Hello {
@@ -208,6 +237,7 @@ impl<L: LiveLink> HostClient<L> {
                 return Ok(info);
             }
             if Instant::now() >= deadline {
+                self.hello_seq = None;
                 return Err(HostError::Timeout(String::from("waiting for Welcome")));
             }
             if !self.poll_sleep.is_zero() {
