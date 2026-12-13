@@ -119,9 +119,10 @@ impl core::fmt::Display for AppConfigError {
 impl core::error::Error for AppConfigError {}
 
 /// Assemble an application before constructing its world and resources.
-/// The final renderer factory must support the supplied surface.
+/// An unconfigured builder keeps no renderer. Building it directly requires
+/// framebuffer access and selects the full software renderer.
 #[must_use = "call build or try_build to construct the app"]
-pub struct AppBuilder<B: Surface, F = SwRendererFactory> {
+pub struct AppBuilder<B: Surface, F = ()> {
     backend: B,
     factory: F,
     config: AppConfig,
@@ -142,7 +143,7 @@ impl<B: Surface> App<B> {
     pub fn builder(backend: B) -> AppBuilder<B> {
         AppBuilder {
             backend,
-            factory: SwRendererFactory::new(),
+            factory: (),
             config: AppConfig::default(),
             fonts: None,
         }
@@ -150,8 +151,8 @@ impl<B: Surface> App<B> {
 }
 
 impl<B: Surface, F> AppBuilder<B, F> {
-    /// Select the renderer. The factory and surface are checked together at build time.
-    pub fn with_factory<G>(self, factory: G) -> AppBuilder<B, G> {
+    /// Select a renderer for the supplied surface.
+    pub fn with_factory<G: RendererFactory<B>>(self, factory: G) -> AppBuilder<B, G> {
         AppBuilder {
             backend: self.backend,
             factory,
@@ -172,6 +173,23 @@ impl<B: Surface, F> AppBuilder<B, F> {
     pub fn with_fonts(mut self, fonts: FontManager) -> Self {
         self.fonts = Some(fonts);
         self
+    }
+}
+
+// Construct the full software factory only on this path. Even a temporary
+// reference to its rasterizer can retain projective drawing in affine firmware.
+impl<B: FramebufferAccess> AppBuilder<B> {
+    /// Build with the default software renderer.
+    ///
+    /// # Panics
+    /// Panics if the configuration or a bounded reservation fails.
+    pub fn build(self) -> App<B> {
+        self.with_factory(SwRendererFactory::new()).build()
+    }
+
+    /// Validate and build with the default software renderer.
+    pub fn try_build(self) -> Result<App<B>, AppConfigError> {
+        self.with_factory(SwRendererFactory::new()).try_build()
     }
 }
 

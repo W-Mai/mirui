@@ -108,6 +108,20 @@ fn config_and_factory_are_independent() {
 }
 
 #[test]
+fn unconfigured_builder_leaves_out_software_scratch_and_rasterizer() {
+    let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let surface = || FramebufSurface::headless(12, 10);
+    let pending = App::builder(surface());
+    let selected = App::builder(surface()).with_factory(SwRendererFactory::affine());
+    assert!(size_of_val(&pending) < size_of_val(&selected));
+    let mut app = pending.try_build().unwrap();
+    assert_eq!(app.viewport(), selected.build().viewport());
+    let root = app.spawn_root().id();
+    app.render().unwrap();
+    assert_eq!(app.root, Some(root));
+}
+
+#[test]
 fn invalid_capacity_returns_before_allocating_app_resources() {
     let _guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     let surface = FramebufSurface::headless(1, 1);
