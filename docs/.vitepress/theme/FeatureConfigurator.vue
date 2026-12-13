@@ -1,172 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { useData } from 'vitepress';
+import { TARGETS, supported, generate } from './feature-config.mjs';
 
 const { lang, theme } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
-
-const crateMinor = computed(() => {
-  const v = String(theme.value?.version || '0.58');
-  if (v === 'dev') return '0.58';
-  const parts = v.split('.');
-  return parts.length >= 2 ? `${parts[0]}.${parts[1]}` : '0.58';
-});
-
-const TARGETS = [
-  {
-    id: 'esp32c3',
-    en: 'ESP32-C3 (no_std)',
-    zh: 'ESP32-C3 (裸机)',
-    defaultFeatures: false,
-    baseFeatures: [],
-    audioFeature: 'audio',
-    logDefault: 'none',
-    template: 'templates/esp32c3',
-    buildCmd: 'cargo build --release --target riscv32imc-unknown-none-elf',
-    footprintEn: 'no_std + alloc · ~25 KB .text baseline (no FPU)',
-    footprintZh: 'no_std + alloc · 约 25 KB .text 基线（无浮点单元）',
-    setup: [
-      'let surface = FramebufSurface::new(128, 128, ColorFormat::RGB565Swapped, flush_spi);',
-      'let mut app = App::new(surface);',
-    ],
-  },
-  {
-    id: 'nuttx',
-    en: 'Apache NuttX',
-    zh: 'Apache NuttX',
-    defaultFeatures: false,
-    baseFeatures: ['nuttx'],
-    audioFeature: 'audio',
-    logDefault: 'log-nuttx-syslog',
-    template: null,
-    buildCmd: 'cargo build --release --target riscv32imac-unknown-nuttx-elf',
-    footprintEn: 'POSIX /dev/fb0 + nuttx-syslog · partial refresh',
-    footprintZh: 'POSIX /dev/fb0 + nuttx-syslog · 支持局部脏区刷新',
-    setup: [
-      'let surface = NuttXFbSurface::open("/dev/fb0")?;',
-      'let mut app = App::new(surface);',
-    ],
-  },
-  {
-    id: 'linux-fb',
-    en: 'Linux fbdev',
-    zh: 'Linux fbdev',
-    defaultFeatures: false,
-    baseFeatures: ['linux-fb'],
-    audioFeature: 'audio',
-    logDefault: 'log-stderr',
-    template: null,
-    buildCmd: 'cargo build --release',
-    footprintEn: 'mmap /dev/fb0 + evdev input · zero X11/Wayland deps',
-    footprintZh: 'mmap /dev/fb0 + evdev 输入 · 零 X11/Wayland 依赖',
-    setup: [
-      'let surface = LinuxFbSurface::open("/dev/fb0")?;',
-      'let mut app = App::new(surface);',
-    ],
-  },
-  {
-    id: 'linux-drm',
-    en: 'Linux DRM/KMS',
-    zh: 'Linux DRM/KMS',
-    defaultFeatures: false,
-    baseFeatures: ['linux-drm'],
-    audioFeature: 'audio',
-    logDefault: 'log-stderr',
-    template: null,
-    buildCmd: 'cargo build --release',
-    footprintEn: 'KMS page-flip + VSync presentation feedback',
-    footprintZh: 'KMS 翻页提交 + 硬件 VSync 呈现反馈',
-    setup: [
-      'let surface = LinuxDrmSurface::open_first()?;',
-      'let mut app = App::new(surface);',
-    ],
-  },
-  {
-    id: 'sdl',
-    en: 'Desktop SDL2',
-    zh: '桌面 SDL2',
-    defaultFeatures: true,
-    baseFeatures: ['sdl'],
-    audioFeature: 'sdl-audio',
-    logDefault: 'log-stderr',
-    template: 'templates/desktop',
-    buildCmd: 'cargo run --release',
-    footprintEn: 'Bundled static SDL2 (no system SDL2 / LIBRARY_PATH needed)',
-    footprintZh: '内置静态 SDL2（无需系统 SDL2 包或 LIBRARY_PATH）',
-    setup: [
-      'let surface = SdlSurface::new("Mirui", 800, 600)?;',
-      'let mut app = App::new(surface);',
-    ],
-  },
-  {
-    id: 'wgpu',
-    en: 'Desktop WGPU',
-    zh: '桌面 WGPU',
-    defaultFeatures: true,
-    baseFeatures: ['wgpu'],
-    audioFeature: 'audio',
-    logDefault: 'log-stderr',
-    template: 'templates/desktop',
-    buildCmd: 'cargo run --release',
-    footprintEn: 'GPU shaders + 4x MSAA + winit event loop',
-    footprintZh: 'GPU 着色器 + 4× MSAA + winit 事件循环',
-    setup: [
-      'let host = WgpuHost::new(WgpuConfig::default())?;',
-      'host.run(|app| { app.with_default_widgets().with_default_systems(); });',
-    ],
-  },
-  {
-    id: 'wasm',
-    en: 'WebAssembly',
-    zh: 'WebAssembly',
-    defaultFeatures: false,
-    baseFeatures: ['web-canvas'],
-    audioFeature: 'web-audio',
-    logDefault: 'log-web-console',
-    template: 'templates/wasm',
-    buildCmd: 'trunk serve --release',
-    footprintEn: 'HTML Canvas 2D + Web Audio + localStorage persistence',
-    footprintZh: 'HTML Canvas 2D + Web Audio + localStorage 持久化',
-    setup: [
-      'let surface = WebCanvasSurface::new(canvas);',
-      'let mut app = App::with_factory(surface, WebCanvasRendererFactory::new());',
-    ],
-  },
-  {
-    id: 'android',
-    en: 'Android',
-    zh: 'Android',
-    defaultFeatures: false,
-    baseFeatures: ['wgpu-android'],
-    audioFeature: 'audio',
-    logDefault: 'log-stderr',
-    template: 'templates/android',
-    buildCmd: 'cargo ndk -t arm64-v8a build --release',
-    footprintEn: 'NativeActivity + WGPU / software fallback + safe area',
-    footprintZh: 'NativeActivity + WGPU/软件帧缓冲 + 安全区适配',
-    setup: [
-      'let mut app = MobileHost::new(android_app, MobileConfig::default());',
-      'app.spawn_root().id(); // respects safe area automatically',
-    ],
-  },
-  {
-    id: 'ios',
-    en: 'iOS 14+',
-    zh: 'iOS 14+',
-    defaultFeatures: false,
-    baseFeatures: ['wgpu'],
-    audioFeature: 'audio',
-    logDefault: 'log-stderr',
-    template: 'templates/ios',
-    buildCmd: 'IPHONEOS_DEPLOYMENT_TARGET=14.0 cargo build --target aarch64-apple-ios --release',
-    footprintEn: 'UIApplicationScene + Metal WGPU / software fallback',
-    footprintZh: 'UIApplicationScene + Metal WGPU/软件帧缓冲',
-    setup: [
-      'let mut app = MobileHost::new(ios_scene, MobileConfig::default());',
-      'app.spawn_root().id(); // respects notch & home indicator',
-    ],
-  },
-];
 
 const OPTIONAL_FLAGS = [
   { id: 'quad-aa', en: 'quad-aa (3D AA)', zh: 'quad-aa（3D 抗锯齿）', descEn: 'Smooth edges on 3D quads', descZh: '3D 变换四边形边缘抗锯齿' },
@@ -187,6 +25,8 @@ const LOG_MODES = [
 const targetId = ref('esp32c3');
 const selected = ref(['persistence']);
 const logMode = ref('log-max-level-warn');
+const preset = ref('auto');
+const affine = ref(false);
 const copied = ref(false);
 let copyTimer;
 
@@ -200,73 +40,16 @@ function toggleFlag(id) {
   }
 }
 
-const resolvedFeatures = computed(() => {
-  const t = currentTarget.value;
-  const set = new Set(t.baseFeatures);
-  for (const flag of selected.value) {
-    if (flag === 'audio') set.add(t.audioFeature);
-    else set.add(flag);
-  }
-  if (logMode.value !== 'default') {
-    if (t.id === 'esp32c3' && (logMode.value === 'log-bridge' || logMode.value === 'tracing-bridge')) {
-      set.add('log-max-level-warn');
-    } else {
-      set.add(logMode.value);
-    }
-  }
-  if (t.defaultFeatures) {
-    set.delete('quad-aa');
-    set.delete('log-stderr');
-  }
-  return [...set];
-});
-
-const cargoToml = computed(() => {
-  const t = currentTarget.value;
-  const feats = resolvedFeatures.value;
-  const parts = [`version = "${crateMinor.value}"`];
-  if (!t.defaultFeatures || !selected.value.includes('quad-aa')) {
-    parts.push('default-features = false');
-  }
-  const finalFeats = [...feats];
-  if (t.defaultFeatures && selected.value.includes('quad-aa') && parts.includes('default-features = false')) {
-    finalFeats.unshift('quad-aa');
-  }
-  if (finalFeats.length) {
-    parts.push(`features = [${finalFeats.map(f => `"${f}"`).join(', ')}]`);
-  }
-  return `[dependencies]\nmirui = { ${parts.join(', ')} }`;
-});
-
-const rustSnippet = computed(() => {
-  const t = currentTarget.value;
-  const lines = [
-    ...t.setup,
-    'app.with_default_widgets().with_default_systems();',
-  ];
-  if (selected.value.includes('persistence')) {
-    lines.push('app.add_plugin(PersistencePlugin::new(storage).autosave(200));');
-  }
-  if (selected.value.includes('audio')) {
-    const sink = t.id === 'wasm' ? 'WebAudioSink::new()' : t.id === 'sdl' ? 'SdlAudioSink::new()' : 'my_i2s_sink';
-    lines.push(`app.add_plugin(AudioPlugin::new(${sink}, &AUDIO_BANK));`);
-  }
-  if (selected.value.includes('perf')) {
-    lines.push('app.add_plugin(FpsSummaryPlugin::new(120));');
-  }
-  return lines.join('\n');
-});
-
-const cliCommand = computed(() => {
-  const t = currentTarget.value;
-  if (t.template) {
-    return `cargo generate --git https://github.com/W-Mai/mirui-templates.git ${t.template} --name my-app\n# ${t.buildCmd}`;
-  }
-  return t.buildCmd;
-});
+const setup = computed(() => generate(currentTarget.value, {
+  version: theme.value?.version,
+  selected: selected.value,
+  log: logMode.value,
+  preset: preset.value,
+  affine: affine.value,
+}));
 
 async function copyAll() {
-  const payload = `${cargoToml.value}\n\n${rustSnippet.value}\n`;
+  const payload = `${setup.value.toml}\n\n${setup.value.rust}\n`;
   try {
     await navigator.clipboard.writeText(payload);
     copied.value = true;
@@ -295,6 +78,7 @@ async function copyAll() {
           type="button"
           class="mirui-pill"
           :class="{ active: targetId === t.id }"
+          :aria-pressed="targetId === t.id"
           @click="targetId = t.id"
         >
           {{ zh ? t.zh : t.en }}
@@ -311,7 +95,9 @@ async function copyAll() {
             :key="f.id"
             type="button"
             class="mirui-pill"
-            :class="{ active: selected.includes(f.id) }"
+            :disabled="!supported(currentTarget, f.id)"
+            :aria-pressed="supported(currentTarget, f.id) && selected.includes(f.id)"
+            :class="{ active: supported(currentTarget, f.id) && selected.includes(f.id) }"
             :title="zh ? f.descZh : f.descEn"
             @click="toggleFlag(f.id)"
           >
@@ -328,13 +114,42 @@ async function copyAll() {
             :key="m.id"
             type="button"
             class="mirui-pill"
-            :class="{ active: logMode === m.id }"
+            :disabled="!supported(currentTarget, m.id)"
+            :aria-pressed="setup.log === m.id"
+            :class="{ active: setup.log === m.id }"
             @click="logMode = m.id"
           >
             {{ zh ? m.zh : m.en }}
           </button>
         </div>
       </div>
+    </div>
+
+    <div class="mirui-tool-section">
+      <span class="mirui-tool-label">{{ zh ? '04 · 启动预算' : '04 · STARTUP BUDGETS' }}</span>
+      <div class="mirui-pill-row">
+        <button
+          v-for="item in ['auto', 'mcu_standard', 'desktop']"
+          :key="item"
+          type="button"
+          class="mirui-pill"
+          :class="{ active: preset === item }"
+          :aria-pressed="preset === item"
+          @click="preset = item"
+        >
+          {{ item === 'auto' ? (zh ? '跟随目标' : 'Follow target') : item }}
+        </button>
+        <label v-if="!currentTarget.factory" class="mirui-affine-option">
+          <input v-model="affine" type="checkbox" />
+          {{ zh ? '仅仿射绘制（不支持透视）' : 'Affine drawing only (no perspective)' }}
+        </label>
+      </div>
+      <span class="mirui-tool-meta">{{ setup.preset === 'mcu_standard'
+        ? (zh ? '32 条路径 · 32 KiB 文本布局上限' : '32 paths · 32 KiB text layout limit')
+        : (zh ? '4,096 条路径 · 128 MiB 文本布局上限' : '4,096 paths · 128 MiB text layout limit') }}</span>
+      <span v-if="setup.inputs.length" class="mirui-tool-meta">
+        {{ zh ? '需由应用提供' : 'Supply in your app' }} · {{ setup.inputs.join(', ') }}
+      </span>
     </div>
 
     <div class="mirui-tool-output">
@@ -344,13 +159,13 @@ async function copyAll() {
           {{ copied ? (zh ? '已复制' : 'Copied') : (zh ? '复制配置' : 'Copy snippet') }}
         </button>
       </div>
-      <pre class="mirui-tool-pre"><code>{{ cargoToml }}
+      <pre class="mirui-tool-pre"><code>{{ setup.toml }}
 
 // App initialization
-{{ rustSnippet }}
+{{ setup.rust }}
 
 # Build / scaffold
-{{ cliCommand }}</code></pre>
+{{ setup.command }}</code></pre>
     </div>
   </section>
 </template>

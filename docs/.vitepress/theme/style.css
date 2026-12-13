@@ -2034,7 +2034,21 @@ html.reading-turn { view-transition-name: none; }
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
-.mirui-pill:hover {
+.mirui-affine-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 12px/1.4 var(--font-ui);
+  cursor: pointer;
+  accent-color: var(--site-blue);
+}
+
+.mirui-pill:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.mirui-pill:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--site-blue) 45%, var(--site-rule-strong));
   color: var(--site-ink);
 }
