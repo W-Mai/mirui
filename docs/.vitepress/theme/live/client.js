@@ -141,20 +141,24 @@ export class LiveWireClient {
     }
   }
 
-  _writeRaw(bytes) {
+  _writeRaw(bytes, allowed) {
     this.writeChain = this.writeChain
-      .then(() => (this.closed ? undefined : this.link.writeBytes(bytes)))
+      .then(async () => {
+        if (this.closed || (allowed && !allowed())) return false;
+        await this.link.writeBytes(bytes);
+        return true;
+      })
       .catch((err) => {
         if (!this.closed) this.onEvent({ type: 'transport_error', error: String(err?.message || err) });
       });
     return this.writeChain;
   }
 
-  sendMessage(msgId, writeBody, capacity = 320) {
+  sendMessage(msgId, writeBody, capacity = 320, allowed) {
     const seq = this.allocSeq();
     const frame = encodeFrame(msgId, seq, writeBody, capacity);
     const encoded = encodeCobsCrc16(frame);
-    return this._writeRaw(encoded).then(() => seq);
+    return this._writeRaw(encoded, allowed).then((sent) => sent === false ? null : seq);
   }
 
   _waitAck(reqSeq, reqType, timeoutMs) {
@@ -273,18 +277,29 @@ export class LiveWireClient {
     return this.sendMessage(MSG.PING, (w) => w.u32(Date.now() & 0xffffffff));
   }
 
-  uploadModule(bytes, { token = 'playground', previewIdx = 0, dark = true, theme = 'studio' } = {}) {
+  uploadModule(bytes, options = {}) {
+    const hello = this.welcome;
+    const opts = {
+      token: 'playground', previewIdx: 0, dark: true, theme: 'studio', ...options,
+      valid: () => !this.closed && this.welcome === hello && (!options.valid || options.valid()),
+    };
     // Serialize uploads cleanly so rapid edits never interleave chunks.
     this.uploadChain = this.uploadChain
       .catch(() => {})
-      .then(() => this._uploadWithRetry(bytes, { token, previewIdx, dark, theme }));
+      .then(async () => {
+        const response = await this._uploadWithRetry(bytes, opts);
+        if (!response && opts.started && !this.closed && this.welcome === hello) {
+          await this.sendMessage(MSG.MODULE_ABORT, null, 8, () => this.welcome === hello);
+        }
+        return response;
+      });
     return this.uploadChain;
   }
 
   async _uploadWithRetry(bytes, opts) {
     let lastErr = null;
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (this.closed) return null;
+      if (!opts.valid()) return null;
       if (attempt > 0) {
         await this.sendMessage(MSG.MODULE_ABORT, null, 8).catch(() => {});
         await new Promise((r) => setTimeout(r, 40));
@@ -296,6 +311,7 @@ export class LiveWireClient {
         if (String(err?.message || '').includes('rejected')) break;
       }
     }
+    if (!opts.valid()) return null;
     this.onEvent({
       type: 'module_status',
       ok: false,
@@ -307,7 +323,8 @@ export class LiveWireClient {
     return null;
   }
 
-  async _uploadOnce(bytes, { token, previewIdx, dark, theme }) {
+  async _uploadOnce(bytes, transfer) {
+    const { token, previewIdx, dark, theme, valid, beforeBegin, currentOptions } = transfer;
     const t0 = performance.now();
     this._clearPendingAcks();
     await this._writeRaw(new Uint8Array([0x00]));
@@ -317,9 +334,12 @@ export class LiveWireClient {
       w.u32(bytes.length);
       w.u32(sum);
       w.strU8(token, 64);
-    });
+    }, 320, () => valid() && (!beforeBegin || beforeBegin()));
+    if (beginSeq === null) return null;
+    transfer.started = true;
     const beginAck = await this._waitAck(beginSeq, MSG.MODULE_BEGIN, Math.max(2500, this.ackTimeoutMs));
     if (beginAck.status !== STATUS.OK) {
+      transfer.started = false;
       throw new Error(`ModuleBegin rejected (status=${beginAck.status}, ${bytes.length}B)`);
     }
 
@@ -329,7 +349,7 @@ export class LiveWireClient {
     const inFlight = [];
 
     while (offset < bytes.length || inFlight.length > 0) {
-      if (this.closed) throw new Error('transport closed');
+      if (!valid()) return null;
       while (offset < bytes.length && inFlight.length < windowSize) {
         const end = Math.min(offset + chunkSize, bytes.length);
         const slice = bytes.subarray(offset, end);
@@ -341,7 +361,9 @@ export class LiveWireClient {
             w.bytes(slice);
           },
           slice.length + 16,
+          valid,
         );
+        if (seq === null) return null;
         inFlight.push(seq);
         offset = end;
       }
@@ -359,6 +381,7 @@ export class LiveWireClient {
       }
     }
 
+    if (!valid()) return null;
     const statusPromise = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.statusWaiter = null;
@@ -367,10 +390,18 @@ export class LiveWireClient {
       this.statusWaiter = { resolve, reject, timer };
     });
 
-    await this.sendMessage(MSG.MODULE_COMMIT, (w) => {
-      w.u8(previewIdx);
-      w.bool(dark);
-      w.strU8(theme, 64);
+    const opts = currentOptions?.();
+    const commit = this.sendMessage(MSG.MODULE_COMMIT, (w) => {
+      w.u8(opts?.previewIdx ?? previewIdx);
+      w.bool(opts?.dark ?? dark);
+      w.strU8(opts?.themeId ?? theme, 64);
+    }, 320, valid);
+    commit.then(seq => {
+      if (seq === null && this.statusWaiter) {
+        clearTimeout(this.statusWaiter.timer);
+        this.statusWaiter.resolve(null);
+        this.statusWaiter = null;
+      }
     });
 
     const st = await statusPromise;

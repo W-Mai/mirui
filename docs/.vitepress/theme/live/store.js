@@ -3,6 +3,7 @@
 // all come from the device's `Welcome` / `Telemetry` wire frames.
 
 import { ref } from 'vue';
+import { createModuleSync } from './module-sync.js';
 
 const STAGE_PAD = 14;
 
@@ -69,9 +70,8 @@ export function createLiveLinkStore(providers, options = {}) {
   const error = ref('');
 
   let activeSession = null;
-  let pushTimer = null;
-  let lastMirxBytes = null;
-  let lastMirxOpts = null;
+  let generation = 0;
+  const modules = createModuleSync(() => activeSession, () => connected.value && syncEnabled.value);
   const lastTokenOverrides = new Map();
   let lastXrayKey = '';
   let lastXrayArgs = null;
@@ -142,6 +142,7 @@ export function createLiveLinkStore(providers, options = {}) {
     if (msg.type === 'serial_status') {
       const wasConnected = connected.value;
       connected.value = Boolean(msg.connected);
+      if (!msg.connected || !wasConnected) modules.reset(connected.value);
       port.value = msg.port || '';
       error.value = msg.error || '';
       const provider = getProvider(transportId.value);
@@ -156,9 +157,6 @@ export function createLiveLinkStore(providers, options = {}) {
 
       const isVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
       if (msg.connected && !wasConnected && syncEnabled.value && isVisible) {
-        if (lastMirxBytes && !error.value) {
-          activeSession?.uploadMirx(lastMirxBytes, { ...lastMirxOpts, force: true });
-        }
         for (const [name, rgba] of lastTokenOverrides.entries()) {
           activeSession?.setColorToken(name, rgba.r, rgba.g, rgba.b, rgba.a);
         }
@@ -168,6 +166,7 @@ export function createLiveLinkStore(providers, options = {}) {
       }
     } else if (msg.type === 'welcome') {
       connected.value = true;
+      modules.welcome(msg);
       if (msg.device_name) deviceName.value = msg.device_name;
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
       if (msg.free_heap) heapKb.value = Math.round(Number(msg.free_heap) / 1024);
@@ -182,6 +181,7 @@ export function createLiveLinkStore(providers, options = {}) {
       lastMs.value = Number(msg.load_ms || 0);
       if (msg.free_heap) heapKb.value = Math.round(Number(msg.free_heap) / 1024);
       if (msg.ok) {
+        modules.installed();
         error.value = '';
         activeSession?.queryLayout();
         if (lastXrayArgs) syncXray(lastXrayArgs, true);
@@ -207,21 +207,27 @@ export function createLiveLinkStore(providers, options = {}) {
         }
       }
     } else if (msg.type === 'transport_error') {
+      modules.reset(connected.value);
       error.value = msg.error || 'Transport error';
     }
   }
 
   async function mountTransport(id, { interactive = false } = {}) {
+    const current = ++generation;
+    modules.reset();
+    connected.value = false;
     if (activeSession) {
       const prev = activeSession;
       activeSession = null;
       await prev.disconnect();
     }
-    connected.value = false;
+    if (generation !== current) return;
     error.value = '';
     const provider = getProvider(id);
     if (!provider) return;
-    activeSession = provider.create(handleTransportEvent, { baudRate: serialBaud.value });
+    activeSession = provider.create((msg) => {
+      if (generation === current) handleTransportEvent(msg);
+    }, { baudRate: serialBaud.value });
     if (!provider.needsUserGesture || interactive) {
       await activeSession.connect({ interactive });
     } else {
@@ -265,12 +271,15 @@ export function createLiveLinkStore(providers, options = {}) {
   }
 
   async function disconnect() {
-    if (activeSession) {
-      await activeSession.disconnect();
-    }
+    ++generation;
+    const prev = activeSession;
+    activeSession = null;
+    handleTransportEvent({ type: 'serial_status', connected: false });
+    await prev?.disconnect();
   }
 
   function reconnect() {
+    modules.reset(connected.value);
     if (activeSession) {
       activeSession.reconnect();
     } else {
@@ -278,37 +287,9 @@ export function createLiveLinkStore(providers, options = {}) {
     }
   }
 
-  function pushMirx(bytes, { previewIdx = 0, dark = true, themeId = '', force = false } = {}) {
-    if (!bytes || !bytes.length) return;
-    lastMirxBytes = new Uint8Array(bytes);
-    lastMirxOpts = {
-      previewIdx,
-      dark: Boolean(dark),
-      themeId: themeId || 'studio',
-      force: Boolean(force),
-    };
-    if (!connected.value || !syncEnabled.value || !activeSession) return;
-    clearTimeout(pushTimer);
-    pushTimer = setTimeout(() => {
-      if (connected.value && syncEnabled.value && activeSession && lastMirxBytes) {
-        activeSession.uploadMirx(lastMirxBytes, lastMirxOpts);
-        lastMirxOpts.force = false;
-      }
-    }, force ? 10 : 60);
-  }
-
-  function selectPreview(index) {
-    if (lastMirxOpts) lastMirxOpts.previewIdx = index;
-    if (!connected.value || !syncEnabled.value) return;
-    activeSession?.selectPreview(index);
-  }
-
   function setTheme(dark, themeId = '') {
     lastTokenOverrides.clear();
-    if (lastMirxOpts) {
-      lastMirxOpts.dark = Boolean(dark);
-      lastMirxOpts.themeId = themeId || 'studio';
-    }
+    modules.theme(dark, themeId);
     if (!connected.value || !syncEnabled.value) return;
     activeSession?.setTheme(Boolean(dark), themeId || 'studio');
   }
@@ -395,8 +376,13 @@ export function createLiveLinkStore(providers, options = {}) {
     connect,
     disconnect,
     reconnect,
-    pushMirx,
-    selectPreview,
+    preflight: modules.result,
+    recheck: modules.retry,
+    tryUnverified: modules.tryUnverified,
+    invalidateMirx: modules.invalidate,
+    resumeMirx: modules.resume,
+    pushMirx: modules.submit,
+    selectPreview: modules.preview,
     setTheme,
     setColorToken,
     resetColorTokens,

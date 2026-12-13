@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { deviceSummary, nativeIssueText } from './live/diagnostics.js';
 import { miruiLiveLink } from './mirvm-live-link.js';
 
 const props = defineProps({
@@ -14,6 +15,17 @@ const rootEl = ref(null);
 const BAUD_RATES = [115200, 230400, 460800, 921600];
 
 const store = computed(() => props.link || miruiLiveLink);
+
+const check = computed(() => store.value.preflight.value);
+const checkLabel = computed(() => deviceSummary(check.value, props.zh));
+const blocked = computed(() => ['blocked', 'too_large', 'invalid_module'].includes(check.value.status));
+const badge = computed(() => {
+  if (blocked.value) return props.zh ? '已拦截' : 'Blocked';
+  if (check.value.status === 'ready') return props.zh ? '已核对' : 'Checked';
+  if (check.value.status === 'pending') return props.zh ? '待编译' : 'Edited';
+  if (['querying', 'connecting'].includes(check.value.status)) return props.zh ? '检查中' : 'Checking';
+  return props.zh ? '未确认' : 'Unverified';
+});
 
 const activeProvider = computed(() => {
   const list = store.value.transports;
@@ -31,7 +43,7 @@ const pillTitle = computed(() => {
     const ms = s.lastMs.value ? ` (${s.lastMs.value}ms)` : '';
     const vp = s.viewport.value;
     const dim = vp?.w && vp?.h ? ` · ${vp.w}×${vp.h}` : '';
-    return `${s.statusText.value}${dim} · ${s.fps.value.toFixed(1)} fps · ${s.heapKb.value} KB free · ${s.reloads.value} reloads${ms}`;
+    return `${checkLabel.value} · ${s.statusText.value}${dim} · ${s.fps.value.toFixed(1)} fps · ${s.heapKb.value} KB free · ${s.reloads.value} reloads${ms}`;
   }
   const p = activeProvider.value;
   return props.zh
@@ -91,7 +103,8 @@ onBeforeUnmount(() => {
         :class="{
           online: store.connected.value && store.syncEnabled.value,
           paused: store.connected.value && !store.syncEnabled.value,
-          err: Boolean(store.error.value),
+          err: Boolean(store.error.value) || blocked,
+          pending: store.connected.value && !blocked && check.status !== 'ready',
         }"
         :title="pillTitle"
         @click="onPillClick"
@@ -99,7 +112,7 @@ onBeforeUnmount(() => {
         <span class="mv-live-led"></span>
         <span class="mv-live-badge">{{ activeProvider?.shortLabel }}</span>
         <span>{{ store.connected.value ? store.deviceName.value : (zh ? '连接设备' : 'Device') }}</span>
-        <span v-if="store.connected.value && store.heapKb.value" class="mv-live-meta">{{ store.heapKb.value }}K</span>
+        <span v-if="store.connected.value" class="mv-live-meta" role="status">{{ badge }}</span>
       </button>
 
       <button
@@ -118,7 +131,7 @@ onBeforeUnmount(() => {
         v-if="store.connected.value"
         type="button"
         class="mv-live-btn"
-        :title="zh ? '重连设备并推送当前 .mirx' : 'Reconnect & push .mirx'"
+        :title="zh ? '重连设备并重新检查模块' : 'Reconnect and check module'"
         @click="store.reconnect()"
       >
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -133,6 +146,27 @@ onBeforeUnmount(() => {
         <span v-if="store.connected.value" class="mv-live-pop-state online">
           {{ store.viewport.value.w }}×{{ store.viewport.value.h }} · {{ store.heapKb.value }}K
         </span>
+      </div>
+
+      <div v-if="store.connected.value" class="mv-live-check" :class="{ blocked }">
+        <strong>{{ checkLabel }}</strong>
+        <span v-if="check.bytes && check.status !== 'too_large'">{{ check.bytes }} / {{ check.limit }} B</span>
+        <span v-for="api in check.apis?.filter(api => api.namespace !== 'lang')" :key="api.namespace">
+          {{ api.namespace }} v{{ api.version }} · {{ api.count }} {{ zh ? '项调用' : 'calls' }}
+        </span>
+        <span v-if="check.projective === false">
+          {{ zh ? '仅支持仿射绘制。动态绘制命令仍需在设备验证。' : 'Affine drawing only. Dynamic commands still require device validation.' }}
+        </span>
+        <span v-for="(issue, i) in check.issues?.slice(1, 4)" :key="i">{{ nativeIssueText(issue, zh) }}</span>
+        <span v-if="check.error">{{ check.error }}</span>
+        <button v-if="check.status === 'unsupported' && check.bytes && store.syncEnabled.value"
+          type="button" class="mv-live-act" @click="store.tryUnverified()">
+          {{ zh ? '仅校验大小并尝试发送一次' : 'Try once with only size checked' }}
+        </button>
+        <button v-else-if="!['offline', 'querying', 'unsupported'].includes(check.status)"
+          type="button" class="mv-live-act" @click="store.recheck()">
+          {{ zh ? '重新检查' : 'Check again' }}
+        </button>
       </div>
 
       <div class="mv-live-list">
@@ -217,6 +251,7 @@ onBeforeUnmount(() => {
 }
 .mv-live-pill:hover { background: var(--site-hover); color: var(--site-ink); }
 .mv-live-pill.online { color: #2f9e44; background: rgba(47, 158, 68, 0.11); }
+.mv-live-pill.pending,
 .mv-live-pill.paused { color: #d97706; background: rgba(217, 119, 6, 0.11); }
 .mv-live-pill.err { color: #d9534f; background: rgba(217, 83, 79, 0.12); }
 .mv-live-led {
@@ -232,6 +267,7 @@ onBeforeUnmount(() => {
   opacity: 1;
   box-shadow: 0 0 7px rgba(34, 197, 94, 0.75);
 }
+.mv-live-pill.pending .mv-live-led,
 .mv-live-pill.paused .mv-live-led { background: #f59e0b; opacity: 1; }
 .mv-live-pill.err .mv-live-led { background: #d9534f; opacity: 1; }
 .mv-live-meta {
@@ -263,7 +299,9 @@ onBeforeUnmount(() => {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  width: 292px;
+  width: min(316px, calc(100vw - 24px));
+  max-height: min(680px, 75vh);
+  overflow-y: auto;
   padding: 10px;
   border-radius: 11px;
   border: 1px solid var(--site-rule-strong);
@@ -274,6 +312,17 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
 }
+.mv-live-check {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--site-ink);
+}
+.mv-live-check.blocked strong { color: #d9534f; }
+.mv-live-check .mv-live-act { justify-self: start; }
 .mv-live-pop-head {
   display: flex;
   align-items: center;

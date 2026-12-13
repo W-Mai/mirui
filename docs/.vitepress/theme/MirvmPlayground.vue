@@ -1736,6 +1736,10 @@ function parseJsonSafe(str, fallback) {
   }
 }
 
+watch(files, () => {
+  if (isStudio.value) liveLink.value.invalidateMirx();
+}, { flush: 'sync' });
+
 function scheduleAutoCompile(delayMs = 260) {
   if (!autoReload.value || status.value !== 'ready') return;
   clearTimeout(autoCompileTimer);
@@ -1759,6 +1763,7 @@ function draw() {
 }
 
 function release() {
+  if (isStudio.value) liveLink.value.invalidateMirx();
   generation++;
   clearTimeout(autoCompileTimer);
   clearTimeout(hotReloadNoticeTimer);
@@ -1931,6 +1936,7 @@ async function boot() {
     }
     if (isStudio.value && playground && report.value.ok) {
       liveLink.value.pushMirx(playground.download_mirx(), {
+        checkDevice: wasmModule.MirvmPlayground.check_device_json,
         previewIdx: activePreviewIdx.value,
         dark: previewDark.value,
         themeId: savedThemeId.value || 'studio',
@@ -1945,6 +1951,8 @@ async function boot() {
 
 function compileNow(forceDevice = false) {
   if (!playground) return;
+  clearTimeout(autoCompileTimer);
+  if (isStudio.value) liveLink.value.invalidateMirx();
   const raw = isMultiFile.value && typeof playground.compile_and_reload_project === 'function'
     ? playground.compile_and_reload_project(JSON.stringify(files.value), bundleTheme.value)
     : playground.compile_and_reload(primarySourceOf(files.value), bundleTheme.value);
@@ -1999,6 +2007,7 @@ function compileNow(forceDevice = false) {
   pollRuntimeTelemetry();
   if (isStudio.value && next.ok && playground) {
     liveLink.value.pushMirx(playground.download_mirx(), {
+      checkDevice: wasmModule.MirvmPlayground.check_device_json,
       previewIdx: activePreviewIdx.value,
       dark: previewDark.value,
       themeId: savedThemeId.value || 'studio',
@@ -2292,12 +2301,7 @@ function toggleLiveSync() {
   const link = liveLink.value;
   link.syncEnabled.value = !link.syncEnabled.value;
   if (link.syncEnabled.value && playground && report.value.ok) {
-    link.pushMirx(playground.download_mirx(), {
-      previewIdx: activePreviewIdx.value,
-      dark: previewDark.value,
-      themeId: savedThemeId.value || 'studio',
-      force: true,
-    });
+    link.resumeMirx();
     pushLiveXrayState(true);
   }
 }
