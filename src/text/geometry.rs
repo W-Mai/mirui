@@ -81,8 +81,12 @@ impl OutputKind for TextGeometry {
 
 impl Outputs<TextGeometry> {
     pub(crate) fn new_text(limits: TextLayoutLimits) -> Self {
+        Self::with_text_layouts(TextLayoutCache::new(limits))
+    }
+
+    pub(crate) fn with_text_layouts(layouts: TextLayoutCache) -> Self {
         Self::new(TextGeometryStorage {
-            layouts: TextLayoutCache::new(limits),
+            layouts,
             paths: PathTextRuntime::default(),
         })
     }

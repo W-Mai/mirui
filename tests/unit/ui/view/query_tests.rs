@@ -271,7 +271,7 @@ fn text_changes_stay_local_and_cache_replacement_still_rebuilds_layout() {
     for source in 0..3 {
         match source {
             0 => {
-                app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+                app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
                     .unwrap();
             }
             1 => {

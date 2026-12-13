@@ -1,4 +1,4 @@
-use mirui::app::App;
+use mirui::app::{App, AppConfig};
 use mirui::core::model::SharedValue;
 use mirui::core::reactive::flush_signal_dirty;
 use mirui::ecs::{Entity, World};
@@ -9,6 +9,7 @@ use mirui::input::event::input::InputEvent;
 use mirui::model;
 use mirui::render::{DrawCommand, DrawRequest, RenderError, RenderRoute, Renderer};
 use mirui::surface::FramebufferAccess;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::text::{TextLayoutCapacity, WorkspaceCapacity};
 use mirui::types::{Color, Dimension, Fixed, Viewport};
 use mirui::ui;
@@ -245,8 +246,7 @@ fn observed_model_switches_cached_match_paint_and_hit_target_in_both_directions(
 
 #[test]
 fn first_nested_bounded_text_branch_switch_reuses_full_frame_storage() {
-    let mut app = App::headless(128, 96);
-    app.with_text_layout_capacity(TextLayoutCapacity {
+    let capacity = TextLayoutCapacity {
         layout_slots: 6,
         measurements: 6,
         lines: 24,
@@ -259,8 +259,10 @@ fn first_nested_bounded_text_branch_switch_reuses_full_frame_storage() {
             scratch_glyphs: 32,
             lines: 16,
         },
-    })
-    .unwrap();
+    };
+    let mut app = App::builder(FramebufSurface::headless(128, 96))
+        .with_config(AppConfig::default().with_text_layout_capacity(capacity))
+        .build();
     let root = app.spawn_root().id();
     let mode = app.add_model(Mode { selected: 0 }).finish();
     let selection = mode.share();
@@ -403,8 +405,7 @@ fn first_nested_bounded_text_branch_switch_reuses_full_frame_storage() {
 
 #[test]
 fn cached_branch_routes_taps_and_reveals_hidden_state_without_rebuilding() {
-    let mut app = App::headless(128, 96);
-    app.with_text_layout_capacity(TextLayoutCapacity {
+    let capacity = TextLayoutCapacity {
         layout_slots: 4,
         measurements: 4,
         lines: 16,
@@ -417,8 +418,10 @@ fn cached_branch_routes_taps_and_reveals_hidden_state_without_rebuilding() {
             scratch_glyphs: 24,
             lines: 12,
         },
-    })
-    .unwrap();
+    };
+    let mut app = App::builder(FramebufSurface::headless(128, 96))
+        .with_config(AppConfig::default().with_text_layout_capacity(capacity))
+        .build();
     let root = app.spawn_root().id();
     let state = app
         .add_model(BranchState {

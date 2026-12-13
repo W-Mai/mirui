@@ -479,11 +479,15 @@ fn parked_children_follow_reparenting_without_duplicate_storage() {
 fn failed_text_preparation_does_not_confirm_parked_maintenance() {
     use crate::ui::widgets::{Placeholder, TextInput};
 
-    let mut app = crate::app::App::headless(96, 48);
-    app.with_text_layout_limits(crate::text::TextLayoutLimits {
-        text_bytes: 2,
-        ..crate::text::TextLayoutLimits::default()
-    });
+    let mut app =
+        crate::app::App::builder(crate::surface::framebuf::FramebufSurface::headless(96, 48))
+            .with_config(crate::app::AppConfig::default().with_text_layout_limits(
+                crate::text::TextLayoutLimits {
+                    text_bytes: 2,
+                    ..crate::text::TextLayoutLimits::default()
+                },
+            ))
+            .build();
     let root = app.spawn_root().id();
     let input = app.compose(root, |cx| cx.spawn(TextInput::build()));
     app.world.insert(input, Placeholder::new("A"));

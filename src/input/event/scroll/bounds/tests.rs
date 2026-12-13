@@ -142,10 +142,11 @@ fn failed_layout_keeps_last_published_scroll_geometry() {
     use crate::ui::widgets::TextInput;
     use crate::ui::widgets::text_input::Placeholder;
     let (mut app, root, list) = setup();
-    app.with_text_layout_limits(crate::text::TextLayoutLimits {
+    app.set_text_layout_limits(crate::text::TextLayoutLimits {
         text_bytes: 2,
         ..crate::text::TextLayoutLimits::default()
-    });
+    })
+    .unwrap();
     let input = app.compose(root, |cx| {
         ui! {
             TextInput (width: 64, height: 20)

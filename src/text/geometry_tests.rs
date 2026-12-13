@@ -228,8 +228,7 @@ fn shared_reads_are_allocation_free_and_trim_or_replacement_requires_preparation
     for replace in [false, true] {
         let previous = version(&app, source);
         if replace {
-            app.try_with_text_layout_limits(TextLayoutLimits::HOST)
-                .unwrap();
+            app.set_text_layout_limits(TextLayoutLimits::HOST).unwrap();
         } else {
             app.handle_memory_warning();
         }

@@ -621,7 +621,7 @@ fn incremental_leaf_prepares_only_its_inputs_and_keeps_untouched_text_alive() {
                 app.set_fonts(crate::render::font::default_font_manager());
             }
             2 => {
-                app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+                app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
                     .unwrap();
             }
             _ => {

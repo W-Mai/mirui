@@ -69,12 +69,15 @@ fn reading_label(reading: Signal<u16>) {
 
 ## 预留有界排版存储 {#reserve-bounded-layout-storage}
 
-`App::with_text_layout_capacity` 在首次执行布局传递前预分配文本缓存存储。当默认字节预算不适用时，请先设置 `TextLayoutLimits`。若调用返回错误，原先安装的缓存保持不变；在文本布局已经启动后再调用该方法会返回 `TextLayoutError::InUse`。`App::try_with_text_layout_limits` 也支持在完成容量预留之后、首次布局开始之前调整限制参数并保留已声明的容量；若新限制与已预留容量不兼容，则返回错误且不替换原缓存。流式方法 `with_text_layout_limits` 在遇到不兼容限制时会直接 panic，而不会静默移除容量上限。
+用 `AppConfig::with_text_layout_capacity` 指定整份预留。构造器按最终的 `TextLayoutLimits` 校验，两项可以按任意顺序设置。预留失败时 `try_build()` 返回 `AppConfigError::Text`。省略预留时，缓存在上限内按需增长。
+
+运行中可用 `app.set_text_layout_limits(limits)?` 调整限制。调整会保留已声明的容量。固定容量的缓存投入使用后，再尝试替换会返回 `TextLayoutError::InUse`。调整失败时原缓存保持不变。
 
 ```rust
-use mirui::text::{TextLayoutCapacity, WorkspaceCapacity};
+use mirui::app::{App, AppConfig};
+use mirui::text::{TextLayoutCapacity, TextLayoutLimits, WorkspaceCapacity};
 
-app.with_text_layout_capacity(TextLayoutCapacity {
+let capacity = TextLayoutCapacity {
     layout_slots: 4,
     measurements: 4,
     lines: 16,
@@ -87,7 +90,11 @@ app.with_text_layout_capacity(TextLayoutCapacity {
         scratch_glyphs: 32,
         lines: 16,
     },
-})?;
+};
+let config = AppConfig::default()
+    .with_text_layout_limits(TextLayoutLimits::EMBEDDED)
+    .with_text_layout_capacity(capacity);
+let mut app = App::builder(surface).with_config(config).try_build()?;
 ```
 
 `layout_slots` 涵盖保留的布局句柄及其代际（generation）存储。行（`lines`）、字形段（`runs`）、字形（`glyphs`）与光标（`carets`）容量涵盖所有常驻段落加上当前正在排版段落的临时输出——它们是全局总量上限，不同于 `TextLayoutLimits` 中的单段落上限。`workspace` 约束私有整形缓冲区的大小。预留操作会校验实际保留的向量容量与工作区之和是否未超出 `TextLayoutLimits::cache_bytes`。后续运行中一旦请求超出已声明的容量，将显式报错失败，而不会动态扩容这些缓冲区。渲染器与字体缓存各自拥有独立的存储空间。
@@ -100,7 +107,7 @@ app.require_text_layout_capacity(module_text_capacity)?;
 app.prepare_text_layout()?;
 ```
 
-声明需求阶段不会立即替换缓存；调用 `prepare_text_layout` 时才会对照当前字节预算校验汇总后的容量需求，若失败则保留原缓存不动。在布局启动后调用、或将累加式需求与 `with_text_layout_capacity` 混用都会返回错误，以免冲掉其他模块的预留配额。`App::render()` 与 `App::render_dirty()` 在进入布局前也会自动准备待生效的容量需求；若准备失败则返回 `RenderError::TextPreparation`，可通过 `App::last_text_layout_preparation_error()` 查询原因。自行控制启动流程的应用应当显式调用 `prepare_text_layout`，以便在进入帧循环前捕获配置错误。若未启用任何容量预留，文本布局保持原有的按需分配行为。
+声明需求阶段不会立即替换缓存；调用 `prepare_text_layout` 时才会对照当前字节预算校验汇总后的容量需求，若失败则保留原缓存不动。在布局启动后调用、或将累加式需求与 `AppConfig::with_text_layout_capacity` 混用都会返回错误，以免冲掉其他模块的预留配额。`App::render()` 与 `App::render_dirty()` 在进入布局前也会自动准备待生效的容量需求；若准备失败则返回 `RenderError::TextPreparation`，可通过 `App::last_text_layout_preparation_error()` 查询原因。自行控制启动流程的应用应当显式调用 `prepare_text_layout`，以便在进入帧循环前捕获配置错误。若未启用任何容量预留，文本布局保持原有的按需分配行为。
 
 在 Web Canvas 后端上，示例或应用可以在启动阶段提供未变换、1× 缩放下单条字形段（run）的墨迹范围提示：
 

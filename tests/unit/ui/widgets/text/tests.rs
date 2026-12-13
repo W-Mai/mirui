@@ -500,7 +500,7 @@ fn replacing_the_layout_cache_repaints_queries_when_handle_numbers_are_reused() 
         .unwrap()
         .get();
     assert!(calls > 0);
-    app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+    app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
         .unwrap();
     app.world.get_mut::<Text>(label).unwrap().set_content("B");
     app.render_dirty().unwrap();

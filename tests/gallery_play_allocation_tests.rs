@@ -115,6 +115,20 @@ impl mirui::audio::AudioSink for CountingAudioSink {
     }
 }
 
+fn embedded_app(
+    width: u16,
+    height: u16,
+) -> App<mirui::surface::framebuf::FramebufSurface<mirui::app::HeadlessFlush>> {
+    App::builder(mirui::surface::framebuf::FramebufSurface::headless(
+        width, height,
+    ))
+    .with_config(
+        mirui::app::AppConfig::default()
+            .with_text_layout_limits(mirui::text::TextLayoutLimits::EMBEDDED),
+    )
+    .build()
+}
+
 #[test]
 fn warmed_marble_frame_stays_inside_allocation_budget() {
     let (width, height) = mirui::gallery::demos::marble_play::VIEWPORT;
@@ -154,9 +168,8 @@ fn warmed_marble_frame_stays_inside_allocation_budget() {
 #[test]
 fn first_marble_page_switch_accounts_for_tap_flush_and_render_allocations() {
     let (width, height) = mirui::gallery::demos::marble_play::VIEWPORT;
-    let mut app = App::headless(width, height);
+    let mut app = embedded_app(width, height);
     app.with_default_systems();
-    app.with_text_layout_limits(mirui::text::TextLayoutLimits::EMBEDDED);
     let root = app.spawn_root().id();
     mirui::gallery::demos::marble_play::setup_app(&mut app, root);
     app.set_root(root);
@@ -294,9 +307,8 @@ fn first_marble_page_switch_accounts_for_tap_flush_and_render_allocations() {
 #[test]
 fn marble_scene_cards_ignore_gaps_and_margins_but_load_a_selected_scene() {
     let (width, height) = mirui::gallery::demos::marble_play::VIEWPORT;
-    let mut app = App::headless(width, height);
+    let mut app = embedded_app(width, height);
     app.with_default_systems();
-    app.with_text_layout_limits(mirui::text::TextLayoutLimits::EMBEDDED);
     let root = app.spawn_root().id();
     mirui::gallery::demos::marble_play::setup_app(&mut app, root);
     app.set_root(root);
@@ -429,9 +441,8 @@ fn marble_scene_cards_ignore_gaps_and_margins_but_load_a_selected_scene() {
 #[test]
 fn first_marble_inspector_open_reuses_input_layout_and_render_storage() {
     let (width, height) = mirui::gallery::demos::marble_play::VIEWPORT;
-    let mut app = App::headless(width, height);
+    let mut app = embedded_app(width, height);
     app.with_default_systems();
-    app.with_text_layout_limits(mirui::text::TextLayoutLimits::EMBEDDED);
     let root = app.spawn_root().id();
     mirui::gallery::demos::marble_play::setup_app(&mut app, root);
     app.set_root(root);
@@ -579,9 +590,8 @@ fn first_marble_inspector_open_reuses_input_layout_and_render_storage() {
 #[test]
 fn first_marble_bpm_updates_fit_bounded_text_without_allocations() {
     let (width, height) = mirui::gallery::demos::marble_play::VIEWPORT;
-    let mut app = App::headless(width, height);
+    let mut app = embedded_app(width, height);
     app.with_default_systems();
-    app.with_text_layout_limits(mirui::text::TextLayoutLimits::EMBEDDED);
     let root = app.spawn_root().id();
     mirui::gallery::demos::marble_play::setup_app(&mut app, root);
     app.set_root(root);
@@ -707,9 +717,8 @@ fn first_marble_bpm_updates_fit_bounded_text_without_allocations() {
 #[test]
 fn first_marble_inspector_pitch_and_timbre_actions_do_not_allocate() {
     let (width, height) = mirui::gallery::demos::marble_play::VIEWPORT;
-    let mut app = App::headless(width, height);
+    let mut app = embedded_app(width, height);
     app.with_default_systems();
-    app.with_text_layout_limits(mirui::text::TextLayoutLimits::EMBEDDED);
     let root = app.spawn_root().id();
     #[cfg(feature = "audio")]
     let tone_count = {

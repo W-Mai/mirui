@@ -1,9 +1,10 @@
-use mirui::app::App;
+use mirui::app::{App, AppConfig, AppConfigError};
 use mirui::core::model::SharedValue;
 use mirui::core::reactive::flush_signal_dirty;
 use mirui::model;
 use mirui::render::RenderError;
 use mirui::surface::FramebufferAccess;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::text::{
     TextLayoutBuffer, TextLayoutCapacity, TextLayoutError, TextLayoutLimits, WorkspaceCapacity,
 };
@@ -50,9 +51,12 @@ fn capacity() -> TextLayoutCapacity {
 
 #[test]
 fn bounded_text_match_switches_without_layout_allocations_and_reports_overflow() {
-    let mut app = App::headless(64, 64);
-    app.with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(64 * 1024));
-    app.with_text_layout_capacity(capacity()).unwrap();
+    let config = AppConfig::default()
+        .with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(64 * 1024))
+        .with_text_layout_capacity(capacity());
+    let mut app = App::builder(FramebufSurface::headless(64, 64))
+        .with_config(config)
+        .build();
     let root = app.spawn_root().id();
     let mode = app.add_model(Mode { selected: 0 }).finish();
     let selection = mode.share();
@@ -158,12 +162,12 @@ fn bounded_text_match_switches_without_layout_allocations_and_reports_overflow()
     );
 
     assert_eq!(
-        app.with_text_layout_capacity(capacity()).err(),
+        app.require_text_layout_capacity(capacity()).err(),
         Some(TextLayoutError::InUse)
     );
     app.handle_memory_warning();
     assert_eq!(
-        app.with_text_layout_capacity(capacity()).err(),
+        app.require_text_layout_capacity(capacity()).err(),
         Some(TextLayoutError::InUse)
     );
     mode.select(0);
@@ -181,11 +185,17 @@ fn bounded_text_match_switches_without_layout_allocations_and_reports_overflow()
 
 #[test]
 fn failed_bounded_reservation_preserves_existing_app_cache() {
-    let mut app = App::headless(64, 64);
-    app.with_text_layout_capacity(capacity()).unwrap();
-    app.with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(9 * 1024));
+    let config = AppConfig::default()
+        .with_text_layout_capacity(capacity())
+        .with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(9 * 1024));
+    let build = |config| {
+        App::builder(FramebufSurface::headless(64, 64))
+            .with_config(config)
+            .try_build()
+    };
+    let mut app = build(config).unwrap();
     assert!(matches!(
-        app.try_with_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(4 * 1024)),
+        app.set_text_layout_limits(TextLayoutLimits::HOST.with_cache_bytes(4 * 1024)),
         Err(TextLayoutError::CacheBudget { .. })
     ));
     let oversized = TextLayoutCapacity {
@@ -193,8 +203,8 @@ fn failed_bounded_reservation_preserves_existing_app_cache() {
         ..capacity()
     };
     assert!(matches!(
-        app.with_text_layout_capacity(oversized),
-        Err(TextLayoutError::CacheBudget { .. })
+        build(config.with_text_layout_capacity(oversized)),
+        Err(AppConfigError::Text(TextLayoutError::CacheBudget { .. }))
     ));
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
@@ -204,8 +214,7 @@ fn failed_bounded_reservation_preserves_existing_app_cache() {
     });
     app.render().unwrap();
     assert_eq!(
-        app.try_with_text_layout_limits(TextLayoutLimits::HOST)
-            .err(),
+        app.set_text_layout_limits(TextLayoutLimits::HOST).err(),
         Some(TextLayoutError::InUse)
     );
 }

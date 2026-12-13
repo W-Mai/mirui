@@ -4,6 +4,7 @@ use super::*;
 use crate::anim::MotionPolicy;
 use crate::render::font::FontManager;
 use crate::render::path::{PathStore, PathStoreError};
+use crate::text::{TextLayoutCapacity, TextLayoutError, TextLayoutLimits, layout::TextLayoutCache};
 
 /// Initial resource limits and policies. Apply overrides to a single
 /// configuration, then pass it to [`AppBuilder::with_config`].
@@ -13,6 +14,8 @@ pub struct AppConfig {
     event_capacity: Option<EventCapacity>,
     offscreen_pool_bytes: usize,
     path_capacity: usize,
+    text_layout_limits: TextLayoutLimits,
+    text_layout_capacity: Option<TextLayoutCapacity>,
     motion_policy: MotionPolicy,
 }
 
@@ -20,6 +23,8 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             event_capacity: None,
+            text_layout_limits: TextLayoutLimits::default(),
+            text_layout_capacity: None,
             offscreen_pool_bytes: 0,
             path_capacity: crate::render::path::store::DEFAULT_CAPACITY,
             motion_policy: MotionPolicy::default(),
@@ -28,6 +33,21 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Set paragraph limits and the total text cache budget. The cache grows on
+    /// demand unless an absolute reservation or tree requirements are supplied.
+    pub const fn with_text_layout_limits(mut self, limits: TextLayoutLimits) -> Self {
+        self.text_layout_limits = limits;
+        self
+    }
+
+    /// Reserve a fixed text cache and shaping workspace at build time. The
+    /// final limits must cover the reservation, in either setter order.
+    /// For independent subtrees, use [`App::require_text_layout_capacity`] instead.
+    pub const fn with_text_layout_capacity(mut self, capacity: TextLayoutCapacity) -> Self {
+        self.text_layout_capacity = Some(capacity);
+        self
+    }
+
     /// Set the combined byte limit for widget textures, retained history, writable
     /// slots and shared effect workspaces. Pixel storage grows on demand.
     /// With the default of zero, explicit offscreen rendering falls back to inline paint.
@@ -62,7 +82,20 @@ impl AppConfig {
 pub enum AppConfigError {
     Event(EventCapacityError),
     Path(PathStoreError),
+    Text(TextLayoutError),
 }
+
+impl core::fmt::Display for AppConfigError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Event(error) => write!(f, "invalid event capacity ({error:?})"),
+            Self::Path(error) => write!(f, "invalid path capacity ({error:?})"),
+            Self::Text(error) => write!(f, "text storage reservation failed ({error:?})"),
+        }
+    }
+}
+
+impl core::error::Error for AppConfigError {}
 
 /// Assemble an application before constructing its world and resources.
 /// The final renderer factory must support the supplied surface.
@@ -146,6 +179,17 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
             .transpose()
             .map_err(AppConfigError::Event)?;
         let paths = PathStore::new(config.path_capacity).map_err(AppConfigError::Path)?;
+        let (layouts, text_layout_reservation) = match config.text_layout_capacity {
+            Some(capacity) => (
+                TextLayoutCache::try_new_bounded(config.text_layout_limits, capacity)
+                    .map_err(AppConfigError::Text)?,
+                TextLayoutReservation::Absolute,
+            ),
+            None => (
+                TextLayoutCache::new(config.text_layout_limits),
+                TextLayoutReservation::Unspecified,
+            ),
+        };
         #[cfg(feature = "std")]
         install_default_log_sink_once();
         let mut world = World::new();
@@ -163,9 +207,7 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
         world.insert_resource(ThemeCatalog::default());
         world.insert_resource(Theme::default());
         world.insert_resource(fonts.unwrap_or_else(crate::render::font::default_font_manager));
-        world.insert_resource(Outputs::<TextGeometry>::new_text(
-            crate::text::TextLayoutLimits::default(),
-        ));
+        world.insert_resource(Outputs::<TextGeometry>::with_text_layouts(layouts));
         world.insert_resource(paths);
         world.insert_resource(crate::core::i18n::I18n::default());
         world.insert_resource(Outputs::<WidgetTexture>::with_budget(
@@ -207,7 +249,7 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
             text_layout_started: false,
             dirty_reserved_slots: 0,
             dirty_reserved_live_entities: 0,
-            text_layout_reservation: TextLayoutReservation::Unspecified,
+            text_layout_reservation,
             text_layout_preparation_error: None,
             text_raster_scratch_extent: None,
             text_raster_scratch_preparation_error: None,

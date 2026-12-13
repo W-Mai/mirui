@@ -145,3 +145,39 @@ fn offscreen_budget_does_not_reserve_pixel_storage_at_startup() {
     assert_eq!(large.0, disabled.0 + 1);
     assert!(large.1 - disabled.1 <= size_of::<[usize; 8]>());
 }
+
+#[test]
+fn text_limits_and_absolute_reservations_are_order_independent() {
+    use mirui::text::{TextLayoutCapacity, TextLayoutError, TextLayoutLimits};
+    let one = TextLayoutCapacity {
+        layout_slots: 1,
+        ..Default::default()
+    };
+    let low = TextLayoutLimits::HOST.with_cache_bytes(0);
+    for config in [
+        AppConfig::default()
+            .with_text_layout_limits(low)
+            .with_text_layout_capacity(one),
+        AppConfig::default()
+            .with_text_layout_capacity(one)
+            .with_text_layout_limits(low),
+    ] {
+        let build = |config| {
+            App::builder(FramebufSurface::headless(16, 16))
+                .with_config(config)
+                .try_build()
+        };
+        assert!(matches!(
+            build(config),
+            Err(AppConfigError::Text(TextLayoutError::CacheBudget {
+                budget: 0,
+                ..
+            }))
+        ));
+        let mut app = build(config.with_text_layout_limits(TextLayoutLimits::HOST)).unwrap();
+        assert_eq!(
+            app.require_text_layout_capacity(one).err(),
+            Some(TextLayoutError::ConfigurationConflict)
+        );
+    }
+}

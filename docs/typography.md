@@ -69,12 +69,15 @@ The bounded write covers storage and formatting performed by `Text`; an expressi
 
 ## Reserve bounded layout storage
 
-`App::with_text_layout_capacity` prepares text-cache storage before the first layout pass. Set `TextLayoutLimits` first when the default byte budget is unsuitable. The returned error leaves the previous cache installed; calls after text layout has started return `TextLayoutError::InUse`. `App::try_with_text_layout_limits` can also change limits after reservation and before layout while preserving the declared capacity; an incompatible limit returns an error without replacing the cache. The existing fluent `with_text_layout_limits` reports that error by panicking rather than silently removing the bound.
+Use `AppConfig::with_text_layout_capacity` for an absolute reservation. The builder checks it against the final `TextLayoutLimits`, so the two settings can appear in either order. `try_build()` returns `AppConfigError::Text` if the reservation fails. Omitting the reservation allows the cache to grow as needed within the limits.
+
+To adjust limits on a running app, use `app.set_text_layout_limits(limits)?`. This preserves the declared capacity. Once a bounded cache is in use, attempts to replace it return `TextLayoutError::InUse`. A failed change leaves the active cache intact.
 
 ```rust
-use mirui::text::{TextLayoutCapacity, WorkspaceCapacity};
+use mirui::app::{App, AppConfig};
+use mirui::text::{TextLayoutCapacity, TextLayoutLimits, WorkspaceCapacity};
 
-app.with_text_layout_capacity(TextLayoutCapacity {
+let capacity = TextLayoutCapacity {
     layout_slots: 4,
     measurements: 4,
     lines: 16,
@@ -87,7 +90,11 @@ app.with_text_layout_capacity(TextLayoutCapacity {
         scratch_glyphs: 32,
         lines: 16,
     },
-})?;
+};
+let config = AppConfig::default()
+    .with_text_layout_limits(TextLayoutLimits::EMBEDDED)
+    .with_text_layout_capacity(capacity);
+let mut app = App::builder(surface).with_config(config).try_build()?;
 ```
 
 `layout_slots` covers retained layout handles and their generation storage. The line, run, glyph, and caret capacities cover all retained paragraphs plus one paragraph's temporary output; they are aggregate counts, unlike the per-paragraph limits in `TextLayoutLimits`. `workspace` bounds private shaping buffers. The reservation checks actual retained vector capacities and the workspace against `TextLayoutLimits::cache_bytes`. Later requests above the declared capacities fail explicitly instead of growing those buffers. Other renderer and font caches have separate storage.
@@ -100,7 +107,7 @@ app.require_text_layout_capacity(module_text_capacity)?;
 app.prepare_text_layout()?;
 ```
 
-Registration does not replace the cache. Preparation checks the combined request against the active byte budget and leaves the previous cache intact on failure. Calls after layout starts and mixing additive requirements with `with_text_layout_capacity` return an error rather than discarding another module's reservation. `App::render()` and `App::render_dirty()` also prepare a pending requirement before layout; a failure returns `RenderError::TextPreparation`, with its cause available through `App::last_text_layout_preparation_error()`. Applications that control startup should call `prepare_text_layout` explicitly to report failures before entering the frame loop. Without an opt-in requirement, text layout keeps its existing on-demand behavior.
+Registration does not replace the cache. Preparation checks the combined request against the active byte budget and leaves the previous cache intact on failure. Calls after layout starts and mixing additive requirements with `AppConfig::with_text_layout_capacity` return an error rather than discarding another module's reservation. `App::render()` and `App::render_dirty()` also prepare a pending requirement before layout; a failure returns `RenderError::TextPreparation`, with its cause available through `App::last_text_layout_preparation_error()`. Applications that control startup should call `prepare_text_layout` explicitly to report failures before entering the frame loop. Without an opt-in requirement, text layout keeps its existing on-demand behavior.
 
 On Web Canvas, a demo can provide an untransformed, 1× per-run ink-extent hint during setup:
 

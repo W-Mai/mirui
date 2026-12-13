@@ -380,22 +380,17 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .invalidate_query_dependency::<crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle>();
     }
 
-    /// Configure text limits while preserving any bounded text reservation.
+    /// Reconfigure a running app's text cache and invalidate cached layouts.
     ///
-    /// Panics if the new limits cannot hold a bounded reservation or if that
-    /// cache has already been used. Use [`Self::try_with_text_layout_limits`]
-    /// when either case should be handled as an error.
-    pub fn with_text_layout_limits(&mut self, limits: crate::text::TextLayoutLimits) -> &mut Self {
-        self.try_with_text_layout_limits(limits)
-            .expect("text layout limits cannot replace the bounded cache")
-    }
-
-    /// Configure text limits without discarding an existing bounded reservation.
-    /// A failed replacement leaves the active cache unchanged.
-    pub fn try_with_text_layout_limits(
+    /// A bounded reservation is preserved and cannot be changed once used.
+    /// Failure leaves the existing cache and pending tree requirements intact.
+    /// After a failed tree reservation, increase the byte limit here and call
+    /// [`Self::prepare_text_layout`] again. Set startup limits with
+    /// [`AppConfig::with_text_layout_limits`].
+    pub fn set_text_layout_limits(
         &mut self,
         limits: crate::text::TextLayoutLimits,
-    ) -> Result<&mut Self, crate::text::TextLayoutError> {
+    ) -> Result<(), crate::text::TextLayoutError> {
         let bounded = {
             let resource = self
                 .world
@@ -427,43 +422,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             .invalidate_query_dependency::<crate::text::TextLayoutHandle>();
         self.world
             .invalidate_query_dependency::<crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle>();
-        Ok(self)
-    }
-
-    /// Reserve bounded text-layout storage before the first layout pass.
-    /// Existing text layouts are left intact if reservation fails.
-    pub fn with_text_layout_capacity(
-        &mut self,
-        capacity: crate::text::TextLayoutCapacity,
-    ) -> Result<&mut Self, crate::text::TextLayoutError> {
-        if self.text_layout_started {
-            return Err(crate::text::TextLayoutError::InUse);
-        }
-        let limits = {
-            let resource = self
-                .world
-                .resource::<Outputs<TextGeometry>>()
-                .expect("the app owns a text-layout cache");
-            let storage = resource.storage();
-            let cache = &storage.layouts;
-            if cache.is_in_use() {
-                return Err(crate::text::TextLayoutError::InUse);
-            }
-            if matches!(
-                self.text_layout_reservation,
-                TextLayoutReservation::Pending(_) | TextLayoutReservation::Prepared
-            ) {
-                return Err(crate::text::TextLayoutError::ConfigurationConflict);
-            }
-            cache.limits()
-        };
-        let cache = crate::text::layout::TextLayoutCache::try_new_bounded(limits, capacity)?;
-        self.world
-            .resource::<Outputs<TextGeometry>>()
-            .expect("the app owns a text-layout cache")
-            .replace_text_layouts(cache);
-        self.text_layout_reservation = TextLayoutReservation::Absolute;
-        Ok(self)
+        Ok(())
     }
 
     /// Add one tree's text storage requirement before the first layout pass.

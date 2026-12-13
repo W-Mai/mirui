@@ -197,8 +197,14 @@ fn default_event_storage_routes_controls_through_real_setup() {
 
 #[test]
 fn declared_text_layout_capacity_covers_page_switches() {
-    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED);
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(
+        VIEWPORT.0, VIEWPORT.1,
+    ))
+    .with_config(
+        crate::app::AppConfig::default()
+            .with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED),
+    )
+    .build();
     #[cfg(feature = "audio")]
     app.add_plugin(crate::app::plugins::AudioPlugin::new(
         crate::audio::SilentAudioSink::default(),
@@ -1138,8 +1144,14 @@ fn scene_card_tap_loads_selected_preset() {
 
 #[test]
 fn toasts_replace_the_status_line_and_fit_the_embedded_layout() {
-    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
-    app.with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED);
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(
+        VIEWPORT.0, VIEWPORT.1,
+    ))
+    .with_config(
+        crate::app::AppConfig::default()
+            .with_text_layout_limits(crate::text::TextLayoutLimits::EMBEDDED),
+    )
+    .build();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
     app.prepare_text_layout().unwrap();

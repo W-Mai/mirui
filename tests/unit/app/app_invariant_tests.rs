@@ -942,7 +942,8 @@ fn text_requirement_overflow_and_failed_preparation_are_atomic() {
         TextLayoutReservation::Pending(first)
     );
 
-    app.with_text_layout_limits(crate::text::TextLayoutLimits::HOST.with_cache_bytes(1024));
+    app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST.with_cache_bytes(1024))
+        .unwrap();
     assert_eq!(
         app.text_layout_reservation,
         TextLayoutReservation::Pending(first)
@@ -1004,7 +1005,8 @@ fn text_requirement_overflow_and_failed_preparation_are_atomic() {
         TextLayoutReservation::Pending(first)
     );
 
-    app.with_text_layout_limits(crate::text::TextLayoutLimits::HOST);
+    app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+        .unwrap();
     app.prepare_text_layout().unwrap();
     assert_eq!(app.last_text_layout_preparation_error(), None);
     assert!(!crate::input::event::hit_test::preparation_blocked(
@@ -1020,7 +1022,7 @@ fn text_requirement_overflow_and_failed_preparation_are_atomic() {
         Some(first)
     );
     assert!(matches!(
-        app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST.with_cache_bytes(1024)),
+        app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST.with_cache_bytes(1024)),
         Err(crate::text::TextLayoutError::CacheBudget { .. })
     ));
     assert_eq!(
@@ -1037,10 +1039,15 @@ fn text_requirement_overflow_and_failed_preparation_are_atomic() {
 
 #[test]
 fn text_absolute_capacity_and_requirements_cannot_be_mixed() {
-    let mut app = App::headless(64, 32);
     let capacity = text_capacity(4, 24);
-    app.with_text_layout_capacity(capacity).unwrap();
-    app.with_text_layout_capacity(capacity).unwrap();
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(64, 32))
+        .with_config(
+            AppConfig::default()
+                .with_text_layout_capacity(capacity)
+                .with_text_layout_capacity(capacity),
+        )
+        .build();
+    assert_eq!(app.text_layout_reservation, TextLayoutReservation::Absolute);
     assert_eq!(
         app.require_text_layout_capacity(capacity).err(),
         Some(crate::text::TextLayoutError::ConfigurationConflict)
@@ -1048,17 +1055,13 @@ fn text_absolute_capacity_and_requirements_cannot_be_mixed() {
     let mut required = App::headless(64, 32);
     required.require_text_layout_capacity(capacity).unwrap();
     assert_eq!(
-        required.with_text_layout_capacity(capacity).err(),
-        Some(crate::text::TextLayoutError::ConfigurationConflict)
-    );
-    assert_eq!(
         required.text_layout_reservation,
         TextLayoutReservation::Pending(capacity)
     );
     required.prepare_text_layout().unwrap();
     assert_eq!(
-        required.with_text_layout_capacity(capacity).err(),
-        Some(crate::text::TextLayoutError::ConfigurationConflict)
+        required.text_layout_reservation,
+        TextLayoutReservation::Prepared
     );
     assert_eq!(
         required.require_text_layout_capacity(capacity).err(),
@@ -1068,7 +1071,7 @@ fn text_absolute_capacity_and_requirements_cannot_be_mixed() {
     app.world.insert(root, crate::ui::dirty::Dirty);
     app.render().unwrap();
     assert_eq!(
-        app.with_text_layout_capacity(capacity).err(),
+        app.require_text_layout_capacity(capacity).err(),
         Some(crate::text::TextLayoutError::InUse)
     );
 }
@@ -1078,14 +1081,15 @@ fn text_requirement_cannot_follow_unbounded_layout_even_after_limit_replacement(
     let mut app = App::headless(64, 32);
     app.spawn_root().id();
     app.render().unwrap();
-    app.with_text_layout_limits(crate::text::TextLayoutLimits::HOST);
+    app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+        .unwrap();
     assert_eq!(
         app.require_text_layout_capacity(text_capacity(4, 24)).err(),
         Some(crate::text::TextLayoutError::InUse)
     );
     assert_eq!(
-        app.with_text_layout_capacity(text_capacity(4, 24)).err(),
-        Some(crate::text::TextLayoutError::InUse)
+        app.text_layout_reservation,
+        TextLayoutReservation::Unspecified
     );
 }
 
@@ -1104,10 +1108,13 @@ fn layout_limit_replacement_resets_path_frames_only_after_success() {
     }
 
     for bounded in [false, true] {
-        let mut app = App::headless(64, 32);
+        let mut config = AppConfig::default();
         if bounded {
-            app.with_text_layout_capacity(text_capacity(2, 8)).unwrap();
+            config = config.with_text_layout_capacity(text_capacity(2, 8));
         }
+        let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(64, 32))
+            .with_config(config)
+            .build();
         let mut baseline = crate::render::path::Path::new();
         baseline
             .move_to(crate::types::Point::new(0, 16))
@@ -1128,13 +1135,13 @@ fn layout_limit_replacement_resets_path_frames_only_after_success() {
 
         if bounded {
             assert_eq!(
-                app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+                app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
                     .err(),
                 Some(crate::text::TextLayoutError::InUse)
             );
             assert_eq!(frame_counts(&app.world, key), (Some(1), Some(2)));
         } else {
-            app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+            app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
                 .unwrap();
             assert_eq!(frame_counts(&app.world, key), (None, None));
             app.world
@@ -1183,7 +1190,7 @@ fn input_layout_is_prepared_after_cache_replacement_without_manual_invalidation(
     let handle = app.world.get::<TextEditingLayoutHandle>(input).unwrap().0;
     assert_eq!(glyph_count(&app.world, handle), Some(3));
 
-    app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+    app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
         .unwrap();
     assert_eq!(glyph_count(&app.world, handle), None);
     app.render_dirty().unwrap();
@@ -1292,7 +1299,7 @@ fn pending_text_requirement_cannot_discard_a_low_level_layout() {
     crate::ui::render_system::try_update_layout(&mut app.world, root, &app.backend.viewport())
         .unwrap();
     assert_eq!(
-        app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+        app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
             .err(),
         Some(crate::text::TextLayoutError::InUse)
     );
@@ -1359,11 +1366,14 @@ fn zero_text_requirement_is_bounded_and_rejects_later_text() {
 
 #[test]
 fn text_limit_failure_keeps_the_last_frame_and_recovers_in_full_and_dirty_render() {
-    let mut app = App::headless(48, 24);
-    app.with_text_layout_limits(crate::text::TextLayoutLimits {
-        text_bytes: 2,
-        ..crate::text::TextLayoutLimits::HOST
-    });
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(48, 24))
+        .with_config(crate::app::AppConfig::default().with_text_layout_limits(
+            crate::text::TextLayoutLimits {
+                text_bytes: 2,
+                ..crate::text::TextLayoutLimits::HOST
+            },
+        ))
+        .build();
     let root = app.spawn_root().id();
     let label = WidgetBuilder::new(&mut app.world)
         .layout(LayoutStyle {
@@ -1488,12 +1498,15 @@ fn text_limit_failure_keeps_the_last_frame_and_recovers_in_full_and_dirty_render
 
 #[test]
 fn dirty_queries_distinguish_idle_damage_and_layout_failure() {
-    let mut app = App::headless(48, 24);
+    let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(48, 24))
+        .with_config(crate::app::AppConfig::default().with_text_layout_limits(
+            crate::text::TextLayoutLimits {
+                text_bytes: 2,
+                ..crate::text::TextLayoutLimits::HOST
+            },
+        ))
+        .build();
     assert_eq!(app.dirty_region(), Ok(None));
-    app.with_text_layout_limits(crate::text::TextLayoutLimits {
-        text_bytes: 2,
-        ..crate::text::TextLayoutLimits::HOST
-    });
     let root = app.spawn_root().id();
     let label = WidgetBuilder::new(&mut app.world)
         .layout(LayoutStyle {
@@ -1598,9 +1611,10 @@ fn text_layout_budget_failure_reports_the_layout_stage_and_recovers() {
         .storage()
         .layouts
         .resident_bytes();
-    app.with_text_layout_limits(
+    app.set_text_layout_limits(
         crate::text::TextLayoutLimits::HOST.with_cache_bytes(measure_budget),
-    );
+    )
+    .unwrap();
 
     assert_eq!(app.render(), Err(crate::render::RenderError::TextLayout));
     let failure = app.last_text_layout_failure().unwrap();
@@ -1611,7 +1625,8 @@ fn text_layout_budget_failure_reports_the_layout_stage_and_recovers() {
         TextLayoutFailureKind::Text(crate::text::TextLayoutError::CacheBudget { .. })
     ));
 
-    app.with_text_layout_limits(crate::text::TextLayoutLimits::HOST);
+    app.set_text_layout_limits(crate::text::TextLayoutLimits::HOST)
+        .unwrap();
     app.render().unwrap();
     assert_eq!(app.last_text_layout_failure(), None);
 }

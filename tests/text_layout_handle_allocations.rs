@@ -1,9 +1,10 @@
-use mirui::app::App;
+use mirui::app::{App, AppConfig};
 use mirui::core::model::SharedValue;
 use mirui::core::reactive::flush_signal_dirty;
 use mirui::input::event::hit_test::hit_test;
 use mirui::model;
 use mirui::surface::FramebufferAccess;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::text::{TextLayoutCapacity, WorkspaceCapacity};
 use mirui::types::Color;
 use mirui::ui;
@@ -28,8 +29,7 @@ impl Mode {
 
 #[test]
 fn retained_text_branch_switch_reuses_prepared_handle_storage() {
-    let mut app = App::headless(128, 128);
-    app.with_text_layout_capacity(TextLayoutCapacity {
+    let capacity = TextLayoutCapacity {
         layout_slots: 6,
         measurements: 6,
         lines: 24,
@@ -42,8 +42,10 @@ fn retained_text_branch_switch_reuses_prepared_handle_storage() {
             scratch_glyphs: 32,
             lines: 16,
         },
-    })
-    .unwrap();
+    };
+    let mut app = App::builder(FramebufSurface::headless(128, 128))
+        .with_config(AppConfig::default().with_text_layout_capacity(capacity))
+        .build();
     let root = app.spawn_root().id();
     let mode = app.add_model(Mode { deep: false }).finish();
     let branch = mode.share();
