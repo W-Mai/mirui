@@ -515,7 +515,9 @@ fn automatic_output_production_preserves_both_concrete_engine_routes() {
         device: Rc::new(()),
         screen: [0; 4],
     };
-    let mut app = mirui::app::App::with_factory(surface, NativeFactory::default());
+    let mut app = mirui::app::App::builder(surface)
+        .with_factory(NativeFactory::default())
+        .build();
     app.with_offscreen_pool_budget(1024)
         .with_widget(output_paint::view());
     let root = app.spawn_root().id();

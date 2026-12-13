@@ -139,7 +139,7 @@ let layout = PlaneLayout::packed(640, 480, ColorFormat::RGBA8888).unwrap();
 let factory = SdlGpuFactory::new().with_projective_fallback(
     ProjectiveFallback::new(vec![0; layout.required_bytes()])
 );
-// Pass factory to App::with_factory(surface, factory).
+// Pass factory to App::builder(surface).with_factory(factory).build().
 ```
 
 This example reserves one 1,228,800-byte workspace at setup for a packed 640×480 RGBA target. Use the largest intended physical paint footprint, including output scale and overflow; resized or larger targets can select software production when this fixed capacity is insufficient. Configure `App::with_offscreen_pool_budget` separately for simultaneously live output slots and source-read reservations. A larger output pool alone does not supply SDL destination workspace. Inspect `sdl.target.workspace` and `output.target` decisions to distinguish these two capacity checks.

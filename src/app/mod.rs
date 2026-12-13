@@ -1,3 +1,5 @@
+mod config;
+pub use config::{AppBuilder, AppConfig, AppConfigError};
 mod frame;
 pub mod lifecycle;
 #[cfg(all(feature = "wgpu", any(target_os = "android", target_os = "ios")))]
@@ -203,7 +205,7 @@ fn clear_hidden_root(
 }
 
 /// Main application entry point — ties World + Surface + Renderer factory together
-pub struct App<B: Surface, F: RendererFactory<B> = SwRendererFactory> {
+pub struct App<B: Surface, F = SwRendererFactory> {
     pub world: World,
     defaults: DefaultSystems,
     sim_timeline_registered: bool,
@@ -235,7 +237,7 @@ pub struct App<B: Surface, F: RendererFactory<B> = SwRendererFactory> {
 
 impl<B: FramebufferAccess> App<B, SwRendererFactory> {
     pub fn new(backend: B) -> Self {
-        Self::with_factory(backend, SwRendererFactory::new())
+        Self::builder(backend).build()
     }
 }
 
@@ -245,9 +247,8 @@ impl App<crate::surface::framebuf::FramebufSurface<HeadlessFlush>, SwRendererFac
     /// In-memory `App` for tests and snapshots. No-op flush, no
     /// event source.
     pub fn headless(width: u16, height: u16) -> Self {
-        let cb: HeadlessFlush = |_buf, _area| {};
-        Self::new(crate::surface::framebuf::FramebufSurface::new(
-            width, height, cb,
+        Self::new(crate::surface::framebuf::FramebufSurface::headless(
+            width, height,
         ))
     }
 
@@ -371,68 +372,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
-    pub fn with_factory(backend: B, factory: F) -> Self {
-        #[cfg(feature = "std")]
-        install_default_log_sink_once();
-        let mut world = World::new();
-        world.insert_resource(crate::anim::MotionPolicy::default());
-        world.insert_resource(alloc::rc::Rc::new(crate::core::reactive::PaintWake::new()));
-        crate::input::event::hit_test::prepare_geometry_tracking(&mut world);
-        world.insert_resource(PointerCursor::default());
-        world.insert_resource(GestureSystem::default());
-        world.insert_resource(MultiTapTracker::new());
-        world.insert_resource(FocusState::default());
-        let info = backend.display_info();
-        world.insert_resource(info);
-        world.insert_resource(backend.safe_area_insets());
-        world.insert_resource(ViewRegistry::base());
-        world.insert_resource(ThemeCatalog::default());
-        world.insert_resource(Theme::default());
-        world.insert_resource(crate::render::font::default_font_manager());
-        world.insert_resource(Outputs::<TextGeometry>::new_text(
-            crate::text::TextLayoutLimits::default(),
-        ));
-        world.insert_resource(crate::render::path::PathStore::default());
-        world.insert_resource(crate::core::i18n::I18n::default());
-        world.insert_resource(Outputs::<WidgetTexture>::with_budget(0));
-        world.insert_resource(crate::ui::IdMap::new());
-        world.insert_resource(crate::ui::dirty::ExactDirtyRegions::default());
-        world.insert_resource(RenderViewport(backend.viewport()));
-        world.insert_resource(crate::ui::render_system::LastDirtyRegions(
-            DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
-        ));
-        crate::input::event::runtime::initialize(&mut world);
-        Self {
-            world,
-            defaults: DefaultSystems::default(),
-            sim_timeline_registered: false,
-            backend,
-            factory,
-            root: None,
-            systems: SystemScheduler::new(),
-            plugins: Vec::new(),
-            #[cfg(feature = "perf")]
-            perf: None,
-            dirty_plan: DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
-            timing: timing::OperationTiming::default(),
-            needs_full_redraw: true,
-            resource_wait_revision: None,
-            painted_root_hidden: false,
-            suspended: false,
-            started: false,
-            host_focus: None,
-            host_visibility: None,
-            quitting: false,
-            text_layout_started: false,
-            dirty_reserved_slots: 0,
-            dirty_reserved_live_entities: 0,
-            text_layout_reservation: TextLayoutReservation::Unspecified,
-            text_layout_preparation_error: None,
-            text_raster_scratch_extent: None,
-            text_raster_scratch_preparation_error: None,
-        }
-    }
-
     /// Replace the active [`Theme`]. Defaults to [`Theme::dark`].
     pub fn with_theme(&mut self, theme: Theme) -> &mut Self {
         crate::ui::theme::set_theme(&mut self.world, theme)
@@ -440,17 +379,15 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self
     }
 
-    /// The default manager falls back to the bundled 8x8 bitmap for any
-    /// unregistered token; passing a custom manager replaces it.
-    ///
-    /// Replacement invalidates Text and TextInput layouts. Editing an installed manager directly does not automatically schedule layout or drawing.
-    pub fn with_fonts(&mut self, fonts: crate::render::font::FontManager) -> &mut Self {
+    /// Replace the running app's font manager and invalidate Text and TextInput layouts.
+    /// Use [`AppBuilder::with_fonts`] for the initial manager. Editing an installed
+    /// manager directly does not automatically schedule layout or drawing.
+    pub fn set_fonts(&mut self, fonts: crate::render::font::FontManager) {
         self.world.insert_resource(fonts);
         self.world
             .invalidate_query_dependency::<crate::text::TextLayoutHandle>();
         self.world
             .invalidate_query_dependency::<crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle>();
-        self
     }
 
     /// Configure text limits while preserving any bounded text reservation.
@@ -683,20 +620,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     pub fn last_text_content_failure(&self) -> Option<TextContentFailure> {
         self.text_content_failure(true)
             .or_else(|| self.text_content_failure(false))
-    }
-
-    /// Set the maximum number of live paths while the registry is empty. Retired slot generations remain allocated so removed IDs cannot resolve new paths.
-    pub fn with_path_capacity(
-        &mut self,
-        capacity: usize,
-    ) -> Result<&mut Self, crate::render::path::PathStoreError> {
-        if let Some(store) = self.world.resource_mut::<crate::render::path::PathStore>() {
-            store.set_capacity_if_empty(capacity)?;
-        } else {
-            self.world
-                .insert_resource(crate::render::path::PathStore::new(capacity)?);
-        }
-        Ok(self)
     }
 
     pub fn paths(&mut self) -> crate::text::PathAccess<'_> {

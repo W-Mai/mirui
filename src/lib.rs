@@ -332,7 +332,9 @@ pub mod prelude {
         Animatable, AnimatedValue, BOUNCY, INTERACTIVE, MotionPolicy, Presence, PresencePhase,
         SMOOTH, SNAPPY, Transition, with_transition, without_animation,
     };
-    pub use crate::app::{App, EventCapacity, RendererFactory, Setup};
+    pub use crate::app::{
+        App, AppBuilder, AppConfig, AppConfigError, EventCapacity, RendererFactory, Setup,
+    };
     pub use crate::core::reactive::{Computed, Effect, Signal};
     pub use crate::ecs::{CommandCapacity, Component, Entity, IntoBundle, MonoClock};
     pub use crate::input::event::contract::{Event, EventKey};

@@ -51,7 +51,7 @@ pub(super) fn run() {
             let factory = SdlGpuFactory::new().with_projective_fallback(
                 mirui::render::ProjectiveFallback::new(vec![0; 2 * 1024 * 1024]),
             );
-            collect(App::with_factory(surface, factory), frames);
+            collect(App::builder(surface).with_factory(factory).build(), frames);
         }
         _ => panic!("use --glass-sw, --glass-sdl or --glass-sdl-gpu [frames]"),
     }

@@ -391,7 +391,7 @@ mod backend {
         backend: ActiveSurface,
         factory: ActiveFactory,
     ) -> App<ActiveSurface, ActiveFactory> {
-        let mut app = App::with_factory(backend, factory);
+        let mut app = App::builder(backend).with_factory(factory).build();
         app.with_default_systems();
         app
     }
@@ -445,7 +445,7 @@ mod backend {
     pub fn build_app(title: &str, w: u16, h: u16) -> App<ActiveSurface, ActiveFactory> {
         let backend = WgpuSurface::new(title, w, h).expect("WGPU surface initialization");
         let factory = WgpuRendererFactory::new().with_target_edit_budget(DEMO_TARGET_EDIT_BYTES);
-        let mut app = App::with_factory(backend, factory);
+        let mut app = App::builder(backend).with_factory(factory).build();
         app.with_default_systems();
         app
     }
@@ -471,7 +471,7 @@ mod backend {
         let backend = SdlGpuSurface::new(title, w, h).expect("SDL GPU surface");
         let factory = SdlGpuFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]));
-        let mut app = App::with_factory(backend, factory);
+        let mut app = App::builder(backend).with_factory(factory).build();
         app.with_default_systems();
         app
     }
@@ -529,7 +529,9 @@ mod backend {
             ..linux::LinuxConfig::default()
         })
         .expect("open /dev/fb0");
-        let mut app = App::with_factory(backend, SwRendererFactory::new());
+        let mut app = App::builder(backend)
+            .with_factory(SwRendererFactory::new())
+            .build();
         app.with_default_systems();
         app
     }
@@ -584,7 +586,9 @@ mod backend {
             ..linux::LinuxDrmConfig::default()
         })
         .expect("open DRM card");
-        let mut app = App::with_factory(backend, SwRendererFactory::new());
+        let mut app = App::builder(backend)
+            .with_factory(SwRendererFactory::new())
+            .build();
         app.with_default_systems();
         app
     }

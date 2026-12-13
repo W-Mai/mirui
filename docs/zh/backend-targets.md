@@ -139,7 +139,7 @@ let layout = PlaneLayout::packed(640, 480, ColorFormat::RGBA8888).unwrap();
 let factory = SdlGpuFactory::new().with_projective_fallback(
     ProjectiveFallback::new(vec![0; layout.required_bytes()])
 );
-// 将 factory 传给 App::with_factory(surface, factory)。
+// 将 factory 传给 App::builder(surface).with_factory(factory).build()。
 ```
 
 上例在初始化时为 `640×480` 紧凑 RGBA 目标预留了 `1,228,800` 字节工作区。请按预期最大的物理绘制足迹（含输出缩放比与溢出）设置容量；若窗口缩放或目标更大导致该固定容量不足，系统会自动回退到软件生产。同时并发存活的离屏槽位与源回读预留需通过 `App::with_offscreen_pool_budget` 单独配置，调大输出池本身不会补足 SDL 目标工作区。可通过 `sdl.target.workspace` 与 `output.target` 追踪决策区分这两项容量检查。

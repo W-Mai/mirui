@@ -19,7 +19,9 @@ fn count_tap(count: res!(mut TapCount)) -> bool {
 #[test]
 fn fractional_scale_input_uses_the_layout_logical_size() {
     let surface = QueuedSurface::new(128, 277, Fixed::from_f32(3.25));
-    let mut app = App::with_factory(surface, SwRendererFactory::new());
+    let mut app = App::builder(surface)
+        .with_factory(SwRendererFactory::new())
+        .build();
     app.with_default_systems();
     app.world.insert_resource(TapCount::default());
     let root = app.spawn_root().id();

@@ -1,0 +1,182 @@
+//! Construction-time app policies and resources.
+
+use super::*;
+use crate::anim::MotionPolicy;
+use crate::render::font::FontManager;
+use crate::render::path::{PathStore, PathStoreError};
+
+/// Initial resource limits and policies. Apply overrides to a single
+/// configuration, then pass it to [`AppBuilder::with_config`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub struct AppConfig {
+    path_capacity: usize,
+    motion_policy: MotionPolicy,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            path_capacity: crate::render::path::store::DEFAULT_CAPACITY,
+            motion_policy: MotionPolicy::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Maximum number of simultaneously live paths. Slots grow on demand.
+    /// Set this to zero to prevent dynamic registration of paths.
+    pub const fn with_path_capacity(mut self, capacity: usize) -> Self {
+        self.path_capacity = capacity;
+        self
+    }
+
+    /// Initial motion policy. [`App::set_motion_policy`] also updates live animations.
+    pub const fn with_motion_policy(mut self, policy: MotionPolicy) -> Self {
+        self.motion_policy = policy;
+        self
+    }
+}
+
+/// A rejected resource declaration or failed bounded reservation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppConfigError {
+    Path(PathStoreError),
+}
+
+/// Assemble an application before constructing its world and resources.
+/// The final renderer factory must support the supplied surface.
+#[must_use = "call build or try_build to construct the app"]
+pub struct AppBuilder<B: Surface, F = SwRendererFactory> {
+    backend: B,
+    factory: F,
+    config: AppConfig,
+    fonts: Option<FontManager>,
+}
+
+impl<B: Surface> App<B> {
+    /// Choose initial settings, fonts, or a renderer for this surface.
+    ///
+    /// ```
+    /// use mirui::prelude::*;
+    /// use mirui::surface::framebuf::FramebufSurface;
+    ///
+    /// let app = App::builder(FramebufSurface::headless(128, 64))
+    ///     .with_config(AppConfig::default().with_path_capacity(8))
+    ///     .try_build().unwrap();
+    /// ```
+    pub fn builder(backend: B) -> AppBuilder<B> {
+        AppBuilder {
+            backend,
+            factory: SwRendererFactory::new(),
+            config: AppConfig::default(),
+            fonts: None,
+        }
+    }
+}
+
+impl<B: Surface, F> AppBuilder<B, F> {
+    /// Select the renderer. The factory and surface are checked together at build time.
+    pub fn with_factory<G>(self, factory: G) -> AppBuilder<B, G> {
+        AppBuilder {
+            backend: self.backend,
+            factory,
+            config: self.config,
+            fonts: self.fonts,
+        }
+    }
+
+    /// Supply the entire initial configuration.
+    pub fn with_config(mut self, config: AppConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    /// Supply a font manager including its own fallback and cache budget.
+    /// Omitting this uses the embedded bitmap font. To change the manager
+    /// on a running app, use [`App::set_fonts`].
+    pub fn with_fonts(mut self, fonts: FontManager) -> Self {
+        self.fonts = Some(fonts);
+        self
+    }
+}
+
+impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
+    /// Construct the app.
+    ///
+    /// # Panics
+    /// Panics if [`Self::try_build`] rejects the configuration.
+    pub fn build(self) -> App<B, F> {
+        self.try_build().expect("invalid app configuration")
+    }
+
+    /// Validate resource declarations and construct the app with its final settings.
+    pub fn try_build(self) -> Result<App<B, F>, AppConfigError> {
+        let Self {
+            backend,
+            factory,
+            config,
+            fonts,
+        } = self;
+        let paths = PathStore::new(config.path_capacity).map_err(AppConfigError::Path)?;
+        #[cfg(feature = "std")]
+        install_default_log_sink_once();
+        let mut world = World::new();
+        world.insert_resource(config.motion_policy);
+        world.insert_resource(alloc::rc::Rc::new(crate::core::reactive::PaintWake::new()));
+        crate::input::event::hit_test::prepare_geometry_tracking(&mut world);
+        world.insert_resource(PointerCursor::default());
+        world.insert_resource(GestureSystem::default());
+        world.insert_resource(MultiTapTracker::new());
+        world.insert_resource(FocusState::default());
+        let info = backend.display_info();
+        world.insert_resource(info);
+        world.insert_resource(backend.safe_area_insets());
+        world.insert_resource(ViewRegistry::base());
+        world.insert_resource(ThemeCatalog::default());
+        world.insert_resource(Theme::default());
+        world.insert_resource(fonts.unwrap_or_else(crate::render::font::default_font_manager));
+        world.insert_resource(Outputs::<TextGeometry>::new_text(
+            crate::text::TextLayoutLimits::default(),
+        ));
+        world.insert_resource(paths);
+        world.insert_resource(crate::core::i18n::I18n::default());
+        world.insert_resource(Outputs::<WidgetTexture>::with_budget(0));
+        world.insert_resource(crate::ui::IdMap::new());
+        world.insert_resource(crate::ui::dirty::ExactDirtyRegions::default());
+        world.insert_resource(RenderViewport(backend.viewport()));
+        world.insert_resource(crate::ui::render_system::LastDirtyRegions(
+            DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
+        ));
+        crate::input::event::runtime::initialize(&mut world);
+        Ok(App {
+            world,
+            defaults: DefaultSystems::default(),
+            sim_timeline_registered: false,
+            backend,
+            factory,
+            root: None,
+            systems: SystemScheduler::new(),
+            plugins: Vec::new(),
+            #[cfg(feature = "perf")]
+            perf: None,
+            dirty_plan: DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
+            timing: timing::OperationTiming::default(),
+            needs_full_redraw: true,
+            resource_wait_revision: None,
+            painted_root_hidden: false,
+            suspended: false,
+            started: false,
+            host_focus: None,
+            host_visibility: None,
+            quitting: false,
+            text_layout_started: false,
+            dirty_reserved_slots: 0,
+            dirty_reserved_live_entities: 0,
+            text_layout_reservation: TextLayoutReservation::Unspecified,
+            text_layout_preparation_error: None,
+            text_raster_scratch_extent: None,
+            text_raster_scratch_preparation_error: None,
+        })
+    }
+}

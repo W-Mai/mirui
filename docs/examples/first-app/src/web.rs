@@ -58,7 +58,9 @@ impl Tutorial {
         //~focus-start:ch7
         //~add-start:ch7
         let surface = WebCanvasSurface::new(canvas);
-        let mut app = App::with_factory(surface, WebCanvasRendererFactory::new());
+        let mut app = App::builder(surface)
+            .with_factory(WebCanvasRendererFactory::new())
+            .build();
         app.set_theme(if dark { "dark" } else { "light" })
             .map_err(|error| JsError::new(&format!("{error:?}")))?;
         let storage = if persist && chapter.has_storage() {
@@ -87,7 +89,7 @@ impl Tutorial {
         let surface = WebCanvasSurface::new(canvas);
         let factory = WebCanvasRendererFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
-        let mut app = App::with_factory(surface, factory);
+        let mut app = App::builder(surface).with_factory(factory).build();
         app.set_theme(if dark { "dark" } else { "light" })
             .map_err(|error| JsError::new(&format!("{error:?}")))?;
         let storage = if recipe.needs_storage() {

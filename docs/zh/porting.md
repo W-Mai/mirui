@@ -260,7 +260,7 @@ app.render().unwrap();
 ### 仿射软件渲染 {#affine-software-rendering}
 
 `App::new(surface)` 默认支持软件投影。只绘制二维内容的设备可从 `mirui::render` 引入
-`SwRendererFactory`，使用 `App::with_factory(surface, SwRendererFactory::affine())`。
+`SwRendererFactory`，使用 `App::builder(surface).with_factory(SwRendererFactory::affine()).build()`。
 旋转、缩放、平移和显式四边形仍然可用。如果 `DrawRequest::projective` 为非单位矩阵，
 仿射渲染器会在路由时返回 `RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`。
 
@@ -744,7 +744,7 @@ compose_backend! {
 }
 ```
 
-构造应用时调用 `App::with_factory(surface, Dma2dFactory::default())`（或自定义的 `VgLiteFactory`）即可启用混合加速管线。如果目标平台是拥有独立显存纹理的完整 GPU 后端，请直接实现 `Renderer` 与 `BackendTarget`（详见[各平台渲染目标存储](backend-targets.md)与[混合后端与软件回退](backend-fallback.md)）。
+构造应用时调用 `App::builder(surface).with_factory(Dma2dFactory::default()).build()`（或自定义的 `VgLiteFactory`）即可启用混合加速管线。如果目标平台是拥有独立显存纹理的完整 GPU 后端，请直接实现 `Renderer` 与 `BackendTarget`（详见[各平台渲染目标存储](backend-targets.md)与[混合后端与软件回退](backend-fallback.md)）。
 
 ---
 

@@ -19,6 +19,13 @@ pub struct FramebufSurface<F: FnMut(&[u8], PhysicalRect)> {
     flush_cb: F,
 }
 
+impl FramebufSurface<fn(&[u8], PhysicalRect)> {
+    /// In-memory framebuffer without a display callback or external events.
+    pub fn headless(width: u16, height: u16) -> Self {
+        Self::new(width, height, |_, _| {})
+    }
+}
+
 impl<F: FnMut(&[u8], PhysicalRect)> FramebufSurface<F> {
     pub fn new(width: u16, height: u16, flush_cb: F) -> Self {
         Self::with_scale_and_format(width, height, Fixed::ONE, ColorFormat::RGBA8888, flush_cb)

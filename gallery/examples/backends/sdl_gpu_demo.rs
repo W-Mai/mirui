@@ -52,7 +52,9 @@ fn sized(width: i32, height: i32) -> Style {
 
 fn main() {
     let backend = SdlGpuSurface::new("mirui SDL GPU — drag me", 640, 480).expect("SDL GPU surface");
-    let mut app = App::with_factory(backend, SdlGpuFactory::new());
+    let mut app = App::builder(backend)
+        .with_factory(SdlGpuFactory::new())
+        .build();
     app.add_plugin(StdInstantClockPlugin)
         .add_plugin(FpsSummaryPlugin::default())
         .add_plugin(mirui::app::plugins::ImageResourcesPlugin::default())

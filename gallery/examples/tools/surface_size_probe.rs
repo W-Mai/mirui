@@ -10,7 +10,9 @@ fn main() {
     let surface = gallery::ActiveSurface::new("Mirui size control probe", 640, 480).unwrap();
     #[cfg(all(feature = "sdl", not(any(feature = "wgpu", feature = "sdl-gpu"))))]
     let surface = gallery::ActiveSurface::new("Mirui size control probe", 640, 480);
-    let mut app = mirui::app::App::with_factory(surface, gallery::ActiveFactory::new());
+    let mut app = mirui::app::App::builder(surface)
+        .with_factory(gallery::ActiveFactory::new())
+        .build();
     app.with_default_systems();
     let surface = &mut app.backend;
 

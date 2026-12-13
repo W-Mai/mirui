@@ -18,7 +18,9 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from(".local/screenshots/text-parity-wgpu.png"));
     let backend =
         WgpuSurface::new("mirui text parity", WIDTH, HEIGHT).expect("WGPU surface initialization");
-    let mut app = App::with_factory(backend, WgpuRendererFactory::new());
+    let mut app = App::builder(backend)
+        .with_factory(WgpuRendererFactory::new())
+        .build();
     build(&mut app);
     let mut texture = None;
     for _ in 0..16 {

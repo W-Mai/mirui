@@ -125,17 +125,6 @@ impl PathStore {
         Ok(store)
     }
 
-    pub(crate) fn set_capacity_if_empty(&mut self, capacity: usize) -> Result<(), PathStoreError> {
-        if !self.is_empty() {
-            return Err(PathStoreError::InUse { paths: self.len });
-        }
-        if capacity >= NO_SLOT as usize {
-            return Err(PathStoreError::CapacityOverflow);
-        }
-        self.capacity = capacity;
-        Ok(())
-    }
-
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
@@ -351,16 +340,17 @@ impl PathStore {
     }
 }
 
+pub(crate) const DEFAULT_CAPACITY: usize = if cfg!(feature = "std") {
+    PathStore::HOST_CAPACITY
+} else {
+    PathStore::EMBEDDED_CAPACITY
+};
+
 #[mirui::native]
 impl Default for PathStore {
     #[native(no_panic = "default path capacity is representable")]
     fn default() -> Self {
-        let capacity = if cfg!(feature = "std") {
-            Self::HOST_CAPACITY
-        } else {
-            Self::EMBEDDED_CAPACITY
-        };
-        Self::new(capacity).expect("default path capacity is representable")
+        Self::new(DEFAULT_CAPACITY).expect("default path capacity is representable")
     }
 }
 

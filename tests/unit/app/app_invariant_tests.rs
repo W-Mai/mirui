@@ -87,7 +87,9 @@ fn frame_cache_registry_includes_factory_owned_caches() {
             .build(),
     };
     factory.cache.entry(1).or_insert_with(|| 7);
-    let mut app = App::with_factory(App::headless(8, 8).backend, factory);
+    let mut app = App::builder(App::headless(8, 8).backend)
+        .with_factory(factory)
+        .build();
     app.publish_cache_stats();
     let registry = app.world.resource::<CacheRegistry>().unwrap();
     assert_eq!(registry.snapshots().len(), 1);
@@ -805,14 +807,13 @@ impl<B: FramebufferAccess> RendererFactory<B> for FailingScratchFactory {
 fn optional_text_raster_scratch_failure_does_not_abort_frames() {
     let surface =
         crate::surface::framebuf::FramebufSurface::new(32, 32, (|_, _| {}) as HeadlessFlush);
-    let mut app = App::with_factory(
-        surface,
-        FailingScratchFactory {
+    let mut app = App::builder(surface)
+        .with_factory(FailingScratchFactory {
             software: SwRendererFactory::new(),
             fail: true,
             requested_runs: 0,
-        },
-    );
+        })
+        .build();
     let root = app.spawn_root().id();
     {
         let mut cx = ::mirui::ui::UiScope::new(&mut app.world, root);
@@ -1242,7 +1243,7 @@ fn font_manager_replacement_refreshes_input_layout_in_a_dirty_frame() {
         fonts
     };
     let mut app = App::headless(64, 32);
-    app.with_fonts(fonts_at_size(8));
+    app.set_fonts(fonts_at_size(8));
     let root = app.spawn_root().id();
     let input = app.compose(root, |cx| {
         cx.spawn(
@@ -1268,7 +1269,7 @@ fn font_manager_replacement_refreshes_input_layout_in_a_dirty_frame() {
     let (original, before) = input_layout(&app.world);
     assert_eq!(before.width, 16 << 8);
 
-    app.with_fonts(fonts_at_size(16));
+    app.set_fonts(fonts_at_size(16));
     app.render_dirty().unwrap();
     let (replacement, after) = input_layout(&app.world);
     assert_ne!(replacement, original);

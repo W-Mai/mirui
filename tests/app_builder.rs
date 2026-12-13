@@ -1,0 +1,98 @@
+//! Application construction through the public authoring surface.
+
+use mirui::anim::MotionPolicy;
+use mirui::app::{App, AppConfig, AppConfigError, RendererFactory, SwRendererFactory};
+use mirui::core::cache::MaxSize;
+use mirui::render::font::{Font, FontManager};
+use mirui::render::path::{Path, PathStoreError};
+use mirui::surface::{Surface, framebuf::FramebufSurface};
+
+#[path = "support/tracking_allocator.rs"]
+mod tracking_allocator;
+use tracking_allocator::tracked_allocations;
+
+// A backend may not have framebuffer access. Only the final factory must match.
+fn custom<B: Surface, F: RendererFactory<B>>(
+    surface: B,
+    factory: F,
+    config: AppConfig,
+) -> App<B, F> {
+    App::builder(surface)
+        .with_config(config)
+        .with_factory(factory)
+        .build()
+}
+
+#[test]
+fn config_and_factory_are_independent() {
+    let config = AppConfig::default()
+        .with_motion_policy(MotionPolicy::Reduced)
+        .with_path_capacity(1);
+    let mut first = custom(
+        FramebufSurface::headless(16, 8),
+        SwRendererFactory::affine(),
+        config,
+    );
+    let mut second = App::builder(FramebufSurface::headless(16, 8))
+        .with_factory(SwRendererFactory::affine())
+        .with_config(config)
+        .try_build()
+        .unwrap();
+    for app in [&mut first, &mut second] {
+        assert_eq!(app.motion_policy(), MotionPolicy::Reduced);
+        assert_eq!(app.viewport(), App::headless(16, 8).viewport());
+        app.set_motion_policy(MotionPolicy::Normal);
+        assert_eq!(app.motion_policy(), MotionPolicy::Normal);
+        let path = app.paths().insert(Path::new()).unwrap();
+        assert_eq!(
+            app.paths().insert(Path::new()),
+            Err(PathStoreError::Full { capacity: 1 }.into())
+        );
+        app.paths().remove(path).unwrap();
+    }
+}
+
+#[test]
+fn invalid_capacity_returns_before_allocating_app_resources() {
+    let surface = FramebufSurface::headless(1, 1);
+    assert_eq!(
+        tracked_allocations(|| {
+            let result = App::builder(surface)
+                .with_config(AppConfig::default().with_path_capacity(usize::MAX))
+                .try_build();
+            assert!(matches!(
+                result,
+                Err(AppConfigError::Path(PathStoreError::CapacityOverflow))
+            ));
+        }),
+        0
+    );
+}
+
+#[test]
+fn building_defers_setup_and_constructs_only_the_selected_fonts() {
+    // Do process-global setup before comparing otherwise identical builds.
+    drop(App::headless(1, 1));
+    let surface = || FramebufSurface::headless(12, 10);
+    let a = surface();
+    let b = surface();
+    let c = surface();
+    let fonts = || FontManager::new(MaxSize::Unbound, Font::default());
+    let mut deferred = None;
+    let supplied = fonts();
+    assert_eq!(
+        tracked_allocations(|| {
+            deferred = Some(
+                App::builder(a)
+                    .with_fonts(supplied)
+                    .with_config(AppConfig::default()),
+            );
+        }),
+        0
+    );
+    let supplied = tracked_allocations(|| drop(deferred.unwrap().build()));
+    let defaults = tracked_allocations(|| drop(App::new(b)));
+    let configured = tracked_allocations(|| drop(App::builder(c).with_fonts(fonts()).build()));
+    assert_eq!(defaults, configured);
+    assert!(supplied < defaults);
+}

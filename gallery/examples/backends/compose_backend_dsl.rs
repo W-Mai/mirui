@@ -107,7 +107,7 @@ fn main() {
     let calls = Rc::new(RefCell::new(0u32));
     let factory = HybridFactory::new(Rc::clone(&calls));
 
-    let mut app = App::with_factory(backend, factory);
+    let mut app = App::builder(backend).with_factory(factory).build();
     app.add_system(drift_system::system());
 
     let root = app

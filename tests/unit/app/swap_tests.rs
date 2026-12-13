@@ -79,17 +79,19 @@ fn swap_cycle_leaves_a_rooted_app() {
 }
 
 #[test]
-fn path_capacity_changes_preserve_retired_identities_and_enforce_limits() {
+fn path_limits_preserve_retired_identities_on_slot_reuse() {
     use crate::render::path::{Path, PathStoreError};
 
-    let mut app = App::headless(32, 32);
-    app.with_path_capacity(3).unwrap();
-    let retired = core::array::from_fn::<_, 3, _>(|_| app.paths().insert(Path::new()).unwrap());
-    for id in retired {
-        app.paths().remove(id).unwrap();
-    }
-    for capacity in [0, 1, 3, 1] {
-        app.with_path_capacity(capacity).unwrap();
+    for capacity in [0, 1, 3] {
+        let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(32, 32))
+            .with_config(AppConfig::default().with_path_capacity(capacity))
+            .build();
+        let retired: Vec<_> = (0..capacity)
+            .map(|_| app.paths().insert(Path::new()).unwrap())
+            .collect();
+        for &id in &retired {
+            app.paths().remove(id).unwrap();
+        }
         let mut current = [None; 3];
         for slot in current.iter_mut().take(capacity) {
             *slot = Some(app.paths().insert(Path::new()).unwrap());
@@ -116,20 +118,4 @@ fn path_capacity_changes_preserve_retired_identities_and_enforce_limits() {
             app.paths().remove(id).unwrap();
         }
     }
-}
-
-#[test]
-fn path_capacity_cannot_replace_a_live_store() {
-    let mut app = App::headless(64, 64);
-    let path = app
-        .paths()
-        .insert(crate::render::path::Path::new())
-        .unwrap();
-
-    let result = app.with_path_capacity(8);
-    assert!(matches!(
-        result,
-        Err(crate::render::path::PathStoreError::InUse { paths: 1 })
-    ));
-    assert!(app.paths().with(path, |_| ()).is_ok());
 }

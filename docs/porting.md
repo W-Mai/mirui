@@ -260,7 +260,7 @@ app.render().unwrap();
 ### Affine software rendering {#affine-software-rendering}
 
 `App::new(surface)` includes software projection. For a board that draws only 2D
-content, choose `App::with_factory(surface, SwRendererFactory::affine())` with
+content, choose `App::builder(surface).with_factory(SwRendererFactory::affine()).build()` with
 `SwRendererFactory` from `mirui::render`. Rotation, scale, translation and explicit
 quads remain available. A non-identity `DrawRequest::projective` requires the full
 renderer. The affine renderer rejects it during routing with
@@ -747,7 +747,7 @@ compose_backend! {
 }
 ```
 
-Pass the custom factory to `App::with_factory(surface, Dma2dFactory::default())`. For full GPU backends that own device textures rather than a CPU framebuffer, implement `Renderer` + `BackendTarget` directly; see [Backend target storage](backend-targets.md) and [Exact backend fallback](backend-fallback.md).
+Pass the custom factory to `App::builder(surface).with_factory(Dma2dFactory::default()).build()`. For full GPU backends that own device textures rather than a CPU framebuffer, implement `Renderer` + `BackendTarget` directly; see [Backend target storage](backend-targets.md) and [Exact backend fallback](backend-fallback.md).
 
 ---
 

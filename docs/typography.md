@@ -18,7 +18,7 @@ Tap `Slide +18` to advance the leading offset along the Bézier curve, or tap `F
 
 ## Default font and providers
 
-`Font::default()` opens the embedded ASCII MIRX face at 8 px. Its A1 atlas is borrowed from program storage. `font_size` scales both metrics and drawing. Characters outside ASCII use the face's question-mark glyph unless a font stack supplies coverage. Applications that require more characters can register another MIRX font through `App::with_fonts`.
+`Font::default()` opens the embedded ASCII MIRX face at 8 px. Its A1 atlas is borrowed from program storage. `font_size` scales both metrics and drawing. Characters outside ASCII use the face's question-mark glyph unless a font stack supplies coverage. Applications that require more characters can register another MIRX font through `AppBuilder::with_fonts`.
 
 `font`, `font_stack`, `font_size`, and `text_color` are inherited along the UI parent chain. Each field uses the nearest declaration. The root uses the default font stack, the selected font's native size, and `ColorToken::OnSurface`. Specify `font_size: FontSize::Native` to use the selected font's native size within a subtree that inherits a different size. Paragraph layout is supplied on each text widget. Custom paint callbacks read the effective values through `paint.typography()`.
 
@@ -44,7 +44,7 @@ Click `Toggle wrap` to switch between single-line `NoWrap` with `TextOverflow::E
 
 `App::render()` and `App::render_dirty()` return `RenderError::TextLayout` when text preparation fails, including `TextInput` content and placeholders. Drawing, scrolling, and framebuffer flush are skipped for that frame. `App::last_text_layout_failure()` identifies the text entity, preparation stage, and available capacity details; a successful layout clears the diagnostic.
 
-`TextEditing` prepares its single-line layout after its final size is known. Glyphs and the cursor read that layout during painting; input edits, placeholder changes, font replacement through `App::with_fonts`, and cache resets prepare it again. Empty inputs keep the cursor at the start, and long content scrolls horizontally to keep the cursor visible.
+`TextEditing` prepares its single-line layout after its final size is known. Glyphs and the cursor read that layout during painting; input edits, placeholder changes, font replacement through `App::set_fonts`, and cache resets prepare it again. Empty inputs keep the cursor at the start, and long content scrolls horizontally to keep the cursor visible.
 
 Low-level callers use `render_system::try_update_layout` to receive layout failures and stop before drawing. `collect_dirty_region` and `collect_dirty_regions` also return `Result` with `TextLayoutFailure`; `App::dirty_region()` maps failures to `RenderError::TextLayout`. An empty successful query is distinct from a failed layout. A failed pass also records a `TextLayoutFailure` World resource and invalidates cached geometry for retry, but does not restore text-cache entries already retired during preparation.
 
@@ -269,8 +269,10 @@ SDL GPU and Web Canvas use a `ProjectiveFallback` supplied through their rendere
 - Path edits recompute affected line lengths and invalidate placement through the same path revision.
 - Ordinary text without a `TextPath` stays on the linear shaping and rendering path.
 
-Set the registry's live-path limit while it is empty. Changing this limit preserves retired ID generations and does not release slot metadata:
+Set the live-path limit when constructing the app. Slots allocate on demand. Removing a path invalidates its ID even when the slot is reused.
 
 ```rust
-app.with_path_capacity(24)?;
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_path_capacity(24))
+    .try_build()?;
 ```

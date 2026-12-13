@@ -58,7 +58,7 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     app.with_default_systems();
     let font = Font::from_mirx("Geist", 14, UI_FONT, &Default::default())
         .expect("decode the bundled tutorial font");
-    app.with_fonts(FontManager::new(MaxSize::Unbound, font));
+    app.set_fonts(FontManager::new(MaxSize::Unbound, font));
     app.add_plugin(StdInstantClockPlugin);
     //~focus-start:ch1
     //~add-start:ch1
@@ -138,7 +138,7 @@ pub fn install_named_recipe<B: Surface, F: RendererFactory<B>>(
     app.with_default_systems();
     let font = Font::from_mirx("Geist", 14, UI_FONT, &Default::default())
         .expect("decode the bundled tutorial font");
-    app.with_fonts(FontManager::new(MaxSize::Unbound, font));
+    app.set_fonts(FontManager::new(MaxSize::Unbound, font));
     app.add_plugin(StdInstantClockPlugin);
     recipes::install_recipe(app, recipe, reduced, storage);
 }

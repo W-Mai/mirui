@@ -18,7 +18,7 @@ mirui 先将文本整形（shaping）为带位置的字形（glyph），随后�
 
 ## 默认字体与提供方 {#default-font-and-providers}
 
-`Font::default()` 打开内嵌的 8 px ASCII MIRX 字体，其 A1 字形图集直接借用自程序只读存储。`font_size` 同时缩放字体度量与绘制尺寸。除非字体栈提供了额外字形覆盖，否则 ASCII 以外的字符会回退显示为该字体的问号字形。需要更多字符集的应用可通过 `App::with_fonts` 注册其他 MIRX 字体。
+`Font::default()` 打开内嵌的 8 px ASCII MIRX 字体，其 A1 字形图集直接借用自程序只读存储。`font_size` 同时缩放字体度量与绘制尺寸。除非字体栈提供了额外字形覆盖，否则 ASCII 以外的字符会回退显示为该字体的问号字形。需要更多字符集的应用可通过 `AppBuilder::with_fonts` 注册其他 MIRX 字体。
 
 `font`、`font_stack`、`font_size` 与 `text_color` 沿 UI 父子链向下继承，每个字段各自取最近的祖先声明值。根节点默认使用默认字体栈、所选字体的原生字号以及 `ColorToken::OnSurface`。若子树继承了其他字号，可显式指定 `font_size: FontSize::Native` 以恢复所选字体的原生字号。段落排版属性（`paragraph`）在每个文本控件上单独指定。自定义绘制回调可通过 `paint.typography()` 读取最终生效的排版参数。
 
@@ -44,7 +44,7 @@ mirui 先将文本整形（shaping）为带位置的字形（glyph），随后�
 
 当文本准备失败（包括 `TextInput` 正文与占位符）时，`App::render()` 与 `App::render_dirty()` 会返回 `RenderError::TextLayout`。当前帧的绘制、滚动拷贝与帧缓冲刷写都会被跳过。调用 `App::last_text_layout_failure()` 可查看具体的文本实体、失败所处的准备阶段以及可用容量详情；后续一旦布局成功，该诊断信息会自动清空。
 
-`TextEditing` 会在自身最终尺寸确定后准备单行文本布局。绘制阶段由字形与光标直接读取该布局；输入编辑、占位符变更、通过 `App::with_fonts` 替换字体以及重置缓存都会触发重新准备。空输入框将光标保持在起始位置；超长内容则会水平滚动以确保光标始终处于可见区域内。
+`TextEditing` 会在自身最终尺寸确定后准备单行文本布局。绘制阶段由字形与光标直接读取该布局；输入编辑、占位符变更、通过 `App::set_fonts` 替换字体以及重置缓存都会触发重新准备。空输入框将光标保持在起始位置；超长内容则会水平滚动以确保光标始终处于可见区域内。
 
 底层调用方可使用 `render_system::try_update_layout` 捕获布局错误并在绘制前提前中止。`collect_dirty_region` 与 `collect_dirty_regions` 同样返回携带 `TextLayoutFailure` 的 `Result`；`App::dirty_region()` 会将该错误映射为 `RenderError::TextLayout`。成功查询出空脏区与布局失败是截然不同的两种结果。布局失败还会向 `World` 记录 `TextLayoutFailure` 资源并使已缓存的几何失效以便下次重试，但不会恢复在本次准备过程中已被淘汰的文本缓存条目。
 
@@ -269,8 +269,10 @@ SDL GPU 的带姿态覆盖率批次会在字形区域外侧纹素中心处切分
 - 编辑路径会重算受影响的行可用长度，并通过同一个路径修订号使字形排布失效。
 - 未挂载 `TextPath` 的普通文本始终留在常规的线性整形与渲染快路径上。
 
-请在路径注册表尚为空时设置活跃路径上限。修改该上限会保留已退役 ID 的代际计数，且不会释放槽位元数据：
+构造应用时指定活跃路径数上限。路径槽位按需分配。移除路径后，旧 ID 不能再指向复用的槽位。
 
 ```rust
-app.with_path_capacity(24)?;
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_path_capacity(24))
+    .try_build()?;
 ```

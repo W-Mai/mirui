@@ -4,10 +4,12 @@ use crate::input::event::multi_tap::current_count;
 use crate::types::Fixed;
 
 #[test]
-fn with_factory_starts_with_an_empty_multi_tap_tracker() {
+fn custom_renderer_starts_with_an_empty_multi_tap_tracker() {
     let flush: HeadlessFlush = |_buf, _area| {};
     let surface = crate::surface::framebuf::FramebufSurface::new(8, 8, flush);
-    let app = App::with_factory(surface, SwRendererFactory::new());
+    let app = App::builder(surface)
+        .with_factory(SwRendererFactory::new())
+        .build();
 
     assert!(
         app.world

@@ -197,7 +197,9 @@ fn main() {
             mirui::surface::wgpu_surface::WgpuSurface::new("Pixel Flight capture", size.0, size.1)
                 .expect("WGPU surface");
         capture(
-            App::with_factory(backend, mirui::render::wgpu::WgpuRendererFactory::new()),
+            App::builder(backend)
+                .with_factory(mirui::render::wgpu::WgpuRendererFactory::new())
+                .build(),
             &output,
             size,
             compact,
@@ -209,7 +211,9 @@ fn main() {
             mirui::surface::sdl_gpu::SdlGpuSurface::new("Pixel Flight capture", size.0, size.1)
                 .expect("SDL GPU surface");
         capture(
-            App::with_factory(backend, mirui::render::sdl_gpu::SdlGpuFactory::new()),
+            App::builder(backend)
+                .with_factory(mirui::render::sdl_gpu::SdlGpuFactory::new())
+                .build(),
             &output,
             size,
             compact,

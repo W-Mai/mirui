@@ -24,7 +24,9 @@ fn main() {
         },
     )
     .expect("SDL GPU surface");
-    let mut app = App::with_factory(backend, SdlGpuFactory::new());
+    let mut app = App::builder(backend)
+        .with_factory(SdlGpuFactory::new())
+        .build();
     build(&mut app);
     let texture = app
         .snapshot()

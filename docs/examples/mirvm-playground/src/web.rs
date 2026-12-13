@@ -28,7 +28,7 @@ impl MirvmPlayground {
         let surface = WebCanvasSurface::new(canvas);
         let factory = WebCanvasRendererFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
-        let app = App::with_factory(surface, factory);
+        let app = App::builder(surface).with_factory(factory).build();
         let mut host = PlaygroundHost::new(app, dark).map_err(|err| JsError::new(&err))?;
         host.app
             .prepare_text_layout()

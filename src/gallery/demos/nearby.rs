@@ -74,7 +74,7 @@ pub fn setup_app<B: Surface, F: RendererFactory<B>>(
         )
         .expect("bundled Nearby title font"),
     );
-    app.with_fonts(fonts);
+    app.set_fonts(fonts);
     app.add_plugin(
         crate::app::plugins::ImageResourcesPlugin::empty()
             .with_static("nearby_save_preview", saves_view::preview_texture()),

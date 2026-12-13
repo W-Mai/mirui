@@ -25,7 +25,7 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
         crate::core::cache::MaxSize::Unbound,
         super::font::body(),
     );
-    app.with_fonts(fonts);
+    app.set_fonts(fonts);
     app.add_resource(super::palette::PaletteCache::default());
     let session = app
         .add_model(Session::new(

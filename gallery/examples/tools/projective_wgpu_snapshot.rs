@@ -24,7 +24,9 @@ fn main() {
     let demo = Demo::parse(&env::args().nth(3).unwrap_or_else(|| "flip_card".into()));
     let backend = WgpuSurface::new("mirui projective parity", WIDTH, HEIGHT)
         .expect("WGPU surface initialization");
-    let mut app = App::with_factory(backend, WgpuRendererFactory::new());
+    let mut app = App::builder(backend)
+        .with_factory(WgpuRendererFactory::new())
+        .build();
     build(&mut app, demo, frames);
 
     let mut texture = None;

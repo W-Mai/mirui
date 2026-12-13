@@ -275,7 +275,7 @@ fn text_changes_stay_local_and_cache_replacement_still_rebuilds_layout() {
                     .unwrap();
             }
             1 => {
-                app.with_fonts(crate::render::font::default_font_manager());
+                app.set_fonts(crate::render::font::default_font_manager());
             }
             _ => app.handle_memory_warning(),
         }

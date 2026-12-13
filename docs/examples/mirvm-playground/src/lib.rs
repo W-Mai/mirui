@@ -934,7 +934,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         fonts.add_static(FontToken::Heading, base_font.clone());
         fonts.add_static(FontToken::Mono, base_font);
         fonts.add_static(FontToken::FALLBACK, fallback_font);
-        app.with_fonts(fonts);
+        app.set_fonts(fonts);
         app.add_resource(MonoClock::manual(0));
         app.add_plugin(SpriteStackPlugin);
 
@@ -2278,7 +2278,7 @@ pub fn render_preview_variant_rgba(
         if let Ok(fb) = Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
             fonts.add_static(FontToken::FALLBACK, fb);
         }
-        app.with_fonts(fonts);
+        app.set_fonts(fonts);
     }
     app.add_resource(MonoClock::manual(0));
     app.add_plugin(SpriteStackPlugin);

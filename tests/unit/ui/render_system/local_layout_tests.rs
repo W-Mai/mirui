@@ -618,7 +618,7 @@ fn incremental_leaf_prepares_only_its_inputs_and_keeps_untouched_text_alive() {
                     .set_content("updated");
             }
             1 => {
-                app.with_fonts(crate::render::font::default_font_manager());
+                app.set_fonts(crate::render::font::default_font_manager());
             }
             2 => {
                 app.try_with_text_layout_limits(crate::text::TextLayoutLimits::HOST)
@@ -790,7 +790,7 @@ fn incremental_text_inputs_reuse_arenas_and_reflow_at_changed_width() {
                     .set_content("changed words");
             }
             1 => {
-                app.with_fonts(crate::render::font::default_font_manager());
+                app.set_fonts(crate::render::font::default_font_manager());
             }
             2 => {
                 app.handle_memory_warning();
@@ -872,7 +872,7 @@ fn retained_inputs_check_provider_revision_without_manager_replacement() {
     });
     let fonts = crate::render::font::FontManager::new(crate::core::cache::MaxSize::Unbound, font);
     let mut app = App::headless(120, 90);
-    app.with_fonts(fonts);
+    app.set_fonts(fonts);
     let root = app.spawn_root().id();
     app.compose(root, |cx| {
         ui! {

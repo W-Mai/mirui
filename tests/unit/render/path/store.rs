@@ -62,35 +62,28 @@ fn stale_ids_do_not_resolve_reused_slots() {
 }
 
 #[test]
-fn capacity_changes_preserve_slots_and_fail_without_mutation() {
+fn rejected_capacity_and_slot_reuse_do_not_allocate() {
     let mut store = PathStore::try_with_capacity(2).unwrap();
     let retired = store.insert_static(STATIC_COMMANDS).unwrap();
-    assert_eq!(
-        store.set_capacity_if_empty(usize::MAX),
-        Err(PathStoreError::InUse { paths: 1 })
-    );
-    assert_eq!(store.capacity(), 2);
     assert_eq!(store.revision(retired), Ok(None));
     store.remove(retired).unwrap();
-    assert_eq!(
-        store.set_capacity_if_empty(usize::MAX),
-        Err(PathStoreError::CapacityOverflow)
-    );
-    assert_eq!(store.capacity(), 2);
     let allocations = crate::test_support::tracked_allocations(|| {
-        store.set_capacity_if_empty(0).unwrap();
+        assert!(matches!(
+            PathStore::new(usize::MAX),
+            Err(PathStoreError::CapacityOverflow)
+        ));
+        let mut zero = PathStore::new(0).unwrap();
         assert_eq!(
-            store.insert_static(STATIC_COMMANDS),
+            zero.insert_static(STATIC_COMMANDS),
             Err(PathStoreError::Full { capacity: 0 })
         );
-        store.set_capacity_if_empty(1).unwrap();
         let current = store.insert_static(STATIC_COMMANDS).unwrap();
         assert_ne!(current, retired);
         assert_eq!(
             store.revision(retired),
             Err(PathStoreError::Missing(retired))
         );
-        assert_eq!(store.capacity(), 1);
+        assert_eq!(store.capacity(), 2);
         assert_eq!(store.slots.capacity(), 2);
     });
     assert_eq!(allocations, 0);

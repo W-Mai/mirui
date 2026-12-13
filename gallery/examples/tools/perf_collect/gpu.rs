@@ -133,7 +133,9 @@ pub(super) fn run() -> Result<(), String> {
     };
     let backend = SdlGpuSurface::with_config("Mirui GPU perf", width, height, config)
         .map_err(|error| error.to_string())?;
-    let mut app = App::with_factory(backend, SdlGpuFactory::new());
+    let mut app = App::builder(backend)
+        .with_factory(SdlGpuFactory::new())
+        .build();
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().ignore_safe_area().id();
@@ -167,7 +169,7 @@ pub(super) fn run() -> Result<(), String> {
                 &mirx::reader::PayloadLimits::HOST,
             )
             .map_err(|error| format!("font: {error:?}"))?;
-            app.with_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font));
+            app.set_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font));
             let model = app.add_model(Counter::default()).finish();
             app.compose(root, text_scene(model.clone(), dynamic, coverage));
             counter = Some(model);
