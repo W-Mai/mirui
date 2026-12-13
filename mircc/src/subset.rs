@@ -41,7 +41,9 @@ impl<'a> SubsetVisitor<'a> {
         if self.error.is_none() {
             let start = span.start();
             self.error = Some(CompileError::Denylist {
-                file: format!("{}:{}:{}", self.file_name, start.line, start.column + 1),
+                file: self.file_name.to_owned(),
+                line: start.line as u32,
+                col: start.column as u32 + 1,
                 feature,
                 guidance,
             });

@@ -29,6 +29,8 @@ pub enum CompileError {
     },
     Denylist {
         file: String,
+        line: u32,
+        col: u32,
         feature: &'static str,
         guidance: &'static str,
     },
@@ -57,11 +59,13 @@ impl fmt::Display for CompileError {
             Self::Io { path, message } => write!(f, "I/O error for `{path}`: {message}"),
             Self::Denylist {
                 file,
+                line,
+                col,
                 feature,
                 guidance,
             } => write!(
                 f,
-                "disallowed subset feature `{feature}` in `{file}`: {guidance}"
+                "disallowed subset feature `{feature}` in `{file}:{line}:{col}`: {guidance}"
             ),
             Self::Unsupported { detail } => write!(f, "unsupported construct: {detail}"),
             Self::UndefinedSymbol { name } => write!(f, "undefined symbol `{name}`"),
@@ -89,12 +93,14 @@ impl CompileError {
             }],
             Self::Denylist {
                 file,
+                line,
+                col,
                 feature,
                 guidance,
             } => vec![StructuredDiagnostic {
                 file: file.clone(),
-                line: 1,
-                col: 1,
+                line: *line,
+                col: *col,
                 severity: "error",
                 code: "SUBSET".to_string(),
                 message: format!("disallowed subset feature `{feature}`"),

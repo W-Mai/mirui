@@ -369,13 +369,25 @@ fn multifile_compile_sources_and_compile_file_source_files_and_denylist() {
         let err = Compiler::new()
             .check_str(snippet)
             .expect_err(&format!("expected root denylist for `{expected_feature}`"));
+        let diagnostics = err.structured_diagnostics();
+        let d = &diagnostics[0];
+        assert_eq!(d.file, "lib.rs");
+        assert_eq!(d.line, 1);
+        assert!(d.col > 0);
+        assert!(
+            err.to_string()
+                .contains(&format!("{}:{}:{}", d.file, d.line, d.col))
+        );
         match err {
-            CompileError::Denylist { file, feature, .. } => {
+            CompileError::Denylist {
+                file,
+                line,
+                col,
+                feature,
+                ..
+            } => {
+                assert_eq!((file, line, col), (d.file.clone(), d.line, d.col));
                 assert_eq!(feature, expected_feature, "root snippet: {snippet}");
-                assert!(
-                    file.starts_with("lib.rs:"),
-                    "expected lib.rs:line:col, got `{file}`"
-                );
             }
             other => panic!("expected Denylist for `{expected_feature}`, got: {other}"),
         }
@@ -388,13 +400,25 @@ fn multifile_compile_sources_and_compile_file_source_files_and_denylist() {
             .expect_err(&format!(
                 "expected submodule denylist for `{expected_feature}`"
             ));
+        let diagnostics = err.structured_diagnostics();
+        let d = &diagnostics[0];
+        assert_eq!(d.file, "bad_sub.rs");
+        assert_eq!(d.line, 2);
+        assert!(d.col > 0);
+        assert!(
+            err.to_string()
+                .contains(&format!("{}:{}:{}", d.file, d.line, d.col))
+        );
         match err {
-            CompileError::Denylist { file, feature, .. } => {
+            CompileError::Denylist {
+                file,
+                line,
+                col,
+                feature,
+                ..
+            } => {
+                assert_eq!((file, line, col), (d.file.clone(), d.line, d.col));
                 assert_eq!(feature, expected_feature, "sub snippet: {snippet}");
-                assert!(
-                    file.starts_with("bad_sub.rs:2:"),
-                    "expected bad_sub.rs:2:col, got `{file}`"
-                );
             }
             other => {
                 panic!("expected Denylist in submodule for `{expected_feature}`, got: {other}")
