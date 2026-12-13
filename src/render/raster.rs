@@ -481,71 +481,81 @@ pub(crate) fn scanline_fill_rows(
     let row_w = (px_x1 - px_x0) as usize;
     acc.clear();
     acc.resize(row_w, Fixed::ZERO);
-    let sub_weight = Fixed::ONE / SUB_SCANLINES;
-
     for py in py_y0..py_y1 {
-        for a in acc.iter_mut() {
-            *a = Fixed::ZERO;
-        }
-
-        for sub in 0..SUB_SCANLINES {
-            let y_sample =
-                Fixed::from_int(py) + (Fixed::from_int(sub) + Fixed::ONE / 2) / SUB_SCANLINES;
-
-            crossings.clear();
-            for s in segs {
-                let (y_lo, y_hi, winding) = if s.p1.y <= s.p2.y {
-                    (s.p1.y, s.p2.y, 1i8)
-                } else {
-                    (s.p2.y, s.p1.y, -1i8)
-                };
-                if y_sample < y_lo || y_sample >= y_hi {
-                    continue;
-                }
-                let dy = s.p2.y - s.p1.y;
-                if dy == Fixed::ZERO {
-                    continue;
-                }
-                let t = (y_sample - s.p1.y) / dy;
-                let x_cross = s.p1.x + (s.p2.x - s.p1.x) * t;
-                crossings.push((x_cross, winding));
-            }
-
-            crossings.sort_by_key(|x| x.0);
-
-            match rule {
-                FillRule::EvenOdd => {
-                    let mut i = 0;
-                    while i + 1 < crossings.len() {
-                        let xa = crossings[i].0;
-                        let xb = crossings[i + 1].0;
-                        accumulate_interval(acc, px_x0, px_x1, xa, xb, sub_weight);
-                        i += 2;
-                    }
-                }
-                FillRule::NonZero => {
-                    let mut count: i32 = 0;
-                    let mut span_start: Option<Fixed> = None;
-                    for (x, winding) in crossings.iter() {
-                        let prev = count;
-                        count += *winding as i32;
-                        let was_inside = prev != 0;
-                        let now_inside = count != 0;
-                        match (was_inside, now_inside) {
-                            (false, true) => span_start = Some(*x),
-                            (true, false) => {
-                                if let Some(start) = span_start.take() {
-                                    accumulate_interval(acc, px_x0, px_x1, start, *x, sub_weight);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        }
-
+        accumulate_row(segs, px_x0, px_x1, py, rule, acc, crossings);
         emit(px_x0, py, acc);
+    }
+}
+
+// Keep the intersection sort and winding walk shared by every row consumer.
+// The callback stays generic so span and pixel writers can still inline.
+#[inline(never)]
+fn accumulate_row(
+    segs: &[LineSeg],
+    px_x0: i32,
+    px_x1: i32,
+    py: i32,
+    rule: FillRule,
+    acc: &mut [Fixed],
+    crossings: &mut Vec<(Fixed, i8)>,
+) {
+    let sub_weight = Fixed::ONE / SUB_SCANLINES;
+    acc.fill(Fixed::ZERO);
+    for sub in 0..SUB_SCANLINES {
+        let y_sample =
+            Fixed::from_int(py) + (Fixed::from_int(sub) + Fixed::ONE / 2) / SUB_SCANLINES;
+
+        crossings.clear();
+        for s in segs {
+            let (y_lo, y_hi, winding) = if s.p1.y <= s.p2.y {
+                (s.p1.y, s.p2.y, 1i8)
+            } else {
+                (s.p2.y, s.p1.y, -1i8)
+            };
+            if y_sample < y_lo || y_sample >= y_hi {
+                continue;
+            }
+            let dy = s.p2.y - s.p1.y;
+            if dy == Fixed::ZERO {
+                continue;
+            }
+            let t = (y_sample - s.p1.y) / dy;
+            let x_cross = s.p1.x + (s.p2.x - s.p1.x) * t;
+            crossings.push((x_cross, winding));
+        }
+
+        crossings.sort_by_key(|x| x.0);
+
+        match rule {
+            FillRule::EvenOdd => {
+                let mut i = 0;
+                while i + 1 < crossings.len() {
+                    let xa = crossings[i].0;
+                    let xb = crossings[i + 1].0;
+                    accumulate_interval(acc, px_x0, px_x1, xa, xb, sub_weight);
+                    i += 2;
+                }
+            }
+            FillRule::NonZero => {
+                let mut count: i32 = 0;
+                let mut span_start: Option<Fixed> = None;
+                for (x, winding) in crossings.iter() {
+                    let prev = count;
+                    count += *winding as i32;
+                    let was_inside = prev != 0;
+                    let now_inside = count != 0;
+                    match (was_inside, now_inside) {
+                        (false, true) => span_start = Some(*x),
+                        (true, false) => {
+                            if let Some(start) = span_start.take() {
+                                accumulate_interval(acc, px_x0, px_x1, start, *x, sub_weight);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 }
 

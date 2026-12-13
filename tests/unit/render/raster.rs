@@ -674,6 +674,44 @@ fn coverage_runs_reconstruct_independent_prefix_sums_without_storage() {
 }
 
 #[test]
+fn coincident_edges_preserve_winding_order_at_fractional_boundaries() {
+    // Splitting a span at an unaligned crossing rounds each half independently.
+    let split = Fixed::ONE / 2 + Fixed::from_bits(1);
+    let down = |x| LineSeg {
+        p1: Point { x, y: Fixed::ZERO },
+        p2: Point { x, y: Fixed::ONE },
+    };
+    let up = |x| LineSeg {
+        p1: Point { x, y: Fixed::ONE },
+        p2: Point { x, y: Fixed::ZERO },
+    };
+    let mut segments = [down(Fixed::ZERO), up(split), down(split), up(Fixed::ONE)];
+    let mut acc = Vec::with_capacity(1);
+    let mut crossings = Vec::with_capacity(segments.len());
+    let split_coverage = Fixed::ONE - Fixed::from_bits(SUB_SCANLINES);
+    for (rule, expected) in [
+        (FillRule::NonZero, split_coverage),
+        (FillRule::NonZero, Fixed::ONE),
+        (FillRule::EvenOdd, split_coverage),
+    ] {
+        let mut pixel = None;
+        scanline_fill(
+            &segments,
+            0,
+            0,
+            1,
+            1,
+            rule,
+            &mut acc,
+            &mut crossings,
+            |_, _, coverage| pixel = Some(coverage),
+        );
+        assert_eq!(pixel, Some(expected));
+        segments.swap(1, 2);
+    }
+}
+
+#[test]
 fn row_emission_borrows_scratch_and_preserves_disconnected_fractional_spans() {
     let mut segments = rect_segs(-2, 0, 0, 3, false);
     segments.extend(rect_segs(2, 0, 4, 3, false));
