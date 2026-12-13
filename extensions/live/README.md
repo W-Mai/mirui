@@ -10,6 +10,7 @@ Transport-agnostic live hot-reload and bidirectional mirroring extension for `mi
   - Live Theme, `ColorToken`, Locale, Playback, X-Ray, and remote Pointer control
   - **Bidirectional Mirroring**: real ECS `ComputedRect` layout snapshots (`QueryLayout` → `LayoutSnapshot`), live device-to-host VM `Model` delta pushing (`ModelDelta`), and physical pointer mirroring (`DevicePointer`)
 - **`host`** — `std` [`host::HostClient`] with `Hello`/`Welcome` capability negotiation, sliding-window chunk uploads, `seq`-matched ACKs, and built-in `SerialLink` (USB-CDC / UART) + `TcpLink` (`TCP_NODELAY`) transports.
+- **`preflight`** — Convert a decoded device manifest into native support records for `mirvm::Module::native_issues`. This works with `alloc` independently of the transport.
 
 ## Transports
 
@@ -67,3 +68,18 @@ each of strings and vectors per module. The independent
 With a heap probe, it also checks for 24 KiB of headroom beyond the incoming
 payload at admission. During a reload the old module, receive buffer and
 verified module can coexist. Measure the peak with real packages.
+
+## Check the connected device
+
+After `HostClient::hello`, check `Caps::NATIVE_MANIFEST` in the reply and
+use `HostClient::query_caps` to fetch the current session's manifest. The
+timeout covers all pages. Decode the returned bytes with
+`manifest::DeviceManifest::decode`. A device streams its installed calls
+directly from the VM, including extensions and component query IDs.
+
+Compare the complete package length with `DeviceInfo::max_module_bytes`.
+With `preflight` enabled, pass the result of `DeviceManifest::native_support`
+to `Module::native_issues` to check the final imports. Two devices can have
+the same namespace fingerprint and different selections. A new handshake
+invalidates the previous result. If support is unknown, pause automatic
+transfers until you can verify the current device.

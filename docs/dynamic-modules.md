@@ -453,6 +453,53 @@ needs all calls in the enabled namespaces, keep `live.attach(&mut app)`.
   import before replacing the current preview. The error names the namespace and
   local ID. Transfer limits, asset availability and runtime budgets still apply.
 
+### Check a connected device before transfer {#device-preflight}
+
+Playground and Studio keep the local preview running when a device lacks a
+native call. They highlight the affected expressions where source locations
+are available and stop the transfer before sending the package. Switching
+devices rechecks the current build without recompiling it.
+
+| Question | Where to look |
+| --- | --- |
+| Which types and functions can the compiler see in an extension? | `mircc inspect my_ext.mrapi` lists the extension declarations. |
+| Which calls did the firmware build select? | `mircc inspect device.rs` shows the [build profile](#native-profile). |
+| Which calls does this connected device provide? | The Live `DeviceManifest` lists installed IDs and queryable components. |
+
+Two selections can share the same namespace version and fingerprint. Both
+devices might render a button while only one has the call to set its border.
+Check the final `.mirx` for size, dependencies, call IDs and component queries.
+
+For a Rust tool, enable `host` and `preflight` on `mirui-live` and depend on
+`mirvm` directly. This function takes the complete package. On success,
+`module.raw_bytes()` gives you the original bytes to send.
+
+<<< @/../extensions/live/tests/loopback_mirror.rs#live-package-check{rust}
+
+With the transport open, obtain a fresh snapshot after each `HostClient` handshake.
+
+```rust
+use mirui_live::manifest::DeviceManifest;
+use std::time::Duration;
+
+let timeout = Duration::from_secs(2);
+let info = client.hello(timeout)?;
+let snapshot = client.query_caps(timeout)?;
+let device = DeviceManifest::decode(&snapshot).ok_or("Invalid device manifest")?;
+let module = check_package(&device, info.max_module_bytes, mirx)?;
+```
+
+An unsupported query or a timeout leaves native support unverified. Discard
+the previous session's result and pause automatic transfers. The device
+still checks current heap space, assets, permissions and dynamic drawing commands.
+
+For an editor, enable `Compiler::new().with_native_uses(true)`. Match the
+missing call's import index to `import` in `CompileOutput::native_uses`.
+One import may have several source ranges. Lines and Unicode scalar columns
+start at one and the end is exclusive. Report an issue at module level if it
+has no reliable source location. The compiler returns this information
+separately so the module and firmware carry no source map.
+
 ## Co-packaging assets with `ModulePackage` {#packaging}
 
 `mirvm::ModulePackage` is independent of `mircc` and runs in `#![no_std] + alloc`. It wraps verified `MRVM` bytecode alongside module-scoped fonts, RGBA and indexed-color (`I1`/`I2`/`I4`/`I8`) MIRX images, frame sequences, vector paths/scenes, and `I18n` translations into one `.mirx` file whose `BundleAssets` table stays aligned with container chunks:

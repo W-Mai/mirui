@@ -447,6 +447,39 @@ app.add_plugin(
 - 新脚本用到的调用都在配置内就可以复用固件。遇到缺失调用，Live 会在替换当前预览前拒绝模块，
   并报告命名空间和原始编号。传输大小、资源可用性和运行时预算仍需分别满足。
 
+### 发送前检查目标设备 {#device-preflight}
+
+在 Playground 或 Studio 中连接设备后，本地画布仍能预览完整界面。若目标固件缺少某个原生调用，编辑器会标出能定位的表达式，并在传输开始前拦下这个包。切换目标时会用已有编译结果重新检查。
+
+| 要回答的问题 | 查看什么 |
+| --- | --- |
+| 编译器认识扩展里的哪些类型和函数？ | `mircc inspect my_ext.mrapi` 查看扩展声明 |
+| 构建固件时选了哪些调用？ | `mircc inspect device.rs` 查看[编译期选表](#native-profile) |
+| 连上的这块板实际安装了哪些调用？ | Live 返回的 `DeviceManifest`，包括原始编号和可查询的组件 |
+
+同一命名空间的两份选表可以有相同的版本和指纹。比如两块板都能显示按钮，其中一块却可能缺少设置边框的调用。应当用最终打包的 `.mirx` 检查大小、依赖、调用编号和组件查询。
+
+自建 Rust 工具时，给 `mirui-live` 启用 `host` 和 `preflight`，并直接依赖 `mirvm`。下面的函数接收完整包，检查成功后可用 `module.raw_bytes()` 取得原始包并发送。
+
+<<< @/../extensions/live/tests/loopback_mirror.rs#live-package-check{rust}
+
+对已打开传输的 `HostClient`，每次握手后重新获取清单。
+
+```rust
+use mirui_live::manifest::DeviceManifest;
+use std::time::Duration;
+
+let timeout = Duration::from_secs(2);
+let info = client.hello(timeout)?;
+let snapshot = client.query_caps(timeout)?;
+let device = DeviceManifest::decode(&snapshot).ok_or("Invalid device manifest")?;
+let module = check_package(&device, info.max_module_bytes, mirx)?;
+```
+
+如果查询不受支持或超时，当前设备的原生调用能力尚未确认。丢弃上次连接的结果，暂停自动发送。即使检查通过，设备仍须确认实时可用堆、资源、权限和动态绘制命令。
+
+编写编辑器时可启用 `Compiler::new().with_native_uses(true)`。用 `CompileOutput::native_uses` 的 `import` 匹配缺失调用的导入编号，同一次导入可以对应多处源码。行号和 Unicode 标量列号从 1 开始，结束位置不包含在范围内。没有可靠位置时，在模块级显示问题。位置记录只随编译结果返回，固件和模块包无需保存它。
+
 ## 使用 `ModulePackage` 同包封装资产 {#packaging}
 
 `mirvm::ModulePackage` 与 `mircc` 解耦，可在 `#![no_std] + alloc` 环境中独立运行。它将通过校验的 `MRVM` 字节码与模块专属字体、RGBA 与索引色（`I1`/`I2`/`I4`/`I8`）MIRX 图像、动画帧序列、矢量路径/场景以及 `I18n` 多语言词表打包进单个 `.mirx` 文件，并自动维护 `BundleAssets` 索引表与容器块的对应关系：

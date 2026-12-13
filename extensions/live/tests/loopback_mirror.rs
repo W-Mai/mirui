@@ -165,6 +165,26 @@ impl ByteStream for PipeEnd {
     }
 }
 
+#[cfg(feature = "preflight")]
+// #region live-package-check
+fn check_package(
+    device: &mirui_live::manifest::DeviceManifest<'_>,
+    limit: u32,
+    mirx: Vec<u8>,
+) -> Result<mirvm::Module, Box<dyn std::error::Error>> {
+    if mirx.len() > limit as usize {
+        return Err("Package exceeds the device limit".into());
+    }
+    let module = mirvm::Module::from_mirx(mirx)?;
+    let support = device.native_support().ok_or("Invalid native call table")?;
+    let issues = module.native_issues(&support)?;
+    if !issues.is_empty() {
+        return Err(format!("Unavailable native imports {issues:?}").into());
+    }
+    Ok(module)
+}
+// #endregion live-package-check
+
 #[test]
 fn full_bidirectional_session_over_tcp_socket() {
     let v1_bytes = compile_demo(SOURCE_V1);
@@ -241,22 +261,23 @@ fn full_bidirectional_session_over_tcp_socket() {
     assert!(info.caps.contains(Caps::LAYOUT_MIRROR));
     assert!(info.window_size >= 4);
     assert!(info.caps.contains(Caps::NATIVE_MANIFEST));
-    let bytes = client.query_caps(Duration::from_secs(2)).unwrap();
-    let manifest = mirui_live::manifest::DeviceManifest::decode(&bytes).unwrap();
+    let snapshot = client.query_caps(Duration::from_secs(2)).unwrap();
+    let manifest = mirui_live::manifest::DeviceManifest::decode(&snapshot).unwrap();
     assert!(manifest.apis.iter().any(|api| api.namespace == "mirui"));
     #[cfg(feature = "preflight")]
-    {
-        let module = mirvm::Module::from_mirx(v1_bytes.clone()).unwrap();
-        assert!(
-            module
-                .native_issues(&manifest.native_support().unwrap())
-                .unwrap()
-                .is_empty()
-        );
-    }
+    let checked = {
+        let limit = u32::try_from(v1_bytes.len()).unwrap();
+        assert!(limit <= info.max_module_bytes);
+        assert!(check_package(&manifest, limit - 1, v1_bytes.clone()).is_err());
+        check_package(&manifest, limit, v1_bytes).expect("accept the exact limit")
+    };
+    #[cfg(feature = "preflight")]
+    let package = checked.raw_bytes();
+    #[cfg(not(feature = "preflight"))]
+    let package = v1_bytes.as_slice();
 
     let st1 = client
-        .upload_module("playground", &v1_bytes, 0, true, "")
+        .upload_module("playground", package, 0, true, "")
         .expect("upload v1");
     assert!(
         matches!(st1, HostEvent::ModuleStatus { ok: true, .. }),
