@@ -257,6 +257,19 @@ let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
 
+### Affine software rendering {#affine-software-rendering}
+
+`App::new(surface)` includes software projection. For a board that draws only 2D
+content, choose `App::with_factory(surface, SwRendererFactory::affine())` with
+`SwRendererFactory` from `mirui::render`. Rotation, scale, translation and explicit
+quads remain available. A non-identity `DrawRequest::projective` requires the full
+renderer. The affine renderer rejects it during routing with
+`RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`.
+
+Use the full renderer for perspective effects or scripts that can introduce
+them. Software offscreen targets and fallback regions inherit the selection.
+A custom renderer wrapper should forward `Renderer::software_rasterizer()`.
+
 ### Double-buffered scanout and automatic mirroring {#double-buffered-scanout-and-mirroring}
 
 When driving a parallel RGB / LTDC / MIPI DSI / Linux DRM controller that scans out directly from RAM, writing into the currently scanned buffer causes tearing. With two buffers (`front` being scanned by the display controller and `back` being drawn by `mirui`), partial redraws require keeping both buffers in sync.

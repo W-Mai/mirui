@@ -286,6 +286,10 @@ struct ScopeProbe<'a> {
 }
 
 impl Renderer for ScopeProbe<'_> {
+    fn software_rasterizer(&self) -> crate::render::SwRasterizer {
+        self.renderer.software_rasterizer()
+    }
+
     type TargetState = ();
 
     fn route(&self, request: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
@@ -319,12 +323,15 @@ impl Renderer for ScopeProbe<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReplayPass {
     Preflight,
+    // The fallback must validate the same clip directly. Asking for another
+    // software scope here would recurse on the identical group.
+    SoftwarePreflight,
+    Probe,
     Draw,
 }
 
 struct ReplayPassState<'a> {
     pass: ReplayPass,
-    probe_only: bool,
     plans: &'a mut [ReplayPlan],
     plan_len: &'a mut usize,
     ordinal: usize,
@@ -349,9 +356,9 @@ impl ReplayPassState<'_> {
     ) -> Result<(), RenderError> {
         let ordinal = self.ordinal;
         self.ordinal += 1;
-        if self.pass == ReplayPass::Preflight {
+        if self.pass != ReplayPass::Draw {
             let route = renderer.route(request)?;
-            if !self.probe_only {
+            if self.pass != ReplayPass::Probe {
                 if let Some(metrics) = self.metrics {
                     metrics.update(|snapshot| match route {
                         RenderRoute::Native => snapshot.native_commands += 1,
@@ -776,6 +783,7 @@ fn scope_bounds(
 }
 
 struct ScopePreflight<'a> {
+    rasterizer: crate::render::SwRasterizer,
     clip: &'a Rect,
     resolver: &'a dyn SceneResolver,
     root: ReplayFrame,
@@ -793,7 +801,7 @@ fn preflight_software_scope(
     let mut pixel = [0u8; 4];
     let texture =
         Texture::new(&mut pixel, 1, 1, ColorFormat::RGBA8888).expect("valid pixel storage");
-    let mut software = crate::render::backends::sw::SwRenderer::new(texture);
+    let mut software = preflight.rasterizer.renderer(texture);
     software.viewport = crate::types::Viewport::new(
         preflight.region.width(),
         preflight.region.height(),
@@ -815,8 +823,7 @@ fn preflight_software_scope(
         frames,
         preflight.root,
         &mut ReplayPassState {
-            pass: ReplayPass::Preflight,
-            probe_only: false,
+            pass: ReplayPass::SoftwarePreflight,
             plans: &mut routes,
             plan_len: &mut route_len,
             ordinal: 0,
@@ -874,8 +881,7 @@ fn probe_scope(
         frames,
         root,
         &mut ReplayPassState {
-            pass: ReplayPass::Preflight,
-            probe_only: true,
+            pass: ReplayPass::Probe,
             plans: &mut routes,
             plan_len: &mut route_len,
             ordinal: 0,
@@ -1003,8 +1009,11 @@ fn draw_isolated_scope(
     {
         let texture = Texture::new(target, local_w, local_h, ColorFormat::RGBA8888)
             .map_err(ReplayError::Render)?;
-        let mut software =
-            crate::render::backends::sw::SwRenderer::new(texture).with_alpha_mode(AlphaMode::Blend);
+        let mut software = draw
+            .renderer
+            .software_rasterizer()
+            .renderer(texture)
+            .with_alpha_mode(AlphaMode::Blend);
         software.viewport = crate::types::Viewport::new(local_w, local_h, scale);
         {
             let mut local = crate::render::renderer::RegionRenderer::new(
@@ -1168,7 +1177,6 @@ pub(crate) fn replay_scene_with_root(
         root,
         &mut ReplayPassState {
             pass: ReplayPass::Preflight,
-            probe_only: false,
             plans: &mut *routes,
             plan_len: &mut plan_len,
             ordinal: 0,
@@ -1206,7 +1214,6 @@ pub(crate) fn replay_scene_with_root(
         root,
         &mut ReplayPassState {
             pass: ReplayPass::Draw,
-            probe_only: false,
             plans: &mut *routes,
             plan_len: &mut plan_len,
             ordinal: 0,
@@ -1260,7 +1267,6 @@ fn replay_scene_pass_inner(
 ) -> Result<(), ReplayError> {
     let mut stack = ReplayStack::new(frames, root)?;
     if state.pass == ReplayPass::Preflight
-        && !state.probe_only
         && let Some(metrics) = state.metrics
     {
         metrics.update(|snapshot| snapshot.peak_frame_depth = snapshot.peak_frame_depth.max(1));
@@ -1367,12 +1373,12 @@ fn replay_scene_pass_inner(
                     false
                 };
                 if opacity_isolation || blur_radius.is_some() {
-                    if state.probe_only {
+                    if state.pass == ReplayPass::Probe {
                         let end_idx = end_idx.expect("isolated subtree was resolved");
                         i = end_idx + 1;
                         continue;
                     }
-                    if state.pass != ReplayPass::Preflight {
+                    if state.pass == ReplayPass::Draw {
                         return Err(ReplayError::GroupOpacityNeedsOffscreen);
                     }
                     let end_idx = end_idx.expect("isolated subtree was resolved");
@@ -1419,6 +1425,7 @@ fn replay_scene_pass_inner(
                         stack.workspace_from_top(),
                         &mut state.scopes[*state.scope_len..],
                         ScopePreflight {
+                            rasterizer: renderer.software_rasterizer(),
                             clip,
                             resolver,
                             root: scope_root,
@@ -1449,10 +1456,7 @@ fn replay_scene_pass_inner(
                     alpha: next_alpha,
                     ..next
                 };
-                if state.pass == ReplayPass::Preflight
-                    && !state.probe_only
-                    && !stack.has_active_clip()
-                {
+                if state.pass == ReplayPass::Preflight && !stack.has_active_clip() {
                     if let Some(ResourceRef::Inline(path)) = group_clip {
                         let command = DrawCommand::PushClip {
                             path,
@@ -1503,6 +1507,7 @@ fn replay_scene_pass_inner(
                                 stack.workspace_from_top(),
                                 &mut state.scopes[*state.scope_len..],
                                 ScopePreflight {
+                                    rasterizer: renderer.software_rasterizer(),
                                     clip,
                                     resolver,
                                     root: top,
@@ -1541,7 +1546,6 @@ fn replay_scene_pass_inner(
                 };
                 stack.push(ReplayFrame { has_clip, ..next })?;
                 if state.pass == ReplayPass::Preflight
-                    && !state.probe_only
                     && let Some(metrics) = state.metrics
                 {
                     metrics.update(|snapshot| {

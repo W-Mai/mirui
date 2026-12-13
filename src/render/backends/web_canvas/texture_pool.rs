@@ -13,7 +13,7 @@ use wasm_bindgen::JsValue;
 use web_sys::{ImageData, OffscreenCanvas, OffscreenCanvasRenderingContext2d};
 
 use crate::core::cache::{Cache, Handle, HasSize, HashLookup, Lru, MaxSize};
-use crate::render::backends::sw::{SwRenderer, SwScratch};
+use crate::render::backends::sw::{SwRasterizer, SwScratch};
 use crate::render::backends::web_glyph_slot::{SlotSelection, select_slot};
 use crate::render::backends::web_raster_budget::RasterScratchPlan;
 use crate::render::canvas::Canvas;
@@ -390,7 +390,7 @@ impl BoundedGlyphScratch {
             )?;
             texture.stride = stride;
             texture.alpha_mode = AlphaMode::Blend;
-            let mut sw = SwRenderer::with_scratch(texture, &mut self.sw_scratch);
+            let mut sw = SwRasterizer::FULL.with_scratch(texture, &mut self.sw_scratch);
             sw.viewport = Viewport::new(bounds.width, bounds.height, scale);
             let origin = Point {
                 x: -bounds.offset.x,

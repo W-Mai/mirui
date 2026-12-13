@@ -35,7 +35,58 @@ use transformed::{blit_transformed, fill_rect_transformed, offset_point, offset_
 
 pub use crate::render::texture::AlphaMode;
 
+/// Software drawing operations inherited by nested targets and fallback regions.
+///
+/// Each selection is one pointer and borrows its dispatch table. Affine-only
+/// applications can omit the projection code even when drawing through a trait object.
+#[derive(Clone, Copy)]
+pub struct SwRasterizer(Option<&'static Projection>);
+
+struct Projection {
+    validate: fn(
+        &SwRenderer<'_>,
+        &DrawCommand<'_>,
+        &Rect,
+        &Transform3D,
+    ) -> Result<(), ProjectiveDrawError>,
+    draw: fn(&mut SwRenderer<'_>, &DrawCommand<'_>, &Rect, &Transform3D) -> Result<(), RenderError>,
+}
+
+impl SwRasterizer {
+    /// All software drawing operations, including perspective transforms.
+    pub const FULL: Self = Self(Some(&Projection {
+        validate: |renderer, cmd, clip, transform| {
+            renderer.validate_projection(cmd, clip, transform)
+        },
+        draw: |renderer, cmd, clip, transform| renderer.paint_projection(cmd, clip, transform),
+    }));
+
+    /// Retain affine transforms and explicit quads. Non-identity projective
+    /// requests return invalid geometry or unsupported projective geometry.
+    pub const AFFINE: Self = Self(None);
+
+    /// Whether the software path includes projective drawing.
+    pub const fn supports_projective(self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Create a renderer with its own reusable scratch storage.
+    pub fn renderer(self, target: Texture<'_>) -> SwRenderer<'_> {
+        SwRenderer::with_storage(target, ScratchStorage::Owned(SwScratch::new()), self)
+    }
+
+    pub(crate) fn with_scratch<'a>(
+        self,
+        target: Texture<'a>,
+        scratch: &'a mut SwScratch,
+    ) -> SwRenderer<'a> {
+        scratch.reset_frame();
+        SwRenderer::with_storage(target, ScratchStorage::Borrowed(scratch), self)
+    }
+}
+
 pub struct SwRenderer<'a> {
+    rasterizer: SwRasterizer,
     pub target: Texture<'a>,
     pub viewport: Viewport,
     pub(super) scratch: ScratchStorage<'a>,
@@ -182,12 +233,7 @@ impl SwScratch {
 
 impl<'a> SwRenderer<'a> {
     pub fn new(target: Texture<'a>) -> Self {
-        Self::with_storage(target, ScratchStorage::Owned(SwScratch::new()))
-    }
-
-    pub(crate) fn with_scratch(target: Texture<'a>, scratch: &'a mut SwScratch) -> Self {
-        scratch.reset_frame();
-        Self::with_storage(target, ScratchStorage::Borrowed(scratch))
+        SwRasterizer::FULL.renderer(target)
     }
 
     fn physical_draw_clip(&self, clip: Rect) -> Rect {
@@ -197,12 +243,17 @@ impl<'a> SwRenderer<'a> {
         )
     }
 
-    fn with_storage(target: Texture<'a>, scratch: ScratchStorage<'a>) -> Self {
+    fn with_storage(
+        target: Texture<'a>,
+        scratch: ScratchStorage<'a>,
+        rasterizer: SwRasterizer,
+    ) -> Self {
         let viewport = Viewport::new(target.width, target.height, Fixed::ONE);
         Self {
             target,
             viewport,
             scratch,
+            rasterizer,
             failure: None,
             physical_clip: None,
             path_origin: (0, 0),
@@ -1322,16 +1373,36 @@ impl SwRenderer<'_> {
         }
     }
 
-    // Projective drawing has its own stack workspace and dispatch table.
-    #[inline(never)]
+    pub(crate) fn preflight_projective(
+        &self,
+        cmd: &DrawCommand,
+        clip: &Rect,
+        projective: &Transform3D,
+    ) -> Result<(), ProjectiveDrawError> {
+        let projection = self.rasterizer.0.ok_or(ProjectiveDrawError::Unsupported)?;
+        (projection.validate)(self, cmd, clip, projective)
+    }
+
     pub(crate) fn draw_projective(
         &mut self,
         cmd: &DrawCommand,
         clip: &Rect,
         projective: &Transform3D,
     ) -> Result<(), RenderError> {
+        let projection = self.rasterizer.0.ok_or(ProjectiveDrawError::Unsupported)?;
+        (projection.draw)(self, cmd, clip, projective)
+    }
+
+    // Projective drawing has its own stack workspace and dispatch table.
+    #[inline(never)]
+    fn paint_projection(
+        &mut self,
+        cmd: &DrawCommand,
+        clip: &Rect,
+        projective: &Transform3D,
+    ) -> Result<(), RenderError> {
         self.flush()?;
-        self.preflight_projective(cmd, clip, projective)?;
+        self.validate_projection(cmd, clip, projective)?;
         if projective.is_identity() && self.path_origin == (0, 0) {
             self.draw(cmd, clip);
             return self.flush();
@@ -1568,7 +1639,7 @@ impl SwRenderer<'_> {
         result
     }
 
-    pub(crate) fn preflight_projective(
+    fn validate_projection(
         &self,
         command: &DrawCommand,
         _clip: &Rect,
@@ -1850,6 +1921,10 @@ impl SwRenderer<'_> {
 
 impl Renderer for SwRenderer<'_> {
     type TargetState = ();
+
+    fn software_rasterizer(&self) -> SwRasterizer {
+        self.rasterizer
+    }
 
     fn route(&self, request: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
         SwRenderer::route(self, request)

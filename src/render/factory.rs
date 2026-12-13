@@ -1,7 +1,7 @@
-use super::SwRenderer;
 use super::backends::sw::SwScratch;
 use super::canvas::Canvas;
 use super::renderer::{RenderError, Renderer};
+use super::{SwRasterizer, SwRenderer};
 use crate::surface::{FramebufferAccess, Surface};
 use crate::types::Viewport;
 
@@ -53,12 +53,24 @@ pub trait RendererFactory<B: Surface>: crate::core::cache::InspectCaches {
 /// for any backend exposing a CPU framebuffer.
 pub struct SwRendererFactory {
     scratch: SwScratch,
+    rasterizer: SwRasterizer,
 }
 
 impl SwRendererFactory {
     pub fn new() -> Self {
         Self {
             scratch: SwScratch::new(),
+            rasterizer: SwRasterizer::FULL,
+        }
+    }
+
+    /// Select software rendering without projective operations. Rotations,
+    /// translations, scales and explicit quads remain available. A non-identity
+    /// projective request fails during routing, before any target write.
+    pub fn affine() -> Self {
+        Self {
+            scratch: SwScratch::new(),
+            rasterizer: SwRasterizer::AFFINE,
         }
     }
 }
@@ -81,7 +93,7 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
         self.scratch
             .prepare_scanline(usize::from(transform.physical_size().0));
         let tex = backend.framebuffer();
-        let mut r = SwRenderer::with_scratch(tex, &mut self.scratch);
+        let mut r = self.rasterizer.with_scratch(tex, &mut self.scratch);
         r.viewport = *transform;
         r
     }

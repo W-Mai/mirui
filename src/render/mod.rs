@@ -43,7 +43,7 @@ pub use renderer::{
     RenderRoute, Renderer, TextRunIdentity,
 };
 pub use scratch::{AlignedPlane, PlaneError, PlaneLayout, PlaneRequirements};
-pub use sw::SwRenderer;
 #[cfg(feature = "perf")]
 pub use sw::{PerfCtx, quad_perf};
+pub use sw::{SwRasterizer, SwRenderer};
 pub use target::{BackendTarget, TargetAlpha, TargetDescriptor, TargetPlan, TargetUpdate};

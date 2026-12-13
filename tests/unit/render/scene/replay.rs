@@ -19,6 +19,10 @@ struct ScopeFallback<'a> {
 impl Renderer for ScopeFallback<'_> {
     type TargetState = ();
 
+    fn software_rasterizer(&self) -> crate::render::SwRasterizer {
+        self.target.software_rasterizer()
+    }
+
     fn route(&self, request: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
         if matches!(request.command, DrawCommand::PushClip { .. })
             && (!self.projective_clip_only || !request.projective.is_identity())
@@ -230,6 +234,31 @@ fn replay_reuses_exact_routes_from_caller_scratch() {
     assert_eq!(metrics.snapshot().reclassified_commands, 1);
     assert_eq!(metrics.snapshot().peak_route_slots, 0);
     assert!(core::mem::size_of::<ReplayPlan>() <= 40);
+}
+
+#[test]
+fn affine_scope_rejects_projection_during_preflight() {
+    let mut renderer = ScopeFallback {
+        target: crate::render::SwRasterizer::AFFINE
+            .renderer(Texture::owned(40, 30, ColorFormat::RGBA8888).unwrap()),
+        outer_submits: 0,
+        scope_edits: 0,
+        projective_clip_only: true,
+    };
+    let result = replay_scene(
+        &clipped_projective_group(),
+        &mut renderer,
+        &Rect::new(0, 0, 40, 30),
+        &NoResolver,
+    );
+    assert_eq!(
+        result,
+        Err(ReplayError::Render(RenderError::Unsupported(
+            RenderFeature::ProjectiveGeometry
+        )))
+    );
+    assert_eq!(renderer.scope_edits, 0);
+    assert_eq!(renderer.outer_submits, 0);
 }
 
 #[test]

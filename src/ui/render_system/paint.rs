@@ -50,6 +50,10 @@ impl<'a> ScopedRenderer<'a> {
 }
 
 impl Renderer for ScopedRenderer<'_> {
+    fn software_rasterizer(&self) -> crate::render::SwRasterizer {
+        self.inner.software_rasterizer()
+    }
+
     type TargetState = ();
 
     fn poll_draw_request(
@@ -708,7 +712,6 @@ pub(super) fn prepare_offscreen(
     scratch: &mut crate::render::backends::sw::SwScratch,
 ) -> Result<bool, RenderError> {
     use crate::render::canvas::Canvas;
-    use crate::render::sw::SwRenderer;
 
     if renderer.offscreen_format().is_none() || ui::branch::is_hidden_in_tree(world, entity) {
         return Ok(false);
@@ -773,7 +776,9 @@ pub(super) fn prepare_offscreen(
         let stride = pixels.stride();
         let inner_tex =
             Texture::new(pixels.bytes_mut(), buf_w, buf_h, key.format)?.with_stride(stride)?;
-        let mut inner = SwRenderer::with_scratch(inner_tex, scratch)
+        let mut inner = renderer
+            .software_rasterizer()
+            .with_scratch(inner_tex, scratch)
             .with_alpha_mode(crate::render::sw::AlphaMode::Blend);
         inner.viewport = Viewport::new(buf_w, buf_h, scale);
 

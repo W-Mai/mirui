@@ -3282,3 +3282,69 @@ fn affine_line_and_border_match_stroked_paths() {
         assert_eq!(render(&primitive), expected);
     }
 }
+
+#[test]
+fn affine_factory_preserves_quads_and_rejects_projection_before_writes() {
+    use crate::render::{RendererFactory, SwRendererFactory};
+    use crate::surface::framebuf::FramebufSurface;
+
+    let mut surface = FramebufSurface::new(24, 24, |_, _| {});
+    let viewport = Viewport::new(24, 24, Fixed::ONE);
+    let area = Rect::new(5, 5, 10, 10);
+    let clip = Rect::new(0, 0, 24, 24);
+    let transform = Transform::rotate_deg(Fixed::from_int(12));
+    let color = Color::rgb(90, 40, 10);
+    let mut factory = SwRendererFactory::affine();
+    let mut sw = factory.make(&mut surface, &viewport);
+    assert!(!sw.software_rasterizer().supports_projective());
+    let mut full = SwRenderer::new(Texture::owned(24, 24, ColorFormat::RGBA8888).unwrap());
+    assert!(full.software_rasterizer().supports_projective());
+    for quad in [None, Some(transform.apply_rect(area))] {
+        let command = DrawCommand::Fill {
+            area,
+            transform,
+            quad,
+            color,
+            radius: Fixed::ONE,
+            opa: 255,
+        };
+        let request = DrawRequest::new(&command, clip);
+        full.draw_request(&request).unwrap();
+        sw.draw_request(&request).unwrap();
+        assert_eq!(sw.target.read_pixels().unwrap().get_pixel(9, 9), color);
+        assert_eq!(
+            sw.target.read_pixels().unwrap().bytes(),
+            full.target.read_pixels().unwrap().bytes()
+        );
+    }
+    let cmd = DrawCommand::Fill {
+        area,
+        transform: Transform::IDENTITY,
+        quad: None,
+        color: Color::rgb(5, 10, 200),
+        radius: Fixed::ZERO,
+        opa: 255,
+    };
+    let request = DrawRequest::new(&cmd, clip)
+        .with_projective(Transform3D::translate(Fixed::ONE, Fixed::ONE));
+    let rejected = RenderError::Unsupported(RenderFeature::ProjectiveGeometry);
+    assert_eq!(sw.route(&request), Err(rejected));
+    assert_eq!(sw.draw_request(&request), Err(rejected));
+    let region = sw.plan_scope(&clip).unwrap();
+    assert_eq!(
+        sw.render_scope(region, &mut |inner| {
+            assert!(!inner.software_rasterizer().supports_projective());
+            inner.draw_request(&request)
+        }),
+        Err(rejected)
+    );
+    assert_eq!(
+        sw.target.read_pixels().unwrap().bytes(),
+        full.target.read_pixels().unwrap().bytes()
+    );
+    full.draw_request(&request).unwrap();
+    assert_eq!(
+        full.target.read_pixels().unwrap().get_pixel(9, 9),
+        Color::rgb(5, 10, 200)
+    );
+}

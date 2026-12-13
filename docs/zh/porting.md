@@ -257,6 +257,16 @@ let _root = app.spawn_root().id();
 app.render().unwrap();
 ```
 
+### 仿射软件渲染 {#affine-software-rendering}
+
+`App::new(surface)` 默认支持软件投影。只绘制二维内容的设备可从 `mirui::render` 引入
+`SwRendererFactory`，使用 `App::with_factory(surface, SwRendererFactory::affine())`。
+旋转、缩放、平移和显式四边形仍然可用。如果 `DrawRequest::projective` 为非单位矩阵，
+仿射渲染器会在路由时返回 `RenderError::Unsupported(RenderFeature::ProjectiveGeometry)`。
+
+使用透视效果或允许脚本引入透视效果时，保留默认渲染器。软件离屏目标和局部回退区域继承
+当前选择。自定义包装渲染器应转发 `Renderer::software_rasterizer()`。
+
 ### 双缓冲扫描输出与自动脏区镜像 {#double-buffered-scanout-and-mirroring}
 
 在使用 LTDC / MIPI DSI / Linux DRM 等直接从内存扫描输出（scanout）的显示控制器时，单缓冲边画边扫会产生画面撕裂。使用双缓冲（一个前台缓冲供硬件扫描、一个后台缓冲供 `mirui` 绘制）时，局部脏区重绘要求两个缓冲区始终保持像素一致。

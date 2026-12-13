@@ -406,6 +406,10 @@ impl RegionRenderer<'_> {
 }
 
 impl Renderer for RegionRenderer<'_> {
+    fn software_rasterizer(&self) -> super::SwRasterizer {
+        self.inner.software_rasterizer()
+    }
+
     type TargetState = ();
 
     fn poll_draw_request(
@@ -714,6 +718,12 @@ impl From<ProjectiveDrawError> for RenderError {
 }
 
 pub trait Renderer: super::target::__private::TargetScopeDispatch {
+    /// Software operations available when rendering into a CPU target.
+    /// Wrappers forward the inner renderer's selection.
+    fn software_rasterizer(&self) -> super::SwRasterizer {
+        super::SwRasterizer::FULL
+    }
+
     /// Owned state restored after binding an independent native target. Use `()` when native targets are unsupported.
     type TargetState
     where
@@ -951,6 +961,7 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
             w: Fixed::from(region.width()) / scale,
             h: Fixed::from(region.height()) / scale,
         };
+        let rasterizer = self.software_rasterizer();
         self.modify_target_region(&logical, &mut |target| {
             if target.width != region.width() || target.height != region.height() {
                 return Err(RenderError::InvalidGeometry);
@@ -964,7 +975,7 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
             let mut texture =
                 Texture::new(pixels.bytes_mut(), width, height, format)?.with_stride(stride)?;
             texture.alpha_mode = alpha_mode;
-            let mut software = crate::render::backends::sw::SwRenderer::new(texture);
+            let mut software = rasterizer.renderer(texture);
             software.viewport = crate::types::Viewport::new(width, height, scale);
             let mut local = RegionRenderer {
                 inner: &mut software,
