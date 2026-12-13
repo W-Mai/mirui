@@ -176,6 +176,9 @@ impl<B: Surface, F> AppBuilder<B, F> {
     }
 }
 
+// On bare metal, inline both build paths through to the caller. This lets
+// constant configs drop event and text reservations even at opt-level "z".
+//
 // Construct the full software factory only on this path. Even a temporary
 // reference to its rasterizer can retain projective drawing in affine firmware.
 impl<B: FramebufferAccess> AppBuilder<B> {
@@ -183,11 +186,13 @@ impl<B: FramebufferAccess> AppBuilder<B> {
     ///
     /// # Panics
     /// Panics if the configuration or a bounded reservation fails.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn build(self) -> App<B> {
         self.with_factory(SwRendererFactory::new()).build()
     }
 
     /// Validate and build with the default software renderer.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn try_build(self) -> Result<App<B>, AppConfigError> {
         self.with_factory(SwRendererFactory::new()).try_build()
     }
@@ -198,6 +203,7 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
     ///
     /// # Panics
     /// Panics if [`Self::try_build`] rejects the configuration.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn build(self) -> App<B, F> {
         // Keep nested command and payload error formatters out of small firmware.
         self.try_build()
@@ -205,6 +211,7 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
     }
 
     /// Validate resource declarations and construct the app with its final settings.
+    #[cfg_attr(target_os = "none", inline(always))]
     pub fn try_build(self) -> Result<App<B, F>, AppConfigError> {
         let Self {
             backend,
