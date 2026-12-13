@@ -1305,7 +1305,7 @@ fn reactive_effects_read_locale_and_phrase_without_reentrancy_panic() {
 fn described_create_cell_rebinds_live_list_item_across_scroll() {
     use mirui::api::ApiType;
     use mirui::core::model::ModelItemId;
-    use mirui::input::event::scroll::ScrollOffset;
+    use mirui::input::event::scroll::{ScrollDragState, ScrollMotion, ScrollOffset};
     use mirui::ui;
     use mirui::ui::Children;
     use mirui::ui::widgets::{LazyList, Text};
@@ -1507,7 +1507,12 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     vm.world.insert_resource(VmRuntime::new());
     let vroot = vm.spawn_root().id();
     let mod_id = VmRuntime::load_mrvm(&mut vm.world, Rc::from(b.encode())).expect("load");
+    assert!(vm.world.resource::<ScrollDragState>().is_none());
     VmRuntime::mount(&mut vm.world, vroot, mod_id, "mount", &[]).expect("mount");
+    for app in [&native, &vm] {
+        assert!(app.world.resource::<ScrollDragState>().is_some());
+        assert!(app.world.resource::<ScrollMotion>().is_some());
+    }
     let vlist = vm.world.get::<Children>(vroot).unwrap().0[0];
     register_id(&mut vm.world, "list", vlist);
 

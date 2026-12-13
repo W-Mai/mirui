@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn equal_positions_keep_input_ownership_and_other_targets_are_not_cancelled() {
     let mut app = crate::app::App::headless(64, 64);
+    app.with_widget(crate::input::event::scroll::view());
     let first = app.world.spawn_empty();
     let second = app.world.spawn_empty();
     app.world.insert(first, ScrollOffset::default());

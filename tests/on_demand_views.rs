@@ -203,3 +203,102 @@ fn an_editor_first_used_in_a_dynamic_branch_attaches_before_the_first_paint() {
         assert_eq!(names(&app.world).iter().filter(|&&n| n == name).count(), 1);
     }
 }
+
+#[test]
+fn scrolling_installs_on_first_use_in_either_order_with_defaults() {
+    use mirui::input::event::scroll::{
+        ScrollDragState, ScrollMotion, ScrollOffset, scroll_inertia_system,
+    };
+    let inertia = scroll_inertia_system::system().name;
+    for defaults_first in [false, true] {
+        let mut app = App::headless(64, 40);
+        let root = app.spawn_root().id();
+        if defaults_first {
+            app.with_default_systems();
+        }
+        app.compose(root, |cx| cx.spawn(Button::build()));
+        app.step();
+        assert!(app.world.resource::<ScrollDragState>().is_none());
+        assert!(app.world.resource::<ScrollMotion>().is_none());
+        assert!(app.systems.iter().all(|s| s.name != inertia));
+
+        let id = app.compose(root, |cx| cx.spawn(ScrollOffset::default()));
+        assert!(app.world.resource::<ScrollMotion>().is_some());
+        app.world
+            .resource_mut::<ScrollDragState>()
+            .unwrap()
+            .last_resolved_target = Some(id);
+        if !defaults_first {
+            assert!(app.systems.iter().all(|s| s.name != inertia));
+            app.with_default_systems();
+        }
+        app.compose(root, |cx| ui! { View () [ScrollOffset::default()] });
+        assert_eq!(
+            app.world
+                .resource::<ScrollDragState>()
+                .unwrap()
+                .last_resolved_target,
+            Some(id)
+        );
+        app.step();
+        assert_eq!(app.systems.iter().filter(|s| s.name == inertia).count(), 1);
+    }
+}
+
+#[test]
+fn explicit_scroll_view_keeps_its_resources_when_systems_are_replaced() {
+    use mirui::input::event::scroll::{self, ScrollDragState, ScrollMotion, scroll_inertia_system};
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    let mut drag = ScrollDragState::default();
+    drag.last_resolved_target = Some(root);
+    app.add_resource(drag);
+    app.with_widget(scroll::view().with_systems([] as [mirui::ecs::System; 0]));
+    assert_eq!(
+        app.world
+            .resource::<ScrollDragState>()
+            .unwrap()
+            .last_resolved_target,
+        Some(root)
+    );
+    assert!(app.world.resource::<ScrollMotion>().is_some());
+    assert_eq!(app.systems.iter().count(), 0);
+    app.with_default_systems();
+    app.with_widget(scroll::view().with_systems([] as [mirui::ecs::System; 0]));
+    let name = scroll_inertia_system::system().name;
+    assert_eq!(app.systems.iter().filter(|s| s.name == name).count(), 1);
+}
+
+#[test]
+fn an_initially_hidden_list_installs_scrolling_before_the_first_snapshot() {
+    use mirui::input::event::scroll::{ScrollDragState, ScrollMotion, scroll_inertia_system};
+    use mirui::ui::widgets::LazyList;
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    app.with_default_systems();
+    let visible = mirui::core::reactive::Signal::new(None::<i32>);
+    let read = visible.clone();
+    app.compose(root, move |cx| {
+        ui! {
+            Column () {
+                match ${ read.get() } {
+                    Some (width) => { LazyList (width: width, height: 30, items: 0_u32, item_extent: 10) }
+                    None => {}
+                }
+            }
+        }
+    });
+    app.render().unwrap();
+    assert!(app.world.resource::<ScrollMotion>().is_none());
+    for _ in 0..2 {
+        visible.set(Some(60));
+        app.snapshot().unwrap();
+        assert!(app.world.resource::<ScrollMotion>().is_some());
+        assert!(app.world.resource::<ScrollDragState>().is_some());
+        app.tick();
+        let name = scroll_inertia_system::system().name;
+        assert_eq!(app.systems.iter().filter(|s| s.name == name).count(), 1);
+        visible.set(None);
+        app.step();
+    }
+}

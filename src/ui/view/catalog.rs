@@ -162,6 +162,7 @@ fn ensure_decl(world: &mut World, key: TypeId, make: fn() -> View, order: usize)
     let mut view = make();
     debug_assert_eq!(view.definition.source.map(|id| id()), Some(key));
     view.definition.order = order;
+    view.setup(world);
     let registry = world
         .resource_mut::<ViewRegistry>()
         .expect("registry just checked");

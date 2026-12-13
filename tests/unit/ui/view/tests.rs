@@ -3277,6 +3277,42 @@ mod catalog {
 }
 
 #[test]
+fn rejected_scroll_insertions_leave_input_and_scheduler_untouched() {
+    use crate::ecs::{CommandCapacity, commands::CommandQueue};
+    use crate::input::event::scroll::{
+        ScrollDragState, ScrollMotion, ScrollOffset, scroll_inertia_system,
+    };
+    let mut app = crate::app::App::headless(64, 40);
+    app.with_default_systems();
+    let node = app.spawn_root().id();
+    let initial = app.systems.iter().count();
+    let mut queue =
+        CommandQueue::bounded(CommandCapacity::new().insert::<ScrollOffset>(1)).unwrap();
+    let mut rejected = queue.begin();
+    rejected.commands().insert(node, ScrollOffset::default());
+    rejected.commands().insert(node, ScrollOffset::default());
+    assert!(rejected.finish(&mut app.world).is_err());
+    app.tick();
+    assert_eq!(app.systems.iter().count(), initial);
+    assert!(app.world.resource::<ScrollMotion>().is_none());
+
+    let mut batch = queue.begin();
+    batch.commands().insert(node, ScrollOffset::default());
+    assert!(app.world.resource::<ScrollDragState>().is_none());
+    batch.finish(&mut app.world).unwrap();
+    assert!(app.world.resource::<ScrollDragState>().is_some());
+    assert!(app.world.resource::<ScrollMotion>().is_some());
+    app.tick();
+    assert_eq!(
+        app.systems
+            .iter()
+            .filter(|s| s.name == scroll_inertia_system::system().name)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn deferred_components_install_their_view_only_on_commit() {
     use crate::ecs::{CommandCapacity, commands::CommandQueue};
     use crate::ui::widgets::Checkbox;

@@ -493,9 +493,19 @@ impl LayoutParticipant for ScrollPreparation {
 fn scroll_view() {}
 
 pub(crate) use scroll_view::declaration as view_declaration;
-/// Register programmatic scrolling for a container assembled through raw ECS operations.
+fn setup(world: &mut World) {
+    if world.resource::<super::ScrollDragState>().is_none() {
+        world.insert_resource(super::ScrollDragState::default());
+    }
+    if world.resource::<super::ScrollMotion>().is_none() {
+        world.insert_resource(super::ScrollMotion::default());
+    }
+}
+
+/// Register input and programmatic scrolling for a container assembled through raw ECS operations.
 pub fn view() -> crate::ui::View {
     scroll_view::view()
+        .with_setup(setup)
         .with_prepared_layout::<ScrollPreparation>()
         .with_reconcile(animation::prepare)
         .with_retire(|world, entity| {

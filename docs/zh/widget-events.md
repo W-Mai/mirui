@@ -150,6 +150,10 @@ Button("Open")
 
 ## 滚动几何 {#scroll-geometry}
 
+通过 `ui!` 或类型化构建器挂载 `ScrollOffset` 或 `LazyList` 时，App 会准备拖动和运动状态。调用 `app.with_default_systems()` 后，首个滚动视图还会启用惯性。两步先后顺序不限。隐藏或移除列表后，状态和系统继续归 App 所有。
+
+直接用底层 ECS 插入组件时，请显式注册 `app.with_widget(mirui::input::event::scroll::view())`。替换该视图的系统列表会替换程序化滚动系统。输入状态和默认惯性仍会按上述规则启用。
+
 `mirui::input::event::scroll::ScrollBounds` 是由布局阶段生成的组件，包含 `viewport_width`、`viewport_height`、`content_width`、`content_height`、`max_x` 与 `max_y`。可在事件、系统或视图中通过 `query!(ScrollBounds)` 读取。在首次成功完成布局前该组件不存在；配置修改会在下一次布局成功后反映到该快照中。若某次布局失败，仍保留上一次的有效值。
 
 ```rust,ignore

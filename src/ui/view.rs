@@ -293,6 +293,7 @@ struct LayoutUpdate {
 struct ViewDefinition {
     layout_update: Option<LayoutUpdate>,
     source: Option<fn() -> TypeId>,
+    setup: Option<fn(&mut World)>,
     // Built-ins precede explicit additions for equal paint priorities.
     order: usize,
     name: &'static str,
@@ -345,6 +346,7 @@ impl View {
             definition: ViewDefinition {
                 layout_update: None,
                 source: None,
+                setup: None,
                 order: usize::MAX,
                 name: descriptor.name,
                 paint,
@@ -451,6 +453,19 @@ pub fn dynamic_view(
 }
 
 impl<Systems> View<Systems> {
+    // Per-App setup precedes the first entity attachment. It is independent
+    // of the application-supplied systems list, including an empty override.
+    pub(crate) fn with_setup(mut self, setup: fn(&mut World)) -> Self {
+        self.definition.setup = Some(setup);
+        self
+    }
+
+    pub(crate) fn setup(&self, world: &mut World) {
+        if let Some(setup) = self.definition.setup {
+            setup(world);
+        }
+    }
+
     pub(crate) fn with_prepared_layout<P: super::prepared_layout::LayoutParticipant + Default>(
         mut self,
     ) -> Self {

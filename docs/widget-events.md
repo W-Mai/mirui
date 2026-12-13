@@ -150,6 +150,10 @@ The hit node and its listening ancestors are captured at the initial down and no
 
 ## Scroll geometry
 
+Adding a `ScrollOffset` or a `LazyList` through `ui!` or a typed builder prepares drag and motion state in that App. Calling `app.with_default_systems()` also enables inertia once the first scrolling view is installed. The order of those two steps is flexible. The state and systems stay with the App when a list is hidden or removed.
+
+For a container built with raw ECS insertion, register `app.with_widget(mirui::input::event::scroll::view())` explicitly. Replacing this view's systems replaces its programmatic scrolling system. It leaves input state and default inertia intact.
+
 `mirui::input::event::scroll::ScrollBounds` is a layout-produced component with `viewport_width`, `viewport_height`, `content_width`, `content_height`, `max_x`, and `max_y`. Read it through `query!(ScrollBounds)` in events, systems, or views. It is absent before the first successful layout; configuration edits take effect in this snapshot after layout succeeds. A failed layout leaves the previous value available.
 
 ```rust,ignore

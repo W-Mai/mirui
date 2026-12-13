@@ -36,9 +36,9 @@ impl ViewRegistry {
     // Automatic installation can happen during composition or while the
     // scheduler is running. Keep the static templates on their View until
     // composition returns to App or the next systems pass starts.
-    pub(crate) fn install_pending(&mut self, scheduler: &mut crate::ecs::SystemScheduler) {
+    pub(crate) fn install_pending(&mut self, scheduler: &mut crate::ecs::SystemScheduler) -> bool {
         if !core::mem::take(&mut self.pending_systems) {
-            return;
+            return false;
         }
         while let Some(view) = self
             .views
@@ -50,6 +50,7 @@ impl ViewRegistry {
                 scheduler.add(system.into());
             }
         }
+        true
     }
 
     /// Rebind changed components before layout and paint inspect their state.

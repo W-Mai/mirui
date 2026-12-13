@@ -23,7 +23,6 @@ use crate::input::event::PointerCursor;
 use crate::input::event::focus::FocusState;
 use crate::input::event::gesture::GestureSystem;
 use crate::input::event::multi_tap::MultiTapTracker;
-use crate::input::event::scroll::{ScrollDragState, ScrollMotion};
 use crate::render::canvas::Canvas;
 #[cfg(test)]
 use crate::render::renderer::Renderer;
@@ -42,10 +41,30 @@ use crate::ui::{Theme, ThemeCatalog, ThemeError, ThemeSource};
 pub use crate::input::event::EventCapacity;
 pub use crate::render::factory::{RendererFactory, SwRendererFactory};
 
+#[derive(Default)]
+struct DefaultSystems {
+    enabled: bool,
+    scroll_inertia: bool,
+}
+
+impl DefaultSystems {
+    // The View and the application's default systems can arrive in either order.
+    fn install_scroll(&mut self, world: &World, systems: &mut SystemScheduler) {
+        if self.enabled
+            && !self.scroll_inertia
+            && let Some(drag) = world.resource::<crate::input::event::scroll::ScrollDragState>()
+        {
+            systems.add((drag.inertia)());
+            self.scroll_inertia = true;
+        }
+    }
+}
+
 /// Registration scope for an application installer.
 pub struct Setup<'a> {
     world: &'a mut World,
     systems: &'a mut SystemScheduler,
+    defaults: &'a mut DefaultSystems,
 }
 
 impl Setup<'_> {
@@ -90,6 +109,8 @@ impl Setup<'_> {
         S: IntoIterator,
         S::Item: Into<System>,
     {
+        view.setup(self.world);
+        self.defaults.install_scroll(self.world, self.systems);
         let view = view.install(|system| {
             self.add_system(system);
         });
@@ -184,7 +205,7 @@ fn clear_hidden_root(
 /// Main application entry point — ties World + Surface + Renderer factory together
 pub struct App<B: Surface, F: RendererFactory<B> = SwRendererFactory> {
     pub world: World,
-    property_animation_registered: bool,
+    defaults: DefaultSystems,
     sim_timeline_registered: bool,
     pub backend: B,
     pub factory: F,
@@ -357,8 +378,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         world.insert_resource(crate::anim::MotionPolicy::default());
         world.insert_resource(alloc::rc::Rc::new(crate::core::reactive::PaintWake::new()));
         crate::input::event::hit_test::prepare_geometry_tracking(&mut world);
-        world.insert_resource(ScrollDragState::default());
-        world.insert_resource(ScrollMotion::default());
         world.insert_resource(PointerCursor::default());
         world.insert_resource(GestureSystem::default());
         world.insert_resource(MultiTapTracker::new());
@@ -385,7 +404,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         crate::input::event::runtime::initialize(&mut world);
         Self {
             world,
-            property_animation_registered: false,
+            defaults: DefaultSystems::default(),
             sim_timeline_registered: false,
             backend,
             factory,
@@ -841,6 +860,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         Setup {
             world: &mut self.world,
             systems: &mut self.systems,
+            defaults: &mut self.defaults,
         }
     }
 
@@ -889,13 +909,15 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     fn install_view_systems(&mut self) {
-        if let Some(registry) = self.world.resource_mut::<ViewRegistry>() {
-            registry.install_pending(&mut self.systems);
+        if let Some(registry) = self.world.resource_mut::<ViewRegistry>()
+            && registry.install_pending(&mut self.systems)
+        {
+            self.defaults.install_scroll(&self.world, &mut self.systems);
         }
     }
 
     pub fn with_default_systems(&mut self) -> &mut Self {
-        if !self.property_animation_registered {
+        if !self.defaults.enabled {
             if self
                 .world
                 .resource::<crate::anim::PropertyAnimationPool>()
@@ -905,12 +927,12 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     .insert_resource(crate::anim::PropertyAnimationPool::default());
             }
             self.add_system(crate::anim::PropertyAnimationPool::system());
-            self.property_animation_registered = true;
+            self.defaults.enabled = true;
         }
         self.add_system(crate::anim::sync_delta_time_ms::system());
         self.add_system(crate::core::timer::timer_system::system());
         self.add_system(crate::core::i18n::i18n_dirty_system::system());
-        self.add_system(crate::input::event::scroll::system::scroll_inertia_system::system());
+        self.defaults.install_scroll(&self.world, &mut self.systems);
         self.add_system(crate::ui::state::hover_system::system());
         self.add_system(crate::ui::state::press_system::system());
         self

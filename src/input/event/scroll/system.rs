@@ -18,6 +18,7 @@ pub struct ScrollDragState {
     pub last_x: Fixed,
     pub last_y: Fixed,
     pub last_resolved_target: Option<Entity>,
+    pub(crate) inertia: fn() -> crate::ecs::System,
     pub(crate) started_at_ms: u32,
     pub(crate) pointer: (crate::surface::PointerKind, u8),
 }
@@ -38,6 +39,7 @@ impl Default for ScrollDragState {
             last_x: Fixed::ZERO,
             last_y: Fixed::ZERO,
             last_resolved_target: None,
+            inertia: scroll_inertia_system::system,
             started_at_ms: 0,
             pointer: (crate::surface::PointerKind::Unknown, 0),
         }
