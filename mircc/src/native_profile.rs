@@ -170,12 +170,15 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         return Err("provide at least one .mirx or .mrvm module".into());
     }
     let out = out.ok_or("missing --out <file.rs>")?;
-    let existing = out.canonicalize().ok();
+    // Canonical paths still differ for two hard links to one module.
+    let existing = out
+        .try_exists()
+        .map_err(|err| format!("failed to check {} ({err})", out.display()))?;
     let mut imports = Imports::new();
     for input in inputs {
         if existing
-            .as_ref()
-            .is_some_and(|dest| input.canonicalize().as_ref().ok() == Some(dest))
+            && same_file::is_same_file(out, input)
+                .map_err(|err| format!("failed to check {} ({err})", input.display()))?
         {
             return Err(format!("output would overwrite input {}", input.display()));
         }

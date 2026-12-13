@@ -1125,3 +1125,25 @@ fn native_profile_merges_verified_packages_and_bytecode_in_stable_order() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("bad.mrvm"));
     assert_eq!(std::fs::read_to_string(out).unwrap(), generated);
 }
+
+#[test]
+fn native_profile_preserves_modules_referenced_by_an_output_alias() {
+    let ws = TempWorkspace::new("native-profile-overwrite");
+    let bytes = mirvm::format::ModuleBuilder::new().encode();
+    let input = ws.write("module.mrvm", &bytes);
+    let alias = ws.path("alias.rs");
+    std::fs::hard_link(&input, &alias).unwrap();
+
+    for dest in [&input, &alias] {
+        let result = Command::new(mircc_bin())
+            .arg("native-profile")
+            .arg(&input)
+            .arg("--out")
+            .arg(dest)
+            .output()
+            .unwrap();
+        assert_eq!(std::fs::read(&input).unwrap(), bytes);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("overwrite input"));
+    }
+}
