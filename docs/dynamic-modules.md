@@ -600,6 +600,26 @@ Triggering a reload (via `.with_watched_file(...)`, `.watch_file(...)`, or `app.
 2. If verification or mount fails, the previous module bytecode, UI subtree, and model values stay intact—zero half-torn UI or orphaned event listeners.
 3. If verification succeeds, live `#[model(export)]` fields matching by name and compatible type are migrated in place, mounted `mirvm::mount(...)` subtrees are re-rendered in their exact sibling slots, and scoped assets swap cleanly.
 
+### Execution budgets {#execution-budgets}
+
+`VmLimits::mcu_standard()` allows 12 nested calls, 512 shared value slots
+(4 KiB on first execution), 8 KiB of strings and 8 KiB of vectors per module.
+`VmLimits::desktop()` allows 16 calls, 1,536 slots (12 KiB), 32 KiB of
+strings and 16 KiB of vectors per module. It remains the VM default on
+every target. Both keep the same fuel, model count and generation limits.
+
+`ram_bytes()` adds one module's two budgets to the shared stack, giving
+20 KiB or 60 KiB. Budget separately for other modules, code, model storage,
+reload staging, native resources and transfer buffers. A change to the
+execution preset leaves the verifier and upload size limits unchanged.
+
+```rust
+use mirvm::{VmLimits, VmRuntime};
+
+let vm = VmRuntime::new().with_vm_limits(VmLimits::mcu_standard());
+assert_eq!(vm.vm_limits().ram_bytes(), 20 * 1024);
+```
+
 ## Security model and embedded guarantees {#security-embedded}
 
 `mirvm` is built to safely execute untrusted or OTA-updated UI packages on constrained hardware:

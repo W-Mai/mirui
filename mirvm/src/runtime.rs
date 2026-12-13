@@ -1101,17 +1101,22 @@ pub struct VmLimits {
 }
 
 impl VmLimits {
-    /// RAM the value stack and one module's string and heap budgets can
-    /// occupy at their limits, in bytes.
-    pub const fn ram_bytes(&self) -> usize {
-        self.value_stack_slots as usize * core::mem::size_of::<Val>()
-            + self.string_bytes as usize
-            + self.heap_bytes as usize
+    /// Execution budgets for a small device with a single foreground module.
+    /// The shared value stack takes 4 KiB on first use. Each module may also
+    /// charge up to 8 KiB each for strings and heap vectors.
+    pub const fn mcu_standard() -> Self {
+        Self {
+            max_call_depth: 12,
+            value_stack_slots: 512,
+            string_bytes: 8 * 1024,
+            heap_bytes: 8 * 1024,
+            ..Self::desktop()
+        }
     }
-}
 
-impl Default for VmLimits {
-    fn default() -> Self {
+    /// General-purpose execution budgets. The runtime uses these by default
+    /// on every target, including builds without `std`.
+    pub const fn desktop() -> Self {
         Self {
             fuel_per_callback: DEFAULT_FUEL,
             max_call_depth: MAX_CALL_DEPTH as u16,
@@ -1123,6 +1128,23 @@ impl Default for VmLimits {
             model_slots: crate::model::MAX_MODEL_SLOTS,
             item_generations: u32::MAX,
         }
+    }
+
+    /// Sum of the shared value stack and one module's string and vector
+    /// budgets, saturated at `usize::MAX`. Additional modules have separate
+    /// string and vector budgets. Code, models, resource caches, allocator
+    /// overhead, native calls and the application itself are excluded.
+    pub const fn ram_bytes(&self) -> usize {
+        (self.value_stack_slots as usize)
+            .saturating_mul(core::mem::size_of::<Val>())
+            .saturating_add(self.string_bytes as usize)
+            .saturating_add(self.heap_bytes as usize)
+    }
+}
+
+impl Default for VmLimits {
+    fn default() -> Self {
+        Self::desktop()
     }
 }
 

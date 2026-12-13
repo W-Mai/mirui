@@ -592,6 +592,20 @@ fn host_shell() -> Entity {
 2. 校验或挂载失败时完整回滚：旧模块字节码、UI 子树、事件监听与活跃 Model 数据保持原样，不留半销毁残片。
 3. 校验通过后，按字段名与兼容类型原地迁移活跃 `#[model(export)]` 状态，在原兄弟槽位重绘 `mirvm::mount(...)` 子树，并无缝切换同包资产。
 
+### 执行预算 {#execution-budgets}
+
+`VmLimits::mcu_standard()` 允许 12 层调用，共享值栈有 512 个槽，首次执行分配 4 KiB。每个模块的字符串和向量各限 8 KiB。
+`VmLimits::desktop()` 允许 16 层调用，共享值栈有 1,536 个槽（12 KiB），每个模块最多用 32 KiB 字符串和 16 KiB 向量。所有目标上的 VM 均默认采用这组值。两档的指令、模型数量和条目代数限制相同。
+
+`ram_bytes()` 只计算共享值栈和一个模块的两项预算，分别是 20 KiB 和 60 KiB。其他模块、代码、模型存储、热更期间的新旧数据、原生资源与传输缓冲还需另留空间。执行档位独立于校验器限制和上传大小限制。
+
+```rust
+use mirvm::{VmLimits, VmRuntime};
+
+let vm = VmRuntime::new().with_vm_limits(VmLimits::mcu_standard());
+assert_eq!(vm.vm_limits().ram_bytes(), 20 * 1024);
+```
+
 ## 安全模型与嵌入式保证 {#security-embedded}
 
 `mirvm` 面向受限 MCU 与 OTA 动态下发场景，在校验期与运行期建立多层硬边界：

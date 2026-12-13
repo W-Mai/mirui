@@ -9,6 +9,28 @@ Zero-allocation `#![no_std]` bytecode virtual machine, verifier, and runtime lin
 - **Atomic in-place hot-reload**: validates active mounts and bundled assets before mutating `World`, migrates model state, and rolls back cleanly on error.
 - **Declarative mounting**: `mirvm::mount("pkg::panel")` mounts directly inside `ui!` without panicking (rendering a fallback fault frame on error), alongside `mirvm::try_mount` for explicit `Result` handling.
 
+## Setting execution budgets
+
+```rust
+use mirvm::{VmLimits, VmRuntime};
+
+let vm = VmRuntime::new().with_vm_limits(VmLimits::mcu_standard());
+assert_eq!(vm.vm_limits().ram_bytes(), 20 * 1024);
+```
+
+| Preset | Call depth | Value stack (8-byte slots) | Strings per module | Vectors per module |
+| --- | ---: | ---: | ---: | ---: |
+| `mcu_standard()` | 12 | 512 | 8 KiB | 8 KiB |
+| `desktop()` (default on all targets) | 16 | 1,536 | 32 KiB | 16 KiB |
+
+Both presets keep the same fuel, model slot and generation limits. Override
+individual fields with Rust struct update syntax. The first call allocates
+the shared stack. `ram_bytes()` counts that stack and one module's string
+and vector limits. Each additional module has its own string and vector
+budgets. Allow separate room for parsed code, models, reload staging,
+native resources and transport buffers. Verification limits and the native
+API selection are independent of these execution budgets.
+
 ## Choosing the MIRX script API
 
 The default `mirx-api` feature registers the `mirx` namespace in each

@@ -691,19 +691,40 @@ fn reload_reclaims_unreachable_heap_objects_and_handles() {
 }
 
 #[test]
+fn execution_presets_bound_shared_and_per_module_memory() {
+    const SMALL: VmLimits = VmLimits::mcu_standard();
+    const HOST: VmLimits = VmLimits::desktop();
+    assert_eq!(VmLimits::default(), HOST);
+    assert_eq!(SMALL.ram_bytes(), 20 * 1024);
+    assert_eq!(HOST.ram_bytes(), 60 * 1024);
+    assert_eq!(
+        SMALL,
+        VmLimits {
+            max_call_depth: 12,
+            value_stack_slots: 512,
+            string_bytes: 8192,
+            heap_bytes: 8192,
+            ..HOST
+        }
+    );
+    let large = VmLimits {
+        value_stack_slots: u32::MAX,
+        string_bytes: u32::MAX,
+        heap_bytes: u32::MAX,
+        ..HOST
+    };
+    assert_eq!(
+        large.ram_bytes(),
+        usize::try_from(10 * u64::from(u32::MAX)).unwrap_or(usize::MAX)
+    );
+}
+
+#[test]
 fn tight_limits_run_a_representative_callback() {
-    // A host on a small board picks its own budgets; these are an example.
     let limits = VmLimits {
         fuel_per_callback: 4096,
-        max_call_depth: 12,
-        value_stack_slots: 1024,
-        string_bytes: 8 * 1024,
-        heap_bytes: 8 * 1024,
-        ..VmLimits::default()
+        ..VmLimits::mcu_standard()
     };
-    // Value stack, one module's strings and heap fit in 24 KiB of SRAM.
-    assert!(limits.ram_bytes() <= 24 * 1024, "{}", limits.ram_bytes());
-    assert!(limits.max_call_depth >= 8);
 
     let (mut b, imports) = builder();
     // fn work(n) -> u32: n nested calls deep, each frame 40 slots, then a
