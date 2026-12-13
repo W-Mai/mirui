@@ -32,3 +32,15 @@ error[E0119]: conflicting implementations of trait `NativeFragment` for type `__
    |
    = note: upstream crates may add a new impl of trait `mirui::api::__private::Deferred` for type `mirui::api::__private::Defer<_, CounterHandle>` in future versions
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `mirui::api::__private::NativeThunks<_>` for type `__native_model_methods_Counter<_>`
+  --> tests/ui/model_duplicate_impl.rs:13:1
+   |
+ 6 | #[model]
+   | -------- first implementation here
+...
+13 | #[model]
+   | ^^^^^^^^ conflicting implementation for `__native_model_methods_Counter<_>`
+   |
+   = note: upstream crates may add a new impl of trait `mirui::api::__private::Deferred` for type `mirui::api::__private::Defer<_, CounterHandle>` in future versions
+   = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
