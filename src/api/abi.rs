@@ -522,6 +522,15 @@ pub const fn join_thunks<A: NativeAbi, const N: usize>(fragments: &[&[Thunk<A>]]
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __mirui_native_slots {
+    ($abi:ty, $args:ident => $input:expr, $out:ident => $output:expr $(,)?) => {{
+        let inputs: usize = $input;
+        let outputs: usize = $output;
+        if $args.len() != inputs || $out.len() != outputs {
+            return $crate::api::__private::slot_pair_error::<$abi>(
+                inputs, $args.len(), outputs, $out.len(),
+            );
+        }
+    }};
     ($abi:ty, $($slots:ident => $expected:expr),+ $(,)?) => {
         $({
             let expected: usize = $expected;
@@ -537,6 +546,23 @@ macro_rules! __mirui_native_slots {
 #[inline(never)]
 pub fn slot_count_error<A: NativeAbi>(expected: usize, got: usize) -> Result<(), A::Trap> {
     Err(A::trap(NativeTrap::SlotCount { expected, got }))
+}
+
+// Share the choice of which count to report across all two-slice thunks.
+// The caller still checks both lengths before decoding or consuming a handle.
+#[cold]
+#[inline(never)]
+pub fn slot_pair_error<A: NativeAbi>(
+    expected_in: usize,
+    actual_in: usize,
+    expected_out: usize,
+    actual_out: usize,
+) -> Result<(), A::Trap> {
+    if expected_in != actual_in {
+        slot_count_error::<A>(expected_in, actual_in)
+    } else {
+        slot_count_error::<A>(expected_out, actual_out)
+    }
 }
 
 /// Share one decoder for all derived comparisons on a type. Lend the

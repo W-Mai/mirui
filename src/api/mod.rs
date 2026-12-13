@@ -173,7 +173,7 @@ pub fn write_description_file<N: NativeApi>(
 
 #[doc(hidden)]
 pub mod __private {
-    pub use super::abi::{NativeThunks, compare, join_thunks, slot_count_error};
+    pub use super::abi::{NativeThunks, compare, join_thunks, slot_count_error, slot_pair_error};
     pub use super::fmt::{FmtValue, write_formatted};
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};

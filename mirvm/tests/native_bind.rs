@@ -4837,7 +4837,15 @@ fn owned_opaque_values_move_into_by_value_arguments() {
         cx.handles().unwrap().get(ticket).unwrap().downcast_ref(),
         Some(&ext_a::Ticket::new(7))
     );
-    r.call(f("redeem"), &mut cx, &[ticket], &mut out).unwrap();
+    // Even a by-value argument must remain available after either count fails.
+    let redeem = f("redeem");
+    for (args, got) in [(&[ticket, ticket][..], 2), (&[ticket][..], 0)] {
+        assert_eq!(
+            r.call(redeem, &mut cx, args, &mut []),
+            Err(Trap::SlotCount { expected: 1, got }),
+        );
+    }
+    r.call(redeem, &mut cx, &[ticket], &mut out).unwrap();
     assert_eq!(out[0].as_u32().unwrap(), 70, "redeem(Ticket::new(7))");
     // Moved: every later use traps.
     for call in [f("redeem"), f("peek"), id] {
