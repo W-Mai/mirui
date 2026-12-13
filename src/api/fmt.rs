@@ -28,6 +28,17 @@ pub enum FmtValue<'a> {
     Display(&'a dyn Display),
 }
 
+// The two traits receive the same formatter options. Dispatch at the value
+// instead of emitting a second copy of every literal format string.
+impl Display for FmtValue<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::Debug(value) => Debug::fmt(value, f),
+            Self::Display(value) => Display::fmt(value, f),
+        }
+    }
+}
+
 /// The receiver type has already been erased into a formatting trait object.
 /// Keep the remaining slot decoding and string write shared by all receivers.
 #[inline(never)]
@@ -58,91 +69,91 @@ struct Opts {
     precision: Option<usize>,
 }
 
-/// `write!` of `$v` with the literal prefix `$a` (fill and alignment) and
-/// trait suffix `$k`, plus every combination of the remaining options.
+/// `write!` of `$v` with the literal prefix `$a` (fill and alignment)
+/// plus every combination of the remaining options.
 macro_rules! render {
-    ($out:expr, $v:expr, $o:expr, $a:literal, $k:literal) => {{
+    ($out:expr, $v:expr, $o:expr, $a:literal) => {{
         let (out, v, o): (&mut String, _, Opts) = ($out, $v, $o);
         match (o.plus, o.alt, o.zero, o.width, o.precision) {
-            (false, false, false, None, None) => write!(out, concat!("{:", $a, $k, "}"), v),
+            (false, false, false, None, None) => write!(out, concat!("{:", $a, "}"), v),
             (false, false, false, None, Some(p)) => {
-                write!(out, concat!("{:", $a, ".p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, ".p$}"), v, p = p)
             }
             (false, false, false, Some(w), None) => {
-                write!(out, concat!("{:", $a, "w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "w$}"), v, w = w)
             }
             (false, false, false, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "w$.p$}"), v, w = w, p = p)
             }
-            (false, false, true, None, None) => write!(out, concat!("{:", $a, "0", $k, "}"), v),
+            (false, false, true, None, None) => write!(out, concat!("{:", $a, "0}"), v),
             (false, false, true, None, Some(p)) => {
-                write!(out, concat!("{:", $a, "0.p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, "0.p$}"), v, p = p)
             }
             (false, false, true, Some(w), None) => {
-                write!(out, concat!("{:", $a, "0w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "0w$}"), v, w = w)
             }
             (false, false, true, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "0w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "0w$.p$}"), v, w = w, p = p)
             }
-            (true, false, false, None, None) => write!(out, concat!("{:", $a, "+", $k, "}"), v),
+            (true, false, false, None, None) => write!(out, concat!("{:", $a, "+}"), v),
             (true, false, false, None, Some(p)) => {
-                write!(out, concat!("{:", $a, "+.p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, "+.p$}"), v, p = p)
             }
             (true, false, false, Some(w), None) => {
-                write!(out, concat!("{:", $a, "+w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "+w$}"), v, w = w)
             }
             (true, false, false, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "+w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "+w$.p$}"), v, w = w, p = p)
             }
-            (true, false, true, None, None) => write!(out, concat!("{:", $a, "+0", $k, "}"), v),
+            (true, false, true, None, None) => write!(out, concat!("{:", $a, "+0}"), v),
             (true, false, true, None, Some(p)) => {
-                write!(out, concat!("{:", $a, "+0.p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, "+0.p$}"), v, p = p)
             }
             (true, false, true, Some(w), None) => {
-                write!(out, concat!("{:", $a, "+0w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "+0w$}"), v, w = w)
             }
             (true, false, true, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "+0w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "+0w$.p$}"), v, w = w, p = p)
             }
-            (false, true, false, None, None) => write!(out, concat!("{:", $a, "#", $k, "}"), v),
+            (false, true, false, None, None) => write!(out, concat!("{:", $a, "#}"), v),
             (false, true, false, None, Some(p)) => {
-                write!(out, concat!("{:", $a, "#.p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, "#.p$}"), v, p = p)
             }
             (false, true, false, Some(w), None) => {
-                write!(out, concat!("{:", $a, "#w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "#w$}"), v, w = w)
             }
             (false, true, false, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "#w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "#w$.p$}"), v, w = w, p = p)
             }
-            (false, true, true, None, None) => write!(out, concat!("{:", $a, "#0", $k, "}"), v),
+            (false, true, true, None, None) => write!(out, concat!("{:", $a, "#0}"), v),
             (false, true, true, None, Some(p)) => {
-                write!(out, concat!("{:", $a, "#0.p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, "#0.p$}"), v, p = p)
             }
             (false, true, true, Some(w), None) => {
-                write!(out, concat!("{:", $a, "#0w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "#0w$}"), v, w = w)
             }
             (false, true, true, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "#0w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "#0w$.p$}"), v, w = w, p = p)
             }
-            (true, true, false, None, None) => write!(out, concat!("{:", $a, "+#", $k, "}"), v),
+            (true, true, false, None, None) => write!(out, concat!("{:", $a, "+#}"), v),
             (true, true, false, None, Some(p)) => {
-                write!(out, concat!("{:", $a, "+#.p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, "+#.p$}"), v, p = p)
             }
             (true, true, false, Some(w), None) => {
-                write!(out, concat!("{:", $a, "+#w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "+#w$}"), v, w = w)
             }
             (true, true, false, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "+#w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "+#w$.p$}"), v, w = w, p = p)
             }
-            (true, true, true, None, None) => write!(out, concat!("{:", $a, "+#0", $k, "}"), v),
+            (true, true, true, None, None) => write!(out, concat!("{:", $a, "+#0}"), v),
             (true, true, true, None, Some(p)) => {
-                write!(out, concat!("{:", $a, "+#0.p$", $k, "}"), v, p = p)
+                write!(out, concat!("{:", $a, "+#0.p$}"), v, p = p)
             }
             (true, true, true, Some(w), None) => {
-                write!(out, concat!("{:", $a, "+#0w$", $k, "}"), v, w = w)
+                write!(out, concat!("{:", $a, "+#0w$}"), v, w = w)
             }
             (true, true, true, Some(w), Some(p)) => {
-                write!(out, concat!("{:", $a, "+#0w$.p$", $k, "}"), v, w = w, p = p)
+                write!(out, concat!("{:", $a, "+#0w$.p$}"), v, w = w, p = p)
             }
         }
     }};
@@ -150,27 +161,18 @@ macro_rules! render {
 
 /// Alignment and fill: 0 none; 1–3 `<` `^` `>` with a space; 4–6 with
 /// U+F8FE; 7–9 with U+F8FF (the two private-use comparison fills).
-macro_rules! by_prefix {
-    ($out:expr, $v:expr, $o:expr, $prefix:expr, $k:literal) => {
-        match $prefix {
-            0 => render!($out, $v, $o, "", $k),
-            1 => render!($out, $v, $o, "<", $k),
-            2 => render!($out, $v, $o, "^", $k),
-            3 => render!($out, $v, $o, ">", $k),
-            4 => render!($out, $v, $o, "\u{F8FE}<", $k),
-            5 => render!($out, $v, $o, "\u{F8FE}^", $k),
-            6 => render!($out, $v, $o, "\u{F8FE}>", $k),
-            7 => render!($out, $v, $o, "\u{F8FF}<", $k),
-            8 => render!($out, $v, $o, "\u{F8FF}^", $k),
-            _ => render!($out, $v, $o, "\u{F8FF}>", $k),
-        }
-    };
-}
-
 fn write_with(out: &mut String, v: FmtValue<'_>, o: Opts, prefix: u8) -> core::fmt::Result {
-    match v {
-        FmtValue::Debug(v) => by_prefix!(out, v, o, prefix, "?"),
-        FmtValue::Display(v) => by_prefix!(out, v, o, prefix, ""),
+    match prefix {
+        0 => render!(out, v, o, ""),
+        1 => render!(out, v, o, "<"),
+        2 => render!(out, v, o, "^"),
+        3 => render!(out, v, o, ">"),
+        4 => render!(out, v, o, "\u{F8FE}<"),
+        5 => render!(out, v, o, "\u{F8FE}^"),
+        6 => render!(out, v, o, "\u{F8FE}>"),
+        7 => render!(out, v, o, "\u{F8FF}<"),
+        8 => render!(out, v, o, "\u{F8FF}^"),
+        _ => render!(out, v, o, "\u{F8FF}>"),
     }
 }
 
@@ -289,6 +291,35 @@ mod tests {
         // A fill that also occurs in the text stays where the impl wrote it.
         let s = Padded(-1);
         assert_eq!(disp(&s, '-', CENTER, 7, NONE), format!("{s:-^7}"));
+    }
+
+    #[test]
+    fn the_same_value_keeps_its_trait_and_formatter_flags() {
+        struct Label;
+        impl Debug for Label {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.pad(if f.alternate() { "DETAIL" } else { "debug" })
+            }
+        }
+        impl Display for Label {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.pad(if f.alternate() { "LONG" } else { "short" })
+            }
+        }
+
+        assert_eq!(
+            dbg(&Label, '界', CENTER | ALT, 8, 3),
+            format!("{Label:界^#8.3?}")
+        );
+        assert_eq!(
+            disp(&Label, '界', CENTER | ALT, 8, 3),
+            format!("{Label:界^#8.3}")
+        );
+        assert_eq!(dbg(&Label, ' ', LEFT, 7, NONE), format!("{Label:<7?}"));
+        assert_eq!(disp(&Label, ' ', RIGHT, 7, NONE), format!("{Label:>7}"));
+        let flags = PLUS | ALT | ZERO;
+        assert_eq!(dbg(&-42, ' ', flags, 9, 2), format!("{:+#09.2?}", -42));
+        assert_eq!(disp(&42, ' ', flags, 9, 2), format!("{:+#09.2}", 42));
     }
 
     #[test]
