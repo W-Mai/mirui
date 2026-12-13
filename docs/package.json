@@ -8,7 +8,7 @@
     "preview": "vitepress preview --host 0.0.0.0",
     "playground": "node scripts/build-playgrounds.mjs",
     "showcase": "node scripts/showcase.mjs",
-    "test": "bun test tests"
+    "test": "bun test tests && node --test .vitepress/theme/live/*.test.mjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
