@@ -3,6 +3,8 @@
 use super::io::{WireMessage, WireReader, WireWriter};
 use super::types::{Caps, StatusCode};
 
+/// Starts a new connection. The device discards any partial upload and
+/// leaves the running preview intact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hello {
     pub proto_version: u8,

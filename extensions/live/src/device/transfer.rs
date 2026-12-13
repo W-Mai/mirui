@@ -116,6 +116,10 @@ impl TransferService {
         );
     }
 
+    pub(super) fn abort_upload(&mut self) {
+        self.rx.abort();
+    }
+
     pub(crate) fn check_watchdog<L: LiveLink>(
         &mut self,
         tx: &mut DeviceTx<'_, L>,
@@ -123,7 +127,7 @@ impl TransferService {
         limits: &LiveLimits,
     ) {
         if self.rx.is_stalled(now_ms, limits.transfer_timeout_ms) {
-            self.rx.abort();
+            self.abort_upload();
             tx.log(2, "aborted stalled module transfer (timeout)");
         }
     }
@@ -178,7 +182,7 @@ impl TransferService {
                 true
             }
             ModuleAbort::ID => {
-                self.rx.abort();
+                self.abort_upload();
                 tx.ack(hdr.seq, ModuleAbort::ID, StatusCode::Ok, 0);
                 true
             }

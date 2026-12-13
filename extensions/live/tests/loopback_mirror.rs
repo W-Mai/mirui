@@ -379,6 +379,56 @@ fn live_reuses_the_configured_app_vm_without_changing_its_limits() {
 }
 
 #[test]
+fn a_new_hello_discards_only_the_incomplete_upload() {
+    use mirui_live::wire::{Hello, ModuleChunk, PROTOCOL_VERSION, StatusCode, WireMessage};
+    type Link = CobsLink<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>;
+
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut app = App::headless(128, 128);
+    let mut device = LiveHost::new(Link::new(dev_pipe));
+    device.attach(&mut app);
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+
+    let begin = ModuleBegin {
+        total_len: 8,
+        crc32: 0,
+        token: "playground",
+    };
+    let chunk = ModuleChunk {
+        offset: 0,
+        data: &[1, 2, 3, 4],
+    };
+    let timeout = Duration::from_secs(1);
+    host.send(&begin).unwrap();
+    let first = host.send(&chunk).unwrap();
+    assert!(device.poll(&mut app, 10).transfer_active);
+    assert_eq!(
+        host.wait_ack(first, ModuleChunk::ID, timeout).unwrap(),
+        (StatusCode::Ok, 4)
+    );
+
+    host.send(&Hello {
+        proto_version: PROTOCOL_VERSION,
+        max_frame: 256,
+        window_size: 1,
+    })
+    .unwrap();
+    let stale = host.send(&ModuleChunk { offset: 4, ..chunk }).unwrap();
+    assert!(!device.poll(&mut app, 11).transfer_active);
+    assert_eq!(
+        host.wait_ack(stale, ModuleChunk::ID, timeout).unwrap(),
+        (StatusCode::NotFound, 0)
+    );
+    host.send(&begin).unwrap();
+    let retry = host.send(&chunk).unwrap();
+    assert!(device.poll(&mut app, 12).transfer_active);
+    assert_eq!(
+        host.wait_ack(retry, ModuleChunk::ID, timeout).unwrap(),
+        (StatusCode::Ok, 4)
+    );
+}
+
+#[test]
 fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);

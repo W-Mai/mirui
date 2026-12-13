@@ -30,8 +30,8 @@ use session::SessionService;
 use transfer::TransferService;
 
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, LiveLink, PointerEventKind, XrayState,
-    decode_header,
+    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, Hello, LiveLink, PointerEventKind,
+    WireMessage, XrayState, decode_header,
 };
 
 /// ECS resource holding the latest X-Ray overlay state pushed by the host.
@@ -267,6 +267,9 @@ impl<L: LiveLink> LiveHost<L> {
                 continue;
             };
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+            if hdr.msg_id == Hello::ID {
+                self.transfer.abort_upload();
+            }
             let handled = self.session.handle(
                 app,
                 &mut tx,
