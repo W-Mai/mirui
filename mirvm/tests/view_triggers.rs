@@ -1437,6 +1437,23 @@ fn view_querying_native_component_and_unlinked_rejection() {
     });
     let bytes: Rc<[u8]> = Rc::from(bad.encode());
     let module = Module::from_mrvm(bytes.clone()).unwrap();
+    use mirvm::native::{NativeCalls, NativeDependency, NativeMismatch, NativeSupport};
+    let required = NativeDependency {
+        namespace: mirui_desc.namespace,
+        version: mirui_desc.version,
+        fingerprint: mirui_desc.fingerprint,
+    };
+    let calls = [style_bw_id];
+    let remote = NativeSupport::new(required, NativeCalls::Selected(&calls), &[]).unwrap();
+    let issues = module.native_issues(&[remote]).unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(
+        issues[0].reason,
+        NativeMismatch::NotComponent {
+            import: non_query_imp,
+            local_id: style_bw_id
+        }
+    );
     let checked = vm
         .world
         .resource::<VmRuntime>()

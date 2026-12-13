@@ -23,6 +23,8 @@ use crate::val::{HandleKind, Val, ValTag};
 mod installed;
 pub use installed::{InstalledApi, NativeCalls};
 pub mod profile;
+pub(crate) mod support;
+pub use support::{NativeIssue, NativeMismatch, NativeSupport};
 
 /// Generated thunk for one callable entry of an API description.
 pub type NativeThunk = fn(cx: &mut NativeCx<'_>, args: &[Val], out: &mut [Val]) -> Result<(), Trap>;

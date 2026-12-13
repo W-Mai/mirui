@@ -2531,22 +2531,14 @@ impl VmRuntime {
         view: ModuleView<'_>,
         mut links: Option<&mut Vec<u32>>,
     ) -> Result<(), VmError> {
-        use crate::native::NativeDependency;
         if view.native_import_count() == 0 && view.native_dep_count() == 0 {
             return Ok(());
         }
         let natives = self.registry.natives();
         let dependency = |index| {
-            let mismatch = || VmError::NativeDependencyMismatch { index };
-            let dep = view.get_native_dep(index).ok_or_else(mismatch)?;
-            let namespace = view.get_str(dep.namespace_str_idx).ok_or_else(mismatch)?;
             natives
-                .resolve_dependency(NativeDependency {
-                    namespace,
-                    version: dep.version,
-                    fingerprint: dep.fingerprint,
-                })
-                .map_err(|_| mismatch())
+                .resolve_dependency(crate::native::support::dependency(view, index)?)
+                .map_err(|_| VmError::NativeDependencyMismatch { index })
         };
 
         // A dependency can be declared even when no instruction uses it.
@@ -2593,7 +2585,7 @@ impl VmRuntime {
 
     /// Every native component a query names must be a `ComponentQuery`
     /// import.
-    fn check_native_components(
+    pub(crate) fn check_native_components(
         view: ModuleView<'_>,
         mut is_component: impl FnMut(u16) -> bool,
     ) -> Result<(), VmError> {

@@ -380,6 +380,102 @@ fn fuel_exhaustion_halts_infinite_loop() {
 }
 
 #[test]
+fn remote_native_checks_distinguish_empty_dense_sparse_and_mismatched_dependencies() {
+    use mirvm::Module;
+    use mirvm::native::{
+        NativeCalls, NativeDependency, NativeIssue, NativeMismatch, NativeSupport,
+    };
+
+    let required = NativeDependency {
+        namespace: "ext",
+        version: 2,
+        fingerprint: 0xefff_ffff_ffff_ffff,
+    };
+    let mut builder = ModuleBuilder::new();
+    let ext =
+        builder.add_native_dependency(required.namespace, required.version, required.fingerprint);
+    let empty = Module::from_mrvm(builder.encode()).unwrap();
+    let support = |dependency, calls| NativeSupport::new(dependency, calls, &[]).unwrap();
+    let dense = support(required, NativeCalls::Dense(0));
+    assert!(empty.native_issues(&[dense]).unwrap().is_empty());
+    assert_eq!(
+        empty.native_issues(&[]).unwrap(),
+        [NativeIssue {
+            required,
+            reason: NativeMismatch::MissingNamespace
+        }]
+    );
+    for id in [0, 1, 5, u16::MAX] {
+        builder.add_native_import(ext, id, 0, 0);
+    }
+    let module = Module::from_mrvm(builder.encode()).unwrap();
+    for (actual, reason) in [
+        (
+            NativeDependency {
+                version: 7,
+                ..required
+            },
+            NativeMismatch::Version { available: 7 },
+        ),
+        (
+            NativeDependency {
+                fingerprint: 1,
+                ..required
+            },
+            NativeMismatch::Fingerprint { available: 1 },
+        ),
+    ] {
+        assert_eq!(
+            module
+                .native_issues(&[support(actual, NativeCalls::Dense(2))])
+                .unwrap(),
+            [NativeIssue { required, reason }]
+        );
+    }
+    assert_eq!(module.native_issues(&[dense]).unwrap().len(), 4);
+    let sparse = support(required, NativeCalls::Selected(&[1, 5]));
+    assert_eq!(
+        module.native_issues(&[sparse]).unwrap(),
+        [
+            NativeIssue {
+                required,
+                reason: NativeMismatch::MissingCall {
+                    import: 0,
+                    local_id: 0
+                }
+            },
+            NativeIssue {
+                required,
+                reason: NativeMismatch::MissingCall {
+                    import: 3,
+                    local_id: u16::MAX
+                }
+            },
+        ]
+    );
+    assert!(
+        module
+            .native_issues(&[support(required, NativeCalls::Dense(65536))])
+            .unwrap()
+            .is_empty()
+    );
+    for calls in [
+        NativeCalls::Dense(65537),
+        NativeCalls::Selected(&[4, 2]),
+        NativeCalls::Selected(&[1, 1]),
+    ] {
+        assert!(NativeSupport::new(required, calls, &[]).is_none());
+    }
+    for components in [&[1, 1], &[2, 1], &[1, 3]] {
+        assert!(NativeSupport::new(required, NativeCalls::Dense(3), components).is_none());
+    }
+    assert_eq!(
+        Module::empty().native_issues(&[]),
+        Err(VmError::MissingModuleChunk)
+    );
+}
+
+#[test]
 fn native_import_checks_match_loading_and_allocate_nothing() {
     use mirvm::Module;
     let mut app = App::headless(32, 32);
@@ -461,6 +557,23 @@ fn selected_calls_check_load_and_reload_against_the_same_sparse_table() {
     let rt = app.world.resource::<VmRuntime>().unwrap();
     assert!(rt.registry.natives().dependency("mirx").is_none());
     assert!(rt.registry.natives().thunk(2).is_none());
+    use mirvm::native::{NativeMismatch, NativeSupport};
+    let apis = rt
+        .registry
+        .natives()
+        .installed()
+        .map(|api| NativeSupport::new(api.dependency(), api.calls(), &[]).unwrap())
+        .collect::<Vec<_>>();
+    assert!(allowed.native_issues(&apis).unwrap().is_empty());
+    let issues = denied.native_issues(&apis).unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(
+        issues[0].reason,
+        NativeMismatch::MissingCall {
+            import: 2,
+            local_id: 1
+        }
+    );
     let (result, allocs) = count_allocs(|| rt.check_native_imports(&allowed));
     assert_eq!((result, allocs), (Ok(()), 0));
     let (result, allocs) = count_allocs(|| rt.check_native_imports(&denied));
