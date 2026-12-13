@@ -735,7 +735,7 @@ impl EventListeners {
     {
         let mut snapshot = self.empty_snapshot(world, BorrowedEvent::new(event))?;
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(world);
-        if super::scroll::scroll_system_with_target(
+        if super::scroll::system::dispatch(
             world,
             root,
             &(*event).into(),

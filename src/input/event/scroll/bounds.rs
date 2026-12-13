@@ -81,7 +81,19 @@ pub(crate) fn scroll_bounds(world: &World, entity: Entity) -> Option<ScrollBound
     })
 }
 
+pub(crate) fn reserve(world: &mut World, max_id: u32, additional: usize) {
+    if let Some(drag) = world.resource::<super::ScrollDragState>() {
+        (drag.driver.reserve)(world, max_id, additional);
+    }
+}
+
 pub(crate) fn publish(world: &mut World, entities: &[Entity]) {
+    if let Some(drag) = world.resource::<super::ScrollDragState>() {
+        (drag.driver.publish)(world, entities);
+    }
+}
+
+pub(super) fn publish_changes(world: &mut World, entities: &[Entity]) {
     let mut index = 0;
     while let Some(entity) = world
         .storage::<ScrollBounds>()

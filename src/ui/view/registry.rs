@@ -137,6 +137,9 @@ impl ViewRegistry {
             .iter_mut()
             .filter(|view| !view.definition.component_tracking_ready)
         {
+            // A standalone registry can be populated before it has an owning
+            // World. App also prepares these resources eagerly for first input.
+            view.setup(world);
             for dependency in view.definition.output_dependencies {
                 (dependency.descriptor.install)(world);
             }

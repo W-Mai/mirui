@@ -27,6 +27,28 @@ fn setup() -> (TestApp, Entity, Entity) {
 }
 
 #[test]
+fn standalone_registry_publishes_bounds_after_joining_a_world() {
+    let mut world = World::new();
+    world.insert_resource(crate::ui::view::ViewRegistry::with_builtins());
+    let root = world.spawn(crate::ui::Widget);
+    world.insert(root, crate::ui::Style::default());
+    world.insert(root, ScrollOffset::default());
+    world.insert(
+        root,
+        ScrollConfig {
+            content_height: 180.into(),
+            ..Default::default()
+        },
+    );
+    try_update_layout(&mut world, root, &Viewport::new(80, 60, Fixed::ONE)).unwrap();
+    assert_eq!(
+        world.get::<ScrollBounds>(root).copied(),
+        scroll_bounds(&world, root)
+    );
+    assert!(world.get::<ScrollBounds>(root).is_some());
+}
+
+#[test]
 fn successful_layout_publishes_changed_bounds_without_hot_allocations() {
     let (mut app, root, list) = setup();
     assert!(!app.world.has::<ScrollBounds>(list));

@@ -7,6 +7,26 @@ use crate::types::{Fixed, Fixed64};
 
 use super::bounds::scroll_bounds;
 
+// Only the scroll View and explicit low-level users reference this table.
+// Other Apps can omit the recognizer, inertia and bounds publication.
+pub(crate) struct ScrollDriver {
+    pub(crate) inertia: fn() -> crate::ecs::System,
+    handle: fn(&mut World, Entity, &InputEvent, u16, u16, Option<Entity>, u32) -> bool,
+    cancel: fn(&mut World),
+    pub(super) publish: fn(&mut World, &[Entity]),
+    pub(super) reserve: fn(&mut World, u32, usize),
+}
+
+const DRIVER: ScrollDriver = ScrollDriver {
+    inertia: scroll_inertia_system::system,
+    handle: scroll_system_with_target,
+    cancel: cancel_scroll_drag,
+    publish: super::bounds::publish_changes,
+    reserve: |world, max_id, additional| {
+        world.reserve_component_storage::<super::ScrollBounds>(max_id, additional);
+    },
+};
+
 /// Scroll drag state resource
 pub struct ScrollDragState {
     pub active: bool,
@@ -18,7 +38,7 @@ pub struct ScrollDragState {
     pub last_x: Fixed,
     pub last_y: Fixed,
     pub last_resolved_target: Option<Entity>,
-    pub(crate) inertia: fn() -> crate::ecs::System,
+    pub(crate) driver: &'static ScrollDriver,
     pub(crate) started_at_ms: u32,
     pub(crate) pointer: (crate::surface::PointerKind, u8),
 }
@@ -39,7 +59,7 @@ impl Default for ScrollDragState {
             last_x: Fixed::ZERO,
             last_y: Fixed::ZERO,
             last_resolved_target: None,
-            inertia: scroll_inertia_system::system,
+            driver: &DRIVER,
             started_at_ms: 0,
             pointer: (crate::surface::PointerKind::Unknown, 0),
         }
@@ -76,6 +96,27 @@ pub fn scroll_system(
         pointer_down_target,
         now_ms,
     );
+}
+
+pub(in crate::input::event) fn dispatch(
+    world: &mut World,
+    root: Entity,
+    event: &InputEvent,
+    width: u16,
+    height: u16,
+    target: Option<Entity>,
+    now_ms: u32,
+) -> bool {
+    let Some(drag) = world.resource::<ScrollDragState>() else {
+        return false;
+    };
+    (drag.driver.handle)(world, root, event, width, height, target, now_ms)
+}
+
+pub(in crate::input::event) fn cancel(world: &mut World) {
+    if let Some(drag) = world.resource::<ScrollDragState>() {
+        (drag.driver.cancel)(world);
+    }
 }
 
 pub(crate) fn cancel_scroll_drag(world: &mut World) {

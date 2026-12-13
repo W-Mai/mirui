@@ -1306,6 +1306,37 @@ impl ScrollFixture {
 }
 
 #[test]
+fn wheel_and_rotary_reach_app_listeners_without_a_scroll_driver() {
+    use crate::input::event::input::{Rotary, Wheel};
+    use crate::input::event::scroll::{ScrollDragState, ScrollMotion, ScrollOffset};
+
+    let mut fixture = ScrollFixture::new(4);
+    fixture.world.remove_resource::<ScrollDragState>();
+    fixture.world.remove_resource::<ScrollMotion>();
+    let wheel = Wheel {
+        dx: Fixed::ZERO,
+        dy: (-20).into(),
+        x: 20.into(),
+        y: 20.into(),
+    };
+    let rotary = Rotary { id: 7, delta: -2 };
+    assert_eq!(
+        tracked_allocations(|| {
+            assert_eq!(fixture.wheel(&wheel), Ok(BubbleControl::Prevent));
+            assert_eq!(fixture.rotary(&rotary), Ok(BubbleControl::Allow));
+        }),
+        0
+    );
+    let trace = fixture.world.resource::<ScrollTrace>().unwrap();
+    assert_eq!(trace.trace.borrow().values(), &[100, 200, 900]);
+    assert_eq!(
+        fixture.world.get::<ScrollOffset>(fixture.root).unwrap().y,
+        Fixed::ZERO
+    );
+    assert!(fixture.world.resource::<ScrollDragState>().is_none());
+}
+
+#[test]
 fn scroll_claim_precedes_app_and_does_not_require_fallback_capacity() {
     use crate::input::event::input::{Rotary, Wheel};
     use crate::input::event::scroll::{ScrollMotion, ScrollOffset};

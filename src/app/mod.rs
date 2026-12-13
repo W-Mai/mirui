@@ -54,7 +54,7 @@ impl DefaultSystems {
             && !self.scroll_inertia
             && let Some(drag) = world.resource::<crate::input::event::scroll::ScrollDragState>()
         {
-            systems.add((drag.inertia)());
+            systems.add((drag.driver.inertia)());
             self.scroll_inertia = true;
         }
     }

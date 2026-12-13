@@ -32,7 +32,7 @@ use crate::ui::{Parent, UserState};
 use gesture::GestureSystem;
 use hit_test::hit_test;
 use input::{InputEvent, PointerKind};
-use scroll::{ScrollDragState, scroll_system_with_target};
+use scroll::ScrollDragState;
 
 #[derive(Clone, Copy)]
 pub struct PointerCursor {
@@ -266,7 +266,7 @@ fn dispatch_prepared_input(
     let scroll_was_claimed = world
         .resource::<ScrollDragState>()
         .is_some_and(|s| s.active && s.resolved);
-    scroll_system_with_target(world, root, event, lw, lh, pointer_down_target, now_ms);
+    scroll::system::dispatch(world, root, event, lw, lh, pointer_down_target, now_ms);
 
     let scroll_claimed = scroll_was_claimed
         || world
@@ -298,7 +298,7 @@ pub(crate) fn cancel_active_input(
         cursor.hover_capable = false;
         cursor.event_seq = cursor.event_seq.wrapping_add(1);
     }
-    scroll::system::cancel_scroll_drag(world);
+    scroll::system::cancel(world);
     if let Some(gestures) = world.resource_mut::<GestureSystem>() {
         gestures
             .recognizer
@@ -365,7 +365,7 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
         .resource::<ScrollDragState>()
         .is_some_and(|drag| drag.active && is_in_subtree(world, root, drag.target))
     {
-        scroll::system::cancel_scroll_drag(world);
+        scroll::system::cancel(world);
     }
     crate::ui::state::clear_subtree_interaction_states(world, root);
 }

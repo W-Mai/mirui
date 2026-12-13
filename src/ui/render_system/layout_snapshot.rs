@@ -636,7 +636,8 @@ pub(super) fn compute_layout_snapshot(
             );
         }
         if demand.missing_scroll_bounds > 0 {
-            world.reserve_component_storage::<crate::input::event::scroll::ScrollBounds>(
+            crate::input::event::scroll::bounds::reserve(
+                world,
                 demand.max_entity_id,
                 demand.missing_scroll_bounds,
             );

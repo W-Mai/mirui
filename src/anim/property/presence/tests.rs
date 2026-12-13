@@ -232,6 +232,7 @@ fn exiting_descendants_are_excluded_from_input_and_scroll_bounds() {
     use crate::ui::{HitTarget, UiScope, render_system::try_update_layout};
 
     let mut app = App::headless(100, 80);
+    app.with_widget(crate::input::event::scroll::view());
     let root = app.spawn_root().id();
     let world = &mut app.world;
     world.insert(root, crate::input::event::scroll::ScrollOffset::default());

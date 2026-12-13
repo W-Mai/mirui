@@ -453,7 +453,7 @@ pub fn dynamic_view(
 }
 
 impl<Systems> View<Systems> {
-    // Per-App setup precedes the first entity attachment. It is independent
+    // Idempotent setup precedes the first entity attachment. It is independent
     // of the application-supplied systems list, including an empty override.
     pub(crate) fn with_setup(mut self, setup: fn(&mut World)) -> Self {
         self.definition.setup = Some(setup);
