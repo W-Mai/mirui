@@ -676,6 +676,160 @@ fn generated_thunk_tables_need_no_heap_and_share_indices_with_owned_tables() {
 }
 
 #[test]
+fn selected_thunks_keep_original_ids_policies_and_queries_across_namespaces() {
+    const A: &mirui::api::ApiDescription = ext_a::ExtA::BINDING.description;
+    const B: &mirui::api::ApiDescription = ext_b::ExtB::BINDING.description;
+    const E: &mirui::api::ApiDescription = Empty::BINDING.description;
+    const fn first_function(api: &mirui::api::ApiDescription) -> u16 {
+        let mut entries = api.callables();
+        while let Some((id, call)) = entries.next_entry() {
+            if let CallableRef::Fn { .. } = call {
+                return id;
+            }
+        }
+        panic!("no free function")
+    }
+    const QUERY: u16 = {
+        let mut entries = A.callables();
+        loop {
+            match entries.next_entry() {
+                Some((i, CallableRef::ComponentQuery(_))) => break i,
+                None => panic!("no query"),
+                _ => {}
+            }
+        }
+    };
+    const IDS: [u16; 3] = [first_function(A), first_function(A) + 2, QUERY];
+    const DOT_B: u16 = first_function(B);
+    const PROFILE: mirvm::NativeProfile = mirvm::native_profile! {
+        ext_a::ExtA => ("ext_a", 1, A.fingerprint, IDS),
+        Empty => ("empty", E.version, E.fingerprint, []),
+        ext_b::ExtB => ("ext_b", 1, B.fingerprint, [DOT_B]),
+    };
+    let full = registry();
+    let modules = mirvm::ModuleRegistry::from_profile(PROFILE);
+    let subset = modules.natives();
+    let dep = full.dependency("ext_a").unwrap();
+    assert_eq!(subset.dependency("ext_a"), Some(dep));
+    assert!(subset.dependency("mirui").is_none());
+    assert!(subset.dependency("empty").is_some());
+    assert_eq!(
+        full.find_fn("ext_a", "ext_a::dot").unwrap().id,
+        Some(IDS[0])
+    );
+    assert_eq!(
+        full.find_fn("ext_a", "ext_a::read_sensor").unwrap().id,
+        Some(IDS[1])
+    );
+    for (i, id) in IDS.into_iter().enumerate() {
+        let original = link(&full, "ext_a", id);
+        let at = link(subset, "ext_a", id);
+        assert_eq!(at, i as u32);
+        assert_eq!(subset.access(at), full.access(original));
+        assert_eq!(subset.component_type(at), full.component_type(original));
+    }
+    assert!(subset.component_type(2).is_some());
+    for id in [0, IDS[0] + 1, IDS[2] + 1, u16::MAX] {
+        let missing = NativeImport {
+            dependency: 0,
+            local_id: id,
+        };
+        assert_eq!(
+            subset.link(&[dep], &[missing]),
+            Err(NativeLinkError::BadImport(missing))
+        );
+    }
+    assert_eq!(link(subset, "ext_b", DOT_B), 3);
+    assert!(subset.thunk(4).is_none());
+    let args = [Val::i32(3), Val::i32(5), Val::i32(2), Val::i32(7)];
+    assert_eq!(call(subset, 0, &args, 1), [Val::i32(41)]);
+    assert_eq!(call(subset, 3, &args, 1), [Val::i32(11)]);
+    let mut out = [Val::UNIT];
+    assert_eq!(
+        subset.call(1, &mut NativeCx::pure(), &[], &mut out),
+        Err(Trap::CapabilityDenied {
+            required: Caps::IO.0
+        })
+    );
+    subset
+        .call(
+            1,
+            &mut NativeCx::new(&mut World::new(), Caps::IO),
+            &[],
+            &mut out,
+        )
+        .unwrap();
+    assert_eq!(out, [Val::u32(42)]);
+}
+
+#[test]
+fn namespace_without_calls_retains_its_asset_decoder_and_no_slots() {
+    struct IconSet;
+    impl mirui::api::ModuleAsset for IconSet {
+        const KIND: &'static str = "test-icons";
+        fn decode(_: std::rc::Rc<[u8]>) -> Result<Self, String> {
+            Ok(Self)
+        }
+        fn install(_: &mut World, _: u32, _: &str, _: Self) {}
+        fn unload(_: &mut World, _: u32, _: &str) {}
+    }
+    mirui::native_manifest! {
+        Icons;
+        namespace = "icons";
+        version = 3;
+        assets: [IconSet];
+    }
+    let profile = mirvm::native_profile! {
+        Icons => ("icons", 3, Icons::BINDING.description.fingerprint, []),
+    };
+    let mut registry = mirvm::ModuleRegistry::from_profile(profile);
+    let decoder = registry.find_asset_vtable("test-icons").unwrap();
+    assert!(
+        (decoder.decode)(std::rc::Rc::from([]))
+            .unwrap()
+            .is::<IconSet>()
+    );
+    assert!(registry.natives().thunk(0).is_none());
+    assert_eq!(
+        registry.register_native::<Icons>(),
+        Err(NativeLinkError::DuplicateNamespace("icons".into()))
+    );
+    let dep = registry.natives().dependency("icons").unwrap();
+    assert!(registry.natives().link(&[dep], &[]).unwrap().is_empty());
+    let bad = NativeImport {
+        dependency: 0,
+        local_id: 0,
+    };
+    assert_eq!(
+        registry.natives().link(&[dep], &[bad]),
+        Err(NativeLinkError::BadImport(bad))
+    );
+}
+
+#[test]
+fn native_profile_rejects_ambiguous_ids_and_stale_manifests() {
+    use mirvm::native::profile::Selection;
+    use std::panic::catch_unwind;
+    const B: &mirui::api::ApiDescription = ext_b::ExtB::BINDING.description;
+    for (name, version, fingerprint, ids) in [
+        ("ext_a", 1, B.fingerprint, [0, 1]),
+        ("ext_b", 2, B.fingerprint, [0, 1]),
+        ("ext_b", 1, B.fingerprint ^ 1, [0, 1]),
+        ("ext_b", 1, B.fingerprint, [0, 0]),
+        ("ext_b", 1, B.fingerprint, [1, 0]),
+        ("ext_b", 1, B.fingerprint, [1, u16::MAX]),
+    ] {
+        assert!(
+            catch_unwind(|| Selection::new::<ext_b::ExtB>(name, version, fingerprint, ids))
+                .is_err()
+        );
+    }
+    const TABLE: &Selection<1> = &Selection::new::<ext_b::ExtB>("ext_b", 1, B.fingerprint, [0]);
+    const DUPLICATE: &[mirvm::native::profile::SelectedApi] = &[TABLE.as_api(), TABLE.as_api()];
+    assert!(catch_unwind(|| mirvm::NativeProfile::selected(DUPLICATE)).is_err());
+}
+
+#[test]
 fn mirui_description_is_sealed_and_fully_linked() {
     let desc = mirui::api::Mirui::description();
     assert_eq!(desc.namespace, "mirui");

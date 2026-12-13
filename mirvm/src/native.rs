@@ -20,6 +20,8 @@ use mirui::types::{Color, Fixed};
 
 use crate::val::{HandleKind, Val, ValTag};
 
+pub mod profile;
+
 /// Generated thunk for one callable entry of an API description.
 pub type NativeThunk = fn(cx: &mut NativeCx<'_>, args: &[Val], out: &mut [Val]) -> Result<(), Trap>;
 
@@ -1222,12 +1224,18 @@ pub enum NativeLinkError {
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeRange {
+    // Empty for a dense table. Only the linker needs this mapping.
+    ids: &'static [u16],
     base: u32,
     count: u32,
 }
 
 impl NativeRange {
     pub(crate) fn resolve(self, local_id: u16) -> Option<u32> {
+        if !self.ids.is_empty() {
+            let slot = self.ids.binary_search(&local_id).ok()?;
+            return Some(self.base + slot as u32);
+        }
         let offset = u32::from(local_id);
         (offset < self.count).then(|| self.base + offset)
     }
@@ -1290,7 +1298,12 @@ impl NativeRegistry {
             policies.len(),
             thunks.len(),
         )?;
-        self.install(dependency, Cow::Borrowed(policies), Cow::Borrowed(thunks));
+        self.install(
+            dependency,
+            &[],
+            Cow::Borrowed(policies),
+            Cow::Borrowed(thunks),
+        );
         #[cfg(feature = "native-catalog")]
         self.descriptions.push(N::BINDING.description);
         Ok(())
@@ -1308,7 +1321,7 @@ impl NativeRegistry {
         self.validate(dependency.namespace, desc.is_sealed(), count, thunks.len())?;
         let mut policies = Vec::with_capacity(count);
         policies.extend(desc.callables().map(|(_, call)| CallPolicy::for_call(call)));
-        self.install(dependency, Cow::Owned(policies), Cow::Owned(thunks));
+        self.install(dependency, &[], Cow::Owned(policies), Cow::Owned(thunks));
         #[cfg(feature = "native-catalog")]
         self.descriptions.push(desc);
         Ok(())
@@ -1341,6 +1354,7 @@ impl NativeRegistry {
     fn install(
         &mut self,
         dependency: NativeDependency<'static>,
+        ids: &'static [u16],
         policies: Cow<'static, [CallPolicy]>,
         thunks: Cow<'static, [NativeThunk]>,
     ) {
@@ -1362,6 +1376,7 @@ impl NativeRegistry {
         self.tables.push(NativeTable {
             dependency,
             range: NativeRange {
+                ids,
                 base,
                 count: thunks.len() as u32,
             },
@@ -1384,6 +1399,7 @@ impl NativeRegistry {
             // The VM owns this namespace, so it has no registry entry.
             (
                 NativeRange {
+                    ids: &[],
                     base: crate::lang::LINK_BIT,
                     count: crate::lang::INTRINSICS.len() as u32,
                 },

@@ -40,6 +40,7 @@ pub use format::{CapabilityMask, PreviewDesc, VerifyLimits, verify_module};
 pub use linker::ModuleRegistry;
 pub use model::ModelSlotId;
 pub use module_event::ModuleNotification;
+pub use native::profile::NativeProfile;
 pub use package::{
     BundleFont, BundleFrames, BundleImage, BundleVector, InspectReport, ModulePackage,
     PackageError, inspect_mirx, inspect_mrvm,

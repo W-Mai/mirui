@@ -81,6 +81,18 @@ impl ModuleRegistry {
         Self::default()
     }
 
+    /// Start with exactly the selected native calls and their asset decoders.
+    pub fn from_profile(profile: crate::NativeProfile) -> Self {
+        let mut registry = Self::new();
+        for api in profile.0 {
+            api.install(&mut registry.natives);
+            for &asset in (api.assets)() {
+                registry.register_asset_vtable(asset);
+            }
+        }
+        registry
+    }
+
     /// Register an exported `.mirx` compose under `(module_namespace, export_name)`
     /// without ever silently overwriting another module's export.
     pub fn register_module_compose(
