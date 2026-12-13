@@ -629,11 +629,17 @@ mirui::native_manifest! {
 
 #[test]
 fn generated_thunk_tables_need_no_heap_and_share_indices_with_owned_tables() {
-    use mirvm::native::VmAbi;
+    use mirui::api::__private::NativeThunks;
+    use mirvm::native::{NativeThunk, VmAbi};
+
+    const STATIC: &[NativeThunk] = <ext_b::ExtB as NativeThunks<VmAbi>>::THUNKS;
+    const EMPTY: &[NativeThunk] = <Empty as NativeThunks<VmAbi>>::THUNKS;
+    assert_eq!(STATIC.len(), ext_b::ExtB::description().callable_count());
 
     let allocations = tracking_allocator::tracked_allocations(|| {
         std::hint::black_box(mirui::api::Mirui::thunks::<VmAbi>());
         std::hint::black_box(ext_a::ExtA::thunks::<VmAbi>());
+        assert!(std::hint::black_box(EMPTY).is_empty());
         assert!(Empty::thunks::<VmAbi>().is_empty());
     });
     assert_eq!(allocations, 0);
@@ -660,6 +666,9 @@ fn generated_thunk_tables_need_no_heap_and_share_indices_with_owned_tables() {
         .id
         .unwrap();
     let inputs = [Val::i32(3), Val::i32(5), Val::i32(2), Val::i32(7)];
+    let mut result = [Val::UNIT];
+    STATIC[usize::from(dot)](&mut NativeCx::pure(), &inputs, &mut result).unwrap();
+    assert_eq!(result, [Val::i32(11)]);
     assert_eq!(
         call(&registry, link(&registry, "ext_b", dot), &inputs, 1),
         [Val::i32(11)]
