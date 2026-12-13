@@ -5,12 +5,16 @@ import { CobsStreamDecoder, crc32, encodeCobsCrc16 } from './cobs.js';
 import {
   DEFAULT_MAX_CHUNK,
   MSG,
+  NATIVE_MANIFEST,
+  MANIFEST_HEADER,
   PROTOCOL_VERSION,
   STATUS,
   decodeDeviceFrame,
   encodeFrame,
   encodeXrayBody,
 } from './wire.js';
+
+let nextManifestToken = globalThis.crypto?.getRandomValues?.(new Uint32Array(1))[0] ?? Date.now();
 
 export class LiveWireClient {
   /**
@@ -32,6 +36,8 @@ export class LiveWireClient {
     this.earlyAcks = new Map();
     this.statusWaiter = null;
     this.welcomeWaiter = null;
+    this.welcome = null;
+    this.pageWaiter = null;
     this.pendingLayout = null;
     this.uploadChain = Promise.resolve();
     this.writeChain = Promise.resolve();
@@ -54,6 +60,16 @@ export class LiveWireClient {
   }
 
   _handleDeviceMsg(msg) {
+    if (msg.type === 'caps_manifest' || (msg.type === 'ack' && msg.req_type === MSG.QUERY_CAPS)) {
+      const w = this.pageWaiter;
+      if (!w) return;
+      if (msg.type === 'ack' ? w.seq !== msg.req_seq : w.seq !== msg._seq || w.token !== msg.token) return;
+      this.pageWaiter = null;
+      clearTimeout(w.timer);
+      w.resolve(msg);
+      return;
+    }
+
     if (msg.type === 'ack') {
       const key = `${msg.req_seq}:${msg.req_type}`;
       const waiter = this.ackWaiters.get(key);
@@ -72,6 +88,8 @@ export class LiveWireClient {
     }
 
     if (msg.type === 'welcome') {
+      if (this.welcomeWaiter?.seq !== msg._seq) return;
+      this.welcome = msg;
       this.negotiatedChunk = Math.max(32, Math.min(DEFAULT_MAX_CHUNK, msg.max_chunk || DEFAULT_MAX_CHUNK));
       const maxWin = this.link.maxWindow || 8;
       this.negotiatedWindow = Math.max(1, Math.min(maxWin, msg.window_size || 4));
@@ -163,21 +181,92 @@ export class LiveWireClient {
     this.ackWaiters.clear();
   }
 
+  _cancelHandshake(reason) {
+    this.welcome = null;
+    for (const w of [this.welcomeWaiter, this.pageWaiter]) {
+      if (!w) continue;
+      clearTimeout(w.timer);
+      w.reject(new Error(reason));
+    }
+    this.welcomeWaiter = this.pageWaiter = null;
+  }
+
   async hello(timeoutMs = 1500) {
-    await this._writeRaw(new Uint8Array([0x00]));
-    const p = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.welcomeWaiter = null;
-        reject(new Error('Welcome handshake timeout'));
-      }, timeoutMs);
-      this.welcomeWaiter = { resolve, reject, timer };
-    });
-    await this.sendMessage(MSG.HELLO, (w) => {
+    if (this.closed) throw new Error('transport closed');
+    this._cancelHandshake('new session');
+    const seq = this.allocSeq();
+    const frame = encodeFrame(MSG.HELLO, seq, (w) => {
       w.u8(PROTOCOL_VERSION);
       w.u16(this.link.maxFrameBytes || 300);
       w.u8(4);
     });
-    return p;
+    const reply = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.welcomeWaiter = null;
+        reject(new Error('Welcome handshake timeout'));
+      }, timeoutMs);
+      this.welcomeWaiter = { seq, resolve, reject, timer };
+    });
+    this._writeRaw(new Uint8Array([0x00]));
+    this._writeRaw(encodeCobsCrc16(frame));
+    return reply;
+  }
+
+  _readCapsPage(hello, token, offset, timeoutMs) {
+    const seq = this.allocSeq();
+    const frame = encodeFrame(MSG.QUERY_CAPS, seq, (w) => {
+      w.u16(hello._seq);
+      w.u32(token);
+      w.u32(offset);
+    });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pageWaiter = null;
+        resolve(null);
+      }, timeoutMs);
+      this.pageWaiter = { seq, token, resolve, reject, timer };
+      this._writeRaw(encodeCobsCrc16(frame));
+    });
+  }
+
+  // Return only the complete, CRC-checked bytes. WASM validates the same
+  // namespace and ID representation used by the Rust host.
+  async queryCaps(timeoutMs = 6000) {
+    const hello = this.welcome;
+    if (hello?.proto_version !== PROTOCOL_VERSION || !(hello.caps & NATIVE_MANIFEST)) {
+      throw new Error('Native manifest unavailable');
+    }
+    if (this.pageWaiter) throw new Error('Manifest query already in progress');
+    const token = (nextManifestToken = (nextManifestToken + 1) >>> 0);
+    const limit = Math.min(hello.max_frame, this.link.maxFrameBytes || 300);
+    const deadline = performance.now() + timeoutMs;
+    let bytes, checksum, offset = 0, attempts = 0;
+    while (attempts < 3 && performance.now() < deadline) {
+      const timeout = Math.min(deadline - performance.now(), this.ackTimeoutMs, timeoutMs / 3);
+      const page = await this._readCapsPage(hello, token, offset, timeout);
+      if (this.closed || hello !== this.welcome) throw new Error('Manifest session changed');
+      if (!page || page.status === STATUS.BUSY) {
+        attempts++;
+        continue;
+      }
+      if (page.type === 'ack') throw new Error(`Manifest rejected (status=${page.status})`);
+      if (page.offset !== offset || page.data.length + MANIFEST_HEADER > limit) {
+        throw new Error('Invalid manifest page');
+      }
+      if (!bytes) {
+        checksum = page.checksum;
+        bytes = new Uint8Array(page.total);
+      }
+      if (page.total !== bytes.length || page.checksum !== checksum) throw new Error('Manifest changed');
+      bytes.set(page.data, offset);
+      offset += page.data.length;
+      attempts = 0;
+      if (offset === bytes.length) {
+        if (crc32(bytes) !== checksum) throw new Error('Manifest checksum mismatch');
+        return bytes;
+      }
+    }
+    throw new Error(`Manifest timeout at byte ${offset}`);
   }
 
   ping() {
@@ -354,12 +443,10 @@ export class LiveWireClient {
     this.ackWaiters.clear();
     if (this.statusWaiter) {
       clearTimeout(this.statusWaiter.timer);
+      this.statusWaiter.reject(new Error('closed'));
       this.statusWaiter = null;
     }
-    if (this.welcomeWaiter) {
-      clearTimeout(this.welcomeWaiter.timer);
-      this.welcomeWaiter = null;
-    }
+    this._cancelHandshake('closed');
     await this.link.close().catch(() => {});
   }
 }

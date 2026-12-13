@@ -3,6 +3,9 @@
 export const PROTOCOL_VERSION = 2;
 export const DEFAULT_MAX_CHUNK = 224;
 export const MAX_XRAY_BOXES = 24;
+export const NATIVE_MANIFEST = 1 << 9;
+export const MANIFEST_HEADER = 19;
+export const MAX_MANIFEST_BYTES = 1 << 20;
 
 export const MSG = {
   // Host -> Device
@@ -23,6 +26,7 @@ export const MSG = {
   SET_PLAYBACK: 0x0f,
   QUERY_LAYOUT: 0x10,
   QUERY_MODELS: 0x11,
+  QUERY_CAPS: 0x12,
 
   // Device -> Host
   WELCOME: 0x81,
@@ -34,6 +38,7 @@ export const MSG = {
   LAYOUT_SNAPSHOT: 0x87,
   MODEL_DELTA: 0x88,
   DEVICE_POINTER: 0x89,
+  CAPS_MANIFEST: 0x8a,
 };
 
 export const STATUS = {
@@ -213,19 +218,35 @@ export function decodeDeviceFrame(frame) {
 }
 
 const DEVICE_DECODERS = {
-  [MSG.WELCOME]: (r) => ({
-    type: 'welcome',
-    proto_version: r.u8(),
-    w: r.u16(),
-    h: r.u16(),
-    max_frame: r.u16(),
-    max_chunk: r.u16(),
-    max_module_bytes: r.u32(),
-    window_size: r.u8(),
-    caps: r.u32(),
-    free_heap: r.u32(),
-    device_name: r.strU8() || 'mirui-device',
-  }),
+  [MSG.WELCOME]: (r) => {
+    if (!r.has(23)) return null;
+    const msg = {
+      type: 'welcome',
+      proto_version: r.u8(),
+      w: r.u16(),
+      h: r.u16(),
+      max_frame: r.u16(),
+      max_chunk: r.u16(),
+      max_module_bytes: r.u32(),
+      window_size: r.u8(),
+      caps: r.u32(),
+      free_heap: r.u32(),
+      device_name: r.strU8(),
+    };
+    if (msg.device_name === null) return null;
+    msg.device_name ||= 'mirui-device';
+    return msg;
+  },
+  [MSG.CAPS_MANIFEST]: (r) => {
+    if (!r.has(17)) return null;
+    const token = r.u32();
+    const offset = r.u32();
+    const total = r.u32();
+    const checksum = r.u32();
+    if (total > MAX_MANIFEST_BYTES || offset + r.bytes.length - r.pos > total) return null;
+    // The COBS decoder can reuse its input buffer before the page is consumed.
+    return { type: 'caps_manifest', token, offset, total, checksum, data: r.bytes.slice(r.pos) };
+  },
   [MSG.PONG]: (r) => ({
     type: 'pong',
     seq: r.u32(),

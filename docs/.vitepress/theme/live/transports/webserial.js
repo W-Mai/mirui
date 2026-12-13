@@ -132,6 +132,7 @@ export const webSerialTransport = {
       setPlayback: (paused, timeScale) => client?.setPlayback(paused, timeScale),
       queryLayout: () => client?.queryLayout(),
       queryModels: () => client?.queryModels(),
+      queryCaps: () => client?.queryCaps(),
     };
   },
 };
