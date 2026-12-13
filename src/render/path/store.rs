@@ -340,7 +340,7 @@ impl PathStore {
     }
 }
 
-pub(crate) const DEFAULT_CAPACITY: usize = if cfg!(feature = "std") {
+const DEFAULT_CAPACITY: usize = if cfg!(feature = "std") {
     PathStore::HOST_CAPACITY
 } else {
     PathStore::EMBEDDED_CAPACITY

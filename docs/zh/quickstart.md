@@ -202,6 +202,24 @@ app.with_default_systems();
 
 `ColorFormat::RGB565Swapped` 是小端序 MCU 通过 SPI 驱动绝大多数 ST7735/ST7789 屏幕时所需的字节序；若屏幕接收标准顺序则改用 `RGB565`。关于 `display_info`、`flush`、`poll_event` 与像素持久性等完整契约，请参阅 [`Surface` trait 源码](../../src/surface/mod.rs)。
 
+## 设置 App 启动预算 {#app-config}
+
+把启动预算和策略写在 `AppConfig` 上，再用 `App::builder` 组装显示表面、渲染器工厂、配置和字体管理器。后三项均可省略。`try_build()` 用 `AppConfigError` 报告配置错误或预留失败，`build()` 遇到这些错误会 panic。
+
+```rust
+use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
+
+const CONFIG: AppConfig = AppConfig::mcu_standard().with_path_capacity(8);
+let surface = FramebufSurface::headless(128, 128);
+let mut app = App::builder(surface).with_config(CONFIG).build();
+app.with_default_systems();
+```
+
+关闭 `std` 时默认使用 `mcu_standard()`，开启时默认使用 `desktop()`。两档都能显式选择。设备档最多保留 32 条动态路径，文本布局缓存上限为 32 KiB。桌面档分别为 4,096 条和 128 MiB。两项存储都按需增长。需要固定整形工作区和布局缓存时，可同时指定文本上限和[文本容量](./typography.md)。
+
+两档默认开启正常动效，离屏池预算为 0，事件缓冲按需准备。用 `with_event_capacity` 可在构造时预留指定的缓冲，用 `with_offscreen_pool_budget` 可让组件纹理按需使用离屏空间。帧缓冲、字体和 [VM 执行预算](./dynamic-modules.md#execution-budgets) 各自独立。已有 `FontManager` 时，通过 `App::builder(surface).with_fonts(fonts)` 传入，沿用它的回退字体和缓存策略。
+
 ## Cargo 多端工作区 {#cargo-workspace}
 
 当同一套界面既要在电脑窗口上快速预览调试，又要直接编译进 MCU 固件或浏览器画布时，推荐将界面代码放在一个兼容 `std` / `no_std` 的共享库 crate（`app/`）中，再为每个硬件平台建立薄薄的宿主二进制 crate（`targets/*`）：

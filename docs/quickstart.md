@@ -206,6 +206,24 @@ app.with_default_systems();
 
 `ColorFormat::RGB565Swapped` is the byte order most ST7735/ST7789 panels expect when the host MCU is little-endian; use `RGB565` if the panel takes the bytes the other way around. mirui's [Surface trait docs](../src/surface/mod.rs) cover the rest of the contract — `display_info`, `flush`, `poll_event`, persistence — and which to override for a custom backend.
 
+## App budgets at startup {#app-config}
+
+Choose all startup policies on `AppConfig`. Use `App::builder` to assemble the surface, an optional renderer factory, the config and an optional font manager. `try_build()` reports an invalid declaration or failed reservation as `AppConfigError`. `build()` panics on these errors.
+
+```rust
+use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
+
+const CONFIG: AppConfig = AppConfig::mcu_standard().with_path_capacity(8);
+let surface = FramebufSurface::headless(128, 128);
+let mut app = App::builder(surface).with_config(CONFIG).build();
+app.with_default_systems();
+```
+
+The default is `mcu_standard()` without the `std` feature and `desktop()` with it. You can select either explicitly. A device preset allows 32 live dynamic paths and a 32 KiB text layout cache. A desktop preset allows 4,096 paths and 128 MiB. These limits grow storage on demand. For a fixed shaping workspace and layout cache, supply [a text capacity](./typography.md) alongside the layout limits.
+
+Both presets start with normal motion, no offscreen pool and lazily prepared event buffers. Set `with_event_capacity` to reserve the declared buffers at build time. `with_offscreen_pool_budget` allows widget textures to acquire storage on demand. The framebuffer, fonts and [VM execution budgets](./dynamic-modules.md#execution-budgets) are independent. Pass an existing `FontManager` with `App::builder(surface).with_fonts(fonts)` to keep its fallback font and cache policy.
+
 ## Cargo workspace {#cargo-workspace}
 
 When the same UI code should drive both a desktop window and an MCU panel, put the UI in a shared library crate and let one binary crate per target consume it. mirui ships a Cargo workspace template that sets this up; you can also build it by hand. The layout below shows the desktop and ESP32-C3 targets only. The generated workspace also includes WebAssembly, Android, and iOS targets.

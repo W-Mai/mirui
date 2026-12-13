@@ -21,18 +21,39 @@ pub struct AppConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self {
-            event_capacity: None,
-            text_layout_limits: TextLayoutLimits::default(),
-            text_layout_capacity: None,
-            offscreen_pool_bytes: 0,
-            path_capacity: crate::render::path::store::DEFAULT_CAPACITY,
-            motion_policy: MotionPolicy::default(),
+        if cfg!(feature = "std") {
+            Self::desktop()
+        } else {
+            Self::mcu_standard()
         }
     }
 }
 
 impl AppConfig {
+    /// The default without `std`. Allow 32 live paths and up to 32 KiB of
+    /// cached text layouts. Storage grows on demand. Neither preset reserves
+    /// text buffers or enables offscreen targets.
+    pub const fn mcu_standard() -> Self {
+        Self {
+            event_capacity: None,
+            text_layout_limits: TextLayoutLimits::EMBEDDED,
+            text_layout_capacity: None,
+            offscreen_pool_bytes: 0,
+            path_capacity: PathStore::EMBEDDED_CAPACITY,
+            motion_policy: MotionPolicy::Normal,
+        }
+    }
+
+    /// The default with `std`. Allow 4,096 live paths and up to 128 MiB of
+    /// cached text layouts. Storage grows on demand.
+    pub const fn desktop() -> Self {
+        Self {
+            path_capacity: PathStore::HOST_CAPACITY,
+            text_layout_limits: TextLayoutLimits::HOST,
+            ..Self::mcu_standard()
+        }
+    }
+
     /// Set paragraph limits and the total text cache budget. The cache grows on
     /// demand unless an absolute reservation or tree requirements are supplied.
     pub const fn with_text_layout_limits(mut self, limits: TextLayoutLimits) -> Self {
