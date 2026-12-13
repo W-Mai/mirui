@@ -21,11 +21,6 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     parent: Entity,
 ) -> SessionHandle {
-    let fonts = crate::render::font::FontManager::new(
-        crate::core::cache::MaxSize::Unbound,
-        super::font::body(),
-    );
-    app.set_fonts(fonts);
     app.add_resource(super::palette::PaletteCache::default());
     let session = app
         .add_model(Session::new(

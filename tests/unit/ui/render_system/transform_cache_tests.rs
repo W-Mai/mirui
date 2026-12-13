@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use crate::surface::FramebufferAccess;
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::Transform;
 use crate::ui::property::{apply_to_world, prop};
 use crate::ui::{OffscreenGeneration, OffscreenRender};
@@ -29,9 +30,10 @@ fn generation(world: &crate::ecs::World, entity: Entity) -> u32 {
 
 #[test]
 fn ancestor_motion_reuses_local_content_and_internal_motion_invalidates_only_its_container() {
-    let mut app = App::headless(160, 100);
+    let mut app = App::builder(FramebufSurface::headless(160, 100))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build();
     app.with_default_systems();
-    app.with_offscreen_pool_budget(64 * 1024);
     let root = app.spawn_root().id();
     app.compose(root, scene());
     app.render().unwrap();
@@ -100,9 +102,10 @@ fn ancestor_motion_reuses_local_content_and_internal_motion_invalidates_only_its
 
 #[test]
 fn transform_damage_reuses_prepared_storage() {
-    let mut app = App::headless(160, 100);
+    let mut app = App::builder(FramebufSurface::headless(160, 100))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build();
     app.with_default_systems();
-    app.with_offscreen_pool_budget(64 * 1024);
     let root = app.spawn_root().id();
     app.compose(root, scene());
     app.render().unwrap();

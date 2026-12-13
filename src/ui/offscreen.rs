@@ -10,7 +10,7 @@
 //!
 //! [`App::take_widget_output`](crate::app::App::take_widget_output) consumes an independent completed output as [`WidgetTextureOwned`], retaining its geometry, original storage and output-budget charge. Current consumers, history and active drawing/storage use prevent extraction. The operation synchronizes observations without rendering a new frame. The source remains configured through `OffscreenRender`; native access retains its backend lifetime and thread requirements. Retained storage keeps its original charge until its storage owners release it, including after the source or App has been removed. Thread-bound native cleanup follows owner maintenance.
 //!
-//! The output budget includes retained slots, in-progress writes, source CPU copies and staging, and shared paint and native-binding workspace. Native admission checks storage and workspace before executing the View; insufficient native capacity selects software production without replaying the View. Backend destination-fallback buffers and upload caches retain their renderer-factory limits; metadata and other filters' scratch storage are additional costs. The default output budget is zero; [`App::with_offscreen_pool_budget`](crate::app::App::with_offscreen_pool_budget) configures it before widget construction.
+//! The output budget includes retained slots, in-progress writes, source CPU copies and staging, and shared paint and native-binding workspace. Native admission checks storage and workspace before executing the View; insufficient native capacity selects software production without replaying the View. Backend destination-fallback buffers and upload caches retain their renderer-factory limits; metadata and other filters' scratch storage are additional costs. The default output budget is zero; [`AppConfig::with_offscreen_pool_budget`](crate::app::AppConfig::with_offscreen_pool_budget) configures it before widget construction.
 //!
 //! # Usage
 //!
@@ -25,11 +25,13 @@
 //!     ui!(View(width: 128, height: 64) [OffscreenRender::new()] {});
 //! }
 //!
-//! let mut app = App::headless(128, 64);
-//! let root = app.spawn_root().id();
 //! // Include every concurrently retained pixel slot in the budget.
 //! // Local RGBA output uses four bytes per pixel.
-//! app.with_offscreen_pool_budget(64 * 1024);
+//! let surface = mirui::surface::framebuf::FramebufSurface::headless(128, 64);
+//! let mut app = App::builder(surface)
+//!     .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+//!     .build();
+//! let root = app.spawn_root().id();
 //!
 //! app.compose(root, cached_panel());
 //! app.render().expect("render cached panel");

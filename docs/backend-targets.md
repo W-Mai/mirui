@@ -142,7 +142,7 @@ let factory = SdlGpuFactory::new().with_projective_fallback(
 // Pass factory to App::builder(surface).with_factory(factory).build().
 ```
 
-This example reserves one 1,228,800-byte workspace at setup for a packed 640×480 RGBA target. Use the largest intended physical paint footprint, including output scale and overflow; resized or larger targets can select software production when this fixed capacity is insufficient. Configure `App::with_offscreen_pool_budget` separately for simultaneously live output slots and source-read reservations. A larger output pool alone does not supply SDL destination workspace. Inspect `sdl.target.workspace` and `output.target` decisions to distinguish these two capacity checks.
+This example reserves one 1,228,800-byte workspace at setup for a packed 640×480 RGBA target. Use the largest intended physical paint footprint, including output scale and overflow; resized or larger targets can select software production when this fixed capacity is insufficient. Configure `AppConfig::with_offscreen_pool_budget` separately for simultaneously live output slots and source-read reservations. A larger output pool alone does not supply SDL destination workspace. Inspect `sdl.target.workspace` and `output.target` decisions to distinguish these two capacity checks.
 
 Each `Renderer` declares `type TargetState`; renderers without native target support use `()`. Native backends implement `plan_target`, `can_reuse_target`, `create_target`, `bind_target` and `restore_target`. Planning returns `None` when native storage is unsupported. The binding state must not borrow the renderer or the supplied workspace.
 

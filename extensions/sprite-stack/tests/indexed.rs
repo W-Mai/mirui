@@ -2,6 +2,7 @@
 
 use mirui::core::cache::Handle;
 use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui_sprite_stack::{SpriteStack, SpriteStackAsset, format::StackDescriptor, view};
 use mirx::document::EncodeOptions;
 use mirx::image::{ColorDescription, RawImageAsset, SampleLayout, SurfaceDescriptor};
@@ -70,9 +71,10 @@ fn indexed_aircraft_matches_direct_color_for_projected_and_edge_on_layers() {
     let asset = Signal::new(indexed.clone());
     let yaw = Signal::new(Fixed::ZERO);
     let pitch = Signal::new(Fixed::ZERO);
-    let mut app = App::headless(64, 64);
-    app.with_widget(view())
-        .with_offscreen_pool_budget(96 * 1024);
+    let mut app = App::builder(FramebufSurface::headless(64, 64))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(96 * 1024))
+        .build();
+    app.with_widget(view());
     let root = app.spawn_root().id();
     app.compose(root, scene(asset.clone(), yaw.clone(), pitch.clone()));
     for (heading, elevation) in [(0, 90), (37, 36), (90, 0), (0, -90), (48, -35)] {

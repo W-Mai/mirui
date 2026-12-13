@@ -325,9 +325,12 @@ mod damage_tests {
     fn nontransferable_scroll_repaints_descendants_from_the_painted_offset() {
         use crate::surface::FramebufferAccess;
         for radius in [0, 8] {
-            let mut app = crate::app::App::headless(100, 80);
+            let mut app = crate::app::App::builder(
+                crate::surface::framebuf::FramebufSurface::headless(100, 80),
+            )
+            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(32 * 1024))
+            .build();
             app.with_default_systems();
-            app.with_offscreen_pool_budget(32 * 1024);
             let root = app.spawn_root().id();
             app.compose(root, scroll_scene(radius));
             app.render().unwrap();

@@ -24,14 +24,16 @@
 
   <rect x="40" y="130" width="1040" height="290" rx="12" fill="#192c35" stroke="#3b5660"/>
   <text x="64" y="169" class="heading">Wire the asset, timer and view in <tspan class="asset">main</tspan></text>
-  <g class="code">
+  <g class="code" style="font-size:16px">
     <text x="64" y="210"><tspan class="kw">let</tspan> car = <tspan class="asset">SpriteStackAsset::from_mirx</tspan>(include_bytes!("car.mirx"))</text>
     <text x="107" y="235">.expect("embedded car atlas");</text>
-    <text x="64" y="275">app.with_offscreen_pool_budget(1024 * 1024).with_widget(view());</text>
-    <text x="64" y="304"><tspan class="kw">let</tspan> table = app.add_model(Turntable { heading: 0 }).finish();</text>
-    <text x="64" y="333">app.add_timer(rotate::timer(<tspan class="angle">table.clone()</tspan>));</text>
-    <text x="64" y="362"><tspan class="kw">let</tspan> root = app.spawn_root().id();</text>
-    <text x="64" y="391">app.compose(root, preview(Handle::new(car), <tspan class="angle">table</tspan>));</text>
+    <text x="64" y="258"><tspan class="kw">let</tspan> config = AppConfig::default().with_offscreen_pool_budget(1024 * 1024);</text>
+    <text x="64" y="280"><tspan class="kw">let mut</tspan> app = App::builder(surface).with_config(config).build();</text>
+    <text x="64" y="302">app.with_widget(view());</text>
+    <text x="64" y="325"><tspan class="kw">let</tspan> table = app.add_model(Turntable { heading: 0 }).finish();</text>
+    <text x="64" y="348">app.add_timer(rotate::timer(<tspan class="angle">table.clone()</tspan>));</text>
+    <text x="64" y="371"><tspan class="kw">let</tspan> root = app.spawn_root().id();</text>
+    <text x="64" y="394">app.compose(root, preview(Handle::new(car), <tspan class="angle">table</tspan>));</text>
   </g>
   <path d="M804 192v208" stroke="#445d64"/>
   <text x="829" y="215" class="heading asset">At startup</text>

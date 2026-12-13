@@ -137,6 +137,15 @@ impl Recipe {
         }
     }
 
+    pub fn app_config(self) -> mirui::app::AppConfig {
+        let bytes = match self {
+            Self::OffscreenPreview => 128 * 1024,
+            Self::EffectsGlass => 1024 * 1024,
+            _ => 0,
+        };
+        mirui::app::AppConfig::default().with_offscreen_pool_budget(bytes)
+    }
+
     pub fn needs_storage(self) -> bool {
         matches!(self, Self::MiniStorage)
     }
@@ -312,8 +321,7 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
             app.compose(root, clipboard_lab_scene(clip));
         }
         Recipe::OffscreenPreview => {
-            app.with_widget(mirror_preview::view())
-                .with_offscreen_pool_budget(128 * 1024);
+            app.with_widget(mirror_preview::view());
             let state = app.add_model(MirrorCardState::default()).finish();
             app.compose(root, offscreen_preview_scene(state));
         }
@@ -373,7 +381,6 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
             app.compose(root, template_preview_scene());
         }
         Recipe::EffectsGlass => {
-            app.with_offscreen_pool_budget(1024 * 1024);
             let state = app.add_model(EffectsGlassState::default()).finish();
             app.compose(root, effects_glass_scene(state));
         }

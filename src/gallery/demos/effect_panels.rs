@@ -16,3 +16,8 @@ pub use runtime::setup_app;
 pub const DEFAULT_VIEW: (u16, u16) = (360, 560);
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_most(360, 560);
+
+pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
+    crate::app::App::builder(surface)
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(1024 * 1024))
+}

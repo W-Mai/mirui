@@ -3,6 +3,7 @@ use mirui::input::event::InputBlocked;
 use mirui::input::event::focus::{Focusable, PointerFocus};
 use mirui::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset, TouchAction};
 use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{PhysicalRect, Transform, Transform3D};
 use mirui::ui::widgets::background_blur::BackgroundBlur;
 use mirui::ui::widgets::drop_shadow::{DropGlow, DropShadow};
@@ -134,9 +135,10 @@ fixture! {
 type TestApp = App<mirui::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>>;
 
 fn app() -> TestApp {
-    let mut app = App::headless(100, 100);
+    let mut app = App::builder(FramebufSurface::headless(100, 100))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(120_000))
+        .build();
     app.with_default_systems();
-    app.with_offscreen_pool_budget(120_000);
     app
 }
 

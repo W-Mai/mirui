@@ -43,7 +43,10 @@ fn apply_appearance(app: &mut WebApp) {
 }
 
 fn build_app_for(demo: &gallery::DemoEntry, backend: gallery::ActiveSurface) -> WebApp {
-    let mut app = gallery::assemble_app(backend, gallery::configured_factory());
+    let mut app = gallery::assemble_app(
+        gallery::demo_builder(demo.slug, backend),
+        gallery::configured_factory(),
+    );
     app.add_plugin(gallery::mirui::app::plugins::StdInstantClockPlugin);
     let audio_bank = match demo.slug {
         "marble_play" => Some(gallery::mirui::gallery::demos::marble_play::audio_bank()),
@@ -73,7 +76,10 @@ fn build_app_for(demo: &gallery::DemoEntry, backend: gallery::ActiveSurface) -> 
 }
 
 fn build_backend_parity_app(backend: gallery::ActiveSurface) -> WebApp {
-    let mut app = gallery::assemble_app(backend, gallery::configured_factory());
+    let mut app = gallery::assemble_app(
+        gallery::mirui::app::App::builder(backend),
+        gallery::configured_factory(),
+    );
     gallery::backend_parity::build(&mut app);
     app
 }

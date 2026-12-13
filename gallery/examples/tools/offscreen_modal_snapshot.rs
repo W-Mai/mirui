@@ -110,10 +110,8 @@ fn run(out_dir: &str, offscreen: bool) {
         }
     });
 
-    let mut app = App::new(backend);
-    app.with_default_systems()
-        .with_theme(Theme::dark())
-        .with_offscreen_pool_budget(256 * 1024);
+    let mut app = mirui::gallery::demos::offscreen_modal::app_builder(backend).build();
+    app.with_default_systems().with_theme(Theme::dark());
     app.add_system(slide::system());
 
     let root = app

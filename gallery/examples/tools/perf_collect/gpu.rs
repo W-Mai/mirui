@@ -133,9 +133,12 @@ pub(super) fn run() -> Result<(), String> {
     };
     let backend = SdlGpuSurface::with_config("Mirui GPU perf", width, height, config)
         .map_err(|error| error.to_string())?;
-    let mut app = App::builder(backend)
-        .with_factory(SdlGpuFactory::new())
-        .build();
+    let builder = match options.scene.as_str() {
+        "nearby" => nearby::app_builder(backend),
+        "page_studio" => page_studio::app_builder(backend),
+        _ => App::builder(backend),
+    };
+    let mut app = builder.with_factory(SdlGpuFactory::new()).build();
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().ignore_safe_area().id();

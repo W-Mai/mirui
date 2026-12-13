@@ -1,5 +1,6 @@
 use super::*;
 use crate::prelude::*;
+use crate::surface::framebuf::FramebufSurface;
 use crate::ui::widgets::TemporalMix;
 
 #[crate::component]
@@ -74,10 +75,11 @@ fn panel() -> (Entity, Entity, Entity, Entity) {
 #[test]
 fn consumer_native_priority_preserves_every_mandatory_source_and_single_execution() {
     for (budget, native_consumer) in [(native_bytes() + 128, true), (native_bytes(), false)] {
-        let mut app = App::headless(16, 16);
+        let mut app = App::builder(FramebufSurface::headless(16, 16))
+            .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+            .build();
         app.with_widget(producer::view())
-            .with_widget(preview::view())
-            .with_offscreen_pool_budget(budget);
+            .with_widget(preview::view());
         let root = app.spawn_root().id();
         let (source, first, second, _) = app.compose(root, panel());
         app.world.insert(second, crate::ui::OffscreenRender::new());
@@ -132,10 +134,11 @@ fn differently_sized_dependency() -> (Entity, Entity) {
 
 #[test]
 fn native_support_is_queried_for_each_real_layout_without_a_capability_probe() {
-    let mut app = App::headless(16, 16);
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(4096))
+        .build();
     app.with_widget(producer::view())
-        .with_widget(preview::view())
-        .with_offscreen_pool_budget(4096);
+        .with_widget(preview::view());
     let root = app.spawn_root().id();
     let (source, consumer) = app.compose(root, differently_sized_dependency());
     let mut renderer = Fixture {
@@ -161,10 +164,11 @@ fn native_support_is_queried_for_each_real_layout_without_a_capability_probe() {
 #[test]
 fn actual_native_allocation_cannot_consume_the_protected_dependency_capacity() {
     let budget = native_bytes() + 128;
-    let mut app = App::headless(16, 16);
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .build();
     app.with_widget(producer::view())
-        .with_widget(preview::view())
-        .with_offscreen_pool_budget(budget);
+        .with_widget(preview::view());
     let root = app.spawn_root().id();
     let (source, _, second, _) = app.compose(root, panel());
     app.world.insert(second, crate::ui::OffscreenRender::new());
@@ -192,10 +196,11 @@ fn actual_native_allocation_cannot_consume_the_protected_dependency_capacity() {
 
 #[test]
 fn native_metadata_allocation_failure_keeps_the_existing_admission_path() {
-    let mut app = App::headless(16, 16);
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(4096))
+        .build();
     app.with_widget(producer::view())
-        .with_widget(preview::view())
-        .with_offscreen_pool_budget(4096);
+        .with_widget(preview::view());
     let root = app.spawn_root().id();
     let (source, _, second, _) = app.compose(root, panel());
     app.world.insert(second, crate::ui::OffscreenRender::new());
@@ -240,10 +245,11 @@ type SharedApp = crate::app::App<
 >;
 
 fn shared_app(budget: usize) -> SharedApp {
-    let mut app = App::headless(32, 32);
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .build();
     app.with_widget(producer::view())
-        .with_widget(preview::view())
-        .with_offscreen_pool_budget(budget);
+        .with_widget(preview::view());
     app
 }
 
@@ -322,10 +328,11 @@ fn cpu_preference_keeps_a_reusable_native_source_when_replacement_has_no_spare_c
 
 #[test]
 fn dependency_consumers_sample_native_outputs_and_cpu_effects_read_each_revision_once() {
-    let mut app = App::headless(16, 16);
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(4096))
+        .build();
     app.with_widget(producer::view())
-        .with_widget(preview::view())
-        .with_offscreen_pool_budget(4096);
+        .with_widget(preview::view());
     let root = app.spawn_root().id();
     let (source, first, second, temporal) = app.compose(root, panel());
     app.world.insert(second, crate::ui::OffscreenRender::new());

@@ -55,31 +55,10 @@ pub fn setup_app<B: Surface, F: RendererFactory<B>>(
     parent: Entity,
 ) -> model::DisplayStateHandle {
     app.with_theme(palette::theme(0));
-    let font = Font::from_mirx(
-        "Nearby Pixel",
-        12,
-        include_bytes!("assets/nearby-menu.mirx"),
-        &mirx::reader::PayloadLimits::HOST,
-    )
-    .expect("bundled Nearby font");
-    let fonts = FontManager::new(crate::core::cache::MaxSize::Unbound, font.clone());
-    fonts.add_static(style::FONT, font);
-    fonts.add_static(
-        style::TITLE_FONT,
-        Font::from_mirx(
-            "Nearby Pixel Title",
-            24,
-            include_bytes!("assets/nearby-title.mirx"),
-            &mirx::reader::PayloadLimits::HOST,
-        )
-        .expect("bundled Nearby title font"),
-    );
-    app.set_fonts(fonts);
     app.add_plugin(
         crate::app::plugins::ImageResourcesPlugin::empty()
             .with_static("nearby_save_preview", saves_view::preview_texture()),
     );
-    app.with_offscreen_pool_budget(8 * 1024 * 1024);
     app.with_widget(input::selection_frame::view());
     app.with_widget(library::library_focus::view());
     app.with_widget(actor::actor_frame::view());
@@ -217,3 +196,28 @@ fn scene_animation(
 }
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_least(360, 480);
+
+pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
+    let font = Font::from_mirx(
+        "Nearby Pixel",
+        12,
+        include_bytes!("assets/nearby-menu.mirx"),
+        &mirx::reader::PayloadLimits::HOST,
+    )
+    .expect("bundled Nearby font");
+    let fonts = FontManager::new(crate::core::cache::MaxSize::Unbound, font.clone());
+    fonts.add_static(style::FONT, font);
+    fonts.add_static(
+        style::TITLE_FONT,
+        Font::from_mirx(
+            "Nearby Pixel Title",
+            24,
+            include_bytes!("assets/nearby-title.mirx"),
+            &mirx::reader::PayloadLimits::HOST,
+        )
+        .expect("bundled Nearby title font"),
+    );
+    crate::app::App::builder(surface)
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(8 * 1024 * 1024))
+        .with_fonts(fonts)
+}

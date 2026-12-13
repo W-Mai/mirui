@@ -38,3 +38,9 @@ mod device;
 mod profile;
 #[cfg(test)]
 mod tests;
+
+pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
+    let fonts =
+        crate::render::font::FontManager::new(crate::core::cache::MaxSize::Unbound, font::body());
+    crate::app::App::builder(surface).with_fonts(fonts)
+}

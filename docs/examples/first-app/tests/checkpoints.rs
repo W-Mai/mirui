@@ -1,6 +1,7 @@
 use mirui::core::storage::{FileStorage, Storage};
 use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
 use mirui::prelude::{App, Fixed};
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::surface::{InputEvent, PointerKind};
 use mirui::ui::ComputedRect;
 use mirui::ui::widgets::Button;
@@ -53,8 +54,11 @@ fn every_recipe_mounts_and_draws() {
         ("shared-texture-swap", 170),
     ] {
         let w = 290_u16;
-        let mut app = App::headless(w, h);
-        install_named_recipe(&mut app, Recipe::parse(name).unwrap(), false, None);
+        let recipe = Recipe::parse(name).unwrap();
+        let mut app = App::builder(FramebufSurface::headless(w, h))
+            .with_config(recipe.app_config())
+            .build();
+        install_named_recipe(&mut app, recipe, false, None);
         assert!(!app.tick());
         app.render().unwrap();
     }
@@ -124,9 +128,12 @@ fn new_recipes_buttons_are_visible_and_responsive() {
     let mut failures = Vec::new();
     for (name, h, expected_buttons) in cases {
         for (dark, w) in [(false, 470_u16), (true, 290_u16)] {
-            let mut app = App::headless(w, h);
+            let recipe = Recipe::parse(name).unwrap();
+            let mut app = App::builder(FramebufSurface::headless(w, h))
+                .with_config(recipe.app_config())
+                .build();
             app.set_theme(if dark { "dark" } else { "light" }).unwrap();
-            install_named_recipe(&mut app, Recipe::parse(name).unwrap(), false, None);
+            install_named_recipe(&mut app, recipe, false, None);
             // Drive all recipes on a deterministic 60 Hz clock so spring/time-based
             // animations always advance a full frame regardless of host wall-clock jitter.
             app.world
@@ -289,8 +296,11 @@ fn sprite_stack_spring_animates_and_retargets_mid_flight() {
     static CLOCK_NS: AtomicU64 = AtomicU64::new(0);
     CLOCK_NS.store(1_000_000, Ordering::Relaxed);
 
-    let mut app = App::headless(470, 230);
-    install_named_recipe(&mut app, Recipe::SpriteStackDemo, false, None);
+    let recipe = Recipe::SpriteStackDemo;
+    let mut app = App::builder(FramebufSurface::headless(470, 230))
+        .with_config(recipe.app_config())
+        .build();
+    install_named_recipe(&mut app, recipe, false, None);
     app.world
         .insert_resource(MonoClock::new(|| CLOCK_NS.load(Ordering::Relaxed)));
     app.add_system(sim_input_system::system());
@@ -380,8 +390,11 @@ fn sim_testing_replays_three_anchored_taps() {
     static CLOCK_NS: AtomicU64 = AtomicU64::new(0);
     CLOCK_NS.store(1_000_000, Ordering::Relaxed);
 
-    let mut app = App::headless(470, 160);
-    install_named_recipe(&mut app, Recipe::SimTesting, false, None);
+    let recipe = Recipe::SimTesting;
+    let mut app = App::builder(FramebufSurface::headless(470, 160))
+        .with_config(recipe.app_config())
+        .build();
+    install_named_recipe(&mut app, recipe, false, None);
     app.world
         .insert_resource(MonoClock::new(|| CLOCK_NS.load(Ordering::Relaxed)));
     app.add_system(sim_input_system::system());
@@ -456,8 +469,11 @@ fn sim_testing_replays_three_anchored_taps() {
 #[test]
 fn effects_glass_renders_on_odd_fractional_viewports_across_all_presets() {
     for (w, h) in [(471_u16, 230_u16), (287, 230), (452, 313)] {
-        let mut app = App::headless(w, h);
-        install_named_recipe(&mut app, Recipe::EffectsGlass, false, None);
+        let recipe = Recipe::EffectsGlass;
+        let mut app = App::builder(FramebufSurface::headless(w, h))
+            .with_config(recipe.app_config())
+            .build();
+        install_named_recipe(&mut app, recipe, false, None);
         app.add_system(sim_input_system::system());
         assert!(!app.tick(), "{w}x{h} tick");
         app.render().unwrap();
@@ -527,8 +543,11 @@ fn state_at_text_stays_within_narrow_220px_containers() {
     use mirui::ui::widgets::Text;
 
     for (w, h) in [(220_u16, 260_u16), (380, 200)] {
-        let mut app = App::headless(w, h);
-        install_named_recipe(&mut app, Recipe::StateAt, false, None);
+        let recipe = Recipe::StateAt;
+        let mut app = App::builder(FramebufSurface::headless(w, h))
+            .with_config(recipe.app_config())
+            .build();
+        install_named_recipe(&mut app, recipe, false, None);
         assert!(!app.tick(), "state-at@{w}x{h} tick");
         app.render().unwrap();
 

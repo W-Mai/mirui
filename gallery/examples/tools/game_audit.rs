@@ -165,7 +165,7 @@ fn build(slug: &str, dark: bool) -> (AuditApp, (u16, u16)) {
         inner: FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush),
         events: VecDeque::new(),
     };
-    let mut app: AuditApp = App::new(surface);
+    let mut app: AuditApp = gallery::demo_builder(slug, surface).build();
     app.with_default_systems();
     let root = gallery::setup_demo(slug, &mut app).expect("setup");
     if let Some(id) = gallery::appearance_theme_id(app.theme().id().as_str(), dark) {

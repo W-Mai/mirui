@@ -1,6 +1,7 @@
 use super::*;
 use crate::prelude::*;
 use crate::surface::FramebufferAccess;
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::{Transform, Viewport};
 use crate::ui::widgets::WidgetTransform;
 use crate::ui::{Hidden, OffscreenRender, Style};
@@ -266,8 +267,9 @@ fn scene() {
 }
 
 pub(super) fn fixture() -> (TestApp, Entity, Entity, Entity) {
-    let mut app = App::headless(128, 96);
-    app.with_offscreen_pool_budget(128 * 96 * 12);
+    let mut app = App::builder(FramebufSurface::headless(128, 96))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(128 * 96 * 12))
+        .build();
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
     app.compose(root, scene());
     let source = app.world.find_by_id("source").unwrap();

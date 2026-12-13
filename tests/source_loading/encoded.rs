@@ -457,11 +457,16 @@ fn pending_offscreen_production_keeps_history_and_does_not_publish_partial_pixel
     let (bytes, _) = encoded_fixture(1, true);
     let control = Rc::new(Control::default());
     control.complete();
-    let mut app = app(bytes, control.clone(), 16 * 1024);
+    let mut app = source_app_with_config(
+        bytes,
+        control.clone(),
+        16 * 1024,
+        true,
+        mirui::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024),
+    );
     let texture = resolve(&app, "offscreen");
     app.with_widget(strict_image::view());
     app.with_widget(image_history::view());
-    app.with_offscreen_pool_budget(64 * 1024);
     let root = app.spawn_root().id();
     app.world.insert(root, OffscreenRender::default());
     app.world.insert(root, ImageHistory);

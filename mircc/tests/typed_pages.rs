@@ -7,9 +7,10 @@ mod support;
 
 use mircc::Compiler;
 use mirui::api::DynValue;
-use mirui::app::App;
+use mirui::app::{App, AppConfig};
 use mirui::ecs::{Entity, MonoClock, World};
 use mirui::input::event::gesture::GestureEvent;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Fixed;
 use mirui::ui::Children;
 use mirui::ui::ComputedRect;
@@ -112,20 +113,22 @@ fn typed_module() -> Module {
 fn pages_build_and_switch_like_native() {
     let module = typed_module();
     for k in [0, 4] {
-        let mut native: Headless = App::headless(100, 80);
+        let mut native: Headless = App::builder(FramebufSurface::headless(100, 80))
+            .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+            .build();
         native
             .with_widget(mirui::ui::widgets::page_view::view::<u32>())
             .with_default_systems();
-        native.with_offscreen_pool_budget(100_000);
         native.world.insert_resource(MonoClock::manual(0));
         let native_root = native.spawn_root().id();
         let pager = native.add_model(module::Pager::new()).finish();
         native.compose(native_root, module::pages(pager.clone(), k));
 
-        let mut vm: Headless = App::headless(100, 80);
+        let mut vm: Headless = App::builder(FramebufSurface::headless(100, 80))
+            .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+            .build();
         vm.with_widget(mirui::ui::widgets::page_view::view::<Route>())
             .with_default_systems();
-        vm.with_offscreen_pool_budget(100_000);
         vm.world.insert_resource(MonoClock::manual(0));
         let vm_root = vm.spawn_root().id();
         let id = vm.load_module(&module).unwrap().id();

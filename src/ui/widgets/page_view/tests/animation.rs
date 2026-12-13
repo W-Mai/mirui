@@ -1,4 +1,6 @@
 use super::*;
+use crate::app::AppConfig;
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::Fixed;
 use crate::ui::widgets::navigation::{PageTransition, transition};
 use crate::ui::widgets::transform::WidgetTransform;
@@ -417,7 +419,7 @@ fn resizing_during_slide_updates_translation_in_the_same_layout_settle() {
         let details = mounted(&app.world, container);
         let before = offset(&app, details);
         let flush: fn(&[u8], crate::types::PhysicalRect) = |_, _| {};
-        app.backend = crate::surface::framebuf::FramebufSurface::new(240, 80, flush);
+        app.backend = FramebufSurface::new(240, 80, flush);
         app.render_dirty().unwrap();
         assert_eq!(offset(&app, details), before * 2);
         assert_eq!(
@@ -490,9 +492,10 @@ fn color_panel(selection: model!(SelectionModel), transition: PageTransition) ->
 }
 
 fn colors(budget: usize, transition: PageTransition) -> (TestApp, Entity, SelectionModelHandle) {
-    let mut app = App::headless(100, 80);
+    let mut app = App::builder(FramebufSurface::headless(100, 80))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .build();
     app.with_widget(view::<Route>());
-    app.with_offscreen_pool_budget(budget);
     let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
     app.world.get_mut::<Style>(root).unwrap().layout.padding = Padding::all(10);
     let selection = app

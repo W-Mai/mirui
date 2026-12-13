@@ -127,3 +127,21 @@ fn explicit_event_capacity_is_validated_before_allocating_resources() {
         .try_build()
         .unwrap();
 }
+
+#[test]
+fn offscreen_budget_does_not_reserve_pixel_storage_at_startup() {
+    drop(App::headless(1, 1));
+    let build = |config| {
+        let surface = FramebufSurface::headless(16, 16);
+        tracking_allocator::tracked_requests(|| {
+            drop(App::builder(surface).with_config(config).build())
+        })
+    };
+    let disabled = build(AppConfig::default());
+    let small = build(AppConfig::default().with_offscreen_pool_budget(1));
+    let large = build(AppConfig::default().with_offscreen_pool_budget(8 * 1024 * 1024));
+    // A nonzero budget creates one shared ledger. Neither size allocates pixels.
+    assert_eq!(small, large);
+    assert_eq!(large.0, disabled.0 + 1);
+    assert!(large.1 - disabled.1 <= size_of::<[usize; 8]>());
+}

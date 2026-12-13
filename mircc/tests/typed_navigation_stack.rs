@@ -12,6 +12,7 @@ use mirui::app::App;
 use mirui::ecs::MonoClock;
 use mirui::input::event::gesture::GestureEvent;
 use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::widgets::Text;
 use mirui::ui::{Children, Hidden, IdMap};
 use mirvm::Module;
@@ -191,11 +192,12 @@ fn snapshot(app: &mut Headless, status_id: &str, stack_id: &str) -> (String, Vec
 
 #[test]
 fn navigation_stack_single_slot_route_matches_native_push_pop_clear_and_tap() {
-    let mut native: Headless = App::headless(120, 80);
+    let mut native: Headless = App::builder(FramebufSurface::headless(120, 80))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+        .build();
     native
         .with_widget(mirui::ui::widgets::navigation::view::<u32>())
         .with_default_systems();
-    native.with_offscreen_pool_budget(100_000);
     native.world.insert_resource(MonoClock::manual(0));
     let nnav = native.add_model(single_slot_nav::Nav::new()).finish();
     let nroot = native.spawn_root().id();
@@ -215,10 +217,11 @@ fn navigation_stack_single_slot_route_matches_native_push_pop_clear_and_tap() {
         "NavigationStack must compile through the typed pipeline"
     );
 
-    let mut vm: Headless = App::headless(120, 80);
+    let mut vm: Headless = App::builder(FramebufSurface::headless(120, 80))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+        .build();
     vm.with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
         .with_default_systems();
-    vm.with_offscreen_pool_budget(100_000);
     vm.world.insert_resource(MonoClock::manual(0));
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");
@@ -420,11 +423,12 @@ dual_module!(multi_slot_nav {
 
 #[test]
 fn navigation_stack_multi_slot_route_and_reactive_transition_match_native() {
-    let mut native: Headless = App::headless(120, 80);
+    let mut native: Headless = App::builder(FramebufSurface::headless(120, 80))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+        .build();
     native
         .with_widget(mirui::ui::widgets::navigation::view::<multi_slot_nav::Dest>())
         .with_default_systems();
-    native.with_offscreen_pool_budget(100_000);
     native.world.insert_resource(MonoClock::manual(0));
     let nnav = native.add_model(multi_slot_nav::MultiNav::new()).finish();
     let nroot = native.spawn_root().id();
@@ -444,10 +448,11 @@ fn navigation_stack_multi_slot_route_and_reactive_transition_match_native() {
         "multi-slot NavigationStack must compile through the typed pipeline"
     );
 
-    let mut vm: Headless = App::headless(120, 80);
+    let mut vm: Headless = App::builder(FramebufSurface::headless(120, 80))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(100_000))
+        .build();
     vm.with_widget(mirui::ui::widgets::navigation::view::<DynValue<0>>())
         .with_default_systems();
-    vm.with_offscreen_pool_budget(100_000);
     vm.world.insert_resource(MonoClock::manual(0));
     let vroot = vm.spawn_root().id();
     let handle = vm.load_module(&module).expect("load");

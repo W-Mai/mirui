@@ -110,16 +110,19 @@ app.add_resource(SimTimeline::new(vec![
 `App` 提供两个无需自定义表面样板的像素回读接口：
 
 - **`App::snapshot(&mut self)`**：执行一帧渲染并返回 `Result<Option<Texture<'static>>, RenderError>`，包含后端原始格式（`App::headless` 下为 `RGBA8888`）的完整物理帧缓冲。未挂载根节点时返回 `Ok(None)`。
-- **`App::snapshot_widget(&mut self, entity)`**：将单个控件的离屏渲染输出拷贝为独立的 `Texture<'static>`。若该实体原本未挂载 `OffscreenRender`，方法会临时附加、完成渲染、克隆纹理并自动清理临时组件；调用前需通过 `app.with_offscreen_pool_budget(bytes)` 配置离屏池预算。
+- **`App::snapshot_widget(&mut self, entity)`**：将单个控件的离屏渲染输出拷贝为独立的 `Texture<'static>`。若该实体原本未挂载 `OffscreenRender`，方法会临时附加、完成渲染、克隆纹理并自动清理临时组件；调用前需通过 `AppConfig::with_offscreen_pool_budget` 配置离屏池预算。
 
 ```rust,ignore
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_offscreen_pool_budget(256 * 1024))
+    .build();
+let card_entity = mount_card(&mut app);
 let frame = app.snapshot()?.expect("root mounted");
 let pixels = frame.read_pixels()?;
 let center = pixels.get_pixel(160, 120);
 assert_ne!(center, Color::rgb(0, 0, 0));
 
 // 隔离抓取单个控件快照：
-app.with_offscreen_pool_budget(256 * 1024);
 let card_tex = app.snapshot_widget(card_entity)?.expect("offscreen output");
 assert_eq!(card_tex.width, 160);
 ```

@@ -1,6 +1,7 @@
 use super::*;
 use crate::ecs::{CommandCapacity, commands::CommandQueue};
 use crate::prelude::*;
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::Transform;
 use crate::ui::{Outputs, WidgetTexture};
 use alloc::vec;
@@ -145,8 +146,9 @@ fn retired_overflow_is_erased_by_dirty_render() {
     use crate::ui::widgets::transform::WidgetTransform;
     use crate::ui::widgets::{DropShadow, MirrorOf};
 
-    let mut app = App::headless(64, 64);
-    app.with_offscreen_pool_budget(16 * 1024);
+    let mut app = App::builder(FramebufSurface::headless(64, 64))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(16 * 1024))
+        .build();
     let root = app.spawn_root().id();
     let target = app.compose(root, |cx| {
         ui! {

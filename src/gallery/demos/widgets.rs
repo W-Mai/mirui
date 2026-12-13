@@ -18,3 +18,8 @@ pub use state::{ACCENT, custom_theme, dark_with_accent, light_with_accent};
 pub const DEFAULT_VIEW: (u16, u16) = (512, 512);
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_most(512, 512);
+
+pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
+    crate::app::App::builder(surface)
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(512 * 1024))
+}

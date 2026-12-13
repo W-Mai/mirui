@@ -36,7 +36,7 @@ pub(super) fn flushed_rects(
                 .push([area.x(), area.y(), area.width(), area.height()]);
         },
     );
-    let mut app = App::new(surface);
+    let mut app = super::app_builder(surface).build();
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
@@ -150,7 +150,7 @@ fn print_primitive_profile() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let surface = crate::surface::framebuf::FramebufSurface::new(128, 128, |_: &[u8], _| {});
-    let mut app = App::new(surface);
+    let mut app = super::app_builder(surface).build();
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();

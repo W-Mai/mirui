@@ -11,6 +11,7 @@ use mirui::core::resource::ResourceManager;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::layout::{AlignItems, JustifyContent};
 use mirui_sprite_stack::{SpriteStackApi, SpriteStackPlugin};
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView, VerifyLimits, verify_module};
@@ -240,8 +241,9 @@ pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>
 
         let w: u16 = 160;
         let h: u16 = 120;
-        let mut app = App::headless(w, h);
-        app.with_offscreen_pool_budget(2 * 1024 * 1024);
+        let mut app = App::builder(FramebufSurface::headless(w, h))
+            .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024))
+            .build();
         app.add_plugin(SpriteStackPlugin);
         let handle = mirui::core::cache::Handle::new(asset);
 
@@ -921,10 +923,7 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
 }
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
-    pub fn new(mut app: App<B, F>, dark: bool) -> Result<Self, String> {
-        app.with_theme(palette::studio(dark));
-        app.with_default_systems();
-        app.with_offscreen_pool_budget(4 * 1024 * 1024);
+    pub fn new(surface: B, factory: F, dark: bool) -> Result<Self, String> {
         let limits = &mirx::reader::PayloadLimits::HOST;
         let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits)
             .map_err(|err| format!("decode studio font: {err:?}"))?;
@@ -934,7 +933,14 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         fonts.add_static(FontToken::Heading, base_font.clone());
         fonts.add_static(FontToken::Mono, base_font);
         fonts.add_static(FontToken::FALLBACK, fallback_font);
-        app.set_fonts(fonts);
+        let mut app = App::builder(surface)
+            .with_factory(factory)
+            .with_config(AppConfig::default().with_offscreen_pool_budget(4 * 1024 * 1024))
+            .with_fonts(fonts)
+            .try_build()
+            .map_err(|e| format!("playground settings {e:?}"))?;
+        app.with_theme(palette::studio(dark));
+        app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         app.add_plugin(SpriteStackPlugin);
 
@@ -2266,10 +2272,8 @@ pub fn render_preview_variant_rgba(
     let h = preview.height.clamp(64, 480);
     let dark = preview.theme.as_deref() != Some("light");
 
-    let mut app = App::headless(w, h);
-    app.with_theme(palette::studio(dark));
-    app.with_default_systems();
-    app.with_offscreen_pool_budget(2 * 1024 * 1024);
+    let mut builder = App::builder(FramebufSurface::headless(w, h))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(2 * 1024 * 1024));
     let limits = &mirx::reader::PayloadLimits::HOST;
     if let Ok(base_font) = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits) {
         let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
@@ -2278,8 +2282,11 @@ pub fn render_preview_variant_rgba(
         if let Ok(fb) = Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits) {
             fonts.add_static(FontToken::FALLBACK, fb);
         }
-        app.set_fonts(fonts);
+        builder = builder.with_fonts(fonts);
     }
+    let mut app = builder.build();
+    app.with_theme(palette::studio(dark));
+    app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     app.add_plugin(SpriteStackPlugin);
     let vm_runtime = VmRuntime::new()
@@ -2322,6 +2329,21 @@ pub fn render_preview_variant_rgba(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn headless_host(
+        width: u16,
+        height: u16,
+        dark: bool,
+    ) -> Result<
+        PlaygroundHost<FramebufSurface<mirui::app::HeadlessFlush>, mirui::app::SwRendererFactory>,
+        String,
+    > {
+        PlaygroundHost::new(
+            FramebufSurface::headless(width, height),
+            mirui::app::SwRendererFactory::new(),
+            dark,
+        )
+    }
     use mirui::ui::{Children, widgets::Text};
     use mirvm::Val;
 
@@ -2416,7 +2438,7 @@ mod tests {
         use mirui::ui::widgets::drop_shadow::DropShadow;
         use mirvm::runtime::local_components_of;
 
-        let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
+        let mut host = headless_host(380, 280, true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
         let reload = |host: &mut PlaygroundHost<_, _>, source, theme| {
             let report = host.compile_and_reload(source, theme, 0.0);
@@ -2544,7 +2566,7 @@ mod tests {
         use mirui::anim::{TransformState, is_exiting};
         use mirui::ui::OffscreenRender;
 
-        let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
+        let mut host = headless_host(380, 280, true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
         let report = host.compile_and_reload(presets::MOTION_LAB, BundleTheme::MotionLab, 0.0);
         assert!(report.ok, "{:?}", report.error);
@@ -2640,8 +2662,7 @@ mod tests {
 
     #[test]
     fn telemetry_to_track_hot_reload_preserves_rpm_and_blocks_unsafe() {
-        let app = App::headless(380, 280);
-        let mut host = PlaygroundHost::new(app, true).expect("boot playground host");
+        let mut host = headless_host(380, 280, true).expect("boot playground host");
 
         // Initial Telemetry HUD mounts with RPM 4800 and EN i18n banner
         let texts = collect_texts(&host.app.world, host.root);
@@ -2715,7 +2736,7 @@ mod tests {
 
     #[test]
     fn report_maps_native_uses_to_the_entry_tab_only_for_the_active_build() {
-        let mut host = PlaygroundHost::new(App::headless(260, 240), false).unwrap();
+        let mut host = headless_host(260, 240, false).unwrap();
         let mut files = BTreeMap::from([
             ("mirvm.toml".into(), "[module]\nentry = \"main.rs\"".into()),
             ("main.rs".into(), presets::TELEMETRY_HUD.into()),
@@ -2751,9 +2772,8 @@ mod tests {
     fn hud_panel_adapts_layout_and_font_size_to_viewport_width() {
         use mirui::ui::{ComputedRect, FontSize};
 
-        let mut narrow_host =
-            PlaygroundHost::new(App::headless(260, 240), false).expect("narrow boot");
-        let mut wide_host = PlaygroundHost::new(App::headless(540, 360), false).expect("wide boot");
+        let mut narrow_host = headless_host(260, 240, false).expect("narrow boot");
+        let mut wide_host = headless_host(540, 360, false).expect("wide boot");
         // Second step settles responsive @(id(hud).width) bindings after initial layout pass.
         narrow_host.app.step();
         wide_host.app.step();
@@ -2820,7 +2840,7 @@ mod tests {
         let fallback_font =
             Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits).unwrap();
 
-        let mut host = PlaygroundHost::new(App::headless(431, 420), false).unwrap();
+        let mut host = headless_host(431, 420, false).unwrap();
         let mut missing = Vec::new();
 
         for (name, source, theme) in [
@@ -2898,7 +2918,7 @@ mod tests {
     fn ecs_lab_renders_beacon_drop_shadow_caption_and_button() {
         use mirui::ui::ComputedRect;
 
-        let mut host = PlaygroundHost::new(App::headless(431, 420), false).unwrap();
+        let mut host = headless_host(431, 420, false).unwrap();
         host.app.add_resource(MonoClock::manual(0));
         let report = host.compile_and_reload(presets::ECS_LAB, BundleTheme::EcsLab, 0.0);
         assert!(report.ok, "{:?}", report.error);
@@ -2975,7 +2995,7 @@ mod tests {
     fn ecs_lab_reschedules_timer_period_on_hot_reload() {
         use mirvm::runtime::local_components_of;
 
-        let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
+        let mut host = headless_host(380, 280, true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
         let report = host.compile_and_reload(presets::ECS_LAB, BundleTheme::EcsLab, 0.0);
         assert!(report.ok, "{:?}", report.error);
@@ -3033,7 +3053,7 @@ mod tests {
     fn all_gallery_and_nearby_presets_compile_mount_and_render_cleanly() {
         use mirui::ui::widgets::{BackgroundBlur, Canvas, TabBar, WidgetTransform3D};
 
-        let mut host = PlaygroundHost::new(App::headless(400, 320), true).unwrap();
+        let mut host = headless_host(400, 320, true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
 
         for (name, source, theme) in [
@@ -3129,7 +3149,7 @@ mod tests {
 
     #[test]
     fn preview_variants_live_model_xray_and_matrix_tiles_work_end_to_end() {
-        let mut host = PlaygroundHost::new(App::headless(440, 260), true).unwrap();
+        let mut host = headless_host(440, 260, true).unwrap();
         let initial = host.initial_report().clone();
         assert_eq!(initial.previews.len(), 3);
         assert_eq!(initial.previews[0].name, "HUD · Default");
@@ -3235,7 +3255,7 @@ mod tests {
     fn multifile_flight_pid_compiles_assets_rs_and_per_file_previews() {
         use mirui::ui::widgets::Canvas;
 
-        let mut host = PlaygroundHost::new(App::headless(640, 420), true).unwrap();
+        let mut host = headless_host(640, 420, true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
 
         let files: BTreeMap<String, String> = presets::FLIGHT_PID_FILES

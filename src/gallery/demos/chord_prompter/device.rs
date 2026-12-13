@@ -2,7 +2,7 @@
 //! colour roles, the status row, the count-in and the end of the song.
 
 use super::palette::{Palette, contrast};
-use super::tests::packet;
+use super::tests::{packet, test_app};
 use super::*;
 use crate::prelude::*;
 use crate::surface::FramebufferAccess;
@@ -11,7 +11,7 @@ use crate::ui::Theme;
 /// A headless 128×128 prompter and the session that drives it.
 macro_rules! bench {
     ($app:ident, $session:ident) => {
-        let mut $app = App::headless(128, 128);
+        let mut $app = test_app(128, 128);
         $app.with_default_systems();
         $app.add_resource(MonoClock::new(|| 0));
         let root = $app.spawn_root().id();
@@ -94,7 +94,7 @@ fn every_role_keeps_its_contrast_on_dark_light_and_dim_themes() {
 
 #[test]
 fn a_delayed_start_counts_every_beat_of_the_bar_and_ends_on_the_downbeat() {
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     let session = app
         .add_model(Session::new(
             Score::parse(PRACTICE, ScoreLimits::DEVICE).unwrap(),
@@ -212,7 +212,7 @@ fn the_dot_and_the_top_edge_follow_the_link_and_a_lost_link_clears_the_upload() 
 
 #[test]
 fn a_song_arriving_over_bluetooth_reports_how_much_of_it_is_in() {
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     let session = app
         .add_model(Session::new(
             Score::parse(PRACTICE, ScoreLimits::DEVICE).unwrap(),

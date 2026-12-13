@@ -7,6 +7,7 @@ use crate::render::sw::SwRenderer;
 use crate::render::texture::{ColorFormat, Texture};
 use crate::render::{DrawCommand, RenderError};
 use crate::surface::FramebufferAccess;
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::{Transform, Viewport};
 use crate::ui::dirty::VisualDirty;
 use crate::ui::{OffscreenRender, Outputs, WidgetTexture};
@@ -85,12 +86,11 @@ fn failure_probe(probe: component!(), paint: paint!()) {
 }
 
 fn app(width: u16, height: u16, outputs: bool) -> TestApp {
-    let mut app = App::headless(width, height);
+    let mut app = App::builder(FramebufSurface::headless(width, height))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(if outputs { 256 } else { 0 }))
+        .build();
     app.with_widget(request_probe::view())
         .with_widget(failure_probe::view());
-    if outputs {
-        app.with_offscreen_pool_budget(256);
-    }
     app
 }
 

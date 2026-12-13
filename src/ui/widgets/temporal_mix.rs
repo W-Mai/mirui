@@ -217,8 +217,9 @@ mod tests {
     }
 
     fn test_app(mix: u8, budget: usize) -> (TestApp, Entity, Entity) {
-        let mut app = App::headless(16, 8);
-        app.with_offscreen_pool_budget(budget);
+        let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(16, 8))
+            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(budget))
+            .build();
         let root = app.spawn_root().bg_color(Color::rgb(0, 0, 0)).id();
         app.compose(root, temporal_fixture(mix));
         let source = app.world.find_by_id("temporal_source").unwrap();
@@ -283,8 +284,9 @@ mod tests {
 
     #[test]
     fn temporal_mix_retains_its_own_completed_output_between_batches() {
-        let mut app = App::headless(16, 8);
-        app.with_offscreen_pool_budget(2 * 1024);
+        let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(16, 8))
+            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(2 * 1024))
+            .build();
         let root = app.spawn_root().id();
         app.compose(root, temporal_fixture(128));
         let source = app.world.find_by_id("temporal_source").unwrap();
@@ -361,8 +363,9 @@ mod tests {
 
     #[test]
     fn full_render_republishes_changed_source_and_retains_owner_history() {
-        let mut app = App::headless(16, 8);
-        app.with_offscreen_pool_budget(2 * 1024);
+        let mut app = App::builder(crate::surface::framebuf::FramebufSurface::headless(16, 8))
+            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(2 * 1024))
+            .build();
         let root = app.spawn_root().id();
         app.compose(root, temporal_fixture(128));
         let source = app.world.find_by_id("temporal_source").unwrap();

@@ -2,6 +2,7 @@ extern crate std;
 use super::*;
 use crate::render::sw::SwRenderer;
 use crate::render::texture::{ColorFormat, Texture};
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::{Color, Dimension, Viewport};
 use crate::ui::layout::LayoutStyle;
 use crate::ui::offscreen::BufferKey;
@@ -23,13 +24,10 @@ fn spawn(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
 }
 
 fn make_world() -> World {
-    let mut app = crate::app::App::headless(64, 64);
-    // Tests in this module exercise the offscreen-render path,
-    // which needs an actual cache. App ctor leaves the pool
-    // disabled (budget = 0) so the production default doesn't
-    // pretend to know the right size for any given target.
-    app.with_offscreen_pool_budget(64 * 1024);
-    app.world
+    crate::app::App::builder(FramebufSurface::headless(64, 64))
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build()
+        .world
 }
 
 #[test]
@@ -1491,8 +1489,9 @@ fn offscreen_render_with_in_bounds_transform_still_renders() {
     const FB_W: u16 = 64;
     const FB_H: u16 = 64;
 
-    let mut app = crate::app::App::headless(FB_W, FB_H);
-    app.with_offscreen_pool_budget(64 * 1024);
+    let app = crate::app::App::builder(FramebufSurface::headless(FB_W, FB_H))
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build();
     let mut world = app.world;
 
     let panel = spawn(
@@ -1561,8 +1560,9 @@ fn offscreen_render_with_transform_translating_partially_off_screen_still_render
     const FB_W: u16 = 64;
     const FB_H: u16 = 64;
 
-    let mut app = crate::app::App::headless(FB_W, FB_H);
-    app.with_offscreen_pool_budget(64 * 1024);
+    let app = crate::app::App::builder(FramebufSurface::headless(FB_W, FB_H))
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build();
     let mut world = app.world;
 
     let panel = spawn(
@@ -1633,8 +1633,9 @@ fn offscreen_render_with_transform_translating_partially_off_screen_still_render
 #[test]
 fn offscreen_render_falls_through_to_inline_when_buffer_oversized() {
     fn build(with_offscreen: bool, budget: usize) -> (World, Entity) {
-        let mut app = crate::app::App::headless(64, 64);
-        app.with_offscreen_pool_budget(budget);
+        let app = crate::app::App::builder(FramebufSurface::headless(64, 64))
+            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(budget))
+            .build();
         let mut world = app.world;
         let panel = spawn(
             &mut world,
@@ -1735,9 +1736,10 @@ fn snapshot_widget_does_not_pollute_source_components() {
     use crate::types::{Color, Dimension};
     use crate::ui::{OffscreenRender, Widget};
 
-    let mut app = App::headless(64, 64);
-    app.with_default_systems()
-        .with_offscreen_pool_budget(64 * 1024);
+    let mut app = App::builder(FramebufSurface::headless(64, 64))
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build();
+    app.with_default_systems();
 
     let panel = app.world.spawn_empty();
     app.world.insert(panel, Widget);
@@ -2424,8 +2426,9 @@ fn mirror_of_paints_into_its_own_rect() {
         };
     }
 
-    let mut app = App::headless(32, 32);
-    app.with_offscreen_pool_budget(64 * 1024);
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build();
     let root = app.spawn_root().id();
     app.compose(root, mirrored_panel());
     app.render().unwrap();

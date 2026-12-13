@@ -1,9 +1,11 @@
 use core::cell::RefCell;
 
+use mirui::app::AppConfig;
 use mirui::ecs::World;
 use mirui::prelude::Dimension;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::render::{DrawCommand, DrawRequest, RenderError, RenderResource, RenderRoute, Renderer};
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Color, Fixed, Rect, Viewport};
 use mirui::ui::layout::LayoutStyle;
 use mirui::ui::offscreen::OffscreenRender;
@@ -71,10 +73,15 @@ impl Renderer for MockOuter {
 }
 
 fn make_world(with_outputs: bool) -> (World, mirui::ecs::Entity) {
-    let mut app = mirui::app::App::headless(64, 64);
-    if with_outputs {
-        app.with_offscreen_pool_budget(64 * 1024);
-    }
+    let app = mirui::app::App::builder(FramebufSurface::headless(64, 64))
+        .with_config(
+            AppConfig::default().with_offscreen_pool_budget(if with_outputs {
+                64 * 1024
+            } else {
+                0
+            }),
+        )
+        .build();
     let mut world = app.world;
 
     let panel = world.spawn((

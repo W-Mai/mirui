@@ -37,9 +37,10 @@ fn preview(car: Handle<SpriteStackAsset>, table: model!(Turntable)) -> Entity {
 
 fn main() {
     let car = SpriteStackAsset::from_mirx(include_bytes!("car.mirx")).expect("embedded car atlas");
-    let mut app = App::new(SdlSurface::new("SpriteStack", 240, 180));
+    let mut app = App::builder(SdlSurface::new("SpriteStack", 240, 180))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(1024 * 1024))
+        .build();
     app.with_default_systems()
-        .with_offscreen_pool_budget(1024 * 1024)
         .with_widget(view())
         .add_plugin(StdInstantClockPlugin)
         .add_plugin(FrameRateCapPlugin::new(60));

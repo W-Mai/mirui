@@ -1,6 +1,7 @@
 use crate::ecs::{Entity, World};
 use crate::prelude::*;
 use crate::surface::FramebufferAccess;
+use crate::surface::framebuf::FramebufSurface;
 use crate::ui::widgets::MirrorOf;
 use crate::ui::{OffscreenRender, Outputs, WidgetTexture};
 
@@ -18,8 +19,9 @@ const LARGE_BYTES: usize = 8 * 4 * 4;
 const SHARED_BUDGET: usize = 2 * SMALL_BYTES + LARGE_BYTES + LARGE_BYTES;
 
 fn test_app(width: u16, height: u16, budget: usize) -> TestApp {
-    let mut app = App::headless(width, height);
-    app.with_offscreen_pool_budget(budget);
+    let app = App::builder(FramebufSurface::headless(width, height))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .build();
     app
 }
 

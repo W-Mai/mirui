@@ -180,7 +180,7 @@ macro_rules! register_demos {
     (@source $module:ident, $source:expr) => {
         $source
     };
-    ( $( ($slug:literal, $label:literal, $category:literal, $module:ident $(, source = $source:expr)? $(, preferred_size = $preferred:expr)?) ),* $(,)? ) => {
+    ( $( ($slug:literal, $label:literal, $category:literal, $module:ident $(, source = $source:expr)? $(, preferred_size = $preferred:expr)? $(, builder = $builder:ident)?) ),* $(,)? ) => {
         pub const DEMOS: &[$crate::DemoEntry] = &[
             $(
                 $crate::DemoEntry {
@@ -201,6 +201,16 @@ macro_rules! register_demos {
 
         pub fn lookup_demo(slug: &str) -> Option<&'static $crate::DemoEntry> {
             DEMOS.iter().find(|d| d.slug == slug)
+        }
+
+        /// Use the demo's startup resources on any host surface.
+        pub fn demo_builder<B: $crate::mirui::surface::Surface>(
+            slug: &str, surface: B,
+        ) -> $crate::mirui::app::AppBuilder<B> {
+            match slug {
+                $( $( $slug => $crate::demos::$module::$builder(surface), )? )*
+                _ => $crate::mirui::app::App::builder(surface),
+            }
         }
 
         pub fn setup_demo<B, F>(
@@ -229,7 +239,7 @@ macro_rules! register_demos {
 register_demos! {
     ("orbit_console",        "Orbit Console",        "Showcase",    orbit_console, source = demo_sources::ORBIT_CONSOLE),
     ("iris",                 "Iris",                 "Showcase",    iris, source = demo_sources::IRIS),
-    ("chord_prompter",       "Chord Prompter",       "Music",       chord_prompter, source = demo_sources::CHORD_PROMPTER, preferred_size = mirui::gallery::demos::chord_prompter::VIEWPORT),
+    ("chord_prompter",       "Chord Prompter",       "Music",       chord_prompter, source = demo_sources::CHORD_PROMPTER, preferred_size = mirui::gallery::demos::chord_prompter::VIEWPORT, builder = app_builder),
     ("layout_lab",           "Layout Lab",           "Showcase",    layout_lab, source = demo_sources::LAYOUT_LAB),
     ("typography_lab",       "Typography Lab",       "Showcase",    typography_lab, source = demo_sources::TYPOGRAPHY_LAB),
     ("curve_text",           "Kinetic Type",         "Showcase",    curve_text, source = demo_sources::KINETIC_TYPE),
@@ -243,11 +253,11 @@ register_demos! {
     ("flux_run_compact",      "Flux Run Compact",      "Play",        flux_run_compact, source = demo_sources::FLUX_RUN, preferred_size = mirui_flux_run::COMPACT_VIEWPORT),
     ("continuum",             "Continuum",             "Play",        continuum, source = demo_sources::CONTINUUM, preferred_size = mirui_continuum::VIEWPORT),
     ("continuum_compact",     "Continuum Compact",     "Play",        continuum_compact, source = demo_sources::CONTINUUM, preferred_size = mirui_continuum::COMPACT_VIEWPORT),
-    ("page_studio",          "Page Studio",          "Showcase",    page_studio, source = demo_sources::PAGE_STUDIO),
+    ("page_studio",          "Page Studio",          "Showcase",    page_studio, source = demo_sources::PAGE_STUDIO, builder = app_builder),
     ("kinetic_console",      "Kinetic Console",      "Showcase",    kinetic_console, source = demo_sources::KINETIC_CONSOLE),
 
     ("signal_scope",         "Signal Scope",         "Product",     signal_scope, source = demo_sources::SIGNAL_SCOPE),
-    ("nearby",               "Nearby",               "Product",     nearby, source = demo_sources::NEARBY),
+    ("nearby",               "Nearby",               "Product",     nearby, source = demo_sources::NEARBY, builder = app_builder),
 
     (
         "marble_play",
@@ -286,10 +296,10 @@ register_demos! {
     ("flip_card",            "flip card",            "Animation",   flip_card, source = demo_sources::FLIP_CARD),
     ("book_flip",            "book flip",            "Animation",   book_flip, source = demo_sources::BOOK_FLIP),
 
-    ("effect_panels",        "effect panels",        "Effects",     effect_panels, source = demo_sources::EFFECT_PANELS),
-    ("effect_glass",         "effect glass",         "Effects",     effect_glass, source = demo_sources::EFFECT_GLASS),
-    ("offscreen",            "offscreen render",     "Effects",     offscreen, source = demo_sources::OFFSCREEN),
-    ("offscreen_modal",      "offscreen modal",      "Effects",     offscreen_modal, source = demo_sources::OFFSCREEN_MODAL),
+    ("effect_panels",        "effect panels",        "Effects",     effect_panels, source = demo_sources::EFFECT_PANELS, builder = app_builder),
+    ("effect_glass",         "effect glass",         "Effects",     effect_glass, source = demo_sources::EFFECT_GLASS, builder = app_builder),
+    ("offscreen",            "offscreen render",     "Effects",     offscreen, source = demo_sources::OFFSCREEN, builder = app_builder),
+    ("offscreen_modal",      "offscreen modal",      "Effects",     offscreen_modal, source = demo_sources::OFFSCREEN_MODAL, builder = app_builder),
     ("custom_view",          "custom view (Diamond)","Effects",     custom_view, source = demo_sources::CUSTOM_VIEW),
     ("vector_mandala",       "vector mandala",       "Effects",     vector_mandala, source = demo_sources::VECTOR_MANDALA),
     ("icon",                 "icon set",             "Effects",     icon, source = demo_sources::ICON),
@@ -324,7 +334,7 @@ register_demos! {
     ("tabbar",               "tabbar",               "Components",  tabbar),
     ("text_input",           "text input",           "Components",  text_input),
     ("theme_swap",           "theme swap",           "Components",  theme_swap, source = demo_sources::THEME_SWAP),
-    ("widgets",              "widgets",              "Components",  widgets, source = demo_sources::WIDGETS),
+    ("widgets",              "widgets",              "Components",  widgets, source = demo_sources::WIDGETS, builder = app_builder),
     ("widgets_compact",      "widgets compact",      "Components",  widgets_compact, source = demo_sources::WIDGETS_COMPACT),
     ("builder_form",         "builder API (no DSL)", "Components",  builder_form),
 }
@@ -347,7 +357,12 @@ mod backend {
             .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]))
     }
 
-    pub fn build_app(_title: &str, w: u16, h: u16) -> App<ActiveSurface, ActiveFactory> {
+    pub fn build_app(
+        _title: &str,
+        w: u16,
+        h: u16,
+        make: super::AppSetup,
+    ) -> App<ActiveSurface, ActiveFactory> {
         let canvas = web_sys::window()
             .expect("window")
             .document()
@@ -362,7 +377,7 @@ mod backend {
         let _ = style.set_property("width", &format!("{w}px"));
         let _ = style.set_property("height", &format!("{h}px"));
         let backend = WebCanvasSurface::new(canvas);
-        assemble_app(backend, configured_factory())
+        assemble_app(make(backend), configured_factory())
     }
 
     pub fn grab_canvas() -> WebCanvasSurface {
@@ -388,10 +403,10 @@ mod backend {
     }
 
     pub fn assemble_app(
-        backend: ActiveSurface,
+        builder: mirui::app::AppBuilder<ActiveSurface>,
         factory: ActiveFactory,
     ) -> App<ActiveSurface, ActiveFactory> {
-        let mut app = App::builder(backend).with_factory(factory).build();
+        let mut app = builder.with_factory(factory).build();
         app.with_default_systems();
         app
     }
@@ -419,10 +434,15 @@ mod backend {
     pub type ActiveSurface = FramebufSurface<fn(&[u8], PhysicalRect)>;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(_title: &str, width: u16, height: u16) -> App<ActiveSurface> {
+    pub fn build_app(
+        _title: &str,
+        width: u16,
+        height: u16,
+        make: super::AppSetup,
+    ) -> App<ActiveSurface> {
         let flush: fn(&[u8], PhysicalRect) = |_, _| {};
         let backend = FramebufSurface::with_format(width, height, ColorFormat::RGBA8888, flush);
-        let mut app = App::new(backend);
+        let mut app = make(backend).build();
         app.with_default_systems();
         app
     }
@@ -442,10 +462,15 @@ mod backend {
     pub type ActiveSurface = WgpuSurface;
     pub type ActiveFactory = WgpuRendererFactory;
 
-    pub fn build_app(title: &str, w: u16, h: u16) -> App<ActiveSurface, ActiveFactory> {
+    pub fn build_app(
+        title: &str,
+        w: u16,
+        h: u16,
+        make: super::AppSetup,
+    ) -> App<ActiveSurface, ActiveFactory> {
         let backend = WgpuSurface::new(title, w, h).expect("WGPU surface initialization");
         let factory = WgpuRendererFactory::new().with_target_edit_budget(DEMO_TARGET_EDIT_BYTES);
-        let mut app = App::builder(backend).with_factory(factory).build();
+        let mut app = make(backend).with_factory(factory).build();
         app.with_default_systems();
         app
     }
@@ -467,11 +492,16 @@ mod backend {
     pub type ActiveSurface = SdlGpuSurface;
     pub type ActiveFactory = SdlGpuFactory;
 
-    pub fn build_app(title: &str, w: u16, h: u16) -> App<ActiveSurface, ActiveFactory> {
+    pub fn build_app(
+        title: &str,
+        w: u16,
+        h: u16,
+        make: super::AppSetup,
+    ) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlGpuSurface::new(title, w, h).expect("SDL GPU surface");
         let factory = SdlGpuFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; DEMO_PROJECTIVE_RGBA_BYTES]));
-        let mut app = App::builder(backend).with_factory(factory).build();
+        let mut app = make(backend).with_factory(factory).build();
         app.with_default_systems();
         app
     }
@@ -491,9 +521,14 @@ mod backend {
     pub type ActiveSurface = SdlSurface;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(title: &str, w: u16, h: u16) -> App<ActiveSurface, ActiveFactory> {
+    pub fn build_app(
+        title: &str,
+        w: u16,
+        h: u16,
+        make: super::AppSetup,
+    ) -> App<ActiveSurface, ActiveFactory> {
         let backend = SdlSurface::new(title, w, h);
-        let mut app = App::new(backend);
+        let mut app = make(backend).build();
         app.with_default_systems();
         app
     }
@@ -516,7 +551,12 @@ mod backend {
     pub type ActiveSurface = LinuxFbSurface;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(_title: &str, _w: u16, _h: u16) -> App<ActiveSurface, ActiveFactory> {
+    pub fn build_app(
+        _title: &str,
+        _w: u16,
+        _h: u16,
+        make: super::AppSetup,
+    ) -> App<ActiveSurface, ActiveFactory> {
         // fbdev resolution comes from the kernel; demo `w` / `h` are
         // honoured only on backends that own a window.
         // `MIRUI_OVERSCAN_INSET=<n>` per-side inset in %; HDMI panels eat the edges.
@@ -529,9 +569,7 @@ mod backend {
             ..linux::LinuxConfig::default()
         })
         .expect("open /dev/fb0");
-        let mut app = App::builder(backend)
-            .with_factory(SwRendererFactory::new())
-            .build();
+        let mut app = make(backend).with_factory(SwRendererFactory::new()).build();
         app.with_default_systems();
         app
     }
@@ -554,7 +592,12 @@ mod backend {
     pub type ActiveSurface = LinuxDrmSurface;
     pub type ActiveFactory = SwRendererFactory;
 
-    pub fn build_app(_title: &str, _w: u16, _h: u16) -> App<ActiveSurface, ActiveFactory> {
+    pub fn build_app(
+        _title: &str,
+        _w: u16,
+        _h: u16,
+        make: super::AppSetup,
+    ) -> App<ActiveSurface, ActiveFactory> {
         let inset = std::env::var("MIRUI_OVERSCAN_INSET")
             .ok()
             .and_then(|s| s.parse::<u8>().ok())
@@ -586,9 +629,7 @@ mod backend {
             ..linux::LinuxDrmConfig::default()
         })
         .expect("open DRM card");
-        let mut app = App::builder(backend)
-            .with_factory(SwRendererFactory::new())
-            .build();
+        let mut app = make(backend).with_factory(SwRendererFactory::new()).build();
         app.with_default_systems();
         app
     }
@@ -598,13 +639,23 @@ mod backend {
 pub type Setup<'a> = SetupGeneric<'a, backend::ActiveSurface, backend::ActiveFactory>;
 pub use backend::{ActiveFactory, ActiveSurface};
 
+type AppSetup = fn(ActiveSurface) -> mirui::app::AppBuilder<ActiveSurface>;
+
 /// Run a demo on the selected backend. Returns on wasm32 so the
 /// browser keeps driving frames.
 pub fn run<F>(title: &str, w: u16, h: u16, build: F)
 where
     F: FnOnce(&mut Setup<'_>) -> Entity,
 {
-    let mut app = backend::build_app(title, w, h);
+    run_configured(title, w, h, App::builder, build)
+}
+
+/// Run a demo with surface-specific setup before the backend constructs the app.
+pub fn run_configured<F>(title: &str, w: u16, h: u16, make: AppSetup, build: F)
+where
+    F: FnOnce(&mut Setup<'_>) -> Entity,
+{
+    let mut app = backend::build_app(title, w, h, make);
 
     // Every native backend (SDL / SDL-GPU / wgpu / linux-fb) skips
     // `present`/`flush` on idle frames, which is also where vsync
@@ -744,8 +795,10 @@ mod tests {
 mod appearance_tests {
     #[test]
     fn host_appearance_keeps_custom_palettes_and_selects_only_registered_family_members() {
-        use mirui::prelude::*;
-        let mut app = App::headless(640, 480);
+        let mut app = mirui::gallery::demos::nearby::app_builder(
+            mirui::surface::framebuf::FramebufSurface::headless(640, 480),
+        )
+        .build();
         for dark in [false, true] {
             let id = super::appearance_theme_id(app.theme().id().as_str(), dark).unwrap();
             assert!(app.themes().get(id).is_some());

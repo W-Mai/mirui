@@ -110,16 +110,19 @@ app.add_resource(SimTimeline::new(vec![
 Mirui exposes two readback methods on `App` for pixel-level verification without custom surface boilerplate:
 
 - **`App::snapshot(&mut self)`**: Renders and presents one frame, returning `Result<Option<Texture<'static>>, RenderError>` containing the full physical framebuffer in the backend's pixel format (`RGBA8888` on `App::headless`). Returns `Ok(None)` when no root is attached.
-- **`App::snapshot_widget(&mut self, entity)`**: Copies a single widget's completed offscreen output into an owned `Texture<'static>`. If the entity does not already carry `OffscreenRender`, `snapshot_widget` temporarily attaches one, renders, clones the texture, and cleans up the temporary component. Requires an offscreen budget (`app.with_offscreen_pool_budget(bytes)`).
+- **`App::snapshot_widget(&mut self, entity)`**: Copies a single widget's completed offscreen output into an owned `Texture<'static>`. If the entity does not already carry `OffscreenRender`, `snapshot_widget` temporarily attaches one, renders, clones the texture, and cleans up the temporary component. Requires an offscreen budget (`AppConfig::with_offscreen_pool_budget`).
 
 ```rust,ignore
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_offscreen_pool_budget(256 * 1024))
+    .build();
+let card_entity = mount_card(&mut app);
 let frame = app.snapshot()?.expect("root mounted");
 let pixels = frame.read_pixels()?;
 let center = pixels.get_pixel(160, 120);
 assert_ne!(center, Color::rgb(0, 0, 0));
 
 // Single-widget isolated snapshot:
-app.with_offscreen_pool_budget(256 * 1024);
 let card_tex = app.snapshot_widget(card_entity)?.expect("offscreen output");
 assert_eq!(card_tex.width, 160);
 ```

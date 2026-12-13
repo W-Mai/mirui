@@ -3,6 +3,7 @@ use crate::input::event::scroll::ScrollOffset;
 use crate::prelude::*;
 use crate::render::texture::ColorFormat;
 use crate::surface::FramebufferAccess;
+use crate::surface::framebuf::FramebufSurface;
 use crate::ui::OffscreenRender;
 use crate::ui::widgets::MirrorOf;
 use core::cell::Cell;
@@ -70,8 +71,9 @@ fn damage_scan_reuses_only_tracked_inputs_and_resets_at_plan_boundaries() {
 }
 
 fn app(width: u16, height: u16) -> TestApp {
-    let mut app = App::headless(width, height);
-    app.with_offscreen_pool_budget(8 * 1024);
+    let app = App::builder(FramebufSurface::headless(width, height))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(8 * 1024))
+        .build();
     app
 }
 

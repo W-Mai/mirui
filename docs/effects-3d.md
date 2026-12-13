@@ -84,7 +84,9 @@ ui! {
 use mirui::prelude::*;
 use mirui::ui::OffscreenRender;
 
-app.with_offscreen_pool_budget(512 * 1024); // bytes for all concurrent slots
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_offscreen_pool_budget(512 * 1024))
+    .build();
 
 ui! {
     View (width: 160, height: 80) [

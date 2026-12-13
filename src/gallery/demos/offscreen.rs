@@ -15,3 +15,8 @@ pub use state::{DEFAULT_VIEW, FpsReadout, ModeToggle, PanelTarget};
 pub use systems::{force_dirty_system, fps_readout_system, mode_toggle_system};
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_most(360, 360);
+
+pub fn app_builder<B: crate::surface::Surface>(surface: B) -> crate::app::AppBuilder<B> {
+    crate::app::App::builder(surface)
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(512 * 1024))
+}

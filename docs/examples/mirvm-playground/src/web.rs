@@ -1,4 +1,3 @@
-use mirui::app::App;
 use mirui::render::ProjectiveFallback;
 use mirui::render::web_canvas::WebCanvasRendererFactory;
 use mirui::surface::web_canvas::WebCanvasSurface;
@@ -28,8 +27,8 @@ impl MirvmPlayground {
         let surface = WebCanvasSurface::new(canvas);
         let factory = WebCanvasRendererFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
-        let app = App::builder(surface).with_factory(factory).build();
-        let mut host = PlaygroundHost::new(app, dark).map_err(|err| JsError::new(&err))?;
+        let mut host =
+            PlaygroundHost::new(surface, factory, dark).map_err(|err| JsError::new(&err))?;
         host.app
             .prepare_text_layout()
             .map_err(|err| JsError::new(&format!("{err:?}")))?;

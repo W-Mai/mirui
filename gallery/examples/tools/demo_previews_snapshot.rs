@@ -577,10 +577,21 @@ fn main() {
             root
         };
         if site {
-            let dark =
-                snapshot_render::capture(viewport, true, |app| setup(app, Some(true)), demo.slug);
+            let dark = snapshot_render::capture(
+                viewport,
+                true,
+                |surface| gallery::demo_builder(demo.slug, surface),
+                |app| setup(app, Some(true)),
+                demo.slug,
+            );
             let light = if follows_host.get() {
-                snapshot_render::capture(viewport, true, |app| setup(app, Some(false)), demo.slug)
+                snapshot_render::capture(
+                    viewport,
+                    true,
+                    |surface| gallery::demo_builder(demo.slug, surface),
+                    |app| setup(app, Some(false)),
+                    demo.slug,
+                )
             } else {
                 dark.clone()
             };
@@ -592,6 +603,7 @@ fn main() {
                 &output.join(format!("{}.png", demo.slug)),
                 viewport,
                 true,
+                |surface| gallery::demo_builder(demo.slug, surface),
                 |app| setup(app, None),
             );
         }

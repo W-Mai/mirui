@@ -1,6 +1,7 @@
 use crate::input::event::scroll::ScrollOffset;
 use crate::prelude::*;
 use crate::surface::FramebufferAccess;
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::Transform;
 use crate::ui::widgets::{DropShadow, MirrorOf, WidgetTransform};
 use crate::ui::{OffscreenRender, Outputs, WidgetTexture};
@@ -18,8 +19,13 @@ const GREEN: Color = Color::rgb(0, 255, 0);
 const YELLOW: Color = Color::rgb(255, 255, 0);
 
 fn app() -> (TestApp, Entity) {
-    let mut app = App::headless(SIZE as u16, SIZE as u16);
-    app.with_offscreen_pool_budget(4096);
+    app_with_budget(4096)
+}
+
+fn app_with_budget(budget: usize) -> (TestApp, Entity) {
+    let mut app = App::builder(FramebufSurface::headless(SIZE as u16, SIZE as u16))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+        .build();
     let root = app.spawn_root().bg_color(BLACK).id();
     (app, root)
 }
@@ -448,8 +454,7 @@ fn retained_resize_scene() {
 
 #[test]
 fn zero_capture_geometry_releases_both_history_planes_before_other_outputs_are_admitted() {
-    let (mut app, root) = app();
-    app.with_offscreen_pool_budget(2 * 4 * 4 * 4);
+    let (mut app, root) = app_with_budget(2 * 4 * 4 * 4);
     app.compose(root, retained_resize_scene());
     let retained = app.world.find_by_id("retained").unwrap();
     let replacement = app.world.find_by_id("replacement").unwrap();

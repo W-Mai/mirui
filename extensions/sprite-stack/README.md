@@ -57,7 +57,10 @@ fn vehicle(car: Handle<SpriteStackAsset>, heading: Signal<Fixed>) -> Entity {
 
 // During App setup:
 let car = Handle::new(SpriteStackAsset::from_mirx(include_bytes!("vehicle.mirx"))?);
-app.with_offscreen_pool_budget(64 * 1024);
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+    .build();
+let root = app.spawn_root().id();
 app.with_widget(mirui_sprite_stack::view());
 app.compose(root, vehicle(car, heading));
 ```

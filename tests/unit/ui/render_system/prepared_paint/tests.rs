@@ -1,6 +1,7 @@
 use super::*;
 use crate::ecs::World;
 use crate::prelude::*;
+use crate::surface::framebuf::FramebufSurface;
 use crate::types::Rect;
 use crate::types::Viewport;
 use crate::ui::view::{PaintMeasurement, SourceGeometry};
@@ -343,8 +344,9 @@ fn offscreen_changes_after_damage_queries_are_applied_before_drawing() {
     use crate::surface::FramebufferAccess;
 
     for budget in [0, 32 * 1024] {
-        let mut app = App::headless(32, 32);
-        app.with_offscreen_pool_budget(budget);
+        let mut app = App::builder(FramebufSurface::headless(32, 32))
+            .with_config(AppConfig::default().with_offscreen_pool_budget(budget))
+            .build();
         let root = app.spawn_root().id();
         app.world.get_mut::<Style>(root).unwrap().bg_color = Some(Color::rgb(0, 0, 0).into());
         app.compose(root, scene());

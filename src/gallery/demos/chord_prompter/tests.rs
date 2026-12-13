@@ -1,11 +1,21 @@
 use super::*;
 
+pub(super) fn test_app(
+    width: u16,
+    height: u16,
+) -> crate::app::App<crate::surface::framebuf::FramebufSurface<crate::app::HeadlessFlush>> {
+    super::app_builder(crate::surface::framebuf::FramebufSurface::headless(
+        width, height,
+    ))
+    .build()
+}
+
 const SONG: &str = "---\ntitle: Practice\nkey: C\nbpm: 96.5\ntime: 4/4\nstrum: pop\n---\n--- Verse ---\n[跟]着[节]拍 | | [回]到起点 @ 1/5 6m 4\n--- Chorus | strum:whole ---\n[再]走一步 @ 1\n";
 
 #[test]
 fn lyric_follow_uses_its_actual_viewport_and_reveals_the_next_reading_window() {
     use crate::prelude::*;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
@@ -174,7 +184,7 @@ fn horizontal_pre_reading_and_vertical_follow_remain_independent() {
 fn the_sounding_chord_begins_on_the_fixed_needle() {
     use crate::prelude::*;
     use crate::surface::FramebufferAccess;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
@@ -266,7 +276,7 @@ fn a_chord_starts_over_the_first_letter_or_character_of_its_lyric() {
     // both must start on the very same pixel. A chord centred on the onset
     // would start 6px to the left.
     for lyrics in ["[Come] [Go] | [All] night", "[跟]着[节]拍 | [回]到起点"] {
-        let mut app = App::headless(128, 128);
+        let mut app = test_app(128, 128);
         app.with_default_systems();
         app.add_resource(MonoClock::new(|| 0));
         let root = app.spawn_root().id();
@@ -368,7 +378,7 @@ fn a_chord_starts_over_the_first_letter_or_character_of_its_lyric() {
 fn incremental_musical_scroll_matches_full_redraw_at_onsets_and_overflow() {
     use crate::prelude::*;
     use crate::surface::FramebufferAccess;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
@@ -771,7 +781,7 @@ fn session_preserves_score_on_failed_import_and_stops_at_the_end() {
 fn shared_composition_renders_small_and_large_without_text_overflow() {
     use crate::prelude::*;
     for (width, height) in [(128, 128), (360, 480), (480, 320)] {
-        let mut app = App::headless(width, height);
+        let mut app = test_app(width, height);
         app.with_default_systems();
         app.add_resource(MonoClock::new(|| 0));
         let root = app.spawn_root().id();
@@ -798,8 +808,7 @@ pub(super) fn packet(opcode: u8, seq: u16, generation: u32, arg: u32) -> [u8; 20
 
 #[test]
 fn link_orders_commands_deduplicates_retries_and_checks_source_identity() {
-    use crate::prelude::*;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     let session = app
         .add_model(Session::new(
             Score::parse(PRACTICE, ScoreLimits::DEVICE).unwrap(),
@@ -834,8 +843,7 @@ fn link_orders_commands_deduplicates_retries_and_checks_source_identity() {
 
 #[test]
 fn transfer_validates_bytes_before_atomic_score_replacement() {
-    use crate::prelude::*;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     let session = app
         .add_model(Session::new(
             Score::parse(PRACTICE, ScoreLimits::DEVICE).unwrap(),
@@ -915,7 +923,7 @@ fn bundled_charset_is_complete_and_missing_glyphs_preserve_the_active_score() {
 #[test]
 fn all_rhythm_presentations_use_the_shared_timeline_on_the_small_display() {
     use crate::prelude::*;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
@@ -996,7 +1004,7 @@ fn upcoming_card_uses_the_next_bar_while_split_chords_keep_their_actual_timing()
 fn connection_feedback_survives_score_replacement_and_uses_binary_pixels() {
     use crate::prelude::*;
     use crate::surface::FramebufferAccess;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
@@ -1026,7 +1034,7 @@ fn connection_feedback_survives_score_replacement_and_uses_binary_pixels() {
 fn resizing_reuses_entities_and_matches_direct_creation_at_every_size() {
     use crate::prelude::*;
     use crate::surface::{FramebufferAccess, framebuf::FramebufSurface};
-    let mut app = App::headless(320, 240);
+    let mut app = test_app(320, 240);
     app.with_default_systems();
     app.add_resource(MonoClock::new(|| 0));
     let root = app.spawn_root().id();
@@ -1054,7 +1062,7 @@ fn resizing_reuses_entities_and_matches_direct_creation_at_every_size() {
         let actual = app.backend.framebuffer();
         let actual = actual.read_pixels().unwrap();
 
-        let mut direct = App::headless(width, height);
+        let mut direct = test_app(width, height);
         direct.with_default_systems();
         direct.add_resource(MonoClock::new(|| 0));
         let root = direct.spawn_root().id();
@@ -1122,8 +1130,7 @@ fn a_repeated_bar_shares_its_layout_within_the_prepared_reserve() {
 
 #[test]
 fn a_queued_jump_can_be_cancelled_over_the_link() {
-    use crate::prelude::*;
-    let mut app = App::headless(128, 128);
+    let mut app = test_app(128, 128);
     let session = app
         .add_model(Session::new(
             Score::parse(PRACTICE, ScoreLimits::DEVICE).unwrap(),

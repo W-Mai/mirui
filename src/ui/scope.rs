@@ -394,9 +394,12 @@ mod tests {
         use crate::types::Dimension;
         use crate::ui::{OffscreenRender, Outputs, Style, WidgetTexture};
 
-        let mut app = crate::prelude::App::headless(20, 20);
+        let mut app = crate::prelude::App::builder(
+            crate::surface::framebuf::FramebufSurface::headless(20, 20),
+        )
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(32_000))
+        .build();
         app.with_default_systems();
-        app.with_offscreen_pool_budget(32_000);
         let root = app.spawn_root().id();
         let node = super::super::construction::spawn_widget(&mut app.world);
         super::super::construction::finish_widget_static(&mut app.world, root, node);

@@ -216,7 +216,7 @@ fn marker() -> Result<Texture<'static>, RenderError> {
 
 Software, SDL GPU, native WGPU, and Web Canvas provide target readback. Browser WGPU does not provide synchronous readback. Frame snapshots read the actual render target; they do not include host window decorations or desktop composition. Explicit readback can allocate and synchronize with the GPU, so snapshot timing is not ordinary rendering performance.
 
-`OffscreenRender` renders a widget subtree into a texture and composites the completed result through the outer backend. Configure `app.with_offscreen_pool_budget(bytes)` before constructing output consumers; zero disables output storage and explicit offscreen nodes render inline. `OffscreenRender::with_scale(scale)` controls output resolution, and `with_opacity(alpha)` controls subtree composition. Production selects a native target when its storage and configured fallback workspace fit, otherwise it selects software pixels before drawing. Both paths use the same output graph and history; failed callbacks are not replayed in software. [Native target budgets](backend-targets.md#renderer-scopes) remain distinct from backend upload and fallback limits.
+`OffscreenRender` renders a widget subtree into a texture and composites the completed result through the outer backend. Configure `AppConfig::with_offscreen_pool_budget` before constructing output consumers; zero disables output storage and explicit offscreen nodes render inline. `OffscreenRender::with_scale(scale)` controls output resolution, and `with_opacity(alpha)` controls subtree composition. Production selects a native target when its storage and configured fallback workspace fit, otherwise it selects software pixels before drawing. Both paths use the same output graph and history; failed callbacks are not replayed in software. [Native target budgets](backend-targets.md#renderer-scopes) remain distinct from backend upload and fallback limits.
 
 Typed callbacks can declare `textures: res!(Outputs<WidgetTexture>)`, importing both types from `mirui::ui`. `textures.get(source)` returns a borrowed result whose `texture()` method exposes the completed texture, which may reside on a device. An unprepared or failed output returns `None`. Reading does not produce a source, subscribe to its changes, or change the Component-only `query!` contract. A declared dependency, explicit `OffscreenRender` attachment or effect widget establishes the source request. `App::snapshot_widget(entity)` returns an owned CPU copy when the pixels must outlive the callback borrow.
 
@@ -282,9 +282,11 @@ fn panel() {
 }
 
 fn main() -> Result<(), RenderError> {
-    let mut app = App::headless(32, 16);
-    app.with_widget(preview::view())
-        .with_offscreen_pool_budget(64 * 1024);
+    let surface = mirui::surface::framebuf::FramebufSurface::headless(32, 16);
+    let mut app = App::builder(surface)
+        .with_config(mirui::app::AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+        .build();
+    app.with_widget(preview::view());
     let root = app.spawn_root().id();
     app.compose(root, panel());
     app.render()

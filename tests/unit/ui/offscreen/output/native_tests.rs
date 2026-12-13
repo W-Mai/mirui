@@ -4,6 +4,7 @@ use crate::render::{
     BackendTarget, DrawCommand, DrawRequest, PlaneLayout, RenderRoute, Renderer, TargetAlpha,
     TargetDescriptor, TargetPlan, TargetUpdate,
 };
+use crate::surface::framebuf::FramebufSurface;
 use crate::test_support::source_cells::{Cell, Rc};
 use crate::test_support::tracked_allocations;
 use crate::types::{Color, Fixed, Transform, Viewport};
@@ -786,9 +787,10 @@ fn output_production_reserves_binding_and_paint_workspaces_together() {
     }
 
     for budget in [native_bytes() + 95, native_bytes() + 96] {
-        let mut app = App::headless(4, 4);
+        let mut app = App::builder(FramebufSurface::headless(4, 4))
+            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(budget))
+            .build();
         app.world.insert_resource(Calls(Cell::new(0)));
-        app.with_offscreen_pool_budget(budget);
         app.with_widget(View::new("Workspace", 90, paint).with_measurement(measure));
         let root = app.spawn_root().id();
         let config = crate::ui::OffscreenRender::new();
@@ -1018,8 +1020,12 @@ fn retained_native_pixels_do_not_require_binding_workspace_for_software_producti
     }
 
     for paint_bytes in [0, 64] {
-        let mut app = App::headless(4, 4);
-        app.with_offscreen_pool_budget(native_bytes() + 64 + paint_bytes);
+        let mut app = App::builder(FramebufSurface::headless(4, 4))
+            .with_config(
+                crate::app::AppConfig::default()
+                    .with_offscreen_pool_budget(native_bytes() + 64 + paint_bytes),
+            )
+            .build();
         app.world.insert_resource(Scene {
             workspace: false,
             calls: Cell::new(0),
@@ -1148,8 +1154,9 @@ fn automatic_native_failure_runs_the_view_once_and_does_not_publish_or_retry_in_
             opa: 255,
         });
     }
-    let mut app = App::headless(4, 4);
-    app.with_offscreen_pool_budget(native_bytes());
+    let mut app = App::builder(FramebufSurface::headless(4, 4))
+        .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(native_bytes()))
+        .build();
     app.world.insert_resource(Calls(Cell::new(0)));
     app.with_widget(View::new("FailingNative", 90, paint));
     let root = app.spawn_root().id();

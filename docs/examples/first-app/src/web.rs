@@ -89,7 +89,10 @@ impl Tutorial {
         let surface = WebCanvasSurface::new(canvas);
         let factory = WebCanvasRendererFactory::new()
             .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
-        let mut app = App::builder(surface).with_factory(factory).build();
+        let mut app = App::builder(surface)
+            .with_factory(factory)
+            .with_config(recipe.app_config())
+            .build();
         app.set_theme(if dark { "dark" } else { "light" })
             .map_err(|error| JsError::new(&format!("{error:?}")))?;
         let storage = if recipe.needs_storage() {

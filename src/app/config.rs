@@ -11,6 +11,7 @@ use crate::render::path::{PathStore, PathStoreError};
 #[must_use]
 pub struct AppConfig {
     event_capacity: Option<EventCapacity>,
+    offscreen_pool_bytes: usize,
     path_capacity: usize,
     motion_policy: MotionPolicy,
 }
@@ -19,6 +20,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             event_capacity: None,
+            offscreen_pool_bytes: 0,
             path_capacity: crate::render::path::store::DEFAULT_CAPACITY,
             motion_policy: MotionPolicy::default(),
         }
@@ -26,6 +28,14 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Set the combined byte limit for widget textures, retained history, writable
+    /// slots and shared effect workspaces. Pixel storage grows on demand.
+    /// With the default of zero, explicit offscreen rendering falls back to inline paint.
+    pub const fn with_offscreen_pool_budget(mut self, bytes: usize) -> Self {
+        self.offscreen_pool_bytes = bytes;
+        self
+    }
+
     /// Reserve the declared notification buffers during construction.
     /// By default the bounded UI preset prepares them on first use.
     pub const fn with_event_capacity(mut self, capacity: EventCapacity) -> Self {
@@ -158,7 +168,9 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
         ));
         world.insert_resource(paths);
         world.insert_resource(crate::core::i18n::I18n::default());
-        world.insert_resource(Outputs::<WidgetTexture>::with_budget(0));
+        world.insert_resource(Outputs::<WidgetTexture>::with_budget(
+            config.offscreen_pool_bytes,
+        ));
         world.insert_resource(crate::ui::IdMap::new());
         world.insert_resource(crate::ui::dirty::ExactDirtyRegions::default());
         world.insert_resource(RenderViewport(backend.viewport()));

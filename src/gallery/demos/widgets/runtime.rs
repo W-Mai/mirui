@@ -43,7 +43,6 @@ where
     app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(FpsSummaryPlugin::default());
     app.add_plugin(crate::app::plugins::ImageResourcesPlugin::default());
-    app.with_offscreen_pool_budget(512 * 1024);
     let autoplay = std::env::var("MIRUI_SIM_OFF").ok().as_deref() != Some("1");
     install(app, parent, autoplay);
 }

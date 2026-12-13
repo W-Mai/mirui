@@ -1,6 +1,8 @@
 use super::*;
+use mirui::app::AppConfig;
 use mirui::render::texture::{Region, TextureRegion};
 use mirui::render::{RenderError, RenderResource};
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Color;
 
 #[path = "encoded.rs"]
@@ -125,7 +127,19 @@ fn source_app(
     budget: usize,
     known_length: bool,
 ) -> Headless {
-    let mut app = App::headless(32, 32);
+    source_app_with_config(bytes, control, budget, known_length, AppConfig::default())
+}
+
+fn source_app_with_config(
+    bytes: Rc<Vec<u8>>,
+    control: Rc<Control>,
+    budget: usize,
+    known_length: bool,
+    config: mirui::app::AppConfig,
+) -> Headless {
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(config)
+        .build();
     app.add_plugin(
         ImageResourcesPlugin::empty()
             .with_decode_budget(budget)

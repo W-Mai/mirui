@@ -2,6 +2,7 @@
 
 use mirui::core::cache::Handle;
 use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::OffscreenRender;
 use mirui_sprite_stack::{SpriteStack, SpriteStackAsset, format::StackDescriptor, view};
 use mirx::Document;
@@ -80,9 +81,10 @@ fn two_sprites_share_input_and_repaint_independent_poses() {
     let pitch = Signal::new(Fixed::from_int(90));
     let scale = Signal::new(Fixed::from_int(2));
     let spacing = Signal::new(Fixed::ONE);
-    let mut app = App::headless(32, 16);
-    app.with_widget(view())
-        .with_offscreen_pool_budget(16 * 1024);
+    let mut app = App::builder(FramebufSurface::headless(32, 16))
+        .with_config(AppConfig::default().with_offscreen_pool_budget(16 * 1024))
+        .build();
+    app.with_widget(view());
     let root = app.spawn_root().id();
     app.compose(
         root,

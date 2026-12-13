@@ -1289,7 +1289,15 @@ fn fixture() -> (TestApp, model::DisplayStateHandle) {
 }
 
 fn fixture_at(width: u16, height: u16) -> (TestApp, model::DisplayStateHandle) {
-    let mut app = App::headless(width, height);
+    fixture_from(
+        super::app_builder(crate::surface::framebuf::FramebufSurface::headless(
+            width, height,
+        ))
+        .build(),
+    )
+}
+
+fn fixture_from(mut app: TestApp) -> (TestApp, model::DisplayStateHandle) {
     app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
@@ -1552,7 +1560,10 @@ fn character_follows_the_active_choice_and_sessions_own_their_character() {
 #[test]
 fn initial_launcher_binds_focus_and_character_before_the_first_tick() {
     use crate::ui::{ComputedRect, Hidden, widgets::FollowBounds};
-    let mut app = App::headless(640, 480);
+    let mut app = super::app_builder(crate::surface::framebuf::FramebufSurface::headless(
+        640, 480,
+    ))
+    .build();
     app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);
@@ -1581,7 +1592,10 @@ fn initial_launcher_binds_focus_and_character_before_the_first_tick() {
 #[test]
 fn first_tick_keeps_entity_bindings_before_layout_geometry_exists() {
     use crate::ui::{Hidden, widgets::FollowBounds};
-    let mut app = App::headless(640, 480);
+    let mut app = super::app_builder(crate::surface::framebuf::FramebufSurface::headless(
+        640, 480,
+    ))
+    .build();
     app.with_default_systems();
     let root = app.spawn_root().id();
     setup_app(&mut app, root);
@@ -2239,9 +2253,13 @@ fn modal_background_uses_output_history_until_the_overlay_closes() {
 
 #[test]
 fn modal_panels_remain_drawable_without_offscreen_capacity() {
-    let (mut app, state) = fixture();
+    let surface = crate::surface::framebuf::FramebufSurface::headless(640, 480);
+    let (mut app, state) = fixture_from(
+        super::app_builder(surface)
+            .with_config(crate::app::AppConfig::default().with_offscreen_pool_budget(0))
+            .build(),
+    );
     state.launcher().resume();
-    app.with_offscreen_pool_budget(0);
     state.launcher().show_overlay(launcher::Overlay::System);
     app.render().unwrap();
     assert!(app.world.find_by_id("nearby_actions_panel").is_some());
@@ -3295,7 +3313,10 @@ fn client_discovery_connection_and_remote_events_are_distinct() {
 
 #[test]
 fn all_pages_render_through_one_registered_model() {
-    let mut app = App::headless(640, 480);
+    let mut app = super::app_builder(crate::surface::framebuf::FramebufSurface::headless(
+        640, 480,
+    ))
+    .build();
     app.with_default_systems();
     let root = app.spawn_root().id();
     let state = setup_app(&mut app, root);

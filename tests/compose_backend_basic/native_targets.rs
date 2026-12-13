@@ -1,6 +1,7 @@
 use super::source_cells::{Cell as StorageCell, Rc};
 use std::any::Any;
 
+use mirui::app::AppConfig;
 use mirui::app::RendererFactory;
 use mirui::render::texture::TexturePixelsMut;
 use mirui::render::{
@@ -517,9 +518,9 @@ fn automatic_output_production_preserves_both_concrete_engine_routes() {
     };
     let mut app = mirui::app::App::builder(surface)
         .with_factory(NativeFactory::default())
+        .with_config(AppConfig::default().with_offscreen_pool_budget(1024))
         .build();
-    app.with_offscreen_pool_budget(1024)
-        .with_widget(output_paint::view());
+    app.with_widget(output_paint::view());
     let root = app.spawn_root().id();
     app.world.insert(root, OutputMarker);
     app.world.insert(root, mirui::ui::OffscreenRender::new());
