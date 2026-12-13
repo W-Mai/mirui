@@ -731,6 +731,13 @@
   font-weight: 600;
 }
 
+@media (max-width: 640px) {
+  .vp-doc table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
 .vp-doc .prev-next {
   border-top-color: var(--site-rule);
 }
