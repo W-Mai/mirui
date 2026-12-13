@@ -1,7 +1,7 @@
 //! Notifications of committed scroll displacement and motion completion.
 
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use crate::ecs::{Entity, World};
 use crate::ui::retained::{self, InputLease};
@@ -119,8 +119,14 @@ fn baseline(world: &World, entity: Entity) -> Option<Baseline> {
     })
 }
 
+type Observe = fn(&ScrollObservers, &mut World, &EventListeners) -> Result<(), ListenerError>;
+
 #[derive(Default)]
-pub(in crate::input::event) struct ScrollObservers(RefCell<Vec<Observation>>);
+pub(in crate::input::event) struct ScrollObservers {
+    entries: RefCell<Vec<Observation>>,
+    // Keep the three notification emitters reachable only from listener installation.
+    dispatch: Cell<Option<Observe>>,
+}
 
 impl ScrollObservers {
     pub(in crate::input::event) fn reserve(
@@ -129,7 +135,10 @@ impl ScrollObservers {
         listeners: &EventListeners,
         entity: Entity,
     ) -> Result<(), ListenerError> {
-        let mut entries = self.0.try_borrow_mut().map_err(|_| ListenerError::Busy)?;
+        let mut entries = self
+            .entries
+            .try_borrow_mut()
+            .map_err(|_| ListenerError::Busy)?;
         let mut index = 0;
         while index < entries.len() {
             if listened(world, listeners, entries[index].entity)? {
@@ -147,7 +156,8 @@ impl ScrollObservers {
     }
 
     pub(in crate::input::event) fn insert(&self, world: &World, entity: Entity) {
-        let mut entries = self.0.borrow_mut();
+        self.dispatch.set(Some(Self::observe_entries));
+        let mut entries = self.entries.borrow_mut();
         if !entries.iter().any(|entry| entry.entity == entity) {
             entries.push(Observation {
                 entity,
@@ -158,7 +168,7 @@ impl ScrollObservers {
 
     pub(in crate::input::event) fn cancel(&self, entity: Entity) {
         if let Some(baseline) = self
-            .0
+            .entries
             .borrow_mut()
             .iter_mut()
             .find(|entry| entry.entity == entity)
@@ -173,7 +183,21 @@ impl ScrollObservers {
         world: &mut World,
         listeners: &EventListeners,
     ) -> Result<(), ListenerError> {
-        let mut entries = self.0.try_borrow_mut().map_err(|_| ListenerError::Busy)?;
+        match self.dispatch.get() {
+            Some(observe) => observe(self, world, listeners),
+            None => Ok(()),
+        }
+    }
+
+    fn observe_entries(
+        &self,
+        world: &mut World,
+        listeners: &EventListeners,
+    ) -> Result<(), ListenerError> {
+        let mut entries = self
+            .entries
+            .try_borrow_mut()
+            .map_err(|_| ListenerError::Busy)?;
         let mut index = 0;
         while index < entries.len() {
             let entity = entries[index].entity;
@@ -227,6 +251,9 @@ impl ScrollObservers {
             if let Some(event) = ended {
                 notify(world, entity, event);
             }
+        }
+        if entries.is_empty() {
+            self.dispatch.set(None);
         }
         Ok(())
     }

@@ -301,7 +301,7 @@ fn installing_during_motion_does_not_replay_its_start() {
 #[test]
 fn storage_is_prepared_only_for_listened_nodes() {
     let observer = ScrollObservers::default();
-    assert_eq!(observer.0.borrow().capacity(), 0);
+    assert_eq!(observer.entries.borrow().capacity(), 0);
     let limits = EventCapacity::default()
         .resolve()
         .unwrap()
@@ -594,4 +594,24 @@ fn scroll_listeners_require_the_offset_source_without_adding_hit_feedback() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn only_a_committed_listener_activates_observation_and_stale_entries_release_it() {
+    let mut world = World::new();
+    let listeners = EventListeners::new(&mut world);
+    let node = world.spawn_empty();
+    let observers = ScrollObservers::default();
+    observers.reserve(&world, &listeners, node).unwrap();
+    assert!(observers.dispatch.get().is_none());
+    observers.observe(&mut world, &listeners).unwrap();
+
+    observers.insert(&world, node);
+    assert!(observers.dispatch.get().is_some());
+    // A vanished listener retires the last entry on the next observation.
+    let allocations = tracked_allocations(|| observers.observe(&mut world, &listeners).unwrap());
+    assert_eq!(allocations, 0);
+    assert!(observers.dispatch.get().is_none());
+    observers.insert(&world, node);
+    assert!(observers.dispatch.get().is_some());
 }

@@ -595,21 +595,17 @@ where
     if observes_hover {
         runtime.hover.reserve(world, &runtime.listeners, entity)?;
     }
-    let observes_press = [
-        TypeId::of::<Pressed>(),
-        TypeId::of::<Released>(),
-        TypeId::of::<PressCancelled>(),
-    ]
-    .contains(&TypeId::of::<E>());
+    // Direct comparisons fold per event even under size optimization. A slice
+    // search here retains unrelated observation and notification code.
+    let observes_press = TypeId::of::<E>() == TypeId::of::<Pressed>()
+        || TypeId::of::<E>() == TypeId::of::<Released>()
+        || TypeId::of::<E>() == TypeId::of::<PressCancelled>();
     if observes_press {
         runtime.press.reserve(world, &runtime.listeners, entity)?;
     }
-    let observes_scroll = [
-        TypeId::of::<ScrollStarted>(),
-        TypeId::of::<ScrollChanged>(),
-        TypeId::of::<ScrollEnded>(),
-    ]
-    .contains(&TypeId::of::<E>());
+    let observes_scroll = TypeId::of::<E>() == TypeId::of::<ScrollStarted>()
+        || TypeId::of::<E>() == TypeId::of::<ScrollChanged>()
+        || TypeId::of::<E>() == TypeId::of::<ScrollEnded>();
     if observes_scroll {
         runtime.scroll.reserve(world, &runtime.listeners, entity)?;
     }
