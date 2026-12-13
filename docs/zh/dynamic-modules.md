@@ -373,6 +373,38 @@ cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
 cargo run -p mircc -- inspect dist/hud.mirx
 ```
 
+### 按模块裁剪固件中的原生调用 {#native-profile}
+
+如果设备要运行的模块已经确定，把这些模块的编译产物一起交给 `mircc`。
+它会读取导入表，合并重复的调用，生成一份 Rust 表达式。
+例如，一台控制器需要在仪表盘和设置页之间切换，可以这样生成配置。
+
+```sh
+mircc native-profile dist/hud.mirx dist/settings.mirx --out firmware/src/device.rs
+```
+
+在固件入口首次加载模块前装入配置。下面把两个模块都嵌进固件并注册各自的名称。
+
+```rust
+let profile = include!("device.rs");
+app.add_plugin(
+    mirvm::ModuleResourcesPlugin::from_profile(profile)
+        .with_mirx("hud", include_bytes!("../../dist/hud.mirx").as_slice())
+        .with_mirx("settings", include_bytes!("../../dist/settings.mirx").as_slice()),
+);
+```
+
+使用 Live 时，直接调用 `live.attach_with_profile(&mut app, include!("device.rs"))`，
+由 Live 安装插件。需要随时编写新脚本、使用已启用命名空间中全部调用的通用编辑器，
+保留 `live.attach(&mut app)` 即可。
+
+- `mircc` 支持混用 `.mirx` 和 `.mrvm`。使用[原生扩展](#native-extensions)时，
+  添加 `--api my_ext=::my_ext::MyExt` 指定固件中的清单类型。语言内建函数由 VM 提供。
+- 设备保留原始调用编号、访问检查和命名空间指纹。清单版本或指纹变化时，Rust 编译会报错。
+  引入新调用或修改清单后，需要重新生成配置并构建固件。
+- 新脚本用到的调用都在配置内就可以复用固件。遇到缺失调用，Live 会在替换当前预览前拒绝模块，
+  并报告命名空间和原始编号。传输大小、资源可用性和运行时预算仍需分别满足。
+
 ## 使用 `ModulePackage` 同包封装资产 {#packaging}
 
 `mirvm::ModulePackage` 与 `mircc` 解耦，可在 `#![no_std] + alloc` 环境中独立运行。它将通过校验的 `MRVM` 字节码与模块专属字体、RGBA 与索引色（`I1`/`I2`/`I4`/`I8`）MIRX 图像、动画帧序列、矢量路径/场景以及 `I18n` 多语言词表打包进单个 `.mirx` 文件，并自动维护 `BundleAssets` 索引表与容器块的对应关系：

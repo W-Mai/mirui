@@ -373,6 +373,42 @@ cargo run -p mircc -- check modules/hud.rs # --extension dist/my_ext.mrapi
 cargo run -p mircc -- inspect dist/hud.mirx
 ```
 
+### Selecting native calls for firmware {#native-profile}
+
+When you know which modules a device will run, give `mircc` the compiled files
+for the whole set. It reads their import tables and emits one Rust expression.
+For example, a controller can switch between a dashboard and a settings screen.
+
+```sh
+mircc native-profile dist/hud.mirx dist/settings.mirx --out firmware/src/device.rs
+```
+
+In the firmware entry point, install the profile before loading any module.
+This example embeds both modules and registers their tokens.
+
+```rust
+let profile = include!("device.rs");
+app.add_plugin(
+    mirvm::ModuleResourcesPlugin::from_profile(profile)
+        .with_mirx("hud", include_bytes!("../../dist/hud.mirx").as_slice())
+        .with_mirx("settings", include_bytes!("../../dist/settings.mirx").as_slice()),
+);
+```
+
+For a Live device, `live.attach_with_profile(&mut app, include!("device.rs"))`
+installs the plugin for you. For a general-purpose editor that
+needs all calls in the enabled namespaces, keep `live.attach(&mut app)`.
+
+- `mircc` accepts both `.mirx` and `.mrvm`. For an [extension](#native-extensions),
+  add `--api my_ext=::my_ext::MyExt` to name the manifest in the firmware.
+  Language intrinsics are supplied by the VM.
+- The device keeps the original local IDs, access checks and namespace fingerprints.
+  The Rust build rejects a stale profile. Regenerate the profile and rebuild the
+  firmware when adding calls or changing a manifest.
+- A new module can use any subset of the selected calls. Live rejects an unavailable
+  import before replacing the current preview. The error names the namespace and
+  local ID. Transfer limits, asset availability and runtime budgets still apply.
+
 ## Co-packaging assets with `ModulePackage` {#packaging}
 
 `mirvm::ModulePackage` is independent of `mircc` and runs in `#![no_std] + alloc`. It wraps verified `MRVM` bytecode alongside module-scoped fonts, RGBA and indexed-color (`I1`/`I2`/`I4`/`I8`) MIRX images, frame sequences, vector paths/scenes, and `I18n` translations into one `.mirx` file whose `BundleAssets` table stays aligned with container chunks:
