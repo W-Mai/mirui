@@ -44,3 +44,44 @@ export function deviceSummary(report, zh) {
       return zh ? '设备能力未确认，已暂停发送' : 'Device capabilities unverified. Uploads paused.';
   }
 }
+
+// Only join errors with uses of the same emitted import. A dependency can
+// also fail without a call site, in which case the device panel reports it.
+export function deviceDiagnostics(sites, report, zh) {
+  if (report?.status !== 'blocked' || !sites?.length) return [];
+  const imports = new Map(), dependencies = new Map();
+  for (const issue of report.issues) {
+    if (issue.kind === 'call' || issue.kind === 'component') imports.set(issue.import, issue);
+    else dependencies.set(issue.namespace, issue);
+  }
+  const ranges = new Map();
+  for (const site of sites) {
+    const issue = dependencies.get(site.namespace) || imports.get(site.import);
+    if (!issue || issue.namespace !== site.namespace ||
+        (issue.local_id != null && issue.local_id !== site.local_id)) continue;
+    const { file, line, col, end_line, end_col } = site;
+    if (!file || !(line > 0 && col > 0 && end_col > 0)
+      || !(end_line > line || (end_line === line && end_col > col))) continue;
+    const key = JSON.stringify([file, line, col, end_line, end_col]);
+    let range = ranges.get(key);
+    if (!range) {
+      range = { file, line, col, end_line, end_col, messages: new Set() };
+      ranges.set(key, range);
+    }
+    range.messages.add(nativeIssueText(issue, zh));
+  }
+  return Array.from(ranges.values(), ({ messages, ...range }) => ({
+    ...range, severity: 'error', code: 'DEVICE', message: [...messages].join('\n'),
+  }));
+}
+
+// mircc reports one-based Unicode scalar columns. CodeMirror indexes UTF-16.
+export function editorOffset(text, col) {
+  let offset = 0;
+  for (const scalar of text) {
+    if (!(col > 1)) break;
+    offset += scalar.length;
+    col -= 1;
+  }
+  return offset;
+}

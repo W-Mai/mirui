@@ -39,6 +39,7 @@ import {
   startCompletion,
 } from '@codemirror/autocomplete';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
+import { editorOffset } from './live/diagnostics.js';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { rust } from '@codemirror/lang-rust';
 import { tags as t } from '@lezer/highlight';
@@ -1638,14 +1639,17 @@ export function createMirvmEditor({
       const cmDiags = (items || []).map(d => {
         const lineNum = Math.max(1, Math.min(docObj.lines, Number(d.line) || 1));
         const lineInfo = docObj.line(lineNum);
-        const colOffset = Math.max(0, Math.min(lineInfo.length, (Number(d.col) || 1) - 1));
+        const colOffset = editorOffset(lineInfo.text, d.col);
         const from = lineInfo.from + colOffset;
-        const rest = lineInfo.text.slice(colOffset);
-        const tokenMatch = rest.match(/^[A-Za-z0-9_]+|^\S+/);
-        const to = Math.min(
-          lineInfo.to,
-          from + Math.max(1, tokenMatch ? tokenMatch[0].length : lineInfo.to - from),
-        );
+        let to;
+        if (d.end_line && d.end_col) {
+          const end = docObj.line(Math.min(docObj.lines, d.end_line));
+          to = end.from + editorOffset(end.text, d.end_col);
+        } else {
+          const rest = lineInfo.text.slice(colOffset);
+          const token = rest.match(/^[A-Za-z0-9_]+|^\S+/)?.[0];
+          to = Math.min(lineInfo.to, from + Math.max(1, token?.length || rest.length));
+        }
         const msg = d.help ? `${d.message}\nhelp: ${d.help}` : d.message;
         return {
           from,
@@ -1660,7 +1664,7 @@ export function createMirvmEditor({
     jumpToLine(lineNum, col = 1) {
       const clamped = Math.max(1, Math.min(view.state.doc.lines, Number(lineNum) || 1));
       const line = view.state.doc.line(clamped);
-      const pos = line.from + Math.max(0, Math.min(line.length, (Number(col) || 1) - 1));
+      const pos = line.from + editorOffset(line.text, col);
       view.dispatch({
         selection: { anchor: pos },
         effects: [

@@ -21,6 +21,7 @@ import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmEntityInspector from './MirvmEntityInspector.vue';
 import MirvmInspect3D from './MirvmInspect3D.vue';
 import MirvmLiveLinkControl from './MirvmLiveLinkControl.vue';
+import { deviceDiagnostics } from './live/diagnostics.js';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
 import MirvmProjectModal from './MirvmProjectModal.vue';
 import { miruiLiveLink } from './mirvm-live-link.js';
@@ -669,9 +670,16 @@ const allRsSource = computed(() =>
     .map(([, v]) => v)
     .join('\n\n'),
 );
+const editorDiagnostics = computed(() => {
+  const build = report.value;
+  if (!build.ok) return build.diagnostics || [];
+  return isStudio.value
+    ? deviceDiagnostics(build.native_uses, liveLink.value.preflight.value, zh.value)
+    : [];
+});
 const diagnosticsByFile = computed(() => {
   const map = new Map();
-  for (const d of report.value.diagnostics || []) {
+  for (const d of editorDiagnostics.value) {
     const f = d.file || 'lib.rs';
     const arr = map.get(f) || [];
     arr.push(d);
@@ -976,16 +984,12 @@ function openPresetPicker() {
   presetPickerOpen.value = !presetPickerOpen.value;
 }
 
-function syncActiveFileDiagnostics(rep = report.value) {
-  if (!cmEditor) return;
-  if (rep?.ok) {
-    cmEditor.setDiagnostics([]);
-    return;
-  }
-  const all = rep?.diagnostics || [];
-  const matching = all.filter(d => (d.file || 'lib.rs') === activeFile.value);
-  cmEditor.setDiagnostics(matching);
+function syncActiveFileDiagnostics() {
+  cmEditor?.setDiagnostics(diagnosticsByFile.value.get(activeFile.value) || []);
 }
+
+// A different device rechecks the last bundle without compiling again.
+watch(editorDiagnostics, syncActiveFileDiagnostics, { flush: 'post' });
 
 function followPreviewForFile(fileName) {
   if (pinnedPreviewIdx.value != null || !playground) return;
@@ -1887,7 +1891,6 @@ async function boot() {
     if (firstPrev?.width && firstPrev?.height) {
       applyStageViewportSize(firstPrev.width, firstPrev.height);
     }
-    cmEditor?.setDiagnostics(initial.diagnostics || []);
     status.value = 'ready';
 
     pollTimer = setInterval(pollRuntimeTelemetry, 220);
@@ -1961,7 +1964,6 @@ function compileNow(forceDevice = false) {
     { ...report.value, ok: false, error: 'Invalid compile report JSON' },
   );
   report.value = next;
-  syncActiveFileDiagnostics(next);
   if (next.ok) {
     faultMode.value = false;
     const prevIdx = activePreviewIdx.value;
@@ -3807,16 +3809,16 @@ onBeforeUnmount(() => {
           </Transition>
 
           <!-- Diagnostics & MCU Budget Bar -->
-          <div class="mv-status-bar" :class="{ err: !report.ok }">
+          <div class="mv-status-bar" :class="{ err: !report.ok || editorDiagnostics.length > 0 }">
             <template v-if="faultMode">
               <span class="mv-dot warn"></span>
               <span>{{ zh ? 'Mount Fault 演练中 · 运行时无 panic 安全隔离' : 'Mount Fault active · isolated & panic-free' }}</span>
             </template>
-            <template v-else-if="!report.ok">
+            <template v-else-if="!report.ok || editorDiagnostics.length">
               <span class="mv-dot err"></span>
               <div class="mv-diag-list">
                 <button
-                  v-for="(d, idx) in (report.diagnostics?.length ? report.diagnostics : [{ file: activeFile, line: 1, col: 1, code: 'ERR', message: report.error }])"
+                  v-for="(d, idx) in (editorDiagnostics.length ? editorDiagnostics : [{ file: activeFile, line: 1, col: 1, code: 'ERR', message: report.error }])"
                   :key="idx"
                   type="button"
                   class="mv-diag-item"
@@ -5402,7 +5404,8 @@ html.mv-lock-scroll {
 
 .mv-status-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--site-rule-strong); background: var(--site-panel-2); font: 500 11px/1.4 var(--font-mono); color: var(--site-muted); flex: 0 0 auto; }
 .mv-status-bar.err { align-items: flex-start; background: rgba(217, 83, 79, 0.1); color: #e05252; }
-.mv-diag-list { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+.mv-diag-list { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; max-height: min(9rem, 22vh); overflow: auto; }
+.mv-diag-item span { white-space: pre-line; overflow-wrap: anywhere; }
 .mv-diag-item { display: flex; flex-wrap: wrap; gap: 5px; border: 0; padding: 2px 4px; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mv-diag-item:hover { background: rgba(224, 49, 49, 0.14); }
 .mv-budget-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
