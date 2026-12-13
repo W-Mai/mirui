@@ -20,6 +20,8 @@ use mirvm::{
 };
 
 mod palette;
+mod preflight;
+pub use preflight::check_device_json;
 pub mod presets;
 pub mod project;
 #[cfg(target_arch = "wasm32")]

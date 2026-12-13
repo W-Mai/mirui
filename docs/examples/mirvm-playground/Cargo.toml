@@ -13,6 +13,7 @@ mirui-sprite-stack = { path = "../../../extensions/sprite-stack", features = ["w
 mirvm = { path = "../../../mirvm", features = ["std"] }
 mircc = { path = "../../../mircc", default-features = false }
 mirx = { path = "../../../mirx" }
+mirui-live = { path = "../../../extensions/live", default-features = false, features = ["preflight"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mirui = { path = "../../..", features = ["web-canvas"] }

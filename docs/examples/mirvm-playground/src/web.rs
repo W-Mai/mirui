@@ -43,6 +43,11 @@ impl MirvmPlayground {
         api_catalog_json()
     }
 
+    /// Check the exact package against a connected device without compiling or loading it.
+    pub fn check_device_json(mirx: Vec<u8>, manifest: &[u8], limit: u32) -> String {
+        crate::check_device_json(mirx, manifest, limit)
+    }
+
     pub fn initial_report_json(&self) -> String {
         self.host.initial_report().to_json()
     }
