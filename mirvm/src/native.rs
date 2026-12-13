@@ -20,6 +20,8 @@ use mirui::types::{Color, Fixed};
 
 use crate::val::{HandleKind, Val, ValTag};
 
+mod installed;
+pub use installed::{InstalledApi, NativeCalls};
 pub mod profile;
 
 /// Generated thunk for one callable entry of an API description.
@@ -1180,6 +1182,12 @@ pub struct NativeDependency<'a> {
 }
 
 impl NativeDependency<'static> {
+    const LANG: Self = Self {
+        namespace: crate::lang::NAMESPACE,
+        version: 0,
+        fingerprint: 0,
+    };
+
     const fn from_description(desc: &'static ApiDescription) -> Self {
         Self {
             namespace: desc.namespace,
@@ -1231,13 +1239,22 @@ pub(crate) struct NativeRange {
 }
 
 impl NativeRange {
-    pub(crate) fn resolve(self, local_id: u16) -> Option<u32> {
-        if !self.ids.is_empty() {
-            let slot = self.ids.binary_search(&local_id).ok()?;
-            return Some(self.base + slot as u32);
+    const LANG: Self = Self {
+        ids: &[],
+        base: crate::lang::LINK_BIT,
+        count: crate::lang::INTRINSICS.len() as u32,
+    };
+
+    fn calls(self) -> NativeCalls<'static> {
+        if self.ids.is_empty() {
+            NativeCalls::Dense(self.count)
+        } else {
+            NativeCalls::Selected(self.ids)
         }
-        let offset = u32::from(local_id);
-        (offset < self.count).then(|| self.base + offset)
+    }
+
+    pub(crate) fn resolve(self, local_id: u16) -> Option<u32> {
+        self.calls().slot(local_id).map(|offset| self.base + offset)
     }
 }
 
@@ -1335,7 +1352,7 @@ impl NativeRegistry {
         thunks: usize,
     ) -> Result<(), NativeLinkError> {
         use alloc::string::ToString;
-        if self.dependency(namespace).is_some() {
+        if namespace == crate::lang::NAMESPACE || self.dependency(namespace).is_some() {
             return Err(NativeLinkError::DuplicateNamespace(namespace.to_string()));
         }
         if !sealed {
@@ -1395,29 +1412,16 @@ impl NativeRegistry {
         &self,
         dep: NativeDependency<'_>,
     ) -> Result<NativeRange, DependencyMismatch> {
-        let (range, version, fingerprint) = if dep.namespace == crate::lang::NAMESPACE {
-            // The VM owns this namespace, so it has no registry entry.
-            (
-                NativeRange {
-                    ids: &[],
-                    base: crate::lang::LINK_BIT,
-                    count: crate::lang::INTRINSICS.len() as u32,
-                },
-                0,
-                0,
-            )
+        let (range, installed) = if dep.namespace == crate::lang::NAMESPACE {
+            (NativeRange::LANG, NativeDependency::LANG)
         } else {
             let table = self
                 .table(dep.namespace)
                 .ok_or(DependencyMismatch::Missing)?;
-            (
-                table.range,
-                table.dependency.version,
-                table.dependency.fingerprint,
-            )
+            (table.range, table.dependency)
         };
-        if version != dep.version || fingerprint != dep.fingerprint {
-            return Err(DependencyMismatch::Definition(fingerprint));
+        if installed.version != dep.version || installed.fingerprint != dep.fingerprint {
+            return Err(DependencyMismatch::Definition(installed.fingerprint));
         }
         Ok(range)
     }

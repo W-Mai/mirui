@@ -709,6 +709,37 @@ fn selected_thunks_keep_original_ids_policies_and_queries_across_namespaces() {
     let full = registry();
     let modules = mirvm::ModuleRegistry::from_profile(PROFILE);
     let subset = modules.natives();
+    use mirvm::native::NativeCalls;
+    let allocations = tracking_allocator::tracked_allocations(|| {
+        let mut installed = subset.installed();
+        assert_eq!(installed.len(), 4);
+        let lang = installed.next().unwrap();
+        assert_eq!(lang.dependency().namespace, "lang");
+        assert_eq!(
+            lang.calls(),
+            NativeCalls::Dense(mirvm::lang::INTRINSICS.len() as u32)
+        );
+        assert_eq!(lang.component_ids().len(), 0);
+        let selected = installed.next().unwrap();
+        assert_eq!(selected.dependency(), full.dependency("ext_a").unwrap());
+        assert_eq!(selected.calls(), NativeCalls::Selected(&IDS));
+        assert!(selected.component_ids().eq([QUERY]));
+        assert!(!selected.calls().contains(IDS[0] + 1));
+        let empty = installed.next().unwrap();
+        assert_eq!(empty.calls(), NativeCalls::Dense(0));
+        assert!(!empty.calls().contains(0));
+        assert_eq!(empty.component_ids().len(), 0);
+        let other = installed.next().unwrap();
+        assert_eq!(other.calls(), NativeCalls::Selected(&[DOT_B]));
+        assert_eq!(other.component_ids().len(), 0);
+        let dense = full
+            .installed()
+            .find(|api| api.dependency().namespace == "ext_a")
+            .unwrap();
+        assert_eq!(dense.calls(), NativeCalls::Dense(A.callable_count() as u32));
+        assert!(dense.component_ids().any(|id| id == QUERY));
+    });
+    assert_eq!(allocations, 0);
     let dep = full.dependency("ext_a").unwrap();
     assert_eq!(subset.dependency("ext_a"), Some(dep));
     assert!(subset.dependency("mirui").is_none());
