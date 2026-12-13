@@ -1,6 +1,7 @@
 //! Pure `#![no_std]`, zero-allocation wire protocol and transport abstractions.
 
 pub mod appearance;
+pub mod capabilities;
 pub mod cobs;
 pub mod geometry;
 pub mod io;
@@ -11,6 +12,7 @@ pub mod session;
 pub mod types;
 
 pub use appearance::{ResetColorTokens, SetColorToken, SetLocale, SetTheme};
+pub use capabilities::{CapsManifest, MANIFEST_VERSION, MAX_MANIFEST_BYTES, QueryCaps};
 pub use cobs::{
     CobsStreamDecoder, crc16, crc32, decode_cobs_crc16, decode_packet_crc16, encode_cobs_crc16,
     encode_packet_crc16, max_cobs_len,

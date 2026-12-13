@@ -18,7 +18,10 @@ pub fn crc16(data: &[u8]) -> u16 {
 
 /// Standard IEEE CRC32.
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
+    !update_crc32(u32::MAX, data)
+}
+
+pub(crate) fn update_crc32(mut crc: u32, data: &[u8]) -> u32 {
     for &b in data {
         crc ^= u32::from(b);
         for _ in 0..8 {
@@ -26,7 +29,7 @@ pub fn crc32(data: &[u8]) -> u32 {
             crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
         }
     }
-    !crc
+    crc
 }
 
 /// Maximum COBS-encoded size (including trailing `0x00`) for `raw_len` bytes + 2-byte CRC16.

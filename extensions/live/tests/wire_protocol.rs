@@ -412,3 +412,64 @@ fn cobs_link_ignores_spi_zero_idle_padding() {
     assert_eq!(link.poll_frame(&mut rx).unwrap(), Some(&b"spi-ok"[..]));
     assert_eq!(link.poll_frame(&mut rx).unwrap(), None);
 }
+
+#[test]
+fn capability_pages_preserve_tokens_and_reject_invalid_ranges() {
+    use mirui_live::wire::{CapsManifest, MAX_MANIFEST_BYTES, QueryCaps};
+    let mut buf = [0; 24];
+    let query = QueryCaps {
+        hello_seq: 0x1234,
+        token: 0xfff0a010,
+        offset: 2,
+    };
+    let n = encode_message(0xabcd, &query, &mut buf).unwrap();
+    assert_eq!(
+        &buf[..n],
+        &[
+            0x12, 0xcd, 0xab, 0x34, 0x12, 0x10, 0xa0, 0xf0, 0xff, 2, 0, 0, 0
+        ]
+    );
+    assert_eq!(
+        decode_message::<QueryCaps>(&buf[..n]),
+        Some((0xabcd, query))
+    );
+    assert!(decode_message::<QueryCaps>(&buf[..n + 1]).is_none());
+    assert!(decode_message::<QueryCaps>(&buf[..n - 1]).is_none());
+    let page = CapsManifest {
+        token: query.token,
+        offset: 2,
+        total: 5,
+        crc32: 0xdebaf123,
+        data: &[5, 6, 7],
+    };
+    let n = encode_message(7, &page, &mut buf).unwrap();
+    assert_eq!(n, CapsManifest::HEADER + 3);
+    assert_eq!(
+        &buf[..n],
+        &[
+            0x8a, 7, 0, 0x10, 0xa0, 0xf0, 0xff, 2, 0, 0, 0, 5, 0, 0, 0, 0x23, 0xf1, 0xba, 0xde, 5,
+            6, 7
+        ]
+    );
+    assert_eq!(decode_message::<CapsManifest>(&buf[..n]), Some((7, page)));
+    for bad in [
+        CapsManifest { data: &[], ..page },
+        CapsManifest {
+            offset: u32::MAX,
+            ..page
+        },
+        CapsManifest {
+            total: MAX_MANIFEST_BYTES + 1,
+            ..page
+        },
+        CapsManifest { total: 4, ..page },
+    ] {
+        assert!(encode_message(7, &bad, &mut buf).is_none());
+    }
+    assert!(encode_message(7, &page, &mut buf[..n - 1]).is_none());
+    encode_message(7, &page, &mut buf).unwrap();
+    assert!(decode_message::<CapsManifest>(&buf[..CapsManifest::HEADER]).is_none());
+    assert!(decode_message::<CapsManifest>(&buf[..n + 1]).is_none());
+    buf[7..11].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(decode_message::<CapsManifest>(&buf[..n]).is_none());
+}

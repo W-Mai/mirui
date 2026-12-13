@@ -19,6 +19,8 @@ impl Caps {
     pub const PLAYBACK: Self = Self(1 << 6);
     pub const LOCALE: Self = Self(1 << 7);
     pub const MULTI_TARGET: Self = Self(1 << 8);
+    /// The host can page through installed native IDs with QueryCaps.
+    pub const NATIVE_MANIFEST: Self = Self(1 << 9);
 
     pub const fn empty() -> Self {
         Self(0)
