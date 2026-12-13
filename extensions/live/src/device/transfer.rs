@@ -82,6 +82,7 @@ impl TransferService {
         &self,
         app: &mut App<B, F>,
         max_bytes: usize,
+        profile: mirvm::NativeProfile,
     ) {
         let token_cell = Rc::clone(&self.pending_token);
         let loader_buf = Rc::clone(&self.pending_mirx);
@@ -89,7 +90,7 @@ impl TransferService {
         let observed_sync = Rc::clone(&self.sync_outcome);
 
         app.add_plugin(
-            ModuleResourcesPlugin::new()
+            ModuleResourcesPlugin::from_profile(profile)
                 .with_values_budget(MaxSize::Bytes(16 * 1024))
                 .with_probes_budget(MaxSize::Count(4))
                 .with_max_source_bytes(max_bytes)

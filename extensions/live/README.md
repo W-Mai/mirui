@@ -34,3 +34,27 @@ The device linker also works without a compiler catalog. If the host needs
 name-based lookup through `ApiCatalog`, enable `native-catalog` on `mirvm`.
 Cargo combines build features across dependencies. Inspect the resolved
 set with `cargo tree -e features -i mirvm` in the firmware project.
+
+## A device for a known set of scripts
+
+Generate a profile from every compiled module the firmware needs to support.
+
+```bash
+mircc native-profile panel.mirx clock.mirx --out firmware/src/device.rs
+```
+
+In the firmware entry point, attach Live once with that selection.
+
+```rust
+live.attach_with_profile(&mut app, include!("device.rs"));
+```
+
+The profile fixes the available native calls at build time. Modules can still
+change at runtime if they use a subset of those calls and match the native API
+versions and fingerprints. A failed import reports its original namespace and
+local ID in `ModuleStatus`, for example `cannot link native call mirx#13`.
+The running preview and theme survive a rejected upload. Rebuild the profile
+and firmware when the collection requires additional calls.
+
+Use `live.attach(&mut app)` to keep all calls in the standard namespaces
+enabled by Cargo. Both attachment paths use the same wire format.

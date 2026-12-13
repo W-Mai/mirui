@@ -29,13 +29,24 @@ pub(super) fn probe_module(
         .or_else(|_| Module::from_mrvm(bytes.clone()))
         .map_err(|e| format!("invalid mirx: {e}"))?;
     runtime.check_native_imports(&module).map_err(|err| {
-        if let VmError::NativeDependencyMismatch { index } = err
-            && let Some(view) = module.view()
-            && let Some(dep) = view.get_native_dep(index)
-            && let Some(name) = view.get_str(dep.namespace_str_idx)
-        {
-            // ModuleStatus allows 200 bytes, including multi-byte names.
-            return format!("missing or incompatible native API {name:.40}");
+        // Leave space for four-byte characters in the 200-byte status message.
+        if let Some(view) = module.view() {
+            let namespace = |index| view.get_str(view.get_native_dep(index)?.namespace_str_idx);
+            match err {
+                VmError::NativeDependencyMismatch { index } => {
+                    if let Some(name) = namespace(index) {
+                        return format!("missing or incompatible native API {name:.40}");
+                    }
+                }
+                VmError::ImportNotLinked { index } => {
+                    if let Some(call) = view.get_native_import(index)
+                        && let Some(name) = namespace(call.dependency)
+                    {
+                        return format!("cannot link native call {name:.40}#{}", call.local_id);
+                    }
+                }
+                _ => {}
+            }
         }
         format!("{err}")
     })?;
