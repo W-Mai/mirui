@@ -19,7 +19,7 @@ use mirui_live::wire::{
     ByteStream, Caps, CobsLink, DEFAULT_MAX_ENCODED_FRAME, ModuleBegin, PointerEventKind, WireVal,
     XRAY_FLAG_ENABLED, XrayRect, XrayState,
 };
-use mirvm::{ModelSlotId, ModulePackage, Val, VmRuntime};
+use mirvm::{ModelSlotId, ModulePackage, Val, VmLimits, VmRuntime};
 
 const SOURCE_V1: &str = r#"
 use mirui::prelude::*;
@@ -358,6 +358,27 @@ fn full_bidirectional_session_over_tcp_socket() {
 }
 
 #[test]
+fn live_reuses_the_configured_app_vm_without_changing_its_limits() {
+    let (_, dev_pipe) = memory_pipe_pair();
+    let mut app = App::headless(32, 32);
+    let limits = VmLimits {
+        value_stack_slots: 321,
+        ..VmLimits::mcu_standard()
+    };
+    app.add_resource(VmRuntime::new().with_vm_limits(limits));
+    let mut device = LiveHost::new(CobsLink::<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>::new(
+        dev_pipe,
+    ));
+    let vm = device.attach(&mut app);
+    assert_eq!(vm.vm_limits(), limits);
+    vm.set_vm_limits(VmLimits::mcu_standard());
+    assert_eq!(
+        app.world.resource::<VmRuntime>().unwrap().vm_limits(),
+        VmLimits::mcu_standard()
+    );
+}
+
+#[test]
 fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let mut app = App::headless(128, 128);
@@ -443,8 +464,8 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
     let mut app = App::headless(128, 128);
     app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
-    device.attach_with_profile(&mut app, profile);
-    let runtime = app.world.resource_mut::<VmRuntime>().unwrap();
+    let runtime = device.attach_with_profile(&mut app, profile);
+    runtime.set_vm_limits(VmLimits::mcu_standard());
     assert!(runtime.registry.natives().dependency("mirui").is_none());
     runtime
         .registry

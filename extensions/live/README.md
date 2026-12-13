@@ -46,7 +46,8 @@ mircc native-profile panel.mirx clock.mirx --out firmware/src/device.rs
 In the firmware entry point, attach Live once with that selection.
 
 ```rust
-live.attach_with_profile(&mut app, include!("device.rs"));
+live.attach_with_profile(&mut app, include!("device.rs"))
+    .set_vm_limits(mirvm::VmLimits::mcu_standard());
 ```
 
 The profile fixes the available native calls at build time. Modules can still
@@ -58,3 +59,11 @@ and firmware when the collection requires additional calls.
 
 Use `live.attach(&mut app)` to keep all calls in the standard namespaces
 enabled by Cargo. Both attachment paths use the same wire format.
+
+Both methods return the app's VM. Set its execution budgets before the first
+transfer. The MCU preset allows a shared 4 KiB value stack and up to 8 KiB
+each of strings and vectors per module. The independent
+`LiveLimits::mcu_256k()` transport preset accepts modules up to 24 KiB.
+With a heap probe, it also checks for 24 KiB of headroom beyond the incoming
+payload at admission. During a reload the old module, receive buffer and
+verified module can coexist. Measure the peak with real packages.
