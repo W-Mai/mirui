@@ -833,7 +833,7 @@ impl<'a> MountState<'a> {
             let binding =
                 LayoutBinding::dynamic(group.deps, move |world, target_entity, values| {
                     let mut changed = false;
-                    let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                    let _ = VmRuntime::with_runtime_checked(world, |rt, world| {
                         for entry in &entries {
                             let mut layout_values = [Fixed::ZERO; 4];
                             for (slot, &remap) in layout_values
@@ -1182,7 +1182,7 @@ impl VmRuntime {
         args: &[Val],
         ctx: ExecContext,
     ) -> Result<Val, VmError> {
-        Self::with_runtime_checked(world, false, |rt, world| {
+        Self::with_runtime_checked(world, |rt, world| {
             rt.call_inner(world, module, function, args, ctx)
         })
     }
@@ -1462,25 +1462,14 @@ impl Default for VmRuntime {
 impl VmRuntime {
     /// Create a runtime populated with mirui's registered native APIs.
     pub fn empty() -> Self {
-        Self {
-            registry: {
-                let mut registry = ModuleRegistry::new();
-                registry
-                    .register_native::<mirui::api::Mirui>()
-                    .expect("the mirui API description is consistent");
-                struct Register<'r>(&'r mut ModuleRegistry);
-                impl mirui::api::FeatureApiVisitor for Register<'_> {
-                    const INCLUDE_MIRX: bool = cfg!(feature = "mirx-api");
+        Self::from_profile(crate::NativeProfile::default())
+    }
 
-                    fn visit<N: mirui::api::NativeApi>(&mut self) {
-                        self.0
-                            .register_native::<N>()
-                            .expect("a feature API description is consistent");
-                    }
-                }
-                mirui::api::visit_feature_apis(&mut Register(&mut registry));
-                registry
-            },
+    /// Create a runtime with exactly the native calls in this profile.
+    /// Additional namespaces may be registered with [`Self::with_native_api`].
+    pub fn from_profile(profile: crate::NativeProfile) -> Self {
+        Self {
+            registry: ModuleRegistry::from_profile(profile),
             limits: VerifyLimits::default(),
             fuel_budget: DEFAULT_FUEL,
             scratch: ScratchBuf::with_capacity(512),
@@ -3057,6 +3046,10 @@ impl VmRuntime {
 
     /// Ensure a [`VmRuntime`] resource exists on `world` (no-op if currently checked out).
     pub fn ensure_installed(world: &mut World) {
+        Self::ensure_installed_with(world, crate::NativeProfile::default());
+    }
+
+    pub(crate) fn ensure_installed_with(world: &mut World, profile: crate::NativeProfile) {
         if world
             .resource::<VmRuntimeCheckedOut>()
             .is_some_and(|guard| guard.0)
@@ -3064,7 +3057,12 @@ impl VmRuntime {
             return;
         }
         if world.resource::<VmRuntime>().is_none() {
-            world.insert_resource(VmRuntime::new());
+            world.insert_resource(VmRuntime::from_profile(profile));
+        } else {
+            assert!(
+                profile.is_default(),
+                "native profile requires an uninitialized VM"
+            );
         }
         if world.resource::<VmComponentKeys>().is_none() {
             world.insert_resource(VmComponentKeys::default());
@@ -3074,7 +3072,6 @@ impl VmRuntime {
 
     pub(crate) fn with_runtime_checked<R>(
         world: &mut World,
-        install_if_missing: bool,
         f: impl FnOnce(&mut VmRuntime, &mut World) -> Result<R, VmError>,
     ) -> Result<R, VmError> {
         if world
@@ -3082,9 +3079,6 @@ impl VmRuntime {
             .is_some_and(|guard| guard.0)
         {
             return Err(VmError::Reentrancy);
-        }
-        if install_if_missing {
-            Self::ensure_installed(world);
         }
         if world.resource::<VmRuntime>().is_none() {
             return Err(VmError::ModuleNotFound);
@@ -3124,9 +3118,22 @@ impl VmRuntime {
         if module.is_empty() {
             return Err(VmError::MissingModuleChunk);
         }
-        let cloned = module.clone();
-        Self::with_runtime_checked(world, true, |rt, world| {
-            rt.load_module_inner(world, cloned, namespace_override)
+        Self::ensure_installed(world);
+        Self::instantiate_installed(world, module, namespace_override)
+    }
+
+    // Resource loaders already have their configured VM. Keeping the implicit
+    // default constructor out of this path lets firmware omit unused tables.
+    pub(crate) fn instantiate_installed(
+        world: &mut World,
+        module: &Module,
+        namespace_override: Option<&str>,
+    ) -> Result<ModuleId, VmError> {
+        if module.is_empty() {
+            return Err(VmError::MissingModuleChunk);
+        }
+        Self::with_runtime_checked(world, |rt, world| {
+            rt.load_module_inner(world, module.clone(), namespace_override)
         })
     }
 
@@ -3147,7 +3154,7 @@ impl VmRuntime {
         entity: Entity,
         type_id: u16,
     ) -> Result<(), VmError> {
-        Self::with_runtime_checked(world, false, |rt, world| {
+        Self::with_runtime_checked(world, |rt, world| {
             let owned = rt
                 .get_module(module_id)
                 .ok_or(VmError::ModuleNotFound)?
@@ -3211,7 +3218,7 @@ impl VmRuntime {
         args: &[Val],
         next_sibling: Option<Entity>,
     ) -> Result<(MountId, Entity), VmError> {
-        let res = Self::with_runtime_checked(world, false, |rt, world| {
+        let res = Self::with_runtime_checked(world, |rt, world| {
             rt.mount_inner(world, parent, module_id, compose_name, args, next_sibling)
         });
         if res.is_ok() {
@@ -3246,7 +3253,7 @@ impl VmRuntime {
         fn_id: FnId,
         args: &[Val],
     ) -> Result<Val, VmError> {
-        let res = Self::with_runtime_checked(world, false, |rt, world| {
+        let res = Self::with_runtime_checked(world, |rt, world| {
             let default_model_slot = rt
                 .get_module(module_id)
                 .and_then(|m| m.model_slots.first().copied());
@@ -3271,7 +3278,7 @@ impl VmRuntime {
         args: &[Val],
         out: &mut [Val],
     ) -> Result<usize, VmError> {
-        let res = Self::with_runtime_checked(world, false, |rt, world| {
+        let res = Self::with_runtime_checked(world, |rt, world| {
             let default_model_slot = rt
                 .get_module(module_id)
                 .and_then(|m| m.model_slots.first().copied());
@@ -3310,7 +3317,7 @@ impl VmRuntime {
         fn_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError> {
-        let res = Self::with_runtime_checked(world, false, |rt, world| {
+        let res = Self::with_runtime_checked(world, |rt, world| {
             let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
             let fn_idx = loaded
                 .view()
@@ -3336,7 +3343,7 @@ impl VmRuntime {
         method_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError> {
-        let res = Self::with_runtime_checked(world, false, |rt, world| {
+        let res = Self::with_runtime_checked(world, |rt, world| {
             let slot = rt
                 .get_model_slot(slot_id)
                 .ok_or(VmError::ModelSlotNotFound)?;
@@ -3413,7 +3420,7 @@ impl VmRuntime {
             return Err(VmError::MissingModuleChunk);
         }
         let cloned = new_module.clone();
-        let res = Self::with_runtime_checked(world, false, |rt, world| {
+        let res = Self::with_runtime_checked(world, |rt, world| {
             rt.reload_module_inner(world, module_id, cloned, namespace_override)
         });
         install_pending_effects(world);
@@ -3422,15 +3429,13 @@ impl VmRuntime {
 
     /// Unmount one mounted subtree and retire its widgets, listeners, and effects.
     pub fn unmount(world: &mut World, mount_id: MountId) -> bool {
-        Self::with_runtime_checked(world, false, |rt, world| {
-            Ok(rt.unmount_inner(world, mount_id))
-        })
-        .unwrap_or(false)
+        Self::with_runtime_checked(world, |rt, world| Ok(rt.unmount_inner(world, mount_id)))
+            .unwrap_or(false)
     }
 
     /// Advances bundled frame timelines and reports whether any texture changed.
     pub fn advance_frames(world: &mut World, dt_ns: u64) -> bool {
-        Self::with_runtime_checked(world, false, |rt, world| {
+        Self::with_runtime_checked(world, |rt, world| {
             let mut changed = false;
             for module in &mut rt.modules {
                 for (token, playback) in &mut module.assets.frames {
@@ -3450,10 +3455,8 @@ impl VmRuntime {
 
     /// Unload a module, retiring all of its mounts, listeners, and co-packaged assets.
     pub fn unload(world: &mut World, module_id: ModuleId) -> bool {
-        Self::with_runtime_checked(world, false, |rt, world| {
-            Ok(rt.unload_inner(world, module_id))
-        })
-        .unwrap_or(false)
+        Self::with_runtime_checked(world, |rt, world| Ok(rt.unload_inner(world, module_id)))
+            .unwrap_or(false)
     }
 
     /// Return all `#[preview(...)]` descriptors exported by a loaded module.
@@ -3553,7 +3556,7 @@ impl VmRuntime {
         field_idx: u16,
         value: Val,
     ) -> Result<bool, VmError> {
-        let (changed, signal) = Self::with_runtime_checked(world, false, |rt, _world| {
+        let (changed, signal) = Self::with_runtime_checked(world, |rt, _world| {
             let slot = rt
                 .model_slots
                 .get_mut(slot_id.0 as usize)
@@ -5790,7 +5793,7 @@ fn install_bound_effect(
             if !world.is_alive(entity) {
                 return;
             }
-            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+            let _ = VmRuntime::with_runtime_checked(world, |rt, world| {
                 let ctx = ExecContext {
                     layout_values: [Fixed::ZERO; 4],
                     event_fields: [Val::UNIT; 4],
@@ -5854,7 +5857,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                         let n = usize::from(kind.slots());
                         let get = move |world: &mut World| {
                             let mut slots = [Val::UNIT; MAX_ANIMATED_SLOTS];
-                            VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                            VmRuntime::with_runtime_checked(world, |rt, world| {
                                 rt.call_inner_slots(
                                     world,
                                     module_id,
@@ -5937,7 +5940,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             if !world.is_alive(entity) {
                                 return;
                             }
-                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                            let _ = VmRuntime::with_runtime_checked(world, |rt, world| {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
@@ -6004,7 +6007,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             };
                             let previous_count = items.len();
                             let mut initial = true;
-                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                            let _ = VmRuntime::with_runtime_checked(world, |rt, world| {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
@@ -6137,7 +6140,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 return;
                             };
                             let mut added = false;
-                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                            let _ = VmRuntime::with_runtime_checked(world, |rt, world| {
                                 let ctx = ExecContext {
                                     compose_args,
                                     self_entity: Some(entity),
@@ -6249,16 +6252,15 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             if !world.is_alive(entity) {
                                 return;
                             }
-                            let next =
-                                VmRuntime::with_runtime_checked(world, false, |rt, world| {
-                                    let ctx = ExecContext {
-                                        compose_args,
-                                        self_entity: Some(entity),
-                                        default_model_slot,
-                                        ..ExecContext::default()
-                                    };
-                                    rt.call_inner(world, module_id, select_fn, &[], ctx)
-                                });
+                            let next = VmRuntime::with_runtime_checked(world, |rt, world| {
+                                let ctx = ExecContext {
+                                    compose_args,
+                                    self_entity: Some(entity),
+                                    default_model_slot,
+                                    ..ExecContext::default()
+                                };
+                                rt.call_inner(world, module_id, select_fn, &[], ctx)
+                            });
                             let Ok(next) =
                                 next.and_then(|v| v.as_i32().map_err(|_| VmError::TypeMismatch))
                             else {
@@ -6306,10 +6308,9 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 default_model_slot,
                                 ..ExecContext::default()
                             };
-                            let next =
-                                VmRuntime::with_runtime_checked(world, false, |rt, world| {
-                                    rt.call_inner(world, module_id, select_fn, &[], ctx)
-                                });
+                            let next = VmRuntime::with_runtime_checked(world, |rt, world| {
+                                rt.call_inner(world, module_id, select_fn, &[], ctx)
+                            });
                             let Ok(next) =
                                 next.and_then(|v| v.as_i32().map_err(|_| VmError::TypeMismatch))
                             else {
@@ -6332,34 +6333,32 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 return;
                             };
                             let start = world.get::<Children>(entity).map_or(0, |c| c.0.len());
-                            let built =
-                                VmRuntime::with_runtime_checked(world, false, |rt, world| {
-                                    let anchors_before = rt.mount_anchors.len();
-                                    let mut fuel = rt.fuel_budget;
-                                    match rt.mount_blueprint_nested(
-                                        world,
-                                        module_id,
-                                        entity,
-                                        first_bp + arm,
-                                        &compose_args,
-                                        &mut fuel,
-                                        usize::from(depth) + 1,
-                                    ) {
-                                        Ok(e) => {
-                                            anchors
-                                                .extend(rt.mount_anchors.drain(anchors_before..));
-                                            Ok(e)
-                                        }
-                                        Err(err) => {
-                                            for anchor in rt.mount_anchors.drain(anchors_before..) {
-                                                if world.is_alive(anchor) {
-                                                    despawn_subtree(world, anchor);
-                                                }
-                                            }
-                                            Err(err)
-                                        }
+                            let built = VmRuntime::with_runtime_checked(world, |rt, world| {
+                                let anchors_before = rt.mount_anchors.len();
+                                let mut fuel = rt.fuel_budget;
+                                match rt.mount_blueprint_nested(
+                                    world,
+                                    module_id,
+                                    entity,
+                                    first_bp + arm,
+                                    &compose_args,
+                                    &mut fuel,
+                                    usize::from(depth) + 1,
+                                ) {
+                                    Ok(e) => {
+                                        anchors.extend(rt.mount_anchors.drain(anchors_before..));
+                                        Ok(e)
                                     }
-                                });
+                                    Err(err) => {
+                                        for anchor in rt.mount_anchors.drain(anchors_before..) {
+                                            if world.is_alive(anchor) {
+                                                despawn_subtree(world, anchor);
+                                            }
+                                        }
+                                        Err(err)
+                                    }
+                                }
+                            });
                             if built.is_err() {
                                 cleanup_spawned_children(world, entity, start);
                                 return;
@@ -6385,7 +6384,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                 PendingEffectKind::MirrorSource { const_idx } => {
                     with_world(|world| {
                         if world.is_alive(entity) {
-                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                            let _ = VmRuntime::with_runtime_checked(world, |rt, world| {
                                 if let Some(module) =
                                     rt.get_module(module_id).map(|m| m.module.clone())
                                     && let Some(view) = module.view()

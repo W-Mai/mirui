@@ -42,3 +42,32 @@ Calling `NativeApi::description()` directly still retains the corresponding
 description. `register_parts` validates a supplied description and builds its
 policy table at registration time. Prefer `register::<MyApi>()` for generated
 manifests so the VM can borrow both tables from static storage.
+
+## Selecting calls for a known set of modules
+
+A firmware build can use a `NativeProfile` generated from compiled modules.
+The expression in `device.rs` selects native calls by their original IDs.
+Use the same manifests when compiling the modules and the device.
+
+```rust
+let modules = mirvm::ModuleResourcesPlugin::from_profile(include!("device.rs"))
+    .with_mirx("panel", &include_bytes!("panel.mirx")[..]);
+app.add_plugin(modules);
+```
+
+Set the profile when the plugin first installs the VM. Add other complete
+namespaces with `with_native_api`. The default plugin reuses an existing VM.
+An explicit profile on an already initialized VM is a setup error.
+
+For direct runtime construction, use `VmRuntime::from_profile`. For lean
+firmware, load modules through the configured resource plugin. Direct
+helpers that automatically create a default VM, such as `App::load_module`,
+can retain the default function tables in the binary.
+
+The default profile follows the feature settings above. An explicit profile
+only registers the listed namespaces, their module asset decoders and the
+selected calls. Language intrinsics remain available. With `native-catalog`,
+reflection still describes the complete ABI of each included namespace.
+Use `VmRuntime::check_native_imports` to test actual availability. The VM
+checks every imported ID when loading and reloading, even when the namespace
+fingerprint matches. A new module using a subset can run unchanged.

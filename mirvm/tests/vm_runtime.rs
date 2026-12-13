@@ -433,6 +433,74 @@ fn native_import_checks_match_loading_and_allocate_nothing() {
 }
 
 #[test]
+fn selected_calls_check_load_and_reload_against_the_same_sparse_table() {
+    use mirui::api::Mirui;
+    use mirvm::{Module, ModuleResourcesPlugin};
+
+    const PROFILE: mirvm::NativeProfile = mirvm::native_profile! {
+        Mirui => ("mirui", 1, Mirui::BINDING.description.fingerprint, [2, 5]),
+    };
+    fn importing(id: u16) -> Module {
+        let desc = Mirui::description();
+        let mut builder = ModuleBuilder::new();
+        let ui = builder.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+        let lang = builder.add_native_dependency(mirvm::lang::NAMESPACE, 0, 0);
+        builder.add_native_import(ui, 2, 0, 0);
+        builder.add_native_import(lang, mirvm::lang::intrinsic_id("fmt::i32").unwrap(), 6, 0);
+        builder.add_native_import(ui, id, 0, 0);
+        Module::from_mrvm(builder.encode()).unwrap()
+    }
+    let allowed = importing(5);
+    let denied = importing(1);
+    let error = VmError::ImportNotLinked { index: 2 };
+    let mut app = App::headless(32, 32);
+    app.add_plugin(
+        ModuleResourcesPlugin::from_profile(PROFILE).with_static("subset", allowed.clone()),
+    );
+    let mid = ModuleResourcesPlugin::resolve_module_id(&mut app.world, "subset").unwrap();
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    assert!(rt.registry.natives().dependency("mirx").is_none());
+    assert!(rt.registry.natives().thunk(2).is_none());
+    let (result, allocs) = count_allocs(|| rt.check_native_imports(&allowed));
+    assert_eq!((result, allocs), (Ok(()), 0));
+    let (result, allocs) = count_allocs(|| rt.check_native_imports(&denied));
+    assert_eq!((result, allocs), (Err(error.clone()), 0));
+    assert_eq!(
+        VmRuntime::instantiate_module(&mut app.world, &denied),
+        Err(error.clone())
+    );
+    assert_eq!(
+        VmRuntime::reload_module(&mut app.world, mid, &denied),
+        Err(error)
+    );
+    assert_eq!(
+        VmRuntime::reload_module(&mut app.world, mid, &allowed),
+        Ok(())
+    );
+    let still_selected = app.world.resource::<VmRuntime>().unwrap();
+    assert!(still_selected.registry.natives().thunk(2).is_none());
+}
+
+#[test]
+#[should_panic(expected = "native profile requires an uninitialized VM")]
+fn a_profile_cannot_silently_replace_or_widen_an_installed_vm() {
+    let mut app = App::headless(32, 32);
+    VmRuntime::ensure_installed(&mut app.world);
+    app.add_plugin(mirvm::ModuleResourcesPlugin::from_profile(
+        mirvm::native_profile! {},
+    ));
+}
+
+#[test]
+fn default_module_plugin_preserves_a_preinstalled_compact_runtime() {
+    let mut app = App::headless(32, 32);
+    app.add_resource(VmRuntime::from_profile(mirvm::native_profile! {}));
+    app.add_plugin(mirvm::ModuleResourcesPlugin::new());
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    assert!(rt.registry.natives().dependency("mirui").is_none());
+}
+
+#[test]
 fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
     let mirx_bytes = build_counter_mirx("Count: ", false);
     let mut app = App::headless(240, 120);

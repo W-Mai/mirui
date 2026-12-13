@@ -62,7 +62,7 @@ fn run_event(
     run: impl FnOnce(&mut VmRuntime, &mut World) -> Result<Val, VmError>,
 ) -> bool {
     let mut consumed = true;
-    let result = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+    let result = VmRuntime::with_runtime_checked(world, |rt, world| {
         // Native calls in the handler read the event; it outlives the run.
         rt.current_event = Some(event as *const dyn core::any::Any);
         let result = run(rt, world);
@@ -109,7 +109,7 @@ fn event_command_capacity(bind: EventBindTarget) -> Option<CommandCapacity> {
 
 impl DeferredOperation for CommitEventCommands {
     fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
-        if let Err(error) = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+        if let Err(error) = VmRuntime::with_runtime_checked(world, |rt, world| {
             rt.flush_staged_commands_direct(world)
         }) {
             mirui::warn!(target: "mirvm::event", "could not commit callback commands: {}", error);
@@ -167,7 +167,7 @@ fn invoke_construction_fn(
         ..ExecContext::default()
     };
     let parent = Val::from_entity(target);
-    let cell = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+    let cell = VmRuntime::with_runtime_checked(world, |rt, world| {
         rt.current_event = Some(event as *const dyn core::any::Any);
         let result = match record {
             Some(record) => record.with_args(rt, bind.module_id, ctx, |rt, captured, ctx| {
@@ -249,7 +249,7 @@ pub(crate) fn bind_create_page(
         // The route's slots are the event payload; field 0 repeats the
         // first for a handler that reads a one-slot route as a field.
         let payload = route.raw().map(Val::from_bits);
-        let page = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+        let page = VmRuntime::with_runtime_checked(world, |rt, world| {
             let ctx = ExecContext {
                 layout_values: [Fixed::ZERO; 4],
                 event_fields: [payload[0], Val::UNIT, Val::UNIT, Val::UNIT],

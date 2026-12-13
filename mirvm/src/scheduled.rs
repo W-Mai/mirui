@@ -665,7 +665,7 @@ impl DynamicBinding {
         if self.idle(world, resolved.desc) {
             return;
         }
-        let result = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+        let result = VmRuntime::with_runtime_checked(world, |rt, world| {
             let ctx = ExecContext {
                 self_entity: entity,
                 ..ExecContext::default()
@@ -706,7 +706,7 @@ struct CommitVmCommands(Rc<DynamicBinding>);
 
 impl DeferredOperation for CommitVmCommands {
     fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
-        if let Err(error) = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+        if let Err(error) = VmRuntime::with_runtime_checked(world, |rt, world| {
             rt.flush_staged_commands_direct(world)
         }) {
             self.0.trap(error);
@@ -1381,7 +1381,7 @@ impl VmRuntime {
         let module_id = binding.module;
         let installer = String::from(binding.name.as_ref());
         let resolved = binding.resolved.get().ok_or(VmError::FunctionNotFound)?;
-        let result = Self::with_runtime_checked(world, false, |rt, world| {
+        let result = Self::with_runtime_checked(world, |rt, world| {
             rt.pending_install = Some(PendingInstall::default());
             let result = rt.run_staged(
                 world,

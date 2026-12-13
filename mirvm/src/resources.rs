@@ -912,6 +912,7 @@ enum SeedEntry {
 ///   and `VmRuntime` instantiate/reload sync
 /// - start hook (`on_start`): binds named byte providers from `ResourcePlugin`
 pub struct ModuleResourcesPlugin {
+    profile: crate::NativeProfile,
     values_budget: MaxSize,
     probes_budget: MaxSize,
     limits: VerifyLimits,
@@ -933,7 +934,19 @@ impl Default for ModuleResourcesPlugin {
 
 impl ModuleResourcesPlugin {
     pub fn new() -> Self {
+        Self::from_profile(crate::NativeProfile::default())
+    }
+
+    /// Initialize the VM with selected calls before resolving any resources.
+    /// Use the default plugin to reuse a VM that is already installed.
+    ///
+    /// # Panics
+    ///
+    /// Installing an explicit selection on an existing VM would invalidate
+    /// linked modules, so plugin setup rejects it.
+    pub fn from_profile(profile: crate::NativeProfile) -> Self {
         Self {
+            profile,
             values_budget: DEFAULT_VALUES_BUDGET,
             probes_budget: DEFAULT_PROBES_BUDGET,
             limits: VerifyLimits::default(),
@@ -1148,7 +1161,7 @@ where
     F: RendererFactory<B>,
 {
     fn build(&mut self, app: &mut App<B, F>) {
-        VmRuntime::ensure_installed(&mut app.world);
+        VmRuntime::ensure_installed_with(&mut app.world, self.profile);
         if let Some(rt) = app.world.resource_mut::<VmRuntime>() {
             rt.limits = self.limits;
             for configure in self.registry_configs.drain(..) {
@@ -1431,7 +1444,7 @@ fn sync_all_managed_tokens(world: &mut World) {
         let mirx_len = handle.raw_bytes().len();
         let is_reload = existing_id.is_some();
         let outcome: Result<ModuleId, VmError> = match existing_id {
-            None => VmRuntime::instantiate_module_with_namespace(world, &handle, Some(&token)),
+            None => VmRuntime::instantiate_installed(world, &handle, Some(&token)),
             Some(mod_id) => {
                 VmRuntime::reload_module_with_namespace(world, mod_id, &handle, Some(&token))
                     .map(|()| mod_id)

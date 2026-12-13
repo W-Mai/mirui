@@ -83,8 +83,13 @@ impl ModuleRegistry {
 
     /// Start with exactly the selected native calls and their asset decoders.
     pub fn from_profile(profile: crate::NativeProfile) -> Self {
+        use crate::native::profile::Source;
+        let apis = match profile.0 {
+            Source::Standard(build) => return build(),
+            Source::Selected(apis) => apis,
+        };
         let mut registry = Self::new();
-        for api in profile.0 {
+        for api in apis {
             api.install(&mut registry.natives);
             for &asset in (api.assets)() {
                 registry.register_asset_vtable(asset);

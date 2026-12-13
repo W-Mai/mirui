@@ -1,6 +1,7 @@
 //! Compile-time selection of native imports for a known set of modules.
 
 use super::{CallPolicy, NativeApi, NativeDependency, NativeRegistry, NativeThunk, VmAbi};
+use crate::ModuleRegistry;
 use alloc::borrow::Cow;
 use mirui::api::{__private::NativeThunks, ModuleAssetVtable};
 
@@ -10,9 +11,45 @@ use mirui::api::{__private::NativeThunks, ModuleAssetVtable};
 /// sufficient for any module whose imports are a subset of the selected calls.
 /// Language intrinsics remain available independently of the profile.
 #[derive(Clone, Copy)]
-pub struct NativeProfile(pub(crate) &'static [SelectedApi]);
+pub struct NativeProfile(pub(crate) Source);
+
+#[derive(Clone, Copy)]
+pub(crate) enum Source {
+    // Carry the constructor rather than calling it from the selection path.
+    // A branch in shared setup code would also link every default thunk.
+    Standard(fn() -> ModuleRegistry),
+    Selected(&'static [SelectedApi]),
+}
+
+impl Default for NativeProfile {
+    /// All calls from the standard namespaces enabled by this build.
+    fn default() -> Self {
+        Self(Source::Standard(|| {
+            let mut registry = ModuleRegistry::new();
+            registry
+                .register_native::<mirui::api::Mirui>()
+                .expect("the mirui API description is consistent");
+            struct Register<'r>(&'r mut ModuleRegistry);
+            impl mirui::api::FeatureApiVisitor for Register<'_> {
+                const INCLUDE_MIRX: bool = cfg!(feature = "mirx-api");
+
+                fn visit<N: mirui::api::NativeApi>(&mut self) {
+                    self.0
+                        .register_native::<N>()
+                        .expect("a feature API description is consistent");
+                }
+            }
+            mirui::api::visit_feature_apis(&mut Register(&mut registry));
+            registry
+        }))
+    }
+}
 
 impl NativeProfile {
+    pub(crate) fn is_default(self) -> bool {
+        matches!(self.0, Source::Standard(_))
+    }
+
     #[doc(hidden)]
     pub const fn selected(apis: &'static [SelectedApi]) -> Self {
         let mut i = 0;
@@ -27,7 +64,7 @@ impl NativeProfile {
             }
             i += 1;
         }
-        Self(apis)
+        Self(Source::Selected(apis))
     }
 }
 
