@@ -4,6 +4,7 @@
 //! [`mirror`]) plus user-supplied [`DeviceHandler`] extensions over any [`LiveLink`].
 
 mod appearance;
+mod capabilities;
 pub mod channel;
 mod mirror;
 mod session;

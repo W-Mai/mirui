@@ -9,13 +9,14 @@ use mirui::surface::Surface;
 use super::LiveLimits;
 use super::channel::DeviceTx;
 use crate::wire::{
-    Caps, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, SetPlayback, StatusCode,
-    Telemetry, Welcome, WireMessage, WireReader,
+    Caps, CapsManifest, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, QueryCaps,
+    SetPlayback, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
 };
 
 pub(crate) type FreeHeapFn = Box<dyn Fn() -> usize>;
 
 pub(crate) struct SessionService {
+    manifest_session: Option<(u16, u16)>,
     device_name: String,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
@@ -32,6 +33,7 @@ pub(crate) struct SessionService {
 impl SessionService {
     pub(crate) fn new() -> Self {
         Self {
+            manifest_session: None,
             device_name: String::from("mirui-device"),
             free_heap_fn: None,
             paused: false,
@@ -136,6 +138,7 @@ impl SessionService {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
             Hello::ID => {
+                self.manifest_session = None;
                 if let Some(msg) = Hello::decode_body(&mut r) {
                     let (viewport_w, viewport_h) = app.viewport().logical_size();
                     let link_max = tx.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
@@ -144,6 +147,15 @@ impl SessionService {
                         .max_chunk_bytes
                         .min(max_frame.saturating_sub(16).max(32));
                     let window_size = limits.window_size.min(msg.window_size.max(1)).max(1);
+                    let mut caps = supported_caps();
+                    let limit = max_frame.min(msg.max_frame);
+                    if msg.proto_version == PROTOCOL_VERSION
+                        && usize::from(limit) > CapsManifest::HEADER
+                        && app.world.resource::<mirvm::VmRuntime>().is_some()
+                    {
+                        self.manifest_session = Some((hdr.seq, limit));
+                        caps = caps.union(Caps::NATIVE_MANIFEST);
+                    }
                     tx.send(
                         hdr.seq,
                         &Welcome {
@@ -154,11 +166,36 @@ impl SessionService {
                             max_chunk,
                             max_module_bytes: limits.max_module_bytes as u32,
                             window_size,
-                            caps: supported_caps(),
+                            caps,
                             free_heap: self.free_heap_u32(),
                             device_name: &self.device_name,
                         },
                     );
+                }
+                true
+            }
+            QueryCaps::ID => {
+                let result = (|| {
+                    let query = QueryCaps::decode_body(&mut r).ok_or(StatusCode::InvalidPayload)?;
+                    let (hello, limit) = self.manifest_session.ok_or(StatusCode::Unsupported)?;
+                    if query.hello_seq != hello {
+                        return Err(StatusCode::OutOfOrder);
+                    }
+                    let vm = app
+                        .world
+                        .resource::<mirvm::VmRuntime>()
+                        .ok_or(StatusCode::Unsupported)?;
+                    super::capabilities::reply(
+                        tx,
+                        hdr.seq,
+                        limit,
+                        query,
+                        vm.registry.natives(),
+                        app.factory.supports_projective(),
+                    )
+                })();
+                if let Err(status) = result {
+                    tx.ack(hdr.seq, QueryCaps::ID, status, 0);
                 }
                 true
             }

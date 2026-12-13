@@ -20,6 +20,12 @@ pub trait RendererFactory<B: Surface>: crate::core::cache::InspectCaches {
         B: 'a;
     fn make<'a>(&'a mut self, backend: &'a mut B, transform: &Viewport) -> Self::Renderer<'a>;
 
+    /// Whether this factory enables projective drawing. A custom backend
+    /// can leave this unknown when support varies per target or command.
+    fn supports_projective(&self) -> Option<bool> {
+        None
+    }
+
     /// Optionally prepare reusable raster storage for bounded text runs.
     /// The extent is in logical pixels, and `retained_runs` counts bounded
     /// text widgets already constructed in the app. Backends may ignore it.
@@ -96,6 +102,10 @@ impl<B: FramebufferAccess> RendererFactory<B> for SwRendererFactory {
         let mut r = self.rasterizer.with_scratch(tex, &mut self.scratch);
         r.viewport = *transform;
         r
+    }
+
+    fn supports_projective(&self) -> Option<bool> {
+        Some(self.rasterizer.supports_projective())
     }
 
     fn mirror_buffers(

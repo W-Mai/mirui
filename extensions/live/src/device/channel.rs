@@ -26,6 +26,27 @@ impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
         self.link.max_frame_bytes()
     }
 
+    /// Write a response in place, respecting both the negotiated and current
+    /// transport limits. A busy link leaves the request safe to repeat.
+    pub(super) fn send_encoded(
+        &mut self,
+        limit: usize,
+        encode: impl FnOnce(&mut [u8]) -> Result<usize, StatusCode>,
+    ) -> Result<(), StatusCode> {
+        use crate::wire::LinkError;
+        let capacity = limit
+            .min(self.link.max_frame_bytes())
+            .min(self.tx_buf.len());
+        let frame = &mut self.tx_buf[..capacity];
+        let n = encode(frame)?;
+        self.link
+            .send_frame(frame.get(..n).ok_or(StatusCode::TooLarge)?)
+            .map_err(|error| match error {
+                LinkError::FrameTooLarge => StatusCode::TooLarge,
+                LinkError::Transport(_) => StatusCode::Busy,
+            })
+    }
+
     /// Encode and send any [`WireMessage`] over the active link.
     pub fn send<'m, M: WireMessage<'m>>(&mut self, seq: u16, msg: &M) {
         if let Some(n) = encode_message(seq, msg, self.tx_buf) {
