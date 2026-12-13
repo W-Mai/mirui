@@ -36,6 +36,24 @@ play_count = 0
 
 Use the asset name as an image token, for example `Image (src: "anim")`.
 
+## Inspecting a native extension
+
+A `.mrapi` file describes the types and calls a native extension exports. To see a real example, run these commands from the mirui workspace.
+
+```sh
+cargo run -p mirui-sprite-stack --example native_api -- target/sprite.mrapi
+cargo run -p mircc -- inspect target/sprite.mrapi
+```
+
+`inspect` verifies the description and prints its namespace, API version, fingerprint, type declarations and callable signatures in local ID order. The host supplies the implementation. Give the file to the compiler when the module imports the extension.
+
+```sh
+mircc check panel.rs --extension target/sprite.mrapi
+mircc compile panel.rs --extension target/sprite.mrapi --out-mirx panel.mirx
+```
+
+An embedded compiler can take the same description in memory through `Compiler::with_api`. The Playground uses `SpriteStackApi::description()` for compilation and registers `SpriteStackApi` with its preview VM.
+
 ## Native calls for firmware
 
 When a device runs a known set of modules, generate a single Rust expression

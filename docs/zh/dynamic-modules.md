@@ -261,16 +261,50 @@ mirui::native_manifest! {
 }
 ```
 
-2. 为命令行编译导出 `.mrapi` 描述文件（或在 Rust 代码中直接把 `MyExt::description()` 交给 `mircc::Compiler`）：
+2. 在启用 `mirui/std` 的宿主工具中导出扩展描述。`.mrapi` 保存类型和函数签名，函数实现留在扩展 crate 中。
 
-```rust,ignore
-mirui::api::write_description_file::<MyExt>("dist/my_ext.mrapi")?;
+```rust
+fn main() -> std::io::Result<()> {
+    std::fs::create_dir_all("dist")?;
+    mirui::api::write_description_file::<MyExt>("dist/my_ext.mrapi")
+}
 ```
 
-3. 携带该扩展描述编译动态模块（`Compiler::new().with_api(MyExt::description())`、`Compiler::new().with_api_file("dist/my_ext.mrapi")?` 或 `mircc compile ... --extension dist/my_ext.mrapi`）。
-4. 在宿主中通过 `ModuleResourcesPlugin::new().with_native_api::<MyExt>()`（或 `VmRuntime::new().with_native_api::<MyExt>()?`）注册该扩展。
+3. 将下面的动态界面保存为 `panel.rs`。宿主执行 `boost(21)` 后，标签显示 `42`。
 
-每个编译产物都会记录所依赖原生 API 的 `(namespace, version, fingerprint)`；若宿主漏注册扩展或版本指纹不匹配，加载前即拒绝执行。
+```rust
+use mirui::prelude::*;
+use my_ext::boost;
+
+#[compose(export)]
+pub fn panel() -> Entity {
+    let value = boost(21u32);
+    ui! { Text(format!("{}", value)) }
+}
+```
+
+用 `mircc inspect` 查看扩展导出的接口，再用 `--extension` 让编译器识别 `my_ext::boost`。
+
+```sh
+mircc inspect dist/my_ext.mrapi
+mircc check panel.rs --extension dist/my_ext.mrapi
+mircc compile panel.rs --extension dist/my_ext.mrapi --out-mirx dist/panel.mirx
+```
+
+4. 在宿主中通过 `ModuleResourcesPlugin::new().with_native_api::<MyExt>()` 或 `VmRuntime::new().with_native_api::<MyExt>()?` 注册实现。模块记录了每个依赖的命名空间、版本、指纹和所用的调用编号。缺少实现或接口不匹配时，VM 会在执行前拒绝加载。
+
+#### 对照扩展和固件中的调用 {#inspect-native-api}
+
+直接检查 `.mrapi` 时，工具先核验文件和指纹，再列出声明与全部调用。若模块只使用扩展中的 `boost`，可以用同一份描述查看[固件配置](#native-profile)选中的那一项。
+
+```sh
+mircc native-profile dist/panel.mirx --api my_ext=::my_ext::MyExt --out device.rs
+mircc inspect device.rs --extension dist/my_ext.mrapi
+```
+
+两个报告中的 `my_ext#5` 都指向这个示例的 `boost(x: u32) -> u32`。编号由当前声明的顺序决定。扩展发生变化后，应使用匹配的描述重新生成配置。
+
+如果编译器和扩展在同一个 Rust 程序中，可直接使用 `Compiler::new().with_api(MyExt::description())`，也可以通过 `with_api_file("dist/my_ext.mrapi")?` 读取文件。Playground 的 Flight PID 示例采用前一种方式。编译器和编辑器补全读取 `SpriteStackApi::description()`，预览 VM 通过 `with_native_api::<SpriteStackApi>()` 注册实现。
 
 ### 模块局部 ECS {#module-ecs}
 

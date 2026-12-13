@@ -261,16 +261,50 @@ mirui::native_manifest! {
 }
 ```
 
-2. Export a `.mrapi` description file for CLI builds (or pass `MyExt::description()` directly to `mircc::Compiler`):
+2. Export the description from a host tool with `mirui/std` enabled. The `.mrapi` file stores types and signatures. The extension crate provides the implementations.
 
-```rust,ignore
-mirui::api::write_description_file::<MyExt>("dist/my_ext.mrapi")?;
+```rust
+fn main() -> std::io::Result<()> {
+    std::fs::create_dir_all("dist")?;
+    mirui::api::write_description_file::<MyExt>("dist/my_ext.mrapi")
+}
 ```
 
-3. Compile modules against the extension (`Compiler::new().with_api(MyExt::description())`, `Compiler::new().with_api_file("dist/my_ext.mrapi")?`, or `mircc compile ... --extension dist/my_ext.mrapi`).
-4. Register the extension in the host via `ModuleResourcesPlugin::new().with_native_api::<MyExt>()` (or `VmRuntime::new().with_native_api::<MyExt>()?`).
+3. Save this module as `panel.rs`. The label displays `42` when the host runs `boost(21)`.
 
-Every compiled module embeds `(namespace, version, fingerprint)` for each native API it depends on; loading fails before execution if the host omits an extension or registers an incompatible version.
+```rust
+use mirui::prelude::*;
+use my_ext::boost;
+
+#[compose(export)]
+pub fn panel() -> Entity {
+    let value = boost(21u32);
+    ui! { Text(format!("{}", value)) }
+}
+```
+
+Inspect the exported API, then pass `--extension` so the compiler can resolve `my_ext::boost`.
+
+```sh
+mircc inspect dist/my_ext.mrapi
+mircc check panel.rs --extension dist/my_ext.mrapi
+mircc compile panel.rs --extension dist/my_ext.mrapi --out-mirx dist/panel.mirx
+```
+
+4. Register the implementation in the host with `ModuleResourcesPlugin::new().with_native_api::<MyExt>()` or `VmRuntime::new().with_native_api::<MyExt>()?`. A module records the namespace, version, fingerprint and imported IDs for each dependency. The VM rejects missing or incompatible imports before execution.
+
+#### Comparing an extension with a firmware profile {#inspect-native-api}
+
+Inspecting a `.mrapi` file verifies its format and fingerprint, then lists declarations and all callable IDs. If the module only uses `boost` from this extension, the same description can identify that one entry in the [firmware profile](#native-profile).
+
+```sh
+mircc native-profile dist/panel.mirx --api my_ext=::my_ext::MyExt --out device.rs
+mircc inspect device.rs --extension dist/my_ext.mrapi
+```
+
+In both reports, `my_ext#5` identifies `boost(x: u32) -> u32` in this example. IDs follow declaration order. Regenerate the profile with matching descriptions when the API changes.
+
+A Rust program that links the extension can use `Compiler::new().with_api(MyExt::description())` or load the file with `with_api_file("dist/my_ext.mrapi")?`. The Flight PID example in the Playground uses the in-memory path. Its compiler and editor completions read `SpriteStackApi::description()`, and the preview VM registers the implementation with `with_native_api::<SpriteStackApi>()`.
 
 ### Module-local ECS {#module-ecs}
 
