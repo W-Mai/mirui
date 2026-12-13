@@ -1065,3 +1065,63 @@ extra_chars = "0123456789 "
         fallback_face
     );
 }
+
+#[test]
+fn native_profile_merges_verified_packages_and_bytecode_in_stable_order() {
+    use mirui::api::{Mirui, NativeApi};
+    use mirvm::{ModulePackage, format::ModuleBuilder};
+
+    let ws = TempWorkspace::new("native-profile");
+    let desc = Mirui::description();
+    let encode = |ids: &[u16]| {
+        let mut module = ModuleBuilder::new();
+        let dep = module.add_native_dependency(desc.namespace, desc.version, desc.fingerprint);
+        for &id in ids {
+            module.add_native_import(dep, id, 0, 0);
+        }
+        let lang = module.add_native_dependency(mirvm::lang::NAMESPACE, 0, 0);
+        module.add_native_import(lang, 0, 0, 0);
+        module.encode()
+    };
+    let first = ws.write("one.mrvm", &encode(&[7, 2, 7]));
+    let second = ws.write(
+        "two.mirx",
+        &ModulePackage::new(encode(&[5, 2])).encode_mirx().unwrap(),
+    );
+    let generate = |inputs: &[&Path], file: &str| {
+        let path = ws.path(file);
+        let output = Command::new(mircc_bin())
+            .arg("native-profile")
+            .args(inputs)
+            .arg("--out")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        std::fs::read_to_string(path).unwrap()
+    };
+    let generated = generate(&[&first, &second], "src/profile.rs");
+    assert_eq!(generated, generate(&[&second, &first, &first], "other.rs"));
+    assert!(generated.contains(&format!("0x{:016x}", desc.fingerprint)));
+    assert!(generated.contains("::mirui::api::Mirui"));
+    assert!(generated.contains("[2, 5, 7]"));
+    assert!(!generated.contains("lang"));
+    syn::parse_str::<syn::Expr>(&generated).unwrap();
+
+    let corrupt = ws.write("bad.mrvm", b"MRVM");
+    let out = ws.path("src/profile.rs");
+    let output = Command::new(mircc_bin())
+        .arg("native-profile")
+        .args([&first, &corrupt])
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("bad.mrvm"));
+    assert_eq!(std::fs::read_to_string(out).unwrap(), generated);
+}

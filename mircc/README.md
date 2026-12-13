@@ -35,3 +35,30 @@ play_count = 0
 ```
 
 Use the asset name as an image token, for example `Image (src: "anim")`.
+
+## Native calls for firmware
+
+When a device runs a known set of modules, generate a single Rust expression
+from all the compiled files it should support. Both input formats can be mixed.
+
+```bash
+mircc native-profile panel.mirx settings.mrvm --out firmware/src/device.rs
+```
+
+Include the result in the host with
+`mirvm::ModuleResourcesPlugin::from_profile(include!("device.rs"))`.
+The output contains the sorted union of the modules' native imports. Input
+order and duplicate imports have no effect. Any module using a subset of those
+calls and the same dependency identities can still load. Regenerate and rebuild
+the firmware when adding new calls or changing the native ABI.
+
+The compiler checks the `mirui`, `mirx` and `lang` dependencies before
+writing the file. The VM supplies `lang` directly. For each additional
+namespace, pass a path to the corresponding Rust manifest in the firmware,
+for example `--api mirui_sprite_stack=::mirui_sprite_stack::SpriteStackApi`.
+The Rust build checks each manifest against the recorded version, fingerprint
+and local IDs. Dependencies with no imports retain their asset decoders.
+
+This selection covers native calls. Size limits, assets, access permissions
+and other module requirements still apply. Keep the default host for devices
+that need to accept arbitrary scripts using all available calls.

@@ -1,3 +1,5 @@
+mod native_profile;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -14,6 +16,7 @@ fn print_usage() {
          mircc check <input.rs> [--extension <api.mrapi>]...\n  \
          mircc previews <path.rs|dir> [--json]\n  \
          mircc inspect <input.mirx|input.mrvm>\n  \
+         mircc native-profile <input.mirx|input.mrvm>... --out <file.rs> [--api <namespace=crate::Manifest>]...\n  \
          mircc --version"
     );
 }
@@ -31,6 +34,13 @@ fn main() -> ExitCode {
         "check" => run_check(&args[1..]),
         "previews" => run_previews(&args[1..]),
         "inspect" => run_inspect(&args[1..]),
+        "native-profile" => match native_profile::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("mircc native-profile: {err}");
+                ExitCode::FAILURE
+            }
+        },
         "-V" | "--version" => {
             println!("mircc {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
