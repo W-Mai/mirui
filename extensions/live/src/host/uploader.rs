@@ -66,7 +66,8 @@ fn upload_once<L: LiveLink>(
     let chunk_size = client.negotiated_chunk().max(32);
     let window = client.negotiated_window().max(1);
     let mut send_offset = 0usize;
-    let mut in_flight: VecDeque<u16> = VecDeque::with_capacity(window);
+    let mut in_flight = VecDeque::with_capacity(window);
+    let mut last_rewind = None;
 
     while send_offset < bytes.len() || !in_flight.is_empty() {
         while send_offset < bytes.len() && in_flight.len() < window {
@@ -75,17 +76,30 @@ fn upload_once<L: LiveLink>(
                 offset: send_offset as u32,
                 data: &bytes[send_offset..end],
             })?;
-            in_flight.push_back(seq);
+            in_flight.push_back((seq, send_offset));
             send_offset = end;
         }
 
-        if let Some(oldest_seq) = in_flight.pop_front() {
+        if let Some((oldest_seq, chunk_start)) = in_flight.pop_front() {
             let (st, expected_off) =
                 client.wait_ack(oldest_seq, ModuleChunk::ID, Duration::from_millis(2000))?;
             match st {
                 StatusCode::Ok => {}
                 StatusCode::OutOfOrder => {
-                    send_offset = (expected_off as usize).min(bytes.len());
+                    // A missing byte cannot be ahead of the rejected chunk.
+                    // A second rewind must have made progress since the first.
+                    let expected = expected_off as usize;
+                    if expected > chunk_start || last_rewind.is_some_and(|last| expected <= last) {
+                        let _ = client.abort_module();
+                        return Err(HostError::Rejected {
+                            status: st,
+                            msg: format!(
+                                "ModuleChunk rejected invalid or repeated offset {expected} at {chunk_start}"
+                            ),
+                        });
+                    }
+                    last_rewind = Some(expected);
+                    send_offset = expected;
                     in_flight.clear();
                     client.clear_acks();
                 }

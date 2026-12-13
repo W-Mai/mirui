@@ -191,3 +191,39 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
 
   await client.close();
 });
+
+test('invalid or stalled chunk offsets abort without skipping bytes or committing', async () => {
+  for (const offset of [0, 1, 32, 0xffffffff]) {
+    const decoder = new CobsStreamDecoder(2048);
+    const sent = [];
+    const events = [];
+    const client = new LiveWireClient({
+      maxWindow: 1,
+      close: async () => {},
+      writeBytes: async bytes => {
+        decoder.feed(bytes, frame => {
+          const reader = new WireReader(frame);
+          const id = reader.u8();
+          const seq = reader.u16();
+          sent.push(id);
+          if (id === MSG.MODULE_ABORT) return;
+          if (id === MSG.MODULE_COMMIT || sent.length > 4) throw new Error('unexpected request');
+          const response = encodeFrame(MSG.ACK, seq, w => {
+            w.u16(seq);
+            w.u8(id);
+            w.u8(id === MSG.MODULE_BEGIN ? STATUS.OK : STATUS.OUT_OF_ORDER);
+            w.u32(offset);
+          });
+          queueMicrotask(() => client.feedBytes(encodeCobsCrc16(response)));
+        });
+      },
+    }, event => events.push(event));
+
+    assert.equal(await client.uploadModule(new Uint8Array(32)), null);
+    assert.deepEqual(sent, [
+      MSG.MODULE_BEGIN, MSG.MODULE_CHUNK, ...(offset === 0 ? [MSG.MODULE_CHUNK] : []), MSG.MODULE_ABORT,
+    ]);
+    assert.match(events.at(-1).msg, /ModuleChunk rejected/);
+    await client.close();
+  }
+});

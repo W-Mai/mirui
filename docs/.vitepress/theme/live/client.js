@@ -346,6 +346,7 @@ export class LiveWireClient {
     const chunkSize = this.negotiatedChunk;
     const windowSize = this.negotiatedWindow;
     let offset = 0;
+    let lastRewind = -1;
     const inFlight = [];
 
     while (offset < bytes.length || inFlight.length > 0) {
@@ -364,15 +365,20 @@ export class LiveWireClient {
           valid,
         );
         if (seq === null) return null;
-        inFlight.push(seq);
+        inFlight.push({ seq, start: offNow });
         offset = end;
       }
 
       if (inFlight.length > 0) {
-        const oldestSeq = inFlight.shift();
+        const { seq: oldestSeq, start } = inFlight.shift();
         const ack = await this._waitAck(oldestSeq, MSG.MODULE_CHUNK, this.ackTimeoutMs);
         if (ack.status === STATUS.OUT_OF_ORDER) {
-          offset = Math.min(ack.arg, bytes.length);
+          // Only rewind to a missing byte, and require progress between rewinds.
+          if (ack.arg > start || ack.arg <= lastRewind) {
+            throw new Error(`ModuleChunk rejected invalid or repeated offset ${ack.arg} at ${start}`);
+          }
+          lastRewind = ack.arg;
+          offset = ack.arg;
           inFlight.length = 0;
           this._clearPendingAcks();
         } else if (ack.status !== STATUS.OK) {
