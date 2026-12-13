@@ -57,6 +57,7 @@ fn every_recipe_mounts_and_draws() {
         let recipe = Recipe::parse(name).unwrap();
         let mut app = App::builder(FramebufSurface::headless(w, h))
             .with_config(recipe.app_config())
+            .with_fonts(mirui_first_app::fonts())
             .build();
         install_named_recipe(&mut app, recipe, false, None);
         assert!(!app.tick());
@@ -67,7 +68,9 @@ fn every_recipe_mounts_and_draws() {
 #[test]
 fn every_checkpoint_mounts_and_draws() {
     for number in 1..=7 {
-        let mut app = App::headless(420, 440);
+        let mut app = App::builder(FramebufSurface::headless(420, 440))
+            .with_fonts(mirui_first_app::fonts())
+            .build();
         let tasks = install(&mut app, Chapter::new(number).unwrap(), false, None);
         if let Some(tasks) = tasks {
             assert_eq!((tasks.completed(), tasks.total()), (1, 3));
@@ -83,7 +86,9 @@ fn every_checkpoint_mounts_and_draws() {
 fn collection_updates_keep_stable_identity_and_restore() {
     let filename = std::env::temp_dir().join(format!("mirui-first-app-{}.bin", std::process::id()));
     let storage = || FileStorage::open(&filename).unwrap().into_handle();
-    let mut first = App::headless(420, 440);
+    let mut first = App::builder(FramebufSurface::headless(420, 440))
+        .with_fonts(mirui_first_app::fonts())
+        .build();
     let tasks = install(&mut first, Chapter::FINAL, true, Some(storage())).unwrap();
     let (first_key, first_task) = tasks.items().entries().next().unwrap();
     first_task.toggle();
@@ -94,7 +99,9 @@ fn collection_updates_keep_stable_identity_and_restore() {
     first.persistence().save_all().unwrap();
     drop(first);
 
-    let mut restored = App::headless(420, 440);
+    let mut restored = App::builder(FramebufSurface::headless(420, 440))
+        .with_fonts(mirui_first_app::fonts())
+        .build();
     let tasks = install(&mut restored, Chapter::FINAL, true, Some(storage())).unwrap();
     assert_eq!((tasks.completed(), tasks.total()), (2, 3));
     restored.render().unwrap();
@@ -131,6 +138,7 @@ fn new_recipes_buttons_are_visible_and_responsive() {
             let recipe = Recipe::parse(name).unwrap();
             let mut app = App::builder(FramebufSurface::headless(w, h))
                 .with_config(recipe.app_config())
+                .with_fonts(mirui_first_app::fonts())
                 .build();
             app.set_theme(if dark { "dark" } else { "light" }).unwrap();
             install_named_recipe(&mut app, recipe, false, None);
@@ -299,6 +307,7 @@ fn sprite_stack_spring_animates_and_retargets_mid_flight() {
     let recipe = Recipe::SpriteStackDemo;
     let mut app = App::builder(FramebufSurface::headless(470, 230))
         .with_config(recipe.app_config())
+        .with_fonts(mirui_first_app::fonts())
         .build();
     install_named_recipe(&mut app, recipe, false, None);
     app.world
@@ -393,6 +402,7 @@ fn sim_testing_replays_three_anchored_taps() {
     let recipe = Recipe::SimTesting;
     let mut app = App::builder(FramebufSurface::headless(470, 160))
         .with_config(recipe.app_config())
+        .with_fonts(mirui_first_app::fonts())
         .build();
     install_named_recipe(&mut app, recipe, false, None);
     app.world
@@ -472,6 +482,7 @@ fn effects_glass_renders_on_odd_fractional_viewports_across_all_presets() {
         let recipe = Recipe::EffectsGlass;
         let mut app = App::builder(FramebufSurface::headless(w, h))
             .with_config(recipe.app_config())
+            .with_fonts(mirui_first_app::fonts())
             .build();
         install_named_recipe(&mut app, recipe, false, None);
         app.add_system(sim_input_system::system());
@@ -546,6 +557,7 @@ fn state_at_text_stays_within_narrow_220px_containers() {
         let recipe = Recipe::StateAt;
         let mut app = App::builder(FramebufSurface::headless(w, h))
             .with_config(recipe.app_config())
+            .with_fonts(mirui_first_app::fonts())
             .build();
         install_named_recipe(&mut app, recipe, false, None);
         assert!(!app.tick(), "state-at@{w}x{h} tick");

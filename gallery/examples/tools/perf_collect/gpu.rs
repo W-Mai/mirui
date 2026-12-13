@@ -133,27 +133,11 @@ pub(super) fn run() -> Result<(), String> {
     };
     let backend = SdlGpuSurface::with_config("Mirui GPU perf", width, height, config)
         .map_err(|error| error.to_string())?;
+    let coverage = matches!(options.scene.as_str(), "coverage_text" | "coverage_digits");
     let builder = match options.scene.as_str() {
         "nearby" => nearby::app_builder(backend),
         "page_studio" => page_studio::app_builder(backend),
-        _ => App::builder(backend),
-    };
-    let mut app = builder.with_factory(SdlGpuFactory::new()).build();
-    app.with_default_systems();
-    app.add_resource(MonoClock::new(|| 0));
-    let root = app.spawn_root().ignore_safe_area().id();
-    let mut counter = None;
-    let dynamic = matches!(options.scene.as_str(), "digits" | "coverage_digits");
-    let coverage = matches!(options.scene.as_str(), "coverage_text" | "coverage_digits");
-    match options.scene.as_str() {
-        "nearby" => {
-            nearby::setup_app(&mut app, root);
-        }
-        "page_studio" => page_studio::setup_app(&mut app, root),
-        "shapes" => {
-            app.with_widget(shapes::shapes_view());
-            app.compose(root, shapes::build_widgets());
-        }
+        "shapes" => App::builder(backend),
         _ => {
             let font = Font::from_mirx(
                 "MIRUI Play",
@@ -172,7 +156,26 @@ pub(super) fn run() -> Result<(), String> {
                 &mirx::reader::PayloadLimits::HOST,
             )
             .map_err(|error| format!("font: {error:?}"))?;
-            app.set_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font));
+            App::builder(backend)
+                .with_fonts(FontManager::new(mirui::core::cache::MaxSize::Unbound, font))
+        }
+    };
+    let mut app = builder.with_factory(SdlGpuFactory::new()).build();
+    app.with_default_systems();
+    app.add_resource(MonoClock::new(|| 0));
+    let root = app.spawn_root().ignore_safe_area().id();
+    let mut counter = None;
+    let dynamic = matches!(options.scene.as_str(), "digits" | "coverage_digits");
+    match options.scene.as_str() {
+        "nearby" => {
+            nearby::setup_app(&mut app, root);
+        }
+        "page_studio" => page_studio::setup_app(&mut app, root),
+        "shapes" => {
+            app.with_widget(shapes::shapes_view());
+            app.compose(root, shapes::build_widgets());
+        }
+        _ => {
             let model = app.add_model(Counter::default()).finish();
             app.compose(root, text_scene(model.clone(), dynamic, coverage));
             counter = Some(model);
