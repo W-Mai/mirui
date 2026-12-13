@@ -381,7 +381,17 @@ For example, a controller can switch between a dashboard and a settings screen.
 
 ```sh
 mircc native-profile dist/hud.mirx dist/settings.mirx --out firmware/src/device.rs
+mircc inspect firmware/src/device.rs
 ```
+
+`inspect` reads the generated profile without running Rust. It shows how many
+calls each namespace retains and lists their original IDs, operations and names.
+For example, a search for `Canvas` can show both a drawing method and a component
+attachment. The IDs match the ones in Live diagnostics.
+
+For a [native extension](#native-extensions), add `--extension dist/my_ext.mrapi`
+to the inspection command. Without a description, the extension's IDs are
+marked unresolved. If the version or fingerprint differs, inspection fails.
 
 In the firmware entry point, install the profile before loading any module.
 This example embeds both modules and registers their tokens.

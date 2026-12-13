@@ -381,7 +381,15 @@ cargo run -p mircc -- inspect dist/hud.mirx
 
 ```sh
 mircc native-profile dist/hud.mirx dist/settings.mirx --out firmware/src/device.rs
+mircc inspect firmware/src/device.rs
 ```
+
+`inspect` 直接读取生成的配置，不执行 Rust 代码。它会按命名空间统计保留的调用数量，
+并列出原始编号、操作和名称。例如，搜索 `Canvas` 可以区分绘图方法和组件挂载。
+编号与 Live 诊断中的 `命名空间#编号` 一致。
+
+使用[原生扩展](#native-extensions)时，给检查命令加上 `--extension dist/my_ext.mrapi`。
+缺少描述文件时，工具会保留扩展的原始编号并标明未解析。版本或指纹不匹配时，检查会报错。
 
 在固件入口首次加载模块前装入配置。下面把两个模块都嵌进固件并注册各自的名称。
 

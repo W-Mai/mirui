@@ -43,7 +43,17 @@ from all the compiled files it should support. Both input formats can be mixed.
 
 ```bash
 mircc native-profile panel.mirx settings.mrvm --out firmware/src/device.rs
+mircc inspect firmware/src/device.rs
 ```
+
+`inspect` reads the generated macro without executing Rust. For each namespace
+it shows the version, fingerprint and selected call count. The rows use the
+same `namespace#id` as Live diagnostics, followed by the operation and its
+name. Parameter types distinguish overloads.
+
+For extension names, add `--extension path/to/api.mrapi` for each description.
+Without one, the IDs remain visible and are marked unresolved. A mismatched
+version or fingerprint stops inspection before any names are printed.
 
 Include the result in the host with
 `mirvm::ModuleResourcesPlugin::from_profile(include!("device.rs"))`.
