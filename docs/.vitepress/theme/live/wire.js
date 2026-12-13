@@ -287,14 +287,15 @@ const DEVICE_DECODERS = {
     msg: r.strU8() || '',
   }),
   [MSG.LAYOUT_SNAPSHOT]: (r) => {
+    if (!r.has(9)) return null;
     const w = r.u16();
     const h = r.u16();
     const total = r.u16();
     const offset = r.u16();
-    const count = r.u8() || 0;
+    const count = r.u8();
+    if (offset + count > total || (count === 0 && total !== 0) || !r.has(count * 21)) return null;
     const nodes = [];
     for (let i = 0; i < count; i++) {
-      if (!r.has(21)) break;
       nodes.push({
         entity_id: r.u32(),
         parent_id: r.u32(),

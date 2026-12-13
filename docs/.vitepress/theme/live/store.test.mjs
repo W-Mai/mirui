@@ -173,3 +173,29 @@ test('the write queue checks the current session before ModuleBegin and every ch
   assert.deepEqual(sent, [MSG.MODULE_BEGIN, MSG.MODULE_ABORT]);
   await client.close();
 });
+
+test('a missing layout preserves device preflight and clears its own warning on a fresh snapshot', async () => {
+  const { store, sessions, submit } = fixture();
+  await store.connect();
+  const [s] = sessions;
+  s.emit(handshake);
+  submit(1);
+  s.queries[0].resolve(Uint8Array.of(2));
+  await wait(0);
+  const frame = { type: 'layout_snapshot', w: 128, h: 128, nodes: [{ entity_id: 1 }] };
+  s.emit(frame);
+  assert.equal(store.deviceLayout.value.nodes.length, 1);
+  s.emit({ type: 'layout_error' });
+  assert.match(store.error.value, /layout/i);
+  assert.equal(store.preflight.value.status, 'blocked');
+  s.emit(frame);
+  assert.equal(store.error.value, '');
+  s.emit({ type: 'module_status', ok: false, msg: 'unavailable' });
+  s.emit({ type: 'layout_error' });
+  s.emit(frame);
+  assert.equal(store.error.value, 'unavailable');
+  s.emit(closed);
+  assert.deepEqual(store.deviceLayout.value.nodes, []);
+  assert.equal(s.transfers.length, 0);
+  await store.disconnect();
+});

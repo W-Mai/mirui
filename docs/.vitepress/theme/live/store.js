@@ -6,6 +6,7 @@ import { ref } from 'vue';
 import { createModuleSync } from './module-sync.js';
 
 const STAGE_PAD = 14;
+const LAYOUT_TIMEOUT = 'Device layout query timed out';
 
 function classifyKind(kindStr) {
   const k = (kindStr || '').toLowerCase();
@@ -136,13 +137,21 @@ export function createLiveLinkStore(providers, options = {}) {
     activeSession.setXray(payload);
   }
 
+  function resetDeviceLayout() {
+    deviceLayout.value = { ...viewport.value, nodes: [] };
+    if (error.value === LAYOUT_TIMEOUT) error.value = '';
+  }
+
   function handleTransportEvent(msg) {
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.type === 'serial_status') {
       const wasConnected = connected.value;
       connected.value = Boolean(msg.connected);
-      if (!msg.connected || !wasConnected) modules.reset(connected.value);
+      if (!msg.connected || !wasConnected) {
+        modules.reset(connected.value);
+        resetDeviceLayout();
+      }
       port.value = msg.port || '';
       error.value = msg.error || '';
       const provider = getProvider(transportId.value);
@@ -169,6 +178,7 @@ export function createLiveLinkStore(providers, options = {}) {
       modules.welcome(msg);
       if (msg.device_name) deviceName.value = msg.device_name;
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
+      resetDeviceLayout();
       if (msg.free_heap) heapKb.value = Math.round(Number(msg.free_heap) / 1024);
       const provider = getProvider(transportId.value);
       statusText.value = `${deviceName.value} · ${(port.value || provider?.shortLabel || '').replace('/dev/', '')}`;
@@ -183,6 +193,7 @@ export function createLiveLinkStore(providers, options = {}) {
       if (msg.ok) {
         modules.installed();
         error.value = '';
+        resetDeviceLayout();
         activeSession?.queryLayout();
         if (lastXrayArgs) syncXray(lastXrayArgs, true);
       } else {
@@ -192,7 +203,10 @@ export function createLiveLinkStore(providers, options = {}) {
       fps.value = Number(msg.fps || 0);
       heapKb.value = Math.round(Number(msg.free_heap || 0) / 1024);
       reloads.value = Number(msg.reloads || 0);
+    } else if (msg.type === 'layout_error') {
+      if (!error.value) error.value = LAYOUT_TIMEOUT;
     } else if (msg.type === 'layout_snapshot') {
+      if (error.value === LAYOUT_TIMEOUT) error.value = '';
       deviceLayout.value = {
         w: Number(msg.w || viewport.value.w),
         h: Number(msg.h || viewport.value.h),
@@ -216,6 +230,7 @@ export function createLiveLinkStore(providers, options = {}) {
     const current = ++generation;
     modules.reset();
     connected.value = false;
+    resetDeviceLayout();
     if (activeSession) {
       const prev = activeSession;
       activeSession = null;
@@ -280,6 +295,7 @@ export function createLiveLinkStore(providers, options = {}) {
 
   function reconnect() {
     modules.reset(connected.value);
+    resetDeviceLayout();
     if (activeSession) {
       activeSession.reconnect();
     } else {

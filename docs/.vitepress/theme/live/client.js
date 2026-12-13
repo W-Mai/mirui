@@ -104,6 +104,7 @@ export class LiveWireClient {
     }
 
     if (msg.type === 'module_status') {
+      if (msg.ok) this._cancelLayout();
       if (this.statusWaiter) {
         const w = this.statusWaiter;
         this.statusWaiter = null;
@@ -122,23 +123,38 @@ export class LiveWireClient {
     this.onEvent(msg);
   }
 
+  _cancelLayout() {
+    clearTimeout(this.pendingLayout?.timer);
+    this.pendingLayout = null;
+  }
+
+  _watchLayout(snap) {
+    clearTimeout(snap.timer);
+    snap.timer = setTimeout(() => {
+      if (this.pendingLayout !== snap) return;
+      this._cancelLayout();
+      // Layout pages describe one point in time. Restart from the first
+      // page with a fresh sequence, without replaying the module upload.
+      if (snap.retry) this._queryLayout(false);
+      else this.onEvent({ type: 'layout_error' });
+    }, this.ackTimeoutMs);
+  }
+
   _ingestLayoutPage(p) {
-    if (!p.total) {
-      this.pendingLayout = null;
-      this.onEvent({ type: 'layout_snapshot', w: p.w, h: p.h, nodes: [] });
+    const snap = this.pendingLayout;
+    if (!snap || p._seq !== snap.seq || p.offset !== snap.nodes.length) return;
+    if (p.offset === 0) {
+      snap.w = p.w;
+      snap.h = p.h;
+      snap.total = p.total;
+    } else if (snap.w !== p.w || snap.h !== p.h || snap.total !== p.total) return;
+    snap.nodes.push(...p.nodes);
+    if (snap.nodes.length < snap.total) {
+      this._watchLayout(snap);
       return;
     }
-    if (!this.pendingLayout || this.pendingLayout.seq !== p._seq || p.offset === 0) {
-      this.pendingLayout = { seq: p._seq, w: p.w, h: p.h, total: p.total, nodes: [] };
-    }
-    if (p.offset === this.pendingLayout.nodes.length) {
-      this.pendingLayout.nodes.push(...p.nodes);
-    }
-    if (this.pendingLayout.nodes.length >= this.pendingLayout.total) {
-      const snap = this.pendingLayout;
-      this.pendingLayout = null;
-      this.onEvent({ type: 'layout_snapshot', w: snap.w, h: snap.h, nodes: snap.nodes });
-    }
+    this._cancelLayout();
+    this.onEvent({ type: 'layout_snapshot', w: snap.w, h: snap.h, nodes: snap.nodes });
   }
 
   _writeRaw(bytes, allowed) {
@@ -186,6 +202,7 @@ export class LiveWireClient {
   }
 
   _cancelHandshake(reason) {
+    this._cancelLayout();
     this.welcome = null;
     for (const w of [this.welcomeWaiter, this.pageWaiter]) {
       if (!w) continue;
@@ -465,7 +482,22 @@ export class LiveWireClient {
     });
   }
   queryLayout() {
-    return this.sendMessage(MSG.QUERY_LAYOUT, null, 8);
+    return this._queryLayout(true);
+  }
+  async _queryLayout(retry) {
+    this._cancelLayout();
+    if (this.closed) return null;
+    const seq = this.allocSeq();
+    const snap = { seq, nodes: [], retry };
+    this.pendingLayout = snap;
+    const frame = encodeFrame(MSG.QUERY_LAYOUT, seq, null, 8);
+    const sent = await this._writeRaw(encodeCobsCrc16(frame), () => this.pendingLayout === snap);
+    // A loopback adapter can deliver the entire reply inside writeBytes.
+    if (this.pendingLayout === snap) {
+      if (sent) this._watchLayout(snap);
+      else this._cancelLayout();
+    }
+    return sent ? seq : null;
   }
   queryModels() {
     return this.sendMessage(MSG.QUERY_MODELS, null, 8);

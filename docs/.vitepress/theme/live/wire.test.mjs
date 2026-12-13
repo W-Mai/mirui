@@ -227,3 +227,117 @@ test('invalid or stalled chunk offsets abort without skipping bytes or committin
     await client.close();
   }
 });
+
+function layoutFixture() {
+  const sent = [];
+  const events = [];
+  let notifyRetry, notifyTimeout;
+  const retry = new Promise((resolve) => { notifyRetry = resolve; });
+  const timeout = new Promise((resolve) => { notifyTimeout = resolve; });
+  const client = new LiveWireClient({
+    writeBytes: async (bytes) => {
+      if (bytes.length === 1) return;
+      const r = new WireReader(decodeCobsCrc16(bytes.subarray(0, -1)));
+      const type = r.u8();
+      const seq = r.u16();
+      if (type !== MSG.QUERY_LAYOUT) return;
+      sent.push(seq);
+      if (sent.length === 2) notifyRetry();
+    },
+    close: async () => {},
+  }, (event) => {
+    events.push(event);
+    if (event.type === 'layout_error') notifyTimeout();
+  });
+  client.ackTimeoutMs = 15;
+  function page(seq, offset, total, ids, width = 128, count = ids.length) {
+    client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.LAYOUT_SNAPSHOT, seq, (w) => {
+      w.u16(width);
+      w.u16(128);
+      w.u16(total);
+      w.u16(offset);
+      w.u8(count);
+      for (const id of ids) {
+        w.u32(id);
+        w.u32(0);
+        w.rect({ x: 0, y: 0, w: 60, h: 20 });
+        w.u32(0);
+        w.u8(1);
+      }
+    })));
+  }
+  return { client, sent, events, page, retry, timeout };
+}
+
+test('a lost layout page retries only the query and discards delayed pages from the first snapshot', async () => {
+  const { client, sent, events, page, retry } = layoutFixture();
+  const first = await client.queryLayout();
+  page(first, 0, 2, [10]);
+  await retry;
+  assert.equal(sent.length, 2);
+  const second = sent[1];
+  assert.notEqual(second, first);
+  page(first, 1, 2, [11]);
+  page(second, 0, 2, [20]);
+  page(first, 0, 0, []);
+  page(second, 1, 2, [21]);
+  assert.deepEqual(events.map((e) => e.nodes.map((n) => n.entity_id)), [[20, 21]]);
+  await client.close();
+});
+
+test('invalid layout sizes and delayed empty snapshots cannot replace a fresh query', async () => {
+  const { client, sent, events, page } = layoutFixture();
+  const old = await client.queryLayout();
+  const seq = await client.queryLayout();
+  page(old, 0, 0, []);
+  page(seq, 0, 1, [1], 128, 2);
+  page(seq, 0, 1, [2, 3]);
+  page(seq, 0, 2, [4]);
+  page(seq, 1, 2, [5], 240);
+  page(seq, 1, 3, [6]);
+  assert.equal(events.length, 0);
+  page(seq, 1, 2, [7]);
+  page(seq, 0, 0, []);
+  assert.deepEqual(events[0].nodes.map((n) => n.entity_id), [4, 7]);
+  const empty = await client.queryLayout();
+  page(empty, 0, 0, []);
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[1].nodes, []);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(sent.length, 3);
+  await client.close();
+});
+
+test('layout timeouts stop after one retry and session changes cancel pending work', async () => {
+  const { client, sent, events, page, timeout } = layoutFixture();
+  await client.queryLayout();
+  await timeout;
+  assert.equal(sent.length, 2);
+  assert.deepEqual(events.map((e) => e.type), ['layout_error']);
+  const prev = await client.queryLayout();
+  await assert.rejects(client.hello(5), /timeout/);
+  page(prev, 0, 1, [7]);
+  await client.queryLayout();
+  await client.close();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(sent.length, 4);
+  assert.equal(events.length, 1);
+});
+
+test('installing a module cancels the previous layout even before the next query', async () => {
+  const { client, sent, events, page } = layoutFixture();
+  const seq = await client.queryLayout();
+  page(seq, 0, 2, [10]);
+  client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.MODULE_STATUS, 7, (w) => {
+    w.bool(true);
+    w.u16(1);
+    w.u32(16384);
+    w.u8(1);
+    w.strU8('ready');
+  })));
+  page(seq, 1, 2, [11]);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(events.map((e) => e.type), ['module_status']);
+  assert.equal(sent.length, 1);
+  await client.close();
+});
