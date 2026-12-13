@@ -712,6 +712,67 @@ fn coincident_edges_preserve_winding_order_at_fractional_boundaries() {
 }
 
 #[test]
+fn dense_scanlines_reuse_crossing_storage_and_match_stable_path_order() {
+    let mut seed = 0xfe1234bc_u32;
+    let mut acc = Vec::with_capacity(8);
+    let mut crossings = Vec::new();
+    for n in [
+        1,
+        2,
+        15,
+        16,
+        17,
+        31,
+        32,
+        33,
+        127,
+        511,
+        512,
+        513,
+        1025,
+        MAX_SEG_CAP,
+    ] {
+        let mut segments = Vec::with_capacity(n);
+        let mut ordered = Vec::with_capacity(n);
+        for _ in 0..n {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let x = Fixed::from_bits(((seed >> 24) % 19) as i32 * 23_441);
+            let (y1, y2, winding) = if seed & 256 == 0 {
+                (Fixed::ZERO, Fixed::ONE, 1)
+            } else {
+                (Fixed::ONE, Fixed::ZERO, -1)
+            };
+            segments.push(LineSeg {
+                p1: Point { x, y: y1 },
+                p2: Point { x, y: y2 },
+            });
+            ordered.push((x, winding));
+        }
+        ordered.sort_by_key(|item| item.0);
+        let mut draw = |rule| {
+            scanline_fill(
+                &segments,
+                0,
+                0,
+                8,
+                1,
+                rule,
+                &mut acc,
+                &mut crossings,
+                |_, _, _| {},
+            );
+        };
+        draw(FillRule::NonZero);
+        let allocations = crate::test_support::tracked_allocations(|| {
+            draw(FillRule::EvenOdd);
+            draw(FillRule::NonZero);
+        });
+        assert_eq!(crossings, ordered, "crossings={n}");
+        assert_eq!(allocations, 0, "crossings={n}");
+    }
+}
+
+#[test]
 fn row_emission_borrows_scratch_and_preserves_disconnected_fractional_spans() {
     let mut segments = rect_segs(-2, 0, 0, 3, false);
     segments.extend(rect_segs(2, 0, 4, 3, false));

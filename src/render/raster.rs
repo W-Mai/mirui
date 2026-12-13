@@ -426,8 +426,10 @@ const SUB_SCANLINES: i32 = 4;
 
 /// Coverage-based fill rasterizer with 4 sub-scanlines per pixel row.
 /// Emits `cov ∈ [0, 1]` per pixel under the chosen [`FillRule`].
-/// `acc` and `crossings` are caller-owned scratch buffers, reused
-/// across calls so a tight fill loop doesn't allocate per draw.
+/// Both scratch buffers retain capacity between fills. To avoid growth,
+/// reserve the row width in `acc` and the maximum number of crossings in
+/// `crossings`. For more than 512 crossings, allow an extra half that many
+/// entries for merging unordered runs. Smaller runs use stack storage.
 #[allow(clippy::too_many_arguments)]
 pub fn scanline_fill(
     segs: &[LineSeg],
@@ -524,7 +526,7 @@ fn accumulate_row(
             crossings.push((x_cross, winding));
         }
 
-        crossings.sort_by_key(|x| x.0);
+        sort_crossings(crossings);
 
         match rule {
             FillRule::EvenOdd => {
@@ -555,6 +557,94 @@ fn accumulate_row(
                     }
                 }
             }
+        }
+    }
+}
+
+// Equal x coordinates retain path order: the non-zero winding walk
+// rounds the coverage of each fractional span separately.
+fn sort_crossings(xs: &mut Vec<(Fixed, i8)>) {
+    let len = xs.len();
+    if len <= INSERTION_LIMIT {
+        insertion_sort(xs);
+        return;
+    }
+    if xs.is_sorted_by_key(|v| v.0) {
+        return;
+    }
+    if xs.windows(2).all(|p| p[0].0 > p[1].0) {
+        xs.reverse();
+    } else if len <= STACK_RUN * 2 {
+        sort_with_stack(xs);
+    } else {
+        // Reuse the tail on subsequent rows. Grow by a size class so a
+        // gradually widening fill does not reallocate once per crossing.
+        let needed = len + len / 2;
+        if xs.capacity() < needed {
+            let run = len.next_power_of_two();
+            xs.reserve_exact(run + run / 2 - len);
+        }
+        xs.resize(needed, (Fixed::ZERO, 0));
+        let (items, temp) = xs.split_at_mut(len);
+        merge_sort(items, temp);
+        xs.truncate(len);
+    }
+}
+
+const INSERTION_LIMIT: usize = 16;
+const STACK_RUN: usize = 256;
+
+// The common case fits in insertion sort, with no row-sized stack frame.
+#[inline(never)]
+fn sort_with_stack(xs: &mut [(Fixed, i8)]) {
+    merge_sort(xs, &mut [(Fixed::ZERO, 0); STACK_RUN]);
+}
+
+fn insertion_sort(xs: &mut [(Fixed, i8)]) {
+    for i in 1..xs.len() {
+        let item = xs[i];
+        let mut j = i;
+        while j != 0 && item.0 < xs[j - 1].0 {
+            xs[j] = xs[j - 1];
+            j -= 1;
+        }
+        xs[j] = item;
+    }
+}
+
+fn merge_sort(xs: &mut [(Fixed, i8)], scratch: &mut [(Fixed, i8)]) {
+    if xs.len() <= INSERTION_LIMIT {
+        insertion_sort(xs);
+        return;
+    }
+
+    let mid = xs.len() / 2;
+    let (left, right) = xs.split_at_mut(mid);
+    merge_sort(left, scratch);
+    merge_sort(right, scratch);
+    if left[mid - 1].0 <= right[0].0 {
+        return;
+    }
+
+    // Only the left run needs copying. The read cursor on the right can
+    // never trail the output cursor while any left items remain.
+    let mut left = &mut scratch[..mid];
+    left.copy_from_slice(&xs[..mid]);
+    let mut read = mid;
+    for write in 0..xs.len() {
+        if left.is_empty() {
+            break;
+        }
+        if read == xs.len() {
+            xs[write..].copy_from_slice(left);
+            break;
+        }
+        if left[0].0 <= xs[read].0 {
+            xs[write] = left[0];
+            left = &mut left[1..];
+        } else {
+            xs[write] = xs[read];
+            read += 1;
         }
     }
 }
