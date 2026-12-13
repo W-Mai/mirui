@@ -23,7 +23,8 @@ pub mod sim;
 pub(crate) mod view_attach;
 pub(crate) mod view_input;
 
-pub use capacity::EventCapacity;
+pub use capacity::{EventCapacity, EventCapacityError};
+pub use notification::NotificationError;
 
 use crate::ecs::{Entity, World};
 use crate::types::Fixed;

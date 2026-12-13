@@ -290,8 +290,10 @@ fn request_view_rejects_duplicate_types_before_installing_any_hooks() {
         ),
         Err(RuntimeInstallError::DuplicateRequest { .. })
     ));
-    crate::input::event::runtime::configure(&mut world, crate::input::event::EventCapacity::new())
-        .unwrap();
+    let prepared =
+        crate::input::event::view_input::prepare_inputs(&mut world, (choose::callback(),)).unwrap();
+    assert!(prepared.hooks.is_empty());
+    assert_eq!(prepared.requests.len(), 1);
 }
 
 #[test]

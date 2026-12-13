@@ -2,6 +2,7 @@ use mirui::core::reactive::flush_signal_dirty;
 use mirui::ecs::SystemScheduler;
 use mirui::input::event::scroll::ScrollOffset;
 use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Rect;
 use mirui::ui::widgets::lazy_list::{CreateCell, lazy_list_system};
 use mirui::ui::widgets::{LazyList, ListItem, Text};
@@ -217,11 +218,14 @@ fn rejected_commands(_event: event!(CreateCell), commands: commands!()) -> Entit
 
 #[test]
 fn failed_command_submission_discards_the_new_cell() {
-    let mut app = App::headless(200, 200);
-    app.with_event_capacity(
-        EventCapacity::new()
-            .commands(CommandCapacity::new().insert::<mirui::ui::widgets::TextEditing>(4)),
-    );
+    let mut app = App::builder(FramebufSurface::headless(200, 200))
+        .with_config(
+            AppConfig::default().with_event_capacity(
+                EventCapacity::new()
+                    .commands(CommandCapacity::new().insert::<mirui::ui::widgets::TextEditing>(4)),
+            ),
+        )
+        .build();
     let mut scheduler = SystemScheduler::new();
     scheduler.add(lazy_list_system::system());
     app.add_resource(7_u32);

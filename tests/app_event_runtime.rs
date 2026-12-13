@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use mirui::app::plugin::Plugin;
 use mirui::app::plugins::AutoSuspendPlugin;
-use mirui::app::{App, RendererFactory};
+use mirui::app::{App, AppConfig, RendererFactory};
 use mirui::core::cache::InspectCaches;
 use mirui::ecs::World;
 use mirui::input::event::contract::Event;
@@ -389,8 +389,12 @@ fn safe_area_changed(
 
 #[test]
 fn surface_geometry_publishes_before_input_without_business_capacity_or_duplicate_notices() {
-    let mut app = app([]);
-    app.with_event_capacity(mirui::input::event::EventCapacity::new());
+    let mut app = App::builder(QueuedSurface::new([]))
+        .with_config(
+            AppConfig::default().with_event_capacity(mirui::input::event::EventCapacity::new()),
+        )
+        .build();
+    app.add_plugin(TraceHooks);
     app.on_event(ViewportChanged::EVENT, viewport_changed::callback())
         .on_event(SafeAreaChanged::EVENT, safe_area_changed::callback())
         .on_event(Key::EVENT, key::callback());
@@ -466,8 +470,12 @@ fn host_visibility(event: event!(HostVisibilityChanged), trace: res!(mut Trace))
 
 #[test]
 fn host_state_is_ordered_deduplicated_and_independent_of_suspension() {
-    let mut app = app([]);
-    app.with_event_capacity(mirui::input::event::EventCapacity::new());
+    let mut app = App::builder(QueuedSurface::new([]))
+        .with_config(
+            AppConfig::default().with_event_capacity(mirui::input::event::EventCapacity::new()),
+        )
+        .build();
+    app.add_plugin(TraceHooks);
     app.add_plugin(AutoSuspendPlugin);
     app.on_event(HostFocusChanged::EVENT, host_focus::callback())
         .on_event(HostVisibilityChanged::EVENT, host_visibility::callback())

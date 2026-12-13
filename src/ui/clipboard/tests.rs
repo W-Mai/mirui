@@ -1,6 +1,7 @@
 use super::*;
 use crate::input::event::gesture::GestureEvent;
 use crate::prelude::*;
+use crate::surface::framebuf::FramebufSurface;
 use crate::ui::widgets::{TextEditing, TextInput, TextSelection};
 use alloc::{string::String, vec::Vec};
 
@@ -344,10 +345,11 @@ fn cloned_builders_keep_their_reserved_storage() {
 
 #[test]
 fn platform_writes_do_not_require_notification_storage_or_a_flush_budget() {
-    let mut app = App::headless(32, 32);
-    app.with_event_capacity(
-        crate::app::EventCapacity::new().commands(CommandCapacity::new().clipboard(1)),
-    );
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_event_capacity(
+            crate::app::EventCapacity::new().commands(CommandCapacity::new().clipboard(1)),
+        ))
+        .build();
     let root = app.spawn_root().id();
     let node = app.compose(root, |cx| {
         ui! {

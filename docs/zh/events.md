@@ -182,20 +182,21 @@ Gallery 中的 Atlas Restoration、Echo Walker、Pocket Post、Twin Beacons 与 
 
 自动预设仅在安装确实需要时才准备存储：仅用直接输入与模型回调而不带 `commands!()` 的应用不分配业务通知存储或命令队列；带 `commands!()` 的延迟回调会顺带准备通知存储。通知缓冲由 `App` 共享，每个延迟回调拥有各自独立的可复用命令队列（命令配额按单次回调调用计，而非整帧累加）。
 
-`EventCapacity::default()` 选用上述预设；`EventCapacity::new()` 从空白声明开始（不继承预设）。若应用需要更大载荷、更长通知链或批量命令，请在安装首个回调前调用 `App::with_event_capacity`：
+`EventCapacity::default()` 选用上述预设，`EventCapacity::new()` 从空白声明开始。若应用需要更大载荷、更长通知链或批量命令，构造应用时用 `AppConfig::with_event_capacity` 指定容量。prelude 已导出这两个类型。
 
 ```rust,ignore
-app.with_event_capacity(
-    EventCapacity::new()
-        .notifications::<PadHit>(MAX_PENDING_HITS)
-        .commands(CommandCapacity::new().emit::<PadHit>(MAX_HITS_PER_CALLBACK))
-        .flush_limit(MAX_DELIVERIES),
-);
+let events = EventCapacity::new()
+    .notifications::<PadHit>(MAX_PENDING_HITS)
+    .commands(CommandCapacity::new().emit::<PadHit>(MAX_HITS_PER_CALLBACK))
+    .flush_limit(MAX_DELIVERIES);
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_event_capacity(events))
+    .try_build()?;
 ```
 
 显式通知数量描述的是所有待决载荷的合计存储空间而非按类型拆分的独立配额；非零通知声明必须同时指定显式 `flush_limit`，未声明的通知或命令存储不会继承预设，显式声明 `0` 表示不为该操作提供存储。
 
-第一个成功安装的回调会冻结容量配置：重复应用相同配置为空操作，非法或不同配置会记录警告并保留已安装配置，被拒绑定记录警告并跳过。派发期绝不扩容已备缓冲；运行期提交与刷新错误在内部保留结构化错误并由 `App` 记录日志，已完成的数据修改不回滚、失败工作不自动重试，中断的通知刷新会丢弃剩余通知与回调写入。
+容量在构造后保持不变。若声明无效，`try_build()` 返回 `AppConfigError::Event`，`build()` 会 panic。超出已设容量的回调绑定会被跳过并记录警告。派发期绝不扩容已备缓冲；运行期提交与刷新错误在内部保留结构化错误并由 `App` 记录日志，已完成的数据修改不回滚、失败工作不自动重试，中断的通知刷新会丢弃剩余通知与回调写入。
 
 `App` 通知监听器会独立于业务存储额外预留 1 条记录及按最大已注册 `App` 事件定尺寸的载荷槽位，业务通知不能借用该槽位。监听器与路由暂存区按实际安装数量在结构边界准备好，稳定派发零增长。
 

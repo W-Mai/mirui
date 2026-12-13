@@ -2,7 +2,6 @@
 
 use alloc::rc::Rc;
 use core::any::{TypeId, type_name};
-use core::cell::Cell;
 use core::mem::{align_of, size_of};
 
 use crate::ecs::world::WorldId;
@@ -33,30 +32,10 @@ use super::notification::{NotificationError, NotificationFlushError};
 use super::press::{PressCancelReason, PressCancelled, PressObserver, Pressed, Released};
 use super::scroll::{ScrollChanged, ScrollEnded, ScrollStarted, notification::ScrollObservers};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Configuration {
-    Open(EventLimits),
-    Frozen(EventLimits),
-}
-
-impl Configuration {
-    fn limits(self) -> EventLimits {
-        match self {
-            Self::Open(limits) | Self::Frozen(limits) => limits,
-        }
-    }
-
-    fn freeze(self) -> Self {
-        match self {
-            Self::Open(limits) | Self::Frozen(limits) => Self::Frozen(limits),
-        }
-    }
-}
-
 struct EventRuntime {
     owner: WorldId,
     listeners: EventListeners,
-    configuration: Cell<Configuration>,
+    limits: EventLimits,
     sizes: SizeObservers,
     focus: FocusObserver,
     hover: HoverObservers,
@@ -137,7 +116,7 @@ impl EventRuntime {
         uses_commands: bool,
         app_slot: bool,
     ) -> Result<(), RuntimeInstallError> {
-        let limits = self.configuration.get().limits();
+        let limits = self.limits;
         let is_business = TypeId::of::<E::Route>() == TypeId::of::<EntityNotification>();
         if is_business && let Some(capacity) = limits.notifications {
             let error = if capacity.records == 0 {
@@ -218,6 +197,15 @@ pub(crate) fn initialize(world: &mut World) {
     if world.resource::<Rc<EventRuntime>>().is_some() {
         return;
     }
+    install_limits(
+        world,
+        EventCapacity::default()
+            .resolve()
+            .expect("valid UI event preset"),
+    );
+}
+
+fn install_limits(world: &mut World, limits: EventLimits) {
     let listeners = EventListeners::new(world);
     world.insert_resource(Rc::new(EventRuntime {
         owner: world.id(),
@@ -227,11 +215,7 @@ pub(crate) fn initialize(world: &mut World) {
         hover: HoverObservers::default(),
         press: PressObserver::default(),
         scroll: ScrollObservers::default(),
-        configuration: Cell::new(Configuration::Open(
-            EventCapacity::default()
-                .resolve()
-                .expect("valid UI event preset"),
-        )),
+        limits,
     }));
     world.set_callback_observer(observe_interaction);
 }
@@ -362,9 +346,8 @@ where
     initialize(world);
     let runtime = runtime(world).expect("initialized event runtime");
     runtime.check_owner(world)?;
-    let configuration = runtime.configuration.get();
     let capacity = callback
-        .command_capacity(configuration.limits().commands)
+        .command_capacity(runtime.limits.commands)
         .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
     let callback = callback
         .prepare(world, capacity)
@@ -375,7 +358,6 @@ where
             callback.invoke(world, event, target)
         })),
     );
-    runtime.configuration.set(configuration.freeze());
     Ok(())
 }
 
@@ -390,9 +372,8 @@ where
     initialize(world);
     let runtime = runtime(world).expect("initialized event runtime");
     runtime.check_owner(world)?;
-    let configuration = runtime.configuration.get();
     let capacity = callback
-        .command_capacity(configuration.limits().commands)
+        .command_capacity(runtime.limits.commands)
         .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
     let app_slot = runtime.listeners.has_app_notifications(world)?;
     runtime.prepare_notifications::<E>(world, callback.uses_commands(), app_slot)?;
@@ -402,20 +383,8 @@ where
     Ok(callback)
 }
 
-pub(crate) fn freeze_shared_callbacks(world: &World) {
-    if let Some(runtime) = runtime(world) {
-        runtime
-            .configuration
-            .set(runtime.configuration.get().freeze());
-    }
-}
-
 pub(crate) fn delivery_limits(world: &World) -> EventLimits {
-    runtime(world)
-        .expect("initialized event runtime")
-        .configuration
-        .get()
-        .limits()
+    runtime(world).expect("initialized event runtime").limits
 }
 
 pub(crate) fn input_notice<E>(
@@ -462,35 +431,32 @@ where
         .run(world)
 }
 
-pub(crate) fn configure(
+pub(crate) fn initialize_configured(
     world: &mut World,
-    capacity: EventCapacity,
+    limits: EventLimits,
 ) -> Result<(), EventCapacityError> {
-    initialize(world);
-    let runtime = runtime(world).expect("App event runtime is initialized");
-    if runtime.owner != world.id() {
-        return Err(EventCapacityError::ForeignOwner);
-    }
-    let limits = capacity.resolve()?;
-    let configuration = runtime.configuration.get();
-    if let Configuration::Frozen(_) = configuration {
-        return if configuration.limits() == limits {
+    if let Some(runtime) = runtime(world) {
+        if runtime.owner != world.id() {
+            return Err(EventCapacityError::ForeignOwner);
+        }
+        return if runtime.limits == limits {
             Ok(())
         } else {
             Err(EventCapacityError::FrozenConfiguration)
         };
     }
-    let app_slot = runtime
-        .listeners
-        .has_app_notifications(world)
-        .map_err(|error| match error {
-            ListenerError::ForeignOwner => EventCapacityError::ForeignOwner,
-            _ => EventCapacityError::Busy,
-        })?;
-    prepare_runtime_notifications(world, limits.notifications, app_slot)
+    prepare_runtime_notifications(world, limits.notifications, false)
         .map_err(EventCapacityError::Storage)?;
-    runtime.configuration.set(Configuration::Open(limits));
+    install_limits(world, limits);
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn configure(
+    world: &mut World,
+    capacity: EventCapacity,
+) -> Result<(), EventCapacityError> {
+    initialize_configured(world, capacity.resolve()?)
 }
 
 pub(crate) fn install_app<E>(
@@ -507,8 +473,7 @@ where
     initialize(world);
     let runtime = runtime(world).expect("App event runtime is initialized");
     runtime.check_owner(world)?;
-    let configuration = runtime.configuration.get();
-    let limits = configuration.limits();
+    let limits = runtime.limits;
     let commands = callback
         .command_capacity(limits.commands)
         .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
@@ -527,7 +492,6 @@ where
         callback,
         commands,
     )?;
-    runtime.configuration.set(configuration.freeze());
     Ok(id)
 }
 
@@ -579,8 +543,7 @@ where
     initialize(world);
     let runtime = runtime(world).expect("App event runtime is initialized");
     runtime.check_owner(world)?;
-    let configuration = runtime.configuration.get();
-    let limits = configuration.limits();
+    let limits = runtime.limits;
     let commands = callback
         .command_capacity(limits.commands)
         .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
@@ -631,7 +594,6 @@ where
     if TypeId::of::<E::Route>() == TypeId::of::<EntityBubble>() {
         world.insert(entity, crate::ui::HitTarget);
     }
-    runtime.configuration.set(configuration.freeze());
     Ok(())
 }
 
@@ -668,13 +630,7 @@ impl SizeChangeBatch {
             }
         }
         if self.changed {
-            let limit = self
-                .runtime
-                .configuration
-                .get()
-                .limits()
-                .flush_limit
-                .unwrap_or(0);
+            let limit = self.runtime.limits.flush_limit.unwrap_or(0);
             before_dispatch(world);
             if let Err(error) = self.runtime.flush(world, limit, before_dispatch) {
                 crate::warn!(target: "mirui::layout", "size callback notifications skipped: {:?}", error);
@@ -837,12 +793,7 @@ pub(crate) fn flush(
 ) -> Result<usize, RuntimeRunError> {
     match runtime(world) {
         Some(runtime) => {
-            let limit = runtime
-                .configuration
-                .get()
-                .limits()
-                .flush_limit
-                .unwrap_or(0);
+            let limit = runtime.limits.flush_limit.unwrap_or(0);
             runtime.flush(world, limit, before_dispatch)
         }
         None => Ok(0),
@@ -858,12 +809,7 @@ pub(crate) fn notify_app<E: AppNotice>(
         return Ok(0);
     };
     runtime.check_owner(world)?;
-    let limit = runtime
-        .configuration
-        .get()
-        .limits()
-        .flush_limit
-        .unwrap_or(0);
+    let limit = runtime.limits.flush_limit.unwrap_or(0);
     if !runtime.listeners.has_app_listener::<E>(world)? {
         return runtime.flush(world, limit, before_dispatch);
     }

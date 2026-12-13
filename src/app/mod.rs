@@ -40,7 +40,7 @@ use crate::ui::render_system;
 use crate::ui::view::{View, ViewRegistry};
 use crate::ui::{Theme, ThemeCatalog, ThemeError, ThemeSource};
 
-pub use crate::input::event::EventCapacity;
+pub use crate::input::event::{EventCapacity, EventCapacityError};
 pub use crate::render::factory::{RendererFactory, SwRendererFactory};
 
 #[derive(Default)]
@@ -336,16 +336,6 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         u8::from(self.host_focus == Some(false))
             | (u8::from(self.host_visibility == Some(false)) << 1)
             | (u8::from(self.suspended) << 2)
-    }
-
-    /// Override the bounded UI event preset before installing callbacks. Invalid changes log a warning and retain the installed configuration.
-    ///
-    /// Ordinary callbacks use [`EventCapacity::default`] automatically. Supply an explicit declaration for larger payloads, operation batches, or smaller limits; dispatch never expands these capacities.
-    pub fn with_event_capacity(&mut self, capacity: EventCapacity) -> &mut Self {
-        if let Err(error) = crate::input::event::runtime::configure(&mut self.world, capacity) {
-            crate::warn!(target: "mirui::event::install", "event capacity ignored: {:?}", error);
-        }
-        self
     }
 
     /// Install an App lifecycle or input-fallback callback in declaration order. Rejected bindings log a warning without failing application construction.

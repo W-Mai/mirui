@@ -424,12 +424,12 @@ fn app_payload_reservation_preserves_business_limits_alignment_fifo_and_hot_stor
 
 #[test]
 fn default_emit_checks_subscriptions_at_commit_and_does_not_replay_skipped_events() {
-    use crate::input::event::{EventCapacity, runtime};
+    use crate::input::event::runtime;
     let mut world = World::new();
     world.insert_resource(Trace::default());
     let node = world.spawn(Pad { strength: 0 });
     let other = world.spawn(Pad { strength: 0 });
-    runtime::configure(&mut world, EventCapacity::new()).unwrap();
+    runtime::initialize(&mut world);
     let mut queue = CommandQueue::bounded(command_capacity::<Hit>(1)).unwrap();
     assert_eq!(
         tracked_allocations(|| {
@@ -441,11 +441,6 @@ fn default_emit_checks_subscriptions_at_commit_and_does_not_replay_skipped_event
         0
     );
     assert!(world.resource::<Rc<PendingNotifications>>().is_none());
-    runtime::configure(
-        &mut world,
-        EventCapacity::new().notifications::<Hit>(1).flush_limit(1),
-    )
-    .unwrap();
     runtime::install_entity(
         &mut world,
         other,

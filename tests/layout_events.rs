@@ -1,4 +1,5 @@
 use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Viewport;
 use mirui::ui::widgets::Button;
 use mirui::ui::{ComputedRect, Hidden, HitTarget, InteractionFeedback, Style};
@@ -89,8 +90,9 @@ fn size_delivery_can_mount_another_observed_node_in_the_same_layout_settle() {
 
 #[test]
 fn all_callback_forms_settle_model_properties_without_business_capacity_or_hit_targets() {
-    let mut app = App::headless(240, 300);
-    app.with_event_capacity(EventCapacity::new());
+    let mut app = App::builder(FramebufSurface::headless(240, 300))
+        .with_config(AppConfig::default().with_event_capacity(EventCapacity::new()))
+        .build();
     let sizes = app
         .add_model(Sizes {
             width: Fixed::ZERO,
@@ -162,9 +164,10 @@ fn trace_size(change: event!(SizeChanged), trace: res!(mut Trace)) {
 
 #[test]
 fn size_storage_scales_with_observers_and_ignores_hidden_and_retired_nodes() {
-    let mut app = App::headless(200, 200);
-    app.with_event_capacity(EventCapacity::new())
-        .add_resource(Trace::default());
+    let mut app = App::builder(FramebufSurface::headless(200, 200))
+        .with_config(AppConfig::default().with_event_capacity(EventCapacity::new()))
+        .build();
+    app.add_resource(Trace::default());
     let root = app.spawn_root().id();
     let nodes = app.compose(root, |cx| {
         let mut nodes = Vec::new();

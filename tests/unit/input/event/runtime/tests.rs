@@ -46,9 +46,14 @@ fn started(trace: res!(mut Trace)) {
     trace.push(99);
 }
 
-fn world() -> World {
+fn unconfigured_world() -> World {
     let mut world = World::new();
     world.insert_resource(Trace::default());
+    world
+}
+
+fn world() -> World {
+    let mut world = unconfigured_world();
     initialize(&mut world);
     world
 }
@@ -294,8 +299,8 @@ fn gesture_stale_generations_stop_at_the_live_prefix_without_following_reused_no
 }
 
 #[test]
-fn first_successful_binding_freezes_configuration_but_failed_binding_does_not() {
-    let mut world = world();
+fn event_limits_remain_fixed_across_failed_and_successful_bindings() {
+    let mut world = unconfigured_world();
     configure(&mut world, EventCapacity::new()).unwrap();
     let target = world.spawn(Marker(0));
     assert_eq!(
@@ -303,6 +308,12 @@ fn first_successful_binding_freezes_configuration_but_failed_binding_does_not() 
         Err(RuntimeInstallError::MissingCommandCapacity)
     );
     let capacity = EventCapacity::new().commands(CommandCapacity::new().insert::<Marker>(1));
+    assert_eq!(
+        configure(&mut world, capacity),
+        Err(EventCapacityError::FrozenConfiguration)
+    );
+    let mut world = unconfigured_world();
+    let target = world.spawn(Marker(0));
     configure(&mut world, capacity).unwrap();
     install_app(&mut world, Key::EVENT, deferred::callback(target)).unwrap();
     assert_eq!(
@@ -639,13 +650,7 @@ fn default_commands_install_without_configuration_and_reuse_bounded_storage() {
         }),
         0
     );
-    let capacity = runtime(&world)
-        .unwrap()
-        .configuration
-        .get()
-        .limits()
-        .commands
-        .unwrap();
+    let capacity = runtime(&world).unwrap().limits.commands.unwrap();
     let mut queue = crate::ecs::commands::CommandQueue::bounded(capacity).unwrap();
     assert_eq!(
         tracked_allocations(|| {
@@ -669,7 +674,7 @@ fn default_commands_install_without_configuration_and_reuse_bounded_storage() {
 
 #[test]
 fn explicit_small_notification_capacity_is_not_replaced_by_preset() {
-    let mut world = world();
+    let mut world = unconfigured_world();
     let target = world.spawn(Pad);
     configure(
         &mut world,
@@ -797,6 +802,8 @@ fn oversized_payloads_fail_before_freezing_and_explicit_layout_allows_installati
         })
     );
     assert!(!has_business_storage(&world));
+    let mut world = unconfigured_world();
+    let target = world.spawn(Pad);
     configure(
         &mut world,
         EventCapacity::new()
@@ -843,7 +850,7 @@ fn oversized_payloads_fail_before_freezing_and_explicit_layout_allows_installati
 
 #[test]
 fn app_notice_joins_pending_business_notifications_in_the_same_fifo() {
-    let mut world = world();
+    let mut world = unconfigured_world();
     let target = world.spawn(Pad);
     configure(
         &mut world,
@@ -875,16 +882,16 @@ fn app_notice_joins_pending_business_notifications_in_the_same_fifo() {
 
 #[test]
 fn invalid_configuration_and_foreign_owner_do_not_change_live_configuration() {
-    let mut world = world();
+    let mut world = unconfigured_world();
     let capacity = EventCapacity::new().commands(CommandCapacity::new().insert::<Marker>(1));
     configure(&mut world, capacity).unwrap();
     let runtime = runtime(&world).unwrap();
-    let previous = runtime.configuration.get();
+    let previous = runtime.limits;
     assert_eq!(
         configure(&mut world, EventCapacity::new().notifications::<Hit>(1)),
         Err(EventCapacityError::MissingFlushLimit)
     );
-    assert_eq!(runtime.configuration.get(), previous);
+    assert_eq!(runtime.limits, previous);
     let mut other = World::new();
     other.insert_resource(runtime.clone());
     assert_eq!(
@@ -892,5 +899,5 @@ fn invalid_configuration_and_foreign_owner_do_not_change_live_configuration() {
         Err(EventCapacityError::ForeignOwner)
     );
     assert_eq!(prepare(&other), Err(ListenerError::ForeignOwner));
-    assert_eq!(runtime.configuration.get(), previous);
+    assert_eq!(runtime.limits, previous);
 }

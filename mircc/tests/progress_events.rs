@@ -1,7 +1,8 @@
 use mircc::Compiler;
-use mirui::app::App;
+use mirui::app::{App, AppConfig};
 use mirui::input::event::gesture::GestureEvent;
 use mirui::prelude::{EventCapacity, Fixed};
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::widgets::progress_bar::ValueChanged;
 use mirui::ui::{ComputedRect, IdMap};
 use mirvm::{MirvmAppExt, Module, Val, VmRuntime};
@@ -43,9 +44,17 @@ const SOURCE: &str = r#"
 fn progress_bar_binds_value_changed() {
     let module =
         Module::from_mrvm(Compiler::new().compile_str(SOURCE).unwrap().mrvm_bytes).unwrap();
-    let mut app = App::headless(100, 8);
+    let mut app = App::builder(FramebufSurface::headless(100, 8))
+        .with_config(
+            AppConfig::default().with_event_capacity(
+                EventCapacity::new()
+                    .commands(mirui::ecs::CommandCapacity::new().emit::<ValueChanged>(1))
+                    .notifications::<ValueChanged>(1)
+                    .flush_limit(1),
+            ),
+        )
+        .build();
     app.with_default_systems();
-    app.with_event_capacity(EventCapacity::new().notifications::<ValueChanged>(1));
     let root = app.spawn_root().id();
     let id = app.load_module(&module).unwrap().id();
     let slot = app.module_model_slot(id, "Seen").unwrap();

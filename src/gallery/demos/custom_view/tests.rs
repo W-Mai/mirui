@@ -2,6 +2,7 @@ use super::view::diamond_render;
 use super::*;
 use crate::input::event::gesture::GestureEvent;
 use crate::prelude::*;
+use crate::surface::framebuf::FramebufSurface;
 use crate::ui::Children;
 
 #[test]
@@ -17,10 +18,11 @@ fn diamond_view_keeps_its_dispatch_contract() {
 
 #[test]
 fn build_widgets_smoke() {
-    let mut app = App::headless(64, 64);
-    app.with_event_capacity(
-        EventCapacity::new().commands(CommandCapacity::new().insert::<super::view::Diamond>(1)),
-    );
+    let mut app = App::builder(FramebufSurface::headless(64, 64))
+        .with_config(AppConfig::default().with_event_capacity(
+            EventCapacity::new().commands(CommandCapacity::new().insert::<super::view::Diamond>(1)),
+        ))
+        .build();
     app.with_widget(diamond_render::view());
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
@@ -38,10 +40,11 @@ fn diamond_geometry_stays_in_static_storage() {
 
 #[test]
 fn tap_cycles_diamond_color() {
-    let mut app = App::headless(64, 64);
-    app.with_event_capacity(
-        EventCapacity::new().commands(CommandCapacity::new().insert::<super::view::Diamond>(1)),
-    );
+    let mut app = App::builder(FramebufSurface::headless(64, 64))
+        .with_config(AppConfig::default().with_event_capacity(
+            EventCapacity::new().commands(CommandCapacity::new().insert::<super::view::Diamond>(1)),
+        ))
+        .build();
     app.with_widget(diamond_render::view());
     let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());

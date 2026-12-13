@@ -10,7 +10,7 @@ use crate::ui::view::ViewRegistry;
 
 use super::callback::{CallbackContext, EventCallback, PreparedEvent};
 use super::contract::{EntityEventSource, EntityRequest, Event, EventRoute, RequestError};
-use super::runtime::{RuntimeInstallError, freeze_shared_callbacks, prepare_shared_callback};
+use super::runtime::{RuntimeInstallError, prepare_shared_callback};
 use super::view_input::InputState;
 
 type Decision<E> = <<E as Event>::Route as EventRoute>::Decision;
@@ -130,7 +130,6 @@ where
     }
     let provider = prepare(world, callback)?;
     world.insert(target, provider);
-    freeze_shared_callbacks(world);
     Ok(())
 }
 

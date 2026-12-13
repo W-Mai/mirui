@@ -2,11 +2,15 @@ use super::composition::build_widgets;
 use super::state::{ACCENT, custom_theme, dark_with_accent, light_with_accent};
 use crate::input::event::gesture::GestureEvent;
 use crate::prelude::*;
+use crate::surface::framebuf::FramebufSurface;
 
 #[test]
 fn build_widgets_smoke() {
-    let mut app = App::headless(480, 320);
-    app.with_event_capacity(EventCapacity::new().commands(CommandCapacity::new().set_theme(1)));
+    let mut app = App::builder(FramebufSurface::headless(480, 320))
+        .with_config(AppConfig::default().with_event_capacity(
+            EventCapacity::new().commands(CommandCapacity::new().set_theme(1)),
+        ))
+        .build();
     app.set_theme(dark_with_accent()).unwrap();
     app.register_theme(light_with_accent());
     app.register_theme(custom_theme());
@@ -52,8 +56,11 @@ fn token_grid_stays_inside_landscape_and_portrait_viewports() {
     use crate::ui::render_system::try_update_layout;
 
     for (width, height) in [(480, 320), (320, 480)] {
-        let mut app = App::headless(width, height);
-        app.with_event_capacity(EventCapacity::new().commands(CommandCapacity::new().set_theme(1)));
+        let mut app = App::builder(FramebufSurface::headless(width, height))
+            .with_config(AppConfig::default().with_event_capacity(
+                EventCapacity::new().commands(CommandCapacity::new().set_theme(1)),
+            ))
+            .build();
         app.with_default_systems().with_theme(dark_with_accent());
         let root = app.spawn_root().id();
         app.compose(root, build_widgets());

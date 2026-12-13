@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
-use mirui::app::App;
+use mirui::app::{App, AppConfig};
 use mirui::ecs::{Component, Entity, World};
 use mirui::input::event::BubbleControl;
 use mirui::input::event::contract::Event;
@@ -13,6 +13,7 @@ use mirui::input::event::focus::{FocusChanged, FocusSelectors, Focusable};
 use mirui::input::event::gesture::{GestureEvent, Tap};
 use mirui::input::event::hover::{HoverChanged, HoverSelectors};
 use mirui::input::event::press::{PressCancelled, PressSelectors, Released};
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Fixed;
 use mirui::ui::widgets::switch::{Switch, Toggled};
 use mirui::{compose, event, model, ui};
@@ -376,8 +377,9 @@ fn event_capacity() -> mirui::app::EventCapacity {
 }
 
 fn fresh_app() -> (TestApp, Entity) {
-    let mut app = App::headless(32, 32);
-    app.with_event_capacity(event_capacity());
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .build();
     let root = app.spawn_root().id();
     (app, root)
 }
@@ -421,8 +423,9 @@ fn aliased_resources(writes: res!(mut CaptureWrites), snapshot: res!(CaptureWrit
 fn callback_values_accept_functions_and_preserve_descriptor_requirements() {
     let mut first = App::headless(32, 32);
     let foreign = first.add_model(EventCounter { value: 0 }).finish();
-    let mut app = App::headless(32, 32);
-    app.with_event_capacity(event_capacity());
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .build();
     app.add_resource(CaptureWrites::default());
     let local = app.add_model(EventCounter { value: 0 }).finish();
     let root = app.spawn_root().id();
@@ -477,8 +480,9 @@ fn callback_values_accept_functions_and_preserve_descriptor_requirements() {
     assert_eq!(default_budget.world.get::<Marker>(target), Some(&Marker(1)));
     assert_eq!(default_model.value(), 1);
 
-    let mut no_budget = App::headless(32, 32);
-    no_budget.with_event_capacity(mirui::app::EventCapacity::new());
+    let mut no_budget = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_event_capacity(mirui::app::EventCapacity::new()))
+        .build();
     let model = no_budget.add_model(EventCounter { value: 0 }).finish();
     let root = no_budget.spawn_root().id();
     no_budget.compose(root, |cx| {
@@ -594,8 +598,9 @@ fn warmed_event_commands_do_not_allocate() {
 fn foreign_registered_model_binding_is_skipped_without_blocking_local_bindings() {
     let mut first = App::headless(32, 32);
     let foreign = first.add_model(EventCounter { value: 0 }).finish();
-    let mut second = App::headless(32, 32);
-    second.with_event_capacity(event_capacity());
+    let mut second = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .build();
     let local = second.add_model(EventCounter { value: 0 }).finish();
     let target = second.spawn_root().id();
     second.world.insert(target, Marker(0));
@@ -666,8 +671,9 @@ fn ordinary_captures_preserve_value_semantics_and_model_access_guards() {
 
 #[test]
 fn warmed_model_event_and_commands_do_not_allocate() {
-    let mut app = App::headless(32, 32);
-    app.with_event_capacity(event_capacity());
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_event_capacity(event_capacity()))
+        .build();
     let root = app.spawn_root().id();
     let counter = app.add_model(EventCounter { value: 0 }).finish();
     app.compose(root, model_event(counter.clone()));
@@ -844,12 +850,15 @@ mod third_party_notifications {
             ]);
             flushes_on_flush.set(flushes_on_flush.get() + 1);
         });
-        let mut app = App::new(backend);
-        app.with_event_capacity(
-            EventCapacity::new()
-                .notifications::<PadHit>(1)
-                .flush_limit(1),
-        );
+        let mut app = App::builder(backend)
+            .with_config(
+                AppConfig::default().with_event_capacity(
+                    EventCapacity::new()
+                        .notifications::<PadHit>(1)
+                        .flush_limit(1),
+                ),
+            )
+            .build();
         app.with_widget(paint_pad::view());
         app.add_resource(PaintProbe(paints.clone()));
         let receipts = app

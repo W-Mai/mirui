@@ -96,3 +96,34 @@ fn building_defers_setup_and_constructs_only_the_selected_fonts() {
     assert_eq!(defaults, configured);
     assert!(supplied < defaults);
 }
+
+#[test]
+fn explicit_event_capacity_is_validated_before_allocating_resources() {
+    use mirui::app::{EventCapacity, EventCapacityError};
+    use mirui::ui::widgets::progress_bar::ValueChanged;
+
+    let events = EventCapacity::new().notifications::<ValueChanged>(1);
+    for (capacity, expected) in [
+        (events, EventCapacityError::MissingFlushLimit),
+        (
+            events.notifications::<ValueChanged>(usize::MAX),
+            EventCapacityError::SizeOverflow,
+        ),
+    ] {
+        let surface = FramebufSurface::headless(1, 1);
+        assert_eq!(
+            tracked_allocations(|| {
+                let result = App::builder(surface)
+                    .with_config(AppConfig::default().with_event_capacity(capacity))
+                    .try_build();
+                assert_eq!(result.err(), Some(AppConfigError::Event(expected)));
+            }),
+            0
+        );
+    }
+    let surface = FramebufSurface::headless(1, 1);
+    App::builder(surface)
+        .with_config(AppConfig::default().with_event_capacity(events.flush_limit(1)))
+        .try_build()
+        .unwrap();
+}

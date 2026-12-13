@@ -6,7 +6,7 @@ use crate::ui::UiScope;
 
 use super::callback::{EventCallback, NodeContext, PreparedEvent};
 use super::contract::{EntitySource, Event, Initialization};
-use super::runtime::{RuntimeInstallError, freeze_shared_callbacks, prepare_shared_callback};
+use super::runtime::{RuntimeInstallError, prepare_shared_callback};
 
 #[doc(hidden)]
 pub struct Initialize;
@@ -102,9 +102,7 @@ pub fn prepare_attach(
     world: &mut World,
     callback: EventCallback<Initialize, NodeContext>,
 ) -> Result<PreparedAttach, RuntimeInstallError> {
-    let prepared = prepare_shared_callback(world, callback)?;
-    freeze_shared_callbacks(world);
-    Ok(prepared)
+    prepare_shared_callback(world, callback)
 }
 
 #[cfg(test)]
@@ -172,14 +170,17 @@ mod tests {
     }
 
     #[test]
-    fn initialization_failure_does_not_freeze_configuration_or_retry_later() {
+    fn initialization_failure_cannot_replace_capacity_or_retry_later() {
         let mut world = World::new();
         runtime::configure(&mut world, EventCapacity::new()).unwrap();
         let view = producer::view();
         let first = world.spawn(Seed(1));
         view.auto_attach().unwrap().invoke(&mut world, first);
         assert!(world.get::<Ready>(first).is_none());
-        runtime::configure(&mut world, EventCapacity::default()).unwrap();
+        assert_eq!(
+            runtime::configure(&mut world, EventCapacity::default()),
+            Err(super::super::EventCapacityError::FrozenConfiguration)
+        );
         view.auto_attach().unwrap().invoke(&mut world, first);
         assert!(world.get::<Ready>(first).is_none());
     }

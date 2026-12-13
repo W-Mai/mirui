@@ -172,7 +172,6 @@ fn install<C: InputMethodCallbacks>(
     state.published = None;
     drop(state);
     world.insert_resource(service);
-    runtime::freeze_shared_callbacks(world);
     flush(world);
     Ok(())
 }

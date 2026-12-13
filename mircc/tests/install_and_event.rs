@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::task::Wake;
 
 use mircc::Compiler;
-use mirui::app::App;
+use mirui::app::{App, AppConfig};
 use mirui::core::resource::{FormatMatch, LoadContext, LoadError, LoadInput, Loader};
 use mirui::core::timer::Timer;
 use mirui::ecs::{DeltaTimeMs, Entity, MonoClock, World};
 use mirui::input::event::gesture::GestureEvent;
 use mirui::prelude::{CommandCapacity, EventCapacity, Fixed, Setup, StyleSheet};
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui::IdMap;
 use mirvm::runtime::local_component;
 use mirvm::{MirvmAppExt, Module, ModuleResourcesPlugin, Val, VmError, VmRuntime};
@@ -47,10 +48,11 @@ fn named_tap_matches_native_and_discards_commands_on_trap() {
     let module = compile(include_str!("fixtures/install_and_event.rs"));
     // The typed pipeline holds the handler's body under its own name.
     assert!(module.view().unwrap().find_function("tapped").is_some());
-    let mut aot = App::headless(32, 20);
-    aot.with_event_capacity(
-        EventCapacity::new().commands(CommandCapacity::new().remove::<native::Mark>(1)),
-    );
+    let mut aot = App::builder(FramebufSurface::headless(32, 20))
+        .with_config(AppConfig::default().with_event_capacity(
+            EventCapacity::new().commands(CommandCapacity::new().remove::<native::Mark>(1)),
+        ))
+        .build();
     aot.add_resource(DeltaTimeMs(3));
     let root = aot.spawn_root().id();
     let counter = aot.add_model(native::Counter::new()).finish();
@@ -402,8 +404,9 @@ fn named_value_and_hover_callbacks_receive_notification_payloads() {
         .notifications::<ValueChanged>(1)
         .notifications::<HoverChanged>(1)
         .flush_limit(16);
-    let mut aot = App::headless(32, 20);
-    aot.with_event_capacity(capacity);
+    let mut aot = App::builder(FramebufSurface::headless(32, 20))
+        .with_config(AppConfig::default().with_event_capacity(capacity))
+        .build();
     let root = aot.spawn_root().id();
     let counter = aot.add_model(native::Counter::new()).finish();
     aot.compose(root, native::notifications(counter.clone()));
@@ -411,8 +414,9 @@ fn named_value_and_hover_callbacks_receive_notification_payloads() {
     assert_eq!(counter.value(), 5);
     assert!(!aot.world.has::<native::Mark>(entity(&aot.world)));
 
-    let mut vm = App::headless(32, 20);
-    vm.with_event_capacity(capacity);
+    let mut vm = App::builder(FramebufSurface::headless(32, 20))
+        .with_config(AppConfig::default().with_event_capacity(capacity))
+        .build();
     let root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, root, id, "notifications", &[]).unwrap();

@@ -261,7 +261,6 @@ pub fn prepare_inputs<I: ViewInputs>(
         max_dispatch: 0,
     };
     inputs.prepare(world, &mut prepared)?;
-    super::runtime::freeze_shared_callbacks(world);
     Ok(prepared)
 }
 
@@ -400,14 +399,19 @@ mod tests {
     }
 
     #[test]
-    fn failed_input_tuple_does_not_freeze_capacity_or_install_partial_callbacks() {
+    fn failed_input_tuple_keeps_capacity_and_installs_no_partial_callbacks() {
         let mut world = World::new();
         runtime::configure(&mut world, EventCapacity::new()).unwrap();
         assert!(matches!(
             prepare_inputs(&mut world, (passthrough::callback(), remove::callback())),
             Err(RuntimeInstallError::MissingCommandCapacity)
         ));
-        runtime::configure(&mut world, EventCapacity::default()).unwrap();
+        assert_eq!(
+            runtime::configure(&mut world, EventCapacity::default()),
+            Err(super::super::EventCapacityError::FrozenConfiguration)
+        );
+        let mut world = World::new();
+        runtime::initialize(&mut world);
         let prepared =
             prepare_inputs(&mut world, (passthrough::callback(), remove::callback())).unwrap();
         assert_eq!(prepared.hooks.len(), 2);

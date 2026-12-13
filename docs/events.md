@@ -192,20 +192,21 @@ App provides a bounded event preset automatically. Ordinary widget notifications
 
 The automatic preset prepares storage only when installation needs it. Without an explicit override, applications using only direct input and Model callbacks without deferred commands do not allocate business notification storage; callbacks without `commands!()` do not allocate command queues. A deferred callback prepares notification storage because commands can emit notifications. An explicit capacity declaration prepares its requested notification storage immediately. Notification buffers are shared by the App, while each deferred callback owns a separate reusable command queue. The command quota applies to one callback invocation, not the sum of commands from every callback in a frame.
 
-`EventCapacity::default()` selects that preset. `EventCapacity::new()` starts an explicit empty declaration; it does not inherit the preset. Applications needing larger payloads, longer notification chains, or batches of commands can replace the preset through `App::with_event_capacity` before installing the first callback. `EventCapacity` is available from `mirui::app` and the ordinary prelude:
+`EventCapacity::default()` selects that preset. `EventCapacity::new()` starts an empty declaration. For larger payloads, longer notification chains or batches of commands, pass the declaration to `AppConfig::with_event_capacity` when building the app. The ordinary prelude exports both types.
 
 ```rust,ignore
-app.with_event_capacity(
-    EventCapacity::new()
-        .notifications::<PadHit>(MAX_PENDING_HITS)
-        .commands(CommandCapacity::new().emit::<PadHit>(MAX_HITS_PER_CALLBACK))
-        .flush_limit(MAX_DELIVERIES),
-);
+let events = EventCapacity::new()
+    .notifications::<PadHit>(MAX_PENDING_HITS)
+    .commands(CommandCapacity::new().emit::<PadHit>(MAX_HITS_PER_CALLBACK))
+    .flush_limit(MAX_DELIVERIES);
+let mut app = App::builder(surface)
+    .with_config(AppConfig::default().with_event_capacity(events))
+    .try_build()?;
 ```
 
 Explicit notification counts describe combined pending payload storage, not per-type runtime quotas. A nonzero notification declaration needs an explicit flush limit. Omitted notification or command storage in an explicit declaration does not inherit the corresponding preset budget. An explicitly declared zero quota supplies no storage for that operation.
 
-The first successfully installed callback freezes the capacity configuration. Reapplying the same configuration is a no-op; an invalid or different configuration logs a warning and preserves the installed configuration. A rejected binding logs a warning and skips that binding. Dispatch never grows the prepared buffers. Runtime submission and flush failures retain their structured error contract internally and are logged by App; completed data changes are not rolled back, and failed work is not automatically retried. An interrupted notification flush discards its remaining notifications and callback writes.
+Capacity stays fixed for the lifetime of the app. Invalid declarations return `AppConfigError::Event` from `try_build()` and cause `build()` to panic. If a callback exceeds the installed bounds, App skips that binding and logs a warning. Dispatch never grows the prepared buffers. Runtime submission and flush failures retain their structured error contract internally and are logged by App; completed data changes are not rolled back, and failed work is not automatically retried. An interrupted notification flush discards its remaining notifications and callback writes.
 
 App notification listeners reserve one additional record and payload storage sized and aligned for their largest registered App event, independent of business storage. Business notifications cannot borrow that slot. Listener and route scratch storage are prepared from actual installed listeners, matching gesture hooks, and keyboard handlers at structural boundaries. Stable dispatch does not grow those buffers; route snapshots and callback borrows finish before further preparation.
 

@@ -1,4 +1,5 @@
 use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
 
 #[event]
 fn lifecycle() {}
@@ -17,9 +18,10 @@ fn deferred(commands: commands!()) -> bool {
 fn main() {
     const CAPACITY: EventCapacity =
         EventCapacity::new().commands(CommandCapacity::new().insert_resource::<u32>(1));
-    let mut app = App::headless(16, 16);
-    app.with_event_capacity(CAPACITY)
-        .on_event(Started::EVENT, lifecycle::callback())
+    let mut app = App::builder(FramebufSurface::headless(16, 16))
+        .with_config(AppConfig::default().with_event_capacity(CAPACITY))
+        .build();
+    app.on_event(Started::EVENT, lifecycle::callback())
         .on_event(Suspended::EVENT, lifecycle::callback())
         .on_event(Resumed::EVENT, lifecycle::callback())
         .on_event(MemoryWarning::EVENT, lifecycle::callback())

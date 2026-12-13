@@ -10,6 +10,7 @@ use crate::render::path::{PathStore, PathStoreError};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub struct AppConfig {
+    event_capacity: Option<EventCapacity>,
     path_capacity: usize,
     motion_policy: MotionPolicy,
 }
@@ -17,6 +18,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            event_capacity: None,
             path_capacity: crate::render::path::store::DEFAULT_CAPACITY,
             motion_policy: MotionPolicy::default(),
         }
@@ -24,6 +26,13 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Reserve the declared notification buffers during construction.
+    /// By default the bounded UI preset prepares them on first use.
+    pub const fn with_event_capacity(mut self, capacity: EventCapacity) -> Self {
+        self.event_capacity = Some(capacity);
+        self
+    }
+
     /// Maximum number of simultaneously live paths. Slots grow on demand.
     /// Set this to zero to prevent dynamic registration of paths.
     pub const fn with_path_capacity(mut self, capacity: usize) -> Self {
@@ -41,6 +50,7 @@ impl AppConfig {
 /// A rejected resource declaration or failed bounded reservation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppConfigError {
+    Event(EventCapacityError),
     Path(PathStoreError),
 }
 
@@ -107,7 +117,9 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
     /// # Panics
     /// Panics if [`Self::try_build`] rejects the configuration.
     pub fn build(self) -> App<B, F> {
-        self.try_build().expect("invalid app configuration")
+        // Keep nested command and payload error formatters out of small firmware.
+        self.try_build()
+            .unwrap_or_else(|_| panic!("invalid app configuration, use try_build for details"))
     }
 
     /// Validate resource declarations and construct the app with its final settings.
@@ -118,6 +130,11 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
             config,
             fonts,
         } = self;
+        let events = config
+            .event_capacity
+            .map(EventCapacity::resolve)
+            .transpose()
+            .map_err(AppConfigError::Event)?;
         let paths = PathStore::new(config.path_capacity).map_err(AppConfigError::Path)?;
         #[cfg(feature = "std")]
         install_default_log_sink_once();
@@ -148,7 +165,12 @@ impl<B: Surface, F: RendererFactory<B>> AppBuilder<B, F> {
         world.insert_resource(crate::ui::render_system::LastDirtyRegions(
             DirtyRegions::with_rect_capacity(render_system::DIRTY_PLAN_RECT_CAPACITY),
         ));
-        crate::input::event::runtime::initialize(&mut world);
+        if let Some(limits) = events {
+            crate::input::event::runtime::initialize_configured(&mut world, limits)
+                .map_err(AppConfigError::Event)?;
+        } else {
+            crate::input::event::runtime::initialize(&mut world);
+        }
         Ok(App {
             world,
             defaults: DefaultSystems::default(),

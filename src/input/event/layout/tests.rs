@@ -1,6 +1,7 @@
 use super::*;
 use crate::input::event::runtime;
 use crate::prelude::*;
+use crate::surface::framebuf::FramebufSurface;
 use crate::test_support::tracked_allocations;
 use crate::ui::ComputedRect;
 
@@ -22,9 +23,10 @@ fn observed_node() -> Entity {
 
 #[test]
 fn prepared_size_capture_and_dispatch_allocate_nothing_and_restore_owner() {
-    let mut app = App::headless(100, 100);
-    app.with_event_capacity(EventCapacity::new())
-        .add_resource(Count::default());
+    let mut app = App::builder(FramebufSurface::headless(100, 100))
+        .with_config(AppConfig::default().with_event_capacity(EventCapacity::new()))
+        .build();
+    app.add_resource(Count::default());
     let root = app.spawn_root().id();
     let node = app.compose(root, |cx| {
         ui! {

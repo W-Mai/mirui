@@ -82,16 +82,19 @@ fn input_targets() -> (Entity, Entity) {
 
 fn main() {
     let backend = SdlSurface::new("mirui - simulated input demo", 320, 240);
-    let mut app = App::new(backend);
+    let mut app = App::builder(backend)
+        .with_config(
+            AppConfig::default().with_event_capacity(
+                EventCapacity::new().commands(
+                    CommandCapacity::new()
+                        .set::<mirui::ui::property::prop::BackgroundColor>(1)
+                        .set::<mirui::ui::property::prop::Left>(1)
+                        .set::<mirui::ui::property::prop::Top>(1),
+                ),
+            ),
+        )
+        .build();
     app.with_default_systems();
-    app.with_event_capacity(
-        EventCapacity::new().commands(
-            CommandCapacity::new()
-                .set::<mirui::ui::property::prop::BackgroundColor>(1)
-                .set::<mirui::ui::property::prop::Left>(1)
-                .set::<mirui::ui::property::prop::Top>(1),
-        ),
-    );
 
     app.add_system(sim_timeline_system::system());
 

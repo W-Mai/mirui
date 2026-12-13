@@ -1,6 +1,7 @@
-use mirui::app::{App, EventCapacity};
+use mirui::app::{App, AppConfig, EventCapacity};
 use mirui::ecs::{CommandCapacity, Component};
 use mirui::input::event::gesture::Tap;
+use mirui::surface::framebuf::FramebufSurface;
 use mirui::ui;
 
 struct Marker(u8);
@@ -22,10 +23,11 @@ mod foreign {
 }
 
 fn main() {
-    let mut app = App::headless(32, 32);
-    app.with_event_capacity(
-        EventCapacity::new().commands(CommandCapacity::new().insert::<Marker>(1)),
-    );
+    let mut app = App::builder(FramebufSurface::headless(32, 32))
+        .with_config(AppConfig::default().with_event_capacity(
+            EventCapacity::new().commands(CommandCapacity::new().insert::<Marker>(1)),
+        ))
+        .build();
     let root = app.spawn_root().id();
 
     app.compose(root, |cx| {

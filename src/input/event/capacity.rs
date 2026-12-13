@@ -137,14 +137,13 @@ pub(crate) struct EventLimits {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
+/// Rejected event requirements or a failure to reserve notification storage.
 pub enum EventCapacityError {
     SizeOverflow,
     MissingFlushLimit,
     Command(CommandError),
     Storage(NotificationError),
     FrozenConfiguration,
-    Busy,
     ForeignOwner,
 }
 
