@@ -295,7 +295,6 @@ pub(crate) fn lower_fn_body(
                                 pat,
                                 init: Some(init),
                                 otherwise: None,
-                                span,
                             });
                         }
                     }
@@ -333,7 +332,6 @@ pub(crate) fn lower_fn_body(
                             pat,
                             init: Some(init),
                             otherwise: None,
-                            span,
                         });
                     }
                 }
@@ -627,7 +625,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 },
                 init: Some(value),
                 otherwise: None,
-                span,
             },
             id,
         )
@@ -1274,7 +1271,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         {
             return stmt;
         }
-        self.let_rest(pat_syn, &ty, init, otherwise, span)
+        self.let_rest(pat_syn, &ty, init, otherwise)
     }
 
     /// `let name = ctx.style();` or `let name = row;`: the name stands for the
@@ -1336,7 +1333,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
         ty: &Ty,
         init: Option<Expr>,
         otherwise: Option<Box<Expr>>,
-        span: Span,
     ) -> Stmt {
         let first = self.locals.len();
         let pat = self.pat(pat_syn, ty);
@@ -1355,7 +1351,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
             pat,
             init,
             otherwise,
-            span,
         }
     }
 
@@ -2078,7 +2073,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
                             pat: bind,
                             init: Some(l),
                             otherwise: None,
-                            span,
                         },
                         Stmt::Expr(push),
                     ],
@@ -3835,7 +3829,6 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 },
                 init: Some(*v),
                 otherwise: None,
-                span,
             });
             if let ExprKind::Return(v) | ExprKind::Break { value: v, .. } = &mut jump.kind {
                 *v = Some(Box::new(mk(ExprKind::Local(tmp), ty, span)));

@@ -233,7 +233,6 @@ impl FnCx<'_, '_> {
                     pat,
                     init: Some(init),
                     otherwise: None,
-                    span: pspan,
                 });
                 continue;
             }
@@ -256,7 +255,6 @@ impl FnCx<'_, '_> {
                     pat,
                     init: Some(init),
                     otherwise: None,
-                    span: pspan,
                 });
             }
         }
@@ -433,7 +431,6 @@ impl FnCx<'_, '_> {
                 pat,
                 init: Some(init),
                 otherwise: None,
-                span,
             }],
             fn_ptr,
             env: env_ref,

@@ -582,7 +582,8 @@ fn native_compose_ops(
         }
         let arg_slots =
             u16::try_from(arg_slots).map_err(|_| "native compose call has too many arguments")?;
-        let import = cx.m.import(nc.mount.namespace, nc.mount.id, arg_slots, 1)?;
+        let import =
+            cx.m.import(nc.mount.namespace, nc.mount.id, arg_slots, 1, nc.span)?;
         cx.emit(
             Inst::new(Op::NativeCall, 0, import),
             u32::from(arg_slots),
@@ -609,7 +610,8 @@ fn native_compose_ops(
             cx.native_arg(&arg.value, n)?;
             let total = u16::try_from(3u32 + u32::from(n))
                 .map_err(|_| "native compose prop has too many slots")?;
-            let import = cx.m.import(apply.namespace, apply.id, total, 1)?;
+            let import =
+                cx.m.import(apply.namespace, apply.id, total, 1, arg.value.span)?;
             cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(total), 1)?;
             cx.ret()?;
             let f = cx.finish(name, id, SCOPED_STRINGS, 3)?;
@@ -1015,7 +1017,7 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<u16
         cx.push_u32(PropMode::Set as u32)?;
     }
     let args = 2 + n;
-    let import = cx.m.import(apply.namespace, apply.id, args, 0)?;
+    let import = cx.m.import(apply.namespace, apply.id, args, 0, prop.span)?;
     cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 0)?;
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, params)?;
@@ -1057,7 +1059,7 @@ fn layout_prop_op(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<BlueprintOp> 
     cx.expr_n(&prop.value, n)?;
     cx.push_u32(PropMode::Set as u32)?;
     let args = 2 + n;
-    let import = cx.m.import(apply.namespace, apply.id, args, 1)?;
+    let import = cx.m.import(apply.namespace, apply.id, args, 1, prop.span)?;
     cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 1)?;
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
@@ -1125,13 +1127,14 @@ fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<(u16, u16)> {
             mirui_schema::event::EventId::CreatePage as u16
         }
         miril::thir::ConstructionKind::Described { bind, payload } => {
-            let payload_imp = cx.m.import(payload.namespace, payload.id, 0, route)?;
+            let payload_imp =
+                cx.m.import(payload.namespace, payload.id, 0, route, pages.span)?;
             cx.emit(
                 Inst::new(Op::NativeCall, 0, payload_imp),
                 0,
                 u32::from(route),
             )?;
-            let bind_imp = cx.m.import(bind.namespace, bind.id, 1, 0)?;
+            let bind_imp = cx.m.import(bind.namespace, bind.id, 1, 0, pages.span)?;
             ModuleEventSchema::NATIVE_BIND_BASE
                 .checked_add(bind_imp)
                 .filter(|&e| e < ModuleEventSchema::BIND_BASE)
@@ -1256,7 +1259,7 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
     let event_id = match &event.bind {
         UiBind::Native(bind) => {
             let params = 1 + u16::from(captures.option_count);
-            let import = m.import(bind.namespace, bind.id, params, 0)?;
+            let import = m.import(bind.namespace, bind.id, params, 0, event.span)?;
             ModuleEventSchema::NATIVE_BIND_BASE
                 .checked_add(import)
                 .filter(|&e| e < ModuleEventSchema::BIND_BASE)
@@ -1544,6 +1547,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
     /// locals.
     fn bare(m: &'m mut ModCx<'p>, params: u16, ret_slots: u16) -> Self {
         FnCx {
+            site: Default::default(),
             m,
             code: Vec::new(),
             depth: 0,
@@ -1612,6 +1616,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
         let local_off = vec![u16::MAX; body.locals.len()];
         let locals_ty = body.locals.iter().map(|l| l.ty.clone()).collect();
         Ok(FnCx {
+            site: Default::default(),
             m,
             code: Vec::new(),
             depth: 0,

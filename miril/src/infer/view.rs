@@ -18,7 +18,7 @@ pub(crate) struct LoweredViewMeta {
     pub component: DefId,
     pub priority: u8,
     pub layout_invalidation: bool,
-    pub query_deps: Vec<CompRef>,
+    pub query_deps: Vec<QueryComponent>,
     pub watches: Vec<ViewWatch>,
 }
 
@@ -107,7 +107,7 @@ impl FnCx<'_, '_> {
             }
         };
 
-        let mut query_deps: Vec<CompRef> = Vec::new();
+        let mut query_deps: Vec<QueryComponent> = Vec::new();
         let mut watches: Vec<ViewWatch> = Vec::new();
 
         for param in &parsed.params {
@@ -136,7 +136,7 @@ impl FnCx<'_, '_> {
                 }
                 ViewParamKind::Query(q) => {
                     let mut items = Vec::new();
-                    let mut required = Vec::new();
+                    let mut required: Vec<QueryComponent> = Vec::new();
                     for item in &q.items {
                         match item {
                             QueryItemIr::Entity(_) => items.push(None),
@@ -149,12 +149,16 @@ impl FnCx<'_, '_> {
                                     ok = false;
                                     continue;
                                 };
-                                if !*optional && !required.contains(&comp) {
-                                    required.push(comp);
+                                if !*optional && !required.iter().any(|c| c.comp == comp) {
+                                    required.push(QueryComponent {
+                                        comp,
+                                        span: self.span(ty),
+                                    });
                                 }
-                                if !query_deps.contains(&comp) {
-                                    query_deps.push(comp);
-                                }
+                                query_deps.push(QueryComponent {
+                                    comp,
+                                    span: self.span(ty),
+                                });
                                 items.push(Some(QueryRowItem {
                                     comp,
                                     mutable: *mutable,
@@ -165,12 +169,16 @@ impl FnCx<'_, '_> {
                     }
                     for ty in q.with_types() {
                         if let Some(comp) = self.component(ty) {
-                            if !required.contains(&comp) {
-                                required.push(comp);
+                            if !required.iter().any(|c| c.comp == comp) {
+                                required.push(QueryComponent {
+                                    comp,
+                                    span: self.span(ty),
+                                });
                             }
-                            if !query_deps.contains(&comp) {
-                                query_deps.push(comp);
-                            }
+                            query_deps.push(QueryComponent {
+                                comp,
+                                span: self.span(ty),
+                            });
                         } else {
                             ok = false;
                         }
@@ -178,10 +186,14 @@ impl FnCx<'_, '_> {
                     let mut excluded = Vec::new();
                     for ty in q.without_types() {
                         if let Some(comp) = self.component(ty) {
-                            excluded.push(comp);
-                            if !query_deps.contains(&comp) {
-                                query_deps.push(comp);
-                            }
+                            excluded.push(QueryComponent {
+                                comp,
+                                span: self.span(ty),
+                            });
+                            query_deps.push(QueryComponent {
+                                comp,
+                                span: self.span(ty),
+                            });
                         } else {
                             ok = false;
                         }
@@ -274,7 +286,6 @@ impl FnCx<'_, '_> {
                         },
                         init: Some(init),
                         otherwise: None,
-                        span: pspan,
                     });
                     for sel in watch_idents {
                         if let Some(wf) = self.resolve_view_watch(model_def, sel) {
@@ -333,7 +344,6 @@ impl FnCx<'_, '_> {
                         },
                         init: Some(init),
                         otherwise: None,
-                        span: pspan,
                     });
                     for sel in watch_idents {
                         if let Some(wf) = self.resolve_view_watch(model_def, sel) {

@@ -110,7 +110,7 @@ impl FnCx<'_, '_> {
                 continue;
             };
             let mut items = Vec::new();
-            let mut required = Vec::new();
+            let mut required: Vec<QueryComponent> = Vec::new();
             for item in &q.items {
                 match item {
                     QueryItemIr::Entity(_) => items.push(None),
@@ -122,8 +122,11 @@ impl FnCx<'_, '_> {
                         let Some(comp) = self.component(ty) else {
                             continue;
                         };
-                        if !*optional && !required.contains(&comp) {
-                            required.push(comp);
+                        if !*optional && !required.iter().any(|c| c.comp == comp) {
+                            required.push(QueryComponent {
+                                comp,
+                                span: self.span(ty),
+                            });
                         }
                         accesses.push((comp, *mutable, span));
                         items.push(Some(QueryRowItem {
@@ -136,14 +139,22 @@ impl FnCx<'_, '_> {
             }
             for ty in q.with_types() {
                 if let Some(comp) = self.component(ty)
-                    && !required.contains(&comp)
+                    && !required.iter().any(|c| c.comp == comp)
                 {
-                    required.push(comp);
+                    required.push(QueryComponent {
+                        comp,
+                        span: self.span(ty),
+                    });
                 }
             }
             let excluded = q
                 .without_types()
-                .filter_map(|t| self.component(t))
+                .filter_map(|t| {
+                    self.component(t).map(|comp| QueryComponent {
+                        comp,
+                        span: self.span(t),
+                    })
+                })
                 .collect();
             if required.is_empty() {
                 self.error(
@@ -238,7 +249,6 @@ impl FnCx<'_, '_> {
                 pat,
                 init: Some(value),
                 otherwise: None,
-                span,
             },
         ]
     }
@@ -328,7 +338,6 @@ impl FnCx<'_, '_> {
                 pat,
                 init: Some(init),
                 otherwise: None,
-                span,
             });
         }
         // The payload type names the event; two widgets may each describe
@@ -409,7 +418,6 @@ impl FnCx<'_, '_> {
             pat,
             init: Some(init),
             otherwise: None,
-            span,
         })
     }
 
@@ -760,7 +768,10 @@ impl FnCx<'_, '_> {
                         optional: false,
                     })],
                     filter: QueryFilter {
-                        required: vec![row.comp],
+                        required: vec![QueryComponent {
+                            comp: row.comp,
+                            span: self.span(e),
+                        }],
                         excluded: Vec::new(),
                     },
                 },
@@ -776,7 +787,10 @@ impl FnCx<'_, '_> {
                         optional: false,
                     })],
                     filter: QueryFilter {
-                        required: vec![comp],
+                        required: vec![QueryComponent {
+                            comp,
+                            span: self.span(e),
+                        }],
                         excluded: Vec::new(),
                     },
                 },
@@ -857,7 +871,7 @@ impl FnCx<'_, '_> {
         }
         let (comp, arg) = self.component_read(&m.receiver)?;
         let filter = QueryFilter {
-            required: vec![comp],
+            required: vec![QueryComponent { comp, span }],
             excluded: Vec::new(),
         };
         let (stmt, _, cond) = self.query_get_test(&filter, Err(&arg), span)?;
@@ -1074,15 +1088,8 @@ impl FnCx<'_, '_> {
                 (Some(stmt), entity)
             }
         };
-        let has = |comp: &CompRef| {
-            mk(
-                ExprKind::HasComponent {
-                    entity,
-                    comp: *comp,
-                },
-                Ty::Bool,
-                span,
-            )
+        let has = |&QueryComponent { comp, span }: &QueryComponent| {
+            mk(ExprKind::HasComponent { entity, comp }, Ty::Bool, span)
         };
         let tests = filter.required.iter().map(has).chain(
             filter

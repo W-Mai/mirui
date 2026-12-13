@@ -24,6 +24,7 @@ mod tests;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use miril::diag::Span;
 use miril::hir::DefId;
 use miril::thir::{Callee, ConstValue, Expr, ExprKind, FnDef, FnId, Program, Stmt, Ty};
 use mirui_schema::api::ApiCatalog;
@@ -115,6 +116,8 @@ pub struct CodegenModule {
     pub strings: Vec<String>,
     pub const_data: Vec<ConstSlot>,
     pub native_imports: Vec<NativeImport>,
+    /// Source sites indexed by this module's import numbers before relocation.
+    pub native_uses: Vec<(u16, Span)>,
     /// Function index per [`FnId`] (`None` = not reachable, not emitted).
     pub fn_index: Vec<Option<u16>>,
     /// Function index role code calls per [`FnId`], with one `Val` per
@@ -172,6 +175,8 @@ pub struct ModelSlots {
 /// Module-level wire-schema declarations joined by generated code.
 #[derive(Clone, Debug, Default)]
 pub struct Models {
+    /// Record call sites for tools that match import failures to source.
+    pub record_native_uses: bool,
     /// Model layouts by struct name. A method of a listed model takes no
     /// receiver slot and reads and writes the module model's fields.
     pub models: std::collections::BTreeMap<String, ModelSlots>,
@@ -219,6 +224,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
     let program = layout.program();
     let role_abi = role.is_some();
     let models = role.cloned().unwrap_or_default();
+    let record_native_uses = models.record_native_uses;
     let enum_ids = models.enum_ids.clone();
     let scheduled = models.scheduled.clone();
     // Typed ADT names are short; the module schema keys a component of a
@@ -274,6 +280,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         }
     }
     let mut cx = ModCx {
+        record_native_uses,
         layout,
         module: CodegenModule {
             fn_index,
@@ -372,7 +379,7 @@ fn compile_view(cx: &mut ModCx<'_>, v: &miril::thir::ViewDef) -> Result<CodegenV
     };
     let mut query_deps = Vec::with_capacity(v.query_deps.len());
     for &dep in &v.query_deps {
-        let wire = cx.query_comp_operand(dep)?;
+        let wire = cx.query_comp_operand(dep.comp, dep.span)?;
         if !query_deps.contains(&wire) {
             query_deps.push(wire);
         }
@@ -503,6 +510,7 @@ fn add_role_entry(cx: &mut ModCx<'_>, id: FnId) -> Result<(), String> {
 pub(crate) struct ModCx<'p> {
     pub layout: Layout<'p>,
     pub module: CodegenModule,
+    record_native_uses: bool,
     models: HashMap<DefId, ModelSlots>,
     /// Type ids of module-local components ([`Models::components`]).
     components: HashMap<DefId, u16>,
@@ -616,11 +624,15 @@ impl<'p> ModCx<'p> {
 
     /// Wire operand for a local or described component in queries and Section
     /// 20 `query_deps`.
-    pub fn query_comp_operand(&mut self, comp: miril::thir::CompRef) -> Result<u16, String> {
+    pub fn query_comp_operand(
+        &mut self,
+        comp: miril::thir::CompRef,
+        span: Span,
+    ) -> Result<u16, String> {
         match comp {
             miril::thir::CompRef::Local(adt) => self.component_id(adt),
             miril::thir::CompRef::Native(c) => {
-                let i = self.import(c.namespace, c.id + c.desc.query_offset(), 0, 0)?;
+                let i = self.import(c.namespace, c.id + c.desc.query_offset(), 0, 0, span)?;
                 if i >= mirui_schema::ecs::NATIVE_COMP_BIT {
                     return Err("too many native imports for a query operand".into());
                 }
@@ -699,6 +711,7 @@ impl<'p> ModCx<'p> {
         local_id: u16,
         param_slots: u16,
         ret_slots: u16,
+        span: Span,
     ) -> Result<u16, String> {
         let (version, fingerprint) = self
             .layout
@@ -713,12 +726,19 @@ impl<'p> ModCx<'p> {
             param_slots,
             ret_slots,
         };
-        if let Some(&i) = self.import_cache.get(&key) {
-            return Ok(i);
+        let i = if let Some(&i) = self.import_cache.get(&key) {
+            i
+        } else {
+            let i =
+                u16::try_from(self.module.native_imports.len()).map_err(|_| "too many imports")?;
+            self.module.native_imports.push(key.clone());
+            self.import_cache.insert(key, i);
+            i
+        };
+        // The table is interned but each use is independently actionable.
+        if self.record_native_uses && !span.is_empty() {
+            self.module.native_uses.push((i, span));
         }
-        let i = u16::try_from(self.module.native_imports.len()).map_err(|_| "too many imports")?;
-        self.module.native_imports.push(key.clone());
-        self.import_cache.insert(key, i);
         Ok(i)
     }
 
@@ -1396,6 +1416,15 @@ impl CodegenModule {
         builder: &mut ModuleBuilder,
         fn_base: u16,
     ) -> Result<Vec<EmittedFn>, String> {
+        self.emit_with_uses(builder, fn_base, None)
+    }
+
+    pub(crate) fn emit_with_uses(
+        &self,
+        builder: &mut ModuleBuilder,
+        fn_base: u16,
+        uses: Option<&mut Vec<(u16, Span)>>,
+    ) -> Result<Vec<EmittedFn>, String> {
         let strings: Vec<u16> = self.strings.iter().map(|s| builder.add_str(s)).collect();
         let fn_of = |i: u16| {
             fn_base
@@ -1431,6 +1460,14 @@ impl CodegenModule {
                 builder.add_native_import(dep, i.local_id, i.param_slots, i.ret_slots)
             })
             .collect();
+        if let Some(uses) = uses {
+            for &(old, span) in &self.native_uses {
+                let index = *imports
+                    .get(usize::from(old))
+                    .ok_or("missing native import")?;
+                uses.push((index, span));
+            }
+        }
         // Added in order, so blueprint `k` lands at `bp_base + k`.
         let bp_base = builder.next_blueprint();
         let blueprints = self

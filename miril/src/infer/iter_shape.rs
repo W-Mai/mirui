@@ -781,7 +781,6 @@ impl FnCx<'_, '_> {
             pat: p,
             init: Some(value),
             otherwise: None,
-            span,
         })
     }
 

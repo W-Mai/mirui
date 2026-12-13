@@ -95,17 +95,21 @@ pub struct CompiledSummary {
 }
 
 pub struct LowerResult {
+    pub native_uses: Vec<crate::NativeUse>,
     pub mrvm_bytes: Vec<u8>,
     pub summary: CompiledSummary,
 }
 
 /// The typed program and native API catalog compiled into an `MRVM` module.
 pub struct Typed<'a> {
+    /// Collect locations for final imports against this source map.
+    pub native_sources: Option<&'a miril::diag::SourceMap>,
     pub program: &'a miril::thir::Program,
     pub apis: &'a [&'static mirui_schema::api::ApiDescription],
 }
 
 struct Lowerer {
+    native_uses: Option<Vec<(u16, miril::diag::Span)>>,
     builder: ModuleBuilder,
     typed: (
         miril::thir::Program,
@@ -135,6 +139,7 @@ impl Lowerer {
     fn new(typed: Typed<'_>) -> Self {
         Self {
             builder: ModuleBuilder::new(),
+            native_uses: typed.native_sources.map(|_| Vec::new()),
             typed: (typed.program.clone(), typed.apis.to_vec()),
             typed_module: None,
             typed_scheduled: BTreeMap::new(),
@@ -157,6 +162,7 @@ impl Lowerer {
         root_name: &str,
         source_files: &[String],
         program: &ProgramMeta,
+        sources: Option<&miril::diag::SourceMap>,
     ) -> Result<LowerResult, CompileError> {
         self.builder.set_module_name(root_name);
 
@@ -726,7 +732,37 @@ impl Lowerer {
             allowed_capabilities: CapabilityMask::ALL,
             ..VerifyLimits::default()
         };
-        verify_module(&mrvm_bytes, &limits)?;
+        let view = verify_module(&mrvm_bytes, &limits)?;
+        let mut native_uses = Vec::new();
+        if let (Some(sources), Some(mut sites)) = (sources, self.native_uses) {
+            sites.sort_unstable_by_key(|&(index, span)| (span, index));
+            sites.dedup();
+            for (import, span) in sites {
+                let file = sources.path(span.file);
+                if !source_files.iter().any(|path| path == file) {
+                    continue;
+                }
+                let Some(call) = view.get_native_import(import) else {
+                    continue;
+                };
+                let Some(namespace) = view
+                    .get_native_dep(call.dependency)
+                    .and_then(|dep| view.get_str(dep.namespace_str_idx))
+                else {
+                    continue;
+                };
+                native_uses.push(crate::NativeUse {
+                    import,
+                    namespace: namespace.into(),
+                    local_id: call.local_id,
+                    file: file.into(),
+                    line: span.line,
+                    column: span.col,
+                    end_line: span.end_line,
+                    end_column: span.end_col,
+                });
+            }
+        }
 
         let summary = CompiledSummary {
             module_name: root_name.to_string(),
@@ -743,6 +779,7 @@ impl Lowerer {
         };
 
         Ok(LowerResult {
+            native_uses,
             mrvm_bytes,
             summary,
         })
@@ -1061,6 +1098,7 @@ impl Lowerer {
     fn emit_typed(&mut self, program: &ProgramMeta, base: u16) -> Result<(), CompileError> {
         let (tp, apis) = &self.typed;
         let mut models = crate::codegen::Models {
+            record_native_uses: self.native_uses.is_some(),
             init_fns: true,
             enum_ids: self
                 .enums
@@ -1148,7 +1186,7 @@ impl Lowerer {
             }
         }
         let emitted = module
-            .emit_into(&mut self.builder, base)
+            .emit_with_uses(&mut self.builder, base, self.native_uses.as_mut())
             .map_err(|detail| CompileError::Unsupported { detail })?;
         // A typed compose's event handlers read the widget they run on.
         if module
@@ -1479,7 +1517,8 @@ pub fn lower_program_typed(
     meta: &ProgramMeta,
     typed: Typed<'_>,
 ) -> Result<LowerResult, CompileError> {
-    Lowerer::new(typed).lower_program(root_name, source_files, meta)
+    let sources = typed.native_sources;
+    Lowerer::new(typed).lower_program(root_name, source_files, meta, sources)
 }
 
 fn ty_key_parts(

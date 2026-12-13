@@ -13,6 +13,18 @@ let cc = Compiler::new().with_module_name("panel");
 let out = cc.compile_file("panel.rs")?;
 ```
 
+### Map native imports to source
+
+Editors can call `Compiler::new().with_native_uses(true)` and read
+`out.native_uses` after a successful build. Match `NativeUse::import` to the
+import index in that exact module. Each record also names the namespace and
+local call ID. The same import can have several source ranges. Lines and
+Unicode scalar columns start at one and the end position is exclusive.
+
+Keep the map beside the compiled artifact. The bytecode and bindings stay
+identical. Recheck the same map when the target changes and discard it on
+edits. Report failures without a reliable location at module level.
+
 ## CLI Usage
 
 ```bash

@@ -178,7 +178,6 @@ impl FnCx<'_, '_> {
                     pat: bind,
                     init: Some(value),
                     otherwise: None,
-                    span,
                 }],
                 tail: Some(Box::new(tail)),
             }),

@@ -428,7 +428,7 @@ impl FnCx<'_, '_> {
                 Ty::Never,
                 span,
             )));
-            let bind = self.let_rest(&arm.pat, &ty, Some(init), otherwise, span);
+            let bind = self.let_rest(&arm.pat, &ty, Some(init), otherwise);
             let bind = Block {
                 stmts: vec![bind],
                 tail: None,
@@ -981,7 +981,6 @@ impl FnCx<'_, '_> {
                 },
                 init: Some(tuple),
                 otherwise: None,
-                span: var_span,
             };
             let bind = mk(
                 ExprKind::Block(Block {
@@ -1527,7 +1526,6 @@ impl FnCx<'_, '_> {
                 },
                 init: Some(value),
                 otherwise: None,
-                span,
             });
         }
         let props = prop_params(&sig);
@@ -1707,6 +1705,7 @@ impl FnCx<'_, '_> {
             }
         }
         vec![UiNode::NativeCompose(NativeComposeCall {
+            span: at,
             mount: NativeRef {
                 namespace,
                 id,
@@ -1952,7 +1951,6 @@ impl FnCx<'_, '_> {
                 },
                 init: Some(value),
                 otherwise: None,
-                span,
             });
         }
         let mut fills = std::collections::BTreeMap::new();
@@ -2208,9 +2206,9 @@ impl FnCx<'_, '_> {
             &mut components,
             span,
         );
-        let class_bind = self.class_bind(&plan, parent, entity, span).map(Box::new);
-        let style_bind = self.style_bind(w, &plan, parent, entity, span);
-        let text_bind = self.text_bind(w, &plan, parent, entity, span).map(Box::new);
+        let class_bind = self.class_bind(&plan, parent, entity).map(Box::new);
+        let style_bind = self.style_bind(w, &plan, parent, entity);
+        let text_bind = self.text_bind(w, &plan, parent, entity).map(Box::new);
         let mut props = Vec::new();
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
@@ -2241,6 +2239,7 @@ impl FnCx<'_, '_> {
                     };
                     if let Some(call) = self.erased_call(setter, entity, Some(value), route, at) {
                         props.push(UiProp {
+                            span: at,
                             apply: PropApply::Call(
                                 mirui_schema::prop::PropertyEffectRole::Maintenance,
                             ),
@@ -2267,6 +2266,7 @@ impl FnCx<'_, '_> {
                             at,
                         ) {
                             props.push(UiProp {
+                                span: at,
                                 apply: PropApply::Call(
                                     mirui_schema::prop::PropertyEffectRole::Display,
                                 ),
@@ -2361,6 +2361,7 @@ impl FnCx<'_, '_> {
                 }
             };
             props.push(UiProp {
+                span: at,
                 apply: PropApply::Prop(NativeRef {
                     namespace: entry.namespace,
                     id: entry.id.expect("callable has an id"),
@@ -2380,6 +2381,7 @@ impl FnCx<'_, '_> {
             .collect();
         let pages = match (&route, w.events.iter().find(|e| is_create_page_event(e))) {
             (Some((route, _)), Some(e)) => {
+                let span = self.span(&e.name);
                 if let Some(c) = create_page(e) {
                     self.page_build(c, route, span).map(Box::new)
                 } else {
@@ -2394,8 +2396,12 @@ impl FnCx<'_, '_> {
                 );
                 None
             }
-            _ => match w.events.iter().find_map(create_cell) {
-                Some(c) if cell_widget(&name) => self.cell_build(c, &name, span).map(Box::new),
+            _ => match w
+                .events
+                .iter()
+                .find_map(|e| create_cell(e).map(|c| (c, self.span(&e.name))))
+            {
+                Some((c, at)) if cell_widget(&name) => self.cell_build(c, &name, at).map(Box::new),
                 Some(_) => {
                     self.error(
                         codes::UNSUPPORTED_ITEM,
@@ -2656,6 +2662,7 @@ impl FnCx<'_, '_> {
         let nodes = self.ui_nodes(&tree.nodes);
         self.scopes.pop();
         Some(PageBuild {
+            span,
             kind: ConstructionKind::CreatePage,
             route: local,
             binds,
@@ -2891,6 +2898,7 @@ impl FnCx<'_, '_> {
         self.module = outer_module;
         self.file = outer_file;
         Some(PageBuild {
+            span,
             kind: ConstructionKind::CreatePage,
             route: local,
             binds,
@@ -2980,6 +2988,7 @@ impl FnCx<'_, '_> {
         let nodes = self.ui_nodes(&tree.nodes);
         self.scopes.pop();
         Some(PageBuild {
+            span,
             kind: ConstructionKind::Described {
                 bind: NativeRef {
                     namespace: bind_entry.namespace,
@@ -3045,10 +3054,10 @@ impl FnCx<'_, '_> {
                             layout_fields.push(quote! { #key: #value });
                         }
                         StyleTarget::Common if spec.id == StyleFieldId::BorderColor => {
-                            border_color = Some(a.value);
+                            border_color = Some((a.value, entry.span));
                         }
                         StyleTarget::Common => {
-                            steps.push((a.name.clone(), vec![StepArg::Into(a.value)]));
+                            steps.push((a.name.clone(), vec![StepArg::Into(a.value)], entry.span));
                         }
                         // Written over the `Button` before it is inserted.
                         StyleTarget::Button => {}
@@ -3083,10 +3092,15 @@ impl FnCx<'_, '_> {
                     Class::Border { color, width } => steps.push((
                         "border".to_string(),
                         vec![StepArg::Into(color), StepArg::Into(width)],
+                        entry.span,
                     )),
                     // `.text_path(..)` of the native builder.
                     Class::TextPath => {
-                        steps.push(("text_path".to_string(), vec![StepArg::Into(a.value)]));
+                        steps.push((
+                            "text_path".to_string(),
+                            vec![StepArg::Into(a.value)],
+                            entry.span,
+                        ));
                     }
                     // Applied after the build.
                     _ => {}
@@ -3129,8 +3143,8 @@ impl FnCx<'_, '_> {
             layout_fields.insert(0, direction);
         }
         let width: syn::Expr;
-        if let Some(color) = border_color {
-            steps.push(match implied_border_width {
+        if let Some((color, at)) = border_color {
+            let (method, args) = match implied_border_width {
                 Some(px) => {
                     let px = proc_macro2::Literal::i32_unsuffixed(px);
                     width = syn::parse_quote!(#px);
@@ -3140,7 +3154,8 @@ impl FnCx<'_, '_> {
                     )
                 }
                 None => ("border_color".to_string(), vec![StepArg::Into(color)]),
-            });
+            };
+            steps.push((method, args, at));
         }
 
         let mut out = Vec::new();
@@ -3169,7 +3184,8 @@ impl FnCx<'_, '_> {
                 span,
             ));
         }
-        for (method, args) in steps {
+        for (method, args, at) in steps {
+            let span = Span::of(self.file, at);
             let path = format!("__macro_support::widget::{method}");
             let args: Vec<_> = std::iter::once(StepArg::Widget).chain(args).collect();
             out.extend(self.native_step(&path, args, &[parent, entity], span));
@@ -3486,11 +3502,11 @@ impl FnCx<'_, '_> {
         plan: &WidgetPlan<'_>,
         parent: LocalId,
         entity: LocalId,
-        span: Span,
     ) -> Option<Box<StyleBind>> {
-        let (preset, _) = plan
+        let (preset, at) = plan
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Preset) && a.binding == Binding::Reactive)?;
+        let span = Span::of(self.file, at);
         let mask = Ty::Int(IntTy::U64);
         let applied = self.new_local("__mirui_style_applied", mask.clone(), false, span);
         let initial = self.new_local("__mirui_style_initial", Ty::Bool, false, span);
@@ -3757,11 +3773,10 @@ impl FnCx<'_, '_> {
             return Vec::new();
         }
         let labelled = labelled(w);
-        let find = |class: fn(&Class<'_>) -> bool| {
-            plan.authored().map(|(a, _)| a).find(|a| class(&a.class))
-        };
+        let find = |class: fn(&Class<'_>) -> bool| plan.authored().find(|(a, _)| class(&a.class));
         let primary = find(|c| matches!(c, Class::PrimaryText));
-        let text: syn::Expr = primary.map_or_else(|| syn::parse_quote!(""), |a| a.value.clone());
+        let text: syn::Expr =
+            primary.map_or_else(|| syn::parse_quote!(""), |(a, _)| a.value.clone());
         let paragraph = self.paragraph(w, plan);
         let paragraph = paragraph.as_ref();
         let bound = find(|c| matches!(c, Class::Bound(p) if p.rust_name == "TextContent"));
@@ -3792,7 +3807,7 @@ impl FnCx<'_, '_> {
             }
             out.extend(self.attach_value(&name, value, entity, span));
         }
-        if let Some(capacity) = find(|c| matches!(c, Class::Capacity { preedit: false })) {
+        if let Some((capacity, at)) = find(|c| matches!(c, Class::Capacity { preedit: false })) {
             let capacity = capacity.value;
             let paragraph: syn::Expr = match paragraph {
                 Some(p) => syn::parse_quote!(Some(#p)),
@@ -3803,6 +3818,7 @@ impl FnCx<'_, '_> {
             } else {
                 ("__macro_support::widget::insert_bounded_text", "Text")
             };
+            let span = Span::of(self.file, at);
             let reserve = self.native_step(
                 path,
                 vec![
@@ -3825,7 +3841,8 @@ impl FnCx<'_, '_> {
                 ));
             }
             if bound.is_none() {
-                if let Some(primary) = primary {
+                if let Some((primary, at)) = primary {
+                    let span = Span::of(self.file, at);
                     let direct_fmt = matches!(
                         primary.value,
                         syn::Expr::Macro(m)
@@ -3903,7 +3920,8 @@ impl FnCx<'_, '_> {
                     ));
                 }
             }
-        } else if let Some(primary) = primary {
+        } else if let Some((primary, at)) = primary {
+            let span = Span::of(self.file, at);
             let value = self.expr(primary.value, None);
             let is_text_component = matches!(
                 self.shallow(&value.ty),
@@ -4041,14 +4059,14 @@ impl FnCx<'_, '_> {
         plan: &WidgetPlan<'_>,
         parent: LocalId,
         entity: LocalId,
-        span: Span,
     ) -> Option<Expr> {
         if !holds_text(w) {
             return None;
         }
-        let (bound, _) = plan
+        let (bound, at) = plan
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Bound(p) if p.rust_name == "TextContent"))?;
+        let span = Span::of(self.file, at);
         let value = self.reactive_expr(bound.value);
         let text = formatted(&value);
         let capacity = plan
@@ -4081,11 +4099,11 @@ impl FnCx<'_, '_> {
         plan: &WidgetPlan<'_>,
         parent: LocalId,
         entity: LocalId,
-        span: Span,
     ) -> Option<Expr> {
-        let (classes, _) = plan
+        let (classes, at) = plan
             .authored()
             .find(|(a, _)| matches!(a.class, Class::Classes) && a.binding == Binding::Reactive)?;
+        let span = Span::of(self.file, at);
         // A string literal goes through the step the native expansion
         // takes for one, which borrows it instead of building a list.
         let class_expr = self.reactive_expr(classes.value);
@@ -4436,6 +4454,7 @@ impl FnCx<'_, '_> {
         if let Some(c) = crate::hir::compose::inline_closure(&e.callback) {
             let (body, deferred) = self.ui_inline(c, bound.payload, bound.consumable, span)?;
             return Some(UiEvent {
+                span,
                 bind: bound.bind,
                 handler: UiHandler::Inline(body),
                 options: bound.options,
@@ -4503,6 +4522,7 @@ impl FnCx<'_, '_> {
             args.push(self.coerce(value, ty));
         }
         Some(UiEvent {
+            span,
             bind,
             handler: UiHandler::Fn { handler, args },
             options,
@@ -4822,7 +4842,6 @@ impl FnCx<'_, '_> {
                         pat,
                         init: Some(borrow),
                         otherwise: None,
-                        span: pspan,
                     });
                 } else {
                     self.error(
@@ -4848,7 +4867,6 @@ impl FnCx<'_, '_> {
                         pat,
                         init: Some(read),
                         otherwise: None,
-                        span: pspan,
                     });
                 }
             }
@@ -5305,7 +5323,6 @@ fn let_local(local: LocalId, init: Expr, span: Span) -> Stmt {
         },
         init: Some(init),
         otherwise: None,
-        span,
     }
 }
 

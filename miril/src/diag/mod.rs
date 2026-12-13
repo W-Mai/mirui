@@ -15,26 +15,36 @@ pub use codes::Code;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FileId(pub u32);
 
-/// A position in one source file (1-based line, 1-based column).
+/// A half-open range in one source file. Lines and Unicode scalar columns start at one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Span {
     pub file: FileId,
     pub line: u32,
     pub col: u32,
+    pub end_line: u32,
+    pub end_col: u32,
 }
 
 impl Span {
+    /// Synthetic call sites and missing locations have no authored extent.
+    pub fn is_empty(self) -> bool {
+        self.line == 0 || self.col == 0 || (self.line, self.col) >= (self.end_line, self.end_col)
+    }
+
     /// Position of a token span inside `file`.
     pub fn of(file: FileId, span: proc_macro2::Span) -> Self {
         let start = span.start();
+        let end = span.end();
         Self {
             file,
             line: start.line as u32,
             col: start.column as u32 + 1,
+            end_line: end.line as u32,
+            end_col: end.column as u32 + 1,
         }
     }
 
-    /// Position of the first token of any syntax node.
+    /// Source range of a syntax node.
     pub fn of_node(file: FileId, node: &impl syn::spanned::Spanned) -> Self {
         Self::of(file, node.span())
     }

@@ -323,6 +323,7 @@ pub enum UiNode {
 /// (`BlueprintOp::BindStatefulProp`).
 #[derive(Clone, Debug)]
 pub struct NativeComposeCall {
+    pub span: Span,
     pub mount: NativeRef,
     pub args: Vec<NativeComposeArg>,
 }
@@ -457,6 +458,7 @@ pub enum ConstructionKind {
 /// bindings `binds`, under the parent root the widget asks for.
 #[derive(Clone, Debug)]
 pub struct PageBuild {
+    pub span: Span,
     pub kind: ConstructionKind,
     pub route: LocalId,
     pub binds: Option<Expr>,
@@ -478,6 +480,7 @@ pub struct StyleBind {
 /// widget.
 #[derive(Clone, Debug)]
 pub struct UiEvent {
+    pub span: Span,
     pub bind: UiBind,
     pub handler: UiHandler,
     /// The event's option arguments (`count` in `on Tap(2)`), typed as the
@@ -534,6 +537,7 @@ impl UiHandler {
 /// call itself.
 #[derive(Clone, Debug)]
 pub struct UiProp {
+    pub span: Span,
     pub apply: PropApply,
     pub value: Expr,
     /// A `$` value: applied in an effect that re-runs when what it read
@@ -670,8 +674,16 @@ pub enum CommandOp {
 /// first drives the iteration) and none of the `excluded` ones.
 #[derive(Clone, Debug)]
 pub struct QueryFilter {
-    pub required: Vec<CompRef>,
-    pub excluded: Vec<CompRef>,
+    pub required: Vec<QueryComponent>,
+    pub excluded: Vec<QueryComponent>,
+}
+
+/// A use of a component in a query. Identity and borrow checks use only
+/// `comp`, even when multiple parameters name it at distinct source sites.
+#[derive(Clone, Copy, Debug)]
+pub struct QueryComponent {
+    pub comp: CompRef,
+    pub span: Span,
 }
 
 /// A component a query names.
@@ -713,7 +725,6 @@ pub enum Stmt {
         pat: Pat,
         init: Option<Expr>,
         otherwise: Option<Box<Expr>>,
-        span: Span,
     },
     Expr(Expr),
 }
@@ -936,7 +947,7 @@ pub struct ViewDef {
     pub component: DefId,
     pub priority: u8,
     pub layout_invalidation: bool,
-    pub query_deps: Vec<CompRef>,
+    pub query_deps: Vec<QueryComponent>,
     pub watches: Vec<ViewWatch>,
 }
 

@@ -135,6 +135,8 @@ struct LoopCx {
 
 pub(super) struct FnCx<'m, 'p> {
     pub m: &'m mut ModCx<'p>,
+    // Preserve the outer expression while evaluating a call's arguments.
+    site: miril::diag::Span,
     pub code: Vec<Inst>,
     pub depth: u32,
     max_depth: u32,
@@ -247,6 +249,7 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     }
     let ret_slots = m.slots(&def.ret)?;
     let mut cx = FnCx {
+        site: Default::default(),
         m,
         code: Vec::new(),
         depth: 0,
@@ -307,6 +310,7 @@ pub(super) fn compile_role_entry(
     let arity = u16::try_from(params.len()).map_err(|_| "too many parameters")?;
     let target = m.fn_index(id)?;
     let mut cx = FnCx {
+        site: Default::default(),
         m,
         code: Vec::new(),
         depth: 0,
@@ -372,6 +376,7 @@ pub(super) fn compile_model_init(
     let slots = m.model_slots(adt).ok_or("model without a schema")?;
     let (selector, fields) = (slots.selector, slots.fields.clone());
     let mut cx = FnCx {
+        site: Default::default(),
         m,
         code: Vec::new(),
         depth: 0,
@@ -904,7 +909,7 @@ impl FnCx<'_, '_> {
                     self.load_local(entity, 1)?;
                 }
                 self.load_local(whole, slots)?;
-                let i = self.m.import(namespace, set, args, 0)?;
+                let i = self.m.import(namespace, set, args, 0, self.site)?;
                 self.emit(Inst::new(Op::NativeCall, 0, i), u32::from(args), 0)
             }
         }
@@ -917,7 +922,7 @@ impl FnCx<'_, '_> {
         if let Some(entity) = entity {
             self.load_local(entity, 1)?;
         }
-        let i = self.m.import(namespace, get, args, slots)?;
+        let i = self.m.import(namespace, get, args, slots, self.site)?;
         self.emit(
             Inst::new(Op::NativeCall, 0, i),
             u32::from(args),
@@ -1244,7 +1249,7 @@ impl FnCx<'_, '_> {
 
     fn intrinsic(&mut self, name: &str, params: u16, rets: u16) -> R {
         let id = intrinsic_id(name).ok_or_else(|| format!("unknown intrinsic `{name}`"))?;
-        let i = self.m.import(LANG_NAMESPACE, id, params, rets)?;
+        let i = self.m.import(LANG_NAMESPACE, id, params, rets, self.site)?;
         self.emit(
             Inst::new(Op::NativeCall, 0, i),
             u32::from(params),
@@ -1359,7 +1364,15 @@ impl FnCx<'_, '_> {
 
     /// Compile `e`, pushing `slots(e.ty)` slots.
     pub fn expr(&mut self, e: &Expr) -> R {
-        self.expr_kind(e)?;
+        // Generated defaults such as TextInput::new() have an empty call
+        // site. Attribute those to the nearest enclosing authored expression.
+        let previous = self.site;
+        if !e.span.is_empty() {
+            self.site = e.span;
+        }
+        let result = self.expr_kind(e);
+        self.site = previous;
+        result?;
         if e.ty == Ty::Never && self.reachable {
             self.trap(trap::UNREACHABLE)?;
         }
@@ -2087,7 +2100,7 @@ impl FnCx<'_, '_> {
             }
             Callee::Native { namespace, id, .. } => {
                 let back: u16 = in_out.iter().map(|&(_, _, n)| n).sum();
-                let i = self.m.import(namespace, *id, p16, rets + back)?;
+                let i = self.m.import(namespace, *id, p16, rets + back, self.site)?;
                 self.emit(
                     Inst::new(Op::NativeCall, 0, i),
                     params,
@@ -2318,7 +2331,7 @@ impl FnCx<'_, '_> {
             } else {
                 rets + ret_pad
             };
-            let i = self.m.import(namespace, id, p16, outs)?;
+            let i = self.m.import(namespace, id, p16, outs, self.site)?;
             self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(outs))?;
             for _ in 0..ret_pad {
                 self.emit(Inst::op(Op::Pop), 1, 0)?;
@@ -2356,7 +2369,7 @@ impl FnCx<'_, '_> {
         } else {
             rets + ret_pad
         };
-        let i = self.m.import(namespace, id, p16, outs)?;
+        let i = self.m.import(namespace, id, p16, outs, self.site)?;
         self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(outs))?;
         for _ in 0..ret_pad {
             self.emit(Inst::op(Op::Pop), 1, 0)?;
@@ -2928,7 +2941,7 @@ impl FnCx<'_, '_> {
     /// or `NATIVE_COMP_BIT` with the native import of a described
     /// component's `ComponentQuery`.
     fn query_operand(&mut self, comp: CompRef) -> R<u16> {
-        self.m.query_comp_operand(comp)
+        self.m.query_comp_operand(comp, self.site)
     }
 
     /// `for row in query`: open a cursor, then run `body` with each
@@ -2948,14 +2961,14 @@ impl FnCx<'_, '_> {
             .required
             .split_first()
             .ok_or("a query without a required component")?;
-        let driver = self.query_operand(*driver)?;
+        let driver = self.m.query_comp_operand(driver.comp, driver.span)?;
         self.emit(Inst::new(Op::QueryOpen, slot, driver), 0, 0)?;
         for comp in with {
-            let id = self.query_operand(*comp)?;
+            let id = self.m.query_comp_operand(comp.comp, comp.span)?;
             self.emit(Inst::new(Op::QueryWith, slot, id), 0, 0)?;
         }
         for comp in &filter.excluded {
-            let id = self.query_operand(*comp)?;
+            let id = self.m.query_comp_operand(comp.comp, comp.span)?;
             self.emit(Inst::new(Op::QueryWithout, slot, id), 0, 0)?;
         }
         self.queries += 1;

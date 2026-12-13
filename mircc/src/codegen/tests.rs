@@ -72,7 +72,6 @@ fn let_(id: u32, ty: Ty, init: Expr) -> Stmt {
         pat: bind(id, ty),
         init: Some(init),
         otherwise: None,
-        span: Default::default(),
     }
 }
 
@@ -797,7 +796,6 @@ fn let_else_and_tuple_destructure() {
         pat: p,
         init: Some(local(0, opt.clone())),
         otherwise: Some(b(ex(ExprKind::Return(Some(b(int(0, I32)))), Ty::Never))),
-        span: Default::default(),
     };
     let body = block(
         vec![stmt],
@@ -1212,7 +1210,6 @@ mod exec {
             pat: p,
             init: Some(local(0, opt.clone())),
             otherwise: Some(b(ex(ExprKind::Return(Some(b(int(-1, I32)))), Ty::Never))),
-            span: Default::default(),
         };
         let f = func(
             "f",
@@ -1428,4 +1425,33 @@ mod exec {
         let arg = Val::fixed(mirui::types::Fixed::from_int(9));
         assert_eq!(i32s(&run(&p, "half", &[arg]).unwrap()), [4]);
     }
+}
+
+#[test]
+fn import_sites_follow_builder_relocation() {
+    let mut builder = ModuleBuilder::new();
+    let dep = builder.add_native_dependency("ext", 1, 42);
+    builder.add_native_import(dep, 4, 1, 0);
+    let span = miril::diag::Span::of_node(
+        miril::diag::FileId(1),
+        &syn::parse_str::<syn::Expr>("click()").unwrap(),
+    );
+    let import = |local_id| NativeImport {
+        namespace: "ext".to_string(),
+        version: 1,
+        fingerprint: 42,
+        local_id,
+        param_slots: 1,
+        ret_slots: 0,
+    };
+    let module = CodegenModule {
+        native_imports: vec![import(8), import(7)],
+        native_uses: vec![(0, span), (1, span)],
+        ..Default::default()
+    };
+    let mut uses = Vec::new();
+    module
+        .emit_with_uses(&mut builder, 0, Some(&mut uses))
+        .unwrap();
+    assert_eq!(uses, vec![(1, span), (2, span)]);
 }

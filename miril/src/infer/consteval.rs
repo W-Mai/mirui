@@ -762,7 +762,6 @@ impl Interp<'_, '_> {
                     pat,
                     init,
                     otherwise,
-                    span,
                 } => {
                     let Some(init) = init else {
                         // Declared without a value; bindings stay undefined.
@@ -777,10 +776,13 @@ impl Interp<'_, '_> {
                         match otherwise {
                             Some(o) => {
                                 self.expr(o)?;
-                                return fail(*span, "`let else` did not diverge");
+                                return fail(pat.span, "`let else` did not diverge");
                             }
                             None => {
-                                return fail(*span, "refutable pattern did not match in constant");
+                                return fail(
+                                    pat.span,
+                                    "refutable pattern did not match in constant",
+                                );
                             }
                         }
                     }

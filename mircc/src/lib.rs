@@ -49,6 +49,21 @@ pub use error::{CompileError, StructuredDiagnostic};
 pub use lower::{CompiledPreviewInfo, CompiledSummary};
 pub use miril::preview_decl::{DiscoveredPreview, discover_previews_in_str};
 
+/// A source range that uses one import of the final, verified module.
+/// Lines and Unicode scalar columns start at one. The end is exclusive.
+/// These records are available to editors and stay out of the bytecode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeUse {
+    pub import: u16,
+    pub namespace: String,
+    pub local_id: u16,
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+}
+
 /// Output of compiling a Rust module with [`Compiler`].
 #[derive(Debug)]
 pub struct CompileOutput {
@@ -58,6 +73,9 @@ pub struct CompileOutput {
     pub bind_rs: String,
     /// Structural summary of compiled models, composes, functions, and blueprints.
     pub summary: CompiledSummary,
+    /// One entry per distinct, attributable import use when enabled with
+    /// [`Compiler::with_native_uses`]. Synthetic imports may have no site.
+    pub native_uses: Vec<NativeUse>,
 }
 
 /// Reusable, chainable compiler configuration for mirui dynamic Rust modules.
@@ -66,6 +84,7 @@ pub struct Compiler {
     module_name: Option<String>,
     native_apis: Vec<&'static mirui_schema::api::ApiDescription>,
     strip_previews: bool,
+    native_uses: bool,
 }
 
 impl Compiler {
@@ -83,6 +102,13 @@ impl Compiler {
     /// Strip all `#[preview]` functions and metadata from compiled bytecode (for production MCU builds).
     pub fn with_strip_previews(mut self, strip: bool) -> Self {
         self.strip_previews = strip;
+        self
+    }
+
+    /// Record source locations for the native imports the module actually emits.
+    /// Disabled by default. This does not affect the module or Rust bindings.
+    pub fn with_native_uses(mut self, enabled: bool) -> Self {
+        self.native_uses = enabled;
         self
     }
 
@@ -214,6 +240,7 @@ impl Compiler {
             lower::Typed {
                 program: typed,
                 apis: &apis,
+                native_sources: self.native_uses.then_some(&out.sources),
             },
         )?;
         let bind_rs = bindgen::generate_bind_rs(&lowered.summary);
@@ -221,6 +248,7 @@ impl Compiler {
             mrvm_bytes: lowered.mrvm_bytes,
             bind_rs,
             summary: lowered.summary,
+            native_uses: lowered.native_uses,
         })
     }
 }
