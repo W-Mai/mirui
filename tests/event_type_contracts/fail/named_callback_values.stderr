@@ -11,13 +11,13 @@ note: required by a bound in `owns_text::__require_copy`
   | ^^^^^^^^ required by this bound in `__require_copy`
   = note: this error originates in the attribute macro `event` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `&mut World: std::marker::Copy` is not satisfied
+error[E0277]: the trait bound `&mut mirui::ecs::World: std::marker::Copy` is not satisfied
  --> tests/event_type_contracts/fail/named_callback_values.rs:8:1
   |
 8 | #[event]
-  | ^^^^^^^^ the trait `std::marker::Copy` is not implemented for `&mut World`
+  | ^^^^^^^^ the trait `std::marker::Copy` is not implemented for `&mut mirui::ecs::World`
   |
-  = note: `std::marker::Copy` is implemented for `&World`, but not for `&mut World`
+  = note: `std::marker::Copy` is implemented for `&mirui::ecs::World`, but not for `&mut mirui::ecs::World`
 note: required by a bound in `raw_world::__require_copy`
  --> tests/event_type_contracts/fail/named_callback_values.rs:8:1
   |
