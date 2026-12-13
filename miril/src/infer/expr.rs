@@ -1927,15 +1927,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
         };
         if assign {
             let place = self.expr(&b.left, None);
-            self.check_mutable_place(&place);
             let lt = self.shallow(&place.ty);
             if matches!(lt, Ty::String) && op == BinOp::Add {
+                let recv = self.autoref(place, true);
                 let rhs = self.expr_coerce(&b.right, &Ty::Ref(false, Box::new(Ty::Str)));
-                let recv = mk(
-                    ExprKind::Ref(true, Box::new(place)),
-                    Ty::Ref(true, Box::new(Ty::String)),
-                    span,
-                );
                 return mk(
                     ExprKind::Call {
                         callee: Callee::Intrinsic("String::push_str".into()),
@@ -1945,6 +1940,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     span,
                 );
             }
+            self.check_mutable_place(&place);
             if self.overloadable(&lt) {
                 let r = self.expr(&b.right, None);
                 match self.overloaded_binary(op, true, place, r, span) {
@@ -2856,13 +2852,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
         value: Expr,
         span: Span,
     ) -> Expr {
-        self.check_mutable_place(&base);
-        let ty = base.ty.clone();
-        let recv = mk(
-            ExprKind::Ref(true, Box::new(base)),
-            Ty::Ref(true, Box::new(ty)),
-            span,
-        );
+        // The implicit receiver covers only the place. The native call
+        // covers the entire write, including any read on its right side.
+        let recv = self.autoref(base, true);
         mk(
             ExprKind::Call {
                 callee: Callee::Native {

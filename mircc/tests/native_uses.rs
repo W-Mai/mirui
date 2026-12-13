@@ -143,3 +143,34 @@ pub fn panel() -> Entity {
         assert_eq!(token(source, site), "TextInput");
     }
 }
+
+#[test]
+fn packed_field_assignment_borrows_the_receiver_and_reports_the_full_write() {
+    let source = r#"use mirui::prelude::*;
+fn adjust(c: &mut Color) {
+    c.g += c.r;
+}
+fn tint() -> Color {
+    let mut color = Color::rgb(4, 5, 6);
+    adjust(&mut color);
+    color
+}
+#[compose(export)]
+pub fn panel() -> Entity {
+    ui! { View (bg_color: tint()) }
+}"#;
+    let plain = Compiler::new().compile_str(source).unwrap();
+    let tracked = Compiler::new()
+        .with_native_uses(true)
+        .compile_str(source)
+        .unwrap();
+    assert_eq!(plain.mrvm_bytes, tracked.mrvm_bytes);
+    let sites: Vec<_> = tracked
+        .native_uses
+        .iter()
+        .filter(|s| s.line == 3)
+        .map(|s| token(source, s))
+        .collect();
+    assert!(sites.contains(&"c.g += c.r"), "{sites:?}");
+    assert!(sites.contains(&"c.r"), "{sites:?}");
+}
