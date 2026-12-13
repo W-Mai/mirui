@@ -70,17 +70,16 @@ impl RxTransfer {
             return Err(StatusCode::OutOfMemory);
         }
         self.buf.clear();
-        if self.buf.capacity() < total_len
-            && self
-                .buf
-                .try_reserve(total_len - self.buf.capacity())
-                .is_err()
+        self.token.clear();
+        // Reservations are relative to length, which is now zero. Geometric
+        // growth on a restarted transfer can exceed the negotiated heap budget.
+        if self.buf.try_reserve_exact(total_len).is_err()
+            || self.token.try_reserve_exact(token.len()).is_err()
         {
             self.abort();
             return Err(StatusCode::OutOfMemory);
         }
         self.buf.resize(total_len, 0);
-        self.token.clear();
         self.token.push_str(token);
         self.expected_len = total_len;
         self.expected_crc32 = expected_crc32;
@@ -127,9 +126,51 @@ impl RxTransfer {
         }
         self.active = false;
         let rc: Rc<[u8]> = Rc::from(&self.buf[..self.expected_len]);
-        let token = self.token.clone();
+        let token = core::mem::take(&mut self.token);
         self.buf.clear();
         self.buf.shrink_to_fit();
         Ok((token, rc))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacing_an_incomplete_transfer_reserves_the_entire_new_length() {
+        let limits = LiveLimits::mcu_256k();
+        let mut rx = RxTransfer::new();
+        let old = 16 * 1024;
+        let new = old + 1;
+        rx.begin("old", old, 0, &limits, None, 0).unwrap();
+        rx.write_chunk(0, b"first", 1).unwrap();
+        let available = new + limits.min_free_heap_reserve;
+        rx.begin("new", new, 0, &limits, Some(available), 2)
+            .unwrap();
+        assert_eq!(rx.received(), 0);
+        assert_eq!(rx.buf.len(), new);
+        assert!(
+            rx.buf.capacity() <= limits.max_module_bytes,
+            "reserved {} bytes",
+            rx.buf.capacity()
+        );
+        assert!(rx.buf.iter().all(|b| *b == 0));
+        assert_eq!(
+            rx.begin("oom", new, 0, &limits, Some(available - 1), 3),
+            Err(StatusCode::OutOfMemory)
+        );
+        assert!(!rx.is_active());
+        assert_eq!(rx.buf.capacity(), 0);
+        assert_eq!(
+            rx.begin("limit", limits.max_module_bytes + 1, 0, &limits, None, 4),
+            Err(StatusCode::TooLarge)
+        );
+        rx.begin("retry", 2, crc32(b"ok"), &limits, None, 5)
+            .unwrap();
+        rx.write_chunk(0, b"ok", 6).unwrap();
+        let (token, bytes) = rx.verify_and_take().unwrap();
+        assert_eq!(token, "retry");
+        assert_eq!(&*bytes, b"ok");
     }
 }
