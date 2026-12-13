@@ -108,43 +108,42 @@ pub fn encode_cobs_crc16(frame: &[u8], out: &mut [u8]) -> Option<usize> {
     writer.finish()
 }
 
-/// Decode one COBS packet (excluding `0x00` delimiter) into `out` and verify CRC16.
+/// Decode one COBS packet (excluding the delimiter) and verify its CRC16.
+/// A buffer exactly the size of the decoded frame is sufficient.
 pub fn decode_cobs_crc16<'a>(encoded: &[u8], out: &'a mut [u8]) -> Option<&'a [u8]> {
-    if encoded.is_empty() {
-        return None;
-    }
-    let mut read_idx = 0usize;
-    let mut write_idx = 0usize;
-
-    while read_idx < encoded.len() {
-        let code = encoded[read_idx];
-        if code == 0 {
+    let mut remaining = 0u8;
+    let mut insert_zero = false;
+    let mut trailer = [0; 2];
+    let mut decoded = 0usize;
+    for &byte in encoded {
+        if byte == 0 {
             return None;
         }
-        read_idx += 1;
-        let copy_len = usize::from(code - 1);
-        if read_idx + copy_len > encoded.len() || write_idx + copy_len > out.len() {
-            return None;
-        }
-        out[write_idx..write_idx + copy_len]
-            .copy_from_slice(&encoded[read_idx..read_idx + copy_len]);
-        read_idx += copy_len;
-        write_idx += copy_len;
-        if code < 0xFF && read_idx < encoded.len() {
-            if write_idx >= out.len() {
-                return None;
+        let value = if remaining == 0 {
+            // Only a following block confirms the previous run ended in a zero.
+            let separator = insert_zero;
+            remaining = byte - 1;
+            insert_zero = byte != 0xff;
+            if !separator {
+                continue;
             }
-            out[write_idx] = 0;
-            write_idx += 1;
+            0
+        } else {
+            remaining -= 1;
+            byte
+        };
+        // Delay output by two bytes so the checksum never occupies payload space.
+        if decoded >= 2 {
+            *out.get_mut(decoded - 2)? = trailer[0];
         }
+        trailer = [trailer[1], value];
+        decoded += 1;
     }
-
-    if write_idx < 2 {
+    if remaining != 0 {
         return None;
     }
-    let body_len = write_idx - 2;
-    let expected = u16::from_le_bytes([out[body_len], out[body_len + 1]]);
-    (crc16(&out[..body_len]) == expected).then_some(&out[..body_len])
+    let body = &out[..decoded.checked_sub(2)?];
+    (crc16(body) == u16::from_le_bytes(trailer)).then_some(body)
 }
 
 /// Append a 2-byte little-endian CRC16 for natively packet-framed links (BLE GATT, UDP, ESP-NOW).

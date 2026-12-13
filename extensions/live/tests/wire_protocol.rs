@@ -400,6 +400,54 @@ impl ByteStream for LoopbackBytes {
 }
 
 #[test]
+fn cobs_link_decodes_a_full_manifest_page_in_the_advertised_buffer() {
+    use mirui_live::wire::CapsManifest;
+
+    let mut link = CobsLink::<_, DEFAULT_MAX_ENCODED_FRAME>::new(LoopbackBytes(Default::default()));
+    let limit = link.max_frame_bytes();
+    let data = vec![0x71; limit - CapsManifest::HEADER];
+    let page = CapsManifest {
+        token: 42,
+        offset: 0,
+        total: 445,
+        crc32: 0x191f2ab7,
+        data: &data,
+    };
+    let mut frame = vec![0; limit];
+    assert_eq!(encode_message(8, &page, &mut frame), Some(limit));
+    link.send_frame(&frame).unwrap();
+    let mut rx = vec![0; limit];
+    assert_eq!(link.poll_frame(&mut rx).unwrap(), Some(frame.as_slice()));
+}
+
+#[test]
+fn cobs_crc_trailer_does_not_consume_frame_capacity() {
+    let mut enc = [0; DEFAULT_MAX_ENCODED_FRAME];
+    let mut out = [0; DEFAULT_MAX_FRAME];
+    for value in [0, 1, 0xff] {
+        let source = [value; DEFAULT_MAX_FRAME];
+        for n in 0..=DEFAULT_MAX_FRAME {
+            let payload = &source[..n];
+            let len = encode_cobs_crc16(payload, &mut enc).unwrap();
+            let packet = &enc[..len - 1];
+            assert_eq!(decode_cobs_crc16(packet, &mut out[..n]), Some(payload));
+            if n > 0 {
+                assert!(decode_cobs_crc16(packet, &mut out[..n - 1]).is_none());
+            }
+        }
+    }
+    for packet in [
+        &[0][..],
+        &[2, 0, 1],
+        &[5, 1, 2, 3],
+        &[1, 2, 0xff],
+        &[1, 1, 1],
+    ] {
+        assert!(decode_cobs_crc16(packet, &mut out).is_none());
+    }
+}
+
+#[test]
 fn cobs_link_ignores_spi_zero_idle_padding() {
     let mut link = CobsLink::<LoopbackBytes, DEFAULT_MAX_ENCODED_FRAME>::new(LoopbackBytes(
         std::collections::VecDeque::new(),
