@@ -1001,7 +1001,7 @@ mod tests {
             caps: Caps::IO,
             ..PURE
         };
-        let linked = vec![("t", vec![reads_world as Thunk<ConstAbi>])];
+        let linked: [LinkedThunks; 1] = [("t", &[reads_world])];
         let c = ConstCatalog {
             apis: &[],
             index: ApiIndex::for_apis(&[]),
