@@ -9,6 +9,11 @@ use mirvm::{Module, lang};
 
 use super::{take_flag_value, write_output_file};
 
+mod callable;
+mod inspect;
+
+pub(super) use inspect::inspect;
+
 struct Namespace {
     version: u32,
     fingerprint: u64,
@@ -85,19 +90,22 @@ fn collect(imports: &mut Imports, bytes: Vec<u8>) -> Result<(), String> {
 // Only the command line can supply a Rust type. Emit parsed identifiers so
 // neither a module string nor trailing tokens become executable Rust.
 fn api_path(text: &str) -> Result<String, String> {
-    let invalid = || format!("expected a Rust manifest path, got {text:?}");
-    let path = syn::parse_str::<syn::Path>(text).map_err(|_| invalid())?;
+    use syn::parse::Parser;
+    syn::Path::parse_mod_style
+        .parse_str(text)
+        .map(|path| path_name(&path))
+        .map_err(|_| format!("expected a Rust manifest path, got {text:?}"))
+}
+
+fn path_name(path: &syn::Path) -> String {
     let mut result = String::new();
     for (i, segment) in path.segments.iter().enumerate() {
-        if !segment.arguments.is_empty() {
-            return Err(invalid());
-        }
         if i != 0 || path.leading_colon.is_some() {
             result.push_str("::");
         }
         result.push_str(&segment.ident.to_string());
     }
-    Ok(result)
+    result
 }
 
 fn render(imports: Imports, mut paths: BTreeMap<String, String>) -> Result<String, String> {

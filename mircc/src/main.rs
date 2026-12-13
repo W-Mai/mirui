@@ -16,6 +16,7 @@ fn print_usage() {
          mircc check <input.rs> [--extension <api.mrapi>]...\n  \
          mircc previews <path.rs|dir> [--json]\n  \
          mircc inspect <input.mirx|input.mrvm>\n  \
+         mircc inspect <device.rs> [--extension <api.mrapi>]...\n  \
          mircc native-profile <input.mirx|input.mrvm>... --out <file.rs> [--api <namespace=crate::Manifest>]...\n  \
          mircc --version"
     );
@@ -33,7 +34,13 @@ fn main() -> ExitCode {
         "pack" => run_pack(&args[1..]),
         "check" => run_check(&args[1..]),
         "previews" => run_previews(&args[1..]),
-        "inspect" => run_inspect(&args[1..]),
+        "inspect" => match run_inspect(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("inspect failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
         "native-profile" => match native_profile::run(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -522,56 +529,68 @@ fn format_capabilities(mask: CapabilityMask) -> String {
     }
 }
 
-fn run_inspect(args: &[String]) -> ExitCode {
-    if args.len() != 1 || args[0].starts_with('-') {
-        eprintln!("mircc inspect requires exactly one <input.mirx|input.mrvm>");
-        return ExitCode::FAILURE;
-    }
-    let input = &args[0];
-    let bytes = match std::fs::read(input) {
-        Ok(b) => b,
-        Err(err) => {
-            eprintln!("failed to read `{input}`: {err}");
-            return ExitCode::FAILURE;
+fn run_inspect(args: &[String]) -> Result<(), String> {
+    const INPUT: &str = "mircc inspect requires exactly one <input.mirx|input.mrvm|device.rs>";
+    let mut input = None;
+    let mut extensions = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--extension" => extensions.push(take_flag_value(args, &mut i, "--extension")?),
+            flag if flag.starts_with('-') => return Err(format!("unknown option `{flag}`")),
+            path if input.is_none() => input = Some(path),
+            _ => return Err(INPUT.into()),
         }
-    };
+        i += 1;
+    }
+    let input = input.ok_or(INPUT)?;
+    let bytes = std::fs::read(input).map_err(|err| format!("failed to read `{input}`: {err}"))?;
+    if !bytes.starts_with(b"MRVM")
+        && !bytes.starts_with(b"MIRX")
+        && (input.ends_with(".rs") || bytes.starts_with(b"::mirvm::native_profile!"))
+    {
+        let report = native_profile::inspect(&bytes, &extensions)
+            .map_err(|err| format!("{input}: {err}"))?;
+        use std::io::{self, Write};
+        return match io::stdout().write_all(report.as_bytes()) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+            Err(err) => Err(format!("failed to write report ({err})")),
+        };
+    }
+    if !extensions.is_empty() {
+        return Err("--extension is only supported for a native profile".into());
+    }
     let report = if bytes.starts_with(b"MRVM") {
         inspect_mrvm(&bytes)
     } else {
         inspect_mirx(&bytes)
-    };
-    match report {
-        Ok(report) => {
-            if let Some(name) = &report.module_name {
-                println!("Module          : {name}");
-            }
-            println!("MRVM v{}.{}", report.format_major, report.format_minor);
-            println!("ABI fingerprint : 0x{:016x}", report.abi_fingerprint);
-            println!(
-                "Capabilities    : {}",
-                format_capabilities(report.capabilities)
-            );
-            println!(
-                "Tables          : {} strings, {} consts, {} fns, {} models, {} blueprints, {} assets",
-                report.string_count,
-                report.const_count,
-                report.function_count,
-                report.model_count,
-                report.blueprint_count,
-                report.bundle_asset_count
-            );
-            println!(
-                "Exports ({})    : {}",
-                report.export_count,
-                report.exports.join(", ")
-            );
-            ExitCode::SUCCESS
-        }
-        Err(err) => {
-            eprintln!("inspect failed: {err}");
-            ExitCode::FAILURE
-        }
     }
+    .map_err(|err| err.to_string())?;
+    if let Some(name) = &report.module_name {
+        println!("Module          : {name}");
+    }
+    println!("MRVM v{}.{}", report.format_major, report.format_minor);
+    println!("ABI fingerprint : 0x{:016x}", report.abi_fingerprint);
+    println!(
+        "Capabilities    : {}",
+        format_capabilities(report.capabilities)
+    );
+    println!(
+        "Tables          : {} strings, {} consts, {} fns, {} models, {} blueprints, {} assets",
+        report.string_count,
+        report.const_count,
+        report.function_count,
+        report.model_count,
+        report.blueprint_count,
+        report.bundle_asset_count
+    );
+    println!(
+        "Exports ({})    : {}",
+        report.export_count,
+        report.exports.join(", ")
+    );
+    Ok(())
 }
 
 fn run_previews(args: &[String]) -> ExitCode {

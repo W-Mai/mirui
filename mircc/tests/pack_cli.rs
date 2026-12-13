@@ -1147,3 +1147,80 @@ fn native_profile_preserves_modules_referenced_by_an_output_alias() {
         assert!(String::from_utf8_lossy(&result.stderr).contains("overwrite input"));
     }
 }
+
+#[test]
+fn inspect_generated_profile_resolves_sparse_ids_and_distinguishes_overloads() {
+    use mirui::api::{CallableRef, Mirui, Mirx, NativeApi};
+    use mirvm::format::ModuleBuilder;
+
+    let ws = TempWorkspace::new("inspect-profile");
+    let ui = Mirui::description();
+    let scene = Mirx::description();
+    let mut module = ModuleBuilder::new();
+    for api in [scene, ui] {
+        let dep = module.add_native_dependency(api.namespace, api.version, api.fingerprint);
+        for (id, call) in api.callables() {
+            let selected = match call {
+                CallableRef::Method { owner, item } => {
+                    matches!(owner.self_ty, mirui::api::TyRef::Named(t)
+                        if (api.namespace == "mirx" && t.name == "Color" && matches!(item.name, "rgb" | "from"))
+                            || (t.name == "ThemedColor" && item.name == "from"))
+                }
+                CallableRef::ComponentAttach(c) => c.name == "Button",
+                CallableRef::EventBind(e) => e.name == "Tap",
+                _ => false,
+            };
+            if selected {
+                module.add_native_import(dep, id, 0, 0);
+            }
+        }
+    }
+    let input = ws.write("demo.mrvm", &module.encode());
+    let path = ws.path("device.rs");
+    let generate = Command::new(mircc_bin())
+        .arg("native-profile")
+        .arg(&input)
+        .arg("--out")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(generate.status.success(), "{generate:?}");
+    let profile = std::fs::read(&path).unwrap();
+    let inspect = Command::new(mircc_bin())
+        .arg("inspect")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(inspect.status.success(), "{inspect:?}");
+    let report = String::from_utf8(inspect.stdout).unwrap();
+    for api in [ui, scene] {
+        assert!(report.contains(&format!("0x{:016x}", api.fingerprint)));
+        assert!(report.contains(&format!("/{} calls", api.callable_count())));
+    }
+    for label in [
+        "ThemedColor::from(Color)",
+        "ThemedColor::from(ColorToken)",
+        "Color::rgb(u8, u8, u8)",
+        "mirui::Color::from(Color)",
+        "Color::from(mirui::Color)",
+        "component attach",
+        "Button",
+        "event bind",
+        "Tap",
+    ] {
+        assert!(report.contains(label), "{label} missing from {report}");
+    }
+    let rgb = scene
+        .callables()
+        .find_map(|(id, call)| match call {
+            CallableRef::Method { item, .. } if item.name == "rgb" => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        report
+            .lines()
+            .any(|line| line.contains(&format!("mirx#{rgb} ")) && line.contains("Color::rgb"))
+    );
+    assert_eq!(std::fs::read(path).unwrap(), profile);
+}
