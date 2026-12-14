@@ -177,23 +177,25 @@ impl LogRelay {
                 .pop_front()
                 .ok_or_else(|| core::mem::take(&mut q.dropped))
         });
-        let is_record = next.is_ok();
-        let line = match next {
-            Ok(line) => line,
+        let (line, lost_on_failure) = match next {
+            Ok(line) => (line, 1),
             Err(0) => return,
             Err(count) => {
                 let mut line = Record::new(Level::Warn);
-                let _ = write!(line, "[live] dropped {count} log records");
-                line
+                let _ = write!(line, "[live] dropped {count} log record");
+                if count != 1 {
+                    let _ = line.write_str("s");
+                }
+                (line, count)
             }
         };
         if tx.try_log(line.level as u8, line.text()).is_err() {
             self.retry_at = now_ms.saturating_add(BUSY_DELAY_MS);
-            if is_record {
-                self.queue
-                    .listener
-                    .with(|q| q.dropped = q.dropped.saturating_add(1));
-            }
+            // A failed summary represents the same losses, plus any new ones
+            // recorded by the sink while this frame was in flight.
+            self.queue
+                .listener
+                .with(|q| q.dropped = q.dropped.saturating_add(lost_on_failure));
         }
     }
 }

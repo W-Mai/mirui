@@ -196,6 +196,33 @@ fn burst_overflow_mtu_changes_and_failed_writes_are_bounded_and_allocation_free(
 }
 
 #[test]
+fn a_busy_link_preserves_the_loss_count_until_the_summary_gets_through() {
+    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut live, mut app) = setup();
+    hello(&mut live, &mut app, 19, PROTOCOL_VERSION, 300);
+    let requests = tracking_allocator::tracked_allocations(|| {
+        live.link_mut().busy = true;
+        mirui::info!("first");
+        mirui::info!("second");
+        live.poll(&mut app, 0);
+        live.poll(&mut app, 250);
+        live.poll(&mut app, 500); // The summary itself cannot get through.
+        live.link_mut().busy = false;
+        live.poll(&mut app, 749);
+        assert_eq!(live.link().writes, 3);
+        live.poll(&mut app, 750);
+        assert_eq!(live.link().writes, 4);
+        let (seq, warning) = decode_message::<Log>(&live.link().frame).unwrap();
+        assert_eq!(seq, 19);
+        assert_eq!(warning.level, Level::Warn as u8);
+        assert_eq!(warning.msg, "[live] dropped 2 log records");
+        live.poll(&mut app, 1000);
+        assert_eq!(live.link().writes, 4);
+    });
+    assert_eq!(requests, 0);
+}
+
+#[test]
 fn concurrent_hosts_have_independent_queues_and_reuse_only_released_slots() {
     let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
     let (mut first, mut a) = setup();
