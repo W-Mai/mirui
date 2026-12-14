@@ -67,6 +67,7 @@ enum Phase {
 }
 
 struct Baseline {
+    generation: u64,
     lease: Option<InputLease>,
     offset: ScrollOffset,
     phase: Phase,
@@ -108,6 +109,7 @@ fn baseline(world: &World, entity: Entity) -> Option<Baseline> {
         return None;
     }
     Some(Baseline {
+        generation: ScrollOffset::generation(world, entity),
         lease: InputLease::capture(world, entity),
         offset,
         phase: if active(world, entity) {
@@ -212,7 +214,8 @@ impl ScrollObservers {
                 continue;
             };
             let Some(old) = entry.baseline.as_mut().filter(|old| {
-                old.lease.is_some() == next.lease.is_some()
+                old.generation == next.generation
+                    && old.lease.is_some() == next.lease.is_some()
                     && old.lease.is_none_or(|lease| lease.valid(world))
             }) else {
                 entry.baseline = Some(next);

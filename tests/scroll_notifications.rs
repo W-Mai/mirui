@@ -84,3 +84,30 @@ fn all_callback_forms_observe_system_writes_on_containers_and_lazy_lists() {
     app.tick();
     assert!(counters.iter().all(|count| count.changes() == 1));
 }
+
+#[test]
+fn remounting_a_position_before_the_next_frame_starts_a_fresh_observation() {
+    let mut app = App::headless(64, 64);
+    let root = app.spawn_root().id();
+    let count = app.add_model(Count { changes: 0 }).finish();
+    let observer = count.clone();
+    let node = app.compose(root, |cx| {
+        ui! {
+            View (width: 20, height: 20) [ScrollConfig::default()]
+                on ScrollChanged(count_changed::callback(observer))
+        }
+    });
+    app.step();
+    app.world.get_mut::<ScrollOffset>(node).unwrap().y += Fixed::ONE / 4;
+    app.tick();
+    assert_eq!(count.changes(), 1);
+    app.compose(root, |cx| {
+        cx.detach::<ScrollOffset>(node).unwrap();
+        cx.attach(node, ScrollConfig::default());
+    });
+    app.tick();
+    assert_eq!(count.changes(), 1);
+    app.world.get_mut::<ScrollOffset>(node).unwrap().y += Fixed::ONE / 4;
+    app.tick();
+    assert_eq!(count.changes(), 2);
+}

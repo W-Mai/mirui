@@ -50,11 +50,27 @@ pub struct ScrollOffset {
 
 impl crate::ecs::Component for ScrollOffset {}
 
-/// Scroll configuration.
+impl ScrollOffset {
+    // A position may be removed and remounted without a layout pass or
+    // an event observation in between. Raw worlds may not track lifetimes.
+    pub(super) fn generation(world: &crate::ecs::World, entity: crate::ecs::Entity) -> u64 {
+        world
+            .component_generation(entity, core::any::TypeId::of::<Self>())
+            .unwrap_or(0)
+    }
+}
+
+/// Attach to any widget to make it scrollable. A missing [`ScrollOffset`]
+/// starts at zero. An explicit position takes precedence in either order.
+///
+/// Removing the policy leaves the position in effect. Removing the position
+/// stops scrolling until an offset or policy is mounted again.
 ///
 /// A zero content dimension derives that extent from the widget's retained
 /// descendants. Virtualized content can provide an explicit dimension.
 #[mirui::native(component)]
+#[crate::component]
+#[requires(ScrollOffset)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollConfig {
     pub direction: ScrollAxis,
@@ -64,8 +80,6 @@ pub struct ScrollConfig {
     /// Motion for programmatic positioning. Pointer and wheel physics are unaffected.
     pub transition: Option<crate::anim::Transition>,
 }
-
-impl crate::ecs::Component for ScrollConfig {}
 
 #[mirui::native]
 impl Default for ScrollConfig {

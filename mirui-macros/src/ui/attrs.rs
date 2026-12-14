@@ -154,11 +154,11 @@ impl MiruiRune {
                             .layout_fields
                             .push(quote! { min_height: mirui::types::Dimension::ZERO });
                     }
-                    WidgetDefault::ClipChildren => construction.push(quote! {
-                        if let Some(__style) = (#world).get_mut::<mirui::ui::Style>(#var) {
-                            __style.clip_children = true;
-                        }
-                    }),
+                    WidgetDefault::ClipChildren => {
+                        translation
+                            .builder_calls
+                            .push(quote! { .clip_children(true) });
+                    }
                     WidgetDefault::HitTestTransparent => {
                         component_inserts.push(quote! { ::mirui::ui::IgnoreHitTest });
                     }

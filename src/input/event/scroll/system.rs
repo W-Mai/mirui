@@ -147,6 +147,15 @@ pub(crate) fn set_position(world: &mut World, entity: Entity, position: ScrollOf
     write_position(world, entity, position)
 }
 
+pub(super) fn retire(world: &mut World, entity: Entity) {
+    take_input_motion(world, entity);
+    if let Some(state) = world.resource_mut::<ScrollDragState>()
+        && state.last_resolved_target == Some(entity)
+    {
+        state.last_resolved_target = None;
+    }
+}
+
 pub(super) fn take_input_motion(world: &mut World, entity: Entity) {
     let dragging = world
         .resource::<ScrollDragState>()

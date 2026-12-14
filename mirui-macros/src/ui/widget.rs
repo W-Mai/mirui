@@ -137,8 +137,6 @@ impl MiruiRune {
                 .id();
         });
 
-        tokens.extend(cmd.construction.iter().cloned());
-
         // Must precede the reactive-bind injection: an effect's first run writes
         // into the component, so seeding it after would clobber that value.
         let desc = widget_by_name(&cmd.name.to_string());
@@ -498,6 +496,7 @@ impl MiruiRune {
             });
             inserted.push(pending);
         }
+        tokens.extend(cmd.construction.iter().cloned());
         if has_label || cmd.classes.is_some() {
             tokens.extend(quote! {
                 let #fields = #applied;

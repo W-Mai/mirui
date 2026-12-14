@@ -9,9 +9,11 @@ fn descendant_extent(world: &World, entity: Entity) -> Option<(Fixed, Fixed)> {
     let rect = world.get::<crate::ui::ComputedRect>(entity)?.0;
     let mut right = rect.x + rect.w;
     let mut bottom = rect.y + rect.h;
-    if world
-        .get::<crate::ui::Style>(entity)
-        .is_some_and(|style| style.clip_children)
+    // Descendants outside a nested viewport cannot extend its parent's range.
+    if world.has::<ScrollOffset>(entity)
+        || world
+            .get::<crate::ui::Style>(entity)
+            .is_some_and(|style| style.clip_children)
     {
         return Some((right, bottom));
     }

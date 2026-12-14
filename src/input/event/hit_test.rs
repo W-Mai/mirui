@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::ecs::{Entity, World};
-use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
+use crate::input::event::scroll::ScrollOffset;
 use crate::types::{Fixed, Point, Rect, Transform, Transform3D};
 use crate::ui::layout::LayoutNode;
 use crate::ui::{HitTarget, IgnoreHitTest};
@@ -37,18 +37,18 @@ struct HitTestGeometry {
     entries: Vec<HitGeometry>,
 }
 
+fn is_hit_target(world: &World, entity: Entity) -> bool {
+    !world.has::<IgnoreHitTest>(entity)
+        && (world.has::<HitTarget>(entity) || world.has::<ScrollOffset>(entity))
+}
+
 fn count_potential_targets(world: &World, entity: Entity) -> usize {
     if world.get::<crate::ui::Widget>(entity).is_none()
         || world.get::<crate::ui::Style>(entity).is_none()
     {
         return 0;
     }
-    let mut count = usize::from(
-        world.get::<IgnoreHitTest>(entity).is_none()
-            && (world.get::<HitTarget>(entity).is_some()
-                || world.get::<ScrollConfig>(entity).is_some()
-                || world.get::<ScrollOffset>(entity).is_some()),
-    );
+    let mut count = usize::from(is_hit_target(world, entity));
     if let Some(children) = world.get::<crate::ui::Children>(entity) {
         for &child in &children.0 {
             count = count.saturating_add(count_potential_targets(world, child));
@@ -209,10 +209,7 @@ fn collect_geometry(
     let (effective_2d, effective_3d) =
         crate::ui::geometry::render_transforms(parent_2d, parent_3d, world, entity, rect);
 
-    let is_candidate = world.get::<HitTarget>(entity).is_some()
-        || world.get::<ScrollConfig>(entity).is_some()
-        || world.get::<ScrollOffset>(entity).is_some();
-    if is_candidate && world.get::<IgnoreHitTest>(entity).is_none() {
+    if is_hit_target(world, entity) {
         let shape = if effective_3d.is_identity() {
             if effective_2d.is_identity() {
                 Some(HitShape::Rect(rect))
@@ -233,11 +230,9 @@ fn collect_geometry(
         }
     }
 
-    let child_scroll = world
-        .get::<ScrollOffset>(entity)
-        .map_or(scroll, |offset| (scroll.0 + offset.x, scroll.1 + offset.y));
-    let child_clip = if world.get::<ScrollConfig>(entity).is_some()
-        || world.get::<ScrollOffset>(entity).is_some()
+    let offset = world.get::<ScrollOffset>(entity);
+    let child_scroll = offset.map_or(scroll, |offset| (scroll.0 + offset.x, scroll.1 + offset.y));
+    let child_clip = if offset.is_some()
         || world
             .get::<crate::ui::Style>(entity)
             .is_some_and(|style| style.clip_children)
@@ -281,9 +276,6 @@ pub(crate) fn update_hit_test_geometry(
         .take_resource_box::<HitTestGeometry>()
         .unwrap_or_default();
     let has_targets = world.storage::<HitTarget>().is_some_and(|s| !s.is_empty())
-        || world
-            .storage::<ScrollConfig>()
-            .is_some_and(|s| !s.is_empty())
         || world
             .storage::<ScrollOffset>()
             .is_some_and(|s| !s.is_empty());
@@ -364,11 +356,7 @@ pub fn hit_test(
     let point = Point { x, y };
     let mut hit = None;
     for entry in &geometry.entries {
-        if world.get::<IgnoreHitTest>(entry.entity).is_some()
-            || (world.get::<HitTarget>(entry.entity).is_none()
-                && world.get::<ScrollConfig>(entry.entity).is_none()
-                && world.get::<ScrollOffset>(entry.entity).is_none())
-        {
+        if !is_hit_target(world, entry.entity) {
             continue;
         }
         let contains = match entry.shape {
@@ -397,7 +385,7 @@ pub fn hit_test(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::event::scroll::ScrollAxis;
+    use crate::input::event::scroll::{ScrollAxis, ScrollConfig};
     use crate::types::{Dimension, Viewport};
     use crate::ui::layout::LayoutStyle;
     use crate::ui::widgets::transform::WidgetTransform;
@@ -441,12 +429,17 @@ mod tests {
         let empty_revision = geometry_revision(&world);
         refresh(&mut world);
         assert_eq!(geometry_revision(&world), empty_revision);
-        for kind in 0..3 {
-            match kind {
-                0 => world.insert(root, HitTarget),
-                1 => world.insert(root, ScrollConfig::default()),
-                _ => world.insert(root, ScrollOffset::default()),
-            };
+        // Raw ECS writes do not mount dependencies. A policy alone is inert.
+        world.insert(root, ScrollConfig::default());
+        refresh(&mut world);
+        assert_eq!(geometry_revision(&world), empty_revision);
+        assert_eq!(hit_test(&world, root, 4.into(), 4.into(), 128, 128), None);
+        for scroll in [false, true] {
+            if scroll {
+                world.insert(root, ScrollOffset::default());
+            } else {
+                world.insert(root, HitTarget);
+            }
             refresh(&mut world);
             assert_eq!(
                 hit_test(&world, root, 4.into(), 4.into(), 128, 128),
@@ -454,7 +447,6 @@ mod tests {
             );
             let populated_revision = geometry_revision(&world);
             world.remove::<HitTarget>(root);
-            world.remove::<ScrollConfig>(root);
             world.remove::<ScrollOffset>(root);
             assert_eq!(
                 crate::test_support::tracked_allocations(|| refresh(&mut world)),
@@ -646,7 +638,7 @@ mod tests {
         world.insert(scroll, Widget);
         world.insert(scroll, fixed_style(40, 40));
         world.insert(scroll, Children(Vec::new()));
-        world.insert(scroll, ScrollConfig::default());
+        world.insert(scroll, ScrollOffset::default());
         append(&mut world, root, scroll);
 
         let target = world.spawn_empty();

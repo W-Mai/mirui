@@ -129,6 +129,7 @@ impl CommandCapacity {
 }
 
 struct Request {
+    generation: u64,
     target: RequestTarget,
     reveal: bool,
     container_parent: Option<Entity>,
@@ -229,6 +230,7 @@ fn accept_scoped(
         }
     };
     let request = Request {
+        generation: ScrollOffset::generation(world, container),
         target,
         reveal,
         container_parent: world.get::<Parent>(container).map(|parent| parent.0),
@@ -331,6 +333,7 @@ fn goal(
     edges: Option<[Edge; 2]>,
 ) -> Option<Goal> {
     if !available(world, container)
+        || request.generation != ScrollOffset::generation(world, container)
         || request.container_parent != world.get::<Parent>(container).map(|parent| parent.0)
     {
         return None;
@@ -494,6 +497,8 @@ fn scroll_view() {}
 
 pub(crate) use scroll_view::declaration as view_declaration;
 fn setup(world: &mut World) {
+    // Commands can position a new viewport before its first attachment pass.
+    world.watch_component_lifetime(core::any::TypeId::of::<ScrollOffset>());
     if world.resource::<super::ScrollDragState>().is_none() {
         world.insert_resource(super::ScrollDragState::default());
     }
@@ -509,7 +514,12 @@ pub fn view() -> crate::ui::View {
         .with_prepared_layout::<ScrollPreparation>()
         .with_reconcile(animation::prepare)
         .with_retire(|world, entity| {
-            world.remove::<Pending>(entity);
+            super::system::retire(world, entity);
+            // A later command in this batch may already have positioned a
+            // replacement. Its request carries the new component generation.
+            if !world.has::<ScrollOffset>(entity) {
+                world.remove::<Pending>(entity);
+            }
             world.remove::<animation::ProgrammaticMotion>(entity);
         })
 }

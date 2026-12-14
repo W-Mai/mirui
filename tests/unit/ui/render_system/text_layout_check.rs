@@ -1759,7 +1759,7 @@ fn auto_width_nowrap_text_clips_to_clamped_rect_during_paint() {
 
 #[test]
 fn content_width_and_horizontal_scroll_opt_out_of_text_clamping() {
-    use crate::input::event::scroll::{ScrollAxis, ScrollConfig};
+    use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 
     let mut world = world();
     let root = spawn(
@@ -1811,7 +1811,18 @@ fn content_width_and_horizontal_scroll_opt_out_of_text_clamping() {
     let scrolled_label = spawn(&mut world, Some(scroller), Style::default());
     world.insert(scrolled_label, Text::from("ab cd"));
 
-    try_update_layout(&mut world, root, &Viewport::new(24, 64, Fixed::ONE)).unwrap();
+    let viewport = Viewport::new(24, 64, Fixed::ONE);
+    try_update_layout(&mut world, root, &viewport).unwrap();
+    // Raw data can carry a policy without an active viewport.
+    assert_eq!(
+        world
+            .get::<super::super::ComputedRect>(scrolled_label)
+            .unwrap()
+            .0,
+        Rect::new(0, 8, 24, 16)
+    );
+    world.insert(scroller, ScrollOffset::default());
+    try_update_layout(&mut world, root, &viewport).unwrap();
 
     assert_eq!(
         world

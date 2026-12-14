@@ -5,6 +5,7 @@ use super::text_layout::{
 };
 use super::{output_plan, prepared_paint::PreparedPaint};
 use crate::ecs::{Entity, World};
+use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::text::TextGeometry;
 use crate::types::{Dimension, Fixed, Rect, Viewport};
 use crate::ui::layout::{LayoutFlags, LayoutNode, LayoutStyle, compute_layout};
@@ -20,15 +21,10 @@ fn node_clamp_auto_width(world: &World, entity: Entity) -> bool {
 }
 
 fn node_scrolls_x(world: &World, entity: Entity) -> bool {
-    world
-        .get::<crate::input::event::scroll::ScrollConfig>(entity)
-        .is_some_and(|config| {
-            matches!(
-                config.direction,
-                crate::input::event::scroll::ScrollAxis::Horizontal
-                    | crate::input::event::scroll::ScrollAxis::Both
-            )
-        })
+    world.get::<ScrollConfig>(entity).is_some_and(|config| {
+        matches!(config.direction, ScrollAxis::Horizontal | ScrollAxis::Both)
+            && world.has::<ScrollOffset>(entity)
+    })
 }
 
 fn layout_node(
@@ -106,7 +102,7 @@ fn count_layout_storage(world: &World, entity: Entity, demand: &mut LayoutStorag
     demand.missing_visual_dirty += usize::from(!world.has::<ui::dirty::VisualDirty>(entity));
     demand.missing_prev += usize::from(world.get::<ui::dirty::PaintedCoverage>(entity).is_none());
     demand.missing_scroll_bounds += usize::from(
-        world.has::<crate::input::event::scroll::ScrollOffset>(entity)
+        world.has::<ScrollOffset>(entity)
             && !world.has::<crate::input::event::scroll::ScrollBounds>(entity),
     );
     demand.missing_text_handles += usize::from(
@@ -567,7 +563,8 @@ pub(super) fn compute_layout_snapshot(
     logical_h: u16,
     incremental: bool,
 ) -> Result<Option<Box<LayoutSnapshot>>, TextLayoutFailure> {
-    world.watch_component_revision::<crate::input::event::scroll::ScrollConfig>();
+    world.watch_component_revision::<ScrollConfig>();
+    world.watch_component_revision::<ScrollOffset>();
     LayoutSnapshot::watch_maintenance(world);
     output_plan::invalidate_geometry(world);
     let mut previous = world.take_resource_box::<LayoutSnapshot>();
@@ -752,7 +749,7 @@ pub(super) fn compute_layout_snapshot(
                     logical_h,
                     valid: false,
                     bindings_pending: false,
-                    scroll_config_revision: 0,
+                    scroll_config_revision: [0; 2],
                     maintenance_revisions: [0; 6],
                     font_inputs: FontInputs::default(),
                     text_inputs: None,
@@ -1239,7 +1236,7 @@ pub(crate) struct LayoutSnapshot {
     pub(super) logical_h: u16,
     pub(super) valid: bool,
     pub(super) bindings_pending: bool,
-    pub(super) scroll_config_revision: u64,
+    scroll_config_revision: [u64; 2],
     pub(super) maintenance_revisions: [u64; 6],
     font_inputs: FontInputs,
     text_inputs: Option<TextInputRevisions>,
@@ -1313,15 +1310,22 @@ impl LayoutSnapshot {
         self.valid && self.maintenance_revisions == Self::maintenance_revisions(world)
     }
 
+    fn scroll_revisions(world: &World) -> [u64; 2] {
+        // Changing the position is visual only. Adding or removing a viewport
+        // also changes the layout of horizontal content and nested ranges.
+        [
+            world.component_revision::<ScrollConfig>(),
+            world.component_membership_revision::<ScrollOffset>(),
+        ]
+    }
+
     pub(super) fn scroll_config_current(&self, world: &World) -> bool {
-        self.scroll_config_revision
-            == world.component_revision::<crate::input::event::scroll::ScrollConfig>()
+        self.scroll_config_revision == Self::scroll_revisions(world)
     }
 
     pub(super) fn publish_scroll_bounds(&mut self, world: &mut World) {
         crate::input::event::scroll::bounds::publish(world, &self.entities);
-        self.scroll_config_revision =
-            world.component_revision::<crate::input::event::scroll::ScrollConfig>();
+        self.scroll_config_revision = Self::scroll_revisions(world);
     }
 
     pub(super) fn matches(&self, root: Entity, logical_w: u16, logical_h: u16) -> bool {

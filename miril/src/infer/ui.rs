@@ -3125,12 +3125,10 @@ impl FnCx<'_, '_> {
                     WidgetDefault::ZeroMinHeight => {
                         layout_fields.push(quote! { min_height: ::mirui::types::Dimension::ZERO });
                     }
-                    WidgetDefault::ClipChildren => construction.push((
-                        "widget::clip_children",
-                        vec![
-                            StepArg::Widget,
-                            StepArg::Value(Box::new(syn::parse_quote!(true))),
-                        ],
+                    WidgetDefault::ClipChildren => steps.push((
+                        "clip_children".to_string(),
+                        vec![StepArg::Value(Box::new(syn::parse_quote!(true)))],
+                        entry.span,
                     )),
                     WidgetDefault::HitTestTransparent => inserts.push("IgnoreHitTest"),
                     WidgetDefault::ScrollContainer => {
@@ -3201,10 +3199,6 @@ impl FnCx<'_, '_> {
                 &[parent, entity],
                 span,
             ));
-        }
-        for (path, args) in construction {
-            let path = format!("__macro_support::{path}");
-            out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
         if let Some(comp_id) = local_comp {
@@ -3321,6 +3315,10 @@ impl FnCx<'_, '_> {
                     );
                 }
             }
+        }
+        for (path, args) in construction {
+            let path = format!("__macro_support::{path}");
+            out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
         // A static `style:` applies before the widget is attached, its
         // `class:` list after, over the fields written so far.

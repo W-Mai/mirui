@@ -1,7 +1,7 @@
 pub mod widget;
 
 use crate::ecs::{Component, Entity, World};
-use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
+use crate::input::event::scroll::ScrollConfig;
 
 use super::{Children, IdMap, NamedId, Parent, Style, Widget};
 
@@ -50,22 +50,23 @@ impl<T> CompleteComponent for &core::marker::PhantomData<fn() -> T> {
     fn __mirui_complete(self, _: &mut World, _: Entity) {}
 }
 
-/// The runtime state `ui!` gives a scroll container. An authored `ScrollConfig`
-/// attachment replaces the default one.
+/// Supply the non-elastic policy of `Scroll` after authored attachments.
 #[doc(hidden)]
 #[mirui::native(
     path = "__macro_support",
     no_panic = "World::insert skips a dead entity"
 )]
 pub fn init_scroll_container(world: &mut World, entity: Entity) {
-    crate::ui::view::insert_component(world, entity, ScrollOffset::default());
-    world.insert(
-        entity,
-        ScrollConfig {
-            elastic: false,
-            ..Default::default()
-        },
-    );
+    if !world.has::<ScrollConfig>(entity) {
+        super::view::attach_component(
+            world,
+            entity,
+            ScrollConfig {
+                elastic: false,
+                ..Default::default()
+            },
+        );
+    }
 }
 
 #[doc(hidden)]
