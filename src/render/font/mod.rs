@@ -382,13 +382,65 @@ pub struct FontMetrics {
     pub line_height: crate::types::Fixed,
 }
 
-pub(crate) fn raster_glyph_origin(
+/// Physical placement for one glyph in an axis-aligned run. The source
+/// region is nonempty and borrows its samples from the selected strike.
+pub(super) struct PositionedRaster<'a> {
+    pub(super) samples: &'a [u8],
+    pub(super) stride: u32,
+    pub(super) region: ::mirx::image::Region,
+    pub(super) kind: ::mirx::font::FontRepresentationKind,
+    pub(super) origin: Point,
+    pub(super) texel: Fixed,
+}
+
+impl Font {
+    pub(super) fn positioned_rasters<'a>(
+        &'a self,
+        pos: Point,
+        glyphs: &'a [textflow::shaping::PositionedGlyph],
+        scale: Fixed,
+    ) -> impl Iterator<Item = PositionedRaster<'a>> {
+        let first = glyphs.first().map(|g| g.origin).unwrap_or_default();
+        let size = self.size.max(1);
+        let output = output_ppem(size, scale);
+        let ascender = self.metrics(size).ascender;
+        glyphs.iter().filter_map(move |glyph| {
+            let raster = self.raster_for_output(glyph.glyph_id(), size, output)?;
+            let region = raster
+                .region
+                .filter(|r| r.width() != 0 && r.height() != 0)?;
+            let pen = raster_glyph_origin(pos, first, glyph, ascender, scale)?;
+            let texel = Fixed::from_int(i32::from(size))
+                / Fixed::from_int(i32::from(raster.representation.design_ppem().max(1)))
+                * scale;
+            let offset_x = raster.offset_x * scale;
+            let offset_y = raster.offset_y * scale;
+            let origin = if texel == Fixed::ONE {
+                Point::new(pen.x.floor() + offset_x.floor(), pen.y - offset_y.floor())
+            } else {
+                Point::new(pen.x + offset_x, pen.y - offset_y)
+            };
+            Some(PositionedRaster {
+                samples: raster.surface.samples(),
+                stride: raster.surface.stride(),
+                region,
+                kind: raster.representation.kind(),
+                origin,
+                texel,
+            })
+        })
+    }
+}
+
+/// The baseline snaps to the pixel grid. Keep subpixel x until the selected
+/// strike determines whether the run can blit at its native size.
+pub(super) fn raster_glyph_origin(
     physical_pos: Point,
     first: textflow::shaping::FlowPoint,
     glyph: &textflow::shaping::PositionedGlyph,
     ascender: Fixed,
     scale: Fixed,
-) -> Option<(i32, i32)> {
+) -> Option<Point> {
     let dx = glyph
         .origin
         .x
@@ -399,16 +451,17 @@ pub(crate) fn raster_glyph_origin(
         .y
         .checked_sub(first.y)?
         .checked_add(glyph.offset.y)?;
-    Some((
-        physical_pos.x.floor().to_int() + (crate::types::fixed::from_textflow(dx) * scale).to_int(),
-        physical_pos.y.floor().to_int()
-            + (ascender * scale).to_int()
-            + (crate::types::fixed::from_textflow(dy) * scale).to_int(),
-    ))
+    Some(Point {
+        x: physical_pos.x.floor() + crate::types::fixed::from_textflow(dx) * scale,
+        y: physical_pos.y.floor()
+            + (ascender * scale).floor()
+            + (crate::types::fixed::from_textflow(dy) * scale).floor(),
+    })
 }
 
-pub(crate) fn raster_glyph_rect(
-    origin: (i32, i32),
+#[cfg(any(feature = "sdl-gpu", test))]
+pub(super) fn raster_glyph_rect(
+    origin: Point,
     bearing: Point,
     region: ::mirx::image::Region,
     requested_size: u16,
@@ -426,8 +479,8 @@ pub(crate) fn raster_glyph_rect(
             .clamp(1, u64::from(u16::MAX)) as u16
     };
     (
-        origin.0 + (bearing.x * scale).to_int(),
-        origin.1 - (bearing.y * scale).to_int(),
+        origin.x.to_int() + (bearing.x * scale).to_int(),
+        origin.y.to_int() - (bearing.y * scale).to_int(),
         extent(region.width()),
         extent(region.height()),
     )

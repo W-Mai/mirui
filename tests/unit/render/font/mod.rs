@@ -19,7 +19,7 @@ fn raster_pixel_geometry_preserves_fractional_origin_and_negative_bearing() {
             scale,
         )
         .unwrap();
-        assert_eq!(origin, (1, 9));
+        assert_eq!(origin, Point::new(Fixed::from_ratio(5, 4), 9));
         assert_eq!(
             raster_glyph_rect(
                 origin,

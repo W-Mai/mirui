@@ -4,16 +4,9 @@ mod sdf;
 use super::SwRenderer;
 use crate::render::font::scalar::ScalarField;
 use crate::render::font::sdf::SignedDistanceField;
-use crate::render::font::{Font, Glyph, GlyphKind, raster_glyph_origin, raster_glyph_rect};
+use crate::render::font::{Font, GlyphKind, PositionedRaster};
 use crate::render::texture::TexturePixelsMut;
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D, fixed::storage};
-
-#[derive(Clone, Copy)]
-struct GlyphRasterContext {
-    requested_size: u16,
-    viewport_scale: Fixed,
-    bounds: (i32, i32, i32, i32),
-}
 
 /// Pre-clipped glyph writers share mask lookup and source-over blending.
 struct GlyphTarget<'a> {
@@ -155,45 +148,51 @@ impl SwRenderer<'_> {
         color: &Color,
         opa: u8,
     ) {
-        let Some(first) = glyphs.first() else {
+        use ::mirx::font::FontRepresentationKind::{Coverage, SignedDistance};
+
+        if glyphs.is_empty() || opa == 0 {
             return;
-        };
-        let phys_pos = self.viewport.point_to_physical(*pos);
-        let viewport_scale = self.viewport.scale();
-        let requested_size = font.size.max(1);
-        let output_ppem = crate::render::font::output_ppem(requested_size, viewport_scale);
-        let metrics = font.metrics(requested_size);
-        let context = GlyphRasterContext {
-            requested_size,
-            viewport_scale,
-            bounds: self.physical_draw_clip(*clip).pixel_bounds(),
-        };
-        for positioned in glyphs {
-            let Some(glyph) =
-                font.glyph_by_id_for_output(positioned.glyph_id(), requested_size, output_ppem)
-            else {
-                continue;
+        }
+        let pos = self.viewport.point_to_physical(*pos);
+        let bounds = self.physical_draw_clip(*clip).pixel_bounds();
+        for PositionedRaster {
+            samples,
+            stride,
+            region,
+            kind,
+            origin,
+            texel,
+        } in font.positioned_rasters(pos, glyphs, self.viewport.scale())
+        {
+            let field = match kind {
+                Coverage { bits } if texel == Fixed::ONE => {
+                    self.blit_coverage_region(
+                        samples,
+                        stride,
+                        region,
+                        bits,
+                        origin.x.to_int(),
+                        origin.y.to_int(),
+                        region.width().min(u32::from(u16::MAX)) as u16,
+                        region.height().min(u32::from(u16::MAX)) as u16,
+                        bounds,
+                        color,
+                        opa,
+                    );
+                    continue;
+                }
+                Coverage { bits } => {
+                    ScalarField::new(samples, stride, region, bits).map(TransformedGlyph::Coverage)
+                }
+                SignedDistance { bits, spread } => {
+                    SignedDistanceField::new(samples, stride, region, bits, spread)
+                        .map(TransformedGlyph::SignedDistance)
+                }
+                _ => None,
             };
-            let Some((x, baseline)) = raster_glyph_origin(
-                phys_pos,
-                first.origin,
-                positioned,
-                metrics.ascender,
-                viewport_scale,
-            ) else {
-                continue;
-            };
-            let Some(advance) = positioned
-                .origin
-                .x
-                .checked_sub(first.origin.x)
-                .and_then(|value| value.checked_add(positioned.offset.x))
-            else {
-                continue;
-            };
-            let exact_x = Fixed::from_int(phys_pos.x.floor().to_int())
-                + crate::types::fixed::from_textflow(advance) * viewport_scale;
-            self.draw_glyph_at(&glyph, (x, exact_x), baseline, context, color, opa);
+            if let Some(field) = field {
+                self.blit_scaled_glyph(field, origin, texel, bounds, color, opa);
+            }
         }
     }
 
@@ -780,89 +779,13 @@ impl SwRenderer<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_glyph_at(
-        &mut self,
-        glyph: &Glyph<'_>,
-        (x, exact_x): (i32, Fixed),
-        baseline: i32,
-        context: GlyphRasterContext,
-        color: &Color,
-        opa: u8,
-    ) {
-        match &glyph.kind {
-            GlyphKind::Raster {
-                samples,
-                stride,
-                region,
-                representation,
-                bearing_x,
-                bearing_y,
-            } => {
-                if region.width() == 0 || region.height() == 0 {
-                    return;
-                }
-                let texel = Fixed::from_int(i32::from(context.requested_size))
-                    / Fixed::from_int(i32::from(representation.design_ppem().max(1)))
-                    * context.viewport_scale;
-                let origin = if texel == Fixed::ONE {
-                    // Native strikes share the integer placement used by layout.
-                    let (rx, ry, width, height) = raster_glyph_rect(
-                        (x, baseline),
-                        Point::new(*bearing_x, *bearing_y),
-                        *region,
-                        context.requested_size,
-                        representation.design_ppem(),
-                        context.viewport_scale,
-                    );
-                    if let mirx::font::FontRepresentationKind::Coverage { bits } =
-                        representation.kind()
-                    {
-                        self.blit_coverage_region(
-                            samples,
-                            *stride,
-                            *region,
-                            bits,
-                            rx,
-                            ry,
-                            width,
-                            height,
-                            context.bounds,
-                            color,
-                            opa,
-                        );
-                        return;
-                    }
-                    Point::new(rx, ry)
-                } else {
-                    Point {
-                        x: exact_x + *bearing_x * context.viewport_scale,
-                        y: Fixed::from_int(baseline) - *bearing_y * context.viewport_scale,
-                    }
-                };
-                let field = match representation.kind() {
-                    mirx::font::FontRepresentationKind::Coverage { bits } => {
-                        ScalarField::new(samples, *stride, *region, bits)
-                            .map(TransformedGlyph::Coverage)
-                    }
-                    mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                        SignedDistanceField::new(samples, *stride, *region, bits, spread)
-                            .map(TransformedGlyph::SignedDistance)
-                    }
-                    _ => None,
-                };
-                if let Some(field) = field {
-                    self.blit_scaled_glyph(field, origin, texel, context.bounds, color, opa);
-                }
-            }
-        }
-    }
-
     /// Paints a scaled bitmap or an axis-aligned distance field. Each target
     /// pixel samples the raster at its exact position, so a scaled glyph keeps
     /// the width and spacing the layout gave it instead of growing to whole
     /// pixels. `origin` is the raster's top left in physical pixels and
     /// `texel` the physical size of one source sample.
+    // Keep the sampling loops out of the run iterator and the native blit path.
+    #[inline(never)]
     fn blit_scaled_glyph(
         &mut self,
         glyph: TransformedGlyph<'_>,
