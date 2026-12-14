@@ -88,7 +88,11 @@ impl SwRenderer<'_> {
             reciprocal: ((1 << 24) + size / 2) / size,
         };
         if let Some(mut target) = self.glyph_target(color) {
-            grid.draw_binary(field, &mut target, opacity);
+            if field.bits() == 1 {
+                grid.draw_binary(field, &mut target, opacity);
+            } else {
+                grid.draw_gray(field, &mut target, opacity);
+            }
         }
     }
 }
@@ -187,6 +191,65 @@ fn edge_coverage(distance: i32, u: i32, v: i32, size: i32) -> i32 {
 }
 
 impl Grid {
+    /// Keep the interpolation signed until the last step. Clamping the
+    /// samples first would bring back the wide blur of a bilinear ramp.
+    fn draw_gray(&self, field: &ScalarField<'_>, target: &mut GlyphTarget<'_>, opacity: u8) {
+        // Triple the slope about a fixed coverage of 88/255 and bound
+        // overshoot on the bright side. A glyph made entirely of faint
+        // samples would only lose ink. Decide once for the whole glyph,
+        // independently of which part is being repainted.
+        const PIVOT: u8 = 88;
+        let boost = (0..field.height()).any(|y| field.byte_row(y).iter().any(|&a| a >= PIVOT));
+        let row = |y: i32| {
+            if (y as u32) < field.height() {
+                field.byte_row(y as u32)
+            } else {
+                &[]
+            }
+        };
+        let sample = |row: &[u8], x: i32| {
+            let value = i32::from(row.get(x as usize).copied().unwrap_or(0));
+            if boost {
+                (3 * value - 2 * i32::from(PIVOT)).min(352)
+            } else {
+                value
+            }
+        };
+        let weight = |p: i32, origin: i32| {
+            let distance = (p << 8) + 128 - origin;
+            ((distance * self.reciprocal + 32768) >> 16).min(256)
+        };
+        for sy in self.y.cells.clone() {
+            let (top, ys) = self.y.span(sy, self.size);
+            let (upper, lower) = (row(sy), row(sy + 1));
+            let mut a = sample(upper, self.x.cells.start);
+            let mut b = sample(lower, self.x.cells.start);
+            for sx in self.x.cells.clone() {
+                let (tl, bl) = (a, b);
+                a = sample(upper, sx + 1);
+                b = sample(lower, sx + 1);
+                if tl.max(bl).max(a).max(b) <= 0 {
+                    continue;
+                }
+                let (left, xs) = self.x.span(sx, self.size);
+                for y in ys.clone() {
+                    let fy = weight(y, top);
+                    let l = (tl << 8) + (bl - tl) * fy;
+                    let r = (a << 8) + (b - a) * fy;
+                    if l <= 0 && r <= 0 {
+                        continue;
+                    }
+                    for x in xs.clone() {
+                        let fx = weight(x, left);
+                        let coverage = (l * 256 + (r - l) * fx + 32768) >> 16;
+                        let alpha = scale_opacity(opacity, coverage.clamp(0, 255) as u8);
+                        target.blend(x, y, alpha);
+                    }
+                }
+            }
+        }
+    }
+
     fn draw_binary(&self, field: &ScalarField<'_>, target: &mut GlyphTarget<'_>, opacity: u8) {
         // Each 25-bit window covers 22 cells and three neighboring samples.
         // Roll four such rows through the glyph without unpacking its atlas.

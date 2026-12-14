@@ -131,6 +131,16 @@ impl<'a> ScalarField<'a> {
         self.bits
     }
 
+    /// An eight-bit glyph row, excluding both atlas neighbors and padding.
+    #[inline]
+    pub(crate) fn byte_row(&self, y: u32) -> &'a [u8] {
+        debug_assert_eq!(self.bits, 8);
+        debug_assert!(y < self.height());
+        let start =
+            (self.region.y() + y) as usize * self.stride as usize + self.region.x() as usize;
+        &self.samples[start..start + self.width() as usize]
+    }
+
     /// Return 25 A1 samples starting at (x, y), most significant bit first.
     /// Four bytes cover 25 bits at every bit offset. The glyph's border is
     /// transparent even when another region shares its first or last byte.

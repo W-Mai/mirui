@@ -832,3 +832,57 @@ fn enlarged_binary_atlas_keeps_its_neighbors_outside_the_clip() {
         }
     }
 }
+
+#[test]
+fn enlarged_gray_stem_filters_both_outer_rows_and_keeps_faint_ink() {
+    let region = mirx::image::Region::new(1, 1, 3, 1).unwrap();
+    let stem = |value, bounds| {
+        let mut data = [255; 15];
+        data[6..9].fill(value);
+        let field = ScalarField::new(&data, 5, region, 8).unwrap();
+        magnify(
+            field,
+            Point::new(2, 2),
+            Fixed::from_int(4),
+            bounds,
+            255,
+            false,
+        )
+    };
+    let full = (0, 0, 16, 8);
+    let column = |a: &[u8; ROW * ROWS]| core::array::from_fn::<_, 8, _>(|i| a[i * ROW + 8]);
+    assert_eq!(column(&stem(255, full)), [0, 22, 154, 255, 255, 154, 22, 0]);
+    assert_eq!(
+        column(&stem(255, (4, 2, 12, 6))),
+        [0, 0, 154, 255, 255, 154, 0, 0]
+    );
+    // Linear coverage for the faint stroke. The outermost pixels are
+    // one eighth of the source value, including the half-texel apron.
+    assert_eq!(column(&stem(32, full)), [4, 12, 20, 28, 28, 20, 12, 4]);
+    assert!(stem(0, full).iter().all(|&v| v == 0));
+}
+
+#[test]
+fn enlarged_gray_atlas_uses_the_same_contrast_for_partial_redraws() {
+    let pixels = [255, 0, 32, 0, 197, 31, 40, 0, 0, 255, 27, 0, 131, 84, 0];
+    let field =
+        ScalarField::new(&pixels, 5, mirx::image::Region::new(0, 0, 5, 3).unwrap(), 8).unwrap();
+    let full = (0, 0, ROW as i32, ROWS as i32);
+    let origin = Point {
+        x: Fixed::from_ratio(-1, 2),
+        y: Fixed::from_ratio(3, 4),
+    };
+    for size in [257, 355, 512, 757, 1024].map(Fixed::from_bits) {
+        let all = magnify(field, origin, size, full, 197, true);
+        for x in 0..19 {
+            let column = magnify(field, origin, size, (x, 0, x + 1, ROWS as i32), 197, true);
+            for i in 0..all.len() {
+                assert_eq!(
+                    column[i],
+                    if i % ROW == x as usize { all[i] } else { 0 },
+                    "scale {size:?}, x={x}, sample={i}"
+                );
+            }
+        }
+    }
+}

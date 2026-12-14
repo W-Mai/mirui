@@ -895,7 +895,7 @@ impl SwRenderer<'_> {
             return;
         }
         if let TransformedGlyph::Coverage(field) = &glyph
-            && field.bits() == 1
+            && matches!(field.bits(), 1 | 8)
             && texel > Fixed::ONE
             && texel <= Fixed::from_int(128)
         {
