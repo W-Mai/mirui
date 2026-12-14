@@ -21,7 +21,7 @@ import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmEntityInspector from './MirvmEntityInspector.vue';
 import MirvmInspect3D from './MirvmInspect3D.vue';
 import MirvmLiveLinkControl from './MirvmLiveLinkControl.vue';
-import { deviceDiagnostics } from './live/diagnostics.js';
+import { deviceDiagnostics, diagnosticTone } from './live/diagnostics.js';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
 import MirvmProjectModal from './MirvmProjectModal.vue';
 import { miruiLiveLink } from './mirvm-live-link.js';
@@ -677,6 +677,7 @@ const editorDiagnostics = computed(() => {
     ? deviceDiagnostics(build.native_uses, liveLink.value.preflight.value, zh.value)
     : [];
 });
+const statusTone = computed(() => report.value.ok ? diagnosticTone(editorDiagnostics.value) : 'err');
 const diagnosticsByFile = computed(() => {
   const map = new Map();
   for (const d of editorDiagnostics.value) {
@@ -3214,11 +3215,10 @@ onBeforeUnmount(() => {
                 type="button"
                 role="tab"
                 class="mv-code-tab"
-                :class="{
+                :class="[diagnosticTone(diagnosticsByFile.get(fname)), {
                   active: activeTab === 'code' && activeFile === fname,
-                  'has-err': Boolean(diagnosticsByFile.get(fname)?.length),
                   manifest: fname === 'mirvm.toml',
-                }"
+                }]"
                 @click="selectFile(fname)"
               >
                 <span v-if="diagnosticsByFile.get(fname)?.length" class="mv-tab-err-dot" aria-hidden="true"></span>
@@ -3510,7 +3510,7 @@ onBeforeUnmount(() => {
                       :class="{ active: activeTab === 'code' && activeFile === fname }"
                       @click="selectFile(fname)"
                     >
-                      <span class="mv-tree-dot" :class="diagnosticsByFile.get(fname)?.length ? 'err' : 'rs'"></span>
+                      <span class="mv-tree-dot" :class="diagnosticTone(diagnosticsByFile.get(fname), 'rs')"></span>
                       <span class="mv-tree-name">{{ fname }}</span>
                       <span
                         v-if="previewsByFile.get(fname)?.length"
@@ -3566,7 +3566,7 @@ onBeforeUnmount(() => {
                     :class="{ active: activeTab === 'code' && activeFile === 'mirvm.toml' }"
                     @click="selectFile('mirvm.toml')"
                   >
-                    <span class="mv-tree-dot" :class="diagnosticsByFile.get('mirvm.toml')?.length ? 'err' : 'toml'"></span>
+                    <span class="mv-tree-dot" :class="diagnosticTone(diagnosticsByFile.get('mirvm.toml'), 'toml')"></span>
                     <span class="mv-tree-name">mirvm.toml</span>
                     <span
                       role="button"
@@ -3809,13 +3809,13 @@ onBeforeUnmount(() => {
           </Transition>
 
           <!-- Diagnostics & MCU Budget Bar -->
-          <div class="mv-status-bar" :class="{ err: !report.ok || editorDiagnostics.length > 0 }">
+          <div class="mv-status-bar" :class="statusTone">
             <template v-if="faultMode">
               <span class="mv-dot warn"></span>
               <span>{{ zh ? 'Mount Fault 演练中 · 运行时无 panic 安全隔离' : 'Mount Fault active · isolated & panic-free' }}</span>
             </template>
             <template v-else-if="!report.ok || editorDiagnostics.length">
-              <span class="mv-dot err"></span>
+              <span class="mv-dot" :class="statusTone"></span>
               <div class="mv-diag-list">
                 <button
                   v-for="(d, idx) in (editorDiagnostics.length ? editorDiagnostics : [{ file: activeFile, line: 1, col: 1, code: 'ERR', message: report.error }])"
@@ -4928,12 +4928,13 @@ html.mv-lock-scroll {
 }
 .mv-code-tab:hover { color: var(--site-ink); background: var(--site-hover); }
 .mv-code-tab.active { background: var(--site-panel-2); color: var(--site-ink); box-shadow: inset 0 0 0 1px var(--site-rule-strong); }
-.mv-code-tab.has-err { color: #f87171; }
+.mv-code-tab.err { color: #f87171; }
+.mv-code-tab.warn { color: var(--vp-c-warning-1, #b26a00); }
 .mv-code-tab.generated { opacity: 0.78; font-style: italic; }
 .mv-code-tab.generated.active { opacity: 1; font-style: normal; }
 .mv-code-tab.mv-add-file-tab { width: 24px; padding: 0; justify-content: center; font-size: 14px; font-weight: 500; }
 .mv-code-tab.dirty small { margin-left: 3px; color: var(--vp-c-brand-1); }
-.mv-tab-err-dot { width: 6px; height: 6px; border-radius: 50%; background: #ef4444; flex: 0 0 auto; }
+.mv-tab-err-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
 .mv-tab-sep { width: 1px; height: 14px; margin: 0 3px; background: var(--site-rule); flex: 0 0 auto; }
 
 /* Action Buttons */
@@ -5151,6 +5152,7 @@ html.mv-lock-scroll {
 .mv-tree-dot.toml { background: #38bdf8; }
 .mv-tree-dot.asset { background: #a855f7; }
 .mv-tree-dot.gen { background: #64748b; }
+.mv-tree-dot.warn { background: #e67700; }
 .mv-tree-dot.err { background: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25); }
 .mv-tree-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mv-tree-prev-badge {
@@ -5403,10 +5405,12 @@ html.mv-lock-scroll {
 .mv-diff-ln { opacity: 0.65; min-width: 34px; }
 
 .mv-status-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--site-rule-strong); background: var(--site-panel-2); font: 500 11px/1.4 var(--font-mono); color: var(--site-muted); flex: 0 0 auto; }
+.mv-status-bar.warn { align-items: flex-start; background: rgba(230, 119, 0, 0.1); color: var(--vp-c-warning-1, #b26a00); }
 .mv-status-bar.err { align-items: flex-start; background: rgba(217, 83, 79, 0.1); color: #e05252; }
 .mv-diag-list { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; max-height: min(9rem, 22vh); overflow: auto; }
 .mv-diag-item span { white-space: pre-line; overflow-wrap: anywhere; }
 .mv-diag-item { display: flex; flex-wrap: wrap; gap: 5px; border: 0; padding: 2px 4px; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mv-status-bar.warn .mv-diag-item:hover { background: rgba(230, 119, 0, 0.14); }
 .mv-diag-item:hover { background: rgba(224, 49, 49, 0.14); }
 .mv-budget-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mv-reload-pill {

@@ -460,6 +460,16 @@ native call. They highlight the affected expressions where source locations
 are available and stop the transfer before sending the package. Switching
 devices rechecks the current build without recompiling it.
 
+When a module can write a non-identity `WidgetTransform3D`, check the drawing
+mode too. If the device supports only affine drawing or did not report its
+projection capabilities, automatic transfer pauses. The editor marks the
+write when it can identify the expression. A read or a direct assignment of
+`Transform3D::IDENTITY` alone does not trigger this warning.
+
+**Try once on device** sends the current build once. A transform may depend
+on input or an animation, so test those states on the device. This action
+cannot override a size limit or a missing native call.
+
 | Question | Where to look |
 | --- | --- |
 | Which types and functions can the compiler see in an extension? | `mircc inspect my_ext.mrapi` lists the extension declarations. |

@@ -34,7 +34,9 @@ export function createModuleSync(getSession, enabled) {
     try {
       const report = JSON.parse(check(bytes, manifest, limit));
       if (report.bytes !== bytes.length || report.limit !== limit || !Array.isArray(report.issues)
-        || (report.status === 'ready' && report.issues.length)) {
+        || (report.status === 'ready' && report.issues.length)
+        || (report.status === 'review' && (!(report.projective === false || report.projective === null)
+          || !report.issues.length || !report.issues.every(issue => issue.kind === 'projection')))) {
         throw new Error('Invalid preflight result');
       }
       return report;
@@ -51,7 +53,7 @@ export function createModuleSync(getSession, enabled) {
     const device = connection;
     const expected = ticket;
     const allowed = (report) => report.status === 'ready'
-      || (manual && report.status === 'unsupported' && report.bytes <= report.limit);
+      || (manual && ['unsupported', 'review'].includes(report.status) && report.bytes <= report.limit);
     const valid = () => expected === ticket && device === connection && current === artifact
       && target === getSession() && enabled() && allowed(result.value);
     if (!current || !target || !device || !valid()) return;
@@ -142,7 +144,7 @@ export function createModuleSync(getSession, enabled) {
     retry: () => connection ? welcome(connection.info) : getSession()?.reconnect(),
     resume: () => schedule(),
     tryUnverified: () => {
-      if (result.value.status === 'unsupported') schedule(true);
+      if (['unsupported', 'review'].includes(result.value.status)) schedule(true);
     },
   };
 }

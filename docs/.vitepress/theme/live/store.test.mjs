@@ -199,3 +199,55 @@ test('a missing layout preserves device preflight and clears its own warning on 
   assert.equal(s.transfers.length, 0);
   await store.disconnect();
 });
+
+test('an uncertain projection requires a single explicit attempt bound to this device and build', async () => {
+  const { store, sessions, submit } = fixture();
+  const issues = [{ kind: 'projection', namespace: 'mirui', import: 2, local_id: 10 }];
+  const check = (bytes, manifest, limit) => JSON.stringify({
+    bytes: bytes.length, limit, projective: manifest[0] === 2, status: manifest[0] === 2 ? 'ready' : 'review',
+    issues: manifest[0] === 2 ? [] : issues,
+  });
+  submit(1, { checkDevice: check });
+  await store.connect();
+  const [s] = sessions;
+  s.emit(handshake);
+  s.queries[0].resolve(Uint8Array.of(1));
+  await wait(80);
+  assert.equal(store.preflight.value.status, 'review');
+  assert.equal(s.transfers.length, 0);
+  store.tryUnverified();
+  await wait(30);
+  assert.equal(s.transfers.length, 1);
+  const { opts } = s.transfers[0];
+  submit(2, { checkDevice: check });
+  assert.equal(opts.beforeBegin(), false);
+  await wait(80);
+  assert.equal(s.transfers.length, 1);
+  store.tryUnverified();
+  s.emit(handshake);
+  s.queries[1].resolve(Uint8Array.of(2));
+  await wait(85);
+  assert.equal(store.preflight.value.status, 'ready');
+  assert.equal(s.transfers.length, 2);
+  assert.equal(s.transfers[1].bytes[0], 2);
+  store.disconnect();
+});
+
+test('a projection review cannot waive a missing call or override a failed size check', async () => {
+  const { store, sessions, submit } = fixture();
+  const check = (bytes, _manifest, limit) => JSON.stringify({
+    bytes: bytes.length, limit, status: 'review', projective: false,
+    issues: [{kind: 'projection'}, {kind: 'call'}],
+  });
+  submit(1, { checkDevice: check });
+  await store.connect();
+  const [s] = sessions;
+  s.emit(handshake);
+  s.queries[0].resolve(Uint8Array.of(1));
+  await wait(20);
+  assert.equal(store.preflight.value.status, 'unknown');
+  store.tryUnverified();
+  await wait(25);
+  assert.equal(s.transfers.length, 0);
+  store.disconnect();
+});
