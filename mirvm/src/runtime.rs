@@ -5045,16 +5045,18 @@ impl VmRuntime {
         let module_id = st.module_id;
         let before = world.get::<Children>(current).map_or(0, |c| c.0.len());
         st.enter(current);
-        let entity = exec_function(
-            self,
-            world,
-            module_id,
-            fn_idx,
-            &[Val::from_entity(current)],
-            &st.ctx,
-            fuel,
-            st.depth + 1,
-        )?
+        let entity = mirui::api::__private::with_widget_requirements(world, |world| {
+            exec_function(
+                self,
+                world,
+                module_id,
+                fn_idx,
+                &[Val::from_entity(current)],
+                &st.ctx,
+                fuel,
+                st.depth + 1,
+            )
+        })?
         .as_entity()
         .filter(|entity| world.is_alive(*entity))
         .ok_or(VmError::InvalidEntity)?;

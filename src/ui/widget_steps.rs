@@ -17,7 +17,63 @@ use crate::ui::layout::LayoutStyle;
 use crate::ui::theme::ThemedColor;
 
 use super::builder::WidgetBuilder;
-use super::construction::ReservedWidget;
+use super::construction::{ReservedWidget, id_is_free};
+
+// A dynamic widget is built across several native calls. Keep only the
+// nonempty rules until its last explicit insertion. Static recipes carry
+// zero-sized type witnesses instead.
+type Complete = fn(&mut World, Entity);
+
+struct PendingRequirements(alloc::vec::Vec<(Entity, Complete)>);
+
+pub(super) fn defer(world: &mut World, entity: Entity, complete: Complete) {
+    if let Some(pending) = world.resource_mut::<PendingRequirements>() {
+        pending.0.push((entity, complete));
+    } else {
+        world.insert_resource(PendingRequirements(alloc::vec![(entity, complete)]));
+    }
+}
+
+/// Limit unfinished native insertions to the current widget construction.
+/// A trap in a nested widget must leave the enclosing widget's rules intact.
+#[doc(hidden)]
+pub fn with_widget_requirements<R>(world: &mut World, build: impl FnOnce(&mut World) -> R) -> R {
+    let start = world
+        .resource::<PendingRequirements>()
+        .map_or(0, |p| p.0.len());
+    struct Scope<'a> {
+        world: &'a mut World,
+        start: usize,
+    }
+    impl Drop for Scope<'_> {
+        fn drop(&mut self) {
+            if let Some(pending) = self.world.resource_mut::<PendingRequirements>() {
+                pending.0.truncate(self.start);
+            }
+        }
+    }
+    let scope = Scope { world, start };
+    build(scope.world)
+}
+
+#[mirui::native(
+    path = "__macro_support",
+    check = "id_is_free(world, entity)",
+    trap = MissingResource,
+    no_panic = "World::insert skips a dead entity, and the check rejects an id bound to another entity before IdMap::insert asserts it"
+)]
+pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
+    world.with_resource_box::<PendingRequirements, _>(|pending, world| {
+        pending.0.retain(|&(target, complete)| {
+            if target != entity {
+                return true;
+            }
+            complete(world, entity);
+            false
+        });
+    });
+    super::construction::finish_widget_static(world, parent, entity);
+}
 
 /// `WidgetBuilder::new`: a new widget entity, not yet attached to a parent.
 #[mirui::native(path = "__macro_support::widget")]
@@ -128,4 +184,86 @@ pub fn insert_path(world: &mut World, path: Path) -> Result<PathId, PathAccessEr
 #[mirui::native(path = "__macro_support::widget")]
 pub fn find_by_id(world: &World, id: &str) -> Option<Entity> {
     world.find_by_id(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::construction::CompleteComponent;
+    use crate::ui::view::insert_component;
+
+    #[crate::component]
+    #[requires(Companion)]
+    struct Source;
+
+    #[derive(Default)]
+    #[crate::component]
+    struct Companion;
+
+    #[test]
+    fn nested_mounts_finish_their_own_rules_and_discard_unfinished_ones() {
+        let mut world = World::new();
+        let root = spawn(&mut world);
+        let outer = spawn(&mut world);
+        let inner = spawn(&mut world);
+        let failed = spawn(&mut world);
+        with_widget_requirements(&mut world, |world| {
+            insert_component(world, outer, Source).__mirui_defer(world, outer);
+            let rejected = with_widget_requirements(world, |world| {
+                insert_component(world, failed, Source).__mirui_defer(world, failed);
+                Err::<(), _>("rejected widget")
+            });
+            assert!(rejected.is_err());
+            with_widget_requirements(world, |world| {
+                insert_component(world, inner, Source).__mirui_defer(world, inner);
+                finish_widget_static(world, root, inner);
+            });
+            assert!(world.has::<Companion>(inner));
+            assert!(!world.has::<Companion>(outer));
+            finish_widget_static(world, root, failed);
+            assert!(!world.has::<Companion>(failed));
+            finish_widget_static(world, root, outer);
+        });
+        assert!(world.has::<Companion>(outer));
+        assert!(
+            world
+                .resource::<PendingRequirements>()
+                .unwrap()
+                .0
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_plain_widget_needs_no_buffer_and_cancelled_mounts_reuse_capacity() {
+        let mut world = World::new();
+        let root = spawn(&mut world);
+        let node = spawn(&mut world);
+        with_widget_requirements(&mut world, |world| {
+            insert_component(world, node, Companion).__mirui_defer(world, node);
+            finish_widget_static(world, root, node);
+        });
+        assert!(world.resource::<PendingRequirements>().is_none());
+        let cancel = |world: &mut World| {
+            with_widget_requirements(world, |world| {
+                insert_component(world, node, Source).__mirui_defer(world, node);
+            })
+        };
+        cancel(&mut world);
+        assert_eq!(
+            crate::test_support::tracked_allocations(|| {
+                for _ in 0..100 {
+                    cancel(&mut world);
+                }
+            }),
+            0
+        );
+        assert!(
+            world
+                .resource::<PendingRequirements>()
+                .unwrap()
+                .0
+                .is_empty()
+        );
+    }
 }

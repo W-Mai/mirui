@@ -3857,7 +3857,9 @@ fn widget_fragment(
                 #p::__check_slots!(__A, __args => 1, __out => 0);
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
                 let __world = __A::world_mut(__cx)?;
-                ::mirui::ui::view::insert_component(__world, __e, <#ident as ::core::default::Default>::default());
+                use ::mirui::__macro_support::CompleteComponent as _;
+                ::mirui::ui::view::insert_component(__world, __e, <#ident as ::core::default::Default>::default())
+                    .__mirui_defer(__world, __e);
                 Ok(())
             },
         },
@@ -4021,7 +4023,9 @@ fn component_fragment(
             #p::__check_slots!(__A, __args => 1 + <#ident as #p::ApiType>::SLOTS, __out => 0);
             let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
             let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
-            ::mirui::ui::view::insert_component(__A::world_mut(__cx)?,__e,__v);
+            use ::mirui::__macro_support::CompleteComponent as _;
+            let __world = __A::world_mut(__cx)?;
+            ::mirui::ui::view::insert_component(__world, __e, __v).__mirui_defer(__world, __e);
             Ok(())
         },
     ));

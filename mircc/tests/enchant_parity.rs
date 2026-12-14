@@ -295,7 +295,25 @@ mod fixture {
         }
     }
 
+    thread_local! {
+        pub static DEFAULTS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    }
+
+    impl Default for ExtComp {
+        fn default() -> Self {
+            DEFAULTS.set(DEFAULTS.get() + 1);
+            Self::new(Fixed::ZERO, false)
+        }
+    }
+
+    // Neither the private helper nor its policy appears in the manifest.
     #[mirui::component]
+    #[requires(super::ScrollConfig)]
+    #[derive(Default)]
+    struct Helper;
+
+    #[mirui::component]
+    #[requires(ExtComp, Helper)]
     #[mirui::native(namespace = "fixture", component)]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct ExtTag;
@@ -330,7 +348,10 @@ mod extension_fixture {
                             enabled: false,
                             distance: Fixed::ONE,
                         },
+                        ExtTag,
                     ]
+                    View (id: "implicit") [ExtTag]
+                    View (id: "plain")
                 }
             }
         }
@@ -346,6 +367,7 @@ fn extension_enchants_mount_with_static_and_dynamic_arguments() {
     let root = aot.spawn_root().id();
     let distance = Fixed::from_int(13);
     aot.compose(root, extension_fixture::native::custom(distance));
+    assert_eq!(fixture::DEFAULTS.get(), 1);
 
     let mut vm = app();
     vm.world.insert_resource(
@@ -361,8 +383,16 @@ fn extension_enchants_mount_with_static_and_dynamic_arguments() {
     );
     let id = VmRuntime::instantiate_module(&mut vm.world, &module).unwrap();
     VmRuntime::mount(&mut vm.world, root, id, "custom", &[Val::fixed(distance)]).unwrap();
-    has::<ExtTag>(&aot.world, &vm.world, "constructor");
-    for name in ["constructor", "named"] {
+    assert_eq!(fixture::DEFAULTS.get(), 2);
+    for world in [&aot.world, &vm.world] {
+        let plain = world.find_by_id("plain").unwrap();
+        assert!(!world.has::<ExtComp>(plain));
+        assert!(!world.has::<ScrollOffset>(plain));
+    }
+    for name in ["constructor", "named", "implicit"] {
+        has::<ExtTag>(&aot.world, &vm.world, name);
+        has::<ScrollConfig>(&aot.world, &vm.world, name);
+        has::<ScrollOffset>(&aot.world, &vm.world, name);
         let read = |world: &World| {
             let entity = world.find_by_id(name).unwrap();
             *world.get::<ExtComp>(entity).unwrap()
@@ -467,4 +497,54 @@ fn a_missing_id_traps_where_native_code_panics() {
     let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
     let error = VmRuntime::mount(&mut app.world, root, id, "dynamic", &[]).unwrap_err();
     assert!(format!("{error:?}").contains("Trap"), "{error:?}");
+}
+
+#[test]
+fn scroll_policy_attaches_without_an_explicit_position_and_before_initial_props() {
+    let module = typed(
+        mircc::Compiler::new(),
+        r#"
+        use mirui::prelude::*;
+        use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            ui! {
+                Column () {
+                    View (id: "config", width: 32, height: 20) [ScrollConfig::default()] {
+                        View (width: 32, height: 46, shrink: 0.0)
+                    }
+                    View (id: "initial", scroll_offset: ScrollOffset {
+                        x: Fixed::ZERO, y: Fixed::from_int(4),
+                    }) [ScrollConfig::default()]
+                    Scroll (id: "custom") [ScrollConfig::default()]
+                    Scroll (id: "builtin")
+                }
+            }
+        }
+    "#,
+        "panel",
+    );
+    let mut vm = app();
+    let root = vm.spawn_root().id();
+    let module_id = VmRuntime::instantiate_module(&mut vm.world, &module).unwrap();
+    VmRuntime::mount(&mut vm.world, root, module_id, "panel", &[]).unwrap();
+    for (name, y, elastic) in [
+        ("config", 0, true),
+        ("initial", 4, true),
+        ("custom", 0, true),
+        ("builtin", 0, false),
+    ] {
+        let node = vm.find_by_id(name).unwrap();
+        assert_eq!(vm.world.get::<ScrollConfig>(node).unwrap().elastic, elastic);
+        assert_eq!(vm.world.get::<ScrollOffset>(node).unwrap().y, y);
+    }
+    vm.step();
+    let node = vm.find_by_id("config").unwrap();
+    vm.send_input(mirui::input::event::input::InputEvent::Wheel {
+        x: 8.into(),
+        y: 8.into(),
+        dx: Fixed::ZERO,
+        dy: (-8).into(),
+    });
+    assert_eq!(vm.world.get::<ScrollOffset>(node).unwrap().y, 8);
 }

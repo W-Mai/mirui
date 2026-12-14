@@ -575,7 +575,7 @@ crate::native_manifest! {
         crate::ui::widget_steps::find_by_id,
         crate::ui::widget_steps::insert_static_path,
         crate::ui::widget_steps::insert_path,
-        crate::ui::construction::finish_widget_static,
+        crate::ui::widget_steps::finish_widget_static,
         crate::ui::construction::init_scroll_container,
         crate::ui::style::mark_button_layout,
         crate::ui::style::apply_greedy_viewport_defaults,

@@ -38,16 +38,24 @@ impl ComponentRequirements<'_> {
 #[doc(hidden)]
 pub trait CompleteComponent {
     fn __mirui_complete(self, world: &mut World, entity: Entity);
+    fn __mirui_defer(self, world: &mut World, entity: Entity);
 }
 
 impl<C: Component> CompleteComponent for core::marker::PhantomData<fn() -> C> {
     fn __mirui_complete(self, world: &mut World, entity: Entity) {
         ComponentRequirements::resolve::<C>(world, entity);
     }
+
+    fn __mirui_defer(self, world: &mut World, entity: Entity) {
+        if C::REQUIREMENTS.is_some() && world.is_alive(entity) {
+            super::widget_steps::defer(world, entity, ComponentRequirements::resolve::<C>);
+        }
+    }
 }
 
 impl<T> CompleteComponent for &core::marker::PhantomData<fn() -> T> {
     fn __mirui_complete(self, _: &mut World, _: Entity) {}
+    fn __mirui_defer(self, _: &mut World, _: Entity) {}
 }
 
 /// Supply the non-elastic policy of `Scroll` after authored attachments.
@@ -471,15 +479,8 @@ impl ReservedWidget {
     }
 }
 
-/// Attaches `entity` under `parent` and registers its `NamedId`. A dynamic
-/// call traps `MissingResource` when that id is bound to another entity.
+/// Attach the completed widget and register its name before input setup.
 #[doc(hidden)]
-#[mirui::native(
-    path = "__macro_support",
-    check = "id_is_free(world, entity)",
-    trap = MissingResource,
-    no_panic = "World::insert skips a dead entity, and the check rejects an id bound to another entity before IdMap::insert asserts it"
-)]
 pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
     world.insert(entity, Parent(parent));
     if let Some(children) = world.get_mut::<Children>(parent) {
