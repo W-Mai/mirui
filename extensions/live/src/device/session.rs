@@ -17,6 +17,10 @@ use crate::wire::{
     encode_message,
 };
 
+// Gate every access. An empty Option alone can keep the relay and its
+// formatters linked even when the application compiles out logging.
+const LOGS_ENABLED: bool = mirui::core::log::STATIC_MAX_LEVEL != 0;
+
 pub(crate) type FreeHeapFn = Box<dyn Fn() -> usize>;
 
 pub(crate) struct SessionService {
@@ -61,7 +65,7 @@ impl SessionService {
     }
 
     pub(super) fn attach_logs(&mut self) {
-        if mirui::core::log::STATIC_MAX_LEVEL != 0 {
+        if LOGS_ENABLED {
             self.logs
                 .get_or_insert_with(LogRelay::new)
                 .reset(self.hello_seq.is_some());
@@ -69,7 +73,8 @@ impl SessionService {
     }
 
     pub(super) fn poll_logs<L: LiveLink>(&mut self, tx: &mut DeviceTx<'_, L>, now_ms: u64) {
-        if self.hello_seq.is_some()
+        if LOGS_ENABLED
+            && self.hello_seq.is_some()
             && let Some(logs) = &mut self.logs
         {
             logs.poll(tx, now_ms);
@@ -221,7 +226,7 @@ impl SessionService {
                         self.render_status_pending = self.render_error.is_some();
                     }
                 }
-                if let Some(logs) = &mut self.logs {
+                if LOGS_ENABLED && let Some(logs) = &mut self.logs {
                     logs.reset(self.hello_seq.is_some());
                 }
                 true

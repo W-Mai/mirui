@@ -49,7 +49,10 @@ expose the link to trusted peers and keep secrets out of log messages.
 Dropping the host removes its subscription. The next handshake discards
 queued records from the previous session.
 
-Each host reserves four records at attachment. Formatting writes directly
+With `mirui/log-max-level-off`, attachment skips the listener and queue.
+Explicit protocol diagnostics through `LiveHost::send_log` remain available.
+
+With logging enabled, each host reserves four records at attachment. Formatting writes directly
 into a bounded UTF-8 buffer. No transport I/O runs in a sink callback.
 `poll` and `tick` send at most one record after control replies, outside
 active uploads. Overflow keeps recent messages. Failed writes discard

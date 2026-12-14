@@ -97,6 +97,27 @@ impl Sink for Counter {
 }
 
 #[test]
+fn disabling_application_logs_leaves_explicit_protocol_diagnostics_available() {
+    use mirui::core::log::{Metadata, STATIC_MAX_LEVEL, dispatch};
+    let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut live, mut app) = setup();
+    hello(&mut live, &mut app, 21, PROTOCOL_VERSION, 300);
+    // Bypass the macro gate to exercise the attachment itself.
+    dispatch(
+        &Metadata {
+            level: Level::Error,
+            target: "test",
+        },
+        format_args!("application"),
+    );
+    live.poll(&mut app, 1);
+    assert_eq!(live.link().writes, usize::from(STATIC_MAX_LEVEL != 0));
+    live.send_log(0, "protocol");
+    let (seq, record) = decode_message::<Log>(&live.link().frame).unwrap();
+    assert_eq!((seq, record.level, record.msg), (21, 0, "protocol"));
+}
+
+#[test]
 fn attached_listener_mirrors_accepted_events_once_and_leaves_app_sinks_alone() {
     let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
     let mut app = App::headless(32, 32);
