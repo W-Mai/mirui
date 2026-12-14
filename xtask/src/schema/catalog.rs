@@ -46,7 +46,6 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
         "TextEditing",
         "Native document and selection state managed by TextInput.",
     ),
-    ("TextLayoutHandle", "Cached native text layout handle."),
     ("TextPath", "Native path geometry configuration."),
     ("ThemeChoice", "Gallery theme selection state."),
     ("Timer", "Native scheduler registration."),
