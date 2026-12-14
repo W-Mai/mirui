@@ -346,3 +346,42 @@ fn nested_lists_construct_and_settle_in_the_first_layout() {
         }
     }
 }
+
+#[test]
+fn list_requirements_apply_to_builders_commands_and_builtin_spawns() {
+    use crate::ecs::StagedCommands;
+    let mut app = App::headless(64, 64);
+    let root = app.spawn_root().id();
+    let initial = ScrollOffset {
+        x: 7.into(),
+        y: 0.into(),
+    };
+    let policy = ScrollConfig {
+        direction: ScrollAxis::Horizontal,
+        elastic: false,
+        ..Default::default()
+    };
+    let list = app.compose(root, |cx| cx.spawn((initial, LazyList::default(), policy)));
+    let builtin = crate::ui::widgets::builtin::spawn_lazy_list(&mut app.world, root);
+    let commanded = app.compose(root, |cx| ui! { View () });
+    let mut batch = StagedCommands::begin();
+    batch.commands().insert(commanded, LazyList::default());
+    batch.commit(&mut app.world).unwrap();
+    assert_eq!(app.world.get::<ScrollOffset>(list), Some(&initial));
+    assert_eq!(app.world.get::<ScrollConfig>(list), Some(&policy));
+    for node in [list, builtin, commanded] {
+        assert!(app.world.has::<CellPool>(node));
+        assert!(app.world.has::<ScrollConfig>(node));
+        assert!(app.world.has::<ScrollOffset>(node));
+    }
+    app.compose(root, |cx| {
+        cx.detach::<ScrollOffset>(list).unwrap();
+        cx.attach(list, LazyList::default());
+    });
+    assert!(!app.world.has::<ScrollOffset>(list));
+    app.compose(root, |cx| cx.attach(list, policy));
+    assert_eq!(
+        app.world.get::<ScrollOffset>(list),
+        Some(&ScrollOffset::default())
+    );
+}

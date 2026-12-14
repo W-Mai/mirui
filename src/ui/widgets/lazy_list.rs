@@ -24,6 +24,7 @@ pub use items::ListItems;
 #[mirui::native(component)]
 #[crate::component]
 #[greedy_viewport]
+#[requires(ScrollConfig, CellPool)]
 #[derive(Clone)]
 pub struct LazyList {
     pub items: ListItems,
@@ -195,26 +196,6 @@ pub(crate) fn content_extent(world: &World, entity: Entity) -> Option<(bool, Fix
     let extent = ItemGeometry::new(count, list.item_extent)
         .map_or(Fixed::ZERO, |geometry| geometry.position(count));
     Some((horizontal(world, entity), extent))
-}
-
-#[crate::event]
-fn attach_list(
-    entity: entity!(),
-    lists: query!(LazyList, optional ScrollOffset, optional ScrollConfig, optional CellPool),
-    commands: commands!(),
-) {
-    let Some((_, offset, config, pool)) = lists.get(entity) else {
-        return;
-    };
-    if offset.is_none() {
-        commands.insert(entity, ScrollOffset::default());
-    }
-    if config.is_none() {
-        commands.insert(entity, ScrollConfig::default());
-    }
-    if pool.is_none() {
-        commands.insert(entity, CellPool::default());
-    }
 }
 
 fn cell_is_valid(world: &World, cell: Entity) -> bool {
@@ -612,7 +593,7 @@ pub(crate) fn lazy_list_system(world: &mut World) -> Result<(), crate::ecs::Comm
 }
 
 crate::ecs::system::framework_system!(pub lazy_list_system, LazyList, expect = [LazyList]);
-#[crate::view(component = LazyList, name = "LazyList", attach = attach_list::callback(), systems = [lazy_list_system::system()])]
+#[crate::view(component = LazyList, name = "LazyList", systems = [lazy_list_system::system()])]
 fn lazy_list_view() {}
 pub(crate) use lazy_list_view::declaration as view_declaration;
 pub fn view() -> crate::ui::View {

@@ -149,12 +149,16 @@ recipe_tuple!(A, B, C, D, E, F, G, H);
 
 macro_rules! widget_builder_bindings {
     ($builder:ident, $widget:ty, $($field:ident),+) => {
-        $crate::ui::recipe::widget_builder_bindings!(@impl $builder, $widget, [], $($field),+);
+        $crate::ui::recipe::widget_builder_bindings!(@impl $builder, $widget, $widget, [], $($field),+);
     };
     ($builder:ident, $widget:ty, [$($param:ident),+], $($field:ident),+) => {
-        $crate::ui::recipe::widget_builder_bindings!(@impl $builder, $widget, [$($param),+], $($field),+);
+        $crate::ui::recipe::widget_builder_bindings!(@impl $builder, $widget, $widget, [$($param),+], $($field),+);
     };
-    (@impl $builder:ident, $widget:ty, [$($param:ident),*], $($field:ident),+) => {
+    // A component may delegate its events to a separate source on the same node.
+    ($builder:ident, $widget:ty => $events:ty, $($field:ident),+) => {
+        $crate::ui::recipe::widget_builder_bindings!(@impl $builder, $widget, $events, [], $($field),+);
+    };
+    (@impl $builder:ident, $widget:ty, $events:ty, [$($param:ident),*], $($field:ident),+) => {
         impl<P, B $(, $param)*> $builder<P, B $(, $param)*> {
             /// Bind a reactive property after static components and View attachment.
             pub fn bind_property<Q: $crate::ui::property::Property>(
@@ -175,12 +179,12 @@ macro_rules! widget_builder_bindings {
             pub fn on_event<E>(
                 self,
                 key: $crate::input::event::contract::EventKey<E>,
-                callback: $crate::__macro_support::EventCallback<E, $crate::__macro_support::EntityContext<$widget>>,
-            ) -> $builder<P, (B, $crate::__macro_support::EventBinding<E, $crate::__macro_support::EntityContext<$widget>>) $(, $param)*>
+                callback: $crate::__macro_support::EventCallback<E, $crate::__macro_support::EntityContext<$events>>,
+            ) -> $builder<P, (B, $crate::__macro_support::EventBinding<E, $crate::__macro_support::EntityContext<$events>>) $(, $param)*>
             where
                 E: $crate::input::event::contract::Event,
                 E::Route: $crate::__macro_support::EntityInstallRoute<E>,
-                E::Source: $crate::input::event::contract::EntitySourceFor<$widget>,
+                E::Source: $crate::input::event::contract::EntitySourceFor<$events>,
             {
                 $builder {
                     $($field: self.$field,)+

@@ -919,7 +919,8 @@ fn typed_paint_prepares_optional_dependencies_and_preserves_early_returns_withou
     let descriptor = view();
     assert_eq!(descriptor.name(), "TextInput");
     assert_eq!(descriptor.priority(), Some(70));
-    assert!(descriptor.auto_attach().is_some());
+    assert!(descriptor.auto_attach().is_none());
+    assert!(<TextInput as crate::ecs::Component>::REQUIREMENTS.is_some());
     assert!(descriptor.inputs().is_none());
     let mut systems = 0;
     let descriptor = descriptor.install(|_| systems += 1);

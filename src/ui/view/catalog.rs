@@ -6,8 +6,8 @@ use crate::ui::recipe::{self, WidgetRecipe};
 use crate::ui::{self, widgets::*};
 use core::any::TypeId;
 
-// Each declaration supplies its own component type. Extra types select a
-// dependency (e.g. LazyList installs ScrollOffset during attachment).
+// Extra types select shared behavior (e.g. TabBar uses the page animation
+// system). Component requirements are resolved separately on each entity.
 // Keep factories behind a monomorphized type check, never in a runtime table.
 macro_rules! catalog {
     ($visit:ident) => {
@@ -16,7 +16,7 @@ macro_rules! catalog {
         $visit!(progress_bar::view_declaration());
         $visit!(tabbar::view_declaration());
         $visit!(text_input::view_declaration());
-        $visit!(text_editing::view_declaration(), TextInput);
+        $visit!(text_editing::view_declaration());
         $visit!(image::view_declaration().using(image::view));
         $visit!(text::view_declaration().using(text::view));
         $visit!(text::static_glyph_run_view_declaration());
@@ -25,7 +25,7 @@ macro_rules! catalog {
         $visit!(tab_pages::view_declaration(), TabBar);
         $visit!(lazy_list::view_declaration().using(lazy_list::view));
         $visit!(follow_bounds::view_declaration().using(follow_bounds::view));
-        $visit!(scroll::view_declaration().using(scroll::view), LazyList);
+        $visit!(scroll::view_declaration().using(scroll::view));
         $visit!(mirror::view_declaration().using(mirror::view));
         $visit!(temporal_mix::view_declaration().using(temporal_mix::view));
         $visit!(background_blur::view_declaration());

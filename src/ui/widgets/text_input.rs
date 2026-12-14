@@ -12,6 +12,7 @@ use super::text_editing::{CursorBlinkPhase, TextEditing};
 /// Single-line editor appearance. TextEditing supplies its document and input behavior.
 #[mirui::native(component)]
 #[crate::component]
+#[requires(TextEditing)]
 #[derive(Clone)]
 pub struct TextInput {
     pub placeholder_color: ThemedColor,
@@ -58,7 +59,7 @@ impl TextInput {
     pub fn build() -> TextInputBuilder {
         TextInputBuilder {
             text_input: TextInput::new(),
-            editing: TextEditing::default(),
+            editing: None,
             style: None,
             placeholder: None,
             properties: (),
@@ -76,7 +77,7 @@ impl Default for TextInput {
 
 pub struct TextInputBuilder<P = (), B = ()> {
     text_input: TextInput,
-    editing: TextEditing,
+    editing: Option<TextEditing>,
     style: Option<crate::ui::Style>,
     placeholder: Option<alloc::borrow::Cow<'static, str>>,
     properties: P,
@@ -85,12 +86,16 @@ pub struct TextInputBuilder<P = (), B = ()> {
 
 impl<P, B> TextInputBuilder<P, B> {
     pub fn capacity(mut self, capacity: usize) -> Result<Self, TextEditError> {
-        self.editing = self.editing.with_capacity(capacity)?;
+        self.editing = Some(self.editing.unwrap_or_default().with_capacity(capacity)?);
         Ok(self)
     }
 
     pub fn preedit_capacity(mut self, capacity: usize) -> Result<Self, TextEditError> {
-        self.editing = self.editing.with_preedit_capacity(capacity)?;
+        self.editing = Some(
+            self.editing
+                .unwrap_or_default()
+                .with_preedit_capacity(capacity)?,
+        );
         Ok(self)
     }
 
@@ -147,7 +152,7 @@ impl<P, B> TextInputBuilder<P, B> {
 
 crate::ui::recipe::widget_builder_bindings!(
     TextInputBuilder,
-    TextEditing,
+    TextInput => TextEditing,
     text_input,
     editing,
     style,
@@ -162,7 +167,9 @@ impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::Ent
 
     fn insert(self, world: &mut World, entity: Entity) -> (P, B) {
         crate::ui::view::insert_component(world, entity, self.text_input);
-        crate::ui::view::insert_component(world, entity, self.editing);
+        if let Some(editing) = self.editing {
+            crate::ui::view::insert_component(world, entity, editing);
+        }
         if let Some(style) = self.style {
             world.insert(entity, style);
         }
@@ -219,8 +226,7 @@ use super::text_editing::geometry::{
     component = TextInput,
     name = "TextInput",
     invalidation = Layout,
-    priority = 70,
-    attach = text_input_attach::callback()
+    priority = 70
 )]
 fn text_input_render(
     // Placeholder remains a dependency of the prepared layout.
@@ -399,20 +405,6 @@ fn text_input_render(
                 content_clip,
             );
         }
-    }
-}
-
-#[crate::event]
-fn text_input_attach(
-    entity: entity!(),
-    inputs: query!(TextInput, optional TextEditing),
-    commands: commands!(),
-) {
-    if inputs
-        .get(entity)
-        .is_some_and(|(_, editing)| editing.is_none())
-    {
-        commands.insert(entity, TextEditing::default());
     }
 }
 

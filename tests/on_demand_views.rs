@@ -76,6 +76,7 @@ fn tab_bar_starts_indicator_without_tab_content() {
     let root = app.spawn_root().id();
     let id = app.compose(root, |cx| cx.spawn(TabBar::build(3)));
     app.step();
+    assert!(!app.world.has::<mirui::ui::widgets::TabContent>(id));
     assert_eq!(app.systems.iter().count(), 1);
     app.world.get_mut::<TabBar>(id).unwrap().selected = 2;
     for _ in 0..25 {
@@ -301,4 +302,79 @@ fn an_initially_hidden_list_installs_scrolling_before_the_first_snapshot() {
         visible.set(None);
         app.step();
     }
+}
+
+#[test]
+fn an_unconfigured_input_builder_keeps_an_explicit_editor_in_either_order() {
+    use mirui::ui::widgets::{TextDocument, TextSelection};
+    let mut app = App::headless(80, 48);
+    let root = app.spawn_root().id();
+    let document = app.add_model(TextDocument::new()).finish();
+    document.set_text("shared").unwrap();
+    let selection = TextSelection {
+        anchor: 1,
+        cursor: 4,
+    };
+    let make_editor = || {
+        let mut editor = TextEditing::new(document.clone())
+            .with_preedit_capacity(97)
+            .unwrap();
+        editor.set_selection(selection).unwrap();
+        editor
+    };
+    let nodes = app.compose(root, |cx| {
+        [
+            cx.spawn((make_editor(), TextInput::build())),
+            cx.spawn((TextInput::build(), make_editor())),
+            ui! { TextInput () [make_editor()] },
+        ]
+    });
+    for node in nodes {
+        let editor = app.world.get::<TextEditing>(node).unwrap();
+        assert_eq!(editor.selection(), selection);
+        assert_eq!(editor.preedit_capacity(), 97);
+        editor.read(|text| assert_eq!(text, "shared"));
+    }
+    document.set_text("updated").unwrap();
+    for node in nodes {
+        app.world
+            .get::<TextEditing>(node)
+            .unwrap()
+            .read(|text| assert_eq!(text, "updated"));
+    }
+}
+
+#[test]
+fn only_the_editing_view_is_needed_for_editor_behavior_and_explicit_limits_survive() {
+    use mirui::input::event::focus::Focusable;
+    let mut app = App::headless(80, 48);
+    let root = app.spawn_root().id();
+    let explicit = app.compose(root, |cx| {
+        [
+            cx.spawn(
+                TextInput::build()
+                    .capacity(85)
+                    .unwrap()
+                    .preedit_capacity(104)
+                    .unwrap(),
+            ),
+            ui! { TextInput (capacity: 85, preedit_capacity: 104) },
+        ]
+    });
+    for node in explicit {
+        let editor = app.world.get::<TextEditing>(node).unwrap();
+        assert_eq!(editor.capacity(), 85);
+        assert_eq!(editor.preedit_capacity(), 104);
+        assert!(app.world.has::<Focusable>(node));
+    }
+    let builtin = mirui::ui::widgets::builtin::spawn_text_input(&mut app.world, root);
+    assert!(app.world.has::<TextEditing>(builtin));
+    assert!(app.world.has::<Focusable>(builtin));
+    app.compose(root, |cx| {
+        cx.detach::<TextEditing>(builtin).unwrap();
+    });
+    app.step();
+    assert!(!app.world.has::<TextEditing>(builtin));
+    app.compose(root, |cx| cx.attach(builtin, TextInput::default()));
+    assert!(app.world.has::<TextEditing>(builtin));
 }

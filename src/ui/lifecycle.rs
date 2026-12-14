@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn text_input_attach_installs_focus_and_typed_inputs() {
+    fn raw_editor_data_attaches_inputs_only_when_editing_is_present() {
         use crate::input::event::focus::Focusable;
         use crate::ui::widgets::TextEditing;
 
@@ -573,7 +573,10 @@ mod tests {
 
         let e = world.spawn_empty();
         world.insert(e, TextInput::new());
+        attach_handlers_for(&mut world, e);
+        assert!(!world.has::<TextEditing>(e));
 
+        world.insert(e, TextEditing::default());
         attach_handlers_for(&mut world, e);
 
         assert!(world.get::<Focusable>(e).is_some());

@@ -128,7 +128,7 @@ pub struct Text;
 /// Spawns a `Text` under `parent`.
 pub fn spawn_text(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Text, |world, e| {
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Text::new(""));
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Text::new(""));
     })
 }
 
@@ -141,7 +141,7 @@ pub struct Button;
 pub fn spawn_button(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Button, |world, e| {
         world.insert(e, HitTarget);
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Button::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Button::default());
     })
 }
 
@@ -153,7 +153,7 @@ pub struct Image;
 /// Spawns a `Image` under `parent`.
 pub fn spawn_image(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Image, |world, e| {
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Image::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Image::default());
     })
 }
 
@@ -165,7 +165,7 @@ pub struct Icon;
 /// Spawns a `Icon` under `parent`.
 pub fn spawn_icon(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Icon, |world, e| {
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Icon::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Icon::default());
     })
 }
 
@@ -177,7 +177,7 @@ pub struct ProgressBar;
 /// Spawns a `ProgressBar` under `parent`.
 pub fn spawn_progress_bar(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::ProgressBar, |world, e| {
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::ProgressBar::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::ProgressBar::default());
     })
 }
 
@@ -190,7 +190,7 @@ pub struct Slider;
 pub fn spawn_slider(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Slider, |world, e| {
         world.insert(e, HitTarget);
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Slider::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Slider::default());
     })
 }
 
@@ -203,7 +203,7 @@ pub struct Switch;
 pub fn spawn_switch(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Switch, |world, e| {
         world.insert(e, HitTarget);
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Switch::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Switch::default());
     })
 }
 
@@ -216,7 +216,7 @@ pub struct Checkbox;
 pub fn spawn_checkbox(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Checkbox, |world, e| {
         world.insert(e, HitTarget);
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Checkbox::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Checkbox::default());
     })
 }
 
@@ -229,8 +229,7 @@ pub struct TextInput;
 pub fn spawn_text_input(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::TextInput, |world, e| {
         world.insert(e, HitTarget);
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::TextInput::new());
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::TextEditing::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::TextInput::new());
     })
 }
 
@@ -242,7 +241,7 @@ pub struct LazyList;
 /// Spawns a `LazyList` under `parent`.
 pub fn spawn_lazy_list(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::LazyList, |world, e| {
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::LazyList::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::LazyList::default());
     })
 }
 
@@ -278,7 +277,7 @@ pub struct MirrorOf;
 /// Spawns a `MirrorOf` under `parent`.
 pub fn spawn_mirror_of(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::MirrorOf, |world, e| {
-        crate::ui::view::insert_component(
+        crate::ui::view::attach_component(
             world,
             e,
             crate::ui::widgets::MirrorOf::new(Entity {
@@ -297,7 +296,7 @@ pub struct TabBar;
 /// Spawns a `TabBar` under `parent`.
 pub fn spawn_tab_bar(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::TabBar, |world, e| {
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::TabBar::default());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::TabBar::default());
     })
 }
 
@@ -309,7 +308,7 @@ pub struct Canvas;
 /// Spawns a `Canvas` under `parent`.
 pub fn spawn_canvas(world: &mut World, parent: Entity) -> Entity {
     spawn(world, parent, WidgetId::Canvas, |world, e| {
-        crate::ui::view::insert_component(world, e, crate::ui::widgets::Canvas::new());
+        crate::ui::view::attach_component(world, e, crate::ui::widgets::Canvas::new());
     })
 }
 
