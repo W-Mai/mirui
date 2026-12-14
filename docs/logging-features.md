@@ -68,6 +68,22 @@ impl Sink for UartSink {
 install_sink(alloc::boxed::Box::new(UartSink));
 ```
 
+## View device logs in Studio {#live-logs}
+
+Your application can use local sinks on their own. Calling `live.attach(&mut app)` or `live.attach_with_profile(&mut app, profile)` adds a listener for process-wide log events. It preserves existing sinks and level settings. Dropping the `LiveHost` removes its listener.
+
+```rust,ignore
+app.with_log(UartSink); // Optional. Use a separate UART for local output.
+live.attach(&mut app);
+
+// In an application callback after the handshake
+mirui::info!(target: "board", "sensor = {}", 42);
+```
+
+Keep calling `live.tick` or `live.poll`. Connect the device in Studio and expand **Device logs** below the editor to see `INFO [board] sensor = 42`. Modules compiled with mircc use the same macros and level filters. Every connected client that completes the handshake can receive process-wide events. Connect only trusted clients and remove sensitive data before logging.
+
+The device forwards events after the handshake. It truncates each line at a UTF-8 character boundary to fit the link, up to 180 bytes including the target prefix. Each host queues four lines and gives module transfers priority. A full queue keeps the newest lines and reports losses once traffic subsides. Studio keeps the latest 200 records in memory, using local receive times. Filter, clear, or scroll back to review them. Choose **Latest** to resume following new lines. Disconnecting or starting a new session clears the list.
+
 ## Cargo feature matrix and memory footprint {#feature-matrix}
 
 Mirui's default feature set is `default = ["quad-aa", "log-stderr"]` (which pulls in `std`). Always specify `default-features = false` on bare-metal MCUs and enable only the capabilities your target needs:

@@ -20,6 +20,7 @@ import { highlightMirvmCode } from './mirvm-editor';
 import MirvmColorPicker from './MirvmColorPicker.vue';
 import MirvmEntityInspector from './MirvmEntityInspector.vue';
 import MirvmInspect3D from './MirvmInspect3D.vue';
+import MirvmDeviceLog from './MirvmDeviceLog.vue';
 import MirvmLiveLinkControl from './MirvmLiveLinkControl.vue';
 import { deviceDiagnostics } from './live/diagnostics.js';
 import MirvmMirxInspector from './MirvmMirxInspector.vue';
@@ -3809,6 +3810,13 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </Transition>
+
+          <MirvmDeviceLog
+            v-if="isStudio && liveLink.connected.value"
+            :zh="zh"
+            :records="liveLink.logs.value"
+            @clear="liveLink.clearLogs()"
+          />
 
           <!-- Diagnostics & MCU Budget Bar -->
           <div class="mv-status-bar" :class="{ err: !report.ok || editorDiagnostics.length > 0 }">

@@ -68,6 +68,22 @@ impl Sink for UartSink {
 install_sink(alloc::boxed::Box::new(UartSink));
 ```
 
+## 在 Studio 中查看设备日志 {#live-logs}
+
+应用可以独立使用本地 Sink。调用 `live.attach(&mut app)` 或 `live.attach_with_profile(&mut app, profile)` 会额外订阅进程内的日志事件，保留已有 Sink 和级别设置。释放这个 `LiveHost` 时，它的订阅也会释放。
+
+```rust,ignore
+app.with_log(UartSink); // 可选。使用独立于 Live 数据通道的串口。
+live.attach(&mut app);
+
+// 在握手后的业务回调中
+mirui::info!(target: "board", "sensor = {}", 42);
+```
+
+保持调用 `live.tick` 或 `live.poll`，在 Studio 连接设备，展开编辑器下方的「设备日志」。这里会显示 `INFO [board] sensor = 42`。通过 mircc 编译的模块也使用同一组日志宏和级别过滤。每个已握手的接收端都能看到进程的事件，请只连接可信客户端，并在记录前去掉敏感数据。
+
+设备只转发握手之后的事件，按 UTF-8 字符边界截断到链路允许的长度，含目标前缀最多 180 字节。每个 Live 主机暂存 4 条，优先处理模块传输。队列满时保留最新记录，链路恢复后汇报丢弃数。Studio 只在内存中保留当前会话最近 200 条，时间为本机接收时间。可筛选、清空或上翻查看，点击「最新」恢复自动跟随。断开或重新握手会清空列表。
+
 ## Cargo Feature 矩阵与体积影响 {#feature-matrix}
 
 Mirui 的默认特性为 `default = ["quad-aa", "log-stderr"]`（会自动引入 `std`）。在裸机 MCU 上必须显式设置 `default-features = false`，再按需叠加能力：

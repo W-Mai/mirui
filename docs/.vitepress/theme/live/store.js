@@ -2,10 +2,12 @@
 // Hardware-agnostic: device name, viewport dimensions, capabilities, and heap telemetry
 // all come from the device's `Welcome` / `Telemetry` wire frames.
 
-import { ref } from 'vue';
+import { ref, shallowRef } from 'vue';
+import { PROTOCOL_VERSION } from './wire.js';
 import { createModuleSync } from './module-sync.js';
 
 const STAGE_PAD = 14;
+const LOG_LIMIT = 200;
 const LAYOUT_TIMEOUT = 'Device layout query timed out';
 
 function classifyKind(kindStr) {
@@ -70,6 +72,26 @@ export function createLiveLinkStore(providers, options = {}) {
   const statusText = ref('Disconnected');
   const error = ref('');
   const renderError = ref('');
+  const logs = shallowRef([]);
+  let logId = 0;
+  let logSession = false;
+
+  function clearLogs() {
+    logs.value = [];
+  }
+
+  function resetLogs(welcome) {
+    logSession = welcome?.proto_version === PROTOCOL_VERSION;
+    clearLogs();
+  }
+
+  function recordLog({ level, msg }) {
+    if (!logSession || !Number.isInteger(level) || level < 0 || level > 255
+      || typeof msg !== 'string' || msg.length > 180) return;
+    const entries = logs.value.slice(1 - LOG_LIMIT);
+    entries.push({ id: ++logId, level, msg, time: new Date().toTimeString().slice(0, 8) });
+    logs.value = entries;
+  }
 
   let activeSession = null;
   let generation = 0;
@@ -150,6 +172,7 @@ export function createLiveLinkStore(providers, options = {}) {
       const wasConnected = connected.value;
       connected.value = Boolean(msg.connected);
       if (!msg.connected || !wasConnected) {
+        resetLogs();
         renderError.value = '';
         modules.reset(connected.value);
         resetDeviceLayout();
@@ -178,6 +201,7 @@ export function createLiveLinkStore(providers, options = {}) {
     } else if (msg.type === 'welcome') {
       connected.value = true;
       renderError.value = '';
+      resetLogs(msg);
       modules.welcome(msg);
       if (msg.device_name) deviceName.value = msg.device_name;
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
@@ -202,6 +226,8 @@ export function createLiveLinkStore(providers, options = {}) {
       } else {
         error.value = msg.msg || 'Device load error';
       }
+    } else if (msg.type === 'log') {
+      recordLog(msg);
     } else if (msg.type === 'render_status') {
       if (connected.value) renderError.value = msg.error || '';
     } else if (msg.type === 'telemetry') {
@@ -235,6 +261,7 @@ export function createLiveLinkStore(providers, options = {}) {
     const current = ++generation;
     modules.reset();
     connected.value = false;
+    resetLogs();
     renderError.value = '';
     resetDeviceLayout();
     if (activeSession) {
@@ -300,6 +327,7 @@ export function createLiveLinkStore(providers, options = {}) {
   }
 
   function reconnect() {
+    resetLogs();
     modules.reset(connected.value);
     resetDeviceLayout();
     if (activeSession) {
@@ -393,6 +421,8 @@ export function createLiveLinkStore(providers, options = {}) {
     statusText,
     error,
     renderError,
+    logs,
+    clearLogs,
     init,
     selectTransport,
     setSerialBaud,

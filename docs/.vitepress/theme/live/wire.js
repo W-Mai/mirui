@@ -219,6 +219,16 @@ export function decodeDeviceFrame(frame) {
   return parsed ? { ...parsed, _seq: seq } : null;
 }
 
+function readDiagnostic(r, maxLength) {
+  const len = r.u8();
+  if (len === null || len > maxLength || r.pos + len !== r.bytes.length) return null;
+  try {
+    return diagnosticDecoder.decode(r.bytes.subarray(r.pos));
+  } catch {
+    return null;
+  }
+}
+
 const DEVICE_DECODERS = {
   [MSG.WELCOME]: (r) => {
     if (!r.has(23)) return null;
@@ -275,14 +285,8 @@ const DEVICE_DECODERS = {
     msg: r.strU8() || '',
   }),
   [MSG.RENDER_STATUS]: (r) => {
-    const len = r.u8();
-    if (len === null || r.pos + len !== r.bytes.length) return null;
-    try {
-      const error = len ? diagnosticDecoder.decode(r.bytes.subarray(r.pos)) : null;
-      return { type: 'render_status', error };
-    } catch {
-      return null;
-    }
+    const error = readDiagnostic(r, 255);
+    return error === null ? null : { type: 'render_status', error: error || null };
   },
   [MSG.TELEMETRY]: (r) => ({
     type: 'telemetry',
@@ -293,11 +297,11 @@ const DEVICE_DECODERS = {
     mirx_bytes: r.u32(),
     xray_on: Boolean(r.bool()),
   }),
-  [MSG.LOG]: (r) => ({
-    type: 'log',
-    level: r.u8(),
-    msg: r.strU8() || '',
-  }),
+  [MSG.LOG]: (r) => {
+    const level = r.u8();
+    const msg = readDiagnostic(r, 180);
+    return level === null || msg === null ? null : { type: 'log', level, msg };
+  },
   [MSG.LAYOUT_SNAPSHOT]: (r) => {
     if (!r.has(9)) return null;
     const w = r.u16();

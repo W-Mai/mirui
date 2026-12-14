@@ -148,3 +148,24 @@ test('only complete render status changes from the active handshake reach the ho
   assert.deepEqual(changes, ['device diagnostic ✓', null]);
   await client.close();
 });
+
+test('only well-formed log frames from the current device reach the console', async () => {
+  const { client } = device();
+  const records = [];
+  client.onEvent = event => {
+    if (event.type === 'log') records.push([event.level, event.msg]);
+  };
+  const emit = (seq, body) => client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.LOG, seq, body)));
+  const message = w => { w.u8(2); w.strU8('[board] 温度过高'); };
+  emit(0, message);
+  const first = await client.hello();
+  const current = await client.hello();
+  emit(first._seq, message);
+  emit(current._seq, message);
+  for (const bytes of [[], [2], [2, 1], [2, 1, 255], [2, 0, 1], [2, 181, ...Array(181).fill(65)]]) {
+    emit(current._seq, w => w.bytes(Uint8Array.from(bytes)));
+  }
+  await client.close();
+  emit(current._seq, message);
+  assert.deepEqual(records, [[2, '[board] 温度过高']]);
+});
