@@ -39,6 +39,7 @@ export const MSG = {
   MODEL_DELTA: 0x88,
   DEVICE_POINTER: 0x89,
   CAPS_MANIFEST: 0x8a,
+  RENDER_STATUS: 0x8b,
 };
 
 export const STATUS = {
@@ -59,6 +60,7 @@ export const STATUS = {
 const POINTER_NAMES = ['down', 'move', 'up'];
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+const diagnosticDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 export class WireWriter {
   constructor(capacity = 512) {
@@ -272,6 +274,16 @@ const DEVICE_DECODERS = {
     preview_count: r.u8(),
     msg: r.strU8() || '',
   }),
+  [MSG.RENDER_STATUS]: (r) => {
+    const len = r.u8();
+    if (len === null || r.pos + len !== r.bytes.length) return null;
+    try {
+      const error = len ? diagnosticDecoder.decode(r.bytes.subarray(r.pos)) : null;
+      return { type: 'render_status', error };
+    } catch {
+      return null;
+    }
+  },
   [MSG.TELEMETRY]: (r) => ({
     type: 'telemetry',
     free_heap: r.u32(),

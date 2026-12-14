@@ -69,6 +69,7 @@ export function createLiveLinkStore(providers, options = {}) {
   const syncEnabled = ref(true);
   const statusText = ref('Disconnected');
   const error = ref('');
+  const renderError = ref('');
 
   let activeSession = null;
   let generation = 0;
@@ -149,6 +150,7 @@ export function createLiveLinkStore(providers, options = {}) {
       const wasConnected = connected.value;
       connected.value = Boolean(msg.connected);
       if (!msg.connected || !wasConnected) {
+        renderError.value = '';
         modules.reset(connected.value);
         resetDeviceLayout();
       }
@@ -175,6 +177,7 @@ export function createLiveLinkStore(providers, options = {}) {
       }
     } else if (msg.type === 'welcome') {
       connected.value = true;
+      renderError.value = '';
       modules.welcome(msg);
       if (msg.device_name) deviceName.value = msg.device_name;
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
@@ -199,6 +202,8 @@ export function createLiveLinkStore(providers, options = {}) {
       } else {
         error.value = msg.msg || 'Device load error';
       }
+    } else if (msg.type === 'render_status') {
+      if (connected.value) renderError.value = msg.error || '';
     } else if (msg.type === 'telemetry') {
       fps.value = Number(msg.fps || 0);
       heapKb.value = Math.round(Number(msg.free_heap || 0) / 1024);
@@ -230,6 +235,7 @@ export function createLiveLinkStore(providers, options = {}) {
     const current = ++generation;
     modules.reset();
     connected.value = false;
+    renderError.value = '';
     resetDeviceLayout();
     if (activeSession) {
       const prev = activeSession;
@@ -386,6 +392,7 @@ export function createLiveLinkStore(providers, options = {}) {
     syncEnabled,
     statusText,
     error,
+    renderError,
     init,
     selectTransport,
     setSerialBaud,

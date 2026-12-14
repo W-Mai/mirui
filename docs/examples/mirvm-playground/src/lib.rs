@@ -1239,7 +1239,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 elapsed_ms,
             );
         }
-        self.app.step();
+        self.app.update_tick();
         self.pending.mirx.borrow_mut().take();
         let outcome = self
             .pending
@@ -1264,9 +1264,11 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             if target_changed {
                 self.remount_stage(&next_target);
                 self.showing_fault = false;
+                self.app.request_redraw();
                 self.app.step();
+            } else {
+                let _ = self.app.render();
             }
-            let _ = self.app.render();
             self.last_mirx = mirx_vec;
         } else if target_changed {
             self.remount_stage(&prev_target);
@@ -1344,8 +1346,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             self.showing_fault = false;
             self.remount_stage(&target);
         }
+        self.app.request_redraw();
         self.app.step();
-        let _ = self.app.render();
         true
     }
 

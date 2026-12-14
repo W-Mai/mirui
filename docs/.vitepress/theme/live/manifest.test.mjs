@@ -128,3 +128,23 @@ test('reject malformed capability page lengths before allocating a receive buffe
   }
   assert.equal(decodeDeviceFrame(encodeFrame(MSG.WELCOME, 1)), null);
 });
+
+test('only complete render status changes from the active handshake reach the host', async () => {
+  const { client } = device();
+  const changes = [];
+  client.onEvent = msg => {
+    if (msg.type === 'render_status') changes.push(msg.error);
+  };
+  const report = (seq, body) => client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.RENDER_STATUS, seq, body)));
+  report(1, w => w.strU8('before hello'));
+  const old = await client.hello();
+  const current = await client.hello();
+  report(old._seq, w => w.strU8('stale'));
+  report(current._seq, w => w.strU8('device diagnostic ✓'));
+  report(current._seq, w => w.bytes(Uint8Array.of(0, 1)));
+  report(current._seq, w => w.bytes(Uint8Array.of(1, 255)));
+  report(current._seq, w => w.u8(2));
+  report(current._seq, w => w.strU8(''));
+  assert.deepEqual(changes, ['device diagnostic ✓', null]);
+  await client.close();
+});

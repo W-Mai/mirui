@@ -309,3 +309,26 @@ test('submitting the same snapshot twice cannot consume a drawing requirement', 
   assert.equal(device.transfers.length, 0);
   store.disconnect();
 });
+
+test('device drawing errors survive load and layout updates until recovery or a new device', async () => {
+  const { store, sessions } = fixture();
+  await store.connect();
+  const [s] = sessions;
+  s.emit(handshake);
+  const failure = { type: 'render_status', error: 'device diagnostic' };
+  s.emit(failure);
+  s.emit({ type: 'module_status', ok: true });
+  s.emit({ type: 'layout_error' });
+  assert.equal(store.renderError.value, failure.error);
+  assert.ok(store.error.value);
+  s.emit({ type: 'render_status', error: null });
+  assert.equal(store.renderError.value, '');
+  assert.ok(store.error.value);
+  s.emit(failure);
+  s.emit(handshake);
+  assert.equal(store.renderError.value, '');
+  s.emit(failure);
+  await store.disconnect();
+  s.emit(failure);
+  assert.equal(store.renderError.value, '');
+});

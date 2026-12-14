@@ -20,6 +20,7 @@ const check = computed(() => store.value.preflight.value);
 const checkLabel = computed(() => deviceSummary(check.value, props.zh));
 const blocked = computed(() => ['blocked', 'too_large', 'invalid_module'].includes(check.value.status));
 const badge = computed(() => {
+  if (store.value.renderError.value) return props.zh ? '绘制失败' : 'Draw failed';
   if (blocked.value) return props.zh ? '已拦截' : 'Blocked';
   if (check.value.status === 'ready') return props.zh ? '已核对' : 'Checked';
   if (check.value.status === 'pending') return props.zh ? '待编译' : 'Edited';
@@ -38,6 +39,7 @@ const transportNames = computed(() =>
 
 const pillTitle = computed(() => {
   const s = store.value;
+  if (s.renderError.value) return s.renderError.value;
   if (s.error.value) return s.error.value;
   if (s.connected.value) {
     const ms = s.lastMs.value ? ` (${s.lastMs.value}ms)` : '';
@@ -103,7 +105,7 @@ onBeforeUnmount(() => {
         :class="{
           online: store.connected.value && store.syncEnabled.value,
           paused: store.connected.value && !store.syncEnabled.value,
-          err: Boolean(store.error.value) || blocked,
+          err: Boolean(store.error.value || store.renderError.value) || blocked,
           pending: store.connected.value && !blocked && check.status !== 'ready',
         }"
         :title="pillTitle"
@@ -196,6 +198,7 @@ onBeforeUnmount(() => {
         </select>
       </div>
 
+      <div v-if="store.renderError.value" class="mv-live-err" role="alert">{{ store.renderError.value }}</div>
       <div v-if="store.error.value" class="mv-live-err">{{ store.error.value }}</div>
 
       <div class="mv-live-pop-foot">
