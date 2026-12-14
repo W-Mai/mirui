@@ -127,6 +127,39 @@ impl<'a> ScalarField<'a> {
         self.region.height()
     }
 
+    pub(crate) fn bits(&self) -> u8 {
+        self.bits
+    }
+
+    /// Return 25 A1 samples starting at (x, y), most significant bit first.
+    /// Four bytes cover 25 bits at every bit offset. The glyph's border is
+    /// transparent even when another region shares its first or last byte.
+    #[inline]
+    pub(crate) fn binary_window(&self, x: i32, y: i32) -> u32 {
+        debug_assert_eq!(self.bits, 1);
+        if y as u32 >= self.height() || x <= -25 {
+            return 0;
+        }
+        let start = x.max(0) as u32;
+        if start >= self.width() {
+            return 0;
+        }
+        let bit = self.region.x() + start;
+        let row = (self.region.y() + y as u32) as usize * self.stride as usize;
+        let bytes = &self.samples[row + (bit >> 3) as usize..];
+        let word = match bytes {
+            [a, b, c, d, ..] => u32::from_be_bytes([*a, *b, *c, *d]),
+            _ => u32::from_be_bytes([
+                bytes[0],
+                bytes.get(1).copied().unwrap_or(0),
+                bytes.get(2).copied().unwrap_or(0),
+                0,
+            ]),
+        };
+        let mask = u32::MAX << (32 - (self.width() - start).min(25));
+        ((word << (bit & 7)) & mask) >> (start as i32 - x)
+    }
+
     pub(crate) fn sample_bilinear(&self, x: Fixed, y: Fixed) -> Fixed {
         self.sample_bilinear_with_gradient(x, y).0
     }

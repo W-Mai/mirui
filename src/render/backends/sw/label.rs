@@ -2,6 +2,7 @@ use super::SwRenderer;
 use crate::render::font::scalar::ScalarField;
 use crate::render::font::sdf::SignedDistanceField;
 use crate::render::font::{Font, Glyph, GlyphKind, raster_glyph_origin, raster_glyph_rect};
+use crate::render::texture::TexturePixelsMut;
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D, fixed::storage};
 
 #[derive(Clone, Copy)]
@@ -9,6 +10,29 @@ struct GlyphRasterContext {
     requested_size: u16,
     viewport_scale: Fixed,
     bounds: (i32, i32, i32, i32),
+}
+
+/// Pre-clipped glyph writers share mask lookup and source-over blending.
+pub(super) struct GlyphTarget<'a> {
+    pixels: TexturePixelsMut<'a>,
+    mask: Option<&'a [u8]>,
+    width: usize,
+    color: &'a Color,
+}
+
+impl GlyphTarget<'_> {
+    #[inline]
+    pub(super) fn blend(&mut self, x: i32, y: i32, mut alpha: u8) {
+        if alpha == 0 {
+            return;
+        }
+        if let Some(mask) = self.mask {
+            alpha = scale_opacity(alpha, mask[y as usize * self.width + x as usize]);
+        }
+        if alpha != 0 {
+            self.pixels.blend_pixel_int(x, y, self.color, alpha);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +134,15 @@ impl TransformedGlyph<'_> {
 }
 
 impl SwRenderer<'_> {
+    pub(super) fn glyph_target<'a>(&'a mut self, color: &'a Color) -> Option<GlyphTarget<'a>> {
+        Some(GlyphTarget {
+            width: usize::from(self.target.width),
+            pixels: super::write_pixels(&mut self.target, &mut self.failure)?,
+            mask: self.scratch.clip_stack.last().map(|m| m.alpha.as_slice()),
+            color,
+        })
+    }
+
     pub(super) fn draw_glyph_run_inner(
         &mut self,
         pos: &Point,
@@ -858,7 +891,15 @@ impl SwRenderer<'_> {
         color: &Color,
         opa: u8,
     ) {
-        if texel <= Fixed::ZERO {
+        if texel <= Fixed::ZERO || opa == 0 {
+            return;
+        }
+        if let TransformedGlyph::Coverage(field) = &glyph
+            && field.bits() == 1
+            && texel > Fixed::ONE
+            && texel <= Fixed::from_int(128)
+        {
+            self.magnify_bitmap(field, origin, texel, bounds, color, opa);
             return;
         }
         let (source_width, source_height) = glyph.dimensions();
@@ -880,9 +921,7 @@ impl SwRenderer<'_> {
         }
         let step = Fixed::ONE / texel;
         let half = Fixed::HALF;
-        let target_w = self.target.width as usize;
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
+        let Some(mut target) = self.glyph_target(color) else {
             return;
         };
         for py in y0..y1 {
@@ -912,25 +951,10 @@ impl SwRenderer<'_> {
                         }
                     }
                 };
-                let mut alpha = (coverage * Fixed::from_int(i32::from(opa)))
+                let alpha = (coverage * Fixed::from_int(i32::from(opa)))
                     .to_int()
                     .clamp(0, 255) as u8;
-                if alpha == 0 {
-                    continue;
-                }
-                if let Some(mask) = clip_mask {
-                    let ca = mask[py as usize * target_w + px as usize];
-                    if ca == 0 {
-                        continue;
-                    }
-                    if ca < 255 {
-                        alpha = ((u16::from(alpha) * u16::from(ca) + 127) / 255) as u8;
-                        if alpha == 0 {
-                            continue;
-                        }
-                    }
-                }
-                target.blend_pixel_int(px, py, color, alpha);
+                target.blend(px, py, alpha);
             }
         }
     }
@@ -1076,7 +1100,7 @@ fn padded_bilinear(field: &ScalarField<'_>, x: Fixed, y: Fixed) -> Fixed {
     upper * (Fixed::ONE - fy) + lower * fy
 }
 
-fn scale_opacity(opacity: u8, coverage: u8) -> u8 {
+pub(super) fn scale_opacity(opacity: u8, coverage: u8) -> u8 {
     ((u16::from(opacity) * u16::from(coverage) + 127) / 255) as u8
 }
 

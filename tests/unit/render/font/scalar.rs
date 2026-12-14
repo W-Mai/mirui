@@ -137,3 +137,32 @@ fn bilinear_gradient_is_derived_from_the_same_four_samples() {
         )
     );
 }
+
+#[test]
+fn binary_windows_match_individual_bits_at_every_byte_alignment() {
+    let data: [u8; 48] = core::array::from_fn(|i| (i * 173 + 91) as u8);
+    for start in 0u32..8 {
+        for width in [1, 3, 7, 8, 9, 21, 22, 23, 25, 48, 89] {
+            let stride = (start + width).div_ceil(8);
+            let region = Region::new(start, 1, width, 3).unwrap();
+            let bytes = &data[..(stride * 4) as usize];
+            let field = ScalarField::new(bytes, stride, region, 1).unwrap();
+            for y in -1..4 {
+                for x in -2..=width as i32 {
+                    let window = field.binary_window(x, y);
+                    for offset in 0..25 {
+                        let sx = (x + offset) as u32;
+                        let expected = u32::from(
+                            sx < width && (y as u32) < 3 && field.alpha(sx, y as u32) != 0,
+                        );
+                        assert_eq!(
+                            (window >> (31 - offset)) & 1,
+                            expected,
+                            "x={x}, y={y}, offset={offset}, {region:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

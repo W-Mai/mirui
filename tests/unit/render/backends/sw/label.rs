@@ -3,7 +3,7 @@ use crate::render::backends::sw::SwRenderer;
 use crate::render::font::{
     FontFaceId, FontMetrics, FontProvider, FontSurfaceId, GlyphId, GlyphSurface, RasterGlyph,
 };
-use crate::render::texture::{ColorFormat, Texture};
+use crate::render::texture::{AlphaMode, ColorFormat, Texture};
 use crate::types::Viewport;
 use alloc::rc::Rc;
 use alloc::vec;
@@ -127,39 +127,51 @@ fn scaled_glyphs_keep_their_fractional_layout_spacing() {
         ),
     ];
     let (width, height) = (32usize, 16usize);
-    let mut pixels = vec![0u8; width * height * 4];
-    let texture = Texture::new(
-        &mut pixels,
-        width as u16,
-        height as u16,
-        ColorFormat::RGBA8888,
-    )
-    .expect("valid pixel storage");
-    SwRenderer::new(texture).draw_glyph_run_inner(
-        &Point::ZERO,
-        &glyphs,
-        &font,
-        &Rect::new(0, 0, width as i32, height as i32),
-        &Color::rgba(255, 255, 255, 255),
-        255,
-    );
-    let centroid = |from: usize, to: usize| {
-        let (mut sum, mut weight) = (0.0, 0.0);
-        for y in 0..height {
-            for x in from..to {
-                let alpha = f64::from(pixel_alpha(&pixels, width, x, y));
-                sum += (x as f64 + 0.5) * alpha;
-                weight += alpha;
+    for mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+        let mut pixels = vec![0u8; width * height * 4];
+        let mut texture = Texture::new(
+            &mut pixels,
+            width as u16,
+            height as u16,
+            ColorFormat::RGBA8888,
+        )
+        .expect("valid pixel storage");
+        texture.alpha_mode = mode;
+        SwRenderer::new(texture).draw_glyph_run_inner(
+            &Point::ZERO,
+            &glyphs,
+            &font,
+            &Rect::new(0, 0, width as i32, height as i32),
+            &Color::rgba(255, 255, 255, 255),
+            255,
+        );
+        let centroid = |from: usize, to: usize| {
+            let (mut sum, mut weight) = (0.0, 0.0);
+            for y in 0..height {
+                for x in from..to {
+                    // Opaque targets store alpha 255 for every touched pixel, even at
+                    // a fractional edge. White on black records coverage in red.
+                    let alpha = f64::from(match mode {
+                        AlphaMode::Blend => pixel_alpha(&pixels, width, x, y),
+                        AlphaMode::Opaque => pixels[(y * width + x) * 4],
+                    });
+                    sum += (x as f64 + 0.5) * alpha;
+                    weight += alpha;
+                }
             }
-        }
-        assert!(weight > 0.0, "glyph painted");
-        sum / weight
-    };
-    let spacing = centroid(9, width) - centroid(0, 9);
-    assert!(
-        (spacing - 10.5).abs() < 0.15,
-        "copies {spacing} px apart, laid out 10.5 px apart"
-    );
+            assert!(weight > 0.0, "glyph painted");
+            sum / weight
+        };
+        // The first I spans columns 1..=10 and the next starts at 12.
+        // Split at the blank column so neither glyph loses its serifs.
+        let split = 11;
+        assert!((0..height).all(|y| pixels[(y * width + split) * 4] == 0));
+        let spacing = centroid(split, width) - centroid(0, split);
+        assert!(
+            (spacing - 10.5).abs() < 0.15,
+            "copies {spacing} px apart, laid out 10.5 px apart"
+        );
+    }
 }
 
 #[test]
@@ -676,4 +688,147 @@ fn target_size_advance_is_not_scaled_by_the_raster_representation() {
     assert_eq!(pixel_alpha(&buf, 12, 0, 0), 255);
     assert_eq!(pixel_alpha(&buf, 12, 4, 0), 255);
     assert_eq!(pixel_alpha(&buf, 12, 2, 0), 0);
+}
+
+const ROW: usize = 96;
+const ROWS: usize = 12;
+
+fn magnify(
+    field: ScalarField<'_>,
+    origin: Point,
+    size: Fixed,
+    bounds: (i32, i32, i32, i32),
+    opacity: u8,
+    masked: bool,
+) -> [u8; ROW * ROWS] {
+    let mut pixels = [0; ROW * ROWS * 4];
+    for p in pixels.chunks_exact_mut(4) {
+        p[3] = 255;
+    }
+    let target = Texture::new(&mut pixels, ROW as u16, ROWS as u16, ColorFormat::RGBA8888).unwrap();
+    let mut renderer = SwRenderer::new(target);
+    if masked {
+        renderer.scratch.clip_stack.push(super::super::ClipMask {
+            alpha: (0..ROW * ROWS).map(|index| (index * 7) as u8).collect(),
+        });
+    }
+    let allocations = crate::test_support::tracked_allocations(|| {
+        renderer.blit_scaled_glyph(
+            TransformedGlyph::Coverage(field),
+            origin,
+            size,
+            bounds,
+            &Color::rgb(255, 255, 255),
+            opacity,
+        )
+    });
+    assert_eq!(allocations, 0);
+    drop(renderer);
+    core::array::from_fn(|i| pixels[i * 4])
+}
+
+#[test]
+fn enlarged_binary_dot_keeps_square_corners_and_fractional_coverage() {
+    let dot =
+        ScalarField::new(&[0x80], 1, mirx::image::Region::new(0, 0, 1, 1).unwrap(), 1).unwrap();
+    let full = (0, 0, ROW as i32, ROWS as i32);
+    let p = Point {
+        x: Fixed::from_ratio(5, 2),
+        y: Fixed::from_ratio(3, 2),
+    };
+    let a = magnify(dot, p, Fixed::from_int(4), full, 255, false);
+    assert_eq!(&a[ROW + 1..ROW + 8], &[0, 64, 128, 128, 128, 64, 0]);
+    assert_eq!(
+        &a[2 * ROW + 1..2 * ROW + 8],
+        &[0, 128, 255, 255, 255, 128, 0]
+    );
+    assert_eq!(&a[5 * ROW..6 * ROW], &a[ROW..2 * ROW]);
+    assert!(a[..ROW].iter().chain(&a[6 * ROW..]).all(|&v| v == 0));
+    let p = Point {
+        x: Fixed::from_ratio(7, 4),
+        y: Fixed::from_ratio(7, 4),
+    };
+    let a = magnify(dot, p, Fixed::from_ratio(5, 4), full, 255, false);
+    assert_eq!(a[ROW + 1], 64);
+    assert_eq!(a[2 * ROW + 2], 255);
+}
+
+#[test]
+fn enlarged_binary_diagonal_stays_connected_and_moves_continuously() {
+    let data = [0x80, 0x40];
+    let field =
+        ScalarField::new(&data, 1, mirx::image::Region::new(0, 0, 2, 2).unwrap(), 1).unwrap();
+    let mut last = None::<[u8; ROW * ROWS]>;
+    for dx in 0..=256 {
+        let p = Point {
+            x: Fixed::from_bits(dx),
+            y: Fixed::ZERO,
+        };
+        let a = magnify(field, p, Fixed::from_int(4), (0, 0, 10, 10), 255, false);
+        assert_eq!(a[4 * ROW + 4], 255);
+        assert_eq!(a[7], 0);
+        assert_eq!(a[7 * ROW], 0);
+        if let Some(previous) = last {
+            assert!(
+                a.iter()
+                    .zip(previous)
+                    .all(|(now, old)| now.abs_diff(old) <= 2),
+                "offset {dx}"
+            );
+        }
+        last = Some(a);
+    }
+}
+
+#[test]
+fn enlarged_binary_atlas_keeps_its_neighbors_outside_the_clip() {
+    // This glyph shares both edge bytes with solid neighbors. A crop starts
+    // inside a scan block and also skips the first few source rows.
+    let mut packed = [0xff; 8 * 7];
+    let mut separate = [0; 6 * 5];
+    for y in 0..5 {
+        for x in 0..47 {
+            if (x + 2 * y) % 7 < 3 {
+                separate[y * 6 + x / 8] |= 0x80 >> (x % 8);
+            } else {
+                packed[(y + 1) * 8 + (x + 5) / 8] &= !(0x80 >> ((x + 5) % 8));
+            }
+        }
+    }
+    let field = ScalarField::new(
+        &packed,
+        8,
+        mirx::image::Region::new(5, 1, 47, 5).unwrap(),
+        1,
+    )
+    .unwrap();
+    let reference = ScalarField::new(
+        &separate,
+        6,
+        mirx::image::Region::new(0, 0, 47, 5).unwrap(),
+        1,
+    )
+    .unwrap();
+    for raw_size in [275, 383, 384, 385, 512, 701] {
+        let size = Fixed::from_bits(raw_size);
+        let origin = Point {
+            x: Fixed::from_ratio(-5, 4),
+            y: Fixed::from_ratio(-1, 2),
+        };
+        let full = (0, 0, ROW as i32, ROWS as i32);
+        let clip = (17, 4, 88, 11);
+        for (opacity, mask) in [(0, false), (173, true), (255, false)] {
+            let expected = magnify(reference, origin, size, full, opacity, mask);
+            assert_eq!(magnify(field, origin, size, full, opacity, mask), expected);
+            let cropped = magnify(field, origin, size, clip, opacity, mask);
+            for (i, &value) in cropped.iter().enumerate() {
+                let visible = (17..88).contains(&(i % ROW)) && (4..11).contains(&(i / ROW));
+                assert_eq!(
+                    value,
+                    if visible { expected[i] } else { 0 },
+                    "sample={i} scale={raw_size}"
+                );
+            }
+        }
+    }
 }
