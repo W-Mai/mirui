@@ -82,7 +82,6 @@ impl Window<'_> {
 pub(super) fn reply<L: LiveLink + ?Sized>(
     tx: &mut DeviceTx<'_, L>,
     seq: u16,
-    limit: u16,
     query: QueryCaps,
     registry: &NativeRegistry,
     projective: Option<bool>,
@@ -90,7 +89,7 @@ pub(super) fn reply<L: LiveLink + ?Sized>(
     if query.offset >= MAX_MANIFEST_BYTES {
         return Err(StatusCode::OutOfOrder);
     }
-    tx.send_encoded(usize::from(limit), |buf| {
+    tx.send_encoded(|buf| {
         if buf.len() <= CapsManifest::HEADER {
             return Err(StatusCode::TooLarge);
         }

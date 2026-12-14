@@ -8,8 +8,9 @@ use mirui::app::{App, HeadlessFlush, SwRendererFactory};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui_live::device::LiveHost;
 use mirui_live::wire::{
-    Ack, Caps, CapsManifest, Hello, LinkError, LiveLink, MANIFEST_VERSION, PROTOCOL_VERSION,
-    QueryCaps, StatusCode, Welcome, WireMessage, crc32, decode_message, encode_message,
+    Ack, Caps, CapsManifest, Hello, LayoutSnapshot, LinkError, LiveLink, MANIFEST_VERSION,
+    PROTOCOL_VERSION, QueryCaps, QueryLayout, StatusCode, Welcome, WireMessage, crc32,
+    decode_message, encode_message,
 };
 use mirvm::{VmRuntime, native_profile};
 
@@ -20,6 +21,8 @@ struct Link {
     request: Vec<u8>,
     response: Vec<u8>,
     busy: bool,
+    stall_at: Option<usize>,
+    pages: Vec<(u16, usize, usize)>,
 }
 
 impl LiveLink for Link {
@@ -40,6 +43,16 @@ impl LiveLink for Link {
     }
 
     fn send_frame(&mut self, data: &[u8]) -> Result<(), LinkError<()>> {
+        if data[0] == LayoutSnapshot::ID {
+            let (seq, page) = decode_message::<LayoutSnapshot>(data).unwrap();
+            assert_eq!(seq, 51);
+            self.pages
+                .push((page.chunk_offset, page.nodes.len(), data.len()));
+            if self.stall_at == Some(self.pages.len()) {
+                return Err(LinkError::IncompleteWrite);
+            }
+            return Ok(());
+        }
         if core::mem::take(&mut self.busy) {
             return Err(LinkError::Transport(()));
         }
@@ -106,6 +119,83 @@ fn query(hello_seq: u16) -> QueryCaps {
         token: 0xffff_1234,
         offset: 0,
     }
+}
+
+fn with_layout() -> (LiveHost<Link>, TestApp) {
+    use mirui::types::Dimension;
+    use mirui::ui::{Style, layout::LayoutStyle};
+
+    let (host, mut app) = setup();
+    let root = app.spawn_root().id();
+    app.compose(root, |tree| {
+        for _ in 0..13 {
+            tree.spawn((Style {
+                layout: LayoutStyle {
+                    width: Dimension::px(1),
+                    height: Dimension::px(1),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },));
+        }
+    });
+    app.step();
+    app.render().unwrap();
+    (host, app)
+}
+
+fn fetch_layout(host: &mut LiveHost<Link>, app: &mut TestApp) {
+    let link = host.link_mut();
+    link.pages.clear();
+    link.response.clear();
+    link.request.resize(300, 0);
+    let n = encode_message(51, &QueryLayout, &mut link.request).unwrap();
+    link.request.truncate(n);
+    assert_eq!(host.poll(app, 0).frames_handled, 1);
+}
+
+#[test]
+fn layouts_use_the_current_handshake_including_exact_fit_and_larger_renegotiation() {
+    let (mut host, mut app) = with_layout();
+    for (limit, nodes) in [(64, 2), (75, 3), (244, 11), (300, 12)] {
+        hello(&mut host, &mut app, 50, limit);
+        fetch_layout(&mut host, &mut app);
+        assert!(host.link().response.is_empty());
+        let mut next = 0;
+        for &(offset, count, bytes) in &host.link().pages {
+            assert_eq!(usize::from(offset), next);
+            assert_eq!(count, nodes.min(13 - next));
+            assert!(bytes <= usize::from(limit));
+            next += count;
+        }
+        assert_eq!(next, 13);
+    }
+}
+
+#[test]
+fn layout_backpressure_stops_at_the_first_lost_page_and_reports_busy() {
+    let (mut host, mut app) = with_layout();
+    hello(&mut host, &mut app, 50, 64);
+    host.link_mut().stall_at = Some(2);
+    fetch_layout(&mut host, &mut app);
+    assert_eq!(host.link().pages.len(), 2);
+    let (seq, ack) = decode_message::<Ack>(&host.link().response).unwrap();
+    assert_eq!(
+        (seq, ack.req_seq, ack.req_type, ack.status),
+        (51, 51, QueryLayout::ID, StatusCode::Busy)
+    );
+    host.link_mut().stall_at = None;
+    fetch_layout(&mut host, &mut app);
+    assert_eq!(host.link().pages.len(), 7);
+    assert_eq!(host.link().pages[0].0, 0);
+}
+
+#[test]
+fn empty_layout_still_completes_with_one_header() {
+    let (mut host, mut app) = setup();
+    hello(&mut host, &mut app, 50, 64);
+    fetch_layout(&mut host, &mut app);
+    assert_eq!(host.link().pages, [(0, 0, 12)]);
 }
 
 #[test]

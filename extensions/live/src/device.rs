@@ -218,12 +218,13 @@ impl<L: LiveLink> LiveHost<L> {
     }
 
     pub fn send_log(&mut self, level: u8, msg: &str) {
-        DeviceTx::new(&mut self.link, &mut self.tx_buf).log(level, msg);
+        DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit).log(level, msg);
     }
 
     /// Mirror a physical device pointer event back to the host.
     pub fn notify_device_pointer(&mut self, kind: PointerEventKind, x: i16, y: i16) {
-        DeviceTx::new(&mut self.link, &mut self.tx_buf).send(0, &DevicePointer { kind, x, y });
+        DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit)
+            .send(0, &DevicePointer { kind, x, y });
     }
 
     /// Poll incoming frames, enforce transfer watchdog, dispatch to domain services,
@@ -252,7 +253,7 @@ impl<L: LiveLink> LiveHost<L> {
         let mut report = LivePollReport::default();
 
         {
-            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
             self.transfer.check_watchdog(&mut tx, now_ms, &self.limits);
         }
 
@@ -266,7 +267,7 @@ impl<L: LiveLink> LiveHost<L> {
             let Some(hdr) = decode_header(&self.rx_buf[..frame_len]) else {
                 continue;
             };
-            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
             if hdr.msg_id == Hello::ID {
                 self.transfer.abort_upload();
             }
@@ -306,7 +307,7 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         if !self.transfer.is_active() {
-            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
             report.model_deltas_sent = self.mirror.maybe_sync_models(
                 &app.world,
                 &mut tx,
@@ -348,7 +349,7 @@ impl<L: LiveLink> LiveHost<L> {
             }
         }
 
-        let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf);
+        let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
         self.session.maybe_emit_telemetry(
             &mut tx,
             now_ms,

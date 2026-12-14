@@ -138,6 +138,11 @@ pub struct LayoutSnapshot<'a> {
     pub nodes: LayoutNodeSlice<'a>,
 }
 
+impl LayoutSnapshot<'_> {
+    /// Message ID, sequence, viewport dimensions, total, offset and node count.
+    pub const HEADER: usize = 1 + 2 + 2 * 4 + 1;
+}
+
 impl<'a> WireMessage<'a> for LayoutSnapshot<'a> {
     const ID: u8 = 0x87;
 

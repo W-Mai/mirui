@@ -181,7 +181,10 @@ impl MirrorService {
                 if let Some(root) = app.root {
                     collect_layout_nodes(&app.world, root, &mut self.layout_scratch);
                 }
-                tx.send_layout_pages(hdr.seq, vp_w, vp_h, &self.layout_scratch);
+                if let Err(status) = tx.send_layout_pages(hdr.seq, vp_w, vp_h, &self.layout_scratch)
+                {
+                    tx.ack(hdr.seq, QueryLayout::ID, status, 0);
+                }
                 true
             }
             QueryModels::ID => {

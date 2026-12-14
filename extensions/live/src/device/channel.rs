@@ -1,25 +1,28 @@
 //! Transmit helper and extensible custom-message handler trait for [`super::LiveHost`].
 
-use alloc::vec::Vec;
-
 use mirui::app::{App, RendererFactory};
 use mirui::surface::Surface;
 
 use super::LivePollReport;
 use crate::wire::{
-    Ack, DEVICE_LAYOUT_NODE_BYTES, DeviceLayoutNode, FrameHeader, LiveLink, Log,
+    Ack, DEVICE_LAYOUT_NODE_BYTES, DeviceLayoutNode, FrameHeader, LayoutSnapshot, LiveLink, Log,
     MAX_LAYOUT_NODES_PER_FRAME, StatusCode, WireMessage, encode_layout_snapshot, encode_message,
 };
 
 /// Lightweight transmit façade passed to device domain services and custom handlers.
 pub struct DeviceTx<'a, L: LiveLink + ?Sized> {
     link: &'a mut L,
-    tx_buf: &'a mut Vec<u8>,
+    tx_buf: &'a mut [u8],
+    page_limit: u16,
 }
 
 impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
-    pub(crate) fn new(link: &'a mut L, tx_buf: &'a mut Vec<u8>) -> Self {
-        Self { link, tx_buf }
+    pub(crate) fn new(link: &'a mut L, tx_buf: &'a mut [u8], page_limit: u16) -> Self {
+        Self {
+            link,
+            tx_buf,
+            page_limit,
+        }
     }
 
     pub fn max_frame_bytes(&self) -> usize {
@@ -30,11 +33,10 @@ impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
     /// transport limits. A busy link leaves the request safe to repeat.
     pub(super) fn send_encoded(
         &mut self,
-        limit: usize,
         encode: impl FnOnce(&mut [u8]) -> Result<usize, StatusCode>,
     ) -> Result<(), StatusCode> {
         use crate::wire::LinkError;
-        let capacity = limit
+        let capacity = usize::from(self.page_limit)
             .min(self.link.max_frame_bytes())
             .min(self.tx_buf.len());
         let frame = &mut self.tx_buf[..capacity];
@@ -70,41 +72,42 @@ impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
         self.send(0, &Log { level, msg });
     }
 
+    /// Send one complete snapshot in negotiated pages. Stop at the first lost
+    /// page so the receiver can retry the snapshot from offset zero.
     pub fn send_layout_pages(
         &mut self,
         seq: u16,
         viewport_w: u16,
         viewport_h: u16,
         nodes: &[DeviceLayoutNode],
-    ) {
-        let total = nodes.len().min(usize::from(u16::MAX));
-        let max_nodes = self.link.max_frame_bytes().saturating_sub(14) / DEVICE_LAYOUT_NODE_BYTES;
-        let page_size = max_nodes.clamp(1, MAX_LAYOUT_NODES_PER_FRAME).min(255);
-
-        if total == 0 {
-            if let Some(n) =
-                encode_layout_snapshot(seq, viewport_w, viewport_h, 0, 0, &[], self.tx_buf)
-            {
-                let _ = self.link.send_frame(&self.tx_buf[..n]);
+    ) -> Result<(), StatusCode> {
+        let total = u16::try_from(nodes.len()).map_err(|_| StatusCode::TooLarge)?;
+        let mut offset = 0;
+        loop {
+            self.send_encoded(|buf| {
+                let count = (buf.len().saturating_sub(LayoutSnapshot::HEADER)
+                    / DEVICE_LAYOUT_NODE_BYTES)
+                    .min(MAX_LAYOUT_NODES_PER_FRAME);
+                if count == 0 && !nodes.is_empty() {
+                    return Err(StatusCode::TooLarge);
+                }
+                let end = (offset + count).min(nodes.len());
+                let n = encode_layout_snapshot(
+                    seq,
+                    viewport_w,
+                    viewport_h,
+                    total,
+                    offset as u16,
+                    &nodes[offset..end],
+                    buf,
+                )
+                .ok_or(StatusCode::TooLarge)?;
+                offset = end;
+                Ok(n)
+            })?;
+            if offset == nodes.len() {
+                return Ok(());
             }
-            return;
-        }
-
-        let mut offset = 0usize;
-        while offset < total {
-            let end = (offset + page_size).min(total);
-            if let Some(n) = encode_layout_snapshot(
-                seq,
-                viewport_w,
-                viewport_h,
-                total as u16,
-                offset as u16,
-                &nodes[offset..end],
-                self.tx_buf,
-            ) {
-                let _ = self.link.send_frame(&self.tx_buf[..n]);
-            }
-            offset = end;
         }
     }
 }

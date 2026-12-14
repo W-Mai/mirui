@@ -16,7 +16,8 @@ use crate::wire::{
 pub(crate) type FreeHeapFn = Box<dyn Fn() -> usize>;
 
 pub(crate) struct SessionService {
-    manifest_session: Option<(u16, u16)>,
+    manifest_session: Option<u16>,
+    pub(super) page_limit: u16,
     device_name: String,
     free_heap_fn: Option<FreeHeapFn>,
     paused: bool,
@@ -34,6 +35,7 @@ impl SessionService {
     pub(crate) fn new() -> Self {
         Self {
             manifest_session: None,
+            page_limit: u16::MAX,
             device_name: String::from("mirui-device"),
             free_heap_fn: None,
             paused: false,
@@ -148,12 +150,12 @@ impl SessionService {
                         .min(max_frame.saturating_sub(16).max(32));
                     let window_size = limits.window_size.min(msg.window_size.max(1)).max(1);
                     let mut caps = supported_caps();
-                    let limit = max_frame.min(msg.max_frame);
+                    self.page_limit = max_frame.min(msg.max_frame);
                     if msg.proto_version == PROTOCOL_VERSION
-                        && usize::from(limit) > CapsManifest::HEADER
+                        && usize::from(self.page_limit) > CapsManifest::HEADER
                         && app.world.resource::<mirvm::VmRuntime>().is_some()
                     {
-                        self.manifest_session = Some((hdr.seq, limit));
+                        self.manifest_session = Some(hdr.seq);
                         caps = caps.union(Caps::NATIVE_MANIFEST);
                     }
                     tx.send(
@@ -177,7 +179,7 @@ impl SessionService {
             QueryCaps::ID => {
                 let result = (|| {
                     let query = QueryCaps::decode_body(&mut r).ok_or(StatusCode::InvalidPayload)?;
-                    let (hello, limit) = self.manifest_session.ok_or(StatusCode::Unsupported)?;
+                    let hello = self.manifest_session.ok_or(StatusCode::Unsupported)?;
                     if query.hello_seq != hello {
                         return Err(StatusCode::OutOfOrder);
                     }
@@ -188,7 +190,6 @@ impl SessionService {
                     super::capabilities::reply(
                         tx,
                         hdr.seq,
-                        limit,
                         query,
                         vm.registry.natives(),
                         app.factory.supports_projective(),
