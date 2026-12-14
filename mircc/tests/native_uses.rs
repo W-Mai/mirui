@@ -174,3 +174,30 @@ pub fn panel() -> Entity {
     assert!(sites.contains(&"c.g += c.r"), "{sites:?}");
     assert!(sites.contains(&"c.r"), "{sites:?}");
 }
+
+#[test]
+fn component_attachments_point_to_the_component_in_the_list() {
+    let source = r#"use mirui::prelude::*;
+use mirui::ui::{HitTarget, IgnoreHitTest};
+#[compose(export)]
+pub fn panel() -> Entity {
+    ui! { Column {
+        View () [
+            HitTarget,
+        ]
+        View () [IgnoreHitTest]
+    } }
+}"#;
+    let out = Compiler::new()
+        .with_native_uses(true)
+        .compile_str(source)
+        .unwrap();
+    for name in ["HitTarget", "IgnoreHitTest"] {
+        assert!(
+            out.native_uses
+                .iter()
+                .any(|site| token(source, site) == name),
+            "{name}"
+        );
+    }
+}

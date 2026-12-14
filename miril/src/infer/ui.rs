@@ -3308,6 +3308,7 @@ impl FnCx<'_, '_> {
                         .is_some() =>
                 {
                     let (namespace, name) = (x.namespace, x.desc.name);
+                    let span = value.span;
                     out.extend(self.attach_value_in(namespace, name, value, entity, span));
                 }
                 Ty::Error => {}
