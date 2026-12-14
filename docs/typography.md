@@ -22,7 +22,13 @@ Tap `Slide +18` to advance the leading offset along the Bézier curve, or tap `F
 
 `font`, `font_stack`, `font_size`, and `text_color` are inherited along the UI parent chain. Each field uses the nearest declaration. The root uses the default font stack, the selected font's native size, and `ColorToken::OnSurface`. Specify `font_size: FontSize::Native` to use the selected font's native size within a subtree that inherits a different size. Paragraph layout is supplied on each text widget. Custom paint callbacks read the effective values through `paint.typography()`.
 
-Every font uses `FontProvider`, including the embedded face. A custom provider is shared through the `provider: Rc<dyn FontProvider>` field of `Font`; cloning a font shares that provider. Software and accelerated renderers consume the same raster regions and coverage metadata. The software renderer reads exact-size A1 coverage directly and resamples scaled coverage.
+Every font uses `FontProvider`, including the embedded face. A custom provider is shared through the `provider: Rc<dyn FontProvider>` field of `Font`; cloning a font shares that provider. Software and accelerated renderers consume the same raster regions and coverage metadata.
+
+### Choosing a raster size
+
+`MirxFontProvider` selects a raster from the font using the output size in physical pixels. For a label that always renders at 24 physical pixels, include a 24 px bitmap in the font to preserve the original strokes. For text that spans many sizes, a signed distance field (SDF) can cover a range of sizes. Enlarging an 8 px bitmap cannot recover details missing from that bitmap.
+
+For ordinary axis-aligned text, the software renderer draws matching bitmap sizes directly. For magnification up to 128×, it preserves the square ends of horizontal and vertical strokes in one-bit (A1) bitmaps and smooths diagonal joins starting at 1.5×. In the same range, it increases edge contrast in eight-bit grayscale (A8) bitmaps, using linear interpolation when the entire glyph is faint. Both filters treat samples outside the glyph as transparent, so a neighboring glyph in the atlas cannot bleed into the label. The renderer still honors the text box and ancestor clips.
 
 ## Text box overflow
 
