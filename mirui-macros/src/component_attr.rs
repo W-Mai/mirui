@@ -130,11 +130,13 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
             ));
         }
     };
-    let conditional = match &item {
-        Item::Struct(item) => cfg_attrs(&item.attrs),
-        Item::Enum(item) => cfg_attrs(&item.attrs),
+    let attrs = match &mut item {
+        Item::Struct(item) => &mut item.attrs,
+        Item::Enum(item) => &mut item.attrs,
         _ => unreachable!("component shape was checked"),
     };
+    let required = miril::component::take_requirements(attrs, &name, &generics)?;
+    let conditional = cfg_attrs(attrs);
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let property_impl = (!properties.is_empty()).then(|| {
         quote! {
@@ -144,16 +146,15 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
             }
         }
     });
-    let component = component_output(
-        item,
-        &name,
-        &generics,
-        clone_impl,
-        &conditional,
-        &dependencies,
-        greedy_viewport,
-    );
-    Ok(quote!(#component #property_impl))
+    let marker = marker_impl(&name, &generics, &dependencies, greedy_viewport, &required);
+    let clone_impl = clone_impl.map(|clone_impl| quote!(#(#conditional)* #clone_impl));
+    Ok(quote! {
+        #item
+        #(#conditional)*
+        #marker
+        #clone_impl
+        #property_impl
+    })
 }
 
 fn lower_property(field: &mut Field, index: Option<usize>) -> syn::Result<Vec<TokenStream>> {
@@ -233,25 +234,6 @@ fn lower_property(field: &mut Field, index: Option<usize>) -> syn::Result<Vec<To
         });
     }
     Ok(methods)
-}
-
-fn component_output(
-    item: impl quote::ToTokens,
-    name: &syn::Ident,
-    generics: &syn::Generics,
-    clone_impl: Option<TokenStream>,
-    conditional: &[Attribute],
-    dependencies: &[TokenStream],
-    greedy_viewport: bool,
-) -> TokenStream {
-    let marker = marker_impl(name, generics, dependencies, greedy_viewport);
-    let clone_impl = clone_impl.map(|clone_impl| quote!(#(#conditional)* #clone_impl));
-    quote! {
-        #item
-        #(#conditional)*
-        #marker
-        #clone_impl
-    }
 }
 
 struct OutputDeclaration {
@@ -593,6 +575,7 @@ fn marker_impl(
     generics: &syn::Generics,
     dependencies: &[TokenStream],
     greedy_viewport: bool,
+    required: &[Type],
 ) -> TokenStream {
     let (_, type_generics, _) = generics.split_for_impl();
     let mut component_generics = generics.clone();
@@ -601,6 +584,15 @@ fn marker_impl(
         .predicates
         .push(syn::parse_quote!(#name #type_generics: 'static));
     let (impl_generics, _, where_clause) = component_generics.split_for_impl();
+    let requirements = (!required.is_empty()).then(|| {
+        let ensure = required.iter().map(|ty| {
+            quote_spanned! {ty.span()=> __requirements.ensure::<#ty>(); }
+        });
+        quote! {
+            const REQUIREMENTS: ::core::option::Option<fn(&mut ::mirui::__macro_support::ComponentRequirements<'_>)> =
+                ::core::option::Option::Some(|__requirements| { #(#ensure)* });
+        }
+    });
     let greedy = greedy_viewport.then(|| {
         quote! {
             const DEFAULT_GREEDY_VIEWPORT: bool = true;
@@ -612,6 +604,7 @@ fn marker_impl(
                 #(#dependencies),*
             ];
             #greedy
+            #requirements
         }
     }
 }

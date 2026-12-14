@@ -128,7 +128,11 @@ impl<C, F: FnOnce() -> Declaration<C>> BoundView<C, F> {
     }
 }
 
-impl<C, F> recipe::sealed::Recipe for BoundView<C, F> {}
+impl<C: Component, F> recipe::sealed::Recipe for BoundView<C, F> {
+    fn complete(world: &mut World, entity: Entity) {
+        ui::construction::ComponentRequirements::resolve::<C>(world, entity);
+    }
+}
 
 impl<C: Component, F: FnOnce() -> Declaration<C>> WidgetRecipe for BoundView<C, F> {
     type Properties = ();
@@ -170,13 +174,24 @@ fn ensure_decl(world: &mut World, key: TypeId, make: fn() -> View, order: usize)
     registry.insert(view);
 }
 
-/// Insert typed UI data before construction finishes and attaches input.
+/// Record the component type for the second pass through a widget's
+/// explicit data. The type witness takes no space and owns no component.
 #[doc(hidden)]
-pub fn insert_component<T: 'static>(world: &mut World, entity: Entity, component: T) {
+pub fn insert_component<T: 'static>(
+    world: &mut World,
+    entity: Entity,
+    component: T,
+) -> core::marker::PhantomData<fn() -> T> {
     if world.is_alive(entity) {
         ViewRegistry::demand::<T>(world);
         world.insert(entity, component);
     }
+    core::marker::PhantomData
+}
+
+pub(crate) fn attach_component<C: Component>(world: &mut World, entity: Entity, value: C) {
+    insert_component(world, entity, value);
+    ui::construction::ComponentRequirements::resolve::<C>(world, entity);
 }
 
 // Resolve the factory on commit. Aborted batches do not install Views.
@@ -187,7 +202,7 @@ impl<C: Component> crate::ecs::commands::EntityOperation for crate::ecs::command
         entity: Entity,
         _event: Option<&dyn core::any::Any>,
     ) -> Result<(), crate::ecs::CommandError> {
-        insert_component(world, entity, self.0);
+        attach_component(world, entity, self.0);
         Ok(())
     }
 }

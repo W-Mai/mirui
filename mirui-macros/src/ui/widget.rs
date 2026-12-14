@@ -99,6 +99,7 @@ impl MiruiRune {
         let errors = &cmd.errors;
 
         let mut tokens = proc_macro2::TokenStream::new();
+        let mut inserted = Vec::new();
 
         for e in errors {
             tokens.extend(e.clone());
@@ -197,8 +198,10 @@ impl MiruiRune {
                             );
                         }
                     });
+                let pending = quote::format_ident!("{var}_inserted");
+                inserted.push(pending.clone());
                 tokens.extend(quote! {
-                    ::mirui::ui::view::insert_component(#world,#var, #comp_name::new() #(#setters)*);
+                    let #pending = ::mirui::ui::view::insert_component(#world,#var, #comp_name::new() #(#setters)*);
                     #editing
                 });
             } else if desc.is_some_and(WidgetDescriptor::is_page_widget) {
@@ -223,6 +226,7 @@ impl MiruiRune {
                 let comp_fields = &cmd.component_fields;
                 let field_bindings = &cmd.field_bindings;
                 let kind = quote::format_ident!("{var}_kind");
+                inserted.push(kind.clone());
                 tokens.extend(quote! {
                     let (#kind, #(#field_bindings,)*) = {
                         #[allow(unused_mut, clippy::field_reassign_with_default)]
@@ -487,11 +491,12 @@ impl MiruiRune {
             prepared_bindings.push((prepared, once));
         }
 
-        let enchants = &cmd.enchants;
-        for enchant in enchants {
+        for (i, enchant) in cmd.enchants.iter().enumerate() {
+            let pending = quote::format_ident!("{var}_attachment_{i}");
             tokens.extend(quote! {
-                ::mirui::ui::view::insert_component(#world,#var, #enchant);
+                let #pending = ::mirui::ui::view::insert_component(#world,#var, #enchant);
             });
+            inserted.push(pending);
         }
         if has_label || cmd.classes.is_some() {
             tokens.extend(quote! {
@@ -512,6 +517,10 @@ impl MiruiRune {
             });
         }
         tokens.extend(quote! {
+            #({
+                use ::mirui::__macro_support::CompleteComponent as _;
+                #inserted.__mirui_complete(#world, #var);
+            })*
             let __widget_parent = #parent_var;
             ::mirui::__macro_support::finish_widget_static(#world, __widget_parent, #var);
         });

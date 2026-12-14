@@ -13,6 +13,10 @@ pub trait IntoBundle {
 
 /// A single component type with static output dependencies. Gates the blanket `IntoBundle` so builders (which impl `IntoBundle` directly) stay coherent.
 pub trait Component: 'static {
+    /// Same-entity defaults requested at typed UI mount time. Raw ECS
+    /// inserts and bundles do not run the UI construction protocol.
+    #[doc(hidden)]
+    const REQUIREMENTS: Option<fn(&mut crate::ui::construction::ComponentRequirements<'_>)> = None;
     #[doc(hidden)]
     const OUTPUT_DEPENDENCIES: &'static [crate::ui::outputs::OutputDependency] = &[];
     /// When `true`, `ui!` fills unset `grow`/`min_width`/`min_height` so viewport

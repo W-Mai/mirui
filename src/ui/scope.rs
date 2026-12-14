@@ -42,7 +42,7 @@ impl<'w> UiScope<'w> {
                     ids.remove(&previous);
                 }
             }
-            super::view::insert_component(self.world, entity, component);
+            super::view::attach_component(self.world, entity, component);
         }
         self.finish_component_edit(entity);
     }
@@ -110,12 +110,13 @@ impl<'w> UiScope<'w> {
     /// Construct a child from static components and typed widget builders.
     ///
     /// Tuples insert their static components in order. Parent and ID registration precede View attachment, initial property bindings, and event installation. Every node receives default `Widget`, `Style`, and `Children` components.
-    pub fn spawn(&mut self, recipe: impl super::recipe::WidgetRecipe) -> Entity {
+    pub fn spawn<R: super::recipe::WidgetRecipe>(&mut self, recipe: R) -> Entity {
         use super::recipe::PropertyBindings;
         use crate::input::event::binding::EntityEventBindings;
 
         let entity = super::construction::spawn_widget(self.world);
         let (properties, events) = recipe.insert(self.world, entity);
+        R::complete(self.world, entity);
         super::construction::finish_widget_static(self.world, self.parent, entity);
         properties.install(self.world, entity);
         events.install(self.world, entity);

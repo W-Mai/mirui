@@ -16,6 +16,7 @@ use crate::types::{Fixed, Rect};
 use crate::ui::outputs::OutputDependency;
 
 mod catalog;
+pub(crate) use catalog::attach_component;
 mod paint;
 mod paint_api;
 mod registry;

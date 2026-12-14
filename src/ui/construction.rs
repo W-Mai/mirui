@@ -1,9 +1,54 @@
 pub mod widget;
 
-use crate::ecs::{Entity, World};
+use crate::ecs::{Component, Entity, World};
 use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 
 use super::{Children, IdMap, NamedId, Parent, Style, Widget};
+
+/// Typed access to missing defaults during a single widget mount.
+#[doc(hidden)]
+pub struct ComponentRequirements<'w> {
+    world: &'w mut World,
+    entity: Entity,
+}
+
+impl ComponentRequirements<'_> {
+    pub(crate) fn resolve<C: Component>(world: &mut World, entity: Entity) {
+        if let Some(require) = C::REQUIREMENTS
+            && world.is_alive(entity)
+        {
+            require(&mut ComponentRequirements { world, entity });
+        }
+    }
+
+    pub fn ensure<C: Component + Default>(&mut self) {
+        // Existing data may have been supplied through a raw ECS insert.
+        // Select its behavior too, but never replay its dependencies.
+        super::view::ViewRegistry::demand::<C>(self.world);
+        if !self.world.has::<C>(self.entity) {
+            // Publish first so a shared dependency or a back edge stops here.
+            self.world.insert(self.entity, C::default());
+            Self::resolve::<C>(self.world, self.entity);
+        }
+    }
+}
+
+// The bracket syntax also accepts plain Rust data. Method resolution on
+// the type witness selects the borrowed fallback only for those values.
+#[doc(hidden)]
+pub trait CompleteComponent {
+    fn __mirui_complete(self, world: &mut World, entity: Entity);
+}
+
+impl<C: Component> CompleteComponent for core::marker::PhantomData<fn() -> C> {
+    fn __mirui_complete(self, world: &mut World, entity: Entity) {
+        ComponentRequirements::resolve::<C>(world, entity);
+    }
+}
+
+impl<T> CompleteComponent for &core::marker::PhantomData<fn() -> T> {
+    fn __mirui_complete(self, _: &mut World, _: Entity) {}
+}
 
 /// The runtime state `ui!` gives a scroll container. An authored `ScrollConfig`
 /// attachment replaces the default one.

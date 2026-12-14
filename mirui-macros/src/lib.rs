@@ -56,7 +56,14 @@ pub fn __style_fields(_input: TokenStream) -> TokenStream {
     style::emit_schema().into()
 }
 
-/// Declare entity data with optional Model fields and output dependencies.
+/// Declare entity data with optional Model fields, required components and output dependencies.
+///
+/// `#[requires(Position, Velocity)]` fills missing components on the same
+/// widget. Each target must implement `Component + Default`. During widget
+/// construction all explicit values take precedence, regardless of order.
+/// A live attachment resolves its own requirements immediately. Removing
+/// either component leaves the other intact. Raw ECS inserts do not run
+/// these rules.
 ///
 /// `#[depends_on(T)]` on an `Entity` or `Option<Entity>` field requests that source's current output. On the component type it refers to the owner. Type-level `#[retain_previous(T)]` requests owner history. Declarations activate when a View filtered by this component is registered; ordinary fields and component instances retain their authored types.
 ///

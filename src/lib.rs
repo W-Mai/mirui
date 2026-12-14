@@ -193,9 +193,10 @@ pub mod __macro_support {
     }
 
     pub use crate::ui::construction::{
-        AnimatedFieldProperty, ApplyAnimatedField, ApplyPlainField, ConvertField,
-        DirectFieldProperty, FieldProperty, FieldValue, ForwardProp, KeepField,
-        apply_component_field, component_event, component_type, init_scroll_container,
+        AnimatedFieldProperty, ApplyAnimatedField, ApplyPlainField, CompleteComponent,
+        ComponentRequirements, ConvertField, DirectFieldProperty, FieldProperty, FieldValue,
+        ForwardProp, KeepField, apply_component_field, component_event, component_type,
+        init_scroll_container,
     };
     pub use crate::ui::widgets::page_view::{
         PageWidget, insert_page_widget, set_page_of, set_transition_of,

@@ -6,7 +6,9 @@ use crate::input::event::binding::EntityEventBindings;
 use super::property::Property;
 
 pub(crate) mod sealed {
-    pub trait Recipe {}
+    pub trait Recipe {
+        fn complete(world: &mut super::World, entity: super::Entity);
+    }
 }
 
 /// Static widget data and stack-held bindings consumed during construction.
@@ -18,7 +20,11 @@ pub trait WidgetRecipe: sealed::Recipe {
     fn insert(self, world: &mut World, entity: Entity) -> (Self::Properties, Self::Events);
 }
 
-impl<T: Component> sealed::Recipe for T {}
+impl<T: Component> sealed::Recipe for T {
+    fn complete(world: &mut World, entity: Entity) {
+        super::construction::ComponentRequirements::resolve::<T>(world, entity);
+    }
+}
 
 impl<T: Component> WidgetRecipe for T {
     type Properties = ();
@@ -87,7 +93,11 @@ pub(crate) fn bind_property<P: Property>(
 
 macro_rules! recipe_tuple {
     ($($item:ident),+) => {
-        impl<$($item: WidgetRecipe),+> sealed::Recipe for ($($item,)+) {}
+        impl<$($item: WidgetRecipe),+> sealed::Recipe for ($($item,)+) {
+            fn complete(world: &mut World, entity: Entity) {
+                $($item::complete(world, entity);)+
+            }
+        }
 
         impl<$($item: WidgetRecipe),+> WidgetRecipe for ($($item,)+) {
             type Properties = ($($item::Properties,)+);
@@ -180,7 +190,11 @@ macro_rules! widget_builder_bindings {
             }
         }
 
-        impl<P, B $(, $param)*> $crate::ui::recipe::sealed::Recipe for $builder<P, B $(, $param)*> {}
+        impl<P, B $(, $param)*> $crate::ui::recipe::sealed::Recipe for $builder<P, B $(, $param)*> {
+            fn complete(world: &mut $crate::ecs::World, entity: $crate::ecs::Entity) {
+                $crate::ui::construction::ComponentRequirements::resolve::<$widget>(world, entity);
+            }
+        }
     };
 }
 
