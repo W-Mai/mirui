@@ -97,7 +97,7 @@ pub struct MirxFontProvider {
     id: FontFaceId,
     face: FontView<'static>,
     decoded: &'static [Option<SurfaceView<'static>>],
-    selected: Cell<Option<(u16, mirx::font::FontRepresentationView<'static>)>>,
+    selected: Cell<Option<(u16, RasterStrike<'static>)>>,
 }
 
 #[mirui::native]
@@ -292,7 +292,7 @@ impl MirxFontProvider {
         self.face
     }
 
-    fn selected(&self, size: u16) -> Option<mirx::font::FontRepresentationView<'static>> {
+    fn selected(&self, size: u16) -> Option<RasterStrike<'static>> {
         if let Some((cached_size, selected)) = self.selected.get()
             && cached_size == size
         {
@@ -305,6 +305,7 @@ impl MirxFontProvider {
                     .with_fallback(FontRepresentationFallback::Nearest),
             )
             .ok()?;
+        let selected = RasterStrike::bind(self.id, selected, self.decoded)?;
         self.selected.set(Some((size, selected)));
         Some(selected)
     }
@@ -333,15 +334,8 @@ impl FontProvider for MirxFontProvider {
         layout_ppem: u16,
         output_ppem: u16,
     ) -> Option<RasterGlyph<'_>> {
-        let selected = self.selected(output_ppem)?;
-        face_raster(
-            self.id,
-            self.face,
-            selected,
-            self.decoded,
-            glyph,
-            layout_ppem,
-        )
+        self.selected(output_ppem)?
+            .raster(self.face, glyph, layout_ppem)
     }
 
     fn metrics(&self, requested_size: u16) -> FontMetrics {
@@ -502,7 +496,7 @@ impl FontProvider for OwnedMirxFontProvider {
     ) -> Option<RasterGlyph<'_>> {
         let face = self.view();
         let selected = self.selected_representation(face, output_ppem)?;
-        face_raster(self.id, face, selected, &[], glyph, layout_ppem)
+        RasterStrike::bind(self.id, selected, &[])?.raster(face, glyph, layout_ppem)
     }
 
     fn metrics(&self, requested_size: u16) -> FontMetrics {
@@ -583,55 +577,113 @@ fn face_pair_kerning(
     value
 }
 
-fn face_raster<'a>(
-    id: FontFaceId,
-    face: FontView<'a>,
-    selected: mirx::font::FontRepresentationView<'a>,
-    decoded: &'a [Option<SurfaceView<'a>>],
-    glyph: GlyphId,
-    layout_ppem: u16,
-) -> Option<RasterGlyph<'a>> {
-    let mirx_glyph = mirx::font::GlyphId::new(glyph.value());
-    let ordinal = face.raster_ordinal(mirx_glyph)?;
-    let metric = selected.raster_metrics(mirx_glyph)?;
-    let (plane, region) = match selected.glyphs() {
-        FontGlyphs::Raw(storage) => {
-            let raster = storage.get(ordinal)?;
-            (raster.storage().plane(0)?, raster.region())
-        }
-        FontGlyphs::Encoded(_) => {
-            let surface = usize::from(selected.record().surface_index());
-            let decoded = decoded.get(surface).copied().flatten()?;
-            (decoded.plane(0)?, selected.map().get(ordinal)?)
-        }
-    };
+/// Static faces can retain the admitted storage for the last selected strike.
+/// Owned faces bind it for the duration of the borrow only.
+#[derive(Clone, Copy, Debug)]
+struct RasterStrike<'a> {
+    index: usize,
+    representation: mirx::font::FontRepresentation,
+    samples: StrikeSamples<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum StrikeSamples<'a> {
+    Shared {
+        map: mirx::font::GlyphMap<'a>,
+        surface: GlyphSurface<'a>,
+    },
+    Cells {
+        raw: mirx::font::RawGlyphs<'a, 'a>,
+        id: FontSurfaceId,
+    },
+}
+
+impl<'a> RasterStrike<'a> {
+    fn bind(
+        id: FontFaceId,
+        selected: mirx::font::FontRepresentationView<'a>,
+        decoded: &[Option<SurfaceView<'a>>],
+    ) -> Option<Self> {
+        let record = selected.record();
+        let surface_index = record.surface_index();
+        let id = surface_id(id, surface_index);
+        let map = selected.map();
+        let samples = match selected.glyphs() {
+            FontGlyphs::Raw(raw) if map.packing() == mirx::font::GlyphPacking::GlyphMajor => {
+                StrikeSamples::Cells { raw, id }
+            }
+            // Atlas coordinates share one plane. Its byte range includes row
+            // padding and starts at the declared data offset, independently of
+            // whether any particular glyph has a nonempty region.
+            FontGlyphs::Raw(raw) => {
+                let memory = raw.memory_layout();
+                let surface = GlyphSurface::new(
+                    memory.bytes(raw.as_bytes())?,
+                    map.width(),
+                    map.height(),
+                    memory.stride(),
+                    raw.sample_layout(),
+                    memory.required_alignment(),
+                    id,
+                )
+                .ok()?;
+                StrikeSamples::Shared { map, surface }
+            }
+            FontGlyphs::Encoded(_) => StrikeSamples::Shared {
+                map,
+                surface: glyph_surface(
+                    id,
+                    decoded.get(usize::from(surface_index)).copied().flatten()?,
+                )?,
+            },
+        };
+        Some(Self {
+            index: selected.index(),
+            representation: record.representation(),
+            samples,
+        })
+    }
+
+    fn raster(
+        &self,
+        face: FontView<'_>,
+        glyph: GlyphId,
+        layout_ppem: u16,
+    ) -> Option<RasterGlyph<'a>> {
+        let glyph = mirx::font::GlyphId::new(glyph.value());
+        let ordinal = face.raster_ordinal(glyph)?;
+        let metric = face.raster_metrics(self.index, glyph)?;
+        let (surface, region) = match self.samples {
+            StrikeSamples::Shared { map, surface } => (surface, map.get(ordinal)?),
+            StrikeSamples::Cells { raw, id } => {
+                let cell = raw.get(ordinal)?;
+                (glyph_surface(id, cell.storage())?, cell.region())
+            }
+        };
+        let design = self.representation.design_ppem();
+        Some(RasterGlyph {
+            surface,
+            region: (region.width() != 0 && region.height() != 0).then_some(region),
+            representation: self.representation,
+            offset_x: scale(metric.offset_x(), layout_ppem, design),
+            offset_y: scale(metric.offset_y(), layout_ppem, design),
+        })
+    }
+}
+
+fn glyph_surface(id: FontSurfaceId, storage: SurfaceView<'_>) -> Option<GlyphSurface<'_>> {
+    let plane = storage.plane(0)?;
     let geometry = plane.geometry();
-    let surface_index = selected.record().surface_index();
-    let surface = GlyphSurface::new(
+    GlyphSurface::new(
         plane.bytes(),
         geometry.width(),
         geometry.height(),
         plane.memory().stride(),
-        selected.surface().sample_layout(),
+        storage.surface().sample_layout(),
         plane.memory().required_alignment(),
-        surface_id(id, surface_index),
+        id,
     )
-    .ok()?;
-    Some(RasterGlyph {
-        surface,
-        region: (region.width() != 0 && region.height() != 0).then_some(region),
-        representation: selected.record().representation(),
-        offset_x: scale(
-            metric.offset_x(),
-            layout_ppem,
-            selected.record().representation().design_ppem(),
-        ),
-        offset_y: scale(
-            metric.offset_y(),
-            layout_ppem,
-            selected.record().representation().design_ppem(),
-        ),
-    })
+    .ok()
 }
 
 fn face_metrics(face: FontView<'_>, requested_size: u16) -> FontMetrics {

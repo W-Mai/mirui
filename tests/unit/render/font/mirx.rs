@@ -88,6 +88,82 @@ fn atlas_regions_and_fractional_metrics_reach_the_renderer_unchanged() {
 }
 
 #[test]
+fn cached_raw_cells_preserve_each_glyphs_padded_storage() {
+    let cmap = [
+        CmapEntry::new('A', GlyphId::new(0)),
+        CmapEntry::new('B', GlyphId::new(1)),
+    ];
+    let face = FontFace::new(1, GlyphId::NOTDEF, 2, Fixed::ONE, Fixed::ZERO, Fixed::ZERO).unwrap();
+    let surface = SurfaceDescriptor::new(2, 2, SampleLayout::A8, ColorDescription::NONE).unwrap();
+    let memory = PlaneMemoryLayout::builder(surface.plane(0).unwrap())
+        .with_stride(4)
+        .with_alignment(mirx::types::ByteAlignment::new(16).unwrap())
+        .build()
+        .unwrap();
+    let mut samples = [0; 24];
+    samples[..8].fill(17);
+    samples[16..].fill(231);
+    let raw = RawGlyphs::builder(GlyphMap::cells(2, 2, cmap.len()).unwrap(), SampleLayout::A8)
+        .with_memory_layout(memory)
+        .build(&samples)
+        .unwrap();
+    let rep = RepresentationAsset::new(
+        mirx::font::FontRepresentation::coverage(8, 1, 8).unwrap(),
+        0,
+    );
+    let payload = FontAsset::new(face, &cmap, FontAdvanceSource::Advances(&[Fixed::ONE; 2]))
+        .with_rasters(
+            &[rep],
+            &[RasterMetrics::default(); 2],
+            &[GlyphSurfaceAsset::raw(raw)],
+        )
+        .encode()
+        .unwrap();
+    let provider =
+        MirxFontProvider::from_payload(alloc::vec::Vec::leak(payload), &PayloadLimits::HOST)
+            .unwrap();
+    let count = crate::test_support::tracked_allocations(|| {
+        for (ch, sample) in [('A', 17), ('B', 231), ('A', 17)] {
+            let glyph = provider
+                .raster(provider.map_char(ch).unwrap(), 1, 1)
+                .unwrap();
+            assert_eq!(glyph.region, Region::new(0, 0, 2, 2).ok());
+            assert_eq!(glyph.surface.stride(), 4);
+            assert_eq!(glyph.surface.samples(), &[sample; 8]);
+        }
+    });
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn changing_output_ppem_rebinds_the_selected_atlas_but_keeps_layout_size() {
+    let bytes = include_bytes!("../../../../src/gallery/demos/assets/play_pixel.mirx");
+    let provider = MirxFontProvider::from_mirx(bytes, &PayloadLimits::HOST).unwrap();
+    let glyph = provider.map_char('8').unwrap();
+    let face = provider.view();
+    let id = GlyphId::new(glyph.value());
+    let ordinal = face.raster_ordinal(id).unwrap();
+    let count = crate::test_support::tracked_allocations(|| {
+        for (index, size) in [(0, 10), (1, 20), (2, 30), (0, 10)] {
+            let expected = face.representation(index).unwrap();
+            let FontGlyphs::Raw(raw) = expected.glyphs() else {
+                unreachable!()
+            };
+            let raster = provider.raster(glyph, 15, size).unwrap();
+            let metric = expected.raster_metrics(id).unwrap();
+            assert_eq!(raster.representation.design_ppem(), size);
+            assert_eq!(raster.offset_y, scale(metric.offset_y(), 15, size));
+            assert_eq!(raster.region, raw.map().get(ordinal));
+            assert_eq!(
+                raster.surface.samples(),
+                raw.memory_layout().bytes(raw.as_bytes()).unwrap()
+            );
+        }
+    });
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn face_metrics_and_glyph_advances_scale_with_requested_size() {
     let provider = atlas_face();
     let metrics = provider.metrics(8);
