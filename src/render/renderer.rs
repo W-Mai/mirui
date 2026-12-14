@@ -62,6 +62,15 @@ impl<'cmd, 'data> DrawRequest<'cmd, 'data> {
         self
     }
 
+    /// Geometry required by the effective transform of this draw.
+    pub fn geometry_feature(&self) -> RenderFeature {
+        if self.projective.is_identity() {
+            RenderFeature::AffineGeometry
+        } else {
+            RenderFeature::ProjectiveGeometry
+        }
+    }
+
     pub const fn with_physical_clip(mut self, clip: PhysicalRect) -> Self {
         self.physical_clip = Some(clip);
         self
@@ -802,12 +811,7 @@ pub trait Renderer: super::target::__private::TargetScopeDispatch {
     /// Classify exact execution before changing the target. Unknown backends
     /// conservatively reject requests until they define their own route.
     fn route(&self, request: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
-        let feature = if request.projective.is_identity() {
-            RenderFeature::AffineGeometry
-        } else {
-            RenderFeature::ProjectiveGeometry
-        };
-        Err(RenderError::Unsupported(feature))
+        Err(RenderError::Unsupported(request.geometry_feature()))
     }
 
     /// Prepare source storage using the route for this request, without modifying the target.

@@ -52,7 +52,10 @@ fn paint_color(paint: &Paint) -> Color {
     }
 }
 
+type DrawObserver = Box<dyn FnMut(&DrawRequest<'_, '_>)>;
+
 pub struct WebCanvasRendererFactory<S = Box<[u8]>> {
+    draw_observer: Option<DrawObserver>,
     texture_pool: TexturePool,
     glyph_pool: GlyphPool,
     bounded_glyph_scratch: Option<BoundedGlyphScratch>,
@@ -176,6 +179,7 @@ pub struct WebTextResourceStats {
 impl WebCanvasRendererFactory<Box<[u8]>> {
     pub fn new() -> Self {
         Self {
+            draw_observer: None,
             texture_pool: new_pool(),
             glyph_pool: new_glyph_pool(),
             bounded_glyph_scratch: None,
@@ -204,6 +208,7 @@ impl WebCanvasRendererFactory<Box<[u8]>> {
         fallback: ProjectiveFallback<S>,
     ) -> WebCanvasRendererFactory<S> {
         WebCanvasRendererFactory {
+            draw_observer: self.draw_observer,
             texture_pool: self.texture_pool,
             glyph_pool: self.glyph_pool,
             bounded_glyph_scratch: self.bounded_glyph_scratch,
@@ -229,6 +234,16 @@ impl WebCanvasRendererFactory<Box<[u8]>> {
 }
 
 impl<S> WebCanvasRendererFactory<S> {
+    /// Observe successful draw submissions after clipping. The callback is
+    /// installed once and borrows the request only for the duration of the call.
+    pub fn with_draw_observer(
+        mut self,
+        observer: impl FnMut(&DrawRequest<'_, '_>) + 'static,
+    ) -> Self {
+        self.draw_observer = Some(Box::new(observer));
+        self
+    }
+
     /// Prepare retained browser glyph surfaces for bounded text.
     ///
     /// Dimensions are physical pixels. Repeating an existing capacity is a
@@ -1402,9 +1417,18 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         let saved = self.physical_clip;
         request.validate_write_boundary(self.viewport)?;
         self.physical_clip = request.physical_clip;
-        let result = request
-            .clip_route(route)
-            .and_then(|route| self.submit_clipped(request, route, source));
+        let result = request.clip_route(route).and_then(|route| {
+            self.submit_clipped(request, route, source)?;
+            if let Some(observe) = &mut self.factory.draw_observer
+                && !matches!(route, RenderRoute::ExactFallback(r) if r.rect().is_empty())
+                && request.clip.w > Fixed::ZERO
+                && request.clip.h > Fixed::ZERO
+                && !request.physical_clip.is_some_and(|clip| clip.is_empty())
+            {
+                observe(request);
+            }
+            Ok(())
+        });
         self.physical_clip = saved;
         result
     }

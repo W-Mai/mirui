@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn submitted_geometry_follows_the_effective_transform() {
+    use crate::types::{Color, Transform};
+    let rect = Rect::new(1, 1, 8, 8);
+    let command = DrawCommand::Fill {
+        area: rect,
+        transform: Transform::rotate_deg(12.into()),
+        quad: None,
+        color: Color::rgb(1, 2, 3),
+        radius: Fixed::ZERO,
+        opa: 255,
+    };
+    let draw = DrawRequest::new(&command, rect);
+    assert_eq!(draw.geometry_feature(), RenderFeature::AffineGeometry);
+    let tilted = draw.with_projective(Transform3D::rotate_y_perspective(12.into(), 120.into()));
+    assert_eq!(tilted.geometry_feature(), RenderFeature::ProjectiveGeometry);
+    assert_eq!(
+        tilted
+            .with_projective(Transform3D::IDENTITY)
+            .geometry_feature(),
+        draw.geometry_feature()
+    );
+}
+
+#[test]
 fn target_fallback_budget_uses_physical_rgba_extent() {
     assert_eq!(
         RenderRoute::target_readback(
