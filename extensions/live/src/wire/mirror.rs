@@ -164,6 +164,11 @@ impl<'a> WireMessage<'a> for LayoutSnapshot<'a> {
         let total_nodes = r.u16()?;
         let chunk_offset = r.u16()?;
         let count = usize::from(r.u8()?);
+        if usize::from(chunk_offset) + count > usize::from(total_nodes)
+            || (count == 0 && total_nodes != 0)
+        {
+            return None;
+        }
         let raw = r.take(count.checked_mul(DEVICE_LAYOUT_NODE_BYTES)?)?;
         let nodes = LayoutNodeSlice::from_raw(raw, count)?;
         Some(Self {

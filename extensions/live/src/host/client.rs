@@ -142,6 +142,8 @@ impl<L: LiveLink> HostClient<L> {
         self.link.send_frame(&self.tx_buf[..n])?;
         if M::ID == Hello::ID {
             self.hello_seq = Some(seq);
+        } else if M::ID == QueryLayout::ID {
+            self.inbox.begin_layout(seq);
         }
         Ok(seq)
     }

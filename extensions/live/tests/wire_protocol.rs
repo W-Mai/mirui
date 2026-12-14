@@ -635,3 +635,133 @@ fn a_stalled_host_send_returns_before_waiting_for_a_reply() {
     let frame = host.link_mut().poll_frame(&mut buf).unwrap().unwrap();
     assert_eq!(decode_message::<Ping>(frame).unwrap().1.timestamp_ms, 2);
 }
+
+#[test]
+fn layout_pages_must_fit_the_declared_snapshot_and_make_progress() {
+    let mut buf = [0; 64];
+    let mut n =
+        encode_layout_snapshot(6, 30, 40, 2, 1, &[DeviceLayoutNode::default()], &mut buf).unwrap();
+    buf[9..11].copy_from_slice(&2u16.to_le_bytes());
+    assert!(decode_message::<LayoutSnapshot>(&buf[..n]).is_none());
+    buf[9..11].copy_from_slice(&1u16.to_le_bytes());
+    buf[11] = 0;
+    n = 12;
+    assert!(decode_message::<LayoutSnapshot>(&buf[..n]).is_none());
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn host_layout_only_accepts_contiguous_pages_from_the_latest_query_once() {
+    use mirui_live::host::{HostClient, HostEvent};
+    let mut host = HostClient::new(PacketLink::<LoopbackPacket, 256>::new(LoopbackPacket {
+        queue: Default::default(),
+        mtu: 244,
+    }));
+    let old = host.query_layout().unwrap();
+    let seq = host.send(&QueryLayout).unwrap();
+    let link = host.link_mut();
+    link.inner_mut().queue.clear();
+    let mut page = |id, viewport, total, offset, entity_id| {
+        let mut buf = [0; 64];
+        let node = DeviceLayoutNode {
+            entity_id,
+            ..Default::default()
+        };
+        let n = encode_layout_snapshot(
+            id,
+            viewport,
+            30,
+            total,
+            offset,
+            if total == 0 {
+                &[]
+            } else {
+                core::slice::from_ref(&node)
+            },
+            &mut buf,
+        )
+        .unwrap();
+        link.send_frame(&buf[..n]).unwrap();
+    };
+    page(old, 40, 0, 0, 0);
+    page(seq, 40, 2, 1, 3);
+    page(seq, 40, 2, 0, 1);
+    page(seq, 40, 2, 0, 9);
+    page(old, 40, 1, 0, 5);
+    page(seq, 41, 2, 1, 8);
+    page(seq, 40, 3, 1, 7);
+    page(seq, 40, 2, 1, 2);
+    page(seq, 40, 0, 0, 0);
+    let Some(HostEvent::LayoutSnapshot(snapshot)) = host.pop_event().unwrap() else {
+        panic!("missing snapshot");
+    };
+    assert_eq!(
+        snapshot
+            .nodes
+            .iter()
+            .map(|n| n.entity_id)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert!(host.pop_event().unwrap().is_none());
+    let seq = host.query_layout().unwrap();
+    let link = host.link_mut();
+    link.inner_mut().queue.clear();
+    let mut buf = [0; 64];
+    let n = encode_layout_snapshot(seq, 50, 60, 0, 0, &[], &mut buf).unwrap();
+    link.send_frame(&buf[..n]).unwrap();
+    assert!(
+        matches!(host.pop_event().unwrap(), Some(HostEvent::LayoutSnapshot(s)) if s.nodes.is_empty() && s.viewport_w == 50)
+    );
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn rejected_queries_and_successful_reloads_retire_pending_layouts() {
+    use mirui_live::host::{HostClient, HostEvent};
+    for reload in [false, true] {
+        let mut host = HostClient::new(PacketLink::<LoopbackPacket, 256>::new(LoopbackPacket {
+            queue: Default::default(),
+            mtu: 244,
+        }));
+        let seq = host.query_layout().unwrap();
+        let link = host.link_mut();
+        link.inner_mut().queue.clear();
+        let mut buf = [0; 64];
+        let n = if reload {
+            encode_message(
+                22,
+                &ModuleStatus {
+                    ok: true,
+                    load_ms: 0,
+                    free_heap: 0,
+                    preview_count: 1,
+                    msg: "ready",
+                },
+                &mut buf,
+            )
+        } else {
+            encode_message(
+                seq,
+                &Ack {
+                    req_seq: seq,
+                    req_type: QueryLayout::ID,
+                    status: StatusCode::Busy,
+                    arg: 0,
+                },
+                &mut buf,
+            )
+        }
+        .unwrap();
+        link.send_frame(&buf[..n]).unwrap();
+        let n = encode_layout_snapshot(seq, 30, 40, 0, 0, &[], &mut buf).unwrap();
+        link.send_frame(&buf[..n]).unwrap();
+        let mut events = Vec::new();
+        host.drain_events(&mut events).unwrap();
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, HostEvent::LayoutSnapshot(_)))
+        );
+    }
+}

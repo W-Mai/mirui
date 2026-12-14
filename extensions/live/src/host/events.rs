@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 
 use crate::wire::{
     Ack, Caps, DeviceLayoutNode, DevicePointer, FrameHeader, LayoutSnapshot, Log, ModelDelta,
-    ModuleStatus, PointerEventKind, Pong, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
-    WireVal,
+    ModuleStatus, PointerEventKind, Pong, QueryLayout, StatusCode, Telemetry, Welcome, WireMessage,
+    WireReader, WireVal,
 };
 
 /// Negotiated device capabilities returned by `Hello` / `Welcome`.
@@ -171,12 +171,24 @@ impl EventInbox {
             }
             Ack::ID => {
                 let m = Ack::decode_body(&mut r)?;
+                if m.req_type == QueryLayout::ID
+                    && m.status != StatusCode::Ok
+                    && self
+                        .pending_layout
+                        .as_ref()
+                        .is_some_and(|p| p.seq == m.req_seq)
+                {
+                    self.pending_layout = None;
+                }
                 self.acks
                     .push_back((m.req_seq, m.req_type, m.status, m.arg));
                 None
             }
             ModuleStatus::ID => {
                 let m = ModuleStatus::decode_body(&mut r)?;
+                if m.ok {
+                    self.pending_layout = None;
+                }
                 self.events.push_back(HostEvent::ModuleStatus {
                     ok: m.ok,
                     load_ms: m.load_ms,
@@ -240,45 +252,42 @@ impl EventInbox {
         }
     }
 
+    pub(super) fn begin_layout(&mut self, seq: u16) {
+        self.pending_layout = Some(PendingLayout {
+            seq,
+            viewport_w: 0,
+            viewport_h: 0,
+            total_nodes: 0,
+            nodes: Vec::new(),
+        });
+    }
+
     fn ingest_layout_page(&mut self, seq: u16, m: LayoutSnapshot<'_>) {
-        let total = usize::from(m.total_nodes);
-        if total == 0 {
-            self.pending_layout = None;
-            self.events
-                .push_back(HostEvent::LayoutSnapshot(DeviceLayoutSnapshot {
-                    viewport_w: m.viewport_w,
-                    viewport_h: m.viewport_h,
-                    nodes: Vec::new(),
-                }));
+        let Some(assembly) = self.pending_layout.as_mut() else {
+            return;
+        };
+        if assembly.seq != seq || usize::from(m.chunk_offset) != assembly.nodes.len() {
             return;
         }
-        let start_new = self
-            .pending_layout
-            .as_ref()
-            .is_none_or(|p| p.seq != seq || m.chunk_offset == 0);
-        if start_new {
-            self.pending_layout = Some(PendingLayout {
-                seq,
-                viewport_w: m.viewport_w,
-                viewport_h: m.viewport_h,
-                total_nodes: total,
-                nodes: Vec::with_capacity(total),
-            });
+        if m.chunk_offset == 0 {
+            assembly.viewport_w = m.viewport_w;
+            assembly.viewport_h = m.viewport_h;
+            assembly.total_nodes = usize::from(m.total_nodes);
+        } else if m.viewport_w != assembly.viewport_w
+            || m.viewport_h != assembly.viewport_h
+            || usize::from(m.total_nodes) != assembly.total_nodes
+        {
+            return;
         }
-        if let Some(mut assembly) = self.pending_layout.take() {
-            if usize::from(m.chunk_offset) == assembly.nodes.len() {
-                assembly.nodes.extend(m.nodes.iter());
-            }
-            if assembly.nodes.len() >= assembly.total_nodes {
-                self.events
-                    .push_back(HostEvent::LayoutSnapshot(DeviceLayoutSnapshot {
-                        viewport_w: assembly.viewport_w,
-                        viewport_h: assembly.viewport_h,
-                        nodes: assembly.nodes,
-                    }));
-            } else {
-                self.pending_layout = Some(assembly);
-            }
+        assembly.nodes.extend(m.nodes.iter());
+        if assembly.nodes.len() == assembly.total_nodes {
+            self.events
+                .push_back(HostEvent::LayoutSnapshot(DeviceLayoutSnapshot {
+                    viewport_w: assembly.viewport_w,
+                    viewport_h: assembly.viewport_h,
+                    nodes: core::mem::take(&mut assembly.nodes),
+                }));
+            self.pending_layout = None;
         }
     }
 }
