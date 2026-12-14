@@ -478,3 +478,36 @@ fn redraw_queries_do_not_consume_requests_and_transient_frames_can_idle() {
         assert!(app.dirty_regions().unwrap().is_empty());
     }
 }
+
+#[test]
+fn host_steps_report_the_single_draw_even_on_failure() {
+    use crate::app::StepOutcome;
+
+    let (mut app, _) = fixture();
+    assert_eq!(app.try_step(), Ok(StepOutcome::Idle));
+    assert_eq!(&app.backend.trace, &["maintain"]);
+
+    app.backend.trace.clear();
+    app.request_redraw();
+    app.backend.fail = Some("end");
+    assert_eq!(app.try_step(), Err(RenderError::BackendFailure));
+    assert_submission(&app.backend.trace, &["end", "abort", "maintain"]);
+
+    app.backend.trace.clear();
+    app.backend.fail = None;
+    assert_eq!(app.try_step(), Ok(StepOutcome::Presented));
+    assert_submission(&app.backend.trace, &["end", "maintain"]);
+
+    app.backend.trace.clear();
+    app.suspend();
+    app.request_redraw();
+    assert_eq!(app.try_step(), Ok(StepOutcome::Idle));
+    assert_eq!(&app.backend.trace, &["maintain"]);
+    app.resume();
+    app.backend.trace.clear();
+    assert_eq!(app.try_step(), Ok(StepOutcome::Presented));
+    assert_submission(&app.backend.trace, &["end", "maintain"]);
+
+    app.quitting = true;
+    assert_eq!(app.try_step(), Ok(StepOutcome::Quit));
+}

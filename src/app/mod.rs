@@ -14,7 +14,7 @@ mod timing;
 use crate::ecs::{FrameOperation, FramePhase, TimingOutcome};
 use frame::clone_texture_owned;
 pub use model::ModelBuilder;
-pub use runner::Runner;
+pub use runner::{Runner, StepOutcome};
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;

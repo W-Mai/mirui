@@ -3,8 +3,20 @@ use super::web_runner;
 use super::{App, plugins};
 use crate::ecs::{FrameOperation, FramePhase, TimingOutcome};
 use crate::input::event::gesture::GestureSystem;
+use crate::render::RenderError;
 use crate::render::factory::{RendererFactory, SwRendererFactory};
 use crate::surface::{InputEvent, Surface};
+
+/// Result of one host-driven application step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepOutcome {
+    /// No frame was submitted, including while suspended.
+    Idle,
+    /// The renderer and surface accepted one frame.
+    Presented,
+    /// A quit request was serviced instead of drawing.
+    Quit,
+}
 
 impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// Poll one event
@@ -167,21 +179,33 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// Returns `true` on `Quit` (after `on_quit` hooks). Host-driven loops
     /// call `step` so mirui never blocks the caller thread.
     pub fn step(&mut self) -> bool {
-        let quit = self.with_timing(FrameOperation::Tick, |app| {
+        matches!(self.try_step(), Ok(StepOutcome::Quit))
+    }
+
+    /// Advance one unpaced step and report the result of its draw. A failed
+    /// draw still runs end-of-frame maintenance. Use [`Self::request_redraw`]
+    /// before stepping to force a full repaint in the same frame.
+    pub fn try_step(&mut self) -> Result<StepOutcome, RenderError> {
+        self.step_inner(false)
+    }
+
+    fn step_inner(&mut self, pace: bool) -> Result<StepOutcome, RenderError> {
+        let outcome = self.with_timing(FrameOperation::Tick, |app| {
             if app.update_tick_inner() {
-                return true;
+                return Ok(StepOutcome::Quit);
             }
-            if !app.suspended {
-                app.draw_tick_inner();
-            }
+            let result = if app.suspended {
+                Ok(StepOutcome::Idle)
+            } else {
+                app.draw_tick_inner()
+            };
             app.maintain_tick_inner();
-            false
+            result
         });
-        if quit {
-            return true;
+        if !matches!(outcome, Ok(StepOutcome::Quit)) {
+            plugins::frame_rate::complete(&mut self.world, pace);
         }
-        plugins::frame_rate::complete(&mut self.world, false);
-        false
+        outcome
     }
 
     /// Advance the application's manual [`MonoClock`][crate::ecs::MonoClock] by `ms`
@@ -303,20 +327,9 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
 
     /// One frame. Returns `true` on `Quit` (after `on_quit` hooks).
     pub fn tick(&mut self) -> bool {
-        let quit = self.with_timing(FrameOperation::Tick, |app| {
-            if app.update_tick_inner() {
-                return true;
-            }
-            if !app.suspended {
-                app.draw_tick_inner();
-            }
-            app.maintain_tick_inner();
-            false
-        });
-        if quit {
+        if matches!(self.step_inner(true), Ok(StepOutcome::Quit)) {
             return true;
         }
-        plugins::frame_rate::complete(&mut self.world, true);
         #[cfg(feature = "std")]
         if self.suspended {
             std::thread::sleep(core::time::Duration::from_millis(50));
@@ -324,11 +337,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         false
     }
 
-    #[cfg(any(
-        test,
-        all(feature = "wgpu", any(target_os = "android", target_os = "ios"))
-    ))]
-    pub(crate) fn update_tick(&mut self) -> bool {
+    /// Process input, systems and maintenance without drawing or pacing.
+    /// Returns true on quit. Hosts can settle a reload this way before
+    /// presenting the finished tree with [`Self::render_dirty`].
+    pub fn update_tick(&mut self) -> bool {
         let quit = self.with_timing(FrameOperation::Update, |app| {
             if app.update_tick_inner() {
                 return true;
@@ -402,17 +414,24 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     ))]
     pub(crate) fn draw_tick(&mut self) {
         self.with_timing(FrameOperation::Draw, |app| {
-            app.draw_tick_inner();
+            let _ = app.draw_tick_inner();
             app.maintain_tick_inner();
         });
     }
 
-    fn draw_tick_inner(&mut self) {
-        if let Err(error) = self.render_dirty()
-            && error != crate::render::RenderError::SurfaceUnavailable
-            && error != crate::render::RenderError::ResourcePending
-        {
-            crate::warn!(target: "mirui::app", "dirty frame render failed: {:?}", error);
+    fn draw_tick_inner(&mut self) -> Result<StepOutcome, RenderError> {
+        match self.render_pending() {
+            Ok(true) => Ok(StepOutcome::Presented),
+            Ok(false) => Ok(StepOutcome::Idle),
+            Err(error) => {
+                if !matches!(
+                    error,
+                    RenderError::SurfaceUnavailable | RenderError::ResourcePending
+                ) {
+                    crate::warn!(target: "mirui::app", "dirty frame render failed: {:?}", error);
+                }
+                Err(error)
+            }
         }
     }
 

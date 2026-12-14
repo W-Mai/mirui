@@ -406,8 +406,18 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         )
     }
 
+    /// Request a full repaint on the next draw, including a draw driven by
+    /// [`Self::step`]. No frame is submitted by this call.
+    pub fn request_redraw(&mut self) {
+        self.needs_full_redraw = true;
+    }
+
     /// Render only dirty regions. Falls back to full render if no dirty tracking.
     pub fn render_dirty(&mut self) -> Result<(), crate::render::RenderError> {
+        self.render_pending().map(|_| ())
+    }
+
+    pub(super) fn render_pending(&mut self) -> Result<bool, crate::render::RenderError> {
         self.with_timing(FrameOperation::Draw, |app| {
             let result = app.render_dirty_inner();
             app.record_render_result(&result);
@@ -416,9 +426,11 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     #[mirui::trace_fn("frame.dirty")]
-    fn render_dirty_inner(&mut self) -> Result<(), crate::render::RenderError> {
+    fn render_dirty_inner(&mut self) -> Result<bool, crate::render::RenderError> {
         let _owner_scope = crate::core::reactive::OwnerGuard::enter(&mut self.world);
-        let Some(root) = self.root else { return Ok(()) };
+        let Some(root) = self.root else {
+            return Ok(false);
+        };
         self.prepare_text_layout()
             .map_err(|_| crate::render::RenderError::TextPreparation)?;
         let transform = self.backend.viewport();
@@ -648,7 +660,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
             }
             self.dirty_plan = plan;
             self.sync_platform_input();
-            return Ok(());
+            return Ok(true);
         }
 
         // Idle frame: clear LastDirtyRegions so consumers (cursor
@@ -682,7 +694,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
         self.dirty_plan = plan;
         self.sync_platform_input();
-        Ok(())
+        Ok(false)
     }
 }
 
