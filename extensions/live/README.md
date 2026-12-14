@@ -31,6 +31,36 @@ the installed VM before changing the preview or theme. A missing or incompatible
 API returns a failed `ModuleStatus` with the namespace in its message.
 The current preview stays active, so the host can retry with a compatible module.
 
+## Device logs
+
+Use the same macros in firmware and loaded modules. For example, a device
+can keep its usual application sink while a Live session observes events.
+
+```rust,ignore
+app.with_log(local_sink);
+live.attach(&mut app);
+mirui::info!(target: "sensor", "reading {}", value);
+```
+
+Both attachment methods subscribe to the process-wide mirui logger. The
+compile-time ceiling and runtime level still apply. Every attached host
+with a successful handshake receives events from the whole process. Only
+expose the link to trusted peers and keep secrets out of log messages.
+Dropping the host removes its subscription. The next handshake discards
+queued records from the previous session.
+
+Each host reserves four records at attachment. Formatting writes directly
+into a bounded UTF-8 buffer. No transport I/O runs in a sink callback.
+`poll` and `tick` send at most one record after control replies, outside
+active uploads. Overflow keeps recent messages. Failed writes discard
+the affected record and pause logging for 250 ms. A warning summarizes
+losses when the queue drains. Delivery is best effort.
+
+`HostEvent::Log` carries the mirui level (1–5, error through trace) and
+up to 180 bytes of text including the target prefix. Smaller frames shorten
+the text at a UTF-8 boundary. The frame sequence identifies the accepted
+`Hello`. Direct startup diagnostics can use sequence zero before a session.
+
 ## Rendering on the device
 
 Loading a module and presenting a frame have separate results. A preview can take

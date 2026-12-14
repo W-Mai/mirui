@@ -23,6 +23,7 @@ use mirvm::{ModelSlotId, ModulePackage, Val, VmLimits, VmRuntime};
 
 const SOURCE_V1: &str = r#"
 use mirui::prelude::*;
+use mirui::info;
 use mirui::ui::widgets::{Button, Text};
 
 #[model(export)]
@@ -34,6 +35,7 @@ pub struct Counter {
 #[model]
 impl Counter {
     pub fn new() -> Self {
+        info!(target: "counter", "initial value {}", 42);
         Self { value: 42 }
     }
 
@@ -297,6 +299,11 @@ fn full_bidirectional_session_over_tcp_socket() {
             .any(|e| matches!(e, HostEvent::ModelDelta { .. })),
         "host-originated model edit must be echo-suppressed"
     );
+
+    assert!(events.iter().any(|event| matches!(
+        event, HostEvent::Log { level, msg }
+        if *level == mirui::core::log::Level::Info as u8 && msg == "[counter] initial value 42"
+    )));
 
     let st2 = client
         .upload_module("playground", &v2_bytes, 0, true, "")

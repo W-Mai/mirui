@@ -243,8 +243,11 @@ fn invalid_snapshots_are_discarded_and_a_new_query_can_recover() {
 }
 
 #[test]
-fn renderer_diagnostics_belong_to_the_accepted_hello() {
-    use mirui_live::{host::HostEvent, wire::RenderStatus};
+fn renderer_diagnostics_and_logs_belong_to_the_accepted_hello() {
+    use mirui_live::{
+        host::HostEvent,
+        wire::{Log, RenderStatus},
+    };
 
     let mut client = HostClient::new(Link::default());
     client.hello(WAIT).unwrap();
@@ -252,6 +255,20 @@ fn renderer_diagnostics_belong_to_the_accepted_hello() {
     client.hello(WAIT).unwrap();
     let second = client.link().hello;
     assert_ne!(first, second);
+    client.link_mut().emit(
+        first,
+        Log {
+            level: 1,
+            msg: "delayed",
+        },
+    );
+    client.link_mut().emit(
+        second,
+        Log {
+            level: 2,
+            msg: "active",
+        },
+    );
     client.link_mut().emit(first, RenderStatus { error: "old" });
     client
         .link_mut()
@@ -267,4 +284,12 @@ fn renderer_diagnostics_belong_to_the_accepted_hello() {
         })
         .collect();
     assert_eq!(states, [Some("current"), None]);
+    let logs: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            HostEvent::Log { level, msg } => Some((*level, msg.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(logs, [(2, "active")]);
 }

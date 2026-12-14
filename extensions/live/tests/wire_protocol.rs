@@ -778,3 +778,27 @@ fn render_status_preserves_utf8_and_rejects_truncated_or_padded_frames() {
         assert!(decode_message::<RenderStatus>(&buf[..=n]).is_none());
     }
 }
+
+#[test]
+fn log_frames_preserve_utf8_and_reject_bad_lengths_or_padding() {
+    let text = "🦀a中".repeat(24);
+    let mut buf = [0; 300];
+    let n = encode_message(
+        32,
+        &Log {
+            level: 3,
+            msg: &text,
+        },
+        &mut buf,
+    )
+    .unwrap();
+    let (seq, record) = decode_message::<Log>(&buf[..n]).unwrap();
+    assert_eq!(seq, 32);
+    assert_eq!(record.msg, &text[..180]);
+    assert!(decode_message::<Log>(&buf[..n - 1]).is_none());
+    assert!(decode_message::<Log>(&buf[..n + 1]).is_none());
+    buf[4] = 181;
+    assert!(decode_message::<Log>(&buf[..n + 1]).is_none());
+    buf[4] = 1;
+    assert!(decode_message::<Log>(&buf[..6]).is_none());
+}

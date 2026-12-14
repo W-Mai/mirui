@@ -3,7 +3,7 @@
 use mirui::app::{App, RendererFactory};
 use mirui::surface::Surface;
 
-use super::LivePollReport;
+use super::{LivePollReport, SessionService};
 use crate::wire::{
     Ack, DEVICE_LAYOUT_NODE_BYTES, DeviceLayoutNode, FrameHeader, LayoutSnapshot, LiveLink, Log,
     MAX_LAYOUT_NODES_PER_FRAME, StatusCode, WireMessage, encode_layout_snapshot, encode_message,
@@ -14,14 +14,16 @@ pub struct DeviceTx<'a, L: LiveLink + ?Sized> {
     link: &'a mut L,
     tx_buf: &'a mut [u8],
     page_limit: u16,
+    hello_seq: Option<u16>,
 }
 
 impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
-    pub(crate) fn new(link: &'a mut L, tx_buf: &'a mut [u8], page_limit: u16) -> Self {
+    pub(crate) fn new(link: &'a mut L, tx_buf: &'a mut [u8], session: &SessionService) -> Self {
         Self {
             link,
             tx_buf,
-            page_limit,
+            page_limit: session.page_limit,
+            hello_seq: session.hello_seq,
         }
     }
 
@@ -51,9 +53,12 @@ impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
 
     /// Encode and send any [`WireMessage`] over the active link.
     pub fn send<'m, M: WireMessage<'m>>(&mut self, seq: u16, msg: &M) {
-        if let Some(n) = encode_message(seq, msg, self.tx_buf) {
-            let _ = self.link.send_frame(&self.tx_buf[..n]);
-        }
+        self.try_send(seq, msg);
+    }
+
+    pub(super) fn try_send<'m, M: WireMessage<'m>>(&mut self, seq: u16, msg: &M) -> bool {
+        encode_message(seq, msg, self.tx_buf)
+            .is_some_and(|n| self.link.send_frame(&self.tx_buf[..n]).is_ok())
     }
 
     pub fn ack(&mut self, req_seq: u16, req_type: u8, status: StatusCode, arg: u32) {
@@ -69,7 +74,17 @@ impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
     }
 
     pub fn log(&mut self, level: u8, msg: &str) {
-        self.send(0, &Log { level, msg });
+        let _ = self.try_log(level, msg);
+    }
+
+    pub(super) fn try_log(&mut self, level: u8, msg: &str) -> Result<(), StatusCode> {
+        let seq = self.hello_seq.unwrap_or(0);
+        self.send_encoded(|buf| {
+            // Three header bytes, level and the byte count.
+            let limit = buf.len().saturating_sub(5);
+            let msg = super::logs::prefix(msg, limit);
+            encode_message(seq, &Log { level, msg }, buf).ok_or(StatusCode::TooLarge)
+        })
     }
 
     /// Send one complete snapshot in negotiated pages. Stop at the first lost

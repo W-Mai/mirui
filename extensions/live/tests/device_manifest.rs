@@ -21,6 +21,7 @@ struct Link {
     request: Vec<u8>,
     response: Vec<u8>,
     busy: bool,
+    draw_warnings: usize,
     stall_at: Option<usize>,
     pages: Vec<(u16, usize, usize)>,
 }
@@ -43,6 +44,14 @@ impl LiveLink for Link {
     }
 
     fn send_frame(&mut self, data: &[u8]) -> Result<(), LinkError<()>> {
+        // A frame can produce a renderer status and an independent log record.
+        if let Some((_, log)) = decode_message::<mirui_live::wire::Log>(data) {
+            if log.msg.contains("dirty frame render failed") {
+                assert_eq!(log.level, mirui::core::log::Level::Warn as u8);
+                self.draw_warnings += 1;
+            }
+            return Ok(());
+        }
         if data[0] == LayoutSnapshot::ID {
             let (seq, page) = decode_message::<LayoutSnapshot>(data).unwrap();
             assert_eq!(seq, 51);
@@ -315,6 +324,7 @@ fn live_frames_report_renderer_failure_and_recovery_only_when_the_result_changes
     assert_eq!(tick(&mut host, &mut app, 40), Some(Err(expected)));
     assert!(host.link().response.is_empty());
 
+    assert!(host.link().draw_warnings > 0);
     hello(&mut host, &mut app, 19, 64);
     host.link_mut().busy = true;
     tick(&mut host, &mut app, 41);

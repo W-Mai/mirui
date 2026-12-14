@@ -12,12 +12,16 @@ categories = ["gui", "embedded", "development-tools"]
 [features]
 default = ["device", "mirvm?/mirx-api"]
 alloc = []
-device = ["alloc", "dep:mirui", "dep:mirui-schema", "dep:mirvm"]
+device = [
+    "alloc", "dep:mirui", "dep:mirui-schema", "dep:mirvm",
+    "dep:critical-section",
+]
 std = ["alloc", "dep:libc"]
 host = ["std"]
 preflight = ["alloc", "dep:mirvm"]
 
 [dependencies]
+critical-section = { version = "1.2", default-features = false, optional = true }
 mirui = { version = "0.61.2", path = "../..", default-features = false, optional = true }
 mirui-schema = { version = "0.61.2", path = "../../mirui-schema", default-features = false, optional = true }
 mirvm = { version = "0.61.2", path = "../../mirvm", default-features = false, features = ["builtins"], optional = true }

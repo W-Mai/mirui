@@ -6,6 +6,7 @@
 mod appearance;
 mod capabilities;
 pub mod channel;
+mod logs;
 mod mirror;
 mod session;
 mod transfer;
@@ -187,6 +188,9 @@ impl<L: LiveLink> LiveHost<L> {
 
     /// Install Live and return the app's VM for setup before the first transfer.
     /// An existing VM retains its native selection and execution limits.
+    /// Both attachment methods also mirror process-wide mirui log events
+    /// after a successful handshake. Dropping the host stops this listener
+    /// without changing application sinks or the log level.
     ///
     /// # Panics
     ///
@@ -214,18 +218,21 @@ impl<L: LiveLink> LiveHost<L> {
         app.add_resource(LiveXray::default());
         self.transfer
             .attach_plugin(app, self.limits.max_module_bytes, profile);
+        self.session.attach_logs();
         app.world
             .resource_mut::<VmRuntime>()
             .expect("Live needs the app's VM during setup")
     }
 
+    /// Send one protocol diagnostic immediately. For application logs use
+    /// the mirui log macros to reach every registered sink.
     pub fn send_log(&mut self, level: u8, msg: &str) {
-        DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit).log(level, msg);
+        DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session).log(level, msg);
     }
 
     /// Mirror a physical device pointer event back to the host.
     pub fn notify_device_pointer(&mut self, kind: PointerEventKind, x: i16, y: i16) {
-        DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit)
+        DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session)
             .send(0, &DevicePointer { kind, x, y });
     }
 
@@ -252,10 +259,29 @@ impl<L: LiveLink> LiveHost<L> {
         F: RendererFactory<B>,
         H: DeviceHandler<B, F, L>,
     {
+        let report = self.poll_incoming(app, now_ms, custom);
+        if !report.transfer_active {
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+            self.session.poll_logs(&mut tx, now_ms);
+        }
+        report
+    }
+
+    fn poll_incoming<B, F, H>(
+        &mut self,
+        app: &mut App<B, F>,
+        now_ms: u64,
+        custom: &mut [H],
+    ) -> LivePollReport
+    where
+        B: Surface,
+        F: RendererFactory<B>,
+        H: DeviceHandler<B, F, L>,
+    {
         let mut report = LivePollReport::default();
 
         {
-            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             self.transfer.check_watchdog(&mut tx, now_ms, &self.limits);
         }
 
@@ -269,7 +295,7 @@ impl<L: LiveLink> LiveHost<L> {
             let Some(hdr) = decode_header(&self.rx_buf[..frame_len]) else {
                 continue;
             };
-            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             if hdr.msg_id == Hello::ID {
                 self.transfer.abort_upload();
             }
@@ -314,7 +340,7 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         if !self.transfer.is_active() {
-            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             report.model_deltas_sent = self.mirror.maybe_sync_models(
                 &app.world,
                 &mut tx,
@@ -335,7 +361,7 @@ impl<L: LiveLink> LiveHost<L> {
         now_ns: u64,
     ) -> LivePollReport {
         let now_ms = now_ns / 1_000_000;
-        let mut report = self.poll(app, now_ms);
+        let mut report = self.poll_incoming::<B, F, NoopHandler>(app, now_ms, &mut []);
 
         if !report.transfer_active
             && self
@@ -354,7 +380,7 @@ impl<L: LiveLink> LiveHost<L> {
             report.step = Some(result);
         }
 
-        let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
+        let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
         if !report.transfer_active {
             self.session.emit_render_status(&mut tx);
         }
@@ -366,6 +392,9 @@ impl<L: LiveLink> LiveHost<L> {
             self.transfer.current_mirx_bytes(),
             self.mirror.xray_enabled(),
         );
+        if !report.transfer_active {
+            self.session.poll_logs(&mut tx, now_ms);
+        }
         report
     }
 }

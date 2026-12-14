@@ -10,6 +10,7 @@ use mirui::ui::widgets::text::BoundedSliceWriter;
 
 use super::LiveLimits;
 use super::channel::DeviceTx;
+use super::logs::LogRelay;
 use crate::wire::{
     Caps, CapsManifest, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, QueryCaps,
     RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
@@ -19,7 +20,8 @@ use crate::wire::{
 pub(crate) type FreeHeapFn = Box<dyn Fn() -> usize>;
 
 pub(crate) struct SessionService {
-    hello_seq: Option<u16>,
+    pub(super) hello_seq: Option<u16>,
+    logs: Option<LogRelay>,
     render_error: Option<RenderError>,
     render_status_pending: bool,
     pub(super) page_limit: u16,
@@ -40,6 +42,7 @@ impl SessionService {
     pub(crate) fn new() -> Self {
         Self {
             hello_seq: None,
+            logs: None,
             render_error: None,
             render_status_pending: false,
             page_limit: u16::MAX,
@@ -54,6 +57,22 @@ impl SessionService {
             fps_window_ms: 0,
             fps_x10: 0,
             last_telemetry_ms: 0,
+        }
+    }
+
+    pub(super) fn attach_logs(&mut self) {
+        if mirui::core::log::STATIC_MAX_LEVEL != 0 {
+            self.logs
+                .get_or_insert_with(LogRelay::new)
+                .reset(self.hello_seq.is_some());
+        }
+    }
+
+    pub(super) fn poll_logs<L: LiveLink>(&mut self, tx: &mut DeviceTx<'_, L>, now_ms: u64) {
+        if self.hello_seq.is_some()
+            && let Some(logs) = &mut self.logs
+        {
+            logs.poll(tx, now_ms);
         }
     }
 
@@ -165,7 +184,7 @@ impl SessionService {
         match hdr.msg_id {
             Hello::ID => {
                 self.hello_seq = None;
-                if let Some(msg) = Hello::decode_body(&mut r) {
+                if let Some(msg) = Hello::decode_body(&mut r).filter(|_| r.remaining().is_empty()) {
                     let (viewport_w, viewport_h) = app.viewport().logical_size();
                     let link_max = tx.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
                     let max_frame = link_max.min(msg.max_frame.max(64));
@@ -175,16 +194,14 @@ impl SessionService {
                     let window_size = limits.window_size.min(msg.window_size.max(1)).max(1);
                     let mut caps = supported_caps();
                     self.page_limit = max_frame.min(msg.max_frame);
-                    if msg.proto_version == PROTOCOL_VERSION {
-                        self.hello_seq = Some(hdr.seq);
-                        self.render_status_pending = self.render_error.is_some();
-                        if usize::from(self.page_limit) > CapsManifest::HEADER
-                            && app.world.resource::<mirvm::VmRuntime>().is_some()
-                        {
-                            caps = caps.union(Caps::NATIVE_MANIFEST);
-                        }
+                    let compatible = msg.proto_version == PROTOCOL_VERSION;
+                    if compatible
+                        && usize::from(self.page_limit) > CapsManifest::HEADER
+                        && app.world.resource::<mirvm::VmRuntime>().is_some()
+                    {
+                        caps = caps.union(Caps::NATIVE_MANIFEST);
                     }
-                    tx.send(
+                    let sent = tx.try_send(
                         hdr.seq,
                         &Welcome {
                             proto_version: PROTOCOL_VERSION,
@@ -199,6 +216,13 @@ impl SessionService {
                             device_name: &self.device_name,
                         },
                     );
+                    if compatible && sent {
+                        self.hello_seq = Some(hdr.seq);
+                        self.render_status_pending = self.render_error.is_some();
+                    }
+                }
+                if let Some(logs) = &mut self.logs {
+                    logs.reset(self.hello_seq.is_some());
                 }
                 true
             }

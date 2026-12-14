@@ -236,10 +236,16 @@ impl<'a> WireMessage<'a> for RenderStatus<'a> {
     }
 }
 
+/// A diagnostic for the accepted Hello sequence. A device may also send
+/// startup diagnostics with sequence zero before the first handshake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Log<'a> {
     pub level: u8,
     pub msg: &'a str,
+}
+
+impl Log<'_> {
+    pub(crate) const MAX_BYTES: usize = 180;
 }
 
 impl<'a> WireMessage<'a> for Log<'a> {
@@ -247,13 +253,12 @@ impl<'a> WireMessage<'a> for Log<'a> {
 
     fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
         w.u8(self.level)?;
-        w.str_u8(self.msg, 180)
+        w.str_u8(self.msg, Self::MAX_BYTES)
     }
 
     fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
-        Some(Self {
-            level: r.u8()?,
-            msg: r.str_u8()?,
-        })
+        let level = r.u8()?;
+        let msg = r.str_u8()?;
+        (msg.len() <= Self::MAX_BYTES && r.remaining().is_empty()).then_some(Self { level, msg })
     }
 }
