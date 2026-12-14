@@ -1623,6 +1623,15 @@ impl ComponentFieldSchema {
     }
 }
 
+/// A direct requirement of a dynamically inserted local component.
+/// The initializer takes just the entity. It runs only for a missing target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComponentRequirement {
+    /// Local type index or a native component query operand.
+    pub target: u16,
+    pub init_fn_idx: u16,
+}
+
 /// Borrowed schema for a module-local component.
 #[derive(Clone, Copy, Debug)]
 pub struct ComponentView<'a> {
@@ -1630,14 +1639,34 @@ pub struct ComponentView<'a> {
     pub name_str_idx: u16,
     /// Number of scalar fields.
     pub field_count: u8,
-    fields: &'a [u8],
+    data: &'a [u8],
 }
 
-impl ComponentView<'_> {
+impl<'a> ComponentView<'a> {
+    /// Declaration order, borrowing the module without a runtime registry.
+    pub fn requirements(self) -> impl Iterator<Item = ComponentRequirement> + Clone + 'a {
+        let mut bytes = &self.data[usize::from(self.field_count) * 12..];
+        core::iter::from_fn(move || {
+            let (&[a, b, c, d], rest) = bytes.split_first_chunk()?;
+            bytes = rest;
+            Some(ComponentRequirement {
+                target: u16::from_le_bytes([a, b]),
+                init_fn_idx: u16::from_le_bytes([c, d]),
+            })
+        })
+    }
+
+    pub(crate) fn has_requirements(self) -> bool {
+        self.data.len() > usize::from(self.field_count) * 12
+    }
+
     /// Read the field at its declaration index.
     pub fn get_field(self, index: u8) -> Option<ComponentFieldSchema> {
+        if index >= self.field_count {
+            return None;
+        }
         let start = usize::from(index) * 12;
-        let bytes = self.fields.get(start..start + 12)?;
+        let bytes = self.data.get(start..start + 12)?;
         Some(ComponentFieldSchema {
             name_str_idx: read_u16(bytes, 0)?,
             ty_tag: bytes[2],
@@ -1650,16 +1679,14 @@ impl ComponentView<'_> {
 fn read_component(bytes: &[u8]) -> Option<(ComponentView<'_>, &[u8])> {
     let name_str_idx = read_u16(bytes, 0)?;
     let field_count = *bytes.get(2)?;
-    if *bytes.get(3)? != 0 {
-        return None;
-    }
-    let end = 4 + usize::from(field_count) * 12;
-    let fields = bytes.get(4..end)?;
+    let count = *bytes.get(3)?;
+    let end = 4 + usize::from(field_count) * 12 + usize::from(count) * 4;
+    let data = bytes.get(4..end)?;
     Some((
         ComponentView {
             name_str_idx,
             field_count,
-            fields,
+            data,
         },
         &bytes[end..],
     ))
@@ -3718,7 +3745,7 @@ pub fn verify_module<'a>(
         let mut bytes = components
             .get(2..)
             .ok_or(VerifyError::InvalidComponentSchema)?;
-        for _ in 0..component_count {
+        for source in 0..component_count {
             let (schema, rest) =
                 read_component(bytes).ok_or(VerifyError::InvalidComponentSchema)?;
             bytes = rest;
@@ -3773,6 +3800,29 @@ pub fn verify_module<'a>(
                             .and_then(|f| view.get_str(f.name_str_idx))
                             == Some(name)
                     })
+                {
+                    return Err(VerifyError::InvalidComponentSchema);
+                }
+            }
+            for (index, requirement) in schema.requirements().enumerate() {
+                use mirui_schema::ecs::{BUILTIN_COMP_BIT, NATIVE_COMP_BIT};
+                let target = requirement.target;
+                let valid = if target & NATIVE_COMP_BIT != 0 {
+                    target & BUILTIN_COMP_BIT == 0
+                        && view
+                            .get_native_import(target & !NATIVE_COMP_BIT)
+                            .is_some_and(|item| item.param_slots == 0 && item.ret_slots == 0)
+                } else {
+                    target < component_count && target != source
+                };
+                if !valid
+                    || schema
+                        .requirements()
+                        .take(index)
+                        .any(|r| r.target == target)
+                    || !view
+                        .get_function(requirement.init_fn_idx)
+                        .is_some_and(|f| f.param_slots == 1 && f.ret_slots == 0)
                 {
                     return Err(VerifyError::InvalidComponentSchema);
                 }
@@ -4848,6 +4898,12 @@ pub fn verify_module<'a>(
     Ok(view)
 }
 
+struct ComponentSchema {
+    name: u16,
+    fields: Vec<ComponentFieldSchema>,
+    requirements: Vec<ComponentRequirement>,
+}
+
 /// Builder that serializes a complete `MRVM` binary payload (and optionally wraps it
 /// in a `mirx` container with `ChunkType::MODULE`).
 pub struct ModuleBuilder {
@@ -4857,7 +4913,7 @@ pub struct ModuleBuilder {
     consts: Vec<Val>,
     const_blobs: Vec<u8>,
     models: Vec<ModelSchema>,
-    components: Vec<(u16, Vec<ComponentFieldSchema>)>,
+    components: Vec<ComponentSchema>,
     systems: Vec<SystemDesc>,
     functions: Vec<(FunctionHeader, Vec<Inst>)>,
     imports: Vec<ImportEntry>,
@@ -4974,22 +5030,42 @@ impl ModuleBuilder {
     pub fn add_component(&mut self, name: &str, fields: Vec<ComponentFieldSchema>) -> u16 {
         let index = u16::try_from(self.components.len()).expect("component type index");
         let name = self.add_str(name);
-        self.components.push((name, fields));
+        self.components.push(ComponentSchema {
+            name,
+            fields,
+            requirements: Vec::new(),
+        });
         index
+    }
+
+    /// Add one default to the component's deferred insertion rules.
+    pub fn add_component_requirement(&mut self, source: u16, requirement: ComponentRequirement) {
+        self.components[usize::from(source)]
+            .requirements
+            .push(requirement);
     }
 
     fn encode_components(&self) -> Vec<u8> {
         let mut data = Vec::new();
         let count = u16::try_from(self.components.len()).expect("component type count");
         data.extend_from_slice(&count.to_le_bytes());
-        for (name, fields) in &self.components {
+        for ComponentSchema {
+            name,
+            fields,
+            requirements,
+        } in &self.components
+        {
             data.extend_from_slice(&name.to_le_bytes());
             data.push(u8::try_from(fields.len()).expect("component field count"));
-            data.push(0);
+            data.push(u8::try_from(requirements.len()).expect("component requirement count"));
             for field in fields {
                 data.extend_from_slice(&field.name_str_idx.to_le_bytes());
                 data.extend_from_slice(&[field.ty_tag, field.enum_hash]);
                 data.extend_from_slice(&field.default_val.to_le_bytes());
+            }
+            for requirement in requirements {
+                data.extend_from_slice(&requirement.target.to_le_bytes());
+                data.extend_from_slice(&requirement.init_fn_idx.to_le_bytes());
             }
         }
         data
@@ -6401,6 +6477,68 @@ mod local_component_format_tests {
             assert!(
                 matches!(verify_module(&bytes, &limits), Err(VerifyError::Truncated)),
                 "descriptor prefix {len}"
+            );
+        }
+    }
+
+    #[test]
+    fn required_components_preserve_fields_and_validate_targets_and_initializers() {
+        let build = |targets: &[u16], init: u16| {
+            let mut builder = component_builder();
+            builder.add_component("Marker", vec![]);
+            for &target in targets {
+                builder.add_component_requirement(
+                    0,
+                    ComponentRequirement {
+                        target,
+                        init_fn_idx: init,
+                    },
+                );
+            }
+            for params in [1, 0] {
+                builder.add_function_slots(
+                    "init",
+                    FunctionFlags::NONE,
+                    FunctionSlots {
+                        param_slots: params,
+                        ret_slots: 0,
+                        local_slots: params,
+                        max_stack: 0,
+                    },
+                    vec![Inst::op(Op::Ret)],
+                );
+            }
+            builder.encode()
+        };
+        let bytes = build(&[1], 0);
+        let limits = VerifyLimits::default();
+        let view = verify_module(&bytes, &limits).unwrap();
+        let first = view.get_component(0).unwrap();
+        assert_eq!(
+            first.get_field(0).unwrap().default_val,
+            Val::fixed(mirui::types::Fixed::ZERO)
+        );
+        assert!(first.get_field(1).is_none());
+        assert_eq!(
+            first.requirements().next(),
+            Some(ComponentRequirement {
+                target: 1,
+                init_fn_idx: 0
+            })
+        );
+        assert_eq!(view.get_component(1).unwrap().requirements().count(), 0);
+
+        for (targets, init) in [
+            (&[0][..], 0),
+            (&[2], 0),
+            (&[1, 1], 0),
+            (&[1], 1),
+            (&[1], 2),
+            (&[mirui_schema::ecs::NATIVE_COMP_BIT], 0),
+        ] {
+            assert_eq!(
+                verify_module(&build(targets, init), &limits).unwrap_err(),
+                VerifyError::InvalidComponentSchema
             );
         }
     }

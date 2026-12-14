@@ -488,6 +488,11 @@ impl FnCx<'_, '_> {
         self.max_depth = self.max_depth.max(self.depth);
         self.pc()?;
         self.code.push(inst);
+        // Initializers and direct field access can run without a compose export.
+        if matches!(inst.op, Op::LocalCompLoadField | Op::LocalCompStoreField) {
+            let access = &mut self.m.module.row_access;
+            *access = access.union(mirvm::format::CapabilityMask::UI_TREE);
+        }
         if matches!(inst.op, Op::Jump | Op::Ret | Op::Trap) {
             self.reachable = false;
         }
@@ -1633,7 +1638,7 @@ impl FnCx<'_, '_> {
                 let id = self.query_operand(*comp)?;
                 self.emit(Inst::new(Op::HasComponent, 0, id), 1, 1)
             }
-            ExprKind::Command { op, args } => self.command(*op, args),
+            ExprKind::Command { op, args, .. } => self.command(*op, args),
             ExprKind::Ui(_) => Err("`ui!` is only the body of a `#[compose]`".into()),
             ExprKind::ModuleEvent(adt) => {
                 self.one_slot_fields(*adt, "event")?;

@@ -668,6 +668,11 @@ impl FnCx<'_, '_> {
                             CommandOp::Insert(comp)
                         },
                         args: vec![entity, value],
+                        requirements: if emit {
+                            Vec::new()
+                        } else {
+                            self.command_requirements(comp)
+                        },
                     },
                     Ty::Unit,
                     span,
@@ -692,6 +697,7 @@ impl FnCx<'_, '_> {
             ExprKind::Command {
                 op,
                 args: vec![entity],
+                requirements: Vec::new(),
             },
             Ty::Unit,
             span,

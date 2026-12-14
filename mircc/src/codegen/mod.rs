@@ -128,11 +128,12 @@ pub struct CodegenModule {
     /// Blueprints of typed `#[compose]` functions; their ops index
     /// [`Self::functions`] and `MountBlueprint` indexes this table.
     pub blueprints: Vec<Vec<mirvm::format::BlueprintOp>>,
+    /// Only components reachable from a deferred insertion need runtime rules.
+    pub component_requirements: Vec<(u16, mirvm::format::ComponentRequirement)>,
     /// Views of typed `#[view]` functions for Section 20.
     pub views: Vec<CodegenView>,
-    /// World access native calls need beyond their imports' own: a query
-    /// row passed as a `&self` / `&mut self` receiver is read or changed
-    /// in the World.
+    /// World access required by emitted instructions and query receivers
+    /// beyond the capabilities of the imported native calls.
     pub row_access: mirvm::format::CapabilityMask,
 }
 
@@ -271,7 +272,8 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         Vec::new()
     };
     inits.sort_by_key(|&(_, new)| new);
-    let order = reachable_fns(program, &models, &inits);
+    let mut requirements = Vec::new();
+    let order = reachable_fns(program, &models, &inits, &mut requirements);
     let mut fn_index = vec![None; program.fns.len()];
     for (i, id) in order.iter().enumerate() {
         match u16::try_from(i) {
@@ -327,6 +329,11 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
             Ok(ops) => cx.module.blueprints[k] = ops,
             Err(e) => errors.push(format!("{}: {e}", program.func(id).name)),
         }
+    }
+    if errors.is_empty()
+        && let Err(error) = func::compose::command_requirements(&mut cx, &requirements)
+    {
+        errors.push(error);
     }
     if role_abi && errors.is_empty() {
         cx.module.role_entry = cx.module.fn_index.clone();
@@ -967,10 +974,11 @@ fn model_new(program: &Program, adt: DefId) -> Option<FnId> {
     })
 }
 
-fn reachable_fns(
-    program: &Program,
+fn reachable_fns<'p>(
+    program: &'p Program,
     models: &HashMap<DefId, ModelSlots>,
     inits: &[(DefId, FnId)],
+    command_defaults: &mut Vec<(FnId, &'p miril::thir::CommandRequirement)>,
 ) -> Vec<FnId> {
     let mut seen = vec![false; program.fns.len()];
     // Associated functions of a laid-out model (its `new`) build the model
@@ -999,6 +1007,9 @@ fn reachable_fns(
                 ..
             }
             | ExprKind::FnPtr(f) => found.push(*f),
+            ExprKind::Command { requirements, .. } => {
+                command_defaults.extend(requirements.iter().map(|rule| (id, rule)));
+            }
             ExprKind::Const(def) | ExprKind::Static(def) => {
                 if let Some(c) = program.konst(*def) {
                     const_fn_ptrs(&c.value, &mut found);
@@ -1031,9 +1042,9 @@ fn const_fn_ptrs(v: &ConstValue, out: &mut Vec<FnId>) {
 }
 
 /// Visit `e` and every expression nested in it (pre-order).
-pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+pub(crate) fn walk_expr<'p>(e: &'p Expr, f: &mut dyn FnMut(&'p Expr)) {
     f(e);
-    let mut go = |x: &Expr| walk_expr(x, f);
+    let mut go = |x: &'p Expr| walk_expr(x, f);
     match &e.kind {
         ExprKind::Lit(_)
         | ExprKind::Local(_)
@@ -1084,9 +1095,14 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         }
         ExprKind::Adt { fields: xs, .. }
         | ExprKind::Tuple(xs)
-        | ExprKind::Command { args: xs, .. }
         | ExprKind::Array(xs)
         | ExprKind::VecLit(xs) => xs.iter().for_each(go),
+        ExprKind::Command {
+            args, requirements, ..
+        } => {
+            args.iter().for_each(&mut go);
+            requirements.iter().for_each(|r| go(&r.default));
+        }
         ExprKind::LangVariant { value, .. } => value.iter().for_each(|x| go(x)),
         ExprKind::Block(b) => {
             for s in &b.stmts {
@@ -1468,6 +1484,11 @@ impl CodegenModule {
                 uses.push((index, span));
             }
         }
+        for &(source, mut rule) in &self.component_requirements {
+            rule.target = relocate_query(rule.target, &imports)?;
+            rule.init_fn_idx = fn_of(rule.init_fn_idx)?;
+            builder.add_component_requirement(source, rule);
+        }
         // Added in order, so blueprint `k` lands at `bp_base + k`.
         let bp_base = builder.next_blueprint();
         let blueprints = self
@@ -1493,12 +1514,8 @@ impl CodegenModule {
                     Op::CallN | Op::PushFn => inst.imm = fn_of(inst.imm)?,
                     Op::NativeCall => inst.imm = imports[usize::from(inst.imm)],
                     Op::MountBlueprint => inst.imm = blueprints[usize::from(inst.imm)],
-                    Op::QueryOpen | Op::QueryWith | Op::QueryWithout | Op::HasComponent
-                        if inst.imm & mirui_schema::ecs::NATIVE_COMP_BIT != 0
-                            && inst.imm & mirui_schema::ecs::BUILTIN_COMP_BIT == 0 =>
-                    {
-                        let idx = usize::from(inst.imm & !mirui_schema::ecs::NATIVE_COMP_BIT);
-                        inst.imm = mirui_schema::ecs::NATIVE_COMP_BIT | imports[idx];
+                    Op::QueryOpen | Op::QueryWith | Op::QueryWithout | Op::HasComponent => {
+                        inst.imm = relocate_query(inst.imm, &imports)?;
                     }
                     _ => {}
                 }
@@ -1588,4 +1605,17 @@ impl CodegenModule {
             }
         })
     }
+}
+
+fn relocate_query(operand: u16, imports: &[u16]) -> Result<u16, String> {
+    use mirui_schema::ecs::{BUILTIN_COMP_BIT, NATIVE_COMP_BIT};
+    if operand & NATIVE_COMP_BIT == 0 || operand & BUILTIN_COMP_BIT != 0 {
+        return Ok(operand);
+    }
+    let index = usize::from(operand & !NATIVE_COMP_BIT);
+    let import = *imports.get(index).ok_or("missing native component query")?;
+    if import >= NATIVE_COMP_BIT {
+        return Err("too many native imports for a query operand".into());
+    }
+    Ok(NATIVE_COMP_BIT | import)
 }

@@ -17,7 +17,7 @@ use super::{
     ModuleId, VmComponentInstance, VmFieldStorage, VmRuntime, remap_local_component_value,
 };
 use crate::error::VmError;
-use crate::format::ModuleView;
+use crate::format::{ComponentView, ModuleView};
 use crate::val::{Val, ValTag};
 
 /// Owned field values detached by a local component despawn hook while
@@ -213,13 +213,12 @@ pub(super) fn attach_local_component(
     world: &mut World,
     entity: Entity,
     module_id: ModuleId,
-    view: ModuleView<'_>,
+    schema: ComponentView<'_>,
     type_id: u16,
 ) -> Result<Option<VmComponentInstance>, VmError> {
     if !world.is_alive(entity) {
         return Err(VmError::InvalidEntity);
     }
-    let schema = view.get_component(type_id).ok_or(VmError::TypeMismatch)?;
     let key = key_of(world, module_id, type_id).ok_or(VmError::TypeMismatch)?;
     let instance = VmComponentInstance {
         module_id,

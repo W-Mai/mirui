@@ -931,6 +931,13 @@ fn component_fn(
 ) -> R<u16> {
     let name = format!("{}#component", m.program().func(id).name);
     let mut cx = FnCx::compose_value(m, id, 1)?;
+    store_component(&mut cx, adt, type_id, value)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    push(m, f)
+}
+
+fn store_component(cx: &mut FnCx<'_, '_>, adt: miril::hir::DefId, type_id: u16, value: &Expr) -> R {
     let n = u16::from(cx.one_slot_fields(adt, "component")?);
     cx.expr_n(value, n)?;
     let temp = cx.alloc_temp(n)?;
@@ -941,8 +948,67 @@ fn component_fn(
         let field = u8::try_from(j).map_err(|_| "component field index")?;
         cx.emit(Inst::new(Op::LocalCompStoreField, field, type_id), 2, 0)?;
     }
+    Ok(())
+}
+
+/// Deferred commands are allowed to target existing widgets. Keep a direct
+/// rule per edge, but share each closed initializer across the whole module.
+pub(in crate::codegen) fn command_requirements(
+    m: &mut ModCx<'_>,
+    rules: &[(FnId, &miril::thir::CommandRequirement)],
+) -> R {
+    use std::collections::{HashMap, HashSet, hash_map::Entry};
+    let mut compiled = HashMap::new();
+    let mut edges = HashSet::new();
+    for &(id, rule) in rules {
+        if !edges.insert((rule.source, rule.target)) {
+            continue;
+        }
+        let source = m.component_id(rule.source)?;
+        let target = m.query_comp_operand(rule.target, rule.default.span)?;
+        let init_fn_idx = match compiled.entry(rule.target) {
+            Entry::Occupied(e) => *e.get(),
+            Entry::Vacant(e) => *e.insert(command_default(m, id, rule)?),
+        };
+        m.module.component_requirements.push((
+            source,
+            mirvm::format::ComponentRequirement {
+                target,
+                init_fn_idx,
+            },
+        ));
+    }
+    Ok(())
+}
+
+fn command_default(m: &mut ModCx<'_>, id: FnId, rule: &miril::thir::CommandRequirement) -> R<u16> {
+    use miril::thir::CompRef;
+    let value = &rule.default;
+    let mut cx = FnCx::bare(m, 1, 0);
+    let name = match rule.target {
+        CompRef::Local(adt) => {
+            let type_id = cx.m.component_id(adt)?;
+            store_component(&mut cx, adt, type_id, value)?;
+            cx.m.adt_name(adt).to_string()
+        }
+        CompRef::Native(c) => {
+            let n = cx.slots(&value.ty)?;
+            let args = n.checked_add(1).ok_or("native component is too large")?;
+            cx.load_local(0, 1)?;
+            cx.expr_n(value, n)?;
+            let import = cx.m.import(
+                c.namespace,
+                c.id + c.desc.attach_offset(),
+                args,
+                0,
+                value.span,
+            )?;
+            cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 0)?;
+            format!("{}::{}", c.namespace, c.desc.name)
+        }
+    };
     cx.ret()?;
-    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    let f = cx.finish(format!("{name}#required"), id, SCOPED_STRINGS, 1)?;
     push(m, f)
 }
 

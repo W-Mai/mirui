@@ -64,6 +64,13 @@ pub fn with_widget_requirements<R>(world: &mut World, build: impl FnOnce(&mut Wo
     no_panic = "World::insert skips a dead entity, and the check rejects an id bound to another entity before IdMap::insert asserts it"
 )]
 pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
+    complete_requirements(world, entity);
+    super::construction::finish_widget_static(world, parent, entity);
+}
+
+/// Complete only the pending data, including on an already mounted entity.
+#[doc(hidden)]
+pub fn complete_requirements(world: &mut World, entity: Entity) {
     world.with_resource_box::<PendingRequirements, _>(|pending, world| {
         pending.0.retain(|&(target, complete)| {
             if target != entity {
@@ -73,7 +80,6 @@ pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
             false
         });
     });
-    super::construction::finish_widget_static(world, parent, entity);
 }
 
 // A fresh allocation and an entity lookup have the same wire type. Only

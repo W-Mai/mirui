@@ -1360,7 +1360,91 @@ impl VmRuntime {
         result
     }
 
+    // Each level borrows the next edge from the module. Only a newly
+    // installed local opens another level. Already present data stops cycles.
+    #[inline(never)]
+    fn complete_local_insert<'a>(
+        &mut self,
+        world: &mut World,
+        module: ModuleId,
+        entity: Entity,
+        view: &ModuleView<'a>,
+        source: ComponentView<'a>,
+        fuel: &mut u32,
+    ) -> Result<(), VmError> {
+        let mut path: [Option<_>; MAX_CALL_DEPTH] = core::array::from_fn(|_| None);
+        let mut depth = 0;
+        let mut edges = source.requirements();
+        let ctx = ExecContext {
+            self_entity: Some(entity),
+            ..Default::default()
+        };
+        loop {
+            let Some(rule) = edges.next() else {
+                if depth == 0 {
+                    return Ok(());
+                }
+                depth -= 1;
+                edges = path[depth].take().ok_or(VmError::StackOverflow)?;
+                continue;
+            };
+            *fuel = fuel.checked_sub(1).ok_or(VmError::OutOfFuel)?;
+            let local = if rule.target & mirui_schema::ecs::NATIVE_COMP_BIT != 0 {
+                let ty =
+                    native_component(rule.target, module_natives(&self.component_types, module))
+                        .ok_or(VmError::TypeMismatch)?;
+                if world.has_type(entity, ty) {
+                    continue;
+                }
+                None
+            } else {
+                if local_component(world, entity, module, rule.target).is_some() {
+                    continue;
+                }
+                let schema = view
+                    .get_component(rule.target)
+                    .ok_or(VmError::TypeMismatch)?;
+                attach_local_component(world, entity, module, schema, rule.target)?;
+                Some(schema)
+            };
+            let result = mirui::api::__private::with_widget_requirements(world, |world| {
+                exec_function(
+                    self,
+                    world,
+                    module,
+                    rule.init_fn_idx,
+                    &[Val::from_entity(entity)],
+                    &ctx,
+                    fuel,
+                    depth,
+                )?;
+                if local.is_none() {
+                    mirui::api::__private::complete_requirements(world, entity);
+                }
+                Ok::<_, VmError>(())
+            });
+            if let Err(error) = result {
+                if local.is_some()
+                    && let Some(removed) =
+                        remove_local_component(world, entity, module, rule.target)
+                {
+                    self.drop_local_component_fields(&removed);
+                }
+                return Err(error);
+            }
+            if let Some(schema) = local
+                && schema.has_requirements()
+            {
+                *path.get_mut(depth).ok_or(VmError::StackOverflow)? = Some(edges);
+                depth += 1;
+                edges = schema.requirements();
+            }
+        }
+    }
+
     fn apply_staged_commands(&mut self, world: &mut World) -> Result<(), VmError> {
+        // All defaults committed by this batch share a single execution budget.
+        let mut fuel = self.fuel_budget;
         for index in 0..self.staged_commands.len() {
             let command = self.staged_commands[index];
             self.native_commands
@@ -1408,9 +1492,10 @@ impl VmRuntime {
                             self.staged_values[start + i] = Val::string_slot(slot?);
                         }
                     }
+                    let schema = view.get_component(type_id).ok_or(VmError::TypeMismatch)?;
                     if local_component(world, entity, module, type_id).is_none()
                         && let Some(prev) =
-                            attach_local_component(world, entity, module, view, type_id)?
+                            attach_local_component(world, entity, module, schema, type_id)?
                     {
                         self.drop_local_component_fields(&prev);
                     }
@@ -1449,6 +1534,11 @@ impl VmRuntime {
                     }
                     for old in old_spilled {
                         self.drop_value(module, old);
+                    }
+                    if schema.has_requirements() {
+                        self.complete_local_insert(
+                            world, module, entity, &view, schema, &mut fuel,
+                        )?;
                     }
                 }
                 DeferredKind::RemoveLocal(type_id) => {
@@ -3175,7 +3265,8 @@ impl VmRuntime {
                 .module
                 .clone();
             let view = owned.view().ok_or(VmError::ModuleNotFound)?;
-            if let Some(prev) = attach_local_component(world, entity, module_id, view, type_id)? {
+            let schema = view.get_component(type_id).ok_or(VmError::TypeMismatch)?;
+            if let Some(prev) = attach_local_component(world, entity, module_id, schema, type_id)? {
                 rt.drop_local_component_fields(&prev);
             }
             Ok(())
@@ -5008,7 +5099,11 @@ impl VmRuntime {
         fuel: &mut u32,
     ) -> Result<(), VmError> {
         let module_id = st.module_id;
-        if let Some(prev) = attach_local_component(world, current, module_id, st.view, type_id)? {
+        let schema = st
+            .view
+            .get_component(type_id)
+            .ok_or(VmError::TypeMismatch)?;
+        if let Some(prev) = attach_local_component(world, current, module_id, schema, type_id)? {
             self.drop_local_component_fields(&prev);
         }
         if init_fn_idx != u16::MAX {

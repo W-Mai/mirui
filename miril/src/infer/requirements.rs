@@ -100,6 +100,51 @@ impl Cx<'_> {
 }
 
 impl FnCx<'_, '_> {
+    // Retain direct edges for a dynamic insertion. A present intermediate
+    // component stops that branch, so flattening all the targets is incorrect.
+    pub(super) fn command_requirements(
+        &mut self,
+        root: DefId,
+    ) -> Vec<crate::thir::CommandRequirement> {
+        if !self.cx.requirements.contains_key(&root) {
+            return Vec::new();
+        }
+        let mut queue = vec![root];
+        let mut index = 0;
+        let mut rules = Vec::new();
+        while index < queue.len() {
+            let source = queue[index];
+            index += 1;
+            let Some(deps) = self.cx.requirements.get(&source) else {
+                continue;
+            };
+            if deps.len() > usize::from(u8::MAX) {
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    self.cx.def(source).span,
+                    "a deferred insertion supports at most 255 direct requirements",
+                );
+                continue;
+            }
+            for i in 0..deps.len() {
+                let (target, span) = self.cx.requirements[&source][i];
+                if let CompRef::Local(id) = target
+                    && !queue.contains(&id)
+                {
+                    queue.push(id);
+                }
+                if let Some(default) = self.default_of(&self.component_ty(target), span) {
+                    rules.push(crate::thir::CommandRequirement {
+                        source,
+                        target,
+                        default,
+                    });
+                }
+            }
+        }
+        rules
+    }
+
     pub(super) fn complete_components(
         &mut self,
         components: &mut Vec<(DefId, Expr)>,

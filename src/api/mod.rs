@@ -178,7 +178,7 @@ pub mod __private {
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};
     pub use crate::input::event::contract::{Event, EventSource};
-    pub use crate::ui::widget_steps::with_widget_requirements;
+    pub use crate::ui::widget_steps::{complete_requirements, with_widget_requirements};
     pub use ::core::any::Any;
     pub use ::core::result::Result::{self, Err, Ok};
     pub use mirui_schema::prop::PropertyEffectRole;

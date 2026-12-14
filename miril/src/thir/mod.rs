@@ -285,6 +285,8 @@ pub enum ExprKind {
     Command {
         op: CommandOp,
         args: Vec<Expr>,
+        /// Initializers are separate from the arguments evaluated at staging.
+        requirements: Vec<CommandRequirement>,
     },
     /// The `ui!` tree a `#[compose]` builds under the parent it is mounted
     /// on.
@@ -655,6 +657,15 @@ impl UiTree {
         go(&mut self.nodes, &mut out);
         out
     }
+}
+
+/// A direct dependency reached from a deferred local insertion. The
+/// default is a closed, zero-argument call evaluated only on commit.
+#[derive(Clone, Debug)]
+pub struct CommandRequirement {
+    pub source: DefId,
+    pub target: CompRef,
+    pub default: Expr,
 }
 
 /// What a `commands!` call stages.
