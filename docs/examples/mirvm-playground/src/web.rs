@@ -1,6 +1,8 @@
+use crate::preflight::Drawing;
 use mirui::render::ProjectiveFallback;
 use mirui::render::web_canvas::WebCanvasRendererFactory;
 use mirui::surface::web_canvas::WebCanvasSurface;
+use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -18,6 +20,7 @@ fn now_ms() -> f64 {
 pub struct MirvmPlayground {
     host: PlaygroundHost<WebCanvasSurface, WebCanvasRendererFactory>,
     last_tick_ms: Option<f64>,
+    drawing: Rc<RefCell<Drawing>>,
 }
 
 #[wasm_bindgen]
@@ -25,7 +28,10 @@ impl MirvmPlayground {
     #[wasm_bindgen(constructor)]
     pub fn new(canvas: HtmlCanvasElement, dark: bool) -> Result<Self, JsError> {
         let surface = WebCanvasSurface::new(canvas);
+        let drawing = Rc::new(RefCell::new(Drawing::new()));
+        let capture = Rc::clone(&drawing);
         let factory = WebCanvasRendererFactory::new()
+            .with_draw_observer(move |draw| capture.borrow_mut().observe(draw.geometry_feature()))
             .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
         let mut host =
             PlaygroundHost::new(surface, factory, dark).map_err(|err| JsError::new(&err))?;
@@ -35,6 +41,7 @@ impl MirvmPlayground {
         Ok(Self {
             host,
             last_tick_ms: None,
+            drawing,
         })
     }
 
@@ -47,12 +54,19 @@ impl MirvmPlayground {
         crate::check_device_json(mirx, manifest, limit)
     }
 
+    /// Each caller keeps its own revision. Reading the report for one
+    /// transfer cannot consume it for another. Unchanged frames allocate nothing.
+    pub fn drawing_features_since(&self, revision: u32) -> Option<String> {
+        self.drawing.borrow().snapshot_since(revision)
+    }
+
     pub fn initial_report_json(&self) -> String {
         self.host.initial_report().to_json()
     }
 
     pub fn compile_and_reload(&mut self, source: &str, bundle_theme: &str) -> String {
         let t0 = now_ms();
+        self.drawing.borrow_mut().reset();
         let mut report =
             self.host
                 .compile_and_reload(source, BundleTheme::parse(bundle_theme), 0.0);
@@ -71,6 +85,7 @@ impl MirvmPlayground {
                 return report.to_json();
             }
         };
+        self.drawing.borrow_mut().reset();
         let mut report =
             self.host
                 .compile_and_reload_project(&files, BundleTheme::parse(bundle_theme), 0.0);
@@ -80,6 +95,10 @@ impl MirvmPlayground {
     }
 
     pub fn select_preview(&mut self, index: usize) -> bool {
+        if index >= self.host.initial_report().previews.len() {
+            return false;
+        }
+        self.drawing.borrow_mut().reset();
         let ok = self.host.select_preview(index);
         let _ = self.host.app.prepare_text_layout();
         ok

@@ -33,6 +33,7 @@ function fixture() {
           if (opts.beforeBegin()) session.transfers.push({ bytes, opts });
         },
         selectPreview: (i) => session.selections.push(i),
+        queryLayout() {},
       };
       sessions.push(session);
       return session;
@@ -200,54 +201,111 @@ test('a missing layout preserves device preflight and clears its own warning on 
   await store.disconnect();
 });
 
-test('an uncertain projection requires a single explicit attempt bound to this device and build', async () => {
+function previewDrawing(...initial) {
+  let revision = 1, features = initial;
+  return {
+    draw(...next) {
+      revision++;
+      features = next;
+    },
+    drawingSince(known) {
+      if (known !== revision) return JSON.stringify({ revision, features });
+    },
+  };
+}
+
+test('drawing checks follow actual submissions, not module imports, across previews and devices', async () => {
   const { store, sessions, submit } = fixture();
-  const issues = [{ kind: 'projection', namespace: 'mirui', import: 2, local_id: 10 }];
-  const check = (bytes, manifest, limit) => JSON.stringify({
-    bytes: bytes.length, limit, projective: manifest[0] === 2, status: manifest[0] === 2 ? 'ready' : 'review',
-    issues: manifest[0] === 2 ? [] : issues,
-  });
-  submit(1, { checkDevice: check });
+  const { draw, drawingSince } = previewDrawing('Paint');
+  let checks = 0;
+  const check = (bytes, manifest, limit) => {
+    checks++;
+    return JSON.stringify({ status: 'ready', issues: [], bytes: bytes.length, limit,
+      drawing: { Paint: true, Warp: manifest[0] === 2, Other: null } });
+  };
   await store.connect();
-  const [s] = sessions;
-  s.emit(handshake);
-  s.queries[0].resolve(Uint8Array.of(1));
+  const [device] = sessions;
+  device.emit(handshake);
+  device.queries[0].resolve(Uint8Array.of(1));
+  submit(1, { checkDevice: check, drawingSince });
   await wait(80);
-  assert.equal(store.preflight.value.status, 'review');
-  assert.equal(s.transfers.length, 0);
+  assert.equal(device.transfers.length, 1);
+  device.emit({ type: 'module_status', ok: true });
+  const before = checks;
+  for (let i=0; i<50; i++) store.updateDrawing();
+  assert.equal(checks, before);
+
+  draw('Paint', 'Warp');
+  store.selectPreview(1);
+  assert.equal(store.preflight.value.status, 'blocked');
+  assert.deepEqual(store.preflight.value.issues, [{ kind: 'drawing', feature: 'Warp', available: false }]);
+  assert.deepEqual(device.selections, []);
   store.tryUnverified();
-  await wait(30);
-  assert.equal(s.transfers.length, 1);
-  const { opts } = s.transfers[0];
-  submit(2, { checkDevice: check });
-  assert.equal(opts.beforeBegin(), false);
-  await wait(80);
-  assert.equal(s.transfers.length, 1);
-  store.tryUnverified();
-  s.emit(handshake);
-  s.queries[1].resolve(Uint8Array.of(2));
+  await wait(25);
+  assert.equal(device.transfers.length, 1);
+  draw('Paint');
+  store.selectPreview(0);
+  assert.deepEqual(device.selections, [0]);
+  draw('Paint', 'Other');
+  store.updateDrawing();
+  assert.equal(store.preflight.value.issues[0].available, null);
+  draw('Warp');
+  store.updateDrawing();
+  assert.equal(store.preflight.value.status, 'blocked');
+
+  device.emit(handshake);
+  device.queries[1].resolve(Uint8Array.of(2));
   await wait(85);
   assert.equal(store.preflight.value.status, 'ready');
-  assert.equal(s.transfers.length, 2);
-  assert.equal(s.transfers[1].bytes[0], 2);
+  assert.equal(device.transfers.length, 2);
   store.disconnect();
 });
 
-test('a projection review cannot waive a missing call or override a failed size check', async () => {
-  const { store, sessions, submit } = fixture();
-  const check = (bytes, _manifest, limit) => JSON.stringify({
-    bytes: bytes.length, limit, status: 'review', projective: false,
-    issues: [{kind: 'projection'}, {kind: 'call'}],
-  });
-  submit(1, { checkDevice: check });
+test('a newly observed incompatibility cancels pending transmission without compiling again', async () => {
+  const {store, sessions, submit} = fixture();
   await store.connect();
-  const [s] = sessions;
-  s.emit(handshake);
-  s.queries[0].resolve(Uint8Array.of(1));
-  await wait(20);
-  assert.equal(store.preflight.value.status, 'unknown');
-  store.tryUnverified();
-  await wait(25);
-  assert.equal(s.transfers.length, 0);
+  const [device] = sessions;
+  device.emit(handshake);
+  device.queries[0].resolve(Uint8Array.of(1));
+  await wait(0);
+  const { draw, drawingSince } = previewDrawing();
+  const check = (bytes, _, limit) => JSON.stringify({
+    status: 'ready', issues: [], bytes: bytes.length, limit, drawing: {Depth: false},
+  });
+  submit(1, { drawingSince, checkDevice: check });
+  draw('Depth');
+  await wait(50);
+  assert.equal(device.transfers.length, 0);
+  assert.equal(store.preflight.value.status, 'blocked');
+  draw();
+  store.selectPreview(2);
+  await wait(80);
+  assert.equal(device.transfers.length, 1);
+  assert.equal(device.transfers[0].opts.previewIdx, 2);
+  store.disconnect();
+});
+
+test('submitting the same snapshot twice cannot consume a drawing requirement', async () => {
+  const { store, sessions, submit } = fixture();
+  await store.connect();
+  const [device] = sessions;
+  device.emit(handshake);
+  device.queries[0].resolve(Uint8Array.of(1));
+  await wait(0);
+  const { drawingSince } = previewDrawing('Layers');
+  const checkDevice = (bytes, _, limit) => JSON.stringify({
+    status: 'ready', issues: [], bytes: bytes.length, limit, drawing: { Layers: false },
+  });
+  submit(1, { drawingSince, checkDevice });
+  submit(1, { drawingSince, checkDevice });
+  await wait(80);
+  assert.equal(store.preflight.value.status, 'blocked');
+  assert.equal(device.transfers.length, 0);
+  for (const empty of [undefined, '{}', '{"revision":1,"features":[null]}']) {
+    submit(1, { drawingSince: () => empty, checkDevice });
+    assert.equal(store.preflight.value.status, 'unknown');
+  }
+  await wait(40);
+  assert.equal(device.transfers.length, 0);
   store.disconnect();
 });

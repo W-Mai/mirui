@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceDiagnostics, deviceSummary, diagnosticTone, editorOffset } from './diagnostics.js';
+import { deviceDiagnostics, deviceSummary, editorOffset } from './diagnostics.js';
 
 const site = {
   file: 'panel.rs', line: 7, col: 5, end_line: 7, end_col: 11,
@@ -46,26 +46,11 @@ test('source columns count scalars while editor positions count UTF-16 units', (
   assert.equal(editorOffset(line, 300), line.length);
 });
 
-test('projection review warns only at unambiguous writes and distinguishes an unknown renderer', () => {
-  const issue = { kind: 'projection', namespace: 'mirui', import: 4, local_id: 1854, mixed: false };
-  const report = { status: 'review', issues: [issue], projective: false };
-  const list = deviceDiagnostics([site, { ...site, line: 5, import: 7 }], report, true);
-  assert.equal(list.length, 1);
-  assert.equal(list[0].severity, 'warning');
-  assert.match(list[0].message, /仿射/);
-  assert.match(deviceSummary(report, false), /affine/i);
-  report.projective = null;
-  assert.match(deviceSummary(report, true), /未报告/);
-  assert.match(deviceDiagnostics([site], report, false)[0].message, /not report/i);
-  issue.mixed = true;
-  assert.deepEqual(deviceDiagnostics([site], report, true), []);
-  assert.match(deviceSummary(report, true), /投影/);
-});
-
-test('file and status indicators reserve red for actual errors', () => {
-  assert.equal(diagnosticTone(undefined, 'rs'), 'rs');
-  assert.equal(diagnosticTone([]), '');
-  assert.equal(diagnosticTone([{ severity: 'warning' }]), 'warn');
-  assert.equal(diagnosticTone([{ severity: 'warning' }, { severity: 'error' }]), 'err');
-  assert.equal(diagnosticTone([{ code: 'UNKNOWN' }]), 'err');
+test('a render result uses the reported feature identifier without assigning a source location', () => {
+  for (const feature of ['Depth', 'StrokeStyle']) {
+    const report = {status: 'blocked', issues: [{kind: 'drawing', feature, available: false}]};
+    assert.ok(deviceSummary(report, true).includes(feature));
+    assert.ok(deviceSummary(report, false).includes(feature));
+    assert.deepEqual(deviceDiagnostics([site], report, true), []);
+  }
 });

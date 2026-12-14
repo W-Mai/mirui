@@ -398,6 +398,7 @@ export function createLiveLinkStore(providers, options = {}) {
     invalidateMirx: modules.invalidate,
     resumeMirx: modules.resume,
     pushMirx: modules.submit,
+    updateDrawing: modules.updateDrawing,
     selectPreview: modules.preview,
     setTheme,
     setColorToken,

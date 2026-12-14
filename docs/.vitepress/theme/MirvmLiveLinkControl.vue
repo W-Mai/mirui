@@ -21,7 +21,6 @@ const checkLabel = computed(() => deviceSummary(check.value, props.zh));
 const blocked = computed(() => ['blocked', 'too_large', 'invalid_module'].includes(check.value.status));
 const badge = computed(() => {
   if (blocked.value) return props.zh ? '已拦截' : 'Blocked';
-  if (check.value.status === 'review') return props.zh ? '需核对投影' : 'Check projection';
   if (check.value.status === 'ready') return props.zh ? '已核对' : 'Checked';
   if (check.value.status === 'pending') return props.zh ? '待编译' : 'Edited';
   if (['querying', 'connecting'].includes(check.value.status)) return props.zh ? '检查中' : 'Checking';
@@ -155,16 +154,9 @@ onBeforeUnmount(() => {
         <span v-for="api in check.apis?.filter(api => api.namespace !== 'lang')" :key="api.namespace">
           {{ api.namespace }} v{{ api.version }} · {{ api.count }} {{ zh ? '项调用' : 'calls' }}
         </span>
-        <span v-if="check.projective === false && check.status !== 'review'">
-          {{ zh ? '仅支持仿射绘制。动态绘制命令仍需在设备验证。' : 'Affine drawing only. Dynamic commands still require device validation.' }}
-        </span>
-        <span v-for="(issue, i) in check.status === 'blocked' ? check.issues.slice(1, 4) : []" :key="i">{{ nativeIssueText(issue, zh) }}</span>
+        <span v-for="(issue, i) in check.issues?.slice(1, 4)" :key="i">{{ nativeIssueText(issue, zh) }}</span>
         <span v-if="check.error">{{ check.error }}</span>
-        <button v-if="check.status === 'review' && store.syncEnabled.value"
-          type="button" class="mv-live-act" @click="store.tryUnverified()">
-          {{ zh ? '在设备上试运行一次' : 'Try once on device' }}
-        </button>
-        <button v-else-if="check.status === 'unsupported' && check.bytes && store.syncEnabled.value"
+        <button v-if="check.status === 'unsupported' && check.bytes && store.syncEnabled.value"
           type="button" class="mv-live-act" @click="store.tryUnverified()">
           {{ zh ? '仅校验大小并尝试发送一次' : 'Try once with only size checked' }}
         </button>

@@ -2,6 +2,11 @@ export function nativeIssueText(issue, zh) {
   const name = issue.namespace;
   const call = `${name}#${issue.local_id}`;
   switch (issue.kind) {
+    case 'drawing':
+      if (issue.available == null) {
+        return zh ? `设备未上报绘制能力 ${issue.feature}` : `Drawing capability not reported: ${issue.feature}`;
+      }
+      return zh ? `设备不支持绘制能力 ${issue.feature}` : `Unsupported drawing feature: ${issue.feature}`;
     case 'call':
       return zh ? `设备缺少原生调用 ${call}` : `Missing native call ${call}`;
     case 'component':
@@ -17,22 +22,11 @@ export function nativeIssueText(issue, zh) {
   }
 }
 
-function projectionWarning(report, zh) {
-  if (report.projective === false) {
-    return zh ? '设备仅支持仿射绘制。这里的 3D 变换可能需要投影。'
-      : 'This device supports affine drawing only. A 3D transform may need projection.';
-  }
-  return zh ? '设备未报告投影能力。这里的 3D 变换可能需要投影。'
-    : 'This device did not report projection support. A 3D transform may need projection.';
-}
-
 export function deviceSummary(report, zh) {
   const { status, issues = [], bytes, limit } = report;
   switch (status) {
     case 'ready':
-      return zh ? '包大小和原生调用检查通过' : 'Size and native calls checked';
-    case 'review':
-      return projectionWarning(report, zh) + (zh ? '自动发送已暂停。' : ' Automatic uploads paused.');
+      return zh ? '当前预览通过设备检查' : 'Device checks passed for this preview';
     case 'too_large':
       return zh ? `模块 ${bytes} B，超过设备上限 ${limit} B` : `Module is ${bytes} B, device limit is ${limit} B`;
     case 'blocked':
@@ -56,20 +50,14 @@ export function deviceSummary(report, zh) {
   }
 }
 
-export function diagnosticTone(list, fallback = '') {
-  if (!list?.length) return fallback;
-  return list.every(item => item.severity === 'warning') ? 'warn' : 'err';
-}
-
 // Only join errors with uses of the same emitted import. A dependency can
 // also fail without a call site, in which case the device panel reports it.
 export function deviceDiagnostics(sites, report, zh) {
-  const review = report?.status === 'review';
-  if ((!review && report?.status !== 'blocked') || !sites?.length) return [];
+  if (report?.status !== 'blocked' || !sites?.length) return [];
   const imports = new Map(), dependencies = new Map();
   for (const issue of report.issues) {
-    if (issue.kind === 'projection' && issue.mixed) continue;
-    if (issue.kind === 'call' || issue.kind === 'component' || issue.kind === 'projection') imports.set(issue.import, issue);
+    if (issue.kind === 'drawing') continue;
+    if (issue.kind === 'call' || issue.kind === 'component') imports.set(issue.import, issue);
     else dependencies.set(issue.namespace, issue);
   }
   const ranges = new Map();
@@ -86,10 +74,10 @@ export function deviceDiagnostics(sites, report, zh) {
       range = { file, line, col, end_line, end_col, messages: new Set() };
       ranges.set(key, range);
     }
-    range.messages.add(review ? projectionWarning(report, zh) : nativeIssueText(issue, zh));
+    range.messages.add(nativeIssueText(issue, zh));
   }
   return Array.from(ranges.values(), ({ messages, ...range }) => ({
-    ...range, severity: review ? 'warning' : 'error', code: 'DEVICE', message: [...messages].join('\n'),
+    ...range, severity: 'error', code: 'DEVICE', message: [...messages].join('\n'),
   }));
 }
 

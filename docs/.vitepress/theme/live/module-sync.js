@@ -24,7 +24,35 @@ export function createModuleSync(getSession, enabled) {
     result.value = { status: connected ? 'connecting' : 'offline' };
   }
 
-  function evaluate() {
+  function readDrawing() {
+    if (!artifact.drawingSince) return false;
+    const change = artifact.drawingSince(artifact.revision);
+    if (change == null && artifact.revision) return false;
+    const { revision, features } = JSON.parse(change);
+    if (!Number.isSafeInteger(revision) || revision <= 0 || !Array.isArray(features)
+      || !features.every(name => typeof name === 'string' && name.length > 0)) {
+      throw new Error('Invalid drawing report');
+    }
+    artifact.revision = revision;
+    artifact.features = features;
+    return true;
+  }
+
+  function compareDrawing(report) {
+    if (report.status !== 'ready' || !artifact.drawingSince) return report;
+    if (!report.drawing || typeof report.drawing !== 'object' || Array.isArray(report.drawing)) {
+      throw new Error('Invalid drawing capabilities');
+    }
+    const issues = [];
+    for (const feature of artifact.features) {
+      if (!Object.hasOwn(report.drawing, feature)) continue;
+      const available = report.drawing[feature];
+      if (available !== true) issues.push({ kind: 'drawing', feature, available });
+    }
+    return issues.length ? { ...report, status: 'blocked', issues } : report;
+  }
+
+  function evaluate(changesOnly = false) {
     if (!connection) return result.value;
     const { status, limit, manifest, error } = connection;
     if (!artifact) return { status: status === 'verified' ? 'pending' : status, limit, error };
@@ -32,14 +60,14 @@ export function createModuleSync(getSession, enabled) {
     if (bytes.length > limit) return { status: 'too_large', limit, bytes: bytes.length };
     if (status !== 'verified') return { status, limit, error, bytes: bytes.length };
     try {
+      if (changesOnly && !readDrawing()) return result.value;
       const report = JSON.parse(check(bytes, manifest, limit));
       if (report.bytes !== bytes.length || report.limit !== limit || !Array.isArray(report.issues)
-        || (report.status === 'ready' && report.issues.length)
-        || (report.status === 'review' && (!(report.projective === false || report.projective === null)
-          || !report.issues.length || !report.issues.every(issue => issue.kind === 'projection')))) {
+        || (report.status === 'ready' && report.issues.length)) {
         throw new Error('Invalid preflight result');
       }
-      return report;
+      if (!changesOnly) readDrawing();
+      return compareDrawing(report);
     } catch (err) {
       return { status: 'unknown', error: String(err?.message || err) };
     }
@@ -53,7 +81,7 @@ export function createModuleSync(getSession, enabled) {
     const device = connection;
     const expected = ticket;
     const allowed = (report) => report.status === 'ready'
-      || (manual && ['unsupported', 'review'].includes(report.status) && report.bytes <= report.limit);
+      || (manual && report.status === 'unsupported' && report.bytes <= report.limit);
     const valid = () => expected === ticket && device === connection && current === artifact
       && target === getSession() && enabled() && allowed(result.value);
     if (!current || !target || !device || !valid()) return;
@@ -117,21 +145,39 @@ export function createModuleSync(getSession, enabled) {
     result.value = evaluate();
   }
 
-  function submit(bytes, { previewIdx = 0, dark = true, themeId = '', force = false, checkDevice } = {}) {
+  function submit(bytes, { previewIdx = 0, dark = true, themeId = '', force = false, checkDevice, drawingSince } = {}) {
     invalidate();
     if (!bytes?.length) return;
     artifact = {
       bytes: new Uint8Array(bytes),
       check: checkDevice,
+      revision: 0,
+      features: [],
+      drawingSince,
       opts: { previewIdx, dark: Boolean(dark), themeId: themeId || 'studio', force: Boolean(force) },
     };
     schedule();
   }
 
+  function updateDrawing() {
+    if (!artifact || connection?.status !== 'verified') return;
+    const previous = result.value;
+    if (previous.status !== 'ready' && previous.status !== 'blocked') return;
+    const next = evaluate(true);
+    if (previous === next) return;
+    result.value = next;
+    if (next.status !== 'ready') cancel();
+    else if (previous.status === 'blocked' && loaded !== artifact) schedule();
+  }
+
   function preview(index) {
     if (!artifact) return;
     artifact.opts.previewIdx = index;
-    if (enabled() && loaded === artifact && connection) getSession()?.selectPreview(index);
+    updateDrawing();
+    const { status } = result.value;
+    if (enabled() && loaded === artifact && connection && (status === 'ready' || status === 'unsupported')) {
+      getSession()?.selectPreview(index);
+    }
   }
 
   function theme(dark, themeId) {
@@ -139,12 +185,12 @@ export function createModuleSync(getSession, enabled) {
   }
 
   return {
-    result, reset, welcome, invalidate, submit, preview, theme,
+    result, reset, welcome, invalidate, submit, preview, theme, updateDrawing,
     installed: () => { loaded = sent; },
     retry: () => connection ? welcome(connection.info) : getSession()?.reconnect(),
     resume: () => schedule(),
     tryUnverified: () => {
-      if (['unsupported', 'review'].includes(result.value.status)) schedule(true);
+      if (result.value.status === 'unsupported') schedule(true);
     },
   };
 }

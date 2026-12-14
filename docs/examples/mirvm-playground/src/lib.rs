@@ -1266,7 +1266,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 self.showing_fault = false;
                 self.app.step();
             }
-            let _ = self.app.render_dirty();
+            let _ = self.app.render();
             self.last_mirx = mirx_vec;
         } else if target_changed {
             self.remount_stage(&prev_target);
@@ -1345,7 +1345,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             self.remount_stage(&target);
         }
         self.app.step();
-        let _ = self.app.render_dirty();
+        let _ = self.app.render();
         true
     }
 

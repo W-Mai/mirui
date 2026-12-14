@@ -460,15 +460,16 @@ native call. They highlight the affected expressions where source locations
 are available and stop the transfer before sending the package. Switching
 devices rechecks the current build without recompiling it.
 
-When a module can write a non-identity `WidgetTransform3D`, check the drawing
-mode too. If the device supports only affine drawing or did not report its
-projection capabilities, automatic transfer pauses. The editor marks the
-write when it can identify the expression. A read or a direct assignment of
-`Transform3D::IDENTITY` alone does not trigger this warning.
+The editor compares draw requests submitted by the active preview with the
+device's reported drawing capabilities. Two previews in one package can both
+attach `WidgetTransform3D`. Only a preview that submits a projective draw
+triggers the corresponding check. If the device lacks that feature or reports
+its support as unknown, the device panel identifies the feature and the editor
+blocks that transfer or preview switch.
 
-**Try once on device** sends the current build once. A transform may depend
-on input or an animation, so test those states on the device. This action
-cannot override a size limit or a missing native call.
+Partial redraws add to the current record. Rebuilding or selecting a preview
+starts a fresh record from a full frame. Later interactions can exercise new
+paths, so the device checks draws as it executes them.
 
 | Question | Where to look |
 | --- | --- |
@@ -501,7 +502,7 @@ let module = check_package(&device, info.max_module_bytes, mirx)?;
 
 An unsupported query or a timeout leaves native support unverified. Discard
 the previous session's result and pause automatic transfers. The device
-still checks current heap space, assets, permissions and dynamic drawing commands.
+checks current heap space, assets and permissions at load time.
 
 For an editor, enable `Compiler::new().with_native_uses(true)`. Match the
 missing call's import index to `import` in `CompileOutput::native_uses`.
