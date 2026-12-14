@@ -243,7 +243,7 @@ impl TransferService {
             self.active_target = Some(target);
         }
         let _ = app.prepare_text_layout();
-        app.step();
+        app.update_tick();
         report.force_full_render = true;
         true
     }
@@ -310,7 +310,7 @@ impl TransferService {
                 }
                 let _ = VmRuntime::install_scheduler_exports(app, mid);
                 let _ = app.prepare_text_layout();
-                app.step();
+                app.update_tick();
                 report.force_full_render = true;
                 mirror.seed_model_cache(&app.world, Some(mid));
 
@@ -338,7 +338,7 @@ impl TransferService {
     ) -> Result<ModuleId, String> {
         if first_mount {
             mount_stage_shell(app, String::from(target));
-            app.step();
+            app.update_tick();
             self.pending_mirx.borrow_mut().take();
             return self
                 .sync_outcome
@@ -360,7 +360,7 @@ impl TransferService {
         }
         let res = match app.reload_module_token(token) {
             Ok(()) => {
-                app.step();
+                app.update_tick();
                 self.pending_mirx.borrow_mut().take();
                 self.sync_outcome
                     .borrow_mut()
@@ -374,7 +374,7 @@ impl TransferService {
         };
         if res.is_ok() && target_changed {
             mount_stage_shell(app, String::from(target));
-            app.step();
+            app.update_tick();
         }
         res
     }

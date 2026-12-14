@@ -216,6 +216,26 @@ impl WireMessage<'_> for Telemetry {
     }
 }
 
+/// A change in the device's actual render result. The header sequence
+/// identifies the Hello. The diagnostic is opaque and empty on recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderStatus<'a> {
+    pub error: &'a str,
+}
+
+impl<'a> WireMessage<'a> for RenderStatus<'a> {
+    const ID: u8 = 0x8b;
+
+    fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.str_u8(self.error, 255)
+    }
+
+    fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
+        let error = r.str_u8()?;
+        r.remaining().is_empty().then_some(Self { error })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Log<'a> {
     pub level: u8,

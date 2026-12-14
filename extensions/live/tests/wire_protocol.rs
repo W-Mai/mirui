@@ -765,3 +765,16 @@ fn rejected_queries_and_successful_reloads_retire_pending_layouts() {
         );
     }
 }
+
+#[test]
+fn render_status_preserves_utf8_and_rejects_truncated_or_padded_frames() {
+    use mirui_live::wire::RenderStatus;
+    let mut buf = [0; 64];
+    for error in ["", "例子", "BackendFailure"] {
+        let msg = RenderStatus { error };
+        let n = encode_message(3, &msg, &mut buf).unwrap();
+        assert_eq!(decode_message::<RenderStatus>(&buf[..n]), Some((3, msg)));
+        assert!(decode_message::<RenderStatus>(&buf[..n - 1]).is_none());
+        assert!(decode_message::<RenderStatus>(&buf[..=n]).is_none());
+    }
+}

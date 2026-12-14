@@ -31,6 +31,23 @@ the installed VM before changing the preview or theme. A missing or incompatible
 API returns a failed `ModuleStatus` with the namespace in its message.
 The current preview stays active, so the host can retry with a compatible module.
 
+## Rendering on the device
+
+Loading a module and presenting a frame have separate results. A preview can take
+a new drawing path after an input event. `LiveHost::tick` returns the outcome of
+the actual frame in `LivePollReport::step`. A skipped step has no outcome. Only
+successful presentations count towards the frame rate.
+
+After a handshake, `HostEvent::RenderStatus` reports a new drawing error and
+clears it on the next successful presentation. The diagnostic is display text.
+The host does not parse it to infer device capabilities. Idle steps, temporary
+surface unavailability and pending resources leave the last status intact.
+Reconnecting reports any active error again.
+
+On the wire, `RenderStatus` (0x8b) carries the sequence of the current `Hello`
+and one length-prefixed UTF-8 string with a one-byte length. An empty string
+indicates recovery. Ignore events for earlier sessions.
+
 The device linker also works without a compiler catalog. If the host needs
 name-based lookup through `ApiCatalog`, enable `native-catalog` on `mirvm`.
 Cargo combines build features across dependencies. Inspect the resolved

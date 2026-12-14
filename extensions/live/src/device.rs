@@ -100,6 +100,8 @@ pub struct LivePollReport {
     pub force_full_render: bool,
     pub transfer_active: bool,
     pub model_deltas_sent: u16,
+    /// The outcome when `tick` advanced the app. Transfers and pacing can skip a step.
+    pub step: Option<Result<mirui::app::StepOutcome, mirui::render::RenderError>>,
 }
 
 /// Device-side live hot-reload & bidirectional mirroring coordinator for `mirui::app::App`.
@@ -304,6 +306,11 @@ impl<L: LiveLink> LiveHost<L> {
                     }
                 }
             }
+            // A layout query must observe the new presentation. Leave
+            // following packets in the link until this redraw has run.
+            if report.force_full_render {
+                break;
+            }
         }
 
         if !self.transfer.is_active() {
@@ -328,7 +335,7 @@ impl<L: LiveLink> LiveHost<L> {
         now_ns: u64,
     ) -> LivePollReport {
         let now_ms = now_ns / 1_000_000;
-        let report = self.poll(app, now_ms);
+        let mut report = self.poll(app, now_ms);
 
         if !report.transfer_active
             && self
@@ -339,17 +346,18 @@ impl<L: LiveLink> LiveHost<L> {
             if let Some(clock) = app.world.resource_mut::<MonoClock>() {
                 clock.set_ns(sim_ns);
             }
-            let dirty = app.step();
             if report.force_full_render {
-                let _ = app.render();
-                self.session.on_frame_rendered();
-            } else if dirty {
-                let _ = app.render_dirty();
-                self.session.on_frame_rendered();
+                app.request_redraw();
             }
+            let result = app.try_step();
+            self.session.record_step(result);
+            report.step = Some(result);
         }
 
         let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, self.session.page_limit);
+        if !report.transfer_active {
+            self.session.emit_render_status(&mut tx);
+        }
         self.session.maybe_emit_telemetry(
             &mut tx,
             now_ms,

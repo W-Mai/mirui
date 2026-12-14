@@ -11,9 +11,10 @@ use super::events::{DeviceInfo, EventInbox, HostEvent};
 use super::uploader;
 use crate::wire::{
     DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, FrameHeader, Hello, LinkError, LiveLink, ModuleAbort,
-    PROTOCOL_VERSION, Ping, Pointer, PointerEventKind, QueryLayout, QueryModels, ResetColorTokens,
-    SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback, SetTheme, SetXray,
-    StatusCode, Welcome, WireMessage, WireVal, XrayFrame, XrayState, decode_header, encode_message,
+    PROTOCOL_VERSION, Ping, Pointer, PointerEventKind, QueryLayout, QueryModels, RenderStatus,
+    ResetColorTokens, SelectPreview, SetColorToken, SetLocale, SetModelField, SetPlayback,
+    SetTheme, SetXray, StatusCode, Welcome, WireMessage, WireVal, XrayFrame, XrayState,
+    decode_header, encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -166,6 +167,11 @@ impl<L: LiveLink> HostClient<L> {
                     };
                     if hdr.msg_id == Welcome::ID
                         && (self.hello_seq != Some(hdr.seq) || self.device_info.is_some())
+                    {
+                        continue;
+                    }
+                    if hdr.msg_id == RenderStatus::ID
+                        && (self.hello_seq != Some(hdr.seq) || self.device_info.is_none())
                     {
                         continue;
                     }

@@ -139,7 +139,7 @@ impl MirrorService {
                         },
                     };
                     app.send_input(ev);
-                    app.step();
+                    app.update_tick();
                     report.force_full_render = true;
                 }
                 true
@@ -164,7 +164,7 @@ impl MirrorService {
                         {
                             self.record_cached_field(msg.slot, msg.field_idx, val.to_bits());
                             let _ = app.prepare_text_layout();
-                            app.step();
+                            app.update_tick();
                             report.force_full_render = true;
                             StatusCode::Ok
                         }

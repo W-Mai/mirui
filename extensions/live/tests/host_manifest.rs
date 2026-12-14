@@ -241,3 +241,30 @@ fn invalid_snapshots_are_discarded_and_a_new_query_can_recover() {
         Err(HostError::Timeout(_))
     ));
 }
+
+#[test]
+fn renderer_diagnostics_belong_to_the_accepted_hello() {
+    use mirui_live::{host::HostEvent, wire::RenderStatus};
+
+    let mut client = HostClient::new(Link::default());
+    client.hello(WAIT).unwrap();
+    let first = client.link().hello;
+    client.hello(WAIT).unwrap();
+    let second = client.link().hello;
+    assert_ne!(first, second);
+    client.link_mut().emit(first, RenderStatus { error: "old" });
+    client
+        .link_mut()
+        .emit(second, RenderStatus { error: "current" });
+    client.link_mut().emit(second, RenderStatus { error: "" });
+    let mut events = Vec::new();
+    client.drain_events(&mut events).unwrap();
+    let states: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            HostEvent::RenderStatus { error } => Some(error.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states, [Some("current"), None]);
+}

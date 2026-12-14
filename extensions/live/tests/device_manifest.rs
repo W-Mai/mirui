@@ -277,3 +277,114 @@ fn stale_sessions_are_rejected_and_busy_pages_can_be_retried() {
         StatusCode::OutOfOrder
     );
 }
+
+#[test]
+fn live_frames_report_renderer_failure_and_recovery_only_when_the_result_changes() {
+    use mirui::render::{RenderError, RenderFeature};
+    use mirui::types::Transform3D;
+    use mirui::ui::widgets::WidgetTransform3D;
+
+    let (mut host, mut app) = setup();
+    app.factory = SwRendererFactory::affine();
+    let root = app.spawn_root().id();
+    let transform = |angle| {
+        WidgetTransform3D(Transform3D::rotate_y_perspective(
+            mirui::types::Fixed::from_int(angle),
+            120.into(),
+        ))
+    };
+    hello(&mut host, &mut app, 18, 64);
+    host.link_mut().response.clear();
+    let expected = RenderError::Unsupported(RenderFeature::ProjectiveGeometry);
+    app.world.insert(root, transform(10));
+    assert_eq!(app.render(), Err(expected));
+    app.world.insert(root, transform(12));
+    let tick = |host: &mut LiveHost<Link>, app: &mut TestApp, ms| {
+        host.link_mut().response.clear();
+        host.tick(app, ms * 1_000_000_u64).step
+    };
+    let status = |host: &LiveHost<Link>| {
+        let (session, msg) =
+            decode_message::<mirui_live::wire::RenderStatus>(&host.link().response).unwrap();
+        (session, msg.error.to_owned())
+    };
+
+    assert_eq!(tick(&mut host, &mut app, 20), Some(Err(expected)));
+    assert_eq!(status(&host), (18, format!("{expected:?}")));
+    app.world.insert(root, transform(15));
+    assert_eq!(tick(&mut host, &mut app, 40), Some(Err(expected)));
+    assert!(host.link().response.is_empty());
+
+    hello(&mut host, &mut app, 19, 64);
+    host.link_mut().busy = true;
+    tick(&mut host, &mut app, 41);
+    assert!(host.link().response.is_empty());
+    let count = tracking_allocator::tracked_allocations(|| {
+        assert_eq!(tick(&mut host, &mut app, 42), None);
+    });
+    assert_eq!(count, 0);
+    assert_eq!(status(&host), (19, format!("{expected:?}")));
+
+    app.world
+        .insert(root, WidgetTransform3D(Transform3D::IDENTITY));
+    assert_eq!(
+        tick(&mut host, &mut app, 60),
+        Some(Ok(mirui::app::StepOutcome::Presented))
+    );
+    assert_eq!(status(&host), (19, String::new()));
+    assert_eq!(
+        tick(&mut host, &mut app, 80),
+        Some(Ok(mirui::app::StepOutcome::Idle))
+    );
+    assert!(host.link().response.is_empty());
+    app.request_redraw();
+    assert_eq!(
+        tick(&mut host, &mut app, 100),
+        Some(Ok(mirui::app::StepOutcome::Presented))
+    );
+    assert!(host.link().response.is_empty());
+
+    assert_eq!(
+        tick(&mut host, &mut app, 1000),
+        Some(Ok(mirui::app::StepOutcome::Idle))
+    );
+    let (_, telemetry) =
+        decode_message::<mirui_live::wire::Telemetry>(&host.link().response).unwrap();
+    assert_eq!(telemetry.fps_x10, 20);
+}
+
+#[test]
+fn a_device_without_a_script_runtime_reports_the_draw_error_too() {
+    use mirui::types::Transform3D;
+    use mirui::ui::widgets::WidgetTransform3D;
+    use mirui_live::wire::RenderStatus;
+
+    let mut app = App::headless(32, 32);
+    app.factory = SwRendererFactory::affine();
+    let root = app.spawn_root().id();
+    app.world.insert(
+        root,
+        WidgetTransform3D(Transform3D::rotate_y_perspective(10.into(), 120.into())),
+    );
+    let mut host = LiveHost::new(Link {
+        response: Vec::with_capacity(300),
+        ..Default::default()
+    });
+    let response = request(
+        &mut host,
+        &mut app,
+        23,
+        Hello {
+            proto_version: PROTOCOL_VERSION,
+            max_frame: 64,
+            window_size: 1,
+        },
+    );
+    let (_, welcome) = decode_message::<Welcome>(response).unwrap();
+    assert!(!welcome.caps.contains(Caps::NATIVE_MANIFEST));
+    host.link_mut().response.clear();
+    let error = host.tick(&mut app, 20_000_000).step.unwrap().unwrap_err();
+    let (seq, status) = decode_message::<RenderStatus>(&host.link().response).unwrap();
+    assert_eq!(seq, 23);
+    assert_eq!(status.error, format!("{error:?}"));
+}

@@ -3,20 +3,25 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 
-use mirui::app::{App, RendererFactory};
+use mirui::app::{App, RendererFactory, StepOutcome};
+use mirui::render::RenderError;
 use mirui::surface::Surface;
+use mirui::ui::widgets::text::BoundedSliceWriter;
 
 use super::LiveLimits;
 use super::channel::DeviceTx;
 use crate::wire::{
     Caps, CapsManifest, FrameHeader, Hello, LiveLink, PROTOCOL_VERSION, Ping, Pong, QueryCaps,
-    SetPlayback, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
+    RenderStatus, SetPlayback, StatusCode, Telemetry, Welcome, WireMessage, WireReader,
+    encode_message,
 };
 
 pub(crate) type FreeHeapFn = Box<dyn Fn() -> usize>;
 
 pub(crate) struct SessionService {
-    manifest_session: Option<u16>,
+    hello_seq: Option<u16>,
+    render_error: Option<RenderError>,
+    render_status_pending: bool,
     pub(super) page_limit: u16,
     device_name: String,
     free_heap_fn: Option<FreeHeapFn>,
@@ -34,7 +39,9 @@ pub(crate) struct SessionService {
 impl SessionService {
     pub(crate) fn new() -> Self {
         Self {
-            manifest_session: None,
+            hello_seq: None,
+            render_error: None,
+            render_status_pending: false,
             page_limit: u16::MAX,
             device_name: String::from("mirui-device"),
             free_heap_fn: None,
@@ -89,8 +96,25 @@ impl SessionService {
         self.sim_clock_ns
     }
 
-    pub(crate) fn on_frame_rendered(&mut self) {
-        self.fps_frames = self.fps_frames.saturating_add(1);
+    pub(crate) fn record_step(&mut self, result: Result<StepOutcome, RenderError>) {
+        match result {
+            Ok(StepOutcome::Idle | StepOutcome::Quit) => return,
+            Ok(StepOutcome::Presented) => self.fps_frames = self.fps_frames.saturating_add(1),
+            Err(RenderError::SurfaceUnavailable | RenderError::ResourcePending) => return,
+            Err(_) => {}
+        }
+        if result.err() != self.render_error {
+            self.render_error = result.err();
+            self.render_status_pending = true;
+        }
+    }
+
+    pub(crate) fn emit_render_status<L: LiveLink>(&mut self, tx: &mut DeviceTx<'_, L>) {
+        if self.render_status_pending
+            && let Some(seq) = self.hello_seq
+        {
+            self.render_status_pending = send_render_status(tx, seq, self.render_error).is_err();
+        }
     }
 
     pub(crate) fn maybe_emit_telemetry<L: LiveLink>(
@@ -140,7 +164,7 @@ impl SessionService {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
             Hello::ID => {
-                self.manifest_session = None;
+                self.hello_seq = None;
                 if let Some(msg) = Hello::decode_body(&mut r) {
                     let (viewport_w, viewport_h) = app.viewport().logical_size();
                     let link_max = tx.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
@@ -151,12 +175,14 @@ impl SessionService {
                     let window_size = limits.window_size.min(msg.window_size.max(1)).max(1);
                     let mut caps = supported_caps();
                     self.page_limit = max_frame.min(msg.max_frame);
-                    if msg.proto_version == PROTOCOL_VERSION
-                        && usize::from(self.page_limit) > CapsManifest::HEADER
-                        && app.world.resource::<mirvm::VmRuntime>().is_some()
-                    {
-                        self.manifest_session = Some(hdr.seq);
-                        caps = caps.union(Caps::NATIVE_MANIFEST);
+                    if msg.proto_version == PROTOCOL_VERSION {
+                        self.hello_seq = Some(hdr.seq);
+                        self.render_status_pending = self.render_error.is_some();
+                        if usize::from(self.page_limit) > CapsManifest::HEADER
+                            && app.world.resource::<mirvm::VmRuntime>().is_some()
+                        {
+                            caps = caps.union(Caps::NATIVE_MANIFEST);
+                        }
                     }
                     tx.send(
                         hdr.seq,
@@ -179,7 +205,10 @@ impl SessionService {
             QueryCaps::ID => {
                 let result = (|| {
                     let query = QueryCaps::decode_body(&mut r).ok_or(StatusCode::InvalidPayload)?;
-                    let hello = self.manifest_session.ok_or(StatusCode::Unsupported)?;
+                    let hello = self.hello_seq.ok_or(StatusCode::Unsupported)?;
+                    if usize::from(self.page_limit) <= CapsManifest::HEADER {
+                        return Err(StatusCode::Unsupported);
+                    }
                     if query.hello_seq != hello {
                         return Err(StatusCode::OutOfOrder);
                     }
@@ -241,4 +270,36 @@ const fn supported_caps() -> Caps {
         .union(Caps::PLAYBACK)
         .union(Caps::LOCALE)
         .union(Caps::MULTI_TARGET)
+}
+
+// Only a transition needs formatting. Keep the scratch off the frame path
+// and fit the diagnostic inside the currently negotiated frame.
+#[cold]
+#[inline(never)]
+fn send_render_status<L: LiveLink>(
+    tx: &mut DeviceTx<'_, L>,
+    seq: u16,
+    error: Option<RenderError>,
+) -> Result<(), StatusCode> {
+    tx.send_encoded(|frame| {
+        let mut buffer = [0; 112];
+        let mut writer = BoundedSliceWriter::new(&mut buffer);
+        if let Some(error) = error {
+            use core::fmt::Write;
+            write!(writer, "{error:?}").map_err(|_| StatusCode::TooLarge)?;
+        }
+        let text = writer.as_str();
+        let end = text.floor_char_boundary(frame.len().saturating_sub(4));
+        if error.is_some() && end == 0 {
+            return Err(StatusCode::TooLarge);
+        }
+        encode_message(
+            seq,
+            &RenderStatus {
+                error: &text[..end],
+            },
+            frame,
+        )
+        .ok_or(StatusCode::TooLarge)
+    })
 }

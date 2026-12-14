@@ -94,7 +94,7 @@ impl AppearanceService {
                 if let Some(msg) = SetTheme::decode_body(&mut r) {
                     self.base_theme = None;
                     self.apply_theme(app, msg.dark, msg.theme);
-                    app.step();
+                    app.update_tick();
                     report.force_full_render = true;
                     tx.ack(hdr.seq, SetTheme::ID, StatusCode::Ok, u32::from(msg.dark));
                 }
@@ -121,7 +121,7 @@ impl AppearanceService {
                         }
                     }
                     app.with_theme(next);
-                    app.step();
+                    app.update_tick();
                     report.force_full_render = true;
                     tx.ack(hdr.seq, SetColorToken::ID, StatusCode::Ok, 0);
                 }
@@ -130,7 +130,7 @@ impl AppearanceService {
             ResetColorTokens::ID => {
                 if let Some(base) = self.base_theme.take() {
                     app.with_theme(base);
-                    app.step();
+                    app.update_tick();
                     report.force_full_render = true;
                 }
                 tx.ack(hdr.seq, ResetColorTokens::ID, StatusCode::Ok, 0);
@@ -140,7 +140,7 @@ impl AppearanceService {
                 if let Some(msg) = SetLocale::decode_body(&mut r) {
                     app.set_locale(Locale::from_tag(msg.tag).unwrap_or(Locale::EnUs));
                     let _ = app.prepare_text_layout();
-                    app.step();
+                    app.update_tick();
                     report.force_full_render = true;
                     tx.ack(hdr.seq, SetLocale::ID, StatusCode::Ok, 0);
                 }

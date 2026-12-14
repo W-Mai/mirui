@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 
 use crate::wire::{
     Ack, Caps, DeviceLayoutNode, DevicePointer, FrameHeader, LayoutSnapshot, Log, ModelDelta,
-    ModuleStatus, PointerEventKind, Pong, QueryLayout, StatusCode, Telemetry, Welcome, WireMessage,
-    WireReader, WireVal,
+    ModuleStatus, PointerEventKind, Pong, QueryLayout, RenderStatus, StatusCode, Telemetry,
+    Welcome, WireMessage, WireReader, WireVal,
 };
 
 /// Negotiated device capabilities returned by `Hello` / `Welcome`.
@@ -89,6 +89,10 @@ pub enum HostEvent {
         last_frame_us: u32,
         mirx_bytes: u32,
         xray_on: bool,
+    },
+    /// A renderer failure or recovery for the current device session.
+    RenderStatus {
+        error: Option<String>,
     },
     Log {
         level: u8,
@@ -207,6 +211,13 @@ impl EventInbox {
                     last_frame_us: m.last_frame_us,
                     mirx_bytes: m.mirx_bytes,
                     xray_on: m.xray_on,
+                });
+                None
+            }
+            RenderStatus::ID => {
+                let m = RenderStatus::decode_body(&mut r)?;
+                self.events.push_back(HostEvent::RenderStatus {
+                    error: (!m.error.is_empty()).then(|| m.error.to_string()),
                 });
                 None
             }

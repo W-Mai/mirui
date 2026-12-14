@@ -33,7 +33,7 @@ pub use mirror::{
 pub use module::{
     ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus, SelectPreview,
 };
-pub use session::{Ack, Hello, Log, Ping, Pong, SetPlayback, Telemetry, Welcome};
+pub use session::{Ack, Hello, Log, Ping, Pong, RenderStatus, SetPlayback, Telemetry, Welcome};
 pub use types::{
     Caps, DEFAULT_MAX_CHUNK, DEFAULT_MAX_ENCODED_FRAME, DEFAULT_MAX_FRAME, PROTOCOL_VERSION,
     PointerEventKind, StatusCode, WireVal,
