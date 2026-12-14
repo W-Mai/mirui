@@ -161,3 +161,51 @@ fn unbounded_non_text_primary_value_is_rejected_like_native() {
         assert!(error.to_string().contains("String"), "{source}: {error}");
     }
 }
+
+#[test]
+fn bounded_widgets_do_not_import_a_dynamic_debug_formatter_for_reservation() {
+    use mirui::api::{Mirui, NativeApi};
+    use mirui_schema::api::{ApiCatalog, CallableRef, SliceCatalog};
+
+    let apis = [Mirui::description()];
+    let catalog = SliceCatalog(&apis);
+    let uses_formatter = |body| {
+        let module = compile_with(&Compiler::new(), body).unwrap_or_else(|err| panic!("{err}"));
+        let view = module.view().unwrap();
+        (0..view.native_import_count()).any(|index| {
+            let import = view.get_native_import(index).unwrap();
+            let dep = view.get_native_dep(import.dependency).unwrap();
+            let namespace = view.get_str(dep.namespace_str_idx).unwrap();
+            matches!(
+                catalog.callable(namespace, import.local_id),
+                Some(CallableRef::Method { item, .. }) if item.name == "fmt"
+            )
+        })
+    };
+
+    assert!(!uses_formatter(
+        r#"
+        use mirui::prelude::*;
+        #[compose(export)]
+        fn panel() -> Entity {
+            ui! { Column {
+                Text (capacity: 12, "count")
+                Button (capacity: 12, "reset")
+            } }
+        }
+    "#
+    ));
+
+    assert!(uses_formatter(
+        r#"
+        use mirui::prelude::*;
+        use mirui::__macro_support::widget::insert_bounded_text;
+        #[system(export)]
+        fn build(items: query!(Entity, Text)) {
+            for (e, _) in items {
+                insert_bounded_text(e, 12, None).expect("reserve");
+            }
+        }
+    "#
+    ));
+}

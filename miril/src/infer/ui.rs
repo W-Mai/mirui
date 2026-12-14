@@ -3833,7 +3833,18 @@ impl FnCx<'_, '_> {
             if let Some(reserve) = reserve {
                 let v = self.fresh_ident("reserved");
                 let message = format!("{what} capacity could not be reserved");
-                let body: syn::Expr = syn::parse_quote!(#v.expect(#message));
+                // Reserving an empty label can only fail to allocate its storage.
+                // Keep the requested size in the trap without importing the
+                // entire native Debug formatter for a generated expect call.
+                let sized = format!("{message} ({{}} bytes)");
+                let body: syn::Expr = syn::parse_quote! {
+                    match #v {
+                        Ok(_) => (),
+                        Err(::mirui::ui::widgets::text::TextContentError::ReserveFailed { capacity }) =>
+                            __mir_trap!(3, format!(#sized, capacity)),
+                        Err(_) => __mir_trap!(3, #message),
+                    }
+                };
                 out.push(self.with_bindings(
                     vec![(v, reserve, false)],
                     &body,

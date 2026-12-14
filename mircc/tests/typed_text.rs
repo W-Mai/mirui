@@ -159,11 +159,16 @@ struct CountingAlloc;
 
 thread_local! {
     static TRACK: Cell<bool> = const { Cell::new(false) };
+    static FAIL_RESERVATION: Cell<Option<usize>> = const { Cell::new(None) };
     static COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if FAIL_RESERVATION.with(|size| size.get() == Some(layout.size())) {
+            FAIL_RESERVATION.set(None);
+            return std::ptr::null_mut();
+        }
         if TRACK.with(Cell::get) {
             COUNT.with(|n| n.set(n.get() + 1));
         }
@@ -224,4 +229,37 @@ fn bounded_text_bindings_allocate_nothing_like_native() {
     let vm_allocs = allocations(|| (0..FRAMES).for_each(|_| bump_vm()));
     assert_eq!(texts(&native.world, native_root), texts(&vm.world, vm_root));
     assert_eq!((vm_allocs, native_allocs), (0, 0));
+}
+
+#[test]
+fn failed_widget_reservation_reports_the_requested_bytes_and_traps() {
+    for widget in ["Text", "Button"] {
+        let source = format!(
+            r#"
+            use mirui::prelude::*;
+            #[compose(export)]
+            fn panel() -> Entity {{
+                ui! {{ {widget} (capacity: 32749, "status") }}
+            }}
+        "#
+        );
+        let module = compile_with(&Compiler::new(), &source).unwrap();
+        let mut app: Headless = App::headless(80, 40);
+        let root = app.spawn_root().id();
+        let id = app.load_module(&module).unwrap().id();
+        // Reject exactly the empty label's reservation on this test thread.
+        FAIL_RESERVATION.set(Some(32749));
+        let result = VmRuntime::mount(&mut app.world, root, id, "panel", &[]);
+        assert!(FAIL_RESERVATION.take().is_none());
+        let mirvm::VmError::Trap(info) = result.unwrap_err() else {
+            panic!("expected a reservation trap");
+        };
+        assert_eq!(
+            info.code,
+            mirvm::TrapCode::User(mircc::codegen::ops::trap::UNWRAP_ERR)
+        );
+        let message = info.message.unwrap();
+        assert!(message.as_str().contains(widget), "{message}");
+        assert!(message.as_str().contains("32749"), "{message}");
+    }
 }
