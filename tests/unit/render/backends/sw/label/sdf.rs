@@ -1,5 +1,5 @@
+use super::super::{SwRenderer, TransformedGlyph};
 use super::*;
-use crate::render::backends::sw::{SwRenderer, label::TransformedGlyph};
 use crate::render::texture::{AlphaMode, ColorFormat, Texture};
 use crate::types::Color;
 use alloc::vec;
@@ -270,9 +270,12 @@ fn byte_sampler_respects_atlas_borders_clipping_and_mask_without_allocating() {
             let mut texture = Texture::new(&mut pixels, 12, 12, ColorFormat::RGBA8888).unwrap();
             texture.alpha_mode = AlphaMode::Blend;
             let mut renderer = SwRenderer::new(texture);
-            renderer.scratch.clip_stack.push(super::super::ClipMask {
-                alpha: mask.to_vec(),
-            });
+            renderer
+                .scratch
+                .clip_stack
+                .push(crate::render::backends::sw::ClipMask {
+                    alpha: mask.to_vec(),
+                });
             let allocations = crate::test_support::tracked_allocations(|| {
                 renderer.blit_scaled_glyph(
                     TransformedGlyph::SignedDistance(field),

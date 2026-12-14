@@ -1,3 +1,6 @@
+mod bitmap;
+mod sdf;
+
 use super::SwRenderer;
 use crate::render::font::scalar::ScalarField;
 use crate::render::font::sdf::SignedDistanceField;
@@ -13,7 +16,7 @@ struct GlyphRasterContext {
 }
 
 /// Pre-clipped glyph writers share mask lookup and source-over blending.
-pub(super) struct GlyphTarget<'a> {
+struct GlyphTarget<'a> {
     pixels: TexturePixelsMut<'a>,
     mask: Option<&'a [u8]>,
     width: usize,
@@ -22,7 +25,7 @@ pub(super) struct GlyphTarget<'a> {
 
 impl GlyphTarget<'_> {
     #[inline]
-    pub(super) fn blend(&mut self, x: i32, y: i32, mut alpha: u8) {
+    fn blend(&mut self, x: i32, y: i32, mut alpha: u8) {
         if alpha == 0 {
             return;
         }
@@ -76,7 +79,7 @@ impl RasterInverse {
     }
 }
 
-pub(super) enum TransformedGlyph<'a> {
+enum TransformedGlyph<'a> {
     Coverage(ScalarField<'a>),
     SignedDistance(SignedDistanceField<'a>),
 }
@@ -134,7 +137,7 @@ impl TransformedGlyph<'_> {
 }
 
 impl SwRenderer<'_> {
-    pub(super) fn glyph_target<'a>(&'a mut self, color: &'a Color) -> Option<GlyphTarget<'a>> {
+    fn glyph_target<'a>(&'a mut self, color: &'a Color) -> Option<GlyphTarget<'a>> {
         Some(GlyphTarget {
             width: usize::from(self.target.width),
             pixels: super::write_pixels(&mut self.target, &mut self.failure)?,
@@ -860,7 +863,7 @@ impl SwRenderer<'_> {
     /// the width and spacing the layout gave it instead of growing to whole
     /// pixels. `origin` is the raster's top left in physical pixels and
     /// `texel` the physical size of one source sample.
-    pub(super) fn blit_scaled_glyph(
+    fn blit_scaled_glyph(
         &mut self,
         glyph: TransformedGlyph<'_>,
         origin: Point,
@@ -908,7 +911,7 @@ impl SwRenderer<'_> {
             return;
         };
         if let TransformedGlyph::SignedDistance(field) = &glyph
-            && let Some(sampler) = super::label_sdf::ByteSdf::new(field, step)
+            && let Some(sampler) = sdf::ByteSdf::new(field, step)
         {
             let first = Point {
                 x: (Fixed::from_int(x0) + half - origin.x) * step - half,
@@ -1093,7 +1096,7 @@ fn padded_bilinear(field: &ScalarField<'_>, x: Fixed, y: Fixed) -> Fixed {
     upper * (Fixed::ONE - fy) + lower * fy
 }
 
-pub(super) fn scale_opacity(opacity: u8, coverage: u8) -> u8 {
+fn scale_opacity(opacity: u8, coverage: u8) -> u8 {
     ((u16::from(opacity) * u16::from(coverage) + 127) / 255) as u8
 }
 

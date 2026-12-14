@@ -2,10 +2,7 @@
 //! consecutive source sample centers. The first and last cells include a
 //! transparent sample beyond the glyph, even at the edge of an atlas.
 
-use super::{
-    SwRenderer,
-    label::{GlyphTarget, scale_opacity},
-};
+use super::{GlyphTarget, SwRenderer, scale_opacity};
 use crate::{
     render::font::scalar::ScalarField,
     types::{Color, Fixed, Point},

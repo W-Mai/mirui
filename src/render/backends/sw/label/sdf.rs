@@ -3,7 +3,7 @@
 
 use core::ops::Range;
 
-use super::label::GlyphTarget;
+use super::GlyphTarget;
 use crate::{
     render::font::{scalar::ScalarField, sdf::SignedDistanceField},
     types::{Fixed, Point},
@@ -89,5 +89,5 @@ impl<'a> ByteSdf<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/render/backends/sw/label_sdf.rs"]
+#[path = "../../../../../tests/unit/render/backends/sw/label/sdf.rs"]
 mod tests;

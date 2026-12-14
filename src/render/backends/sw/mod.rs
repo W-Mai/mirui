@@ -20,8 +20,6 @@ mod blit_fractional;
 mod blit_rgba;
 pub mod blur;
 mod label;
-mod label_bitmap;
-mod label_sdf;
 mod line;
 pub mod mix;
 mod path;

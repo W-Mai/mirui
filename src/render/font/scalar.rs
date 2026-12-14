@@ -127,13 +127,13 @@ impl<'a> ScalarField<'a> {
         self.region.height()
     }
 
-    pub(crate) fn bits(&self) -> u8 {
+    pub(in crate::render) fn bits(&self) -> u8 {
         self.bits
     }
 
     /// An eight-bit glyph row, excluding both atlas neighbors and padding.
     #[inline]
-    pub(crate) fn byte_row(&self, y: u32) -> &'a [u8] {
+    pub(in crate::render) fn byte_row(&self, y: u32) -> &'a [u8] {
         debug_assert_eq!(self.bits, 8);
         debug_assert!(y < self.height());
         let start =
@@ -145,7 +145,7 @@ impl<'a> ScalarField<'a> {
     /// Four bytes cover 25 bits at every bit offset. The glyph's border is
     /// transparent even when another region shares its first or last byte.
     #[inline]
-    pub(crate) fn binary_window(&self, x: i32, y: i32) -> u32 {
+    pub(in crate::render) fn binary_window(&self, x: i32, y: i32) -> u32 {
         debug_assert_eq!(self.bits, 1);
         if y as u32 >= self.height() || x <= -25 {
             return 0;

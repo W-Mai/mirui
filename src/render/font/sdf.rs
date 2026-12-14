@@ -5,13 +5,13 @@ use crate::types::Fixed;
 use mirx::image::Region;
 
 #[derive(Clone, Copy)]
-pub(crate) struct SignedDistanceField<'a> {
+pub(in crate::render) struct SignedDistanceField<'a> {
     scalar: ScalarField<'a>,
     spread: Fixed,
 }
 
 impl<'a> SignedDistanceField<'a> {
-    pub(crate) fn new(
+    pub(in crate::render) fn new(
         samples: &'a [u8],
         stride: u32,
         region: Region,
@@ -24,20 +24,24 @@ impl<'a> SignedDistanceField<'a> {
         })
     }
 
-    pub(crate) fn width(&self) -> u32 {
+    pub(in crate::render) fn width(&self) -> u32 {
         self.scalar.width()
     }
 
-    pub(crate) fn height(&self) -> u32 {
+    pub(in crate::render) fn height(&self) -> u32 {
         self.scalar.height()
     }
 
     /// Validated byte samples and the integral distance range in texels.
-    pub(crate) fn byte_plane(&self) -> Option<(ScalarField<'a>, i32)> {
+    pub(in crate::render) fn byte_plane(&self) -> Option<(ScalarField<'a>, i32)> {
         (self.scalar.bits() == 8).then_some((self.scalar, self.spread.to_int()))
     }
 
-    pub(crate) fn sample_with_gradient(&self, x: Fixed, y: Fixed) -> (Fixed, Fixed, Fixed) {
+    pub(in crate::render) fn sample_with_gradient(
+        &self,
+        x: Fixed,
+        y: Fixed,
+    ) -> (Fixed, Fixed, Fixed) {
         let (sample, dx, dy) = self.scalar.sample_bilinear_with_gradient(x, y);
         let distance_scale = self.spread * 2;
         (

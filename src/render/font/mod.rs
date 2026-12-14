@@ -9,7 +9,7 @@
 pub mod mirx;
 mod pixel_grid;
 pub(crate) mod scalar;
-pub mod sdf;
+pub(super) mod sdf;
 
 use alloc::{borrow::Cow, rc::Rc};
 
