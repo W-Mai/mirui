@@ -18,7 +18,7 @@ macro_rules! catalog {
         $visit!(text_input::view_declaration());
         $visit!(text_editing::view_declaration(), TextInput);
         $visit!(image::view_declaration().using(image::view));
-        $visit!(text::view_declaration());
+        $visit!(text::view_declaration().using(text::view));
         $visit!(text::static_glyph_run_view_declaration());
         $visit!(slider::view_declaration());
         $visit!(switch::view_declaration());

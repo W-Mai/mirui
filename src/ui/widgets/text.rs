@@ -1081,29 +1081,31 @@ fn text_render(
         }
         return;
     }
-    let content_rect = linear_text_content_rect(paint.style(), paint.rect());
-    let offset_y = vertical_offset(
-        text.paragraph().vertical_align,
-        content_rect.h,
-        crate::types::fixed::from_textflow(layout.measure().height),
-    );
+    let origin = linear_text_origin(text, paint.style(), paint.rect(), layout.measure());
     let transform = paint.transform();
     let clip = paint.clip();
     draw_text_layout_with_identity(
         paint,
         &layout,
         |font_id| fonts.font(font_id),
-        TextPaint::new(
-            Point {
-                x: content_rect.x,
-                y: content_rect.y + offset_y,
-            },
-            transform,
-            &clip,
-            color,
-        ),
+        TextPaint::new(origin, transform, &clip, color),
         text.capacity().map(|_| entity),
     );
+}
+
+fn linear_text_origin(
+    text: &Text,
+    style: &crate::ui::Style,
+    rect: Rect,
+    measure: crate::text::TextMeasure,
+) -> Point {
+    let content = linear_text_content_rect(style, rect);
+    let offset = vertical_offset(
+        text.paragraph().vertical_align,
+        content.h,
+        crate::types::fixed::from_textflow(measure.height),
+    );
+    Point::new(content.x, content.y + offset)
 }
 
 pub(crate) fn linear_text_content_rect(style: &crate::ui::Style, rect: Rect) -> Rect {
@@ -1213,6 +1215,79 @@ fn for_each_posed_run<'font>(
     }
 }
 
+fn label_fonts(
+    world: &World,
+    entity: Entity,
+    style: &crate::ui::Style,
+    face_limit: usize,
+) -> Option<crate::render::font::ResolvedFontStack> {
+    let typography = crate::ui::Typography::inherited(world, entity, style);
+    crate::render::font::ResolvedFontStack::resolve(
+        world.resource::<crate::render::font::FontManager>(),
+        typography.font_stack,
+        typography.font_size,
+        face_limit,
+    )
+    .ok()?
+}
+
+fn text_measurement(
+    world: &World,
+    entity: Entity,
+    rect: Rect,
+    scale: Fixed,
+    _source: &dyn Fn(Entity) -> Option<crate::ui::view::SourceGeometry>,
+) -> Option<crate::ui::view::PaintMeasurement> {
+    use crate::types::Dimension::{Auto, Content};
+    use crate::ui::{dirty::PaintCoverage, view::PaintMeasurement};
+
+    // Path placement has its own transformed ink bounds.
+    if world.has::<crate::text::TextPath>(entity) || scale <= Fixed::ZERO {
+        return None;
+    }
+    let style = world.get::<crate::ui::Style>(entity)?;
+    let free_x = matches!(style.layout.width, Auto | Content);
+    let free_y = matches!(style.layout.height, Auto | Content);
+    let mut bounds = rect;
+    if free_x || free_y {
+        let text = world.get::<Text>(entity)?;
+        let handle = *world.get::<crate::text::TextLayoutHandle>(entity)?;
+        let outputs = world.resource::<crate::ui::Outputs<crate::text::TextGeometry>>()?;
+        let storage = outputs.storage();
+        let (measure, ink) = storage.layouts.raster_ink(handle, scale, |layout| {
+            let fonts = label_fonts(
+                world,
+                entity,
+                style,
+                storage.layouts.limits().fallback_faces,
+            )?;
+            Some(
+                linear_runs(layout, |id| fonts.font(id))
+                    .filter_map(|run| run.font.raster_run_ink(run.pos, run.glyphs, scale))
+                    .reduce(|a, b| a.union(&b))
+                    .unwrap_or(Rect::ZERO),
+            )
+        })?;
+        if ink.w > Fixed::ZERO && ink.h > Fixed::ZERO {
+            let origin = linear_text_origin(text, style, rect, measure);
+            // Explicit dimensions clip the corresponding axis.
+            if free_x {
+                bounds.x = origin.x + ink.x / scale;
+                bounds.w = ink.w / scale;
+            }
+            if free_y {
+                bounds.y = origin.y + ink.y / scale;
+                bounds.h = ink.h / scale;
+            }
+            bounds = rect.union(&bounds);
+        }
+    }
+    Some(PaintMeasurement {
+        coverage: PaintCoverage::solid(bounds),
+        workspace: None,
+    })
+}
+
 pub(crate) fn path_text_ink_bounds(
     world: &World,
     entity: Entity,
@@ -1225,15 +1300,12 @@ pub(crate) fn path_text_ink_bounds(
     let style = world.get::<crate::ui::Style>(entity)?;
     let outputs = world.resource::<crate::ui::Outputs<crate::text::TextGeometry>>()?;
     let storage = outputs.storage();
-    let face_limit = storage.layouts.limits().fallback_faces;
-    let typography = crate::ui::Typography::inherited(world, entity, style);
-    let fonts = crate::render::font::ResolvedFontStack::resolve(
-        world.resource::<crate::render::font::FontManager>(),
-        typography.font_stack,
-        typography.font_size,
-        face_limit,
-    )
-    .ok()??;
+    let fonts = label_fonts(
+        world,
+        entity,
+        style,
+        storage.layouts.limits().fallback_faces,
+    )?;
     let handle = world
         .get::<crate::text::TextLayoutHandle>(entity)
         .copied()?;
@@ -1672,6 +1744,38 @@ pub(crate) fn draw_text_layout<'font>(
     draw_text_layout_with_identity(paint_ctx, layout, font_for, text_paint, None)
 }
 
+struct LinearRun<'a, 'font> {
+    index: usize,
+    font: &'font crate::render::font::Font,
+    pos: Point,
+    glyphs: &'a [textflow::shaping::PositionedGlyph],
+}
+
+fn linear_runs<'a, 'font>(
+    layout: &'a crate::text::TextLayout<'_>,
+    font_for: impl Fn(crate::render::font::FontFaceId) -> Option<&'font crate::render::font::Font>,
+) -> impl Iterator<Item = LinearRun<'a, 'font>> {
+    layout
+        .runs()
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, run)| {
+            let glyphs = layout.glyphs_for(*run)?;
+            let baseline = glyphs.first()?.origin;
+            let font = font_for(run.font_id())?;
+            let pos = font.line_origin_for_baseline(Point {
+                x: crate::types::fixed::from_textflow(baseline.x),
+                y: crate::types::fixed::from_textflow(baseline.y),
+            });
+            Some(LinearRun {
+                index,
+                font,
+                pos,
+                glyphs,
+            })
+        })
+}
+
 fn draw_text_layout_with_identity<'font>(
     paint_ctx: &mut PaintCtx<'_>,
     layout: &crate::text::TextLayout<'_>,
@@ -1679,49 +1783,32 @@ fn draw_text_layout_with_identity<'font>(
     text_paint: TextPaint<'_>,
     text_entity: Option<Entity>,
 ) {
-    for line in layout.lines() {
-        let Some(runs) = layout.runs_for(*line) else {
-            continue;
+    for run in linear_runs(layout, font_for) {
+        if paint_ctx.error().is_some() {
+            return;
+        }
+        let command = DrawCommand::GlyphRun {
+            pos: Point::new(
+                text_paint.origin.x + run.pos.x,
+                text_paint.origin.y + run.pos.y,
+            ),
+            transform: text_paint.transform,
+            glyphs: run.glyphs,
+            font: run.font,
+            color: text_paint.color,
+            opa: 255,
         };
-        for (offset, run) in runs.iter().enumerate() {
-            if paint_ctx.error().is_some() {
-                return;
-            }
-            let Some(font) = font_for(run.font_id()) else {
-                continue;
-            };
-            let Some(glyph_origin) = layout
-                .glyphs_for(*run)
-                .and_then(|glyphs| glyphs.first())
-                .map(|glyph| glyph.origin)
-            else {
-                continue;
-            };
-            let metrics = font.metrics(font.size);
-            let command = DrawCommand::GlyphRun {
-                pos: Point {
-                    x: text_paint.origin.x + crate::types::fixed::from_textflow(glyph_origin.x),
-                    y: text_paint.origin.y + crate::types::fixed::from_textflow(glyph_origin.y)
-                        - metrics.ascender,
+        if let Some(entity) = text_entity {
+            paint_ctx.draw_text_run(
+                &command,
+                *text_paint.clip,
+                crate::render::TextRunIdentity {
+                    entity,
+                    run_index: run.index,
                 },
-                transform: text_paint.transform,
-                glyphs: layout.glyphs_for(*run).unwrap_or_default(),
-                font,
-                color: text_paint.color,
-                opa: 255,
-            };
-            if let Some(entity) = text_entity {
-                paint_ctx.draw_text_run(
-                    &command,
-                    *text_paint.clip,
-                    crate::render::TextRunIdentity {
-                        entity,
-                        run_index: line.runs().start as usize + offset,
-                    },
-                );
-            } else {
-                paint_ctx.draw_clipped(&command, *text_paint.clip);
-            }
+            );
+        } else {
+            paint_ctx.draw_clipped(&command, *text_paint.clip);
         }
     }
 }
@@ -1806,7 +1893,10 @@ fn static_glyph_run_render(
 }
 
 pub(crate) use text_render::declaration as view_declaration;
-pub use text_render::view;
+/// The text view measures the same glyph runs that it paints.
+pub fn view() -> crate::ui::view::View {
+    text_render::view().with_measurement(text_measurement)
+}
 
 pub(crate) use static_glyph_run_render::declaration as static_glyph_run_view_declaration;
 pub use static_glyph_run_render::view as static_glyph_run_view;

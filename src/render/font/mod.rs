@@ -393,6 +393,41 @@ pub(super) struct PositionedRaster<'a> {
     pub(super) texel: Fixed,
 }
 
+/// The two coverage filters sample a transparent border half a texel beyond
+/// the strike. Drawing and paint measurement must agree on this support.
+pub(super) fn magnified_bitmap(bits: u8, texel: Fixed) -> bool {
+    matches!(bits, 1 | 8) && texel > Fixed::ONE && texel <= Fixed::from_int(128)
+}
+
+impl PositionedRaster<'_> {
+    fn pixel_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        let step = self.texel.to_bits();
+        if step <= 0 {
+            return None;
+        }
+        let border = match self.kind {
+            ::mirx::font::FontRepresentationKind::Coverage { bits }
+                if magnified_bitmap(bits, self.texel) =>
+            {
+                (step + 1) / 2
+            }
+            _ => 0,
+        };
+        // Round outwards in Q8 before narrowing. A valid atlas may be
+        // larger than the range of a physical Fixed coordinate.
+        let span = |start: Fixed, length: u32| {
+            let start = i64::from(start.to_bits());
+            let end = start + i64::from(length) * i64::from(step);
+            let lo = (start - i64::from(border)) >> 8;
+            let hi = (end + i64::from(border) + 255) >> 8;
+            Some((i32::try_from(lo).ok()?, i32::try_from(hi).ok()?))
+        };
+        let (left, right) = span(self.origin.x, self.region.width())?;
+        let (top, bottom) = span(self.origin.y, self.region.height())?;
+        Some((left, top, right, bottom))
+    }
+}
+
 impl Font {
     pub(super) fn positioned_rasters<'a>(
         &'a self,
@@ -429,6 +464,32 @@ impl Font {
                 texel,
             })
         })
+    }
+
+    /// Physical ink, relative to the text layout. Round outwards before
+    /// translation so the measurement also covers fractional pen positions.
+    pub(crate) fn raster_run_ink(
+        &self,
+        pos: Point,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        scale: Fixed,
+    ) -> Option<Rect> {
+        let pos = Point::new(pos.x * scale, pos.y * scale);
+        let (x, y, right, bottom) = self
+            .positioned_rasters(pos, glyphs, scale)
+            .filter_map(|raster| raster.pixel_bounds())
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
+        let span = |start: i32, end: i32| {
+            let left = start.checked_mul(256)?;
+            let right = end.checked_mul(256)?;
+            Some((
+                Fixed::from_bits(left),
+                Fixed::from_bits(right.checked_sub(left)?),
+            ))
+        };
+        let (x, w) = span(x, right)?;
+        let (y, h) = span(y, bottom)?;
+        Some(Rect { x, y, w, h })
     }
 }
 
@@ -814,10 +875,6 @@ impl Font {
         self.provider.metrics(requested_size)
     }
 
-    #[cfg(any(
-        feature = "sdl-gpu",
-        all(feature = "web-canvas", target_arch = "wasm32")
-    ))]
     pub(crate) fn line_origin_for_baseline(&self, baseline: Point) -> Point {
         Point {
             x: baseline.x,

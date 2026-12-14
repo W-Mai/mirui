@@ -1,4 +1,6 @@
+use crate::types::{Fixed, Rect};
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::mem::size_of;
 
 use textflow::TextFlow;
@@ -244,7 +246,6 @@ impl TextLayout<'_> {
         self.lines
     }
 
-    #[cfg(test)]
     pub(crate) const fn runs(&self) -> &[VisualRun] {
         self.runs
     }
@@ -298,7 +299,7 @@ pub(crate) struct TextLayoutRequest<'a> {
     pub line_widths: Option<&'a dyn textflow::layout::LineWidthProvider>,
 }
 
-pub struct TextLayoutCache {
+pub(crate) struct TextLayoutCache {
     limits: TextLayoutLimits,
     bounded_capacity: Option<TextLayoutCapacity>,
     frame: u32,
@@ -504,12 +505,19 @@ impl TextLayoutCache {
         self.frame = self.frame.wrapping_add(1).max(1);
     }
 
-    pub fn get(&self, handle: TextLayoutHandle) -> Option<TextLayout<'_>> {
+    fn entry(&self, handle: TextLayoutHandle) -> Option<&LayoutEntry> {
         let slot = handle.slot as usize;
         if self.slot_generations.get(slot).copied()? != handle.generation {
             return None;
         }
-        let entry = self.entries.get(slot)?.as_ref()?;
+        self.entries.get(slot)?.as_ref()
+    }
+
+    pub(crate) fn get(&self, handle: TextLayoutHandle) -> Option<TextLayout<'_>> {
+        self.read(self.entry(handle)?)
+    }
+
+    fn read(&self, entry: &LayoutEntry) -> Option<TextLayout<'_>> {
         Some(TextLayout {
             lines: self.lines.get(entry.lines.clone())?,
             runs: self.runs.get(entry.runs.clone())?,
@@ -519,6 +527,26 @@ impl TextLayoutCache {
         })
     }
 
+    /// Memoize relative physical ink for a layout and target scale. A new
+    /// handle generation always starts empty, even when a slot is reused.
+    pub(crate) fn raster_ink(
+        &self,
+        handle: TextLayoutHandle,
+        scale: Fixed,
+        measure: impl FnOnce(&TextLayout<'_>) -> Option<Rect>,
+    ) -> Option<(TextMeasure, Rect)> {
+        if scale <= Fixed::ZERO {
+            return None;
+        }
+        let entry = self.entry(handle)?;
+        let (previous, mut ink) = entry.ink.get();
+        if previous != scale {
+            ink = measure(&self.read(entry)?)?;
+            entry.ink.set((scale, ink));
+        }
+        Some((entry.measure, ink))
+    }
+
     pub(crate) fn get_matching(
         &self,
         handle: TextLayoutHandle,
@@ -526,11 +554,11 @@ impl TextLayoutCache {
         font_fingerprint: u64,
         request: TextLayoutRequest<'_>,
     ) -> Option<TextLayout<'_>> {
-        let entry = self.entries.get(handle.slot as usize)?.as_ref()?;
+        let entry = self.entry(handle)?;
         if entry.key != Some(LayoutKey::new(owner, font_fingerprint, request)) {
             return None;
         }
-        self.get(handle)
+        self.read(entry)
     }
 
     // The caller certifies unchanged authored inputs and font resources. Width
@@ -667,6 +695,7 @@ impl TextLayoutCache {
         };
         let slot = vacant.unwrap_or(self.entries.len());
         let entry = LayoutEntry {
+            ink: Cell::new((Fixed::ZERO, Rect::ZERO)),
             key,
             width: request.width,
             last_used: self.frame,
@@ -1090,6 +1119,9 @@ impl OutputStarts {
 }
 
 struct LayoutEntry {
+    // Zero is never a target scale. The layout key already covers the font
+    // identities, revisions, text and paragraph geometry.
+    ink: Cell<(Fixed, Rect)>,
     key: Option<LayoutKey>,
     width: Option<i32>,
     last_used: u32,
@@ -1582,6 +1614,52 @@ mod tests {
         assert_eq!(cache.get(second).unwrap().glyphs().len(), 10);
         assert_eq!(cache.resident_bytes(), resident);
         assert_eq!(source.glyph_queries.get(), glyph_queries);
+    }
+
+    #[test]
+    fn raster_ink_follows_layout_lifetime_and_physical_scale() {
+        let source = CountingSource {
+            glyph_queries: Cell::new(0),
+        };
+        let face = textflow::shaping::SimpleTypeface::new(&source);
+        let typefaces: [&dyn Typeface; 1] = [&face];
+        let mut cache = TextLayoutCache::default();
+        cache.begin_frame();
+        let handle = cache
+            .layout_cached(7, 11, request("old", i32::MAX), &typefaces)
+            .unwrap();
+        let resident = cache.resident_bytes();
+        let first = Rect::new(-1, -2, 8, 9);
+        let other = Rect::new(-2, -3, 17, 19);
+        let lookup = |cache: &TextLayoutCache, handle, scale, value| {
+            cache
+                .raster_ink(handle, scale, |_| value)
+                .map(|(_, ink)| ink)
+        };
+        assert_eq!(lookup(&cache, handle, Fixed::ZERO, Some(first)), None);
+        assert_eq!(lookup(&cache, handle, Fixed::ONE, Some(first)), Some(first));
+        cache.begin_frame();
+        assert_eq!(lookup(&cache, handle, Fixed::ONE, None), Some(first));
+        assert_eq!(lookup(&cache, handle, Fixed::HALF, None), None);
+        assert_eq!(lookup(&cache, handle, Fixed::ONE, None), Some(first));
+        assert_eq!(
+            lookup(&cache, handle, Fixed::HALF, Some(other)),
+            Some(other)
+        );
+        assert_eq!(cache.resident_bytes(), resident);
+
+        cache.begin_frame();
+        let new = cache
+            .layout_cached(7, 12, request("new", i32::MAX), &typefaces)
+            .unwrap();
+        assert_eq!(handle.slot, new.slot);
+        assert_ne!(handle.generation, new.generation);
+        assert_eq!(lookup(&cache, handle, Fixed::HALF, Some(other)), None);
+        assert_eq!(
+            lookup(&cache, new, Fixed::HALF, Some(Rect::ZERO)),
+            Some(Rect::ZERO)
+        );
+        assert_eq!(lookup(&cache, new, Fixed::HALF, None), Some(Rect::ZERO));
     }
 
     #[test]

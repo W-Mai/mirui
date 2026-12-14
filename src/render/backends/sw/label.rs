@@ -4,7 +4,7 @@ mod sdf;
 use super::SwRenderer;
 use crate::render::font::scalar::ScalarField;
 use crate::render::font::sdf::SignedDistanceField;
-use crate::render::font::{Font, GlyphKind, PositionedRaster};
+use crate::render::font::{Font, GlyphKind, PositionedRaster, magnified_bitmap};
 use crate::render::texture::TexturePixelsMut;
 use crate::types::{Color, Fixed, Fixed64, Point, Rect, Transform, Transform3D, fixed::storage};
 
@@ -799,9 +799,7 @@ impl SwRenderer<'_> {
             return;
         }
         if let TransformedGlyph::Coverage(field) = &glyph
-            && matches!(field.bits(), 1 | 8)
-            && texel > Fixed::ONE
-            && texel <= Fixed::from_int(128)
+            && magnified_bitmap(field.bits(), texel)
         {
             self.magnify_bitmap(field, origin, texel, bounds, color, opa);
             return;

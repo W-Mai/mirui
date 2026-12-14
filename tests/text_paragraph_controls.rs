@@ -163,3 +163,104 @@ fn cached_reactive_paragraphs_repaint_without_geometry_subscribers() {
         );
     }
 }
+
+#[test]
+fn changing_enlarged_text_repaints_ink_outside_its_auto_height() {
+    use mirui::surface::framebuf::FramebufSurface;
+    for (scale, width, height) in [
+        (Fixed::ONE, 128, 80),
+        (Fixed::from_ratio(3, 4), 96, 60),
+        (Fixed::from_ratio(5, 4), 160, 100),
+        (Fixed::from_ratio(3, 2), 192, 120),
+    ] {
+        let mut app = App::new(FramebufSurface::with_scale(width, height, scale, |_, _| {}));
+        app.with_default_systems();
+        let root = app
+            .spawn_root()
+            .bg_color(Color::rgb(0, 0, 0))
+            .layout(LayoutStyle {
+                width: Dimension::px(128),
+                height: Dimension::px(80),
+                padding: Padding::all(Dimension::px(17)),
+                ..Default::default()
+            })
+            .id();
+        let document = app.add_model(Document { text: "O8SA" }).finish();
+        app.compose(root, label(document.clone(), 10));
+        app.render().unwrap();
+        if scale == Fixed::ONE {
+            // The first row of ink sits above the layout box at y = 17.
+            let texture = app.backend.framebuffer();
+            let pixels = texture.read_pixels().unwrap();
+            assert!(
+                pixels.bytes()[16 * 128 * 4..17 * 128 * 4]
+                    .chunks_exact(4)
+                    .any(|p| p[0] != 0)
+            );
+        }
+        for value in ["09:48", "I", "yO", "O8SA", ""] {
+            document.replace(value);
+            app.update_tick();
+            app.render_dirty().unwrap();
+            let partial = app
+                .backend
+                .framebuffer()
+                .read_pixels()
+                .unwrap()
+                .bytes()
+                .to_vec();
+            app.render().unwrap();
+            let texture = app.backend.framebuffer();
+            let pixels = texture.read_pixels().unwrap();
+            assert!(
+                pixels.bytes() == partial,
+                "stale or missing ink for {value:?} at {scale:?}"
+            );
+            if value.is_empty() {
+                assert!(partial.chunks_exact(4).all(|p| p[0] == 0));
+            }
+        }
+    }
+}
+
+#[test]
+fn offscreen_text_keeps_auto_overhang_and_clips_fixed_height() {
+    use mirui::app::AppConfig;
+    use mirui::surface::framebuf::FramebufSurface;
+    use mirui::ui::OffscreenRender;
+    for fixed in [false, true] {
+        let mut app = App::builder(FramebufSurface::headless(96, 64))
+            .with_config(AppConfig::default().with_offscreen_pool_budget(64 * 1024))
+            .build();
+        let root = app
+            .spawn_root()
+            .bg_color(Color::rgb(0, 0, 0))
+            .layout(LayoutStyle {
+                padding: Padding::all(Dimension::px(17)),
+                ..Default::default()
+            })
+            .id();
+        let height = if fixed {
+            Dimension::px(10)
+        } else {
+            Dimension::Auto
+        };
+        app.compose(root, move |cx| {
+            ui! {
+                Text ("O8SA", width: 54, height: height, font_size: 10, text_color: Color::rgb(255,255,255)) [
+                    OffscreenRender::new()
+                ]
+            }
+        });
+        app.render().unwrap();
+        let texture = app.backend.framebuffer();
+        let pixels = texture.read_pixels().unwrap();
+        let lit = |y: usize| {
+            pixels.bytes()[y * 96 * 4..(y + 1) * 96 * 4]
+                .chunks_exact(4)
+                .any(|p| p[0] != 0)
+        };
+        assert!((17..27).any(lit));
+        assert_eq!(lit(16), !fixed);
+    }
+}
