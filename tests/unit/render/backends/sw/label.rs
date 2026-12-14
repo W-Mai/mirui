@@ -48,7 +48,7 @@ fn glyph_run_uses_layout_origins_instead_of_remeasuring_text() {
     let face = FontTypeface::new(&font, font.size);
     let faces: [&dyn Typeface; 1] = [&face];
     let mut cache = TextLayoutCache::default();
-    cache.begin_frame();
+    cache.begin_frame_with_owner_filter(|_| true);
     let handle = cache
         .layout(
             TextLayoutRequest {

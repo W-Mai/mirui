@@ -6,7 +6,7 @@ use super::{FontFaceId, FontSurfaceId, GlyphSurface};
 
 #[cfg(any(feature = "sdl-gpu", feature = "wgpu", test))]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct ScalarSurfaceKey {
+pub(in crate::render) struct ScalarSurfaceKey {
     face_id: FontFaceId,
     revision: u64,
     surface_id: FontSurfaceId,
@@ -18,7 +18,11 @@ pub(crate) struct ScalarSurfaceKey {
 
 #[cfg(any(feature = "sdl-gpu", feature = "wgpu", test))]
 impl ScalarSurfaceKey {
-    pub(crate) fn new(face_id: FontFaceId, revision: u64, surface: GlyphSurface<'_>) -> Self {
+    pub(in crate::render) fn new(
+        face_id: FontFaceId,
+        revision: u64,
+        surface: GlyphSurface<'_>,
+    ) -> Self {
         Self {
             face_id,
             revision,
@@ -32,7 +36,7 @@ impl ScalarSurfaceKey {
 }
 
 #[cfg(any(feature = "sdl-gpu", feature = "wgpu", test))]
-pub(crate) const fn alpha_bits(layout: mirx::image::SampleLayout) -> Option<u8> {
+pub(in crate::render) const fn alpha_bits(layout: mirx::image::SampleLayout) -> Option<u8> {
     match layout {
         mirx::image::SampleLayout::A1 => Some(1),
         mirx::image::SampleLayout::A2 => Some(2),
@@ -43,7 +47,7 @@ pub(crate) const fn alpha_bits(layout: mirx::image::SampleLayout) -> Option<u8> 
 }
 
 #[cfg(any(feature = "sdl-gpu", feature = "wgpu", test))]
-pub(crate) fn unpack_surface(
+pub(in crate::render) fn unpack_surface(
     surface: GlyphSurface<'_>,
     output: &mut alloc::vec::Vec<u8>,
 ) -> Option<()> {
@@ -108,7 +112,7 @@ impl<'a> ScalarField<'a> {
         Fixed::from_ratio(i32::from(self.quantized(x, y)), i32::from(self.max_value))
     }
 
-    pub(crate) fn alpha(&self, x: u32, y: u32) -> u8 {
+    pub(in crate::render) fn alpha(&self, x: u32, y: u32) -> u8 {
         debug_assert!(x < self.region.width());
         debug_assert!(y < self.region.height());
         let bit = (self.region.x() + x) * u32::from(self.bits);
@@ -170,11 +174,11 @@ impl<'a> ScalarField<'a> {
         ((word << (bit & 7)) & mask) >> (start as i32 - x)
     }
 
-    pub(crate) fn sample_bilinear(&self, x: Fixed, y: Fixed) -> Fixed {
+    pub(in crate::render) fn sample_bilinear(&self, x: Fixed, y: Fixed) -> Fixed {
         self.sample_bilinear_with_gradient(x, y).0
     }
 
-    pub(crate) fn sample_bilinear_with_gradient(
+    pub(in crate::render) fn sample_bilinear_with_gradient(
         &self,
         x: Fixed,
         y: Fixed,

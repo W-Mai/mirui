@@ -191,7 +191,7 @@ pub enum TextLayoutBuffer {
 
 #[crate::component]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TextLayoutHandle {
+pub(crate) struct TextLayoutHandle {
     slot: u32,
     generation: u32,
 }
@@ -284,19 +284,19 @@ impl TextLayout<'_> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct TextLayoutRequest<'a> {
-    pub text: &'a str,
-    pub max_width: i32,
-    pub width: Option<i32>,
-    pub max_lines: usize,
-    pub line_height: i32,
-    pub baseline: i32,
-    pub direction: BaseDirection,
-    pub wrap: WrapMode,
-    pub alignment: Alignment,
-    pub overflow: Overflow,
-    pub spacing: TextSpacing,
-    pub features: &'a [FontFeature],
-    pub line_widths: Option<&'a dyn textflow::layout::LineWidthProvider>,
+    pub(crate) text: &'a str,
+    pub(crate) max_width: i32,
+    pub(crate) width: Option<i32>,
+    pub(crate) max_lines: usize,
+    pub(crate) line_height: i32,
+    pub(crate) baseline: i32,
+    pub(crate) direction: BaseDirection,
+    pub(crate) wrap: WrapMode,
+    pub(crate) alignment: Alignment,
+    pub(crate) overflow: Overflow,
+    pub(crate) spacing: TextSpacing,
+    pub(crate) features: &'a [FontFeature],
+    pub(crate) line_widths: Option<&'a dyn textflow::layout::LineWidthProvider>,
 }
 
 pub(crate) struct TextLayoutCache {
@@ -316,7 +316,7 @@ pub(crate) struct TextLayoutCache {
 }
 
 impl TextLayoutCache {
-    pub const fn new(limits: TextLayoutLimits) -> Self {
+    pub(crate) const fn new(limits: TextLayoutLimits) -> Self {
         Self {
             limits,
             bounded_capacity: None,
@@ -343,7 +343,7 @@ impl TextLayoutCache {
 
     /// Reserve all text-layout storage up front, then enforce the declared
     /// logical capacities. Failed construction drops the partial reservation.
-    pub fn try_new_bounded(
+    pub(crate) fn try_new_bounded(
         limits: TextLayoutLimits,
         capacity: TextLayoutCapacity,
     ) -> Result<Self, TextLayoutError> {
@@ -401,7 +401,7 @@ impl TextLayoutCache {
             || !self.carets.is_empty()
     }
 
-    pub(crate) fn trim_memory(&mut self) {
+    pub(super) fn trim_memory(&mut self) {
         if self.bounded_capacity.is_none() {
             *self = Self::new(self.limits());
         }
@@ -460,7 +460,7 @@ impl TextLayoutCache {
         Ok(())
     }
 
-    pub const fn limits(&self) -> TextLayoutLimits {
+    pub(crate) const fn limits(&self) -> TextLayoutLimits {
         self.limits
     }
 
@@ -468,7 +468,7 @@ impl TextLayoutCache {
         self.bounded_capacity
     }
 
-    pub fn resident_bytes(&self) -> usize {
+    pub(crate) fn resident_bytes(&self) -> usize {
         self.non_workspace_bytes()
             .saturating_add(self.workspace.resident_bytes())
     }
@@ -484,12 +484,8 @@ impl TextLayoutCache {
     }
 
     #[cfg(test)]
-    pub fn begin_frame(&mut self) {
-        if self.frame != 0 {
-            let frame = self.frame;
-            self.retain_cached(|_, last_used| last_used == frame);
-        }
-        self.frame = self.frame.wrapping_add(1).max(1);
+    fn begin_frame(&mut self) {
+        self.begin_frame_with_owner_filter(|_| true);
     }
 
     pub(crate) fn begin_frame_with_owner_filter(

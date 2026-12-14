@@ -78,46 +78,46 @@ enum TransformedGlyph<'a> {
 }
 
 pub(super) struct TransformedRun<'a> {
-    pub pos: &'a Point,
-    pub glyphs: &'a [textflow::shaping::PositionedGlyph],
-    pub font: &'a Font,
-    pub transform: &'a Transform,
-    pub clip: Rect,
-    pub color: &'a Color,
-    pub opacity: u8,
+    pub(super) pos: &'a Point,
+    pub(super) glyphs: &'a [textflow::shaping::PositionedGlyph],
+    pub(super) font: &'a Font,
+    pub(super) transform: &'a Transform,
+    pub(super) clip: Rect,
+    pub(super) color: &'a Color,
+    pub(super) opacity: u8,
 }
 
 pub(super) struct PosedRun<'a> {
-    pub pos: &'a Point,
-    pub glyphs: &'a [textflow::shaping::PositionedGlyph],
-    pub frames: &'a [textflow::placement::GlyphFrame],
-    pub font: &'a Font,
-    pub transform: &'a Transform,
-    pub clip: Rect,
-    pub color: &'a Color,
-    pub opacity: u8,
+    pub(super) pos: &'a Point,
+    pub(super) glyphs: &'a [textflow::shaping::PositionedGlyph],
+    pub(super) frames: &'a [textflow::placement::GlyphFrame],
+    pub(super) font: &'a Font,
+    pub(super) transform: &'a Transform,
+    pub(super) clip: Rect,
+    pub(super) color: &'a Color,
+    pub(super) opacity: u8,
 }
 
 pub(super) struct ProjectiveRun<'a> {
-    pub pos: &'a Point,
-    pub glyphs: &'a [textflow::shaping::PositionedGlyph],
-    pub font: &'a Font,
-    pub transform: &'a Transform3D,
-    pub clip: Rect,
-    pub color: &'a Color,
-    pub opacity: u8,
+    pub(super) pos: &'a Point,
+    pub(super) glyphs: &'a [textflow::shaping::PositionedGlyph],
+    pub(super) font: &'a Font,
+    pub(super) transform: &'a Transform3D,
+    pub(super) clip: Rect,
+    pub(super) color: &'a Color,
+    pub(super) opacity: u8,
 }
 
 pub(super) struct ProjectivePosedRun<'a> {
-    pub pos: &'a Point,
-    pub glyphs: &'a [textflow::shaping::PositionedGlyph],
-    pub frames: &'a [textflow::placement::GlyphFrame],
-    pub font: &'a Font,
-    pub command_transform: &'a Transform,
-    pub projective_transform: &'a Transform3D,
-    pub clip: Rect,
-    pub color: &'a Color,
-    pub opacity: u8,
+    pub(super) pos: &'a Point,
+    pub(super) glyphs: &'a [textflow::shaping::PositionedGlyph],
+    pub(super) frames: &'a [textflow::placement::GlyphFrame],
+    pub(super) font: &'a Font,
+    pub(super) command_transform: &'a Transform,
+    pub(super) projective_transform: &'a Transform3D,
+    pub(super) clip: Rect,
+    pub(super) color: &'a Color,
+    pub(super) opacity: u8,
 }
 
 impl TransformedGlyph<'_> {

@@ -263,16 +263,16 @@ impl QueryDependencies {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SourceGeometry {
-    pub plane: PlaneLayout,
-    pub layout_rect: Rect,
-    pub local_bounds: Rect,
+pub(super) struct SourceGeometry {
+    pub(super) plane: PlaneLayout,
+    pub(super) layout_rect: Rect,
+    pub(super) local_bounds: Rect,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct PaintMeasurement {
-    pub coverage: super::dirty::PaintCoverage,
-    pub workspace: Option<PlaneLayout>,
+pub(super) struct PaintMeasurement {
+    pub(super) coverage: super::dirty::PaintCoverage,
+    pub(super) workspace: Option<PlaneLayout>,
 }
 
 /// Bounds are in logical coordinates. The scale is that of the target
