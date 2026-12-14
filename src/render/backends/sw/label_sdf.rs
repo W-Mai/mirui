@@ -1,144 +1,90 @@
-use super::SwRenderer;
-use crate::render::font::sdf::SignedDistanceField;
-use crate::types::{Color, Fixed};
+//! Axis-aligned SDF sampling for byte atlases. Keep the same Q8 rounding as
+//! the general sampler at each product, including negative gradients.
 
-impl SwRenderer<'_> {
-    /// Rasterize one SDF glyph into the current target.
-    ///
-    /// `cx`, `cy` are the top-left of the glyph in physical pixels;
-    /// `target_size` is the rendered square size in physical pixels —
-    /// the atlas (`source_size` square) is bilinear-resampled to it, so
-    /// any target works, not just integer multiples. Coverage comes
-    /// from a one-output-pixel-wide linear ramp around the zero
-    /// distance, matching one-pixel anti-aliasing without explicit
-    /// super-sampling.
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn blit_sdf_glyph(
-        &mut self,
-        atlas: &[u8],
-        source_size: u16,
-        bit_depth: u8,
-        spread: u16,
-        cx: i32,
-        cy: i32,
-        target_size: u16,
-        phys_bounds: (i32, i32, i32, i32),
-        color: &Color,
-        opa: u8,
-    ) {
-        let layout = match bit_depth {
-            4 => mirx::image::SampleLayout::A4,
-            8 => mirx::image::SampleLayout::A8,
-            _ => return,
-        };
-        let surface = mirx::image::SurfaceDescriptor::new(
-            u32::from(source_size),
-            u32::from(source_size),
-            layout,
-            mirx::image::ColorDescription::NONE,
-        )
-        .expect("supported scalar layout");
-        let region = surface
-            .region(0, 0, u32::from(source_size), u32::from(source_size))
-            .unwrap();
-        let stride = (u32::from(source_size) * u32::from(bit_depth)).div_ceil(8);
-        self.blit_sdf_region(
-            atlas,
-            stride,
-            region,
-            bit_depth,
+use core::ops::Range;
+
+use super::label::GlyphTarget;
+use crate::{
+    render::font::{scalar::ScalarField, sdf::SignedDistanceField},
+    types::{Fixed, Point},
+};
+
+pub(super) struct ByteSdf<'a> {
+    field: ScalarField<'a>,
+    step: i32,
+    spread: i32,
+}
+
+impl<'a> ByteSdf<'a> {
+    pub(super) fn new(field: &SignedDistanceField<'a>, step: Fixed) -> Option<Self> {
+        let (field, spread) = field.byte_plane()?;
+        let step = step.to_bits();
+        // |gradient| <= 257 in Q8, so both scaled gradients and their
+        // squares fit in i32. Bound the incremental coordinates as well.
+        if !(1..=8).contains(&spread)
+            || !(2..=512).contains(&step)
+            || field.width().max(field.height()) > u32::from(u16::MAX)
+        {
+            return None;
+        }
+        Some(Self {
+            field,
+            step,
             spread,
-            cx,
-            cy,
-            target_size,
-            target_size,
-            phys_bounds,
-            color,
-            opa,
-        );
+        })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn blit_sdf_region(
-        &mut self,
-        samples: &[u8],
-        stride: u32,
-        region: mirx::image::Region,
-        bit_depth: u8,
-        spread: u16,
-        cx: i32,
-        cy: i32,
-        target_width: u16,
-        target_height: u16,
-        phys_bounds: (i32, i32, i32, i32),
-        color: &Color,
-        opa: u8,
+    pub(super) fn draw(
+        &self,
+        target: &mut GlyphTarget<'_>,
+        first: Point,
+        xs: Range<i32>,
+        ys: Range<i32>,
+        opacity: u8,
     ) {
-        let (clip_x, clip_y, clip_x2, clip_y2) = phys_bounds;
-        let target_width = target_width.max(1) as i32;
-        let target_height = target_height.max(1) as i32;
-        let scale_x = Fixed::from_int(region.width() as i32) / Fixed::from_int(target_width);
-        let scale_y = Fixed::from_int(region.height() as i32) / Fixed::from_int(target_height);
-        let half_texel = Fixed::ONE / 2;
-        let Some(field) = SignedDistanceField::new(samples, stride, region, bit_depth, spread)
-        else {
-            return;
-        };
-        let target_w = self.target.width as usize;
-        let clip_mask = self.scratch.clip_stack.last().map(|m| m.alpha.as_slice());
-
-        let Some(mut target) = super::write_pixels(&mut self.target, &mut self.failure) else {
-            return;
-        };
-        for dy in 0..target_height {
-            let py = cy + dy;
-            if py < clip_y || py >= clip_y2 {
-                continue;
-            }
-            let sy = (Fixed::from_int(dy) + half_texel) * scale_y - half_texel;
-            let row_mask_off = py as usize * target_w;
-
-            for dx in 0..target_width {
-                let px = cx + dx;
-                if px < clip_x || px >= clip_x2 {
-                    continue;
-                }
-                let sx = (Fixed::from_int(dx) + half_texel) * scale_x - half_texel;
-
-                let (dist, gradient_x, gradient_y) = field.sample_with_gradient(sx, sy);
-                let screen_dx = gradient_x * scale_x;
-                let screen_dy = gradient_y * scale_y;
-                let edge_half = ((screen_dx * screen_dx + screen_dy * screen_dy).sqrt() / 2)
-                    .max(Fixed::from_ratio(1, 256));
-                let cov = if dist <= -edge_half {
-                    continue;
-                } else if dist >= edge_half {
-                    Fixed::ONE
-                } else {
-                    (dist + edge_half) / (edge_half * 2)
-                };
-
-                let mut final_alpha =
-                    (cov * Fixed::from_int(opa as i32)).to_int().clamp(0, 255) as u8;
-                if final_alpha == 0 {
-                    continue;
-                }
-                if let Some(mask) = clip_mask {
-                    let ca = mask[row_mask_off + px as usize];
-                    if ca == 0 {
-                        continue;
-                    }
-                    if ca < 255 {
-                        final_alpha = ((final_alpha as u16 * ca as u16 + 127) / 255) as u8;
-                        if final_alpha == 0 {
-                            continue;
-                        }
-                    }
-                }
-                target.blend_pixel_int(px, py, color, final_alpha);
+        let right = self.field.width() as i32 - 1;
+        let bottom = self.field.height() as i32 - 1;
+        let mut sy = first.y.to_bits();
+        for y in ys {
+            let v = sy.clamp(0, bottom << 8);
+            sy += self.step;
+            let top = self.field.byte_row((v >> 8) as u32);
+            let lower = self.field.byte_row(((v >> 8) + 1).min(bottom) as u32);
+            let mut sx = first.x.to_bits();
+            for x in xs.clone() {
+                let u = sx.clamp(0, right << 8);
+                sx += self.step;
+                let left = (u >> 8) as usize;
+                let next = (left + 1).min(right as usize);
+                let samples = [top[left], top[next], lower[left], lower[next]];
+                let value = self.coverage(samples, u & 255, v & 255);
+                target.blend(x, y, ((value * i32::from(opacity)) >> 8) as u8);
             }
         }
+    }
+
+    #[inline]
+    fn coverage(&self, samples: [u8; 4], fx: i32, fy: i32) -> i32 {
+        // floor(v * 256 / 255) differs from v only at the upper endpoint.
+        let [a, b, c, d] = samples.map(|v| i32::from(v) + i32::from(v == 255));
+        let lerp = |a: i32, b: i32, t: i32| ((a * (256 - t)) >> 8) + ((b * t) >> 8);
+        let sample = lerp(lerp(a, b, fx), lerp(c, d, fx), fy);
+        let distance = (2 * sample - 256) * self.spread;
+        if distance == 0 {
+            return 128;
+        }
+        let scale = self.spread * 2 * self.step;
+        let dx = (lerp(b - a, d - c, fy) * scale) >> 8;
+        let dy = (lerp(c - a, d - b, fx) * scale) >> 8;
+        // Half the Q8 gradient length is floor(sqrt(sum * 256 / 4)).
+        // Only pixels strictly inside this ramp need a square root.
+        let edge_squared = (((dx * dx) >> 8) + ((dy * dy) >> 8)) << 6;
+        let outside = distance.abs() + 1;
+        if outside * outside > edge_squared {
+            return if distance < 0 { 0 } else { 256 };
+        }
+        let edge = (edge_squared as u32).isqrt() as i32;
+        ((distance + edge) << 7) / edge
     }
 }
 

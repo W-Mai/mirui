@@ -1,7 +1,51 @@
 use super::*;
-use crate::render::backends::sw::SwRenderer;
-use crate::render::texture::{ColorFormat, Texture};
+use crate::render::backends::sw::{SwRenderer, label::TransformedGlyph};
+use crate::render::texture::{AlphaMode, ColorFormat, Texture};
+use crate::types::Color;
 use alloc::vec;
+
+impl SwRenderer<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn blit_sdf_glyph(
+        &mut self,
+        atlas: &[u8],
+        source_size: u16,
+        bit_depth: u8,
+        spread: u16,
+        cx: i32,
+        cy: i32,
+        target_size: u16,
+        phys_bounds: (i32, i32, i32, i32),
+        color: &Color,
+        opa: u8,
+    ) {
+        let layout = match bit_depth {
+            4 => mirx::image::SampleLayout::A4,
+            8 => mirx::image::SampleLayout::A8,
+            _ => return,
+        };
+        let surface = mirx::image::SurfaceDescriptor::new(
+            u32::from(source_size),
+            u32::from(source_size),
+            layout,
+            mirx::image::ColorDescription::NONE,
+        )
+        .expect("supported scalar layout");
+        let region = surface
+            .region(0, 0, u32::from(source_size), u32::from(source_size))
+            .unwrap();
+        let stride = (u32::from(source_size) * u32::from(bit_depth)).div_ceil(8);
+        let field = SignedDistanceField::new(atlas, stride, region, bit_depth, spread).unwrap();
+        self.blit_scaled_glyph(
+            TransformedGlyph::SignedDistance(field),
+            Point::new(cx, cy),
+            Fixed::from_ratio(i32::from(target_size), i32::from(source_size)),
+            phys_bounds,
+            color,
+            opa,
+        );
+    }
+}
 
 fn pixel_alpha(buf: &[u8], stride: usize, x: usize, y: usize) -> u8 {
     // RGBA8888: byte 3 of (y * stride + x) * 4.
@@ -34,7 +78,8 @@ fn build_inside_outside_atlas() -> alloc::vec::Vec<u8> {
 #[test]
 fn blit_inside_pixel_opaque_outside_blank() {
     let mut buf = vec![0u8; 8 * 8 * 4];
-    let tex = Texture::new(&mut buf, 8, 8, ColorFormat::RGBA8888).expect("valid pixel storage");
+    let mut tex = Texture::new(&mut buf, 8, 8, ColorFormat::RGBA8888).expect("valid pixel storage");
+    tex.alpha_mode = AlphaMode::Blend;
     let mut backend = SwRenderer::new(tex);
 
     let atlas = build_inside_outside_atlas();
@@ -94,7 +139,8 @@ fn thin_stem_renders_solid_not_half_coverage() {
     let spread = 2u16;
     let atlas = build_thin_stem_atlas(spread);
     let mut buf = vec![0u8; 8 * 8 * 4];
-    let tex = Texture::new(&mut buf, 8, 8, ColorFormat::RGBA8888).expect("valid pixel storage");
+    let mut tex = Texture::new(&mut buf, 8, 8, ColorFormat::RGBA8888).expect("valid pixel storage");
+    tex.alpha_mode = AlphaMode::Blend;
     let mut backend = SwRenderer::new(tex);
     let color = Color::rgba(255, 255, 255, 255);
 
@@ -113,7 +159,8 @@ fn thin_stem_renders_solid_not_half_coverage() {
 #[test]
 fn blit_respects_clip_bounds() {
     let mut buf = vec![0u8; 8 * 8 * 4];
-    let tex = Texture::new(&mut buf, 8, 8, ColorFormat::RGBA8888).expect("valid pixel storage");
+    let mut tex = Texture::new(&mut buf, 8, 8, ColorFormat::RGBA8888).expect("valid pixel storage");
+    tex.alpha_mode = AlphaMode::Blend;
     let mut backend = SwRenderer::new(tex);
 
     let atlas = build_inside_outside_atlas();
@@ -134,7 +181,9 @@ fn blit_upscales_to_non_integer_target() {
     // The inside region (source 1..3) maps to roughly target
     // 2.5..7.5, so the centre is solid and it paints a 10px box.
     let mut buf = vec![0u8; 16 * 16 * 4];
-    let tex = Texture::new(&mut buf, 16, 16, ColorFormat::RGBA8888).expect("valid pixel storage");
+    let mut tex =
+        Texture::new(&mut buf, 16, 16, ColorFormat::RGBA8888).expect("valid pixel storage");
+    tex.alpha_mode = AlphaMode::Blend;
     let mut backend = SwRenderer::new(tex);
     let atlas = build_inside_outside_atlas();
     let color = Color::rgba(255, 255, 255, 255);
@@ -155,4 +204,111 @@ fn blit_upscales_to_non_integer_target() {
         pixel_alpha(&buf, 16, 5, 7) > 0,
         "render did not reach 10px tall"
     );
+}
+
+fn reference(field: &SignedDistanceField<'_>, x: Fixed, y: Fixed, step: Fixed) -> Fixed {
+    let (d, dx, dy) = field.sample_with_gradient(x, y);
+    let dx = dx * step;
+    let dy = dy * step;
+    let edge = ((dx * dx + dy * dy).sqrt() / 2).max(Fixed::from_bits(1));
+    ((d + edge) / (edge * 2)).clamp(Fixed::ZERO, Fixed::ONE)
+}
+
+#[test]
+fn byte_ramp_matches_fixed_samples_including_signed_gradients_and_endpoints() {
+    let region = mirx::image::Region::new(0, 0, 2, 2).unwrap();
+    let mut sequence = 1u32;
+    let patterns = [
+        [0; 4],
+        [255; 4],
+        [128; 4],
+        [127; 4],
+        [0, 255, 255, 0],
+        [255, 0, 0, 255],
+        [255, 1, 255, 1],
+        [127, 128, 129, 127],
+    ];
+    let random = (0..100).map(|_| {
+        sequence = sequence.wrapping_mul(1664525).wrapping_add(1013904223);
+        sequence.to_le_bytes()
+    });
+    for samples in patterns.into_iter().chain(random) {
+        for spread in [1, 4, 8] {
+            let field = SignedDistanceField::new(&samples, 2, region, 8, spread).unwrap();
+            for step in [2, 39, 102, 205, 256, 383, 512].map(Fixed::from_bits) {
+                let sampler = ByteSdf::new(&field, step).unwrap();
+                for fx in [0, 1, 73, 127, 128, 254, 255] {
+                    for fy in [0, 1, 109, 127, 128, 191, 255] {
+                        let expected =
+                            reference(&field, Fixed::from_bits(fx), Fixed::from_bits(fy), step);
+                        assert_eq!(
+                            sampler.coverage(samples, fx, fy),
+                            expected.to_bits(),
+                            "{samples:?} at ({fx}, {fy}), spread {spread}, step {step:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn byte_sampler_respects_atlas_borders_clipping_and_mask_without_allocating() {
+    let samples = [
+        255, 255, 255, 255, 255, 255, 255, 0, 127, 255, 0, 0, 255, 135, 255, 0, 255, 255,
+    ];
+    let mask: [u8; 144] = core::array::from_fn(|i| (i * 71) as u8);
+    let origin = Point::new(Fixed::from_ratio(-1, 4), Fixed::HALF);
+    let size = Fixed::from_ratio(7, 2);
+    let step = Fixed::ONE / size;
+    for (width, height) in [(3, 2), (1, 2), (3, 1)] {
+        let region = mirx::image::Region::new(1, 1, width, height).unwrap();
+        let field = SignedDistanceField::new(&samples, 6, region, 8, 4).unwrap();
+        for opacity in [0, 1, 127, 231, 255] {
+            let mut pixels = [0; 144 * 4];
+            let mut texture = Texture::new(&mut pixels, 12, 12, ColorFormat::RGBA8888).unwrap();
+            texture.alpha_mode = AlphaMode::Blend;
+            let mut renderer = SwRenderer::new(texture);
+            renderer.scratch.clip_stack.push(super::super::ClipMask {
+                alpha: mask.to_vec(),
+            });
+            let allocations = crate::test_support::tracked_allocations(|| {
+                renderer.blit_scaled_glyph(
+                    TransformedGlyph::SignedDistance(field),
+                    origin,
+                    size,
+                    (1, 2, 11, 10),
+                    &Color::rgb(255, 255, 255),
+                    opacity,
+                );
+            });
+            assert_eq!(allocations, 0);
+            drop(renderer);
+            let end_x = (origin.x + size * width as i32).ceil().to_int();
+            let end_y = (origin.y + size * height as i32).ceil().to_int();
+            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                let (x, y) = ((i % 12) as i32, (i / 12) as i32);
+                let expected = if (1..end_x.min(11)).contains(&x) && (2..end_y.min(10)).contains(&y)
+                {
+                    let sx = (Fixed::from_int(x) + Fixed::HALF - origin.x) * step - Fixed::HALF;
+                    let sy = (Fixed::from_int(y) + Fixed::HALF - origin.y) * step - Fixed::HALF;
+                    let alpha = (reference(&field, sx, sy, step) * i32::from(opacity)).to_int();
+                    ((alpha * i32::from(mask[i]) + 127) / 255) as u8
+                } else {
+                    0
+                };
+                assert_eq!(pixel[3], expected, "at ({x},{y}) with opacity {opacity}");
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_and_wide_range_distances_use_the_general_sampler() {
+    let region = mirx::image::Region::new(0, 0, 2, 2).unwrap();
+    for (bits, spread, step) in [(4, 1, 256), (8, 9, 128), (8, 2, 513), (8, 2, 1)] {
+        let field = SignedDistanceField::new(&[0, 128, 0, 255], 2, region, bits, spread).unwrap();
+        assert!(ByteSdf::new(&field, Fixed::from_bits(step)).is_none());
+    }
 }

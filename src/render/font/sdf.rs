@@ -32,6 +32,11 @@ impl<'a> SignedDistanceField<'a> {
         self.scalar.height()
     }
 
+    /// Validated byte samples and the integral distance range in texels.
+    pub(crate) fn byte_plane(&self) -> Option<(ScalarField<'a>, i32)> {
+        (self.scalar.bits() == 8).then_some((self.scalar, self.spread.to_int()))
+    }
+
     pub(crate) fn sample_with_gradient(&self, x: Fixed, y: Fixed) -> (Fixed, Fixed, Fixed) {
         let (sample, dx, dy) = self.scalar.sample_bilinear_with_gradient(x, y);
         let distance_scale = self.spread * 2;

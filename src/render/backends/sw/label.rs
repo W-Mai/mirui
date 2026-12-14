@@ -76,7 +76,7 @@ impl RasterInverse {
     }
 }
 
-enum TransformedGlyph<'a> {
+pub(super) enum TransformedGlyph<'a> {
     Coverage(ScalarField<'a>),
     SignedDistance(SignedDistanceField<'a>),
 }
@@ -802,87 +802,65 @@ impl SwRenderer<'_> {
                 let texel = Fixed::from_int(i32::from(context.requested_size))
                     / Fixed::from_int(i32::from(representation.design_ppem().max(1)))
                     * context.viewport_scale;
-                if texel != Fixed::ONE {
-                    let field = match representation.kind() {
-                        mirx::font::FontRepresentationKind::Coverage { bits } => {
-                            ScalarField::new(samples, *stride, *region, bits)
-                                .map(TransformedGlyph::Coverage)
-                        }
-                        mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
-                            SignedDistanceField::new(samples, *stride, *region, bits, spread)
-                                .map(TransformedGlyph::SignedDistance)
-                        }
-                        _ => None,
-                    };
-                    if let Some(field) = field {
-                        self.blit_scaled_glyph(
-                            field,
-                            Point {
-                                x: exact_x + *bearing_x * context.viewport_scale,
-                                y: Fixed::from_int(baseline) - *bearing_y * context.viewport_scale,
-                            },
-                            texel,
+                let origin = if texel == Fixed::ONE {
+                    // Native strikes share the integer placement used by layout.
+                    let (rx, ry, width, height) = raster_glyph_rect(
+                        (x, baseline),
+                        Point::new(*bearing_x, *bearing_y),
+                        *region,
+                        context.requested_size,
+                        representation.design_ppem(),
+                        context.viewport_scale,
+                    );
+                    if let mirx::font::FontRepresentationKind::Coverage { bits } =
+                        representation.kind()
+                    {
+                        self.blit_coverage_region(
+                            samples,
+                            *stride,
+                            *region,
+                            bits,
+                            rx,
+                            ry,
+                            width,
+                            height,
                             context.bounds,
                             color,
                             opa,
                         );
+                        return;
                     }
-                    return;
-                }
-                let (raster_x, raster_y, width, height) = raster_glyph_rect(
-                    (x, baseline),
+                    Point::new(rx, ry)
+                } else {
                     Point {
-                        x: *bearing_x,
-                        y: *bearing_y,
-                    },
-                    *region,
-                    context.requested_size,
-                    representation.design_ppem(),
-                    context.viewport_scale,
-                );
-                match representation.kind() {
-                    mirx::font::FontRepresentationKind::Coverage { bits } => self
-                        .blit_coverage_region(
-                            samples,
-                            *stride,
-                            *region,
-                            bits,
-                            raster_x,
-                            raster_y,
-                            width,
-                            height,
-                            context.bounds,
-                            color,
-                            opa,
-                        ),
-                    mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => self
-                        .blit_sdf_region(
-                            samples,
-                            *stride,
-                            *region,
-                            bits,
-                            spread,
-                            raster_x,
-                            raster_y,
-                            width,
-                            height,
-                            context.bounds,
-                            color,
-                            opa,
-                        ),
-                    mirx::font::FontRepresentationKind::Application(_) => {}
-                    _ => {}
+                        x: exact_x + *bearing_x * context.viewport_scale,
+                        y: Fixed::from_int(baseline) - *bearing_y * context.viewport_scale,
+                    }
+                };
+                let field = match representation.kind() {
+                    mirx::font::FontRepresentationKind::Coverage { bits } => {
+                        ScalarField::new(samples, *stride, *region, bits)
+                            .map(TransformedGlyph::Coverage)
+                    }
+                    mirx::font::FontRepresentationKind::SignedDistance { bits, spread } => {
+                        SignedDistanceField::new(samples, *stride, *region, bits, spread)
+                            .map(TransformedGlyph::SignedDistance)
+                    }
+                    _ => None,
+                };
+                if let Some(field) = field {
+                    self.blit_scaled_glyph(field, origin, texel, context.bounds, color, opa);
                 }
             }
         }
     }
 
-    /// Paints a glyph drawn at a size other than its strike's. Each target
+    /// Paints a scaled bitmap or an axis-aligned distance field. Each target
     /// pixel samples the raster at its exact position, so a scaled glyph keeps
     /// the width and spacing the layout gave it instead of growing to whole
     /// pixels. `origin` is the raster's top left in physical pixels and
     /// `texel` the physical size of one source sample.
-    fn blit_scaled_glyph(
+    pub(super) fn blit_scaled_glyph(
         &mut self,
         glyph: TransformedGlyph<'_>,
         origin: Point,
@@ -906,16 +884,21 @@ impl SwRenderer<'_> {
         let (clip_x, clip_y, clip_x2, clip_y2) = bounds;
         let x0 = origin.x.floor().to_int().max(clip_x).max(0);
         let y0 = origin.y.floor().to_int().max(clip_y).max(0);
-        let x1 = (origin.x + Fixed::from_int(source_width as i32) * texel)
-            .ceil()
-            .to_int()
-            .min(clip_x2)
-            .min(self.target.width as i32);
-        let y1 = (origin.y + Fixed::from_int(source_height as i32) * texel)
-            .ceil()
-            .to_int()
-            .min(clip_y2)
-            .min(self.target.height as i32);
+        // Intersect in wide coordinates before converting back to pixel indices.
+        let end = |start: Fixed, length: u32, limit: i32| {
+            let last = i64::from(start.to_bits()) + i64::from(length) * i64::from(texel.to_bits());
+            ((last + 255) >> 8).min(i64::from(limit)) as i32
+        };
+        let x1 = end(
+            origin.x,
+            source_width,
+            clip_x2.min(i32::from(self.target.width)),
+        );
+        let y1 = end(
+            origin.y,
+            source_height,
+            clip_y2.min(i32::from(self.target.height)),
+        );
         if x0 >= x1 || y0 >= y1 {
             return;
         }
@@ -924,6 +907,16 @@ impl SwRenderer<'_> {
         let Some(mut target) = self.glyph_target(color) else {
             return;
         };
+        if let TransformedGlyph::SignedDistance(field) = &glyph
+            && let Some(sampler) = super::label_sdf::ByteSdf::new(field, step)
+        {
+            let first = Point {
+                x: (Fixed::from_int(x0) + half - origin.x) * step - half,
+                y: (Fixed::from_int(y0) + half - origin.y) * step - half,
+            };
+            sampler.draw(&mut target, first, x0..x1, y0..y1, opa);
+            return;
+        }
         for py in y0..y1 {
             let sy = (Fixed::from_int(py) + half - origin.y) * step - half;
             for px in x0..x1 {
