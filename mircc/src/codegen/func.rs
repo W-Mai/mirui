@@ -1623,6 +1623,11 @@ impl FnCx<'_, '_> {
                 Err("a `res!(mut ..)` resource is used through its fields or `*`".into())
             }
             ExprKind::HasComponent { entity, comp } => {
+                self.m.module.row_access = self
+                    .m
+                    .module
+                    .row_access
+                    .union(mirvm::format::CapabilityMask::ECS_SYSTEMS);
                 let (entity, _) = self.local(*entity)?;
                 self.load_local(entity, 1)?;
                 let id = self.query_operand(*comp)?;

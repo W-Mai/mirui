@@ -3420,7 +3420,10 @@ impl FnCx<'_, '_> {
 
     pub fn default_of(&mut self, ty: &Ty, span: Span) -> Option<Expr> {
         let t = self.shallow(ty);
-        if let Some((item, _)) = self.cx.trait_item(&t, "default") {
+        if let Some((item, _)) = self
+            .cx
+            .trait_item_in(&t, self.cx.lang_trait("Default"), "default")
+        {
             return Some(self.call_fn(item, Some(t), None, &[], span));
         }
         // A native type's described `Default` impl (derived or written).

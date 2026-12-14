@@ -162,6 +162,11 @@ impl VmCallable {
 /// handles, the running callback's command queue, and calls back into
 /// bytecode.
 pub trait NativeVm {
+    /// The module creating new entities, if this is a module call.
+    fn module_id(&self) -> Option<crate::runtime::ModuleId> {
+        None
+    }
+
     fn strings(&mut self) -> &mut dyn NativeStrings;
     fn handles(&mut self) -> &mut dyn NativeHandles;
     /// The running callback's command queue, if it stages commands.
@@ -690,6 +695,13 @@ impl NativeAbi for VmAbi {
     }
     fn put_entity(value: Entity) -> Val {
         Val::from_entity(value)
+    }
+    fn put_new_widget(cx: &mut NativeCx<'_>, value: Entity) -> Result<Val, Trap> {
+        if let Some(id) = cx.vm.as_ref().and_then(|vm| vm.module_id()) {
+            cx.world_mut()?
+                .insert(value, crate::runtime::VmEntityOwner(id));
+        }
+        Ok(Val::from_entity(value))
     }
     fn get_entity(slot: Val) -> Option<Entity> {
         slot.as_entity()

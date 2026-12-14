@@ -703,24 +703,16 @@ impl FnCx<'_, '_> {
     pub(crate) fn component(&mut self, ty: &syn::Type) -> Option<CompRef> {
         let span = self.span(ty);
         let t = self.lower_ty(ty);
+        if let Some(comp) = self.cx.component_ref(&t) {
+            return Some(comp);
+        }
         match t {
-            Ty::Adt(id) if self.cx.def(id).attrs.component => Some(CompRef::Local(id)),
-            Ty::Extern(x) => match self.cx.catalog.find_component(x.namespace, x.desc.name) {
-                Some(entry) => Some(CompRef::Native(NativeComp {
-                    namespace: entry.namespace,
-                    id: entry.id.unwrap_or(0),
-                    desc: entry.item,
-                })),
-                None => {
-                    self.error(
-                        codes::UNSUPPORTED_ITEM,
-                        span,
-                        format!("`{}` is not a described component", x.desc.name),
-                    );
-                    None
-                }
-            },
-            Ty::Error => None,
+            Ty::Extern(x) => self.error(
+                codes::UNSUPPORTED_ITEM,
+                span,
+                format!("`{}` is not a described component", x.desc.name),
+            ),
+            Ty::Error => {}
             other => {
                 let shown = self.show(&other);
                 self.error(
@@ -728,9 +720,9 @@ impl FnCx<'_, '_> {
                     span,
                     format!("`{shown}` is not a `#[component]` struct of this module"),
                 );
-                None
             }
         }
+        None
     }
 
     /// The type a row of component `comp` refers to.

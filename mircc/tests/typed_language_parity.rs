@@ -684,8 +684,7 @@ fn commands_set_prop_staged_and_ownership_rejection() {
     let mut app = App::headless(240, 160);
     let root = app.spawn_root().id();
     // Spawn a host-owned widget outside the module to verify ownership rejection.
-    let host_widget = mirui::__macro_support::widget::spawn(&mut app.world);
-    mirui::__macro_support::finish_widget_static(&mut app.world, root, host_widget);
+    let host_widget = app.compose(root, |cx| mirui::ui! { View () });
     let id = app.load_module(&module).expect("load module").id();
     app.install_module(id).expect("install module");
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount panel");

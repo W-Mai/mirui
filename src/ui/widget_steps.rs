@@ -6,6 +6,7 @@
 
 use alloc::string::String;
 
+use crate::api::{ApiType, ApiValue, NativeAbi};
 use crate::ecs::{Entity, World};
 use crate::render::font::FontToken;
 use crate::render::path::{Path, PathCmd, PathId};
@@ -75,10 +76,34 @@ pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
     super::construction::finish_widget_static(world, parent, entity);
 }
 
+// A fresh allocation and an entity lookup have the same wire type. Only
+// the former hands ownership to the caller.
+pub struct NewWidget(Entity);
+
+impl ApiType for NewWidget {
+    const TY: mirui_schema::api::TyRef = Entity::TY;
+    const SLOTS: usize = Entity::SLOTS;
+}
+
+impl ApiValue for NewWidget {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        Entity::read::<A>(cx, slots, base).map(Self)
+    }
+
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_new_widget(cx, self.0)?;
+        Ok(())
+    }
+}
+
 /// `WidgetBuilder::new`: a new widget entity, not yet attached to a parent.
 #[mirui::native(path = "__macro_support::widget")]
-pub fn spawn(world: &mut World) -> Entity {
-    WidgetBuilder::new(world).id()
+pub fn spawn(world: &mut World) -> NewWidget {
+    NewWidget(WidgetBuilder::new(world).id())
 }
 
 /// `ReservedWidget::new`: an entity registered under `name` in the
@@ -89,8 +114,8 @@ pub fn spawn(world: &mut World) -> Entity {
     check = "world.resource::<IdMap>().is_some_and(|ids| ids.get(name.as_str()).is_none())",
     trap = MissingResource
 )]
-pub fn reserve(world: &mut World, name: &str) -> Entity {
-    ReservedWidget::new(world, String::from(name)).entity()
+pub fn reserve(world: &mut World, name: &str) -> NewWidget {
+    NewWidget(ReservedWidget::new(world, String::from(name)).entity())
 }
 
 /// `ReservedWidget::build`: makes the reserved entity a widget.
@@ -203,10 +228,10 @@ mod tests {
     #[test]
     fn nested_mounts_finish_their_own_rules_and_discard_unfinished_ones() {
         let mut world = World::new();
-        let root = spawn(&mut world);
-        let outer = spawn(&mut world);
-        let inner = spawn(&mut world);
-        let failed = spawn(&mut world);
+        let root = spawn(&mut world).0;
+        let outer = spawn(&mut world).0;
+        let inner = spawn(&mut world).0;
+        let failed = spawn(&mut world).0;
         with_widget_requirements(&mut world, |world| {
             insert_component(world, outer, Source).__mirui_defer(world, outer);
             let rejected = with_widget_requirements(world, |world| {
@@ -237,8 +262,8 @@ mod tests {
     #[test]
     fn a_plain_widget_needs_no_buffer_and_cancelled_mounts_reuse_capacity() {
         let mut world = World::new();
-        let root = spawn(&mut world);
-        let node = spawn(&mut world);
+        let root = spawn(&mut world).0;
+        let node = spawn(&mut world).0;
         with_widget_requirements(&mut world, |world| {
             insert_component(world, node, Companion).__mirui_defer(world, node);
             finish_widget_static(world, root, node);

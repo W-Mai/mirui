@@ -3320,6 +3320,7 @@ impl FnCx<'_, '_> {
             let path = format!("__macro_support::{path}");
             out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
+        self.complete_components(components, entity, &mut out);
         // A static `style:` applies before the widget is attached, its
         // `class:` list after, over the fields written so far.
         let authored = |class: fn(&Class<'_>) -> bool| {
@@ -4347,7 +4348,7 @@ impl FnCx<'_, '_> {
     }
 
     /// [`Self::attach_value`] of a component described in `namespace`.
-    fn attach_value_in(
+    pub(super) fn attach_value_in(
         &mut self,
         namespace: &str,
         name: &str,

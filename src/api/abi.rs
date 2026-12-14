@@ -81,6 +81,13 @@ pub trait NativeAbi: Sized + 'static {
     fn put_color(value: Color) -> Self::Slot;
     fn get_color(slot: Self::Slot) -> Option<Color>;
     fn put_entity(value: Entity) -> Self::Slot;
+
+    /// Return a freshly allocated widget to its caller. A module host may mark
+    /// ownership here, before subsequent construction steps query its data.
+    fn put_new_widget(_cx: &mut Self::Cx<'_>, value: Entity) -> Result<Self::Slot, Self::Trap> {
+        Ok(Self::put_entity(value))
+    }
+
     fn get_entity(slot: Self::Slot) -> Option<Entity>;
     /// A slot's bits, kept by native code that holds an erased value
     /// ([`crate::api::DynValue`]) without looking inside.

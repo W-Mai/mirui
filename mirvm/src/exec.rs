@@ -4120,6 +4120,10 @@ impl crate::native::NativeStrings for VmBridge<'_> {
 }
 
 impl crate::native::NativeVm for VmBridge<'_> {
+    fn module_id(&self) -> Option<ModuleId> {
+        Some(self.module)
+    }
+
     fn strings(&mut self) -> &mut dyn crate::native::NativeStrings {
         self
     }

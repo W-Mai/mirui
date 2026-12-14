@@ -34,6 +34,7 @@ mod mono;
 mod moves;
 mod opaque;
 mod pat;
+mod requirements;
 mod system;
 mod traits;
 mod ui;
@@ -352,8 +353,10 @@ pub fn check_crate_with_file_check<E>(
             opaque: Default::default(),
             erased_args: Vec::new(),
             dynamic_models: BTreeSet::new(),
+            requirements: BTreeMap::new(),
         };
         cx.collect_impls();
+        cx.collect_requirements();
         cx.collect_dynamic_models();
         cx.check_items();
         while let Some(id) = cx.queue.pop_front() {
@@ -427,6 +430,8 @@ pub(crate) struct Cx<'a> {
     /// `#[model]` structs that can have multiple live instances (items of a
     /// `ModelList<M>` or owned children of one).
     dynamic_models: BTreeSet<DefId>,
+    /// Direct dependencies in declaration scope, keyed by the source struct.
+    requirements: BTreeMap<DefId, Vec<(crate::thir::CompRef, Span)>>,
 }
 
 impl<'a> Cx<'a> {

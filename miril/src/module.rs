@@ -454,6 +454,21 @@ fn check_declaration_target(item: &Item) -> syn::Result<()> {
             "model" => (!matches!(item, Item::Struct(_) | Item::Impl(_)))
                 .then_some("a struct or an impl block"),
             "component" => (!matches!(item, Item::Struct(_))).then_some("a struct"),
+            "requires" => {
+                if !attr.path().is_ident("requires")
+                    || !matches!(item, Item::Struct(_))
+                    || !attrs
+                        .iter()
+                        .take_while(|a| !a.path().is_ident("requires"))
+                        .any(|a| attr_is(a, "component"))
+                {
+                    return Err(syn::Error::new_spanned(
+                        attr,
+                        "`#[requires(...)]` is only valid after `#[component]` on a struct",
+                    ));
+                }
+                None
+            }
             _ => None,
         };
         if let Some(target) = target {

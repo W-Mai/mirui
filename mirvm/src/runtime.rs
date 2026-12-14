@@ -5061,7 +5061,9 @@ impl VmRuntime {
         .filter(|entity| world.is_alive(*entity))
         .ok_or(VmError::InvalidEntity)?;
         if entity != current {
-            world.insert(entity, VmEntityOwner(module_id));
+            if !is_entity_owned_by_module(world, entity, module_id) {
+                world.insert(entity, VmEntityOwner(module_id));
+            }
             if mirui::api::__private::is_compose_anchor(world, entity) {
                 self.mount_anchors.push(entity);
             } else if st.first_spawned.is_none() {
