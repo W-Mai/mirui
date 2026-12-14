@@ -43,7 +43,7 @@ impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
             .send_frame(frame.get(..n).ok_or(StatusCode::TooLarge)?)
             .map_err(|error| match error {
                 LinkError::FrameTooLarge => StatusCode::TooLarge,
-                LinkError::Transport(_) => StatusCode::Busy,
+                LinkError::Transport(_) | LinkError::IncompleteWrite => StatusCode::Busy,
             })
     }
 

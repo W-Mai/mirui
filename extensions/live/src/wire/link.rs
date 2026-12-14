@@ -7,6 +7,8 @@ pub trait ByteStream {
     type Error;
 
     fn read_nonblocking(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error>;
+    /// Return the accepted prefix length. A zero write on nonempty input
+    /// signals backpressure. An error means no bytes were accepted by this call.
     fn write_nonblocking(&mut self, data: &[u8]) -> Result<usize, Self::Error>;
     fn flush(&mut self) -> Result<(), Self::Error> {
         Ok(())
@@ -26,6 +28,8 @@ pub trait PacketStream {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkError<E> {
     Transport(E),
+    /// The stream made no progress or returned an invalid byte count.
+    IncompleteWrite,
     FrameTooLarge,
 }
 
@@ -71,6 +75,10 @@ impl<L: LiveLink + ?Sized> LiveLink for alloc::boxed::Box<L> {
 }
 
 /// Adapts any [`ByteStream`] into a CRC16-verified [`LiveLink`] via canonical COBS framing.
+///
+/// Short writes advance the frame. A stall or error stops the send immediately.
+/// The next send terminates any abandoned prefix before writing a fresh frame.
+/// A flush error after the final delimiter leaves delivery uncertain.
 pub struct CobsLink<S, const MAX_ENCODED: usize = 308> {
     stream: S,
     decoder: CobsStreamDecoder<MAX_ENCODED>,
@@ -78,6 +86,7 @@ pub struct CobsLink<S, const MAX_ENCODED: usize = 308> {
     rx_pos: usize,
     rx_len: usize,
     tx_buf: [u8; MAX_ENCODED],
+    sync_remaining: u8,
 }
 
 impl<S, const MAX_ENCODED: usize> CobsLink<S, MAX_ENCODED> {
@@ -89,6 +98,7 @@ impl<S, const MAX_ENCODED: usize> CobsLink<S, MAX_ENCODED> {
             rx_pos: 0,
             rx_len: 0,
             tx_buf: [0u8; MAX_ENCODED],
+            sync_remaining: 0,
         }
     }
 
@@ -109,6 +119,28 @@ impl<S, const MAX_ENCODED: usize> CobsLink<S, MAX_ENCODED> {
         self.rx_pos = 0;
         self.rx_len = 0;
     }
+}
+
+fn write_some<S: ByteStream>(stream: &mut S, data: &[u8]) -> Result<usize, LinkError<S::Error>> {
+    let n = stream
+        .write_nonblocking(data)
+        .map_err(LinkError::Transport)?;
+    if n == 0 || n > data.len() {
+        return Err(LinkError::IncompleteWrite);
+    }
+    Ok(n)
+}
+
+// After a partial write, a bare delimiter could commit an abandoned frame
+// with a valid CRC. Force an unfinished COBS run before the delimiter. One
+// 0xff suffices unless it would complete the current run's last literal.
+#[cold]
+fn abort_length(prefix: &[u8]) -> u8 {
+    let mut next_code = 0;
+    while next_code < prefix.len() {
+        next_code += usize::from(prefix[next_code]);
+    }
+    if next_code == prefix.len() + 1 { 3 } else { 2 }
 }
 
 impl<S: ByteStream, const MAX_ENCODED: usize> LiveLink for CobsLink<S, MAX_ENCODED> {
@@ -144,16 +176,20 @@ impl<S: ByteStream, const MAX_ENCODED: usize> LiveLink for CobsLink<S, MAX_ENCOD
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError<Self::Error>> {
         let encoded_len =
             encode_cobs_crc16(frame, &mut self.tx_buf).ok_or(LinkError::FrameTooLarge)?;
+        if self.sync_remaining != 0 {
+            self.send_sync_pulse()?;
+        }
         let mut off = 0;
         while off < encoded_len {
-            let written = self
-                .stream
-                .write_nonblocking(&self.tx_buf[off..encoded_len])
-                .map_err(LinkError::Transport)?;
-            if written == 0 {
-                break;
+            match write_some(&mut self.stream, &self.tx_buf[off..encoded_len]) {
+                Ok(n) => off += n,
+                Err(err) => {
+                    if off != 0 {
+                        self.sync_remaining = abort_length(&self.tx_buf[..off]);
+                    }
+                    return Err(err);
+                }
             }
-            off += written;
         }
         self.stream.flush().map_err(LinkError::Transport)
     }
@@ -163,10 +199,13 @@ impl<S: ByteStream, const MAX_ENCODED: usize> LiveLink for CobsLink<S, MAX_ENCOD
     }
 
     fn send_sync_pulse(&mut self) -> Result<(), LinkError<Self::Error>> {
-        let _ = self
-            .stream
-            .write_nonblocking(&[0x00])
-            .map_err(LinkError::Transport)?;
+        const SYNC: [u8; 3] = [0xff, 0xff, 0];
+        self.sync_remaining = self.sync_remaining.max(1);
+        while self.sync_remaining != 0 {
+            let start = SYNC.len() - usize::from(self.sync_remaining);
+            let n = write_some(&mut self.stream, &SYNC[start..])?;
+            self.sync_remaining -= n as u8;
+        }
         self.stream.flush().map_err(LinkError::Transport)
     }
 }

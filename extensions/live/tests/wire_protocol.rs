@@ -521,3 +521,117 @@ fn capability_pages_preserve_tokens_and_reject_invalid_ranges() {
     buf[7..11].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(decode_message::<CapsManifest>(&buf[..n]).is_none());
 }
+
+struct LimitedStream {
+    bytes: LoopbackBytes,
+    budget: usize,
+    fail: bool,
+    flush_error: bool,
+}
+
+impl ByteStream for LimitedStream {
+    type Error = &'static str;
+
+    fn read_nonblocking(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
+        Ok(self.bytes.read_nonblocking(buf).unwrap())
+    }
+
+    fn write_nonblocking(&mut self, data: &[u8]) -> Result<usize, Self::Error> {
+        if self.budget == 0 && self.fail {
+            return Err("busy");
+        }
+        let n = self.budget.min(64).min(data.len());
+        self.budget -= n;
+        self.bytes.0.extend(&data[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        if self.flush_error {
+            Err("flush")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn limited_link(budget: usize, fail: bool) -> CobsLink<LimitedStream> {
+    CobsLink::new(LimitedStream {
+        bytes: LoopbackBytes(Default::default()),
+        budget,
+        fail,
+        flush_error: false,
+    })
+}
+
+#[test]
+fn cobs_stalled_writes_fail_and_preserve_the_next_frame_at_every_cut() {
+    // Include runs crossing a 254-byte boundary and a cut just before
+    // the delimiter, when a bare zero would deliver the abandoned command.
+    let mut buf = [0; 308];
+    for payload in [&[7; 299][..], &[0; 299], b"prefix\0next\0end", b""] {
+        let len = encode_cobs_crc16(payload, &mut buf).unwrap();
+        for cut in 0..len {
+            for fail in [false, true] {
+                let mut link = limited_link(cut, fail);
+                let result = link.send_frame(payload);
+                let expected = if fail {
+                    mirui_live::wire::LinkError::Transport("busy")
+                } else {
+                    mirui_live::wire::LinkError::IncompleteWrite
+                };
+                assert_eq!(result, Err(expected), "cut {cut}/{len}");
+                assert_eq!(link.inner().bytes.0.len(), cut);
+                link.inner_mut().budget = 512;
+                link.send_frame(b"fresh").unwrap();
+                assert_eq!(
+                    link.poll_frame(&mut buf).unwrap(),
+                    Some(&b"fresh"[..]),
+                    "cut {cut}/{len}, fail={fail}",
+                );
+                assert_eq!(link.poll_frame(&mut buf).unwrap(), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn cobs_sync_resumes_after_another_stall_and_checks_flush() {
+    let mut buf = [0; 128];
+    let len = encode_cobs_crc16(b"old", &mut buf).unwrap();
+    for cut in 1..len {
+        let mut link = limited_link(cut, true);
+        assert!(link.send_frame(b"old").is_err());
+        assert!(link.send_sync_pulse().is_err());
+        link.inner_mut().budget = 1;
+        assert!(link.send_frame(b"also old").is_err());
+        link.inner_mut().budget = 128;
+        link.send_sync_pulse().unwrap();
+        link.send_frame(b"current").unwrap();
+        assert_eq!(link.poll_frame(&mut buf).unwrap(), Some(&b"current"[..]));
+        assert_eq!(link.poll_frame(&mut buf).unwrap(), None);
+    }
+    let mut link = limited_link(0, false);
+    assert!(link.send_sync_pulse().is_err());
+    link.inner_mut().budget = 512;
+    link.inner_mut().flush_error = true;
+    assert!(link.send_sync_pulse().is_err());
+    assert!(link.send_frame(b"unconfirmed").is_err());
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_stalled_host_send_returns_before_waiting_for_a_reply() {
+    use mirui_live::host::{HostClient, HostError};
+    let mut host = HostClient::new(limited_link(0, false));
+    assert!(matches!(host.ping(1), Err(HostError::IncompleteWrite)));
+    assert!(matches!(
+        host.hello(std::time::Duration::ZERO),
+        Err(HostError::IncompleteWrite)
+    ));
+    host.link_mut().inner_mut().budget = 256;
+    host.ping(2).unwrap();
+    let mut buf = [0; 128];
+    let frame = host.link_mut().poll_frame(&mut buf).unwrap().unwrap();
+    assert_eq!(decode_message::<Ping>(frame).unwrap().1.timestamp_ms, 2);
+}

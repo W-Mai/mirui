@@ -20,6 +20,7 @@ use crate::wire::{
 #[derive(Debug)]
 pub enum HostError<E> {
     Transport(E),
+    IncompleteWrite,
     FrameTooLarge,
     Timeout(String),
     Rejected { status: StatusCode, msg: String },
@@ -29,6 +30,7 @@ impl<E: fmt::Display> fmt::Display for HostError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Transport(e) => write!(f, "transport error: {e}"),
+            Self::IncompleteWrite => write!(f, "incomplete frame write"),
             Self::FrameTooLarge => write!(f, "frame exceeds link MTU"),
             Self::Timeout(m) => write!(f, "timeout: {m}"),
             Self::Rejected { status, msg } => write!(f, "device rejected ({status:?}): {msg}"),
@@ -42,6 +44,7 @@ impl<E> From<LinkError<E>> for HostError<E> {
     fn from(e: LinkError<E>) -> Self {
         match e {
             LinkError::Transport(err) => Self::Transport(err),
+            LinkError::IncompleteWrite => Self::IncompleteWrite,
             LinkError::FrameTooLarge => Self::FrameTooLarge,
         }
     }
