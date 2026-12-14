@@ -87,6 +87,34 @@ ui! {
 
 System, event, timer, and View factories preserve authored `self::` and `super::` paths when generating their registration modules. This includes typed roles, access plans, View generic bounds and hooks, and timer schedule expressions. The body remains in its declaration scope. Generic Views forward type and const arguments explicitly, including types used through associated resource types.
 
+### Required components {#required-components}
+
+Declare the data a component needs on its own widget with `#[requires(...)]`. List the direct dependencies once. Each must implement `Component + Default`.
+
+```rust
+use mirui::input::event::scroll::ScrollConfig;
+use mirui::prelude::*;
+
+#[component]
+#[derive(Default)]
+pub struct Selection(pub u32);
+
+#[component]
+#[requires(ScrollConfig, Selection)]
+pub struct Playlist;
+
+#[compose(export)]
+pub fn playlist() -> Entity {
+    ui! { Column (height: 80) [Playlist, Selection(3)] }
+}
+```
+
+`Playlist` supplies the missing scroll policy, which in turn supplies a [scroll position](scrolling.md#scrollable-widgets). The explicit selection stays at 3 in either order. `ui!` and `UiScope::spawn` install the explicit values on one widget before constructing any missing defaults. Shared requirements are constructed once. An existing target ends that branch, including a cycle.
+
+`UiScope::attach` completes one attachment immediately. Each `commands.insert` completes when that command commits, before the next command. Removing a source leaves its requirements in place. Removing a target leaves it absent until a direct source is mounted again or the target is explicitly inserted.
+
+Use `#[view]` for painting, interaction and systems. A query alone never creates data. Low-level ECS insertion through `World` or a bundle stores only the supplied values.
+
 ---
 
 ## Compositions and `prop!(T)` inputs {#compositions-and-prop-inputs}

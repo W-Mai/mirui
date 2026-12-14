@@ -14,6 +14,29 @@ Tap `Top (#1)`, `Middle (#4)`, or `Bottom (#7)` to call `commands.scroll_to` wit
 
 </MiruiSnippet>
 
+## Scrolling an existing widget {#scrollable-widgets}
+
+Attach `ScrollConfig` to an ordinary container. Give it a bounded viewport and allow the content to exceed it. Here the second panel is partly visible until you scroll.
+
+```rust
+use mirui::input::event::scroll::ScrollConfig;
+use mirui::prelude::*;
+
+#[compose(export)]
+pub fn swatches() -> Entity {
+    ui! {
+        Column (width: 120, height: 80) [ScrollConfig::default()] {
+            View (width: 120, height: 64, shrink: 0.0, bg_color: Color::rgb(94, 210, 181))
+            View (width: 120, height: 64, shrink: 0.0, bg_color: Color::rgb(129, 173, 249))
+        }
+    }
+}
+```
+
+`ScrollConfig` [requires](composition.md#required-components) a `ScrollOffset` on the same widget. The offset clips painting and hit testing to the viewport and enables scrolling. An explicit offset in either order sets the initial position. The `scroll_offset:` property writes an existing position. Use `clip_children: true` alone for a fixed clip without scrolling.
+
+`ScrollConfig::default()` enables vertical scrolling with elastic edges. The `Scroll` container supplies a nonelastic policy when you omit one. Removing the policy leaves the offset active. Removing the offset stops motion and cancels pending positioning. Mount the policy again to restore a missing offset.
+
 <ArchFlow kind="scroll-inertia" />
 
 ## Inspecting pending drawing

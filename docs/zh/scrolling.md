@@ -14,6 +14,29 @@
 
 </MiruiSnippet>
 
+## 让已有控件滚动 {#scrollable-widgets}
+
+给普通容器挂上 `ScrollConfig`，限定视口大小，并让内容可以超出视口。下面的第二块色板起初只露出一部分，向上拖动就能看到余下内容。
+
+```rust
+use mirui::input::event::scroll::ScrollConfig;
+use mirui::prelude::*;
+
+#[compose(export)]
+pub fn swatches() -> Entity {
+    ui! {
+        Column (width: 120, height: 80) [ScrollConfig::default()] {
+            View (width: 120, height: 64, shrink: 0.0, bg_color: Color::rgb(94, 210, 181))
+            View (width: 120, height: 64, shrink: 0.0, bg_color: Color::rgb(129, 173, 249))
+        }
+    }
+}
+```
+
+`ScrollConfig` 通过[组件依赖](composition.md#required-components)在同一控件上补齐缺失的 `ScrollOffset`。有了位置，绘制和命中测试都受视口裁剪，控件也能响应滚动。显式位置写在策略前后都能保留初值。`scroll_offset:` 属性只写已有位置。只想裁剪内容时，单独使用 `clip_children: true` 即可。
+
+`ScrollConfig::default()` 默认纵向滚动，边缘具有弹性。`Scroll` 容器在省略策略时默认关闭弹性。移除策略后，已有位置继续生效。移除位置会停止运动并取消待处理的定位请求，再次挂载策略可以补回缺失的位置。
+
 <ArchFlow kind="scroll-inertia" />
 
 ## 查询待绘制的脏区域 {#inspecting-pending-drawing}

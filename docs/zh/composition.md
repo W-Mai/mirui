@@ -87,6 +87,34 @@ ui! {
 
 系统、事件、定时器与视图工厂在生成注册模块时会完整保留源码中书写的 `self::` 与 `super::` 相对路径（包括角色类型、访问计划、视图泛型约束与钩子以及定时器计划表达式），而函数体保留在原声明作用域内。泛型视图会显式转发类型参数与常量泛型参数。
 
+### 组件依赖 {#required-components}
+
+组件需要同一控件上的其他数据时，在定义处用一个 `#[requires(...)]` 列出直接依赖。每个目标类型都要实现 `Component + Default`。
+
+```rust
+use mirui::input::event::scroll::ScrollConfig;
+use mirui::prelude::*;
+
+#[component]
+#[derive(Default)]
+pub struct Selection(pub u32);
+
+#[component]
+#[requires(ScrollConfig, Selection)]
+pub struct Playlist;
+
+#[compose(export)]
+pub fn playlist() -> Entity {
+    ui! { Column (height: 80) [Playlist, Selection(3)] }
+}
+```
+
+挂载 `Playlist` 会补上缺失的滚动策略，策略再补上[滚动位置](scrolling.md#scrollable-widgets)。把 `Selection(3)` 写在 `Playlist` 前后都能保留值 3。`ui!` 和 `UiScope::spawn` 先写入一个节点上的全部显式值，再补默认值。多条路径需要同一个目标时只构造一次。遇到已有目标就停止展开这条路径，有限环也会在这里结束。
+
+`UiScope::attach` 在本次挂载结束前补齐依赖。`commands.insert` 在对应命令提交时补齐，然后才执行下一条命令。移除源组件会留下已补齐的数据。移除目标后，只有重新挂载它的直接来源或显式插入该目标才会恢复。
+
+绘制、交互和系统由 `#[view]` 声明。单纯查询组件不会创建数据。底层 ECS 的 `World` 插入和 bundle 只写入调用方提供的值。
+
 ---
 
 ## 组合函数与 `prop!(T)` 输入 {#compositions-and-prop-inputs}
