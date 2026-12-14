@@ -762,6 +762,7 @@ fn output_production_reserves_binding_and_paint_workspaces_together() {
         _: &World,
         _: Entity,
         rect: Rect,
+        _: crate::types::Fixed,
         _: &dyn Fn(Entity) -> Option<SourceGeometry>,
     ) -> Option<PaintMeasurement> {
         Some(PaintMeasurement {
@@ -989,6 +990,7 @@ fn retained_native_pixels_do_not_require_binding_workspace_for_software_producti
         world: &World,
         _: Entity,
         rect: Rect,
+        _: crate::types::Fixed,
         _: &dyn Fn(Entity) -> Option<SourceGeometry>,
     ) -> Option<PaintMeasurement> {
         Some(PaintMeasurement {

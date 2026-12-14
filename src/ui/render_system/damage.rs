@@ -203,7 +203,7 @@ pub(super) fn visible_paint_coverage(
         }
         reusable &= view.measurement_reusable();
         let measured = view.measurement().and_then(|measure| {
-            measure(world, entity, rect, &|source| {
+            measure(world, entity, rect, output_scale, &|source| {
                 plan.and_then(|plan| plan.output_layout(source))
             })
         });
@@ -1080,7 +1080,12 @@ pub(crate) fn try_collect_dirty_regions_into(
             Rect::new(0, 0, logical_w, logical_h),
         );
         ui::view::ViewRegistry::propagate_output_publications(world);
-        output_plan::measure_for_dirty(world, &snapshot.layout_tree, &snapshot.entities)
+        output_plan::measure_for_dirty(
+            world,
+            &snapshot.layout_tree,
+            &snapshot.entities,
+            transform.scale(),
+        )
     } else {
         snapshot.paths.release();
         snapshot.layout_participants.retire_inactive(world);

@@ -47,6 +47,7 @@ fn style_measurement(
     world: &crate::ecs::World,
     entity: crate::ecs::Entity,
     rect: crate::types::Rect,
+    _output_scale: Fixed,
     _source: &dyn Fn(crate::ecs::Entity) -> Option<super::view::SourceGeometry>,
 ) -> Option<super::view::PaintMeasurement> {
     use super::dirty::PaintCoverage;
@@ -95,7 +96,7 @@ mod tests {
         );
         let rect = Rect::new(0, 0, 40, 40);
         let measure = |world: &World| {
-            style_measurement(world, entity, rect, &|_| None)
+            style_measurement(world, entity, rect, Fixed::ONE, &|_| None)
                 .unwrap()
                 .coverage
         };

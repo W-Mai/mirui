@@ -110,6 +110,7 @@ pub(crate) struct TexturePlan {
     damage_scan: Option<[u64; 2]>,
     structure_valid: bool,
     relations_revision: u64,
+    output_scale: Fixed,
     geometry_valid: bool,
     geometry_ready: bool,
     workspace_bytes: usize,
@@ -393,7 +394,14 @@ impl TexturePlan {
                     super::super::offscreen::config(world, entity),
                 ) {
                     (Some(id), Some(config)) if self.captures[id].entity == entity => {
-                        self.captures[id].config = config;
+                        let capture = &mut self.captures[id];
+                        if capture.config.scale != config.scale {
+                            // Descendant measurements belong to the capture target.
+                            for node in &mut self.nodes[capture.start..capture.end] {
+                                node.measurement_valid = false;
+                            }
+                        }
+                        capture.config = config;
                     }
                     (None, None) => {}
                     _ => {
@@ -473,6 +481,7 @@ impl TexturePlan {
         rect: Rect,
         position: usize,
         owner: Option<usize>,
+        output_scale: Fixed,
     ) -> Result<(), ()> {
         let Some(registry) = world.resource::<ViewRegistry>() else {
             self.nodes[position].extra = None;
@@ -507,7 +516,7 @@ impl TexturePlan {
                 continue;
             }
             reusable &= view.measurement_reusable();
-            let Some(measured) = measure(world, entity, rect, &|source| {
+            let Some(measured) = measure(world, entity, rect, output_scale, &|source| {
                 self.measured_output_layout(source)
             }) else {
                 reusable = false;
@@ -596,7 +605,7 @@ impl TexturePlan {
                 let bounds = transformed_clip_bounds(local, affine, projective).ok_or(())?;
                 return geometry_clip(bounds, clip);
             }
-            self.measure_node(world, entity, node.rect, position, owner)?;
+            self.measure_node(world, entity, node.rect, position, owner, scale)?;
             let mut bounds = visual_bounds(world, entity, rect, affine, projective, scale);
             if let Some(extra) = self.nodes[position].extra {
                 let shifted = geometry_translate(extra, Point::ZERO, Point::new(rect.x, rect.y))?;
@@ -668,7 +677,7 @@ impl TexturePlan {
         // Captures already prepared their local measurements and workspace in dependency order.
         if self.nodes[position].capture.is_some()
             || self
-                .measure_node(world, entity, node.rect, position, None)
+                .measure_node(world, entity, node.rect, position, None, self.output_scale)
                 .is_err()
         {
             *index = self.nodes[position].subtree_end;
@@ -680,8 +689,19 @@ impl TexturePlan {
         }
     }
 
-    fn measure(&mut self, world: &World, tree: &LayoutNode, entities: &[Entity]) {
-        self.invalidate_geometry();
+    fn measure(
+        &mut self,
+        world: &World,
+        tree: &LayoutNode,
+        entities: &[Entity],
+        output_scale: Fixed,
+    ) {
+        if self.output_scale != output_scale {
+            self.invalidate_measurements();
+            self.output_scale = output_scale;
+        } else {
+            self.invalidate_geometry();
+        }
         self.refresh_structure(world, tree, entities);
         self.invalidate_changed_measurements(world, entities);
         for (index, capture) in self.captures.iter_mut().enumerate() {
@@ -769,6 +789,7 @@ pub(super) fn measure_for_dirty(
     world: &World,
     tree: &LayoutNode,
     entities: &[Entity],
+    output_scale: Fixed,
 ) -> Option<TexturePlan> {
     if !super::super::offscreen::has_texture_requests(world)
         && world
@@ -780,7 +801,7 @@ pub(super) fn measure_for_dirty(
     let mut plan = world
         .resource::<Outputs<WidgetTexture>>()?
         .take_texture_plan()?;
-    plan.measure(world, tree, entities);
+    plan.measure(world, tree, entities, output_scale);
     Some(plan)
 }
 
@@ -867,6 +888,10 @@ pub(super) fn prepare<'a>(
         .ok_or(RenderError::BackendFailure)?;
     let mut prepared = PreparedTextures { outputs, plan };
     let plan = &mut prepared.plan;
+    let output_scale = renderer.output_scale();
+    if plan.output_scale != output_scale {
+        plan.invalidate_geometry();
+    }
     plan.invalidate_changed_measurements(world, entities);
     if !plan.geometry_ready
         && plan.batch_complete
@@ -876,7 +901,7 @@ pub(super) fn prepare<'a>(
         return Ok(Some(prepared));
     }
     if !plan.geometry_ready || plan.root != entities.first().copied() {
-        plan.measure(world, tree, entities);
+        plan.measure(world, tree, entities, output_scale);
     }
     plan.geometry_ready = false;
     plan.batch_complete = false;
@@ -1129,7 +1154,7 @@ mod geometry_arithmetic_tests {
             .is_err()
         );
         assert_eq!(index, entities.len());
-        plan.measure(&world, &tree, &entities);
+        plan.measure(&world, &tree, &entities, Fixed::ONE);
         assert!(matches!(plan.captures[0].state, CaptureState::Missing));
         assert_eq!((plan.captures[0].key.w, plan.captures[0].key.h), (0, 0));
 
@@ -1137,7 +1162,7 @@ mod geometry_arithmetic_tests {
         tree.children.clear();
         tree.rect = Rect::new(Fixed::MAX - Fixed::ONE, 0, 1, 1);
         world.insert(root, crate::ui::OffscreenRender::with_scale(Fixed::ONE / 8));
-        plan.measure(&world, &tree, &entities[..1]);
+        plan.measure(&world, &tree, &entities[..1], Fixed::ONE);
         assert!(matches!(plan.captures[0].state, CaptureState::Missing));
         assert_eq!((plan.captures[0].key.w, plan.captures[0].key.h), (0, 0));
         assert_eq!(plan.nodes.capacity(), node_capacity);

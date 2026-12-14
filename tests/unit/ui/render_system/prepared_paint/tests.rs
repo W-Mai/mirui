@@ -25,6 +25,7 @@ fn measure(
     world: &World,
     entity: Entity,
     rect: Rect,
+    _: crate::types::Fixed,
     _: &dyn Fn(Entity) -> Option<SourceGeometry>,
 ) -> Option<PaintMeasurement> {
     let probe = world.get::<Probe>(entity)?;

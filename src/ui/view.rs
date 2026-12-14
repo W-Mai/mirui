@@ -12,7 +12,7 @@ use core::cell::Cell;
 
 use crate::ecs::{ComponentKey, Entity, World};
 use crate::render::scratch::PlaneLayout;
-use crate::types::Rect;
+use crate::types::{Fixed, Rect};
 use crate::ui::outputs::OutputDependency;
 
 mod catalog;
@@ -275,8 +275,15 @@ pub(crate) struct PaintMeasurement {
     pub workspace: Option<PlaneLayout>,
 }
 
-pub(crate) type PaintMeasure =
-    fn(&World, Entity, Rect, &dyn Fn(Entity) -> Option<SourceGeometry>) -> Option<PaintMeasurement>;
+/// Bounds are in logical coordinates. The scale is that of the target
+/// receiving the draw, which can differ from the viewport for a capture.
+pub(super) type PaintMeasure = fn(
+    &World,
+    Entity,
+    Rect,
+    Fixed,
+    &dyn Fn(Entity) -> Option<SourceGeometry>,
+) -> Option<PaintMeasurement>;
 
 /// Widget-kind descriptor with optional painting and independent behavior hooks.
 pub struct View<Systems = &'static [crate::ecs::System]> {
@@ -521,21 +528,21 @@ impl<Systems> View<Systems> {
         self
     }
 
-    pub(crate) const fn with_measurement(mut self, measure: PaintMeasure) -> Self {
+    pub(super) const fn with_measurement(mut self, measure: PaintMeasure) -> Self {
         if let Some(paint) = &mut self.definition.paint {
             paint.measurement = Some(measure);
         }
         self
     }
 
-    pub(crate) fn measurement(&self) -> Option<PaintMeasure> {
+    pub(super) fn measurement(&self) -> Option<PaintMeasure> {
         self.definition
             .paint
             .as_ref()
             .and_then(|paint| paint.measurement)
     }
 
-    pub(crate) fn measurement_reusable(&self) -> bool {
+    pub(super) fn measurement_reusable(&self) -> bool {
         self.definition.component_filter.is_some()
             && self.definition.component_tracking_ready
             && self.definition.query_scope.get() == QueryScope::Local

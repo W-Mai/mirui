@@ -316,7 +316,12 @@ fn source_position_and_size_refresh_cached_inline_and_captured_measurements() {
         let mirror = app.world.find_by_id("mirror").unwrap();
         app.render().unwrap();
         let snapshot = app.world.resource::<super::LayoutSnapshot>().unwrap();
-        let plan = super::measure_for_dirty(&app.world, &snapshot.layout_tree, &snapshot.entities);
+        let plan = super::measure_for_dirty(
+            &app.world,
+            &snapshot.layout_tree,
+            &snapshot.entities,
+            Fixed::ONE,
+        );
         super::return_plan(&app.world, plan);
         let measured = |app: &TestApp| {
             let outputs = app.world.resource::<Outputs<WidgetTexture>>().unwrap();
@@ -350,8 +355,12 @@ fn source_position_and_size_refresh_cached_inline_and_captured_measurements() {
                 crate::ui::dirty::VisualDirty::prepare(&mut app.world, consumer);
             }
             let snapshot = app.world.resource::<super::LayoutSnapshot>().unwrap();
-            let plan =
-                super::measure_for_dirty(&app.world, &snapshot.layout_tree, &snapshot.entities);
+            let plan = super::measure_for_dirty(
+                &app.world,
+                &snapshot.layout_tree,
+                &snapshot.entities,
+                Fixed::ONE,
+            );
             super::return_plan(&app.world, plan);
             let current = measured(&app);
             assert_eq!(current.0.x, original.0.x + Fixed::from_int(2));

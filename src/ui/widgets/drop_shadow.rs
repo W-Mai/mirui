@@ -85,6 +85,7 @@ fn shadow_measurement(
     world: &World,
     entity: Entity,
     _rect: Rect,
+    _output_scale: Fixed,
     source_geometry: &dyn Fn(Entity) -> Option<SourceGeometry>,
 ) -> Option<PaintMeasurement> {
     let shadow = world.get::<DropShadow>(entity)?;
@@ -362,6 +363,7 @@ fn glow_measurement(
     world: &World,
     entity: Entity,
     _rect: Rect,
+    _output_scale: Fixed,
     source_geometry: &dyn Fn(Entity) -> Option<SourceGeometry>,
 ) -> Option<PaintMeasurement> {
     let glow = world.get::<DropGlow>(entity)?;
@@ -416,7 +418,7 @@ mod tests {
                 ),
             ] {
                 let measure = view.measurement().unwrap();
-                let measured = measure(&world, owner, owner_rect, &|entity| {
+                let measured = measure(&world, owner, owner_rect, Fixed::ONE, &|entity| {
                     (entity == source).then_some(geometry)
                 })
                 .unwrap();
@@ -425,7 +427,7 @@ mod tests {
                 assert_eq!(bounds, expected);
                 assert_eq!(measured.coverage.outer, bounds);
                 assert_eq!(measured.workspace, Some(plane.layout));
-                assert!(measure(&world, owner, owner_rect, &|_| None).is_none());
+                assert!(measure(&world, owner, owner_rect, Fixed::ONE, &|_| None).is_none());
             }
             for radius in [Fixed::ZERO, Fixed::MAX] {
                 assert!(effect_geometry(geometry, radius, (Fixed::ZERO, Fixed::ZERO)).is_none());

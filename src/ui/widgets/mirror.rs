@@ -53,6 +53,7 @@ fn mirror_measurement(
     world: &World,
     entity: Entity,
     rect: Rect,
+    _output_scale: Fixed,
     source_geometry: &dyn Fn(Entity) -> Option<SourceGeometry>,
 ) -> Option<PaintMeasurement> {
     let mirror = world.get::<MirrorOf>(entity)?;

@@ -104,6 +104,7 @@ fn output_version(world: &World, name: &'static str) -> u64 {
 #[crate::component]
 struct MeasurementSample {
     calls: Cell<usize>,
+    scale: Cell<Fixed>,
     available: Cell<bool>,
     global: Cell<bool>,
     bounds: Rect,
@@ -129,10 +130,12 @@ fn sample_measurement(
     world: &World,
     entity: Entity,
     _rect: Rect,
+    output_scale: Fixed,
     _source: &dyn Fn(Entity) -> Option<SourceGeometry>,
 ) -> Option<crate::ui::view::PaintMeasurement> {
     let sample = world.get::<MeasurementSample>(entity)?;
     sample.calls.set(sample.calls.get() + 1);
+    sample.scale.set(output_scale);
     sample
         .available
         .get()
@@ -154,6 +157,7 @@ fn measured_scene() {
             OffscreenRender::new(),
             MeasurementSample {
                 calls: Cell::new(0),
+                scale: Cell::new(Fixed::ZERO),
                 available: Cell::new(true),
                 global: Cell::new(false),
                 bounds: Rect::new(0, 0, 6, 4),
@@ -176,7 +180,12 @@ fn measure_snapshot(app: &TestApp) {
     let outputs = app.world.resource::<Outputs<WidgetTexture>>().unwrap();
     let snapshot = app.world.resource::<LayoutSnapshot>().unwrap();
     let mut plan = outputs.take_texture_plan().unwrap();
-    plan.measure(&app.world, &snapshot.layout_tree, &snapshot.entities);
+    plan.measure(
+        &app.world,
+        &snapshot.layout_tree,
+        &snapshot.entities,
+        Fixed::ONE,
+    );
     outputs.put_texture_plan(plan);
 }
 
@@ -186,6 +195,32 @@ fn sample_calls(app: &TestApp, entity: Entity) -> usize {
         .unwrap()
         .calls
         .get()
+}
+
+#[test]
+fn changing_the_target_scale_renews_cached_view_measurements() {
+    let (mut app, entity) = measured_app();
+    app.render().unwrap();
+    let measure = |app: &TestApp, scale| {
+        let outputs = app.world.resource::<Outputs<WidgetTexture>>().unwrap();
+        let snapshot = app.world.resource::<LayoutSnapshot>().unwrap();
+        let mut plan = outputs.take_texture_plan().unwrap();
+        plan.measure(&app.world, &snapshot.layout_tree, &snapshot.entities, scale);
+        outputs.put_texture_plan(plan);
+        app.world
+            .get::<MeasurementSample>(entity)
+            .unwrap()
+            .scale
+            .get()
+    };
+    let double = Fixed::from_int(2);
+    assert_eq!(measure(&app, double), Fixed::ONE);
+    app.world
+        .insert(entity, OffscreenRender::with_scale(Fixed::HALF));
+    assert_eq!(measure(&app, double), Fixed::HALF);
+    app.world.remove::<OffscreenRender>(entity);
+    assert_eq!(measure(&app, double), double);
+    assert_eq!(measure(&app, Fixed::ONE), Fixed::ONE);
 }
 
 #[test]
@@ -464,9 +499,10 @@ fn empty_sample_measurement(
     world: &World,
     entity: Entity,
     rect: Rect,
+    output_scale: Fixed,
     source: &dyn Fn(Entity) -> Option<SourceGeometry>,
 ) -> Option<crate::ui::view::PaintMeasurement> {
-    let mut measured = sample_measurement(world, entity, rect, source)?;
+    let mut measured = sample_measurement(world, entity, rect, output_scale, source)?;
     measured.coverage = crate::ui::dirty::PaintCoverage::EMPTY;
     measured.workspace = None;
     Some(measured)
@@ -537,6 +573,7 @@ fn overflowing_measurement(
     _world: &World,
     _entity: Entity,
     _rect: Rect,
+    _output_scale: Fixed,
     _source: &dyn Fn(Entity) -> Option<SourceGeometry>,
 ) -> Option<crate::ui::view::PaintMeasurement> {
     Some(crate::ui::view::PaintMeasurement {

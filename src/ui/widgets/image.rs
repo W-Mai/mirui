@@ -453,6 +453,7 @@ fn image_measurement(
     world: &World,
     entity: Entity,
     rect: Rect,
+    _output_scale: Fixed,
     _source: &dyn Fn(Entity) -> Option<crate::ui::view::SourceGeometry>,
 ) -> Option<crate::ui::view::PaintMeasurement> {
     let image = world.get::<Image>(entity)?;
@@ -531,14 +532,14 @@ mod tests {
         };
         let mut measured = None;
         let allocations = tracked_allocations(|| {
-            measured = measure(&world, entity, rect, &|_| unreachable!());
+            measured = measure(&world, entity, rect, Fixed::ONE, &|_| unreachable!());
         });
         let measured = measured.expect("texture destination bounds");
         assert_eq!(allocations, 0);
         assert_eq!(measured.coverage.outer, rect);
         assert!(measured.workspace.is_none());
         let empty = world.spawn_empty();
-        assert!(measure(&world, empty, rect, &|_| None).is_none());
+        assert!(measure(&world, empty, rect, Fixed::ONE, &|_| None).is_none());
     }
 
     #[test]
@@ -547,7 +548,12 @@ mod tests {
         let entity = world.spawn_empty();
         world.insert(entity, Image::new(Path::new()));
         let measure = view().measurement().expect("image measurement");
-        assert!(measure(&world, entity, Rect::new(0, 0, 16, 16), &|_| None).is_none());
+        assert!(
+            measure(&world, entity, Rect::new(0, 0, 16, 16), Fixed::ONE, &|_| {
+                None
+            })
+            .is_none()
+        );
     }
 
     fn image_manager() -> ResourceManager<Texture<'static>> {
