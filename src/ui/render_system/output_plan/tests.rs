@@ -71,10 +71,9 @@ fn damage_scan_reuses_only_tracked_inputs_and_resets_at_plan_boundaries() {
 }
 
 fn app(width: u16, height: u16) -> TestApp {
-    let app = App::builder(FramebufSurface::headless(width, height))
+    App::builder(FramebufSurface::headless(width, height))
         .with_config(AppConfig::default().with_offscreen_pool_budget(8 * 1024))
-        .build();
-    app
+        .build()
 }
 
 fn output_pixel(world: &World, name: &'static str, x: i32, y: i32) -> Color {
