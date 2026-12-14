@@ -121,9 +121,13 @@ impl ProjectiveFallbackPlan {
         if region.rect().right() > physical_width || region.rect().bottom() > physical_height {
             return Err(ProjectiveDrawError::InvalidProjection);
         }
-        region
-            .plane_layout(requirements)
-            .map_err(|_| ProjectiveDrawError::InvalidProjection)?;
+        // A dirty clip can remove the entire fallback after routing. Its
+        // empty plan reaches the same no-op path as an empty measurement.
+        if !region.rect().is_empty() {
+            region
+                .plane_layout(requirements)
+                .map_err(|_| ProjectiveDrawError::InvalidProjection)?;
+        }
         Ok(Self {
             region,
             logical_origin: Point {

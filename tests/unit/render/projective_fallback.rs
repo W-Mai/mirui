@@ -141,6 +141,33 @@ fn source_read_errors_survive_software_fallback_execution() {
     }
 }
 #[test]
+fn completely_clipped_projection_replays_without_a_plane() {
+    let command = DrawCommand::Fill {
+        area: Rect::new(2, 2, 8, 8),
+        transform: Transform::IDENTITY,
+        quad: None,
+        color: Color::rgba(255, 0, 0, 128),
+        radius: Fixed::ZERO,
+        opa: 255,
+    };
+    let transform = Transform3D::rotate_y_perspective(12.into(), 160.into());
+    let viewport = Viewport::new(64, 64, Fixed::ONE);
+    let mut fallback = ProjectiveFallback::borrowed(&mut []);
+    let plan = fallback
+        .plan(&command, &Rect::new(48, 48, 4, 4), &transform, viewport)
+        .unwrap();
+    assert_eq!(plan.required_bytes(), 0);
+    let aligned = PlaneRequirements::new(64, 64).unwrap();
+    let replay = ProjectiveFallbackPlan::from_region(plan.region(), viewport, aligned).unwrap();
+    fallback
+        .render(replay, &command, &transform, viewport)
+        .unwrap();
+
+    let nonempty = crate::render::renderer::FallbackRegion::from_parts(0, 0, 2, 1, 8);
+    assert!(ProjectiveFallbackPlan::from_region(nonempty, viewport, aligned).is_err());
+}
+
+#[test]
 fn fallback_region_reconstructs_the_same_plane() {
     let region = crate::render::renderer::FallbackRegion::from_parts(3, 5, 7, 11, 32);
     let plan = ProjectiveFallbackPlan::from_region(
