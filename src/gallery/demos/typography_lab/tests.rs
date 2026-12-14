@@ -212,7 +212,7 @@ fn mixed_bidi_sample_ellipsizes_within_its_card() {
     let text = world.get::<Text>(sample).unwrap().resolve(world.resource());
     assert_eq!(layout.lines().len(), 1);
     assert!(layout.lines()[0].text().end < text.len() as u32);
-    assert!(crate::types::fixed::from_textflow(layout.measure().width) <= sample_rect.w);
+    assert!(layout.measure().width <= sample_rect.w);
     let manager = world.resource::<FontManager>().unwrap();
     let ellipsis = [UI, CJK, ARABIC, DEVANAGARI, THAI, ELLIPSIS]
         .iter()

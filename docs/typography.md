@@ -239,6 +239,8 @@ Click directly on the curved text to run its `on Tap` handler, mutating the path
 
 `Outputs<TextGeometry>` borrows completed geometry for entities with a `Text` component. A component's `#[depends_on(TextGeometry)]` declaration requests the result when its View is registered. Layout, glyph placement, and caret placement share retained storage with text painting; reads do not produce or copy geometry.
 
+For a `TextGeometryRead` named `geometry`, `geometry.layout().measure()` returns a `mirui::text::TextMeasure`. Both dimensions are `Fixed` values in logical pixels. Width is the largest line advance. Height is the sum of the line heights. These measurements exclude padding and transforms. Glyphs can paint beyond this box.
+
 <MiruiSnippet recipe="typo-carets" label="Outputs<TextGeometry>" file="recipes.rs" height="190px">
 
 <template #exercise>

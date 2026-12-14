@@ -1,3 +1,4 @@
+use crate::types::fixed::from_textflow;
 use crate::types::{Fixed, Rect};
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -196,10 +197,14 @@ pub(crate) struct TextLayoutHandle {
     generation: u32,
 }
 
+/// Logical size of a laid-out paragraph before padding or transforms.
+/// Glyphs may paint beyond this box.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TextMeasure {
-    pub width: i32,
-    pub height: i32,
+    /// Largest line advance in logical pixels.
+    pub width: Fixed,
+    /// Sum of the line heights in logical pixels.
+    pub height: Fixed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -233,6 +238,7 @@ pub enum TextLayoutError {
     Layout(LayoutError),
 }
 
+/// Borrowed lines, runs, glyphs and caret stops for a prepared paragraph.
 pub struct TextLayout<'a> {
     lines: &'a [LayoutLine],
     runs: &'a [VisualRun],
@@ -267,6 +273,17 @@ impl TextLayout<'_> {
         self.carets
     }
 
+    /// Logical paragraph size, independent of the selected raster strike.
+    ///
+    /// ```
+    /// use mirui::text::{TextGeometryRead, TextMeasure};
+    /// use mirui::types::Fixed;
+    ///
+    /// fn fits(text: &TextGeometryRead<'_>, width: Fixed) -> bool {
+    ///     let size: TextMeasure = text.layout().measure();
+    ///     size.width <= width
+    /// }
+    /// ```
     pub const fn measure(&self) -> TextMeasure {
         self.measure
     }
@@ -1444,7 +1461,10 @@ fn measure(lines: &[LayoutLine], line_height: i32) -> Result<TextMeasure, Attemp
             .and_then(|count| count.checked_mul(line_height))
             .ok_or(AttemptError::Public(TextLayoutError::DimensionOverflow))?
     };
-    Ok(TextMeasure { width, height })
+    Ok(TextMeasure {
+        width: from_textflow(width),
+        height: from_textflow(height),
+    })
 }
 
 fn visible_counts(lines: &[LayoutLine]) -> OutputStarts {
@@ -1580,7 +1600,7 @@ mod tests {
         let resident = cache.resident_bytes();
         let layout = cache.get(handle).unwrap();
         assert_eq!(layout.lines().len(), 2);
-        assert_eq!(layout.measure().height, 2 * 256);
+        assert_eq!(layout.measure().height, Fixed::from_int(2));
         cache.begin_frame();
         assert!(cache.get(handle).is_none());
         assert_eq!(cache.resident_bytes(), resident);
@@ -1832,7 +1852,7 @@ mod tests {
         let typefaces: [&dyn Typeface; 1] = [&face];
         let mut cache = TextLayoutCache::default();
         let measure = cache.measure(request("abc", i32::MAX), &typefaces).unwrap();
-        assert_eq!(measure.width, 3 * 256);
+        assert_eq!(measure.width, Fixed::from_int(3));
         assert!(cache.entries.is_empty());
         assert!(cache.lines.is_empty());
         assert!(cache.glyphs.is_empty());
@@ -1878,7 +1898,7 @@ mod tests {
         let handle = cache.layout(limited, &typefaces).unwrap();
         let layout = cache.get(handle).unwrap();
         assert_eq!(layout.lines().len(), 2);
-        assert_eq!(layout.measure().height, 2 * 256);
+        assert_eq!(layout.measure().height, Fixed::from_int(2));
         assert_eq!(layout.runs().len(), 2);
         assert_eq!(layout.glyphs().len(), 3);
     }
@@ -1904,7 +1924,7 @@ mod tests {
             GlyphId::new('\u{2026}' as u16)
         );
         assert_eq!(layout.carets().len(), 3);
-        assert_eq!(layout.measure().width, 3 * 256);
+        assert_eq!(layout.measure().width, Fixed::from_int(3));
     }
 
     #[test]
@@ -1949,7 +1969,7 @@ mod tests {
         let handle = cache.layout(request, &typefaces).unwrap();
         let layout = cache.get(handle).unwrap();
 
-        assert_eq!(layout.measure().width, 9 * 256);
+        assert_eq!(layout.measure().width, Fixed::from_int(9));
         assert_eq!(layout.glyphs()[1].origin.x, 2 * 256);
         assert_eq!(layout.glyphs()[2].origin.x, 4 * 256);
         assert_eq!(layout.glyphs()[3].origin.x, 8 * 256);
@@ -1971,7 +1991,7 @@ mod tests {
         assert_eq!(layout.lines()[0].origin().x, 4 * 256);
         assert_eq!(layout.glyphs()[0].origin.x, 4 * 256);
         assert_eq!(layout.carets()[0].position.x, 4 * 256);
-        assert_eq!(layout.measure().width, 2 * 256);
+        assert_eq!(layout.measure().width, Fixed::from_int(2));
     }
 
     #[test]

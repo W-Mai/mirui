@@ -1101,11 +1101,7 @@ fn linear_text_origin(
     measure: crate::text::TextMeasure,
 ) -> Point {
     let content = linear_text_content_rect(style, rect);
-    let offset = vertical_offset(
-        text.paragraph().vertical_align,
-        content.h,
-        crate::types::fixed::from_textflow(measure.height),
-    );
+    let offset = vertical_offset(text.paragraph().vertical_align, content.h, measure.height);
     Point::new(content.x, content.y + offset)
 }
 
@@ -1125,13 +1121,12 @@ pub(in crate::ui) fn linear_text_content_rect(style: &crate::ui::Style, rect: Re
 
 pub(in crate::ui) fn padded_text_intrinsic_size(
     style: &crate::ui::Style,
-    width: Fixed,
-    height: Fixed,
+    measure: crate::text::TextMeasure,
 ) -> (Fixed, Fixed) {
     let padding = style.layout.padding;
     (
-        padded_intrinsic_axis(width, padding.left, padding.right),
-        padded_intrinsic_axis(height, padding.top, padding.bottom),
+        padded_intrinsic_axis(measure.width, padding.left, padding.right),
+        padded_intrinsic_axis(measure.height, padding.top, padding.bottom),
     )
 }
 

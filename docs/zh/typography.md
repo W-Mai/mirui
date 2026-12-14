@@ -239,6 +239,8 @@ DSL 支持将 `Signal<PathId>` 作为响应式 `path` 属性传入。更新信�
 
 `Outputs<TextGeometry>` 允许借用带有 `Text` 组件实体的已完成排版几何。在组件上声明 `#[depends_on(TextGeometry)]` 后，注册其 `View` 时即会请求保留该几何产物。排版、字形放置与光标放置与文本绘制共享同一份常驻存储；读取几何不会触发额外计算或内存拷贝。
 
+从 `TextGeometryRead` 读取的 `geometry.layout().measure()` 返回 `mirui::text::TextMeasure`。宽高均为 `Fixed`，单位是逻辑像素。宽度取各行排版前进量的最大值，高度为行高之和。测量结果不含内边距和变换，笔画可以超出此范围。
+
 <MiruiSnippet recipe="typo-carets" label="Outputs<TextGeometry>" file="recipes.rs" height="190px">
 
 <template #exercise>

@@ -1274,7 +1274,7 @@ fn font_manager_replacement_refreshes_input_layout_in_a_dirty_frame() {
     app.render().unwrap();
     app.render_dirty().unwrap();
     let (original, before) = input_layout(&app.world);
-    assert_eq!(before.width, 16 << 8);
+    assert_eq!(before.width, Fixed::from_int(16));
 
     app.set_fonts(fonts_at_size(16));
     app.render_dirty().unwrap();

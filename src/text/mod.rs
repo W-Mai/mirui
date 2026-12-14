@@ -11,9 +11,11 @@ pub use crate::ui::widgets::text::{
     PathCaretGeometry, PathCaretHit, PathSelectionRibbon, PathTextGeometryError,
 };
 pub use geometry::{TextGeometry, TextGeometryRead};
-pub use layout::TextLayout;
-pub use layout::{TextLayoutBuffer, TextLayoutCapacity, TextLayoutError, TextLayoutLimits};
-pub(crate) use layout::{TextLayoutHandle, TextMeasure};
+pub(crate) use layout::TextLayoutHandle;
+pub use layout::{
+    TextLayout, TextLayoutBuffer, TextLayoutCapacity, TextLayoutError, TextLayoutLimits,
+    TextMeasure,
+};
 pub use path::{PathAccess, PathAccessError, PathDirection, TextPath};
 pub use textflow::TextFlow;
 pub use textflow::shaping::{

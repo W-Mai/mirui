@@ -113,7 +113,6 @@ pub fn text_fits(world: &crate::ecs::World) -> alloc::vec::Vec<TextFit> {
 
     use crate::text::{TextGeometry, TextLayoutHandle};
     use crate::types::Fixed;
-    use crate::types::fixed::from_textflow;
     use crate::ui::ComputedRect;
     use crate::ui::outputs::Outputs;
     use crate::ui::widgets::{Text, TextAlign, TextVerticalAlign};
@@ -140,8 +139,10 @@ pub fn text_fits(world: &crate::ecs::World) -> alloc::vec::Vec<TextFit> {
             continue;
         };
         let text = world.get::<Text>(entity).expect("text entity");
-        let w = from_textflow(layout.measure().width);
-        let h = from_textflow(layout.measure().height);
+        let crate::text::TextMeasure {
+            width: w,
+            height: h,
+        } = layout.measure();
         let half = |room: Fixed| room / Fixed::from_int(2);
         let x = match text.paragraph().align {
             TextAlign::Center => rect.x + half(rect.w - w),
@@ -168,7 +169,6 @@ pub(super) fn assert_text_layouts_fit(world: &crate::ecs::World) {
     use alloc::vec::Vec;
 
     use crate::text::{TextGeometry, TextLayoutHandle};
-    use crate::types::fixed::from_textflow;
     use crate::ui::ComputedRect;
     use crate::ui::outputs::Outputs;
     use crate::ui::widgets::{Text, TextOverflow, TextWrap};
@@ -193,6 +193,7 @@ pub(super) fn assert_text_layouts_fit(world: &crate::ecs::World) {
         };
         let text = world.get::<Text>(entity).expect("text entity");
         let layout = storage.layouts.get(handle).expect("live text layout");
+        let measure = layout.measure();
         let paragraph = text.paragraph();
         if let Some(max_lines) = paragraph.max_lines {
             assert!(
@@ -204,7 +205,7 @@ pub(super) fn assert_text_layouts_fit(world: &crate::ecs::World) {
         }
         if paragraph.wrap != TextWrap::NoWrap || paragraph.overflow == TextOverflow::Ellipsis {
             assert!(
-                from_textflow(layout.measure().width) <= rect.w,
+                measure.width <= rect.w,
                 "{:?} exceeds its width {:?}: {}",
                 entity,
                 rect.w,
@@ -212,7 +213,7 @@ pub(super) fn assert_text_layouts_fit(world: &crate::ecs::World) {
             );
         }
         assert!(
-            from_textflow(layout.measure().height) <= rect.h,
+            measure.height <= rect.h,
             "{:?} exceeds its height {:?}: {}",
             entity,
             rect.h,

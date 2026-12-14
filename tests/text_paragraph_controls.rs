@@ -2,7 +2,8 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager};
 use mirui::surface::FramebufferAccess;
 use mirui::text::{
-    FontAccessError, FontId, FontMetrics, ShapeError, ShapeRequest, ShapedGlyph, Typeface,
+    FontAccessError, FontId, FontMetrics, ShapeError, ShapeRequest, ShapedGlyph, TextMeasure,
+    Typeface,
 };
 use mirui::ui::widgets::{ParagraphStyle, Text, TextWrap};
 use textflow::layout::{LayoutScratch, WrapMode};
@@ -57,6 +58,62 @@ fn original_fonts_produce_only_visible_glyphs_and_original_caret_offsets() {
             layout.carets().last().unwrap().text_offset as usize,
             text.len()
         );
+    }
+}
+
+#[mirui::component]
+#[depends_on(TextGeometry)]
+struct MeasureProbe {
+    result: std::rc::Rc<std::cell::Cell<Option<TextMeasure>>>,
+}
+
+#[mirui::view(component = MeasureProbe)]
+fn measure_probe(
+    probe: component!(),
+    entity: entity!(),
+    outputs: res!(mirui::ui::Outputs<TextGeometry>),
+    _paint: paint!(),
+) {
+    probe.result.set(
+        outputs
+            .get(entity)
+            .map(|geometry| geometry.layout().measure()),
+    );
+}
+
+#[test]
+fn public_text_measure_preserves_fractional_logical_pixels_across_scales() {
+    use mirui::surface::framebuf::FramebufSurface;
+
+    let font = Font::from_mirx("Nearby", 12, MENU, &Default::default()).unwrap();
+    for scale in [Fixed::ONE, Fixed::from_ratio(3, 2), Fixed::from_int(2)] {
+        let mut app = App::builder(FramebufSurface::with_scale(128, 128, scale, |_, _| {}))
+            .with_fonts(FontManager::new(
+                mirui::core::cache::MaxSize::Unbound,
+                font.clone(),
+            ))
+            .build();
+        app.with_widget(measure_probe::view());
+        let root = app.spawn_root().id();
+        let result = std::rc::Rc::new(std::cell::Cell::new(None));
+        let probe = MeasureProbe {
+            result: result.clone(),
+        };
+        app.compose(root, |cx| {
+            ui! {
+                Text("AB\nA", font_size: 12, padding: 2, paragraph: ParagraphStyle {
+                    letter_spacing: Fixed::HALF,
+                    line_height: Some(Fixed::from_ratio(53, 4)),
+                    ..Default::default()
+                }) [probe]
+            }
+        });
+        app.render().unwrap();
+        // Two 6 px advances with one half-pixel gap. Padding stays outside
+        // the two 13.25 px line boxes.
+        let size: TextMeasure = result.get().unwrap();
+        assert_eq!(size.width, Fixed::from_ratio(25, 2));
+        assert_eq!(size.height, Fixed::from_ratio(53, 2));
     }
 }
 
