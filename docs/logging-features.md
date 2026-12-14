@@ -33,7 +33,7 @@ mirui::debug!("dirty rects: {}", 2);
 
 ## Built-in sinks and custom observers {#sinks}
 
-Formatted `Event` records and `SpanRecord` timings fan out to every sink registered via `mirui::core::log::install_sink(Box::new(sink))`. On `std` targets the registry uses `OnceLock<RwLock<Vec<Box<dyn Sink>>>>`; on `no_std` targets it synchronizes through `critical_section::with`.
+Log events and span timings go to all registered sinks in the process. Use `app.with_log(sink)` or `log::install_sink(Box::new(sink))` for a permanent sink. Use `let listener = log::subscribe(sink);` for a temporary one. Dropping `listener` removes only that subscription. `log::clear_sinks()` removes both kinds. Change registrations outside sink callbacks, which run under a shared lock on `std` or in a critical section on `no_std`.
 
 | Sink Type | Feature & Target | Output Destination |
 | --- | --- | --- |

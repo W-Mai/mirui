@@ -130,94 +130,97 @@ pub mod generated {
     }
 }
 
+struct Slot {
+    id: usize,
+    sink: Box<dyn Sink>,
+}
+
+#[derive(Default)]
+struct Registry {
+    slots: Vec<Slot>,
+    last_id: usize,
+}
+
 #[cfg(feature = "std")]
 mod registry {
     use super::*;
     use std::sync::{OnceLock, RwLock};
 
-    static REGISTRY: OnceLock<RwLock<Vec<Box<dyn Sink>>>> = OnceLock::new();
-
-    fn slots() -> &'static RwLock<Vec<Box<dyn Sink>>> {
-        REGISTRY.get_or_init(|| RwLock::new(Vec::new()))
+    fn state() -> &'static RwLock<Registry> {
+        static STATE: OnceLock<RwLock<Registry>> = OnceLock::new();
+        STATE.get_or_init(RwLock::default)
     }
 
-    pub fn install(sink: Box<dyn Sink>) {
-        slots().write().expect("log registry poisoned").push(sink);
+    pub(super) fn read(f: impl FnOnce(&[Slot])) {
+        f(&state().read().expect("log registry poisoned").slots);
     }
 
-    pub fn clear() {
-        slots().write().expect("log registry poisoned").clear();
-    }
-
-    pub fn dispatch_to_all(event: &Event<'_>) {
-        let guard = slots().read().expect("log registry poisoned");
-        for sink in guard.iter() {
-            if sink.enabled(event.meta.level, event.meta.target) {
-                sink.emit(event);
-            }
-        }
-    }
-
-    pub fn dispatch_span_to_all(span: &SpanRecord) {
-        let guard = slots().read().expect("log registry poisoned");
-        for sink in guard.iter() {
-            sink.emit_span(span);
-        }
+    pub(super) fn write<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
+        f(&mut state().write().expect("log registry poisoned"))
     }
 }
 
 #[cfg(not(feature = "std"))]
 mod registry {
     use super::*;
+    use core::cell::RefCell;
 
-    struct State {
-        sinks: Vec<Box<dyn Sink>>,
+    static STATE: critical_section::Mutex<RefCell<Registry>> =
+        critical_section::Mutex::new(RefCell::new(Registry {
+            slots: Vec::new(),
+            last_id: 0,
+        }));
+
+    pub(super) fn read(f: impl FnOnce(&[Slot])) {
+        critical_section::with(|cs| f(&STATE.borrow(cs).borrow().slots));
     }
 
-    static mut STATE: State = State { sinks: Vec::new() };
-
-    fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
-        critical_section::with(|_| {
-            #[allow(static_mut_refs)]
-            unsafe {
-                f(&mut STATE)
-            }
-        })
-    }
-
-    pub fn install(sink: Box<dyn Sink>) {
-        with_state(|s| s.sinks.push(sink));
-    }
-
-    pub fn clear() {
-        with_state(|s| s.sinks.clear());
-    }
-
-    pub fn dispatch_to_all(event: &Event<'_>) {
-        with_state(|s| {
-            for sink in s.sinks.iter() {
-                if sink.enabled(event.meta.level, event.meta.target) {
-                    sink.emit(event);
-                }
-            }
-        });
-    }
-
-    pub fn dispatch_span_to_all(span: &SpanRecord) {
-        with_state(|s| {
-            for sink in s.sinks.iter() {
-                sink.emit_span(span);
-            }
-        });
+    pub(super) fn write<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
+        critical_section::with(|cs| f(&mut STATE.borrow(cs).borrow_mut()))
     }
 }
 
+/// Add a process-wide sink until [`clear_sinks`] is called.
 pub fn install_sink(sink: Box<dyn Sink>) {
-    registry::install(sink);
+    registry::write(|state| state.slots.push(Slot { id: 0, sink }));
 }
 
+/// A process-wide listener. Dropping it removes just this registration.
+#[must_use = "keep the subscription alive while listening"]
+pub struct Subscription(usize);
+
+/// Listen alongside installed sinks for the lifetime of the returned handle.
+///
+/// Registry changes, including dropping a subscription, must happen outside
+/// sink callbacks. Callbacks run under a shared registry borrow.
+pub fn subscribe(sink: impl Sink + 'static) -> Subscription {
+    let sink = Box::new(sink);
+    registry::write(|state| {
+        // Never reuse a key, even if clear_sinks invalidated a live handle.
+        let id = state
+            .last_id
+            .checked_add(1)
+            .expect("log subscription IDs exhausted");
+        state.last_id = id;
+        state.slots.push(Slot { id, sink });
+        Subscription(id)
+    })
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        // A sink can own other subscriptions. Run its destructor outside the lock.
+        let removed = registry::write(|state| {
+            let i = state.slots.iter().position(|slot| slot.id == self.0)?;
+            Some(state.slots.remove(i))
+        });
+        drop(removed);
+    }
+}
+
+/// Remove all installed and scoped sinks. Outstanding handles become inert.
 pub fn clear_sinks() {
-    registry::clear();
+    drop(registry::write(|state| core::mem::take(&mut state.slots)));
 }
 
 pub fn dispatch(meta: &Metadata, args: core::fmt::Arguments<'_>) {
@@ -226,11 +229,21 @@ pub fn dispatch(meta: &Metadata, args: core::fmt::Arguments<'_>) {
         time_ns: clock_now_ns(),
         args: &args,
     };
-    registry::dispatch_to_all(&event);
+    registry::read(|slots| {
+        for slot in slots {
+            if slot.sink.enabled(meta.level, meta.target) {
+                slot.sink.emit(&event);
+            }
+        }
+    });
 }
 
 pub fn dispatch_span(span: &SpanRecord) {
-    registry::dispatch_span_to_all(span);
+    registry::read(|slots| {
+        for slot in slots {
+            slot.sink.emit_span(span);
+        }
+    });
 }
 
 fn clock_now_ns() -> u64 {
@@ -493,6 +506,37 @@ mod tests {
         crate::info!("fan-out {}", 1);
         assert_eq!(a.lock().unwrap().len(), 1);
         assert_eq!(b.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn subscriptions_end_independently_and_clear_invalidates_old_handles() {
+        let _scope = TestScope::new();
+        set_max_level(Level::Info);
+        let permanent = install_capture();
+        let listen = || {
+            let rows = Arc::new(Mutex::new(Vec::new()));
+            let subscription = subscribe(ThreadSink {
+                owner: std::thread::current().id(),
+                sink: CaptureSink { rows: rows.clone() },
+            });
+            (subscription, rows)
+        };
+        let (first, a) = listen();
+        let (second, b) = listen();
+        crate::info!("both");
+        drop(first);
+        crate::info!("one");
+        assert_eq!(permanent.lock().unwrap().len(), 2);
+        assert_eq!(a.lock().unwrap().len(), 1);
+        assert_eq!(b.lock().unwrap().len(), 2);
+
+        clear_sinks();
+        let (_last, c) = listen();
+        drop(second);
+        crate::info!("new");
+        assert_eq!(permanent.lock().unwrap().len(), 2);
+        assert_eq!(b.lock().unwrap().len(), 2);
+        assert_eq!(c.lock().unwrap().len(), 1);
     }
 
     #[test]

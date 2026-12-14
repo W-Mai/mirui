@@ -33,7 +33,7 @@ mirui::debug!("dirty rects: {}", 2);
 
 ## 内置 Sink 与自定义输出 {#sinks}
 
-日志事件 `Event` 与耗时段 `SpanRecord` 会广播到所有通过 `mirui::core::log::install_sink(Box::new(sink))` 注册的观察者。在 `std` 目标上注册表基于 `OnceLock<RwLock<Vec<Box<dyn Sink>>>>` 实现；在 `no_std` 目标上则通过 `critical_section::with` 完成并发保护。
+日志事件和耗时记录会发给进程内所有已注册的 Sink。用 `app.with_log(sink)` 或 `log::install_sink(Box::new(sink))` 添加常驻 Sink。临时监听用 `let listener = log::subscribe(sink);`，释放 `listener` 时只移除这一份订阅。`log::clear_sinks()` 会清空两者。请在 Sink 回调之外修改注册表，回调在 `std` 共享读锁或 `no_std` 临界区内执行。
 
 | Sink 类型 | 所需 Feature 与平台 | 输出去向 |
 | --- | --- | --- |
