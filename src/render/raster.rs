@@ -626,26 +626,24 @@ fn merge_sort(xs: &mut [(Fixed, i8)], scratch: &mut [(Fixed, i8)]) {
         return;
     }
 
-    // Only the left run needs copying. The read cursor on the right can
-    // never trail the output cursor while any left items remain.
-    let mut left = &mut scratch[..mid];
-    left.copy_from_slice(&xs[..mid]);
-    let mut read = mid;
-    for write in 0..xs.len() {
-        if left.is_empty() {
+    // The unmerged right run is the tail of the output. Its first item
+    // always sits exactly left.len() slots ahead of the next write.
+    scratch[..mid].copy_from_slice(&xs[..mid]);
+    let mut left = &scratch[..mid];
+    let mut out = xs;
+    while let Some((&a, rest)) = left.split_first() {
+        let Some(&b) = out.get(left.len()) else {
+            out.copy_from_slice(left);
             break;
-        }
-        if read == xs.len() {
-            xs[write..].copy_from_slice(left);
-            break;
-        }
-        if left[0].0 <= xs[read].0 {
-            xs[write] = left[0];
-            left = &mut left[1..];
+        };
+        let (dst, next) = out.split_first_mut().unwrap();
+        if a.0 <= b.0 {
+            *dst = a;
+            left = rest;
         } else {
-            xs[write] = xs[read];
-            read += 1;
+            *dst = b;
         }
+        out = next;
     }
 }
 

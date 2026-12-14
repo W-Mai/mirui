@@ -712,6 +712,28 @@ fn coincident_edges_preserve_winding_order_at_fractional_boundaries() {
 }
 
 #[test]
+fn crossing_merge_keeps_equal_edges_in_path_order_across_both_runs() {
+    for n in [17, 31, 32, 127, 256, 511, 512, 513, 1024, 2049] {
+        let mut crossings = Vec::with_capacity(n + n / 2);
+        for i in 0..n {
+            let bits = match i % 5 {
+                0 => i32::MAX,
+                1 => i32::MIN,
+                _ => ((n - i) % 17) as i32 - 8,
+            };
+            crossings.push((Fixed::from_bits(bits), if i % 2 == 0 { 1 } else { -1 }));
+        }
+        let mut expected = crossings.clone();
+        expected.sort_by_key(|edge| edge.0);
+        let allocations = crate::test_support::tracked_allocations(|| {
+            sort_crossings(&mut crossings);
+        });
+        assert_eq!(crossings, expected, "crossings={n}");
+        assert_eq!(allocations, 0);
+    }
+}
+
+#[test]
 fn dense_scanlines_reuse_crossing_storage_and_match_stable_path_order() {
     let mut seed = 0xfe1234bc_u32;
     let mut acc = Vec::with_capacity(8);
