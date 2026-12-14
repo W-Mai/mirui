@@ -3,10 +3,9 @@
 //!
 //! Each registered type has its own storage, watch and despawn hook, as a
 //! native type does, so a change to one is recorded under that type alone.
-//! They live in a table beside the native storages, indexed by
-//! [`DynComponentId`]: the native paths keep their own map and code. An id
-//! is never reused, so nothing that kept a released id can reach another
-//! type.
+//! The live table is sorted by registration id. Retiring a type frees its
+//! space in the table without reusing its id, so old handles stay invalid
+//! across module reloads.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -80,6 +79,7 @@ impl DynWatch {
 }
 
 struct DynComponent {
+    id: DynComponentId,
     storage: Box<dyn ComponentStorage>,
     watch: Option<DynWatch>,
     on_despawn: Option<DynDespawnHook>,
@@ -95,24 +95,29 @@ pub(super) struct DynChange {
 /// The dynamic types of a World and their pending change records.
 #[derive(Default)]
 pub(super) struct DynComponents {
-    /// By id; `None` once released.
-    slots: Vec<Option<Box<DynComponent>>>,
+    next_id: u32,
+    slots: Vec<DynComponent>,
     pub(super) changes: Vec<DynChange>,
     released_query_pending: Vec<(DynComponentId, QueryDependencyCause)>,
     released_query_snapshot: Vec<Option<(DynComponentId, QueryDependencyCause)>>,
 }
 
 impl DynComponents {
+    fn position(&self, id: DynComponentId) -> Result<usize, usize> {
+        self.slots.binary_search_by_key(&id, |slot| slot.id)
+    }
+
+    fn slot(&self, id: DynComponentId) -> Option<&DynComponent> {
+        self.slots.get(self.position(id).ok()?)
+    }
+
     pub(super) fn storage(&self, id: DynComponentId) -> Option<&dyn ComponentStorage> {
-        Some(self.slots.get(id.0 as usize)?.as_deref()?.storage.as_ref())
+        Some(self.slot(id)?.storage.as_ref())
     }
 
     fn slot_mut(&mut self, id: DynComponentId) -> Option<&mut DynComponent> {
-        self.slots.get_mut(id.0 as usize)?.as_deref_mut()
-    }
-
-    pub(super) fn ids(&self) -> usize {
-        self.slots.len()
+        let at = self.position(id).ok()?;
+        self.slots.get_mut(at)
     }
 
     #[cfg(feature = "std")]
@@ -121,14 +126,11 @@ impl DynComponents {
         entity: Entity,
         out: &mut Vec<super::EntityComponentInfo>,
     ) {
-        for (index, slot) in self.slots.iter().enumerate() {
-            let Some(slot) = slot.as_deref() else {
-                continue;
-            };
+        for slot in &self.slots {
             if slot.storage.contains_entity(entity) {
                 let type_path = slot.storage.type_name();
                 out.push(super::EntityComponentInfo {
-                    key: ComponentKey::Dynamic(DynComponentId(index as u32)),
+                    key: ComponentKey::Dynamic(slot.id),
                     type_path,
                     short_name: super::short_type_name(type_path),
                 });
@@ -143,11 +145,7 @@ impl DynComponents {
         id: DynComponentId,
         kind: ComponentChangeKind,
     ) {
-        let Some(watch) = self
-            .slots
-            .get_mut(id.0 as usize)
-            .and_then(|slot| slot.as_deref_mut()?.watch.as_mut())
-        else {
+        let Some(watch) = self.slot_mut(id).and_then(|slot| slot.watch.as_mut()) else {
             return;
         };
         watch.record_query_change(QueryDependencyCause::Component);
@@ -177,8 +175,8 @@ impl DynComponents {
         }
     }
 
-    pub(super) fn freeze_query_snapshots(&mut self) -> (usize, usize) {
-        for slot in self.slots.iter_mut().flatten() {
+    pub(super) fn freeze_query_snapshots(&mut self) -> usize {
+        for slot in &mut self.slots {
             if let Some(watch) = slot.watch.as_mut()
                 && let Some(pending) = watch.query_pending.take()
             {
@@ -196,30 +194,30 @@ impl DynComponents {
                 self.released_query_snapshot.push(Some((id, cause)));
             }
         }
-        (self.slots.len(), self.released_query_snapshot.len())
+        self.released_query_snapshot.len()
     }
 
-    pub(super) fn slot_query_snapshot(
+    pub(super) fn next_query_snapshot(
         &self,
-        index: usize,
+        start: usize,
     ) -> Option<(DynComponentId, QueryDependencyCause)> {
-        let cause = self
-            .slots
-            .get(index)?
-            .as_deref()?
-            .watch
-            .as_ref()?
-            .query_snapshot?;
-        Some((DynComponentId(index as u32), cause))
+        self.slots
+            .get(start..)?
+            .iter()
+            .find_map(|slot| Some((slot.id, slot.watch.as_ref()?.query_snapshot?)))
     }
 
-    pub(super) fn clear_slot_query_snapshot(&mut self, index: usize) {
-        if let Some(watch) = self
-            .slots
-            .get_mut(index)
-            .and_then(|slot| slot.as_deref_mut()?.watch.as_mut())
-        {
-            watch.query_snapshot = None;
+    // A callback can release this type or one before it. Resume at the
+    // first surviving successor, even when it has moved to an earlier slot.
+    pub(super) fn finish_query_snapshot(&mut self, id: DynComponentId) -> usize {
+        match self.position(id) {
+            Ok(index) => {
+                if let Some(watch) = &mut self.slots[index].watch {
+                    watch.query_snapshot = None;
+                }
+                index + 1
+            }
+            Err(next) => next,
         }
     }
 
@@ -251,13 +249,19 @@ impl World {
         &mut self,
         on_despawn: Option<DynDespawnHook>,
     ) -> DynComponentId {
-        let id = u32::try_from(self.dynamic.slots.len()).expect("dynamic component ids exhausted");
-        self.dynamic.slots.push(Some(Box::new(DynComponent {
+        let id = DynComponentId(self.dynamic.next_id);
+        self.dynamic.next_id = self
+            .dynamic
+            .next_id
+            .checked_add(1)
+            .expect("dynamic component ids exhausted");
+        self.dynamic.slots.push(DynComponent {
+            id,
             storage: Box::new(SparseSet::<S>::new()),
             watch: None,
             on_despawn,
-        })));
-        DynComponentId(id)
+        });
+        id
     }
 
     /// Retire a dynamic type. Each entity that has a row loses it as by
@@ -285,9 +289,9 @@ impl World {
                 slot.storage.remove_entity(entity);
             }
         }
-        if let Some(slot) = self.dynamic.slots.get_mut(id.0 as usize) {
-            if let Some(removed) = slot.take()
-                && let Some(watch) = removed.watch
+        if let Ok(at) = self.dynamic.position(id) {
+            let removed = self.dynamic.slots.remove(at);
+            if let Some(watch) = removed.watch
                 && let Some(cause) = watch
                     .query_pending
                     .map(|pending| pending.merge(watch.query_snapshot))
@@ -407,20 +411,22 @@ impl World {
     #[inline(never)]
     pub fn dynamic_membership_revision(&self, id: DynComponentId) -> u64 {
         self.dynamic
-            .slots
-            .get(id.0 as usize)
-            .and_then(|slot| slot.as_deref()?.watch.as_ref())
+            .slot(id)
+            .and_then(|slot| slot.watch.as_ref())
             .map_or(0, |watch| watch.membership_revision)
     }
 
     /// Record the loss of every dynamic row of `entity`, which is being
     /// despawned, and run the despawn hooks while the rows can be read.
     pub(super) fn despawn_dynamic(&mut self, entity: Entity) {
-        for index in 0..self.dynamic.ids() {
-            let id = DynComponentId(index as u32);
-            let Some(slot) = self.dynamic.slot_mut(id) else {
-                continue;
-            };
+        let end = self.dynamic.next_id;
+        let mut at = 0;
+        while let Some(slot) = self.dynamic.slots.get(at) {
+            let id = slot.id;
+            if id.0 >= end {
+                break;
+            }
+            at += 1;
             if !slot.storage.contains_entity(entity) {
                 continue;
             }
@@ -430,9 +436,10 @@ impl World {
                 .record_change(entity, id, ComponentChangeKind::Component);
             if let Some(hook) = on_despawn {
                 hook(self, entity, id);
+                at = self.dynamic.slots.partition_point(|s| s.id <= id);
             }
         }
-        for slot in self.dynamic.slots.iter_mut().flatten() {
+        for slot in &mut self.dynamic.slots {
             slot.storage.remove_entity(entity);
         }
     }

@@ -915,7 +915,7 @@ impl World {
                 watched.query_snapshot = Some(pending.merge(watched.query_snapshot));
             }
         }
-        let (dyn_slots, dyn_released) = self.dynamic.freeze_query_snapshots();
+        let dyn_released = self.dynamic.freeze_query_snapshots();
         for index in 0..count {
             let watched = &self.watched_component_types[index];
             if let Some(cause) = watched.query_snapshot {
@@ -923,11 +923,10 @@ impl World {
                 self.watched_component_types[index].query_snapshot = None;
             }
         }
-        for index in 0..dyn_slots {
-            if let Some((id, cause)) = self.dynamic.slot_query_snapshot(index) {
-                visit(self, ComponentKey::Dynamic(id), cause);
-                self.dynamic.clear_slot_query_snapshot(index);
-            }
+        let mut cursor = 0;
+        while let Some((id, cause)) = self.dynamic.next_query_snapshot(cursor) {
+            visit(self, ComponentKey::Dynamic(id), cause);
+            cursor = self.dynamic.finish_query_snapshot(id);
         }
         for index in 0..dyn_released {
             if let Some((id, cause)) = self.dynamic.released_query_snapshot(index) {

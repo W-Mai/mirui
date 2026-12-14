@@ -946,6 +946,83 @@ fn releasing_a_dynamic_type_removes_its_rows_as_despawn_does() {
 }
 
 #[test]
+fn replacing_dynamic_types_keeps_only_the_live_set_and_never_reuses_an_id() {
+    let mut world = World::new();
+    let first = world.register_dynamic_component::<Row>(None);
+    let persistent = world.register_dynamic_component::<Row>(None);
+    let entity = world.spawn_empty();
+    assert!(world.insert_dynamic(entity, persistent, Row(7)));
+
+    let mut current = first;
+    let mut replace = || {
+        let next = world.register_dynamic_component::<Row>(None);
+        world.release_dynamic_component(current);
+        assert!(next.index() > current.index());
+        current = next;
+    };
+    let per_type = tracked_allocations(&mut replace);
+    let replacements = tracked_allocations(|| {
+        for _ in 0..1024 {
+            replace();
+        }
+    });
+    assert_eq!(replacements, 1024 * per_type);
+    assert!(world.insert_dynamic(entity, current, Row(8)));
+    world.release_dynamic_component(first);
+    assert_eq!(world.get_dynamic::<Row>(entity, first), None);
+    assert_eq!(world.get_dynamic::<Row>(entity, current), Some(&Row(8)));
+    assert_eq!(world.get_dynamic::<Row>(entity, persistent), Some(&Row(7)));
+}
+
+#[test]
+fn dynamic_query_visits_survive_removing_an_earlier_type_inside_a_callback() {
+    let mut world = World::new();
+    let old = world.register_dynamic_component::<Row>(None);
+    let a = world.register_dynamic_component::<Row>(None);
+    let b = world.register_dynamic_component::<Row>(None);
+    let e = world.spawn_empty();
+    for id in [a, b] {
+        world.watch_query_dependency_type(id);
+        world.insert_dynamic(e, id, Row(1));
+    }
+    let mut next = None;
+    let mut seen = Vec::new();
+    world.drain_query_dependency_changes(|world, key, _| {
+        seen.push(key);
+        if key == a.into() {
+            world.release_dynamic_component(old);
+            let c = world.register_dynamic_component::<Row>(None);
+            world.watch_query_dependency_type(c);
+            world.insert_dynamic(e, c, Row(2));
+            next = Some(c);
+        }
+    });
+    assert_eq!(seen, [a.into(), b.into()]);
+    seen.clear();
+    world.drain_query_dependency_changes(|_, key, _| seen.push(key));
+    assert_eq!(seen, [next.unwrap().into()]);
+}
+
+#[test]
+fn despawn_hook_can_retire_an_earlier_dynamic_type_without_skipping_the_next() {
+    fn retire(world: &mut World, _: Entity, _: DynComponentId) {
+        let old = *world.resource::<DynComponentId>().unwrap();
+        world.release_dynamic_component(old);
+    }
+    DESPAWNED.with(|d| d.borrow_mut().clear());
+    let mut world = World::new();
+    let old = world.register_dynamic_component::<Row>(None);
+    world.insert_resource(old);
+    let a = world.register_dynamic_component::<Row>(Some(retire));
+    let b = world.register_dynamic_component::<Row>(Some(note_despawn));
+    let e = world.spawn_empty();
+    world.insert_dynamic(e, a, Row(1));
+    world.insert_dynamic(e, b, Row(2));
+    assert!(world.despawn(e));
+    assert_eq!(DESPAWNED.with(|d| d.borrow().clone()), [(e, b, 2)]);
+}
+
+#[test]
 fn dynamic_query_dependencies_track_changes_without_allocating_and_survive_release() {
     let mut world = World::new();
     let watched = world.register_dynamic_component::<Row>(None);
