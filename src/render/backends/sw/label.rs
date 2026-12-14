@@ -162,7 +162,7 @@ impl SwRenderer<'_> {
             kind,
             origin,
             texel,
-        } in font.positioned_rasters(pos, glyphs, self.viewport.scale())
+        } in font.positioned_rasters(pos, glyphs, self.viewport.scale(), font.size)
         {
             let field = match kind {
                 Coverage { bits } if texel == Fixed::ONE => {

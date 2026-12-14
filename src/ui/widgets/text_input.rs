@@ -252,7 +252,7 @@ fn text_input_render(
     let Some(layout) = storage.layouts.get(handle.0) else {
         return;
     };
-    let metrics = fonts.primary().metrics(fonts.primary().size);
+    let metrics = fonts.metrics();
     let state = paint.state();
     let rect = paint.rect();
     let text_color = typography.text_color.resolve_in(&theme, state);
@@ -366,7 +366,7 @@ fn text_input_render(
     super::text::draw_text_layout(
         paint,
         &layout,
-        |font_id| fonts.font(font_id),
+        &fonts,
         super::text::TextPaint::new(
             Point {
                 x: content_rect.x - scroll,
@@ -376,6 +376,7 @@ fn text_input_render(
             &content_clip,
             color,
         ),
+        None,
     );
 
     if editing.focused() {

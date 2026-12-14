@@ -10,12 +10,14 @@ pub mod mirx;
 mod pixel_grid;
 pub(crate) mod scalar;
 pub(super) mod sdf;
+mod stack;
 
 use alloc::{borrow::Cow, rc::Rc};
 
 use crate::core::resource::{HasProbe, ResourceManager};
 use crate::ecs::World;
 use crate::types::{Fixed, Point, Rect, Transform, fixed::to_textflow};
+pub(crate) use stack::ResolvedFontStack;
 
 pub use textflow::shaping::{FontId as FontFaceId, GlyphId};
 
@@ -434,9 +436,10 @@ impl Font {
         pos: Point,
         glyphs: &'a [textflow::shaping::PositionedGlyph],
         scale: Fixed,
+        size: u16,
     ) -> impl Iterator<Item = PositionedRaster<'a>> {
         let first = glyphs.first().map(|g| g.origin).unwrap_or_default();
-        let size = self.size.max(1);
+        let size = size.max(1);
         let output = output_ppem(size, scale);
         let ascender = self.metrics(size).ascender;
         glyphs.iter().filter_map(move |glyph| {
@@ -464,32 +467,6 @@ impl Font {
                 texel,
             })
         })
-    }
-
-    /// Physical ink, relative to the text layout. Round outwards before
-    /// translation so the measurement also covers fractional pen positions.
-    pub(crate) fn raster_run_ink(
-        &self,
-        pos: Point,
-        glyphs: &[textflow::shaping::PositionedGlyph],
-        scale: Fixed,
-    ) -> Option<Rect> {
-        let pos = Point::new(pos.x * scale, pos.y * scale);
-        let (x, y, right, bottom) = self
-            .positioned_rasters(pos, glyphs, scale)
-            .filter_map(|raster| raster.pixel_bounds())
-            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
-        let span = |start: i32, end: i32| {
-            let left = start.checked_mul(256)?;
-            let right = end.checked_mul(256)?;
-            Some((
-                Fixed::from_bits(left),
-                Fixed::from_bits(right.checked_sub(left)?),
-            ))
-        };
-        let (x, w) = span(x, right)?;
-        let (y, h) = span(y, bottom)?;
-        Some(Rect { x, y, w, h })
     }
 }
 
@@ -876,9 +853,13 @@ impl Font {
     }
 
     pub(crate) fn line_origin_for_baseline(&self, baseline: Point) -> Point {
+        self.line_origin_at(baseline, self.size)
+    }
+
+    fn line_origin_at(&self, baseline: Point, ppem: u16) -> Point {
         Point {
             x: baseline.x,
-            y: baseline.y - self.metrics(self.size).ascender,
+            y: baseline.y - self.metrics(ppem).ascender,
         }
     }
 
@@ -950,122 +931,6 @@ pub struct FontTypeface<'a> {
     ppem: u16,
     language: Option<&'a str>,
     shaping: crate::ui::widgets::ShapingPolicy,
-}
-
-pub(crate) const MAX_RESOLVED_FONT_STACK: usize = if cfg!(feature = "std") { 64 } else { 8 };
-
-pub(crate) struct ResolvedFontStack {
-    fonts: [Option<Font>; MAX_RESOLVED_FONT_STACK],
-    len: usize,
-    ppem: u16,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct FontStackCapacityError {
-    pub required: usize,
-    pub limit: usize,
-}
-
-impl ResolvedFontStack {
-    pub(crate) fn resolve(
-        manager: Option<&FontManager>,
-        stack: &FontStack,
-        font_size: Option<u16>,
-        limit: usize,
-    ) -> Result<Option<Self>, FontStackCapacityError> {
-        let len = stack.iter().count();
-        let limit = limit.min(MAX_RESOLVED_FONT_STACK);
-        if len > limit {
-            return Err(FontStackCapacityError {
-                required: len,
-                limit,
-            });
-        }
-        let Some(manager) = manager else {
-            return Ok(None);
-        };
-        // A registered FALLBACK face closes the stack unless it already
-        // names it or has no room left.
-        let backing = (len < limit && stack.iter().all(|token| *token != FontToken::FALLBACK))
-            .then(|| manager.resolve_registered(FontToken::FALLBACK.cache_key()))
-            .flatten();
-        let primary = manager.resolve(stack.primary().cache_key());
-        let ppem = primary.ppem_for(font_size);
-        let mut fonts = core::array::from_fn(|_| None);
-        for (slot, token) in fonts.iter_mut().zip(stack.iter()) {
-            let mut font = manager.resolve(token.cache_key()).as_ref().clone();
-            font.size = ppem;
-            *slot = Some(font);
-        }
-        let len = if let Some(backing) = backing {
-            let mut font = backing.as_ref().clone();
-            font.size = ppem;
-            fonts[len] = Some(font);
-            len + 1
-        } else {
-            len
-        };
-        Ok(Some(Self { fonts, len, ppem }))
-    }
-
-    pub(crate) fn primary(&self) -> &Font {
-        self.fonts[0].as_ref().expect("font stack has a primary")
-    }
-
-    pub(crate) fn font(&self, id: FontFaceId) -> Option<&Font> {
-        self.fonts[..self.len]
-            .iter()
-            .filter_map(Option::as_ref)
-            .find(|font| font.face_id() == id)
-    }
-
-    pub(crate) fn layout_fingerprint(
-        &self,
-        language: Option<&str>,
-        shaping: crate::ui::widgets::ShapingPolicy,
-    ) -> u64 {
-        let mut fingerprint = 0xcbf2_9ce4_8422_2325_u64;
-        let mut write = |bytes: &[u8]| {
-            for byte in bytes {
-                fingerprint ^= u64::from(*byte);
-                fingerprint = fingerprint.wrapping_mul(0x100_0000_01b3);
-            }
-        };
-        write(&self.ppem.to_le_bytes());
-        write(&[match shaping {
-            crate::ui::widgets::ShapingPolicy::Auto => 0,
-            crate::ui::widgets::ShapingPolicy::Simple => 1,
-            crate::ui::widgets::ShapingPolicy::Required => 2,
-        }]);
-        if let Some(language) = language {
-            write(language.as_bytes());
-        }
-        for font in self.fonts[..self.len].iter().filter_map(Option::as_ref) {
-            write(&font.face_id().value().to_le_bytes());
-            write(&font.revision().to_le_bytes());
-            let storage = Rc::as_ptr(&font.provider) as *const () as usize as u64;
-            write(&storage.to_le_bytes());
-        }
-        fingerprint
-    }
-
-    pub(crate) fn with_typefaces<'a, R>(
-        &'a self,
-        language: Option<&'a str>,
-        shaping: crate::ui::widgets::ShapingPolicy,
-        f: impl FnOnce(&[&dyn textflow::shaping::Typeface]) -> R,
-    ) -> R {
-        let primary = self.primary();
-        let faces: [FontTypeface<'_>; MAX_RESOLVED_FONT_STACK] = core::array::from_fn(|index| {
-            let font = self.fonts[index].as_ref().unwrap_or(primary);
-            FontTypeface::new(font, self.ppem)
-                .with_language(language)
-                .with_shaping(shaping)
-        });
-        let typefaces: [&dyn textflow::shaping::Typeface; MAX_RESOLVED_FONT_STACK] =
-            core::array::from_fn(|index| &faces[index] as &dyn textflow::shaping::Typeface);
-        f(&typefaces[..self.len])
-    }
 }
 
 impl<'a> FontTypeface<'a> {

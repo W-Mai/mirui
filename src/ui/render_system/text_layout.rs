@@ -166,9 +166,8 @@ fn layout_text(
     else {
         return Ok(None);
     };
-    let font = fonts.primary();
     let content = text.resolve(world.resource());
-    let metrics = font.metrics(font.size);
+    let metrics = fonts.metrics();
     let text_path = world.get::<crate::text::TextPath>(entity).copied();
     let request = text.paragraph().layout_request(
         &content,
@@ -326,7 +325,7 @@ pub(super) fn publish_text_geometry(
                 storage.layouts.limits().fallback_faces,
             )
             .ok()??;
-            let metrics = fonts.primary().metrics(fonts.primary().size);
+            let metrics = fonts.metrics();
             let text_path = world.get::<TextPath>(entity).copied();
             let placement = match text_path {
                 Some(path) => Some(PlacementKey::new(
@@ -576,9 +575,8 @@ fn measure_text(
     else {
         return Ok(());
     };
-    let font = fonts.primary();
     let content = text.resolve(world.resource());
-    let metrics = font.metrics(font.size);
+    let metrics = fonts.metrics();
     let text_path = world.get::<crate::text::TextPath>(entity).copied();
     let request = text.paragraph().layout_request(&content, metrics, None);
     let language = text

@@ -174,7 +174,7 @@ fn with_layout_request<R>(
     else {
         return Ok(None);
     };
-    let metrics = fonts.primary().metrics(fonts.primary().size);
+    let metrics = fonts.metrics();
     let rows = world
         .get::<crate::ui::widgets::TextInput>(entity)
         .map_or(1, |input| input.lines.max(1));

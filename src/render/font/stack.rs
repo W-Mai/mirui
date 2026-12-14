@@ -1,0 +1,186 @@
+//! Font selection shared by shaping, ink measurement and painting.
+
+use super::{Font, FontFaceId, FontManager, FontMetrics, FontStack, FontToken, FontTypeface};
+use crate::core::cache::Handle;
+use crate::types::{Fixed, Point, Rect};
+use alloc::rc::Rc;
+
+const MAX_RESOLVED_FONT_STACK: usize = if cfg!(feature = "std") { 64 } else { 8 };
+
+/// Retain the registered faces and the layout size separately. Neither
+/// shaping nor ink measurement needs an owned copy of the family name.
+pub(crate) struct ResolvedFontStack {
+    fonts: [Option<Handle<Font>>; MAX_RESOLVED_FONT_STACK],
+    len: usize,
+    ppem: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FontStackCapacityError {
+    pub(crate) required: usize,
+    pub(crate) limit: usize,
+}
+
+impl ResolvedFontStack {
+    pub(crate) fn resolve(
+        manager: Option<&FontManager>,
+        stack: &FontStack,
+        font_size: Option<u16>,
+        limit: usize,
+    ) -> Result<Option<Self>, FontStackCapacityError> {
+        let mut len = 1 + stack.fallbacks().len();
+        let limit = limit.min(MAX_RESOLVED_FONT_STACK);
+        if len > limit {
+            return Err(FontStackCapacityError {
+                required: len,
+                limit,
+            });
+        }
+        let Some(manager) = manager else {
+            return Ok(None);
+        };
+        // A registered FALLBACK face closes the stack unless it already
+        // names it or has no room left.
+        let backing = (len < limit && stack.iter().all(|token| *token != FontToken::FALLBACK))
+            .then(|| manager.resolve_registered(FontToken::FALLBACK.cache_key()))
+            .flatten();
+        let primary = manager.resolve(stack.primary().cache_key());
+        let ppem = primary.ppem_for(font_size);
+        let mut fonts = core::array::from_fn(|_| None);
+        fonts[0] = Some(primary);
+        for (slot, token) in fonts[1..].iter_mut().zip(stack.fallbacks()) {
+            *slot = Some(manager.resolve(token.cache_key()));
+        }
+        if let Some(backing) = backing {
+            fonts[len] = Some(backing);
+            len += 1;
+        }
+        Ok(Some(Self { fonts, len, ppem }))
+    }
+
+    fn primary(&self) -> &Font {
+        self.fonts[0].as_deref().expect("font stack has a primary")
+    }
+
+    pub(crate) fn metrics(&self) -> FontMetrics {
+        self.primary().metrics(self.ppem)
+    }
+
+    fn find(&self, id: FontFaceId) -> Option<(usize, &Font)> {
+        self.fonts[..self.len]
+            .iter()
+            .enumerate()
+            .find_map(|(index, entry)| {
+                let font = entry.as_deref()?;
+                (font.face_id() == id).then_some((index, font))
+            })
+    }
+
+    pub(crate) fn for_paint(&self) -> PaintFonts<'_> {
+        PaintFonts {
+            stack: self,
+            resized: [const { None }; MAX_RESOLVED_FONT_STACK],
+        }
+    }
+
+    /// Physical ink, relative to the text layout. Round outwards before
+    /// translation so the measurement also covers fractional pen positions.
+    pub(crate) fn raster_run_ink(
+        &self,
+        face: FontFaceId,
+        baseline: Point,
+        glyphs: &[textflow::shaping::PositionedGlyph],
+        scale: Fixed,
+    ) -> Option<Rect> {
+        let (_, font) = self.find(face)?;
+        let pos = font.line_origin_at(baseline, self.ppem);
+        let pos = Point::new(pos.x * scale, pos.y * scale);
+        let (x, y, right, bottom) = font
+            .positioned_rasters(pos, glyphs, scale, self.ppem)
+            .filter_map(|raster| raster.pixel_bounds())
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
+        let span = |start: i32, end: i32| {
+            let left = start.checked_mul(256)?;
+            let right = end.checked_mul(256)?;
+            Some((
+                Fixed::from_bits(left),
+                Fixed::from_bits(right.checked_sub(left)?),
+            ))
+        };
+        let (x, w) = span(x, right)?;
+        let (y, h) = span(y, bottom)?;
+        Some(Rect { x, y, w, h })
+    }
+
+    pub(crate) fn layout_fingerprint(
+        &self,
+        language: Option<&str>,
+        shaping: crate::ui::widgets::ShapingPolicy,
+    ) -> u64 {
+        let mut fingerprint = 0xcbf2_9ce4_8422_2325_u64;
+        let mut write = |bytes: &[u8]| {
+            for byte in bytes {
+                fingerprint ^= u64::from(*byte);
+                fingerprint = fingerprint.wrapping_mul(0x100_0000_01b3);
+            }
+        };
+        write(&self.ppem.to_le_bytes());
+        write(&[match shaping {
+            crate::ui::widgets::ShapingPolicy::Auto => 0,
+            crate::ui::widgets::ShapingPolicy::Simple => 1,
+            crate::ui::widgets::ShapingPolicy::Required => 2,
+        }]);
+        if let Some(language) = language {
+            write(language.as_bytes());
+        }
+        for font in self.fonts[..self.len].iter().filter_map(Option::as_ref) {
+            write(&font.face_id().value().to_le_bytes());
+            write(&font.revision().to_le_bytes());
+            let storage = Rc::as_ptr(&font.provider) as *const () as usize as u64;
+            write(&storage.to_le_bytes());
+        }
+        fingerprint
+    }
+
+    pub(crate) fn with_typefaces<'a, R>(
+        &'a self,
+        language: Option<&'a str>,
+        shaping: crate::ui::widgets::ShapingPolicy,
+        f: impl FnOnce(&[&dyn textflow::shaping::Typeface]) -> R,
+    ) -> R {
+        let primary = self.primary();
+        let faces: [FontTypeface<'_>; MAX_RESOLVED_FONT_STACK] = core::array::from_fn(|index| {
+            let font = self.fonts[index].as_deref().unwrap_or(primary);
+            FontTypeface::new(font, self.ppem)
+                .with_language(language)
+                .with_shaping(shaping)
+        });
+        let typefaces: [&dyn textflow::shaping::Typeface; MAX_RESOLVED_FONT_STACK] =
+            core::array::from_fn(|index| &faces[index] as &dyn textflow::shaping::Typeface);
+        f(&typefaces[..self.len])
+    }
+}
+
+/// Draw commands borrow a font at the requested size. Only materialize
+/// overrides for faces actually used, once across all runs of a label.
+pub(crate) struct PaintFonts<'a> {
+    stack: &'a ResolvedFontStack,
+    resized: [Option<Font>; MAX_RESOLVED_FONT_STACK],
+}
+
+impl PaintFonts<'_> {
+    pub(crate) fn font(&mut self, id: FontFaceId) -> Option<&Font> {
+        let (index, face) = self.stack.find(id)?;
+        if face.size == self.stack.ppem {
+            return Some(face);
+        }
+        Some(self.resized[index].get_or_insert_with(|| Font {
+            size: self.stack.ppem,
+            ..face.clone()
+        }))
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/render/font/stack.rs"]
+mod tests;
