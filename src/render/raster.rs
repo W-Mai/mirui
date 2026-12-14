@@ -483,8 +483,21 @@ pub(crate) fn scanline_fill_rows(
     let row_w = (px_x1 - px_x0) as usize;
     acc.clear();
     acc.resize(row_w, Fixed::ZERO);
+    // Horizontal edges never cross a sample. Vertical edges with integral
+    // endpoints cross every sample in a row at the same x, or none of them.
+    let uniform_crossings = segs.iter().all(|s| {
+        s.p1.y == s.p2.y || (s.p1.x == s.p2.x && s.p1.y.is_integer() && s.p2.y.is_integer())
+    });
     for py in py_y0..py_y1 {
-        accumulate_row(segs, px_x0, px_x1, py, rule, acc, crossings);
+        accumulate_row(
+            segs,
+            px_x0..px_x1,
+            py,
+            rule,
+            acc,
+            crossings,
+            uniform_crossings,
+        );
         emit(px_x0, py, acc);
     }
 }
@@ -494,16 +507,18 @@ pub(crate) fn scanline_fill_rows(
 #[inline(never)]
 fn accumulate_row(
     segs: &[LineSeg],
-    px_x0: i32,
-    px_x1: i32,
+    row: core::ops::Range<i32>,
     py: i32,
     rule: FillRule,
     acc: &mut [Fixed],
     crossings: &mut Vec<(Fixed, i8)>,
+    uniform_crossings: bool,
 ) {
+    let (px_x0, px_x1) = (row.start, row.end);
     let sub_weight = Fixed::ONE / SUB_SCANLINES;
     acc.fill(Fixed::ZERO);
-    for sub in 0..SUB_SCANLINES {
+    let samples = if uniform_crossings { 1 } else { SUB_SCANLINES };
+    for sub in 0..samples {
         let y_sample =
             Fixed::from_int(py) + (Fixed::from_int(sub) + Fixed::ONE / 2) / SUB_SCANLINES;
 
@@ -517,12 +532,12 @@ fn accumulate_row(
             if y_sample < y_lo || y_sample >= y_hi {
                 continue;
             }
-            let dy = s.p2.y - s.p1.y;
-            if dy == Fixed::ZERO {
-                continue;
-            }
-            let t = (y_sample - s.p1.y) / dy;
-            let x_cross = s.p1.x + (s.p2.x - s.p1.x) * t;
+            let x_cross = if s.p1.x == s.p2.x {
+                s.p1.x
+            } else {
+                let t = (y_sample - s.p1.y) / (s.p2.y - s.p1.y);
+                s.p1.x + (s.p2.x - s.p1.x) * t
+            };
             crossings.push((x_cross, winding));
         }
 
@@ -557,6 +572,13 @@ fn accumulate_row(
                     }
                 }
             }
+        }
+    }
+    if uniform_crossings {
+        // Keep the original fixed-point rounding of each fractional span
+        // before repeating the contribution of the first sample.
+        for delta in acc {
+            *delta = *delta * SUB_SCANLINES;
         }
     }
 }

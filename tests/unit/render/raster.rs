@@ -712,6 +712,103 @@ fn coincident_edges_preserve_winding_order_at_fractional_boundaries() {
 }
 
 #[test]
+fn vertical_spans_match_four_individually_rounded_samples() {
+    let left = Fixed::from_bits(-377);
+    let right = Fixed::from_bits(583);
+    let mut acc = Vec::with_capacity(7);
+    let mut crossings = Vec::with_capacity(2);
+    for (top, bottom) in [(-512, 512), (-480, 480), (-479, 481), (-33, 31), (32, 96)] {
+        let top = Fixed::from_bits(top);
+        let bottom = Fixed::from_bits(bottom);
+        let a = Point { x: left, y: top };
+        let b = Point { x: right, y: top };
+        let c = Point {
+            x: right,
+            y: bottom,
+        };
+        let d = Point { x: left, y: bottom };
+        let rect = [
+            LineSeg { p1: a, p2: b },
+            LineSeg { p1: b, p2: c },
+            LineSeg { p1: c, p2: d },
+            LineSeg { p1: d, p2: a },
+        ];
+        for (x0, x1) in [(-3, 4), (-1, 2), (2, 3)] {
+            for rule in [FillRule::EvenOdd, FillRule::NonZero] {
+                let mut pixels = [[Fixed::ZERO; 7]; 6];
+                let allocations = crate::test_support::tracked_allocations(|| {
+                    scanline_fill(
+                        &rect,
+                        x0,
+                        -3,
+                        x1,
+                        3,
+                        rule,
+                        &mut acc,
+                        &mut crossings,
+                        |x, y, c| {
+                            pixels[(y + 3) as usize][(x + 3) as usize] = c;
+                        },
+                    );
+                });
+                assert_eq!(allocations, 0);
+                for y in -3..3 {
+                    for x in -3..4 {
+                        let mut expected = Fixed::ZERO;
+                        let width =
+                            right.min(Fixed::from_int(x + 1)) - left.max(Fixed::from_int(x));
+                        for sub in [32, 96, 160, 224] {
+                            let sample = Fixed::from_int(y) + Fixed::from_bits(sub);
+                            if (x0..x1).contains(&x) && (top..bottom).contains(&sample) {
+                                expected += width.max(Fixed::ZERO) * (Fixed::ONE / 4);
+                            }
+                        }
+                        assert_eq!(pixels[(y + 3) as usize][(x + 3) as usize], expected);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sloped_edge_changes_the_crossing_within_a_single_row() {
+    let segs = [
+        LineSeg {
+            p1: pt(0, 0),
+            p2: pt(1, 1),
+        },
+        LineSeg {
+            p1: pt(1, 1),
+            p2: pt(1, 0),
+        },
+        LineSeg {
+            p1: pt(1, 0),
+            p2: pt(0, 0),
+        },
+    ];
+    let mut acc = Vec::with_capacity(1);
+    let mut crossings = Vec::with_capacity(2);
+    for rule in [FillRule::EvenOdd, FillRule::NonZero] {
+        let mut pixel = None;
+        scanline_fill(
+            &segs,
+            0,
+            0,
+            1,
+            1,
+            rule,
+            &mut acc,
+            &mut crossings,
+            |x, y, c| {
+                pixel = Some((x, y, c));
+            },
+        );
+        assert_eq!(pixel, Some((0, 0, Fixed::ONE / 2)));
+    }
+}
+
+#[test]
 fn crossing_merge_keeps_equal_edges_in_path_order_across_both_runs() {
     for n in [17, 31, 32, 127, 256, 511, 512, 513, 1024, 2049] {
         let mut crossings = Vec::with_capacity(n + n / 2);
