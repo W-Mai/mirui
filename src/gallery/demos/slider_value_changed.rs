@@ -55,25 +55,28 @@ pub fn build_widgets() {
                 value: Fixed::ZERO,
                 track_color: ColorToken::Outline,
                 thumb_color: Color::rgb(245, 246, 248)
-            ) on ValueChanged {
-                let new_value = event.new.to_int();
-                let _ = event.old;
-                s_value
-                    .update(|s| {
-                        s.last_value = new_value;
-                        s.changes += 1;
-                    });
-            } on DragStarted {
-                s_drag_started
-                    .update(|s| {
-                        s.drags += 1;
-                    });
-            } on DragEnded {
-                s_drag_ended
-                    .update(|s| {
-                        s.drags += 1;
-                    });
-            }
+            )
+                on ValueChanged {
+                    let new_value = event.new.to_int();
+                    let _ = event.old;
+                    s_value
+                        .update(|s| {
+                            s.last_value = new_value;
+                            s.changes += 1;
+                        });
+                }
+                on DragStarted {
+                    s_drag_started
+                        .update(|s| {
+                            s.drags += 1;
+                        });
+                }
+                on DragEnded {
+                    s_drag_ended
+                        .update(|s| {
+                            s.drags += 1;
+                        });
+                }
             Text (
                 text: ${
                     let stats = s_read.get();

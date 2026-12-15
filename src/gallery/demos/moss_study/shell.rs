@@ -539,35 +539,40 @@ pub(super) fn build_widgets(model: model!(MossModel)) {
                 compose_header (model)
             }
             compose_modal (model)
-        } on Tap(|event: event!(Tap), rows: query!(MossSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_tap(surface, rect, event.x, event.y)
-        }) on DragStart(|event: event!(DragStart), rows: query!(MossSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_start(surface, rect, event.x, event.y)
-        }) on DragMove(|event: event!(DragMove), rows: query!(MossSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_move(surface, rect, event.x, event.y)
-        }) on DragEnd(|event: event!(DragEnd), rows: query!(MossSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface_drag_end(surface, false)
-        }) on DragCancel(|event: event!(DragCancel), rows: query!(MossSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface_drag_end(surface, true)
-        })
+        }
+            on Tap(|event: event!(Tap), rows: query!(MossSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_tap(surface, rect, event.x, event.y)
+            })
+            on DragStart(|event: event!(DragStart), rows: query!(MossSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_start(surface, rect, event.x, event.y)
+            })
+            on DragMove(|event: event!(DragMove), rows: query!(MossSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_move(surface, rect, event.x, event.y)
+            })
+            on DragEnd(|event: event!(DragEnd), rows: query!(MossSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface_drag_end(surface, false)
+            })
+            on DragCancel(|event: event!(DragCancel), rows: query!(MossSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface_drag_end(surface, true)
+            })
     };
 }
 

@@ -87,7 +87,9 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
                                     crate::ui::dirty::PaintInflate::uniform(Fixed::ONE),
                                 ]
                             }
-                        } on HoverChanged(super::input::hover::callback(state, card.0)) on Tap { state.choose_connection(card.0); }
+                        }
+                            on HoverChanged(super::input::hover::callback(state, card.0))
+                            on Tap { state.choose_connection(card.0); }
                         shadow (metrics)
                     }
                 }

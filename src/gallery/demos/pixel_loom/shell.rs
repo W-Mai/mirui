@@ -741,49 +741,55 @@ pub(super) fn build_widgets(model: model!(PixelModel)) {
                 compose_edit_actions (model, id("pixel_surface"))
             }
             compose_modal (model)
-        } on ClipboardFinished(|event: event!(ClipboardFinished)| {
-            model
-                .set_clipboard_status(
-                    match event.result {
-                        Ok(ClipboardOutcome::Copied) => PixelClipboardStatus::Copied,
-                        Ok(ClipboardOutcome::Cut) => PixelClipboardStatus::Cut,
-                        Ok(ClipboardOutcome::Pasted) => PixelClipboardStatus::Pasted,
-                        Ok(ClipboardOutcome::CopiedWithoutCut) => {
-                            PixelClipboardStatus::Changed
-                        }
-                        Ok(ClipboardOutcome::EmptySelection) => PixelClipboardStatus::Ready,
-                        Err(_) => PixelClipboardStatus::Unavailable,
-                    },
-                );
-        }) on Tap(|event: event!(Tap), rows: query!(PixelSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_tap(surface, rect, event.x, event.y)
-        }) on DragStart(|event: event!(DragStart), rows: query!(PixelSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_start(surface, rect, event.x, event.y)
-        }) on DragMove(|event: event!(DragMove), rows: query!(PixelSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_move(surface, rect, event.x, event.y)
-        }) on DragEnd(|event: event!(DragEnd), rows: query!(PixelSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface_drag_end(surface, false)
-        }) on DragCancel(|event: event!(DragCancel), rows: query!(PixelSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface_drag_end(surface, true)
-        })
+        }
+            on ClipboardFinished(|event: event!(ClipboardFinished)| {
+                model
+                    .set_clipboard_status(
+                        match event.result {
+                            Ok(ClipboardOutcome::Copied) => PixelClipboardStatus::Copied,
+                            Ok(ClipboardOutcome::Cut) => PixelClipboardStatus::Cut,
+                            Ok(ClipboardOutcome::Pasted) => PixelClipboardStatus::Pasted,
+                            Ok(ClipboardOutcome::CopiedWithoutCut) => {
+                                PixelClipboardStatus::Changed
+                            }
+                            Ok(ClipboardOutcome::EmptySelection) => PixelClipboardStatus::Ready,
+                            Err(_) => PixelClipboardStatus::Unavailable,
+                        },
+                    );
+            })
+            on Tap(|event: event!(Tap), rows: query!(PixelSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_tap(surface, rect, event.x, event.y)
+            })
+            on DragStart(|event: event!(DragStart), rows: query!(PixelSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_start(surface, rect, event.x, event.y)
+            })
+            on DragMove(|event: event!(DragMove), rows: query!(PixelSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_move(surface, rect, event.x, event.y)
+            })
+            on DragEnd(|event: event!(DragEnd), rows: query!(PixelSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface_drag_end(surface, false)
+            })
+            on DragCancel(|event: event!(DragCancel), rows: query!(PixelSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface_drag_end(surface, true)
+            })
     };
 }
 

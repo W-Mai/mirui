@@ -1094,7 +1094,10 @@ fn build_widgets(
             compose_rules_overlay (expedition)
             compose_briefing_overlay (game, expedition)
             compose_summary_overlay (game, expedition)
-        } on DragStart(swipe_start::callback()) on DragEnd(swipe_end::callback()) on DragCancel(swipe_cancel::callback())
+        }
+            on DragStart(swipe_start::callback())
+            on DragEnd(swipe_end::callback())
+            on DragCancel(swipe_cancel::callback())
     };
 }
 

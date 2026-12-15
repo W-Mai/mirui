@@ -84,7 +84,10 @@ fn build_widgets(model: model!(GlassModel)) {
             ) [
                 crate::ui::IgnoreHitTest,
             ]
-        } on Pressed(input::press::callback()) on Released(input::release::callback()) on PressCancelled(input::cancel_press::callback())
+        }
+            on Pressed(input::press::callback())
+            on Released(input::release::callback())
+            on PressCancelled(input::cancel_press::callback())
     };
 }
 

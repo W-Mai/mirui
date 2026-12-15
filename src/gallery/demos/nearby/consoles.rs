@@ -94,7 +94,7 @@ pub(super) fn console(platform: Platform) -> Entity {
     ui! {
         Stack (style: StylePreset::EXPAND) {
             match platform {
-                Platform :: Favorites => {
+                Platform::Favorites => {
                     Image (
                         src: path!(M 27 15 H 103 V 94 H 27 Z),
                         viewbox: 160,
@@ -139,7 +139,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(239, 232, 201)
                     )
                 }
-                Platform :: Nes => {
+                Platform::Nes => {
                     Image (
                         src: path!(M 19 30 H 142 V 89 H 19 Z),
                         viewbox: 160,
@@ -186,7 +186,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Fds => {
+                Platform::Fds => {
                     Image (
                         src: path!(M 20 38 H 140 V 85 H 20 Z),
                         viewbox: 160,
@@ -233,7 +233,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(217, 217, 189)
                     )
                 }
-                Platform :: Snes => {
+                Platform::Snes => {
                     Image (
                         src: path!(M 20 33 H 140 V 87 H 20 Z),
                         viewbox: 160,
@@ -280,7 +280,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Megadrive => {
+                Platform::Megadrive => {
                     Image (
                         src: path!(M 20 34 H 139 V 81 H 20 Z),
                         viewbox: 160,
@@ -320,7 +320,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Mastersystem => {
+                Platform::Mastersystem => {
                     Image (
                         src: path!(M 17 37 H 143 V 85 H 17 Z),
                         viewbox: 160,
@@ -357,7 +357,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Segacd => {
+                Platform::Segacd => {
                     Image (
                         src: path!(M 12 38 H 151 V 98 H 12 Z),
                         viewbox: 160,
@@ -417,7 +417,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Sega32X => {
+                Platform::Sega32X => {
                     Image (
                         src: path!(M 20 34 H 139 V 81 H 20 Z),
                         viewbox: 160,
@@ -477,7 +477,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(210, 165, 79)
                     )
                 }
-                Platform :: Pcengine => {
+                Platform::Pcengine => {
                     Image (
                         src: path!(M 39 26 H 121 V 92 H 39 Z),
                         viewbox: 160,
@@ -519,7 +519,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Arcade => {
+                Platform::Arcade => {
                     Image (
                         src: path!(M 42 8 H 117 V 26 H 42 Z),
                         viewbox: 160,
@@ -586,7 +586,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Neogeo => {
+                Platform::Neogeo => {
                     Image (
                         src: path!(M 15 38 H 147 V 87 H 15 Z),
                         viewbox: 160,
@@ -623,7 +623,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(210, 165, 79)
                     )
                 }
-                Platform :: Cps1 => {
+                Platform::Cps1 => {
                     Image (
                         src: path!(M 16 28 H 146 V 92 H 16 Z),
                         viewbox: 160,
@@ -775,7 +775,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(217, 217, 189)
                     )
                 }
-                Platform :: Cps2 => {
+                Platform::Cps2 => {
                     Image (
                         src: path!(M 16 28 H 146 V 92 H 16 Z),
                         viewbox: 160,
@@ -927,7 +927,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(217, 217, 189)
                     )
                 }
-                Platform :: Cps3 => {
+                Platform::Cps3 => {
                     Image (
                         src: path!(M 16 28 H 146 V 92 H 16 Z),
                         viewbox: 160,
@@ -1082,7 +1082,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(217, 217, 189)
                     )
                 }
-                Platform :: Psx => {
+                Platform::Psx => {
                     Image (
                         src: path!(M 18 32 H 142 V 85 H 18 Z),
                         viewbox: 160,
@@ -1135,7 +1135,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Gb => {
+                Platform::Gb => {
                     Image (
                         src: path!(M 47 7 H 112 V 105 H 47 Z),
                         viewbox: 160,
@@ -1197,7 +1197,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Gbc => {
+                Platform::Gbc => {
                     Image (
                         src: path!(M 47 7 H 112 V 105 H 47 Z),
                         viewbox: 160,
@@ -1259,7 +1259,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Gba => {
+                Platform::Gba => {
                     Image (
                         src: path!(M 12 35 H 148 V 92 H 12 Z),
                         viewbox: 160,
@@ -1316,7 +1316,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Psp => {
+                Platform::Psp => {
                     Image (
                         src: path!(M 14 41 H 146 V 46 H 152 V 93 H 146 V 99 H 14 V 93 H 8 V 46 H 14 Z),
                         viewbox: 160,
@@ -1348,7 +1348,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(217, 217, 189)
                     )
                 }
-                Platform :: Gamegear => {
+                Platform::Gamegear => {
                     Image (
                         src: path!(M 16 36 H 144 V 42 H 150 V 103 H 144 V 109 H 16 V 103 H 10 V 42 H 16 Z),
                         viewbox: 160,
@@ -1383,7 +1383,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(217, 217, 189)
                     )
                 }
-                Platform :: Lynx => {
+                Platform::Lynx => {
                     Image (
                         src: path!(M 5 42 H 155 V 106 H 5 Z),
                         viewbox: 160,
@@ -1415,7 +1415,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(204, 148, 66)
                     )
                 }
-                Platform :: Wonderswan => {
+                Platform::Wonderswan => {
                     Image (
                         src: path!(M 13 38 H 147 V 105 H 13 Z),
                         viewbox: 160,
@@ -1440,7 +1440,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Ngp => {
+                Platform::Ngp => {
                     Image (
                         src: path!(M 25 26 H 135 V 114 H 25 Z),
                         viewbox: 160,
@@ -1469,7 +1469,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(204, 148, 66)
                     )
                 }
-                Platform :: Nds => {
+                Platform::Nds => {
                     Image (
                         src: path!(M 30 12 H 130 V 70 H 30 Z M 26 75 H 134 V 138 H 26 Z),
                         viewbox: 160,
@@ -1494,7 +1494,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Dreamcast => {
+                Platform::Dreamcast => {
                     Image (
                         src: path!(M 29 31 H 131 L 143 98 H 17 Z),
                         viewbox: 160,
@@ -1522,7 +1522,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(165, 76, 59)
                     )
                 }
-                Platform :: N64 => {
+                Platform::N64 => {
                     Image (
                         src: path!(M 24 43 H 136 L 147 96 H 13 Z),
                         viewbox: 160,
@@ -1552,7 +1552,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(165, 76, 59)
                     )
                 }
-                Platform :: Saturn => {
+                Platform::Saturn => {
                     Image (
                         src: path!(M 26 32 H 134 L 145 96 H 15 Z M 15 96 H 145 V 111 H 15 Z),
                         viewbox: 160,
@@ -1577,7 +1577,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(217, 217, 189)
                     )
                 }
-                Platform :: Virtualboy => {
+                Platform::Virtualboy => {
                     Image (
                         src: path!(M 27 29 H 133 L 143 44 V 72 H 17 V 44 Z),
                         viewbox: 160,
@@ -1599,7 +1599,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Computer => {
+                Platform::Computer => {
                     Image (
                         src: path!(
                             M 34 14 H 126 V 86 H 34 Z M 63 86 H 97 V 99 H 63 Z M 19 104 H 141 L 150 133 H 10
@@ -1628,7 +1628,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Phone => {
+                Platform::Phone => {
                     Image (
                         src: path!(M 52 12 H 108 V 139 H 52 Z),
                         viewbox: 160,
@@ -1654,7 +1654,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(137, 146, 120)
                     )
                 }
-                Platform :: Engine => {
+                Platform::Engine => {
                     Image (
                         src: path!(M 27 24 H 133 V 110 H 27 Z),
                         viewbox: 160,
@@ -1680,7 +1680,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(41, 60, 51)
                     )
                 }
-                Platform :: Ports => {
+                Platform::Ports => {
                     Image (
                         src: path!(M 19 44 H 141 V 98 H 19 Z M 27 36 H 133 V 44 H 27 Z M 27 98 H 133 V 106 H 27 Z),
                         viewbox: 160,
@@ -1700,7 +1700,7 @@ pub(super) fn console(platform: Platform) -> Entity {
                         color: Color::rgb(165, 76, 59)
                     )
                 }
-                Platform :: Unknown => {
+                Platform::Unknown => {
                     Image (
                         src: path!(M 19 44 H 141 V 98 H 19 Z M 27 36 H 133 V 44 H 27 Z M 27 98 H 133 V 106 H 27 Z),
                         viewbox: 160,

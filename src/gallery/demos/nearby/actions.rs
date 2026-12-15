@@ -428,7 +428,9 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                                 ),
                             ]
                         }
-                    } on Tap(level_tap::callback(state, index)) on DragMove(level_drag::callback(state, index))
+                    }
+                        on Tap(level_tap::callback(state, index))
+                        on DragMove(level_drag::callback(state, index))
                 }
             } on HoverChanged(hover::callback(state)) on Tap { state.select_action(index); }
             shadow (metrics)
@@ -501,10 +503,12 @@ fn action_tile(
                         action_value (state, index, metrics)
                     }
                 }
-            } on HoverChanged(hover::callback(state)) on Tap {
-                state.select_action(index);
-                super::launcher_view::confirm(&display);
             }
+                on HoverChanged(hover::callback(state))
+                on Tap {
+                    state.select_action(index);
+                    super::launcher_view::confirm(&display);
+                }
             shadow (metrics)
         }
     }

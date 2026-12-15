@@ -378,13 +378,13 @@ pub(super) fn build_widgets(
         ) {
             compose_header (model, audio)
             match ${ model.page() } {
-                Page :: Play | Page :: Edit => {
+                Page::Play | Page::Edit => {
                     marble_play_page (model)
                 }
-                Page :: Scenes => {
+                Page::Scenes => {
                     marble_scenes_page (model)
                 }
-                Page :: Settings => {
+                Page::Settings => {
                     marble_settings_page (model)
                 }
             }

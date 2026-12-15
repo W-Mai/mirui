@@ -32,41 +32,61 @@ pub(super) fn lobby(view: &Snapshot, state: model!(DisplayState), metrics: Metri
     mode.page = Page::Mode;
     mode.network_only = false;
     ui! {
-            Column (grow: 1, min_height: 0, container: true) on SizeChanged {
-                state.set_deck_height(event.new.height);
-            } {
-                walk [false, true].into_iter() with actions {
-                    Column (
-    width: Dimension::FULL,
-    top: 0,
-    height: ${ Dimension::Percent(sheet_share(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }) * Fixed::from_int(100)) },
-    transform: ${ Transform::translate(Fixed::ZERO, if actions { state.deck_height() * sheet_share(Fixed::ONE - state.motion().deck) } else { Fixed::ZERO }) },
-    shrink: 0,
-    min_height: 0,
-    clip_children: true
-    ) {
-                        Column (
-    width: Dimension::FULL,
-    height: @(height as deck_height) { deck_height * DECK_FULL },
-    top: 0,
-    transform: ${ sheet_transform(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }, state.deck_height()) },
-    shrink: 0,
-    gap: metrics.gap,
-    padding: Padding::all(metrics.gap)
-    ) [PaneScope(if actions { Page::Mode } else { Page::Lobby })] {
+        Column (grow: 1, min_height: 0, container: true) {
+            walk [false, true].into_iter() with actions {
+                Column (
+                    width: Dimension::FULL,
+                    top: 0,
+                    height: ${
+                        Dimension::Percent(
+                            sheet_share(
+                                if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck },
+                            ) * Fixed::from_int(100),
+                        )
+                    },
+                    transform: ${
+                        Transform::translate(
+                            Fixed::ZERO,
                             if actions {
-                                label ("仅组网 / 选择游戏", metrics.body, SECONDARY, Start)
-                                choice (&mode, state, metrics)
+                                state.deck_height() * sheet_share(Fixed::ONE - state.motion().deck)
                             } else {
-                                label ("附近正在玩的伙伴", metrics.title, FOREGROUND, Start)
-                                discovery_status (state, metrics)
-                                rooms (view, state, metrics)
-                            }
-                        } on Tap { state.expand_discovery(actions); }
-                    }
+                                Fixed::ZERO
+                            },
+                        )
+                    },
+                    shrink: 0,
+                    min_height: 0,
+                    clip_children: true
+                ) {
+                    Column (
+                        width: Dimension::FULL,
+                        height: @(height as deck_height) { deck_height * DECK_FULL },
+                        top: 0,
+                        transform: ${
+                            sheet_transform(
+                                if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck },
+                                state.deck_height(),
+                            )
+                        },
+                        shrink: 0,
+                        gap: metrics.gap,
+                        padding: Padding::all(metrics.gap)
+                    ) [
+                        PaneScope(if actions { Page::Mode } else { Page::Lobby }),
+                    ] {
+                        if actions {
+                            label ("仅组网 / 选择游戏", metrics.body, SECONDARY, Start)
+                            choice (&mode, state, metrics)
+                        } else {
+                            label ("附近正在玩的伙伴", metrics.title, FOREGROUND, Start)
+                            discovery_status (state, metrics)
+                            rooms (view, state, metrics)
+                        }
+                    } on Tap { state.expand_discovery(actions); }
                 }
             }
-        }
+        } on SizeChanged { state.set_deck_height(event.new.height); }
+    }
 }
 
 #[compose]
@@ -320,13 +340,15 @@ fn list_row(
                         },
                     ]
                 }
-            } on HoverChanged(super::input::hover::callback(state, index)) on Tap {
-                if has_signal {
-                    state.choose_room(index);
-                } else {
-                    state.activate(index);
-                }
             }
+                on HoverChanged(super::input::hover::callback(state, index))
+                on Tap {
+                    if has_signal {
+                        state.choose_room(index);
+                    } else {
+                        state.activate(index);
+                    }
+                }
             shadow (metrics)
         }
     }

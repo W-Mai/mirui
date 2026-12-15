@@ -119,21 +119,21 @@ pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Enti
             ActorAnchor(kind),
         ] {
             match kind {
-                Stage :: Walker => {
+                Stage::Walker => {
                     View (grow: 1, width: Dimension::FULL) [
                         WalkerSprite {
                             state: state.clone(),
                         },
                     ]
                 }
-                Stage :: Search => {
+                Stage::Search => {
                     View (grow: 1, width: Dimension::FULL) [
                         SearchSprite {
                             state: state.clone(),
                         },
                     ]
                 }
-                Stage :: Session => {
+                Stage::Session => {
                     View (grow: 1, width: Dimension::FULL) [
                         SessionSprite {
                             state: state.clone(),

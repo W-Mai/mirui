@@ -272,18 +272,20 @@ fn entry(
                     )
                 }
                 View (width: Dimension::percent(18), min_width: 32, shrink: 0)
-            } on HoverChanged {
-                let hovered = event.hovered;
-                if hovered {
-                    library.select(key);
-                }
-            } on Tap {
-                if let Some(game) = &game {
-                    library.choose_game(game.key(), key);
-                } else {
-                    library.choose_platform(key);
-                }
             }
+                on HoverChanged {
+                    let hovered = event.hovered;
+                    if hovered {
+                        library.select(key);
+                    }
+                }
+                on Tap {
+                    if let Some(game) = &game {
+                        library.choose_game(game.key(), key);
+                    } else {
+                        library.choose_platform(key);
+                    }
+                }
             shadow (metrics)
         }
     }
@@ -401,11 +403,13 @@ fn keycap(library: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
                 if KEYS[index].len() == 1 { metrics.title } else { metrics.body },
                 metrics
             )
-        } on HoverChanged {
-            if event.hovered {
-                library.select(100 + index);
+        }
+            on HoverChanged {
+                if event.hovered {
+                    library.select(100 + index);
+                }
             }
-        } on Tap { library.type_key(KEYS[index]); }
+            on Tap { library.type_key(KEYS[index]); }
     }
 }
 

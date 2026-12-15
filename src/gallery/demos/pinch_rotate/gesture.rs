@@ -29,7 +29,9 @@ pub(super) fn pinch_target(model: model!(PinchModel)) -> Entity {
                 grow: 1,
                 width: Dimension::FULL
             )
-        } on Pinch { model.apply_pinch(event.scale_delta); } on Rotate { model.apply_rotation(event.angle); }
+        }
+            on Pinch { model.apply_pinch(event.scale_delta); }
+            on Rotate { model.apply_rotation(event.angle); }
     };
     res!().insert(gesture_timeline(target));
     target

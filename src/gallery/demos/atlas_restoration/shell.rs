@@ -1621,35 +1621,40 @@ fn build_widgets(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             compose_rules_panel (expedition)
             compose_briefing_panel (model, expedition)
             compose_summary_panel (model, expedition)
-        } on Tap(|event: event!(Tap), rows: query!(PictureSurface, optional ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.map(|rect| rect.0);
-            surface_tap(surface, rect, event.x, event.y)
-        }) on DragStart(|event: event!(DragStart), rows: query!(PictureSurface, optional ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.map(|rect| rect.0);
-            surface_drag_start(surface, rect, event.x, event.y)
-        }) on DragMove(|event: event!(DragMove), rows: query!(PictureSurface, optional ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.map(|rect| rect.0);
-            surface_drag_move(surface, rect, event.x, event.y)
-        }) on DragEnd(|event: event!(DragEnd), rows: query!(PictureSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface_drag_end(surface, false)
-        }) on DragCancel(|event: event!(DragCancel), rows: query!(PictureSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface_drag_end(surface, true)
-        })
+        }
+            on Tap(|event: event!(Tap), rows: query!(PictureSurface, optional ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.map(|rect| rect.0);
+                surface_tap(surface, rect, event.x, event.y)
+            })
+            on DragStart(|event: event!(DragStart), rows: query!(PictureSurface, optional ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.map(|rect| rect.0);
+                surface_drag_start(surface, rect, event.x, event.y)
+            })
+            on DragMove(|event: event!(DragMove), rows: query!(PictureSurface, optional ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.map(|rect| rect.0);
+                surface_drag_move(surface, rect, event.x, event.y)
+            })
+            on DragEnd(|event: event!(DragEnd), rows: query!(PictureSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface_drag_end(surface, false)
+            })
+            on DragCancel(|event: event!(DragCancel), rows: query!(PictureSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface_drag_end(surface, true)
+            })
     };
 }
 

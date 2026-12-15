@@ -395,34 +395,39 @@ pub(super) fn marble_play_page(model: model!(MarbleModel)) -> Entity {
                 model: model.clone(),
             },
             TouchAction::None,
-        ] on Tap(|event: event!(Tap), rows: query!(MarbleBoard, ComputedRect)| {
-            let Some((board, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            board_tap(board, rect, event.x, event.y)
-        }) on DragStart(|event: event!(DragStart), rows: query!(MarbleBoard, ComputedRect)| {
-            let Some((board, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            board_drag_start(board, rect, event.x, event.y)
-        }) on DragMove(|event: event!(DragMove), rows: query!(MarbleBoard, ComputedRect)| {
-            let Some((board, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            board_drag_move(board, rect, event.x, event.y)
-        }) on DragEnd(|event: event!(DragEnd), rows: query!(MarbleBoard)| {
-            let Some(board) = rows.get(event.target) else {
-                return false;
-            };
-            board_drag_end(board, false)
-        }) on DragCancel(|event: event!(DragCancel), rows: query!(MarbleBoard)| {
-            let Some(board) = rows.get(event.target) else {
-                return false;
-            };
-            board_drag_end(board, true)
-        })
+        ]
+            on Tap(|event: event!(Tap), rows: query!(MarbleBoard, ComputedRect)| {
+                let Some((board, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                board_tap(board, rect, event.x, event.y)
+            })
+            on DragStart(|event: event!(DragStart), rows: query!(MarbleBoard, ComputedRect)| {
+                let Some((board, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                board_drag_start(board, rect, event.x, event.y)
+            })
+            on DragMove(|event: event!(DragMove), rows: query!(MarbleBoard, ComputedRect)| {
+                let Some((board, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                board_drag_move(board, rect, event.x, event.y)
+            })
+            on DragEnd(|event: event!(DragEnd), rows: query!(MarbleBoard)| {
+                let Some(board) = rows.get(event.target) else {
+                    return false;
+                };
+                board_drag_end(board, false)
+            })
+            on DragCancel(|event: event!(DragCancel), rows: query!(MarbleBoard)| {
+                let Some(board) = rows.get(event.target) else {
+                    return false;
+                };
+                board_drag_end(board, true)
+            })
     }
 }

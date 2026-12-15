@@ -188,15 +188,32 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 #[compose]
 pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) [TransformOrigin::CENTRE] {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+        Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) [
+            TransformOrigin::CENTRE,
+        ] {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 8, align: AlignItems::Center) {
-                    Image (src: if track { "track_emblem" } else { "emblem_img" }, frame: (22, 22))
+                    Image (
+                        src: if track { "track_emblem" } else { "emblem_img" },
+                        frame: (22, 22)
+                    )
                     Column (gap: 1) {
                         if ${ track } {
-                            Text (font_size: 14, text_color: ColorToken::OnSurface, t!("track.banner"))
+                            Text (
+                                font_size: 14,
+                                text_color: ColorToken::OnSurface,
+                                t!("track.banner")
+                            )
                         } else {
-                            Text (font_size: 14, text_color: ColorToken::OnSurface, t!("hud.banner"))
+                            Text (
+                                font_size: 14,
+                                text_color: ColorToken::OnSurface,
+                                t!("hud.banner")
+                            )
                         }
                         Text (
                             font_size: 10,
@@ -223,22 +240,28 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                                 DriveMode::Boost => ColorToken::Error,
                             }
                         }
-                    ) [IndicatorStart]
+                    ) [
+                        IndicatorStart,
+                    ]
                     Text (
                         capacity: 16,
                         font_size: 10,
                         text_color: ColorToken::OnSurface,
                         ${
                             match state.mode() {
-                                DriveMode::Eco => if track { "CRUISE" } else { "ECO" },
-                                DriveMode::Sport => if track { "ATTACK" } else { "SPORT" },
-                                DriveMode::Boost => if track { "OVERDRIVE" } else { "BOOST" },
+                                DriveMode::Eco => if track { "CRUISE" } else { "ECO" }
+                                DriveMode::Sport => if track { "ATTACK" } else { "SPORT" }
+                                DriveMode::Boost => if track { "OVERDRIVE" } else { "BOOST" }
                             }
                         }
                     )
                 }
             }
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
@@ -258,7 +281,12 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                             capacity: 24,
                             font_size: 11,
                             text_color: ColorToken::OnSurfaceVariant,
-                            ${ format_args!("LOAD  {}.{}%", ((state.rpm() * 10 + 45) / 90) / 10, ((state.rpm() * 10 + 45) / 90) % 10) }
+                            ${
+                                format_args!(
+                                    "LOAD  {}.{}%", ((state.rpm() * 10 + 45) / 90) / 10, ((state.rpm() * 10 + 45) /
+                                    90) % 10
+                                )
+                            }
                         )
                         Text (
                             capacity: 24,
@@ -289,7 +317,12 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                 }
             }
             Column (style: GAUGE_WELL, width: Dimension::FULL, height: 24) {
-                Row (width: Dimension::FULL, gap: 3, padding: @width { if width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } }, align: AlignItems::Center) {
+                Row (
+                    width: Dimension::FULL,
+                    gap: 3,
+                    padding: @width { if width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } },
+                    align: AlignItems::Center
+                ) {
                     walk 0..14 with idx {
                         Column (
                             grow: 1,
@@ -298,7 +331,13 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                             border_radius: ${ if state.rpm() >= (idx + 1) * 600 { 3 } else { 1 } },
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
-                                    if idx >= (if track { 10 } else { 11 }) { ColorToken::Error } else if track { ColorToken::Success } else { ColorToken::Primary }
+                                    if idx >= (if track { 10 } else { 11 }) {
+                                        ColorToken::Error
+                                    } else if track {
+                                        ColorToken::Success
+                                    } else {
+                                        ColorToken::Primary
+                                    }
                                 } else {
                                     ColorToken::Surface
                                 }
@@ -308,9 +347,27 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                 }
             }
             Row (width: Dimension::FULL, gap: 8) {
-                Button (style: BTN_PRIMARY, grow: 1.25, height: 30, capacity: 16, if track { "+600 REV" } else { "+400 RPM" }) on Tap { state.rev(if track { 600 } else { 400 }, track); }
-                Button (style: BTN_NEUTRAL, grow: 1, height: 30, capacity: 12, if track { "Map" } else { "Mode" }) on Tap { state.cycle_mode(); }
-                Button (style: BTN_GHOST, grow: 1, height: 30, capacity: 12, if track { "Zero" } else { "Reset" }) on Tap { state.reset(track); }
+                Button (
+                    style: BTN_PRIMARY,
+                    grow: 1.25,
+                    height: 30,
+                    capacity: 16,
+                    if track { "+600 REV" } else { "+400 RPM" }
+                ) on Tap { state.rev(if track { 600 } else { 400 }, track); }
+                Button (
+                    style: BTN_NEUTRAL,
+                    grow: 1,
+                    height: 30,
+                    capacity: 12,
+                    if track { "Map" } else { "Mode" }
+                ) on Tap { state.cycle_mode(); }
+                Button (
+                    style: BTN_GHOST,
+                    grow: 1,
+                    height: 30,
+                    capacity: 12,
+                    if track { "Zero" } else { "Reset" }
+                ) on Tap { state.reset(track); }
             }
             Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
                 Button (style: BTN_NEUTRAL, frame: (92, 28), "Alert") on Tap { state.toggle_alert(); }
@@ -324,7 +381,9 @@ pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
                             border_radius: 6,
                             enter: SNAPPY.slide_px(0, 10).fade(),
                             exit: INTERACTIVE.fade()
-                        ) [OffscreenRender::new()] {
+                        ) [
+                            OffscreenRender::new(),
+                        ] {
                             Text (font_size: 11, "Signal above threshold")
                         }
                     }

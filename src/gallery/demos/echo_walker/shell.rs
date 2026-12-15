@@ -745,37 +745,42 @@ fn build_widgets(model: model!(EchoModel)) {
             compose_tapes (model)
             compose_status (model)
             compose_modal (model)
-        } on Tap(|event: event!(Tap), rows: query!(EchoSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_tap(surface, rect, event.x, event.y)
-        }) on DragStart(|event: event!(DragStart), rows: query!(EchoSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface.model.begin_swipe();
-            true
-        }) on DragMove(|event: event!(DragMove), rows: query!(EchoSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_move(surface, rect, event.dx, event.dy)
-        }) on DragEnd(|event: event!(DragEnd), rows: query!(EchoSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface.model.end_swipe();
-            true
-        }) on DragCancel(|event: event!(DragCancel), rows: query!(EchoSurface)| {
-            let Some(surface) = rows.get(event.target) else {
-                return false;
-            };
-            surface.model.end_swipe();
-            true
-        })
+        }
+            on Tap(|event: event!(Tap), rows: query!(EchoSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_tap(surface, rect, event.x, event.y)
+            })
+            on DragStart(|event: event!(DragStart), rows: query!(EchoSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface.model.begin_swipe();
+                true
+            })
+            on DragMove(|event: event!(DragMove), rows: query!(EchoSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_move(surface, rect, event.dx, event.dy)
+            })
+            on DragEnd(|event: event!(DragEnd), rows: query!(EchoSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface.model.end_swipe();
+                true
+            })
+            on DragCancel(|event: event!(DragCancel), rows: query!(EchoSurface)| {
+                let Some(surface) = rows.get(event.target) else {
+                    return false;
+                };
+                surface.model.end_swipe();
+                true
+            })
     };
 }
 

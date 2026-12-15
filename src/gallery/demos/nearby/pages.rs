@@ -151,31 +151,31 @@ fn contents(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> E
                         network_panel (state, metrics)
                     } else {
                         match page {
-                            Page :: Lobby => {
+                            Page::Lobby => {
                                 lobby (view, state, metrics)
                             }
-                            Page :: Candidates => {
+                            Page::Candidates => {
                                 rows (view, state, metrics, false)
                             }
-                            Page :: Choice | Page :: Mode => {
+                            Page::Choice | Page::Mode => {
                                 choice (view, state, metrics)
                             }
-                            Page :: Host => {
+                            Page::Host => {
                                 host (state, metrics)
                             }
-                            Page :: Rooms => {
+                            Page::Rooms => {
                                 rooms (view, state, metrics)
                             }
-                            Page :: Joined => {
+                            Page::Joined => {
                                 joined (state, metrics)
                             }
-                            Page :: Leaving => {
+                            Page::Leaving => {
                                 leaving (state, metrics)
                             }
-                            Page :: Unavailable => {
+                            Page::Unavailable => {
                                 unavailable (metrics)
                             }
-                            Page :: Games => {
+                            Page::Games => {
                                 games (view, state, metrics)
                             }
                         }

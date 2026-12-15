@@ -1758,37 +1758,42 @@ pub(super) fn build_widgets(model: model!(CircuitModel)) {
             compose_trace_page (model)
             compose_footer (model)
             compose_modal (model)
-        } on Tap(|event: event!(Tap), rows: query!(CircuitSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_tap(surface, rect, event.x, event.y)
-        }) on DragStart(|event: event!(DragStart), rows: query!(CircuitSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_start(surface, rect, event.x, event.y)
-        }) on DragMove(|event: event!(DragMove), rows: query!(CircuitSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_move(surface, rect, event.x, event.y)
-        }) on DragEnd(|event: event!(DragEnd), rows: query!(CircuitSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_end(surface, rect, event.x, event.y, false)
-        }) on DragCancel(|event: event!(DragCancel), rows: query!(CircuitSurface, ComputedRect)| {
-            let Some((surface, rect)) = rows.get(event.target) else {
-                return false;
-            };
-            let rect = rect.0;
-            surface_drag_end(surface, rect, event.x, event.y, true)
-        })
+        }
+            on Tap(|event: event!(Tap), rows: query!(CircuitSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_tap(surface, rect, event.x, event.y)
+            })
+            on DragStart(|event: event!(DragStart), rows: query!(CircuitSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_start(surface, rect, event.x, event.y)
+            })
+            on DragMove(|event: event!(DragMove), rows: query!(CircuitSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_move(surface, rect, event.x, event.y)
+            })
+            on DragEnd(|event: event!(DragEnd), rows: query!(CircuitSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_end(surface, rect, event.x, event.y, false)
+            })
+            on DragCancel(|event: event!(DragCancel), rows: query!(CircuitSurface, ComputedRect)| {
+                let Some((surface, rect)) = rows.get(event.target) else {
+                    return false;
+                };
+                let rect = rect.0;
+                surface_drag_end(surface, rect, event.x, event.y, true)
+            })
     };
 }
 

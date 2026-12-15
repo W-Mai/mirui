@@ -396,12 +396,14 @@ fn cartridge_grid(
                         FONT_PAINT,
                     ]
                 }
-            } on HoverChanged {
-                let hovered = event.hovered;
-                if hovered {
-                    library.select(key);
+            }
+                on HoverChanged {
+                    let hovered = event.hovered;
+                    if hovered {
+                        library.select(key);
+                    }
                 }
-            } on Tap { library.choose_game(key as u32, key); }
+                on Tap { library.choose_game(key as u32, key); }
             View (height: shelf::SHADOW, shrink: 0, bg_color: DIVIDER)
         }
     }
