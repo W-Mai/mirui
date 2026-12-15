@@ -10,13 +10,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{
-    AliasDesc, ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc,
-    ConstDesc, Derives, EventDesc, EventSourceDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc,
-    ModuleDesc, ParamDesc, ParamKind, PropDesc, Receiver, ResourceDesc, RouteKind, Shape,
-    TraitDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, TypeParamDesc, TypePath, VariantDesc,
-    WidgetDesc,
+    AliasDesc, ApiDescription, Caps, ComponentDesc, ComponentKind, ComposeDesc, ConstDesc, Derives,
+    EventDesc, EventSourceDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc,
+    ParamKind, PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TraitDesc, TyRef, TypeAliasDesc,
+    TypeDesc, TypeKind, TypeParamDesc, TypePath, VariantDesc, WidgetDesc,
 };
-use crate::widget::DefaultDirection;
+use crate::widget::DefaultStyle;
 
 const MAGIC: &[u8; 8] = b"MIRUIAPI";
 
@@ -31,6 +30,7 @@ pub enum WireError {
     },
     BadUtf8,
     /// The stored fingerprint does not match the decoded contents.
+    DuplicateWidget(&'static str),
     Fingerprint,
     TrailingBytes,
 }
@@ -319,12 +319,10 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
     });
     w.list(d.widgets, |w, x| {
         w.str(x.name);
-        w.opt_str(x.primary_prop);
-        w.u8(x.default_direction as u8);
-        w.bool(x.greedy_viewport);
-        w.u8(x.children as u8);
+        w.u8(x.default_style as u8);
+        w.bool(x.can_spawn);
+        w.bool(x.can_insert);
         w.props(x.props);
-        w.list(x.events, |w, e| w.str(e));
     });
     w.props(d.common_props);
     w.list(d.components, |w, c| {
@@ -719,32 +717,16 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
         widgets: r.list(|r| {
             Ok(WidgetDesc {
                 name: r.str()?,
-                primary_prop: r.opt_str()?,
-                default_direction: match r.u8()? {
-                    0 => DefaultDirection::Row,
-                    1 => DefaultDirection::Column,
-                    2 => DefaultDirection::Stack,
-                    tag => {
-                        return Err(WireError::BadTag {
-                            what: "direction",
-                            tag,
-                        });
-                    }
+                default_style: {
+                    let tag = r.u8()?;
+                    DefaultStyle::from_raw(tag).ok_or(WireError::BadTag {
+                        what: "widget default style",
+                        tag,
+                    })?
                 },
-                greedy_viewport: r.bool()?,
-                children: match r.u8()? {
-                    0 => ChildRule::None,
-                    1 => ChildRule::Single,
-                    2 => ChildRule::Many,
-                    tag => {
-                        return Err(WireError::BadTag {
-                            what: "children",
-                            tag,
-                        });
-                    }
-                },
+                can_spawn: r.bool()?,
+                can_insert: r.bool()?,
                 props: r.props()?,
-                events: r.list(|r| r.str())?,
             })
         })?,
         common_props: r.props()?,
@@ -798,6 +780,9 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
     };
     if r.at != bytes.len() {
         return Err(WireError::TrailingBytes);
+    }
+    if let Some(name) = desc.duplicate_widget() {
+        return Err(WireError::DuplicateWidget(name));
     }
     if !desc.is_sealed() {
         return Err(WireError::Fingerprint);

@@ -381,6 +381,10 @@ impl Gauge {
 
 导出控件时，`#[native(widget)]` 与 `#[component]` 可以互换顺序。原生调用与编译后的模块调用都由宿主执行同一份约束。模块内声明的控件在模块中执行约束函数，先读齐同组绑定，再一起写回组件。绑定表达式应避免副作用。
 
+控件描述由声明生成。`#[property]`、显式属性类型和转发的 `Prop<T>` 字段提供具名输入，`pub` 只控制 Rust 可见性。`#[native(skip)]` 排除该属性的动态调用。通用布局字段名保留给布局。默认样式可以写在 `#[component(default_style = StylePreset::EXPAND)]` 中。
+
+在模块里，`use meters::Meter as Dial;` 让 `Dial(...)` 的构造、属性和事件都指向同一个导出。只有 `#[native(widget)]` 的类型可以具名构造。方括号附件需要独立的组件导出及可构造的值。用 `mircc inspect meters.mrapi` 检查实际提供的操作。
+
 ---
 
 ## 可复用插槽组件 (`ui!(compose Name)`) {#reusable-niches}

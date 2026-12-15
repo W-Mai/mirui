@@ -3322,7 +3322,23 @@ impl FnCx<'_, '_> {
         // blueprint attaches it.
         for value in &w.enchants {
             let value = self.expr(value, None);
-            match self.shallow(&value.ty) {
+            let ty = self.shallow(&value.ty);
+            let primary = match &ty {
+                Ty::Adt(id) => Some(*id) == owner.local(),
+                Ty::Extern(x) => owner
+                    .native()
+                    .is_some_and(|(ns, w)| ns == x.namespace && w.name == x.desc.name),
+                _ => false,
+            };
+            if primary {
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    value.span,
+                    format!("duplicate primary component on `{}`", w.name),
+                );
+                continue;
+            }
+            match ty {
                 Ty::Adt(id) if self.cx.def(id).attrs.component => components.push((id, value)),
                 Ty::Extern(x)
                     if self
@@ -3336,6 +3352,16 @@ impl FnCx<'_, '_> {
                     out.extend(self.attach_value_in(namespace, name, value, entity, span));
                 }
                 Ty::Error => {}
+                Ty::Extern(x) => {
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        value.span,
+                        format!(
+                            "`{}::{}` has no exported component attachment",
+                            x.namespace, x.desc.name
+                        ),
+                    );
+                }
                 other => {
                     let shown = self.show(&other);
                     self.error(
@@ -3396,8 +3422,7 @@ impl FnCx<'_, '_> {
                 .get(&id)
                 .copied()
                 .unwrap_or(DefaultStyle::Plain),
-            WidgetOwner::Native(_, desc) => mirui_schema::widget::widget_by_name(desc.name)
-                .map_or(DefaultStyle::Plain, |d| d.default_style),
+            WidgetOwner::Native(_, desc) => desc.default_style,
         };
         if rule != DefaultStyle::Plain
             || plan.explicit_mask() != 0
@@ -3810,7 +3835,16 @@ impl FnCx<'_, '_> {
                 let value = a.value;
                 quote::quote!(.#method(#value))
             });
-        let value: syn::Expr = if editing {
+        let value: syn::Expr = if let Some(input) = desc.required_input() {
+            let Some(value) = plan
+                .authored()
+                .find(|(a, _)| a.name == input)
+                .map(|(a, _)| a.value)
+            else {
+                return Vec::new();
+            };
+            syn::parse_quote!(::mirui::ui::widgets::#ident::new(#value) #(#setters)*)
+        } else if editing {
             syn::parse_quote!(::mirui::ui::widgets::#ident::new() #(#setters)*)
         } else {
             syn::parse_quote!(::mirui::ui::widgets::#ident::default() #(#setters)*)
@@ -3819,7 +3853,11 @@ impl FnCx<'_, '_> {
         let fields: Vec<_> = plan
             .authored()
             .map(|(a, _)| a)
-            .filter(|a| a.binding == Binding::Static && matches!(a.class, Class::Field))
+            .filter(|a| {
+                a.binding == Binding::Static
+                    && matches!(a.class, Class::Field)
+                    && desc.required_input() != Some(a.name.as_str())
+            })
             .collect();
         if !fields.is_empty() {
             value = self.write_fields(value, &fields, span);

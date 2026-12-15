@@ -11,13 +11,32 @@ use syn::{
     spanned::Spanned,
 };
 
+pub(crate) enum FieldForm {
+    Declared(Option<Type>),
+    Forward(Type),
+}
+pub(crate) struct WidgetInput {
+    pub name: syn::Ident,
+    pub ty: Type,
+    pub index: usize,
+    pub form: FieldForm,
+}
+
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let mut item = syn::parse2::<Item>(item)?;
-    if let Item::Struct(s) = &mut item
-        && let Some(widget) = crate::native_attr::expand_inner_widget(s, &attr)?
-    {
-        return Ok(widget);
-    }
+    let native = match &mut item {
+        Item::Struct(s) => crate::native_attr::take_widget(s)?,
+        _ => None,
+    };
+    expand_item(attr, item, native)
+}
+
+pub(crate) fn expand_item(
+    attr: TokenStream,
+    mut item: Item,
+    native: Option<crate::native_attr::Args>,
+) -> syn::Result<TokenStream> {
+    let mut inputs = Vec::new();
     let dependencies = lower_output_dependencies(&mut item)?;
     let mut properties = Vec::new();
     let mut members = Vec::new();
@@ -28,7 +47,23 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                     members = constraint::members(fields)?;
                     let mut model_fields = Vec::new();
                     for (index, field) in fields.named.iter_mut().enumerate() {
-                        properties.extend(lower_property(field, Some(index), &members)?);
+                        let exported =
+                            native.is_some() && crate::native_attr::exported_input(field)?;
+                        let mut input = forwarded_type(&field.ty).map(FieldForm::Forward);
+                        properties.extend(lower_property(
+                            field,
+                            Some(index),
+                            &members,
+                            &mut input,
+                        )?);
+                        if exported && let Some(form) = input {
+                            inputs.push(WidgetInput {
+                                name: field.ident.clone().unwrap(),
+                                ty: field.ty.clone(),
+                                index,
+                                form,
+                            });
+                        }
                         if lower_model_field(field, &mut item.generics)? {
                             model_fields.push(field.ident.clone().expect("named field"));
                         }
@@ -95,7 +130,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                 }
                 fields => {
                     for field in fields.iter_mut() {
-                        lower_property(field, None, &[])?;
+                        lower_property(field, None, &[], &mut None)?;
                     }
                     reject_model_roles(
                         fields,
@@ -119,7 +154,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                     ));
                 }
                 for field in variant.fields.iter_mut() {
-                    lower_property(field, None, &[])?;
+                    lower_property(field, None, &[], &mut None)?;
                 }
                 reject_model_roles(
                     &variant.fields,
@@ -162,6 +197,14 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
         !members.is_empty(),
     );
     let clone_impl = clone_impl.map(|clone_impl| quote!(#(#conditional)* #clone_impl));
+    let item = if let Some(args) = native {
+        let Item::Struct(s) = item else {
+            unreachable!()
+        };
+        crate::native_attr::expand_type(args, s.into(), &inputs)?
+    } else {
+        quote!(#item)
+    };
     Ok(quote! {
         #item
         #(#conditional)*
@@ -259,10 +302,28 @@ fn constraint_impl(
     })
 }
 
+fn forwarded_type(ty: &Type) -> Option<Type> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    let last = path.path.segments.last()?;
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+    if last.ident != "Prop" || args.args.len() != 1 {
+        return None;
+    }
+    let syn::GenericArgument::Type(value) = args.args.first()? else {
+        return None;
+    };
+    Some(value.clone())
+}
+
 fn lower_property(
     field: &mut Field,
     index: Option<usize>,
     members: &[Member],
+    input: &mut Option<FieldForm>,
 ) -> syn::Result<Vec<TokenStream>> {
     let declarations =
         take_conditional_helpers(&mut field.attrs, &|meta| meta.path().is_ident("property"))?;
@@ -300,6 +361,21 @@ fn lower_property(
             ));
         }
         let change = property.change();
+        if matches!(input, Some(FieldForm::Forward(_))) {
+            return Err(syn::Error::new_spanned(
+                name,
+                "a forwarded Prop already defines this input",
+            ));
+        }
+        let marker_value = if change.is_none() {
+            property
+                .kind
+                .as_ref()
+                .map(|t| syn::parse_quote!(<#t as ::mirui::ui::property::Property>::Value))
+        } else {
+            None
+        };
+        *input = Some(FieldForm::Declared(marker_value));
         let (descriptor, value) = if let Some(slot) = members.iter().position(|m| m.name == *name) {
             let ty = &field.ty;
             let i = syn::Index::from(slot);

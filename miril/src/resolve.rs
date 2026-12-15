@@ -258,7 +258,7 @@ pub fn implies_absolute_position(has: impl Fn(&str) -> bool) -> bool {
 
 /// Resolve the attributes of one widget. `attrs` are in source order with
 /// formatted text already expanded.
-pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr]) -> WidgetPlan<'a> {
+pub fn resolve<'a>(widget: &str, widget_span: Span, attrs: &'a [DsAttr]) -> WidgetPlan<'a> {
     let desc = widget_by_name(widget);
     let mut errors = Vec::new();
     if desc.is_some()
@@ -274,6 +274,16 @@ pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr]) -> WidgetPlan<'a> {
         })
     };
 
+    if let Some(required) = desc.and_then(WidgetDescriptor::required_input)
+        && !entries.iter().any(|e| {
+            matches!(&e.kind, Kind::Authored(a) if a.name == required && a.binding == Binding::Static)
+        })
+    {
+        errors.push(syn::Error::new(
+            widget_span,
+            format!("`{widget}` requires a static `{required}` input"),
+        ));
+    }
     let mut inferred = Vec::new();
     if implies_absolute_position(|name| has(&entries, name)) {
         let span = entries
@@ -543,7 +553,7 @@ mod tests {
 
     fn plan(widget: &str, attrs: proc_macro2::TokenStream, check: impl FnOnce(WidgetPlan<'_>)) {
         let attrs: xrune::ds_node::ds_attr::DsAttrs = syn::parse2(quote!((#attrs))).unwrap();
-        check(resolve(widget, &attrs.attrs));
+        check(resolve(widget, Span::call_site(), &attrs.attrs));
     }
 
     fn derived(plan: &WidgetPlan<'_>) -> (Vec<Inferred>, Vec<WidgetDefault>) {

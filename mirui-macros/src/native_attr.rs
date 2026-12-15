@@ -60,12 +60,7 @@ pub(crate) struct Args {
     /// `commands.<accessor>(..)` wrapper whose methods are `commands` methods.
     commands: Option<CommandsAccessor>,
     namespace: Option<String>,
-    direction: Option<String>,
-    children: Option<String>,
-    primary: Option<String>,
-    greedy: bool,
-    events: Vec<String>,
-    /// Event: host-emitted only, no emit callable.
+    /// The event can only be observed.
     no_emit: bool,
     /// Component: constructor and builders come from a `#[native(builders)]` impl.
     builders: bool,
@@ -77,11 +72,7 @@ pub(crate) struct Args {
     checks: Vec<(Expr, Expr)>,
     /// Reason a body with panic sites cannot panic on VM input.
     no_panic: Option<String>,
-    /// Widget: `spawn = path`, a `fn(&mut World, Entity) -> Entity` that
-    /// builds the widget entity under the parent.
-    spawn: Option<Path>,
-    /// Widget / common props: `props(name = Marker, ..)`, applied through
-    /// the `Property` marker.
+    /// Typed property markers shared across the namespace.
     props: Vec<(String, Type)>,
     /// The unit type lists the props every widget accepts.
     common_props: bool,
@@ -108,8 +99,7 @@ const REPRS: &[&str] = &["opaque", "packed", "scalar"];
 /// The roles or representation whose parentheses accept `key`.
 fn owners_of(key: &str) -> &'static [&'static str] {
     match key {
-        "spawn" | "direction" | "children" | "primary" | "greedy" | "events" => &["widget"],
-        "props" | "responsive" | "static_props" => &["widget", "common_props"],
+        "props" | "responsive" | "static_props" => &["common_props"],
         "no_emit" => &["event"],
         "writable" | "borrowed" => &["resource"],
         "id_ref" | "before_props" => &["enchant"],
@@ -158,9 +148,6 @@ fn owned_option(args: &mut Args, owner: &str, meta: syn::meta::ParseNestedMeta) 
             ))
         });
     }
-    let string = |meta: &syn::meta::ParseNestedMeta| -> Result<String> {
-        Ok(meta.value()?.parse::<LitStr>()?.value())
-    };
     match key.as_str() {
         "builders" => args.builders = true,
         "fields" => args.fields = true,
@@ -171,11 +158,6 @@ fn owned_option(args: &mut Args, owner: &str, meta: syn::meta::ParseNestedMeta) 
         "no_emit" => args.no_emit = true,
         "id_ref" => args.id_ref = true,
         "before_props" => args.before_props = true,
-        "greedy" => args.greedy = true,
-        "direction" => args.direction = Some(string(&meta)?),
-        "children" => args.children = Some(string(&meta)?),
-        "primary" => args.primary = Some(string(&meta)?),
-        "spawn" => args.spawn = Some(meta.value()?.parse::<Path>()?),
         "props" => {
             meta.parse_nested_meta(|inner| {
                 let ident = inner
@@ -190,7 +172,6 @@ fn owned_option(args: &mut Args, owner: &str, meta: syn::meta::ParseNestedMeta) 
         }
         "responsive" => args.responsive.extend(ident_list(&meta, "a prop name")?),
         "static_props" => args.static_props.extend(ident_list(&meta, "a prop name")?),
-        "events" => args.events.extend(ident_list(&meta, "an event name")?),
         _ => unreachable!(),
     }
     Ok(())
@@ -356,8 +337,16 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     let result = parse_args(attr).and_then(|args| {
         let item: Item = syn::parse2(item)?;
         match item {
-            Item::Struct(s) => expand_type(args, s.into()),
-            Item::Enum(e) => expand_type(args, e.into()),
+            Item::Struct(mut s) if args.widget=>{
+                let i=s.attrs.iter().position(|a|a.path().segments.last().is_some_and(|n|n.ident=="component"))
+                    .ok_or_else(||Error::new_spanned(&s.ident,"an exported widget needs a component declaration"))?;
+                let attr=s.attrs.remove(i);
+                let options=match attr.meta{syn::Meta::List(l)=>l.tokens,_=>TokenStream::new()};
+                crate::component_attr::expand_item(options,Item::Struct(s),Some(args))
+            }
+            Item::Struct(s) => expand_type(args, s.into(),&[]),
+            Item::Enum(e) if args.widget=>Err(Error::new_spanned(e.ident,"an exported widget must be a component struct")),
+            Item::Enum(e) => expand_type(args, e.into(),&[]),
             Item::Impl(i) => expand_impl(args, i),
             Item::Fn(f) => expand_fn(args, f),
             Item::Const(c) => expand_module_const(
@@ -2539,7 +2528,9 @@ fn field_list(
             }
         };
         let tr = ty_ref(&normalize(&f.ty))?;
-        let described = if of_struct && is_private_field(f) {
+        let described = if of_struct
+            && (is_private_field(f) || strip_native_attrs(&mut f.attrs.clone())?.skip)
+        {
             format!("#{name}")
         } else {
             name.clone()
@@ -2550,12 +2541,8 @@ fn field_list(
     Ok((shape, quote!(&[#(#descs),*]), list))
 }
 
-// The widget exporter needs to see field helpers before the component
-// consumes them. Expand in that order for either spelling of the pair.
-pub(crate) fn expand_inner_widget(
-    item: &mut syn::ItemStruct,
-    component: &TokenStream,
-) -> Result<Option<TokenStream>> {
+/// Consume a paired widget role once, independently of attribute order.
+pub(crate) fn take_widget(item: &mut syn::ItemStruct) -> Result<Option<Args>> {
     for (i, attr) in item.attrs.iter().enumerate() {
         let syn::Meta::List(meta) = &attr.meta else {
             continue;
@@ -2573,14 +2560,20 @@ pub(crate) fn expand_inner_widget(
             continue;
         }
         item.attrs.remove(i);
-        item.attrs
-            .insert(0, syn::parse_quote!(#[::mirui::component(#component)]));
-        return expand_type(args, item.clone().into()).map(Some);
+        return Ok(Some(args));
     }
     Ok(None)
 }
 
-fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
+pub(crate) fn exported_input(field: &syn::Field) -> Result<bool> {
+    Ok(is_pub(&field.vis) && !strip_native_attrs(&mut field.attrs.clone())?.skip)
+}
+
+pub(crate) fn expand_type(
+    args: Args,
+    input: DeriveInput,
+    widget_inputs: &[crate::component_attr::WidgetInput],
+) -> Result<TokenStream> {
     if let Some(span) = args.impl_builders {
         return Err(Error::new(
             span,
@@ -2987,30 +2980,6 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         Vec::new(),
     ));
 
-    let fields: Vec<(String, Type, TokenStream, bool)> = match &input.data {
-        Data::Struct(s) => s
-            .fields
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let name = f
-                    .ident
-                    .as_ref()
-                    .map(|i| i.to_string())
-                    .unwrap_or_else(|| i.to_string());
-                let access = match &f.ident {
-                    Some(id) => quote!(#id),
-                    None => {
-                        let idx = syn::Index::from(i);
-                        quote!(#idx)
-                    }
-                };
-                (name, f.ty.clone(), access, is_pub(&f.vis))
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-
     out.extend(derived_fragment(
         ident,
         if args.ty_only || !type_params.is_empty() {
@@ -3026,8 +2995,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         out.extend(event_fragment(ident, &name, &args)?);
     }
     if args.widget {
-        let forms = field_forms(&input.data)?;
-        out.extend(widget_fragment(ident, &name, &args, &fields, &forms)?);
+        out.extend(widget_fragment(ident, &name, None, widget_inputs)?);
     }
     if args.common_props {
         out.extend(common_props_fragment(ident, &args)?);
@@ -3543,12 +3511,6 @@ fn event_fragment(ident: &Ident, name: &str, args: &Args) -> Result<TokenStream>
     ))
 }
 
-fn prop_fields(
-    fields: &[(String, Type, TokenStream, bool)],
-) -> impl Iterator<Item = &(String, Type, TokenStream, bool)> {
-    fields.iter().filter(|f| f.3)
-}
-
 /// `PropDesc`s and apply thunks of `props(name = Marker, ..)`: each thunk
 /// decodes the entity and `<Marker as Property>::Value` and calls
 /// `apply_to_world::<Marker>`, the path native property writes take.
@@ -3645,121 +3607,112 @@ fn common_props_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
     ))
 }
 
-/// How a `$` binding of a widget field reaches it, as native `ui!`
-/// chooses: through the field's `#[property]` declaration, or as a `Prop`
-/// field the binding forwards.
-enum FieldForm {
-    /// `#[property]` or `#[property(P)]`: `__mirui_property_<field>()`,
-    /// with the value type of `P` for the latter.
-    Declared(Option<Type>),
-    /// A `Prop<V>` field, with `V`.
-    Forward(Type),
-}
+use crate::component_attr::FieldForm;
 
-/// The [`FieldForm`] of each named field that has one.
-fn field_forms(data: &Data) -> Result<Vec<(String, FieldForm)>> {
-    let Data::Struct(s) = data else {
-        return Ok(Vec::new());
-    };
-    let mut forms = Vec::new();
-    for field in &s.fields {
-        let Some(name) = &field.ident else {
-            continue;
+fn builtin_properties(widget: Option<&str>) -> Args {
+    let mut args = Args::default();
+    for entry in mirui_schema::prop::BUILTIN_PROPS {
+        let applies = match widget {
+            Some(w) => entry.widgets.contains(&w),
+            None => entry.widgets.is_empty(),
         };
-        if let Some(attr) = field.attrs.iter().find(|a| a.path().is_ident("property")) {
-            let property = miril::component::constraint::Property::parse_meta(&attr.meta)?;
-            let marker = if property.change().is_some() {
-                None
-            } else {
-                property
-                    .kind
-                    .map(|t| syn::parse_quote!(<#t as ::mirui::ui::property::Property>::Value))
-            };
-            forms.push((name.to_string(), FieldForm::Declared(marker)));
-        } else if let Type::Path(tp) = &field.ty
-            && let Some(last) = tp.path.segments.last()
-            && last.ident == "Prop"
-            && let syn::PathArguments::AngleBracketed(args) = &last.arguments
-            && args.args.len() == 1
-            && let Some(syn::GenericArgument::Type(v)) = args.args.first()
-        {
-            forms.push((name.to_string(), FieldForm::Forward(v.clone())));
+        if !applies || !entry.marker {
+            continue;
+        }
+        let marker = format_ident!("{}", entry.rust_name);
+        let key = entry.attr_name.to_owned();
+        if !entry.supports_reactive {
+            args.static_props.push(key.clone());
+        }
+        if entry.supports_responsive {
+            args.responsive.push(key.clone());
+        }
+        args.props
+            .push((key, syn::parse_quote!(crate::ui::property::prop::#marker)));
+    }
+    if widget.is_none() {
+        for (attr, name) in mirui_schema::prop::PAIRED_TRANSFORMS {
+            let marker = format_ident!("{}", name);
+            args.props.push((
+                (*attr).to_owned(),
+                syn::parse_quote!(crate::ui::property::prop::#marker),
+            ));
         }
     }
-    Ok(forms)
+    args
+}
+
+pub(crate) fn builtin_widgets() -> Result<TokenStream> {
+    let mut out = TokenStream::new();
+    for desc in mirui_schema::widget::BUILTIN_WIDGETS {
+        let ident = format_ident!("{}", desc.name);
+        out.extend(quote!(#[derive(Clone,Copy,Debug)] pub struct #ident;));
+        out.extend(widget_fragment(&ident, desc.name, Some(desc), &[])?);
+    }
+    let common = format_ident!("CommonProps");
+    out.extend(quote!(pub struct #common;));
+    out.extend(common_props_fragment(&common, &builtin_properties(None))?);
+    Ok(out)
 }
 
 fn widget_fragment(
     ident: &Ident,
     name: &str,
-    args: &Args,
-    fields: &[(String, Type, TokenStream, bool)],
-    forms: &[(String, FieldForm)],
+    builtin: Option<&mirui_schema::widget::WidgetDescriptor>,
+    fields: &[crate::component_attr::WidgetInput],
 ) -> Result<TokenStream> {
     let p = p();
-    let direction = match args.direction.as_deref().unwrap_or("row") {
-        "row" => quote!(Row),
-        "column" => quote!(Column),
-        "stack" => quote!(Stack),
-        other => {
-            return Err(Error::new(
-                Span::call_site(),
-                format!("unknown direction `{other}`"),
-            ));
-        }
-    };
-    let children = match args.children.as_deref().unwrap_or("none") {
-        "none" => quote!(None),
-        "single" => quote!(Single),
-        "many" => quote!(Many),
-        other => {
-            return Err(Error::new(
-                Span::call_site(),
-                format!("unknown children rule `{other}`"),
-            ));
-        }
-    };
-    let greedy = args.greedy;
-    let primary = match &args.primary {
-        Some(s) => quote!(Some(#s)),
-        None => quote!(None),
-    };
-    let events = &args.events;
     let mut props = Vec::new();
-    let spawn = match &args.spawn {
-        Some(path) => quote!(#path(__A::world_mut(__cx)?, __parent)),
-        None => quote! {
-            #p::__private::spawn_widget::<#ident>(
-                __A::world_mut(__cx)?,
-                __parent,
-                #p::__private::DefaultDirection::#direction,
-                #greedy,
-            )
-        },
+    let mut thunks = Vec::new();
+    let can_spawn = builtin.is_none_or(|d| d.required_input().is_none());
+    let can_insert = builtin.is_none();
+    let style = if let Some(d) = builtin {
+        let rule = format_ident!("{}", format!("{:?}", d.default_style));
+        quote!(::mirui::__macro_support::DefaultStyle::#rule)
+    } else {
+        quote!(#ident::__MIRUI_DEFAULT_STYLE)
     };
-    let mut thunks = vec![(
-        format_ident!("__spawn"),
-        quote! {
+    if can_spawn {
+        let spawn = if builtin.is_some() {
+            let mut suffix = String::new();
+            for ch in name.chars() {
+                if ch.is_uppercase() && !suffix.is_empty() {
+                    suffix.push('_');
+                }
+                suffix.push(ch.to_ascii_lowercase());
+            }
+            let method = format_ident!("spawn_{}", suffix);
+            quote!(#method)
+        } else {
+            quote!(#p::__private::spawn_widget::<#ident>)
+        };
+        thunks.push((format_ident!("__spawn"),quote!{
             #p::__check_slots!(__A, __args => 1, __out => 1);
             let __parent = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
-            let __e = #spawn;
+            let __e = #spawn(__A::world_mut(__cx)?,__parent);
             <#p::__private::Entity as #p::ApiValue>::write::<__A>(__e, __cx, __out)
-        },
-    )];
-    let field_props: Vec<_> = if args.props.is_empty() {
-        prop_fields(fields).collect()
-    } else {
-        let (descs, marker_thunks) = marker_props(args)?;
+        }));
+    }
+    if builtin.is_some() {
+        let (descs, markers) = marker_props(&builtin_properties(Some(name)))?;
         props.extend(descs);
-        thunks.extend(marker_thunks);
-        Vec::new()
-    };
-    for (slot, (fname, field_ty, access, _)) in field_props.into_iter().enumerate() {
-        let ty = field_ty;
-        let form = forms.iter().find(|(n, _)| n == fname).map(|(_, f)| f);
+        thunks.extend(markers);
+    }
+    for input in fields {
+        let access = &input.name;
+        let fname = access.to_string();
+        let field_ty = &input.ty;
+        let form = &input.form;
+        let slot = input.index;
+        if mirui_schema::style::common_field_names().any(|k| k == fname) {
+            return Err(Error::new_spanned(
+                access,
+                format!("widget input `{fname}` conflicts with the common style field `{fname}`"),
+            ));
+        }
         let ty = match form {
-            Some(FieldForm::Forward(value) | FieldForm::Declared(Some(value))) => value,
-            _ => ty,
+            FieldForm::Forward(value) | FieldForm::Declared(Some(value)) => value,
+            _ => field_ty,
         };
         let tr = ty_ref(ty)?;
         props.push(quote!(#p::PropDesc {
@@ -3772,20 +3725,20 @@ fn widget_fragment(
         let write = match form {
             // Through the field's declared property, as the native binding
             // writes it.
-            Some(FieldForm::Declared(marker_value)) => {
+            FieldForm::Declared(marker_value) => {
                 let marker = format_ident!("__mirui_property_{}", fname);
                 let apply = quote! {
                     let __property = __world
                         .get::<#ident>(__e)
                         .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
                         .#marker();
-                    __property.__mirui_apply(__world, __e, __v);
+                    __property.__mirui_apply(__world, __e, __v,__mode);
                 };
                 match marker_value {
                     // A static value is converted into the field as native
                     // `field: value` writes it, not applied through `P`.
                     Some(value) => quote! {
-                        if matches!(__mode, #p::PropMode::Set | #p::PropMode::Initialize) {
+                        if matches!(__mode, #p::PropMode::Initialize) {
                             #[allow(unused_imports)]
                             use ::mirui::__macro_support::{ConvertField as _, KeepField as _};
                             let __field = (&::mirui::__macro_support::FieldValue::<#field_ty, #value>::new(__v))
@@ -3819,7 +3772,7 @@ fn widget_fragment(
                     },
                 }
             }
-            Some(FieldForm::Forward(value)) => {
+            FieldForm::Forward(value) => {
                 let slot = u16::try_from(slot)
                     .map_err(|_| Error::new(Span::call_site(), "widget field slot exceeds u16"))?;
                 quote! {
@@ -3835,13 +3788,6 @@ fn widget_fragment(
                     }
                 }
             }
-            None => quote! {
-                __world
-                    .get_mut::<#ident>(__e)
-                    .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
-                    .#access = __v;
-                __world.mark_subtree_dirty(__e);
-            },
         };
         thunks.push((
             format_ident!("__prop_{}", fname),
@@ -3858,16 +3804,8 @@ fn widget_fragment(
             },
         ));
     }
-    // The widget's component at its default value, inserted into a widget
-    // being built, for a widget spawned the default way.
-    thunks.push((
-        format_ident!("__insert"),
-        match &args.spawn {
-            Some(_) => quote! {
-                let _ = (__cx, __args, __out);
-                Err(__A::trap(#p::NativeTrap::Unsupported))
-            },
-            None => quote! {
+    if can_insert {
+        thunks.push((format_ident!("__insert"),quote! {
                 #p::__check_slots!(__A, __args => 1, __out => 0);
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
                 let __world = __A::world_mut(__cx)?;
@@ -3875,9 +3813,8 @@ fn widget_fragment(
                 ::mirui::ui::view::insert_component(__world, __e, <#ident as ::core::default::Default>::default())
                     .__mirui_defer(__world, __e);
                 Ok(())
-            },
-        },
-    ));
+            }));
+    }
     let marker = format_ident!("__native_widget_{}", ident);
     Ok(fragment(
         &marker,
@@ -3885,12 +3822,8 @@ fn widget_fragment(
         quote!(#p::WidgetDesc),
         quote!(#p::WidgetDesc {
             name: #name,
-            primary_prop: #primary,
-            default_direction: #p::__private::DefaultDirection::#direction,
-            greedy_viewport: #greedy,
-            children: #p::ChildRule::#children,
+            default_style:#style,can_spawn:#can_spawn,can_insert:#can_insert,
             props: &[#(#props),*],
-            events: &[#(#events),*],
         }),
         thunks,
     ))

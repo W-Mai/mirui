@@ -51,6 +51,19 @@ pub fn catalog_apis(extra: &[&'static ApiDescription]) -> Vec<&'static ApiDescri
     apis
 }
 
+fn checked_catalog<'a>(
+    apis: &'a [&'static ApiDescription],
+) -> Result<crate::const_native::ConstCatalog<'a>, CompileError> {
+    for api in apis {
+        if let Some(name) = api.duplicate_widget() {
+            return Err(CompileError::Unsupported {
+                detail: format!("duplicate widget `{}::{name}`", api.namespace),
+            });
+        }
+    }
+    Ok(crate::const_native::ConstCatalog::new(apis))
+}
+
 /// Run the front end only. Diagnostics are rendered with file:line:col.
 pub fn check(
     input: &Input<'_>,
@@ -75,7 +88,7 @@ pub(crate) fn check_with_options(
     strip_previews: bool,
     check_file: impl FnMut(&str, &syn::File) -> Result<(), CompileError>,
 ) -> Result<FrontendOutput, CompileError> {
-    let catalog = crate::const_native::ConstCatalog::new(apis);
+    let catalog = checked_catalog(apis)?;
     match input {
         Input::File(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| CompileError::Io {
@@ -159,7 +172,7 @@ pub fn codegen(
     program: &Program,
     apis: &[&'static ApiDescription],
 ) -> Result<CodegenModule, CompileError> {
-    let catalog = crate::const_native::ConstCatalog::new(apis);
+    let catalog = checked_catalog(apis)?;
     generate_with_catalog(program, &catalog).map_err(|errs| CompileError::Unsupported {
         detail: errs.join("; "),
     })
@@ -171,7 +184,7 @@ pub fn codegen_with_models(
     apis: &[&'static ApiDescription],
     models: &Models,
 ) -> Result<CodegenModule, CompileError> {
-    let catalog = crate::const_native::ConstCatalog::new(apis);
+    let catalog = checked_catalog(apis)?;
     generate_with_models(program, &catalog, models).map_err(|errs| CompileError::Unsupported {
         detail: errs.join("; "),
     })

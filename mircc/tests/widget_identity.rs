@@ -75,7 +75,7 @@ fn names_select_one_owner_for_construction_and_all_fields() {
         assert!(e.contains("Meter") && e.contains("2:"), "{e}");
         let used = compile(
             &c,
-            "#[component] #[derive(Default,Clone)] pub struct Meter { pub level: i32 }",
+            "#[component] #[derive(Default,Clone)] pub struct Meter { #[property] pub level: i32 }",
             "Meter(level:1)",
         )
         .unwrap();
@@ -101,5 +101,21 @@ fn a_target_cannot_be_written_twice_in_one_layer() {
     ] {
         let e = compile(&Compiler::new(), "", node).unwrap_err();
         assert!(e.contains("duplicate") && e.contains("2:"), "{node}: {e}");
+    }
+}
+
+#[test]
+fn a_constructor_requires_its_inputs_and_owns_its_primary_data() {
+    for (decl, node, reason) in [
+        ("", "MirrorOf()", "source"),
+        (
+            "#[component] pub struct Chip { #[property] pub level:i32 }",
+            "Chip(level:8)[Chip { level:7 }]",
+            "primary",
+        ),
+        ("", "Slider()[Slider::default()]", "primary"),
+    ] {
+        let e = compile(&Compiler::new(), decl, node).unwrap_err();
+        assert!(e.contains(reason) && e.contains("2:"), "{node}: {e}");
     }
 }

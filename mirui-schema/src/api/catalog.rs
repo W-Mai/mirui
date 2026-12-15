@@ -282,14 +282,20 @@ impl<'a> Callables<'a> {
                 }
                 Section::Widgets => {
                     let widget = row!(widgets, CommonProps);
-                    match i {
-                        0 => Some(C::WidgetSpawn(widget)),
-                        _ if i <= widget.props.len() => Some(C::PropApply {
-                            widget,
-                            prop: &widget.props[i - 1],
-                        }),
-                        _ if i == widget.props.len() + 1 => Some(C::WidgetInsert(widget)),
-                        _ => None,
+                    if i == 0 && widget.can_spawn {
+                        Some(C::WidgetSpawn(widget))
+                    } else {
+                        let index = i - widget.can_spawn as usize;
+                        if index < widget.props.len() {
+                            Some(C::PropApply {
+                                widget,
+                                prop: &widget.props[index],
+                            })
+                        } else if index == widget.props.len() && widget.can_insert {
+                            Some(C::WidgetInsert(widget))
+                        } else {
+                            None
+                        }
                     }
                 }
                 Section::CommonProps => {
@@ -723,13 +729,19 @@ pub trait ApiCatalog {
         name: &str,
     ) -> Option<CatalogEntry<&'static WidgetDesc>> {
         let d = self.description(namespace)?;
-        d.callables().find_map(|(id, c)| match c {
-            CallableRef::WidgetSpawn(w) if w.name == name => Some(CatalogEntry {
-                namespace: d.namespace,
-                id: Some(id),
-                item: w,
-            }),
-            _ => None,
+        let item = d.widgets.iter().find(|w| w.name == name)?;
+        let id = if item.can_spawn {
+            d.callables().find_map(|(id, c)| match c {
+                CallableRef::WidgetSpawn(w) if w.name == name => Some(id),
+                _ => None,
+            })
+        } else {
+            None
+        };
+        Some(CatalogEntry {
+            namespace: d.namespace,
+            id,
+            item,
         })
     }
 

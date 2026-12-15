@@ -231,36 +231,31 @@ mod ext_a {
         }
     }
 
-    #[native(namespace = "ext_a", widget(direction = "column", events(Pinged)))]
+    #[native(namespace = "ext_a", widget)]
+    #[mirui::component(default_style=StylePreset::FILL_W)]
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Gauge {
+        #[property]
         pub level: i32,
+        #[property]
         pub tint: Option<Color>,
     }
 
-    /// A widget whose props go through `Property` markers.
-    #[native(
-        namespace = "ext_a",
-        widget(
-            spawn = spawn_dial,
-            props(level = DialLevel, opacity = mirui::ui::property::prop::Opacity),
-        )
-    )]
-    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    #[native(namespace = "ext_a", widget)]
+    #[mirui::component]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Dial {
+        #[property(DialLevel)]
         pub level: i32,
         pub bound: Option<(i32, bool)>,
     }
-
-    pub fn spawn_dial(world: &mut World, parent: Entity) -> Entity {
-        let e = mirui::api::__private::spawn_widget::<Dial>(
-            world,
-            parent,
-            mirui::api::__private::DefaultDirection::Row,
-            false,
-        );
-        world.get_mut::<Dial>(e).unwrap().level = 7;
-        e
+    impl Default for Dial {
+        fn default() -> Self {
+            Self {
+                level: 7,
+                bound: None,
+            }
+        }
     }
 
     pub struct DialLevel;
@@ -286,7 +281,7 @@ mod ext_a {
     #[native(
         namespace = "ext_a",
         common_props(
-            props(rotate_deg = mirui::ui::property::prop::RotateDeg),
+            props(rotate_deg = mirui::ui::property::prop::RotateDeg,opacity=mirui::ui::property::prop::Opacity),
             responsive(rotate_deg)
         )
     )]
@@ -590,21 +585,6 @@ fn events_describe_their_source() {
     assert!(slider.accepts("Slider") && !slider.accepts("Column"));
     assert!(!EventSourceDesc::App.accepts("Column"));
     assert!(EventSourceDesc::Entity.accepts("Column"));
-    // Every widget's events come from that widget, any widget, or a
-    // component it carries (`on TextEditing::Submitted` on a `TextInput`).
-    let desc = mirui::api::Mirui::description();
-    for widget in desc.widgets {
-        for event in widget.events {
-            let source = source(event);
-            let component = matches!(source, EventSourceDesc::Widget(name)
-                if desc.components.iter().any(|c| c.name == name));
-            assert!(
-                source.accepts(widget.name) || component,
-                "{} {event}",
-                widget.name
-            );
-        }
-    }
     assert_eq!(
         source("TextEditingSubmitted"),
         EventSourceDesc::Widget("TextEditing")
@@ -2498,7 +2478,10 @@ fn resources_commands_events_components_widgets() {
     // Widget spawn + prop apply.
     let parent = world.spawn_empty();
     let spawn = r.find_widget("ext_a", "Gauge").unwrap();
-    assert_eq!(spawn.item.events, &["Pinged"]);
+    assert_eq!(
+        spawn.item.default_style,
+        mirui_schema::widget::DefaultStyle::FillW
+    );
     let mut out = [Val::UNIT];
     r.call(
         link(&r, "ext_a", spawn.id.unwrap()),
@@ -2617,12 +2600,7 @@ fn marker_props_apply_like_native_property_writes() {
     );
 
     // A mirui marker, own and common: the same state as the native write.
-    let twin = mirui::api::__private::spawn_widget::<ext_a::Dial>(
-        &mut world,
-        parent,
-        mirui::api::__private::DefaultDirection::Row,
-        false,
-    );
+    let twin = mirui::api::__private::spawn_widget::<ext_a::Dial>(&mut world, parent);
     apply(
         &mut world,
         "Dial",
@@ -2675,9 +2653,12 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
     assert_eq!(desc.widgets.len(), BUILTIN_WIDGETS.len());
     for schema in BUILTIN_WIDGETS {
         let w = r.find_widget("mirui", schema.name).unwrap();
-        assert_eq!(w.item.primary_prop, schema.primary_attr, "{}", schema.name);
-        assert_eq!(w.item.default_direction, schema.default_style.direction());
-        assert_eq!(w.item.greedy_viewport, schema.default_style.expands());
+        assert_eq!(w.item.default_style, schema.default_style);
+        assert_eq!(w.id.is_some(), schema.required_input().is_none());
+        assert!(!w.item.can_insert);
+        if schema.required_input().is_some() {
+            continue;
+        }
         let mut world = World::new();
         let parent = world.spawn_empty();
         let mut out = [Val::UNIT];
@@ -2790,15 +2771,17 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
     assert_eq!(slider(dynamic), (lo, hi, v));
     let style = |e| format!("{:?}", world.get::<mirui::ui::Style>(e).unwrap());
     assert_eq!(style(dynamic), style(native));
-    assert_eq!(
-        r.find_widget("mirui", "Slider").unwrap().item.events,
-        &[
-            "SliderValueChanged",
-            "SliderDragStarted",
-            "SliderDragEnded",
-            "SliderDragCancelled"
-        ]
-    );
+    for name in [
+        "SliderValueChanged",
+        "SliderDragStarted",
+        "SliderDragEnded",
+        "SliderDragCancelled",
+    ] {
+        assert_eq!(
+            r.find_event("mirui", name).unwrap().item.source,
+            mirui::api::EventSourceDesc::Widget("Slider")
+        );
+    }
 }
 
 #[test]

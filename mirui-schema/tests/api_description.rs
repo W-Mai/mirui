@@ -1,5 +1,5 @@
 use mirui_schema::api::*;
-use mirui_schema::widget::DefaultDirection;
+use mirui_schema::widget::DefaultStyle;
 
 const POINT: TyRef = TyRef::Named(TypePath::new("demo", "Point"));
 
@@ -111,10 +111,9 @@ const DESC: ApiDescription = ApiDescription {
     }],
     widgets: &[WidgetDesc {
         name: "Dot",
-        primary_prop: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        children: ChildRule::None,
+        default_style: DefaultStyle::Plain,
+        can_spawn: true,
+        can_insert: true,
         props: &[PropDesc {
             name: "at",
             ty: POINT,
@@ -122,7 +121,6 @@ const DESC: ApiDescription = ApiDescription {
             responsive: false,
             effect_role: mirui_schema::prop::PropertyEffectRole::Display,
         }],
-        events: &["Moved"],
     }],
     common_props: &[PropDesc {
         name: "tint",
@@ -444,6 +442,39 @@ fn fingerprint_tracks_contents() {
     let mut local = DESC;
     local.aliases = aliases.leak();
     assert_ne!(local.sealed().fingerprint, DESC.fingerprint);
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn widget_operations_and_defaults_round_trip_and_participate_in_identity() {
+    let dot = DESC.widgets[0];
+    for widget in [
+        WidgetDesc {
+            default_style: DefaultStyle::Column,
+            ..dot
+        },
+        WidgetDesc {
+            can_spawn: false,
+            ..dot
+        },
+        WidgetDesc {
+            can_insert: false,
+            ..dot
+        },
+    ] {
+        let mut api = DESC;
+        api.widgets = Box::leak(Box::new([widget]));
+        let api = api.sealed();
+        assert_ne!(api.fingerprint, DESC.fingerprint);
+        assert_eq!(
+            wire::decode(&wire::encode(&api)).unwrap().widgets,
+            api.widgets
+        );
+    }
+    let mut invalid = DESC;
+    invalid.widgets = Box::leak(Box::new([dot, dot]));
+    assert!(!invalid.sealed().is_sealed());
+    assert!(wire::decode(&wire::encode(&invalid.sealed())).is_err());
 }
 
 #[cfg(feature = "alloc")]

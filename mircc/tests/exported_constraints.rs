@@ -15,6 +15,12 @@ mod bounds {
                 pub level: i32,
                 #[property]
                 pub cap: i32,
+                #[allow(dead_code)]
+                pub raw: i32,
+                #[native(skip)]
+                #[property]
+                #[allow(dead_code)]
+                pub internal: i32,
             }
             impl $name {
                 fn limit(cap: i32, level: i32) -> i32 { level.min(cap) }
@@ -23,10 +29,10 @@ mod bounds {
     }
     gauge!(Meter,
         #[mirui::native(namespace="bounds",opaque,widget)]
-        #[mirui::component]
+        #[mirui::component(default_style = StylePreset::EXPAND)]
     );
     gauge!(Dial,
-        #[mirui::component]
+        #[mirui::component(default_style = StylePreset::EXPAND)]
         #[mirui::native(namespace="bounds",opaque,widget)]
     );
     mirui::native_manifest! {
@@ -61,6 +67,16 @@ fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
         }
     "#;
     let api = bounds::Bounds::description();
+    for widget in api.widgets {
+        assert_eq!(
+            widget.props.iter().map(|p| p.name).collect::<Vec<_>>(),
+            ["level", "cap"]
+        );
+        assert_eq!(
+            widget.default_style,
+            mirui_schema::widget::DefaultStyle::Expand
+        );
+    }
     let wire = mirui::api::wire::encode(api);
     let output = Compiler::new()
         .with_api(mirui::api::wire::decode(&wire).unwrap())
@@ -92,6 +108,12 @@ fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
             app.world.get::<bounds::Dial>(id("b")).unwrap().level,
             expected
         );
+        for name in ["a", "b", "c", "d"] {
+            assert_eq!(
+                app.world.get::<Style>(id(name)).unwrap().layout.grow,
+                Fixed::ONE
+            );
+        }
         assert_eq!(app.world.get::<bounds::Meter>(id("c")).unwrap().level, 50);
         assert_eq!(app.world.get::<bounds::Dial>(id("d")).unwrap().level, 60);
     }

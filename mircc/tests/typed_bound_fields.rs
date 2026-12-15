@@ -37,9 +37,13 @@ mod ext_bound {
         #[property(Tint)]
         pub tint: i32,
         pub label: Prop<i32>,
+        #[property]
         pub plain: i32,
+        #[property]
         pub normal_color: i32,
+        #[property]
         pub line_height: i32,
+        #[property]
         pub count: u32,
     }
 

@@ -182,7 +182,6 @@ pub mod __private {
     pub use ::core::any::Any;
     pub use ::core::result::Result::{self, Err, Ok};
     pub use mirui_schema::prop::PropertyEffectRole;
-    pub use mirui_schema::widget::DefaultDirection;
 
     use super::{Caps, FnDesc, ImplDesc, ParamDesc, PropDesc, Receiver, TyRef};
 
@@ -346,8 +345,7 @@ pub mod __private {
         pub ctor: &'static [ParamDesc],
         pub builders: &'static [FnDesc],
     }
-    use crate::ui::layout::FlexDirection;
-    use crate::ui::{Children, Parent, Style, Widget};
+    use crate::ui::Children;
 
     /// Filler for `const` array assembly in `native_manifest!`.
     pub const PLACEHOLDER_FN: FnDesc = FnDesc {
@@ -378,36 +376,11 @@ pub mod __private {
     };
 
     /// Spawn a widget entity carrying `W::default()` under `parent`.
-    pub fn spawn_widget<W: Default + 'static>(
+    pub fn spawn_widget<W: Default + crate::ecs::Component>(
         world: &mut World,
         parent: Entity,
-        direction: DefaultDirection,
-        greedy_viewport: bool,
     ) -> Entity {
-        let entity = world.spawn_empty();
-        world.insert(entity, Widget::default());
-        world.insert(entity, Children(alloc::vec::Vec::new()));
-        let mut style = Style::default();
-        style.layout.direction = match direction {
-            DefaultDirection::Row => FlexDirection::Row,
-            DefaultDirection::Column => FlexDirection::Column,
-            DefaultDirection::Stack => FlexDirection::Stack,
-        };
-        if greedy_viewport {
-            style.layout.grow = crate::types::Fixed::ONE;
-            style.layout.min_width = crate::types::Dimension::ZERO;
-            style.layout.min_height = crate::types::Dimension::ZERO;
-        }
-        world.insert(entity, style);
-        world.insert(entity, W::default());
-        world.insert(entity, Parent(parent));
-        if let Some(children) = world.get_mut::<Children>(parent) {
-            children.0.push(entity);
-        } else {
-            world.insert(parent, Children(alloc::vec![entity]));
-        }
-        crate::ui::attach_handlers_for(world, entity);
-        entity
+        crate::ui::UiScope::new(world, parent).spawn(W::default())
     }
 
     /// Run `f` with a fresh command queue, then apply the staged commands.

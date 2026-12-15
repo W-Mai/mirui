@@ -27,7 +27,7 @@ pub use catalog::{
 pub use fingerprint::description_fingerprint;
 pub use policy::{Access, CallPolicy, NativeBinding};
 
-use crate::widget::DefaultDirection;
+use crate::widget::DefaultStyle;
 
 /// Wire version of the description format and of the generated thunk ABI.
 pub const API_FORMAT_VERSION: u16 = 1;
@@ -508,24 +508,16 @@ impl PropMode {
     }
 }
 
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ChildRule {
-    None = 0,
-    Single = 1,
-    Many = 2,
-}
-
+/// A named construction. Only advertised operations have callable IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WidgetDesc {
     pub name: &'static str,
-    pub primary_prop: Option<&'static str>,
-    pub default_direction: DefaultDirection,
-    pub greedy_viewport: bool,
-    pub children: ChildRule,
+    pub default_style: DefaultStyle,
+    /// Construct a complete widget with no required arguments.
+    pub can_spawn: bool,
+    /// Supply default data to an already allocated entity.
+    pub can_insert: bool,
     pub props: &'static [PropDesc],
-    /// Names of events the widget emits (described in [`ApiDescription::events`]).
-    pub events: &'static [&'static str],
 }
 
 #[repr(u8)]
@@ -657,6 +649,20 @@ pub struct ApiDescription {
     pub traits: &'static [TraitDesc],
 }
 
+const fn same_name(left: &str, right: &str) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if left.as_bytes()[i] != right.as_bytes()[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 impl ApiDescription {
     pub const EMPTY: Self = Self {
         namespace: "",
@@ -686,7 +692,27 @@ impl ApiDescription {
         self
     }
 
+    /// Checked at compile time for static tables and on import for descriptions.
+    pub const fn duplicate_widget(&self) -> Option<&'static str> {
+        let mut i = 0;
+        while i < self.widgets.len() {
+            let name = self.widgets[i].name;
+            let mut j = 0;
+            while j < i {
+                if same_name(name, self.widgets[j].name) {
+                    return Some(name);
+                }
+                j += 1;
+            }
+            i += 1;
+        }
+        None
+    }
+
     pub const fn is_sealed(&self) -> bool {
+        if self.duplicate_widget().is_some() {
+            return false;
+        }
         let mut copy = *self;
         copy.fingerprint = 0;
         description_fingerprint(&copy) == self.fingerprint

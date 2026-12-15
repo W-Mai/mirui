@@ -32,7 +32,10 @@ fn description_lists_widget_props_and_value_types() {
         .iter()
         .find(|w| w.name == "StackViewport")
         .expect("StackViewport widget");
-    assert!(viewport.greedy_viewport);
+    assert_eq!(
+        viewport.default_style,
+        mirui::__macro_support::DefaultStyle::Expand
+    );
     let vp_props: Vec<_> = viewport.props.iter().map(|p| p.name).collect();
     assert_eq!(vp_props, ["stage", "camera", "resolution"]);
 

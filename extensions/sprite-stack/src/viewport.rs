@@ -69,7 +69,7 @@ impl Camera {
     }
 }
 
-#[mirui::native(opaque(ty_only), widget(greedy))]
+#[mirui::native(opaque(ty_only), widget)]
 #[mirui::component(default_style = StylePreset::EXPAND)]
 pub struct StackViewport {
     #[property(ViewportStage)]

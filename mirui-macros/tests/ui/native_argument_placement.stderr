@@ -10,7 +10,7 @@ error: `packed` is a second representation; a type takes one and already has `op
 9 | #[native(namespace = "placement", opaque, packed)]
   |                                           ^^^^^^
 
-error: `direction` belongs inside `widget(..)`
+error: unknown `native` option
   --> tests/ui/native_argument_placement.rs:14:43
    |
 14 | #[native(namespace = "placement", widget, direction = "row")]

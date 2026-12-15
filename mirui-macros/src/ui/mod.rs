@@ -152,6 +152,7 @@ struct WidgetCmd {
     classes: Option<StyleAttr>,
     presence: Option<proc_macro2::TokenStream>,
     transitions: Option<proc_macro2::TokenStream>,
+    constructor: Option<proc_macro2::TokenStream>,
     inferred_border: bool,
     style_fields: std::collections::BTreeSet<&'static str>,
     /// Statements that run once the widget exists.
@@ -181,6 +182,7 @@ pub(super) struct ParsedAttrs {
     classes: Option<StyleAttr>,
     presence: Option<proc_macro2::TokenStream>,
     transitions: Option<proc_macro2::TokenStream>,
+    constructor: Option<proc_macro2::TokenStream>,
     inferred_border: bool,
     style_fields: std::collections::BTreeSet<&'static str>,
     construction: Vec<proc_macro2::TokenStream>,
@@ -434,7 +436,7 @@ impl DsRune for MiruiRune {
             return;
         }
         let var = self.next_var();
-        let parsed = self.parse_attrs(attrs, &name.to_string(), kind, &var);
+        let parsed = self.parse_attrs(attrs, name, kind, &var);
         let mut id_lookups = parsed.id_lookups;
         let mut enchant_tokens: Vec<proc_macro2::TokenStream> = parsed.component_inserts;
         for e in enchants.iter() {
@@ -481,6 +483,7 @@ impl DsRune for MiruiRune {
             presence: parsed.presence,
             transitions: parsed.transitions,
             style_fields: parsed.style_fields,
+            constructor: parsed.constructor,
             inferred_border: parsed.inferred_border,
             construction: parsed.construction,
             errors: parsed.errors,

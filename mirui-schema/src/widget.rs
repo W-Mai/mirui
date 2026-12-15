@@ -7,14 +7,6 @@ pub enum WidgetKind {
     Component = 1,
 }
 
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DefaultDirection {
-    Row = 0,
-    Column = 1,
-    Stack = 2,
-}
-
 macro_rules! preset_rules{
     ($(#[$doc:meta] $name:ident $rule:ident {$($field:ident:$value:expr),+})*)=>{
         #[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
@@ -31,22 +23,6 @@ macro_rules! preset_rules{
     }
 }
 crate::common_presets!(preset_rules);
-impl DefaultStyle {
-    pub const fn direction(self) -> DefaultDirection {
-        match self {
-            Self::Column | Self::Scroll => DefaultDirection::Column,
-            Self::Stack => DefaultDirection::Stack,
-            _ => DefaultDirection::Row,
-        }
-    }
-    pub const fn clips(self) -> bool {
-        matches!(self, Self::Scroll)
-    }
-    pub const fn expands(self) -> bool {
-        matches!(self, Self::Expand | Self::Scroll)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidgetDescriptor {
     pub id: WidgetId,
@@ -61,6 +37,14 @@ pub struct WidgetDescriptor {
 }
 
 impl WidgetDescriptor {
+    /// A construction without this input would have no valid data.
+    pub const fn required_input(&self) -> Option<&'static str> {
+        match self.id {
+            WidgetId::MirrorOf => Some("source"),
+            _ => None,
+        }
+    }
+
     /// Default paragraph base for widgets that accept `StyleTarget::Text`.
     #[doc(hidden)]
     pub const fn default_paragraph(&self) -> Option<crate::text::ParagraphBase> {

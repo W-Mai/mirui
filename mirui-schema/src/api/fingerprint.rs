@@ -263,18 +263,10 @@ const fn props(h: u64, list: &[PropDesc]) -> u64 {
 
 const fn widget(h: u64, w: &WidgetDesc) -> u64 {
     let mut h = str_(h, w.name);
-    h = opt_str(h, w.primary_prop);
-    h = byte(h, w.default_direction as u8);
-    h = bool_(h, w.greedy_viewport);
-    h = byte(h, w.children as u8);
-    h = props(h, w.props);
-    h = u32_(h, w.events.len() as u32);
-    let mut i = 0;
-    while i < w.events.len() {
-        h = str_(h, w.events[i]);
-        i += 1;
-    }
-    h
+    h = byte(h, w.default_style as u8);
+    h = bool_(h, w.can_spawn);
+    h = bool_(h, w.can_insert);
+    props(h, w.props)
 }
 
 const fn component(h: u64, c: &ComponentDesc) -> u64 {

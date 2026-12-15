@@ -562,9 +562,7 @@ mod ui_expansion_snapshot;
 ///
 /// Arguments:
 /// - at most one role, with its own options in parentheses:
-///   `widget(spawn = .., direction = "..", children = "..", primary = "..",
-///   greedy, props(..), responsive(..), static_props(..),
-///   events(..))`, `event(no_emit)`, `component(builders)`,
+///   `widget`, `event(no_emit)`, `component(builders)`,
 ///   `enchant(builders, id_ref, before_props)`, `resource(writable)`,
 ///   `commands("accessor")`, `common_props(props(..), responsive(..),
 ///   static_props(..))`; a role without options is written bare;
@@ -585,4 +583,13 @@ pub fn native(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn native_manifest(input: TokenStream) -> TokenStream {
     native_attr::expand_manifest(input.into()).into()
+}
+
+/// Build the framework's native widget table from its schema.
+#[doc(hidden)]
+#[proc_macro]
+pub fn builtin_widgets(_: TokenStream) -> TokenStream {
+    native_attr::builtin_widgets()
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }

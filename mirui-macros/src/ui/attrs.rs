@@ -34,10 +34,11 @@ impl MiruiRune {
     pub(crate) fn parse_attrs(
         &self,
         attrs: &[DsAttr],
-        widget_name: &str,
+        widget: &syn::Ident,
         widget_kind: WidgetKind,
         var: &syn::Ident,
     ) -> ParsedAttrs {
+        let widget_name = &*widget.to_string();
         let formatted = miril::ui::formatted_text_attrs(widget_name, attrs);
         let attrs = formatted.as_deref().unwrap_or(attrs);
         let mut errors = Vec::new();
@@ -84,7 +85,7 @@ impl MiruiRune {
                 .into_iter()
                 .map(|entry| (entry.key.to_string(), entry)),
         );
-        let plan = resolve(widget_name, attrs);
+        let plan = resolve(widget_name, widget.span(), attrs);
         errors.extend(plan.errors.iter().map(syn::Error::to_compile_error));
         let mut component_inserts = Vec::new();
         match miril::ui::parse_container(attrs) {
@@ -111,11 +112,25 @@ impl MiruiRune {
             property_values: Vec::new(),
             layout_binds: Vec::new(),
         };
+        let mut constructor = None;
+        let desc = mirui_schema::widget::widget_by_name(widget_name);
         let mut implied_border_width = None;
         let mut construction = Vec::new();
         let world = &self.world_expr;
         for entry in &plan.entries {
             match &entry.kind {
+                Kind::Authored(a)
+                    if desc.and_then(WidgetDescriptor::required_input) == Some(a.name.as_str()) =>
+                {
+                    let mut value = a.value.clone();
+                    syn::visit_mut::VisitMut::visit_expr_mut(
+                        &mut crate::visit_id::IdRewriter {
+                            captured: &mut id_lookups,
+                        },
+                        &mut value,
+                    );
+                    constructor = Some(quote!(#value));
+                }
                 Kind::Authored(authored) => self.translate_authored(
                     authored,
                     entry.span,
@@ -196,6 +211,7 @@ impl MiruiRune {
             classes,
             presence,
             transitions,
+            constructor,
             style_fields: plan.explicit_fields(),
             inferred_border,
             construction,

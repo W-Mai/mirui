@@ -440,7 +440,6 @@ crate::native_manifest! {
         crate::ui::widgets::image::Image_fields,
         crate::ui::widgets::image::Default_for_Image,
         crate::ui::widgets::mirror::MirrorOf,
-        crate::ui::widgets::mirror::Default_for_MirrorOf,
         crate::ui::widgets::lazy_list::LazyList,
         crate::ui::widgets::lazy_list::Default_for_LazyList,
         crate::ui::property::prop::TransformPair,

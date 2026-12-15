@@ -161,6 +161,7 @@ pub const fn schema_abi_fingerprint() -> u64 {
         }
         hash = fnv_u8(hash, desc.value_kind as u8);
         hash = fnv_u8(hash, desc.effect_role as u8);
+        hash = fnv_u8(hash, desc.marker as u8);
         hash = fnv_u8(hash, desc.supports_reactive as u8);
         hash = fnv_u8(hash, desc.supports_responsive as u8);
         i += 1;

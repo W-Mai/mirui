@@ -259,10 +259,17 @@ impl MiruiRune {
                 let field_bindings = &cmd.field_bindings;
                 let kind = quote::format_ident!("{var}_kind");
                 inserted.push(kind.clone());
+                let initial = if let Some(arg) = &cmd.constructor {
+                    quote!(#comp_name::new(#arg))
+                } else if desc.and_then(WidgetDescriptor::required_input).is_some() {
+                    quote!(::core::unreachable!())
+                } else {
+                    quote!(#comp_name::default())
+                };
                 tokens.extend(quote! {
                     let (#kind, #(#field_bindings,)*) = {
                         #[allow(unused_mut, clippy::field_reassign_with_default)]
-                        let mut __c = #comp_name::default();
+                        let mut __c = #initial;
                         #(#comp_fields)*
                         let __kind = ::mirui::__macro_support::component_type(&__c);
                         ::mirui::ui::view::insert_component(#world,#var, __c);

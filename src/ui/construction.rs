@@ -201,9 +201,24 @@ impl<P: super::property::Property> FieldProperty<P> {
     /// A dynamic module's write of `value` through `P`, as the native
     /// binding's effect applies it.
     #[doc(hidden)]
-    pub fn __mirui_apply(self, world: &mut World, entity: Entity, value: P::Value) {
+    pub fn __mirui_apply(
+        self,
+        world: &mut World,
+        entity: Entity,
+        value: P::Value,
+        mode: crate::api::PropMode,
+    ) {
+        use crate::api::PropMode;
         if world.is_alive(entity) && world.has::<Widget>(entity) {
-            super::property::apply_to_world::<P>(world, entity, value);
+            match mode {
+                PropMode::Set => {
+                    super::property::apply_to_world::<P>(world, entity, value);
+                }
+                PropMode::Initialize => P::apply_once(world, entity, value),
+                PropMode::BindInitial | PropMode::BindUpdate => {
+                    P::apply_binding(world, entity, value, mode == PropMode::BindInitial)
+                }
+            }
         }
     }
 
@@ -216,8 +231,9 @@ impl<P: super::property::Property> FieldProperty<P> {
         move |world, entity| {
             use crate::core::reactive::BindingRole;
             use crate::ui::bindings::widget_binding::prepare_widget_effect;
+            let mounted = core::cell::Cell::new(false);
             let effect = prepare_widget_effect(entity, BindingRole::Display, move || {
-                super::property::apply::<P>(entity, read());
+                super::property::apply_binding::<P>(entity, read(), &mounted, once);
             });
             if once {
                 effect.install_once(world);

@@ -381,6 +381,10 @@ Participating fields must implement `Copy` and `PartialEq`. Keep the function pu
 
 For an exported widget, place `#[native(widget)]` and `#[component]` in either order. The host applies the same constraint to native calls and compiled modules. A widget declared inside a module runs its own constraint function in the module. Its bound fields are sampled together before the component row is updated. Keep these expressions free of side effects.
 
+The widget description comes from the declaration. Declare named inputs with `#[property]`, an explicit property type, or a forwarded `Prop<T>` field. Rust visibility alone grants no input. Use `#[native(skip)]` to omit an input from the module interface. Common layout names are reserved. Set a default style with `#[component(default_style = StylePreset::EXPAND)]`.
+
+In a module, `use meters::Meter as Dial;` selects one export for the constructor, fields and events of `Dial(...)`. The `#[native(widget)]` role provides named construction. Bracket attachments require a component export and a way to construct the value. Run `mircc inspect meters.mrapi` to check the available operations.
+
 ---
 
 ## Reusable Niches (`ui!(compose Name)`) {#reusable-niches}
