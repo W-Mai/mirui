@@ -732,7 +732,11 @@ fn audit_layouts(findings: &mut Vec<String>) {
             WidgetKind::Layout => UiWidgetKind::Layout,
             WidgetKind::Component => UiWidgetKind::Component,
         };
-        let parsed = format!("{}()", desc.name)
+        let input = desc
+            .required_input()
+            .map(|key| format!("{key}: id(target)"))
+            .unwrap_or_default();
+        let parsed = format!("{}({input})", desc.name)
             .parse()
             .ok()
             .and_then(|tokens| parse_ui(tokens).ok());

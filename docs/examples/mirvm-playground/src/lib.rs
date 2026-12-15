@@ -306,7 +306,6 @@ pub fn render_mirx_asset_preview_rgba(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>
 
         #[compose]
         fn img_card(src: mirui::ui::widgets::ImageSource) -> Entity {
-            use mirui::ui::widgets::Image;
             ui! {
                 Column (
                     width: Dimension::FULL,
@@ -2189,11 +2188,22 @@ pub fn api_catalog_json() -> String {
                 push_json_str(&mut out, p.name);
             }
             out.push_str("],\"events\":[");
-            for (ei, e) in w.events.iter().enumerate() {
+            let source = if api.namespace == apis[0].namespace
+                && mirui::schema::widget::widget_by_name(w.name)
+                    .is_some_and(|desc| desc.is_text_editing_widget())
+            {
+                "TextEditing"
+            } else {
+                w.name
+            };
+            let events=api.events.iter().filter(|event| {
+                matches!(event.source,mirui::schema::api::EventSourceDesc::Widget(owner) if owner==source)
+            });
+            for (ei, e) in events.enumerate() {
                 if ei > 0 {
                     out.push(',');
                 }
-                push_json_str(&mut out, e);
+                push_json_str(&mut out, e.name);
             }
             out.push_str("]}");
         }
@@ -3161,6 +3171,20 @@ mod tests {
         // API catalog generated from Mirui::description()
         let catalog = api_catalog_json();
         assert!(catalog.contains("\"Text\""));
+        for (owner, event) in [
+            ("Slider", "SliderValueChanged"),
+            ("TextInput", "TextEditingChanged"),
+            ("LazyList", "CreateCell"),
+        ] {
+            let entry = catalog
+                .split_once(&format!("\"name\":\"{owner}\""))
+                .unwrap()
+                .1
+                .split_once("]}")
+                .unwrap()
+                .0;
+            assert!(entry.contains(event), "{owner} {entry}");
+        }
         assert!(catalog.contains("\"ColorToken\""));
         assert!(catalog.contains("\"Primary\""));
 
