@@ -49,6 +49,14 @@ impl RxTransfer {
         self.buf.shrink_to_fit();
     }
 
+    /// Save one retired allocation for the next edit. The active VM module
+    /// keeps its own immutable allocation throughout the transfer.
+    pub(super) fn recycle(&mut self, mut bytes: Vec<u8>) {
+        debug_assert!(!self.active);
+        bytes.clear();
+        self.buf = bytes;
+    }
+
     pub(super) fn begin(
         &mut self,
         token: &str,
@@ -62,8 +70,21 @@ impl RxTransfer {
             self.abort();
             return Err(StatusCode::TooLarge);
         }
-        if let Some(free) = free_heap
-            && total_len.saturating_add(limits.min_free_heap_reserve) > free
+        // A retired buffer is already deducted from the heap probe. Return it
+        // before growing, or when a much smaller application takes its place.
+        let mut available = free_heap;
+        if !self.active && (total_len > self.buf.capacity() || self.buf.capacity() / 2 > total_len)
+        {
+            available = available.map(|n| n.saturating_add(self.buf.capacity()));
+            self.buf = Vec::new();
+        }
+        let additional = if !self.active && total_len <= self.buf.capacity() {
+            0
+        } else {
+            total_len
+        };
+        if let Some(free) = available
+            && additional.saturating_add(limits.min_free_heap_reserve) > free
         {
             self.abort();
             return Err(StatusCode::OutOfMemory);
@@ -133,6 +154,33 @@ impl RxTransfer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_buffer_is_charged_only_once_and_released_on_abort() {
+        let limits = LiveLimits::mcu_256k();
+        let mut rx = RxTransfer::new();
+        let size = limits.max_module_bytes;
+        let reserve = limits.min_free_heap_reserve;
+        let old = alloc::vec![0xff;size];
+        let ptr = old.as_ptr();
+        rx.recycle(old);
+        rx.begin("watch", size, 0, &limits, Some(reserve), 1)
+            .unwrap();
+        assert_eq!(rx.buf.as_ptr(), ptr);
+        assert!(rx.buf.iter().all(|&b| b == 0));
+        rx.abort();
+        assert_eq!(rx.buf.capacity(), 0);
+        rx.recycle(alloc::vec![0;size]);
+        assert_eq!(
+            rx.begin("watch", size, 0, &limits, Some(reserve - 1), 2),
+            Err(StatusCode::OutOfMemory)
+        );
+        assert_eq!(rx.buf.capacity(), 0);
+        rx.recycle(alloc::vec![0;size]);
+        rx.begin("clock", 128, 0, &limits, Some(reserve), 3)
+            .unwrap();
+        assert_eq!(rx.buf.capacity(), 128);
+    }
 
     #[test]
     fn largest_mcu_package_reuses_the_receive_allocation() {

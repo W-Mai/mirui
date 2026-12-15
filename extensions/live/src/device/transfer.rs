@@ -36,7 +36,7 @@ pub(crate) struct TransferService {
     active_token: String,
     active_module_id: Option<ModuleId>,
     active_target: Option<String>,
-    current_mirx_bytes: u32,
+    current_mirx: Option<mirvm::ModuleBytes>,
     reloads: u16,
 }
 
@@ -51,7 +51,7 @@ impl TransferService {
             active_token: String::from("playground"),
             active_module_id: None,
             active_target: None,
-            current_mirx_bytes: 0,
+            current_mirx: None,
             reloads: 0,
         }
     }
@@ -75,7 +75,9 @@ impl TransferService {
     }
 
     pub(crate) fn current_mirx_bytes(&self) -> u32 {
-        self.current_mirx_bytes
+        self.current_mirx
+            .as_ref()
+            .map_or(0, |package| package.as_slice().len() as u32)
     }
 
     pub(crate) fn attach_plugin<B: Surface, F: RendererFactory<B>>(
@@ -272,7 +274,6 @@ impl TransferService {
             }
         };
 
-        let mirx_len = package.as_slice().len() as u32;
         let Some(runtime) = app.world.resource::<VmRuntime>() else {
             return send_err(tx, seq, free_heap, "VM runtime is unavailable");
         };
@@ -287,7 +288,7 @@ impl TransferService {
         let first_mount = self.active_module_id.is_none() || self.active_token != token;
         *self.pending_token.borrow_mut() = token.clone();
         self.sync_outcome.borrow_mut().take();
-        *self.pending_mirx.borrow_mut() = Some(package);
+        *self.pending_mirx.borrow_mut() = Some(package.clone());
 
         let load_res = self.mount_or_reload(app, &token, &probed.target, first_mount);
         match load_res {
@@ -295,7 +296,6 @@ impl TransferService {
                 self.active_token = token.clone();
                 self.active_module_id = Some(mid);
                 self.active_target = Some(probed.target.clone());
-                self.current_mirx_bytes = mirx_len;
                 self.reloads = self.reloads.saturating_add(1);
 
                 let installs: Vec<String> = app
@@ -311,6 +311,14 @@ impl TransferService {
                 app.update_tick();
                 report.force_full_render = true;
                 mirror.seed_model_cache(&app.world, Some(mid));
+
+                // Keep the previous allocation out of the general heap until the new
+                // tree has finished mounting. Only the sole owner may recycle it.
+                if let Some(mirvm::ModuleBytes::Buffer(old)) = self.current_mirx.replace(package)
+                    && let Ok(bytes) = Rc::try_unwrap(old)
+                {
+                    self.rx.recycle(bytes);
+                }
 
                 tx.send(
                     seq,
