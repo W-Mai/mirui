@@ -11,6 +11,7 @@ use mirvm::{CapabilityMask, ModulePackage, inspect_mirx, inspect_mrvm};
 fn print_usage() {
     eprintln!(
         "Usage:\n  \
+         mircc fmt [--check] <input.rs>...\n  \
          mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--strip-previews] [--name <module>] [--extension <api.mrapi>]...\n  \
          mircc pack <mirvm.toml> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--icu <bin>] [--cache-dir <dir>] [--no-cache] [--offline]\n  \
          mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--frames <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
     };
 
     match cmd {
+        "fmt" => run_fmt(&args[1..]),
         "compile" => run_compile(&args[1..]),
         "pack" => run_pack(&args[1..]),
         "check" => run_check(&args[1..]),
@@ -84,6 +86,35 @@ fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         return Err(format!("failed to create {}: {err}", parent.display()));
     }
     std::fs::write(path, bytes).map_err(|err| format!("failed to write {}: {err}", path.display()))
+}
+
+fn run_fmt(args: &[String]) -> ExitCode {
+    let check = args.iter().any(|arg| arg == "--check");
+    let files = || args.iter().filter(|arg| *arg != "--check");
+    if files().next().is_none()
+        || files().any(|path| path.starts_with('-') || !path.ends_with(".rs"))
+    {
+        eprintln!("usage: mircc fmt [--check] <input.rs>...");
+        return ExitCode::FAILURE;
+    }
+    let mut status = ExitCode::SUCCESS;
+    for path in files() {
+        let result = std::fs::read_to_string(path).and_then(|source| {
+            let formatted = mircc::format_ui_macros(&source);
+            if source == formatted {
+                Ok(())
+            } else if check {
+                Err(std::io::Error::other("not formatted"))
+            } else {
+                std::fs::write(path, formatted)
+            }
+        });
+        if let Err(error) = result {
+            eprintln!("{path}: {error}");
+            status = ExitCode::FAILURE;
+        }
+    }
+    status
 }
 
 fn run_compile(args: &[String]) -> ExitCode {

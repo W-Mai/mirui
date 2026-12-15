@@ -12,7 +12,7 @@ publish = true
 
 [dependencies]
 mirui-schema = { version = "0.61.2", path = "../mirui-schema", features = ["alloc"] }
-xrune = "1.10"
+xrune = "1.11"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"

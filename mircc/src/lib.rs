@@ -48,6 +48,7 @@ use std::path::Path;
 pub use error::{CompileError, StructuredDiagnostic};
 pub use lower::{CompiledPreviewInfo, CompiledSummary};
 pub use miril::preview_decl::{DiscoveredPreview, discover_previews_in_str};
+pub use xrune_fmt::format_ui_macros;
 
 /// A source range that uses one import of the final, verified module.
 /// Lines and Unicode scalar columns start at one. The end is exclusive.
