@@ -83,7 +83,6 @@ fn invalid_local_constraints_are_diagnosed() {
     let source = SOURCE.replace("Self::limit(cap, level)", "Self::limit(typo, level)");
     let error = Compiler::new()
         .compile_str(&source)
-        .err()
-        .expect("unknown constraint input");
+        .expect_err("unknown constraint input");
     assert!(error.to_string().contains("typo"), "{error}");
 }

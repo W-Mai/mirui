@@ -379,6 +379,8 @@ impl Gauge {
 
 参与计算的字段需支持复制和相等比较。约束函数只计算返回值。参数仅接受字段名，计算表达式写在函数体中。可用 `#[property(layout, constrain = Self::limit(level, cap))]` 指定布局失效。自定义 `Property` 自行控制写入，不能用作约束输入。
 
+导出控件时，`#[native(widget)]` 与 `#[component]` 可以互换顺序。原生调用与编译后的模块调用都由宿主执行同一份约束。模块内声明的控件在模块中执行约束函数，先读齐同组绑定，再一起写回组件。绑定表达式应避免副作用。
+
 ---
 
 ## 可复用插槽组件 (`ui!(compose Name)`) {#reusable-niches}

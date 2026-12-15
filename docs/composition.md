@@ -379,6 +379,8 @@ When the binding requests 80 and the cap changes from 100 to 50 and back to 100,
 
 Participating fields must implement `Copy` and `PartialEq`. Keep the function pure and use only field names as arguments. Write expressions in the function body. Use `#[property(layout, constrain = Self::limit(level, cap))]` for a change that affects layout. A custom `Property` owns its writes and cannot serve as a constraint input.
 
+For an exported widget, place `#[native(widget)]` and `#[component]` in either order. The host applies the same constraint to native calls and compiled modules. A widget declared inside a module runs its own constraint function in the module. Its bound fields are sampled together before the component row is updated. Keep these expressions free of side effects.
+
 ---
 
 ## Reusable Niches (`ui!(compose Name)`) {#reusable-niches}

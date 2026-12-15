@@ -156,3 +156,54 @@ fn static_targets_and_late_bounds_normalize_before_returning() {
     assert_eq!(app.world.get::<Slider>(fixed).unwrap().value.to_int(), 20);
     assert_eq!(app.world.get::<Slider>(mixed).unwrap().value.to_int(), 31);
 }
+
+#[test]
+fn cached_branch_reveals_the_latest_group_without_replacing_the_node() {
+    let mut app = App::headless(128, 64);
+    let root = app.spawn_root().id();
+    let visible = Signal::new(true);
+    let cap = Signal::new(50);
+    let request = Signal::new(80);
+    let (open, limit, level) = (visible.clone(), cap.clone(), request.clone());
+    app.compose(root, move |cx| {
+        ui! {
+            Column() {
+                match ${ open.get() } {
+                    true => { Slider(id:"cached",value:$ level.get(),max:$ limit.get()) }
+                    false => { View() }
+                }
+            }
+        }
+    });
+    app.step();
+    let slider = app.find_by_id("cached").unwrap();
+    assert_eq!(app.world.get::<Slider>(slider).unwrap().value.to_int(), 50);
+    visible.set(false);
+    app.step();
+    assert!(app.world.is_alive(slider));
+    request.set(75);
+    cap.set(60);
+    app.step();
+    visible.set(true);
+    app.step();
+    assert_eq!(app.find_by_id("cached"), Some(slider));
+    assert_eq!(app.world.get::<Slider>(slider).unwrap().value.to_int(), 60);
+    cap.set(100);
+    app.step();
+    assert_eq!(app.world.get::<Slider>(slider).unwrap().value.to_int(), 75);
+}
+
+#[test]
+fn queued_binding_cannot_write_through_retired_entity() {
+    use mirui::ui::property::Property;
+    let mut app = App::headless(128, 64);
+    let root = app.spawn_root().id();
+    let first = app.compose(root, |cx| cx.spawn(Slider::build(0, 100)));
+    prop::SliderValue::apply_binding(&mut app.world, first, 90.into(), false);
+    mirui::ui::despawn_subtree(&mut app.world, first);
+    let next = app.compose(root, |cx| cx.spawn(Slider::build(0, 100).value(7)));
+    flush_signal_dirty(&mut app.world);
+    assert!(!app.world.is_alive(first));
+    assert_eq!(app.world.get::<Slider>(next).unwrap().value.to_int(), 7);
+    assert_eq!(mirui::__macro_support::property_checkpoint(&app.world), 0);
+}

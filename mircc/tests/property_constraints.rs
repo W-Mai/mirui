@@ -48,6 +48,8 @@ fn mounted_properties_commit_together_and_preserve_unchanged_targets() {
                 TabBar(id:"b",count:$ if m.phase()==1{7u8}else{4u8},selected:$ if m.phase()==1{6u8}else{2u8})
                 Slider(id:"saved",value:$ m.request(),max:$ if m.phase()==1{50}else{100})
                 Slider(id:"initial",value:80,max:$ if m.phase()==1{50}else{100})
+                Slider(id:"beyond",value:140,max:$ if m.phase()==1{120}else{150})
+                TabBar(id:"static",selected:5u8,count:$ if m.phase()==1{2u8}else{6u8})
             }
         }
     }
@@ -88,5 +90,11 @@ fn mounted_properties_commit_together_and_preserve_unchanged_targets() {
         }
         assert_eq!(read("saved"), [80, 50, 80][i]);
         assert_eq!(read("initial"), [80, 50, 50][i]);
+        assert_eq!(read("beyond"), [140, 120, 120][i]);
+        let tabs = app
+            .world
+            .get::<TabBar>(app.find_by_id("static").unwrap())
+            .unwrap();
+        assert_eq!(tabs.selected, [5, 1, 1][i]);
     }
 }
