@@ -668,6 +668,15 @@ prop_table! {
         supports_reactive: true,
         supports_responsive: false,
     },
+    IconColor => {
+        marker:true,
+        attr_name: "color",
+        widgets: &["Icon"],
+        value_kind: PropValueKind::ThemedColor,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
     IconPath => {
         marker:true,
         attr_name: "path",
@@ -768,8 +777,7 @@ pub fn responsive_prop(widget: &str, attr: &str) -> Option<&'static PropDescript
 
 /// A property written under a second name on some widgets, without a binding of
 /// its own.
-const WIDGET_ATTR_ALIASES: &[(&[&str], &str, PropId)] =
-    &[(&["Image", "Icon"], "color", PropId::TextColor)];
+const WIDGET_ATTR_ALIASES: &[(&[&str], &str, PropId)] = &[(&["Image"], "color", PropId::TextColor)];
 
 /// The property a widget keeps under `attr` besides the ones every widget has.
 #[doc(hidden)]

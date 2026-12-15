@@ -370,6 +370,7 @@ pub mod prop {
     pub struct CheckboxCheckedColor;
     pub struct SwitchOffColor;
     pub struct SwitchOnColor;
+    pub struct IconColor;
     pub struct IconPath;
     pub struct ImageCompositeMode;
 
@@ -412,6 +413,7 @@ pub mod prop {
     component_field_property!(CheckboxCheckedColor, Checkbox, checked_color, ThemedColor);
     component_field_property!(SwitchOffColor, Switch, off_color, ThemedColor);
     component_field_property!(SwitchOnColor, Switch, on_color, ThemedColor);
+    component_field_property!(IconColor, Icon, color, ThemedColor);
     component_field_property!(
         ImageCompositeMode,
         Image,
@@ -1044,6 +1046,7 @@ prop_set_commands!(
     CheckboxCheckedColor,
     SwitchOffColor,
     SwitchOnColor,
+    IconColor,
     ImageCompositeMode,
     SliderMin,
     SliderMax,
@@ -1922,6 +1925,8 @@ pub mod schema_dispatch {
         ThemedColor
     );
 
+    prop_fn!(apply_icon_color, IconColor, prop::IconColor, ThemedColor);
+
     fn apply_icon_path(
         world: &mut World,
         entity: Entity,
@@ -2025,6 +2030,7 @@ pub mod schema_dispatch {
         apply_checkbox_checked_color,
         apply_switch_off_color,
         apply_switch_on_color,
+        apply_icon_color,
         apply_icon_path,
         apply_image_composite_mode,
         apply_text_input_lines,
@@ -2124,6 +2130,7 @@ mod tests {
             CheckboxCheckedColor,
             SwitchOffColor,
             SwitchOnColor,
+            IconColor,
             IconPath,
             ImageCompositeMode,
         ];

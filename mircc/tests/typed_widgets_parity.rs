@@ -349,7 +349,7 @@ crate::dual_module!(icon_module {
                 Icon (
                     id: "toggle",
                     path: $ if state.starred() { ICON_STAR } else { ICON_HEART },
-                    color: Color::rgb(240, 180, 30),
+                    color: $ if state.starred() { Color::rgb(240, 180, 30) } else { Color::rgb(255, 45, 65) },
                     width: 20,
                     height: 20,
                 )
@@ -425,6 +425,10 @@ fn builtin_icons_and_icon_widget_match_native_pixels() {
         "toggling reactive icon changes pixels"
     );
     assert_eq!(toggled_native_px, toggled_vm_px, "toggled icon pixels");
+    let toggle = support::entity(&vm.world, "toggle");
+    assert!(
+        matches!(vm.world.get::<mirui::ui::widgets::Icon>(toggle).unwrap().color, mirui::ui::theme::ThemedColor::Raw(c) if c == mirui::types::Color::rgb(255, 45, 65))
+    );
     assert_eq!(
         dump_tree(&native.world, native_root),
         dump_tree(&vm.world, vm_root)
