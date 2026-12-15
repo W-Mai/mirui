@@ -17,6 +17,12 @@ mod bounds {
                 pub cap: i32,
                 #[allow(dead_code)]
                 pub raw: i32,
+                #[cfg(any())]
+                #[property]
+                pub hidden: i32,
+                #[cfg_attr(any(), property)]
+                #[allow(dead_code)]
+                pub not_an_input: i32,
                 #[native(skip)]
                 #[property]
                 #[allow(dead_code)]
@@ -35,12 +41,26 @@ mod bounds {
         #[mirui::component(default_style = StylePreset::EXPAND)]
         #[mirui::native(namespace="bounds",opaque,widget)]
     );
+    #[mirui::component]
+    #[mirui::native(namespace = "bounds", widget)]
+    #[derive(Default, Clone)]
+    pub struct Scale {
+        #[cfg(any())]
+        #[property]
+        pub hidden: i32,
+        #[cfg_attr(all(), property)]
+        pub level: i32,
+        #[native(skip)]
+        #[property]
+        pub native_only: i32,
+    }
+
     mirui::native_manifest! {
         pub Bounds;
         namespace = "bounds";
         version = 1;
-        types: [Meter, Dial];
-        widgets: [Meter, Dial];
+        types: [Meter, Dial, Scale];
+        widgets: [Meter, Dial, Scale];
     }
 }
 
@@ -67,7 +87,7 @@ fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
         }
     "#;
     let api = bounds::Bounds::description();
-    for widget in api.widgets {
+    for widget in &api.widgets[..2] {
         assert_eq!(
             widget.props.iter().map(|p| p.name).collect::<Vec<_>>(),
             ["level", "cap"]
@@ -116,5 +136,29 @@ fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
         }
         assert_eq!(app.world.get::<bounds::Meter>(id("c")).unwrap().level, 50);
         assert_eq!(app.world.get::<bounds::Dial>(id("d")).unwrap().level, 60);
+    }
+}
+
+#[test]
+fn ordinary_and_opaque_exports_hide_excluded_fields() {
+    let api = bounds::Bounds::description();
+    let c = Compiler::new().with_api(api);
+    let check = |node: &str| {
+        c.compile_str(&format!(
+        "use mirui::prelude::*; use bounds::{{Scale,Meter,Dial}};\n#[compose(export)] pub fn panel() {{ ui! {{ {node} }} }}"
+    ))
+    };
+    assert_eq!(api.widgets[2].props.len(), 1);
+    check("Scale(level: 3)").unwrap();
+    for node in [
+        "Scale(native_only:3)",
+        "Meter(raw:4)",
+        "Dial(internal:$ 8)",
+        "Meter(not_an_input:1)",
+    ] {
+        let Err(err) = check(node) else {
+            panic!("unexpected input {node}")
+        };
+        assert!(err.to_string().contains("2:"), "{node}: {err}");
     }
 }

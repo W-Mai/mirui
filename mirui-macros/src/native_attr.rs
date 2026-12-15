@@ -1781,7 +1781,15 @@ fn fragment(
     desc: TokenStream,
     thunks: Vec<(Ident, TokenStream)>,
 ) -> TokenStream {
-    fragment_with(marker, generics, desc_ty, desc, thunks, TokenStream::new())
+    fragment_with(
+        marker,
+        generics,
+        desc_ty,
+        desc,
+        thunks,
+        TokenStream::new(),
+        &[],
+    )
 }
 
 /// [`fragment`] with extra items in the `NativeThunks` impl.
@@ -1792,6 +1800,7 @@ fn fragment_with(
     desc: TokenStream,
     thunks: Vec<(Ident, TokenStream)>,
     extra: TokenStream,
+    presence: &[TokenStream],
 ) -> TokenStream {
     let p = p();
     let type_params: Vec<_> = generics.type_params().map(|t| t.ident.clone()).collect();
@@ -1806,12 +1815,16 @@ fn fragment_with(
         .params
         .push(syn::parse_quote!(__A: #p::NativeAbi));
     let (abi_impl, _, _) = abi_generics.split_for_impl();
-    let thunk_items = thunks
-        .iter()
-        .map(|(ident, body)| thunk_fn(ident, body.clone()));
-    let thunk_refs = thunks
-        .iter()
-        .map(|(ident, _)| quote!(Self::#ident::<__A> as #p::Thunk<__A>));
+    // Compile out a conditional operation and its table entry together.
+    let thunk_items = thunks.iter().enumerate().map(|(i, (ident, body))| {
+        let gate = presence.get(i);
+        let item = thunk_fn(ident, body.clone());
+        quote!(#gate #item)
+    });
+    let thunk_refs = thunks.iter().enumerate().map(|(i, (ident, _))| {
+        let gate = presence.get(i);
+        quote!(#gate (Self::#ident::<__A> as #p::Thunk<__A>))
+    });
     quote! {
         #[doc(hidden)]
         #[allow(non_camel_case_types)]
@@ -2535,7 +2548,8 @@ fn field_list(
         } else {
             name.clone()
         };
-        descs.push(quote!(#p::FieldDesc { name: #described, ty: #tr }));
+        let cfg = crate::function_attrs::cfg_attrs(&f.attrs);
+        descs.push(quote!(#(#cfg)* #p::FieldDesc { name: #described, ty: #tr }));
         list.push((name, f.ty.clone(), access));
     }
     Ok((shape, quote!(&[#(#descs),*]), list))
@@ -2802,17 +2816,28 @@ pub(crate) fn expand_type(
                     .fields
                     .iter()
                     .zip(&list)
-                    .filter(|(field, _)| !is_private_field(field))
+                    .filter(|(field, _)| exported_input(field).unwrap_or(false))
                     .map(|(_, info)| info.clone())
                     .collect();
                 accessors = field_accessors(ident, &public, quote!(#p::Receiver::Value))?;
             } else {
                 kind = quote!(#p::TypeKind::Struct { shape: #shape, fields: #fields_desc });
-                let tys: Vec<_> = list.iter().map(|(_, t, _)| t.clone()).collect();
-                slots_expr = quote!(#p::__private::sum_slots(&[#(<#tys as #p::ApiType>::SLOTS),*]));
-                let reads = list.iter().map(|(_, t, access)| {
+                let presence: Vec<_> = s
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let cfg = crate::function_attrs::cfg_attrs(&field.attrs);
+                        quote!(#(#cfg)*)
+                    })
+                    .collect();
+                let slots = list
+                    .iter()
+                    .zip(&presence)
+                    .map(|((_, t, _), gate)| quote!(#gate <#t as #p::ApiType>::SLOTS));
+                slots_expr = quote!(#p::__private::sum_slots(&[#(#slots),*]));
+                let reads = list.iter().zip(&presence).map(|((_, t, access),gate)| {
                     quote! {
-                        #access: {
+                        #gate #access: {
                             let v = <#t as #p::ApiValue>::read::<__A>(
                                 __cx, &__slots[__at..__at + <#t as #p::ApiType>::SLOTS], __base + __at)?;
                             __at += <#t as #p::ApiType>::SLOTS;
@@ -2820,11 +2845,13 @@ pub(crate) fn expand_type(
                         }
                     }
                 });
-                let writes = list.iter().map(|(_, t, access)| {
+                let writes = list.iter().zip(&presence).map(|((_, t, access),gate)| {
                     quote! {
-                        <#t as #p::ApiValue>::write::<__A>(
-                            self.#access, __cx, &mut __out[__at..__at + <#t as #p::ApiType>::SLOTS])?;
-                        __at += <#t as #p::ApiType>::SLOTS;
+                        #gate {
+                            <#t as #p::ApiValue>::write::<__A>(
+                                self.#access, __cx, &mut __out[__at..__at + <#t as #p::ApiType>::SLOTS])?;
+                            __at += <#t as #p::ApiType>::SLOTS;
+                        }
                     }
                 });
                 let construct = match &s.fields {
@@ -3664,6 +3691,7 @@ fn widget_fragment(
     let p = p();
     let mut props = Vec::new();
     let mut thunks = Vec::new();
+    let mut presence = Vec::new();
     let can_spawn = builtin.is_none_or(|d| d.required_input().is_none());
     let can_insert = builtin.is_none();
     let style = if let Some(d) = builtin {
@@ -3698,7 +3726,12 @@ fn widget_fragment(
         props.extend(descs);
         thunks.extend(markers);
     }
+    if !fields.is_empty() {
+        presence.resize(thunks.len(), TokenStream::new());
+    }
     for input in fields {
+        let gate = &input.presence;
+        presence.push(gate.clone());
         let access = &input.name;
         let fname = access.to_string();
         let field_ty = &input.ty;
@@ -3709,7 +3742,7 @@ fn widget_fragment(
             _ => field_ty,
         };
         let tr = ty_ref(ty)?;
-        props.push(quote!(#p::PropDesc {
+        props.push(quote!(#gate #p::PropDesc {
             name: #fname,
             ty: #tr,
             reactive: true,
@@ -3810,7 +3843,7 @@ fn widget_fragment(
             }));
     }
     let marker = format_ident!("__native_widget_{}", ident);
-    Ok(fragment(
+    Ok(fragment_with(
         &marker,
         &syn::Generics::default(),
         quote!(#p::WidgetDesc),
@@ -3820,6 +3853,8 @@ fn widget_fragment(
             props: &[#(#props),*],
         }),
         thunks,
+        TokenStream::new(),
+        &presence,
     ))
 }
 
@@ -4018,6 +4053,7 @@ fn component_fragment(
         }),
         thunks,
         extra,
+        &[],
     );
     Ok(fragment)
 }

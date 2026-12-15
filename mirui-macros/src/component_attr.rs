@@ -20,6 +20,7 @@ pub(crate) struct WidgetInput {
     pub ty: Type,
     pub index: usize,
     pub form: FieldForm,
+    pub presence: TokenStream,
 }
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
@@ -52,38 +53,12 @@ pub(crate) fn expand_item(
                         }
                         let exported =
                             native.is_some() && crate::native_attr::exported_input(field)?;
-                        let mut input =
-                            miril::component::forwarded_type(&field.ty).map(FieldForm::Forward);
                         properties.extend(lower_property(
                             field,
                             Some(index),
                             &members,
-                            &mut input,
+                            exported.then_some(&mut inputs),
                         )?);
-                        if input.is_some() {
-                            let name = field.ident.as_ref().unwrap();
-                            miril::component::check_input_name(name)?;
-                            if matches!(&input, Some(FieldForm::Forward(_))) {
-                                let marker = quote::format_ident!("__mirui_property_{name}");
-                                let cfg = cfg_attrs(&field.attrs);
-                                let vis = &field.vis;
-                                properties.push(quote!{
-                                    #(#cfg)*
-                                    #[doc(hidden)]
-                                    #vis fn #marker(&self) -> ::mirui::__macro_support::ForwardProp {
-                                        ::mirui::__macro_support::ForwardProp
-                                    }
-                                });
-                            }
-                        }
-                        if exported && let Some(form) = input {
-                            inputs.push(WidgetInput {
-                                name: field.ident.clone().unwrap(),
-                                ty: field.ty.clone(),
-                                index,
-                                form,
-                            });
-                        }
                     }
 
                     if model_fields.is_empty() {
@@ -147,7 +122,7 @@ pub(crate) fn expand_item(
                 }
                 fields => {
                     for field in fields.iter_mut() {
-                        lower_property(field, None, &[], &mut None)?;
+                        lower_property(field, None, &[], None)?;
                     }
                     reject_model_roles(
                         fields,
@@ -171,7 +146,7 @@ pub(crate) fn expand_item(
                     ));
                 }
                 for field in variant.fields.iter_mut() {
-                    lower_property(field, None, &[], &mut None)?;
+                    lower_property(field, None, &[], None)?;
                 }
                 reject_model_roles(
                     &variant.fields,
@@ -323,12 +298,41 @@ fn lower_property(
     field: &mut Field,
     index: Option<usize>,
     members: &[Member],
-    input: &mut Option<FieldForm>,
+    mut inputs: Option<&mut Vec<WidgetInput>>,
 ) -> syn::Result<Vec<TokenStream>> {
     let declarations =
         take_conditional_helpers(&mut field.attrs, &|meta| meta.path().is_ident("property"))?;
     let cfg = cfg_attrs(&field.attrs);
     let mut methods = Vec::new();
+    if let (Some(index), Some(value)) = (index, miril::component::forwarded_type(&field.ty)) {
+        let name = field.ident.as_ref().expect("named component field");
+        miril::component::check_input_name(name)?;
+        if let Some((meta, _)) = declarations.first() {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "a forwarded Prop already defines this input",
+            ));
+        }
+        let marker = quote::format_ident!("__mirui_property_{name}");
+        let vis = &field.vis;
+        methods.push(quote! {
+            #(#cfg)*
+            #[doc(hidden)]
+            #vis fn #marker(&self) -> ::mirui::__macro_support::ForwardProp {
+                ::mirui::__macro_support::ForwardProp
+            }
+        });
+        if let Some(inputs) = inputs {
+            inputs.push(WidgetInput {
+                name: name.clone(),
+                ty: field.ty.clone(),
+                index,
+                form: FieldForm::Forward(value),
+                presence: quote!(#(#cfg)*),
+            });
+        }
+        return Ok(methods);
+    }
     let mut conditions_seen = Vec::<String>::new();
     for (meta, conditions) in declarations {
         let Some(index) = index else {
@@ -361,21 +365,21 @@ fn lower_property(
             ));
         }
         let change = property.change();
-        if matches!(input, Some(FieldForm::Forward(_))) {
-            return Err(syn::Error::new_spanned(
-                name,
-                "a forwarded Prop already defines this input",
-            ));
-        }
-        let marker_value = if change.is_none() {
-            property
+        miril::component::check_input_name(name)?;
+        if let Some(inputs) = inputs.as_deref_mut() {
+            let marker_value = property
                 .kind
                 .as_ref()
-                .map(|t| syn::parse_quote!(<#t as ::mirui::ui::property::Property>::Value))
-        } else {
-            None
-        };
-        *input = Some(FieldForm::Declared(marker_value));
+                .filter(|_| change.is_none())
+                .map(|t| syn::parse_quote!(<#t as ::mirui::ui::property::Property>::Value));
+            inputs.push(WidgetInput {
+                name: name.clone(),
+                ty: field.ty.clone(),
+                index,
+                form: FieldForm::Declared(marker_value),
+                presence: quote!(#(#cfg)* #condition),
+            });
+        }
         let (descriptor, value) = if let Some(slot) = members.iter().position(|m| m.name == *name) {
             let ty = &field.ty;
             let i = syn::Index::from(slot);
