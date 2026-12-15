@@ -85,9 +85,14 @@ pub(crate) fn bind_property<P: Property>(
     read: impl Fn() -> P::Value + 'static,
 ) {
     crate::core::reactive::with_world_scope(world, || {
-        crate::core::reactive::effect_with_widget(entity, move || {
-            super::property::apply::<P>(entity, read());
-        });
+        let mounted = core::cell::Cell::new(false);
+        super::bindings::effect_with_role(
+            entity,
+            crate::core::reactive::BindingRole::Display,
+            move || {
+                super::property::apply_binding::<P>(entity, read(), &mounted, false);
+            },
+        );
     });
 }
 

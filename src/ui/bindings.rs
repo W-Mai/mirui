@@ -51,6 +51,7 @@ pub fn flush_signal_dirty(world: &mut World) {
             world.insert(entity, VisualDirty::New);
         },
     );
+    super::property::constraints::flush_properties(world);
 }
 
 /// An effect owned by the runtime and tied to a widget entity: it re-runs on

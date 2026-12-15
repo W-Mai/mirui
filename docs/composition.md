@@ -354,6 +354,31 @@ app.with_widget(paint_counter::view());
 - A custom widget can also expose a reactive attribute on a component field with `#[property(P)]` where `P: Property`.
 - An empty `#[view]` body (such as `TabPages` or `LazyList`) registers attachment, observation, and systems without a paint callback.
 
+### Constrained properties {#constrained-properties}
+
+Write the complete constraint call on the target field. The target name passes the requested value. Other arguments read direct properties of the same component. Initial bindings and each reactive refresh commit together, independent of declaration order.
+
+```rust
+#[derive(Default)]
+#[component]
+struct Gauge {
+    #[property]
+    cap: u8,
+    #[property(constrain = Self::limit(level, cap))]
+    level: u8,
+}
+
+impl Gauge {
+    fn limit(requested: u8, cap: u8) -> u8 {
+        requested.min(cap)
+    }
+}
+```
+
+When the binding requests 80 and the cap changes from 100 to 50 and back to 100, the displayed level goes from 80 to 50 and back to 80. A static initial level stays at 50. An explicit write to the target takes precedence until its binding publishes again.
+
+Participating fields must implement `Copy` and `PartialEq`. Keep the function pure and use only field names as arguments. Write expressions in the function body. Use `#[property(layout, constrain = Self::limit(level, cap))]` for a change that affects layout. A custom `Property` owns its writes and cannot serve as a constraint input.
+
 ---
 
 ## Reusable Niches (`ui!(compose Name)`) {#reusable-niches}

@@ -1,3 +1,5 @@
+pub(crate) mod constraints;
+
 use crate::ecs::{Entity, World};
 
 extern crate alloc;
@@ -19,6 +21,11 @@ pub trait Property: Sized + 'static {
     fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange;
 
     #[doc(hidden)]
+    fn apply_once(world: &mut World, entity: Entity, value: Self::Value) {
+        Self::apply_binding(world, entity, value, true);
+    }
+
+    #[doc(hidden)]
     fn apply_binding(world: &mut World, entity: Entity, value: Self::Value, _initial: bool) {
         apply_to_world::<Self>(world, entity, value);
     }
@@ -35,7 +42,8 @@ pub enum PropertyChange {
 }
 
 impl PropertyChange {
-    pub(crate) const fn merge(self, other: Self) -> Self {
+    #[doc(hidden)]
+    pub const fn merge(self, other: Self) -> Self {
         match (self, other) {
             (Self::Layout, _) | (_, Self::Layout) => Self::Layout,
             (Self::Transform, _) | (_, Self::Transform) => Self::Transform,
@@ -125,10 +133,15 @@ pub fn apply_binding<P: Property>(
     entity: Entity,
     value: P::Value,
     mounted: &core::cell::Cell<bool>,
+    once: bool,
 ) {
     crate::core::reactive::with_world(|world| {
         if world.is_alive(entity) && world.has::<crate::ui::Widget>(entity) {
-            P::apply_binding(world, entity, value, !mounted.replace(true));
+            if once {
+                P::apply_once(world, entity, value);
+            } else {
+                P::apply_binding(world, entity, value, !mounted.replace(true));
+            }
         }
     });
 }
@@ -402,65 +415,42 @@ pub mod prop {
     );
 
     /// Keeps `selected` inside the new tab range.
-    impl Property for TabBarCount {
-        type Value = u8;
-
-        fn apply(world: &mut World, entity: Entity, count: u8) -> PropertyChange {
-            let Some(tabs) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
-                return PropertyChange::Unchanged;
-            };
-            let selected = tabs.selected.min(count.saturating_sub(1));
-            if tabs.count == count && tabs.selected == selected {
-                return PropertyChange::Unchanged;
-            }
-            tabs.count = count;
-            tabs.selected = selected;
-            PropertyChange::Visual
-        }
-    }
-
-    impl Property for TabBarSelected {
-        type Value = u8;
-
-        fn apply(world: &mut World, entity: Entity, value: u8) -> PropertyChange {
-            let Some(tabs) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
-                return PropertyChange::Unchanged;
-            };
-            let selected = value.min(tabs.count.saturating_sub(1));
-            if tabs.selected == selected {
-                return PropertyChange::Unchanged;
-            }
-            tabs.selected = selected;
-            PropertyChange::Visual
-        }
-    }
-
-    macro_rules! slider_bound_property {
-        ($name:ident, $field:ident, $other:ident) => {
-            /// Keeps `value` inside the new range.
+    // Use the component's generated field for every entry point, including
+    // typed commands and VM calls through the built-in property markers.
+    macro_rules! constrained_property {
+        ($name:ident, $ty:ty, $component:ident, $field:ident) => {
             impl Property for $name {
-                type Value = Fixed;
-
-                fn apply(world: &mut World, entity: Entity, bound: Fixed) -> PropertyChange {
-                    let Some(slider) = world.get_mut::<crate::ui::widgets::Slider>(entity) else {
+                type Value = $ty;
+                fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+                    let Some(component) = world.get::<crate::ui::widgets::$component>(entity)
+                    else {
                         return PropertyChange::Unchanged;
                     };
-                    let value = slider
-                        .value
-                        .clamp(bound.min(slider.$other), bound.max(slider.$other));
-                    if slider.$field == bound && slider.value == value {
-                        return PropertyChange::Unchanged;
+                    component.$field().set(world, entity, value)
+                }
+                fn apply_once(world: &mut World, entity: Entity, value: Self::Value) {
+                    if let Some(component) = world.get::<crate::ui::widgets::$component>(entity) {
+                        component.$field().stage(world, entity, value, false);
                     }
-                    slider.$field = bound;
-                    slider.value = value;
-                    PropertyChange::Visual
+                }
+                fn apply_binding(
+                    world: &mut World,
+                    entity: Entity,
+                    value: Self::Value,
+                    _initial: bool,
+                ) {
+                    if let Some(component) = world.get::<crate::ui::widgets::$component>(entity) {
+                        component.$field().stage(world, entity, value, true);
+                    }
                 }
             }
         };
     }
-
-    slider_bound_property!(SliderMin, min, max);
-    slider_bound_property!(SliderMax, max, min);
+    constrained_property!(TabBarCount, u8, TabBar, __mirui_property_count);
+    constrained_property!(TabBarSelected, u8, TabBar, __mirui_property_selected);
+    constrained_property!(SliderMin, Fixed, Slider, __mirui_property_min);
+    constrained_property!(SliderMax, Fixed, Slider, __mirui_property_max);
+    constrained_property!(SliderValue, Fixed, Slider, __mirui_property_value);
 
     impl Property for IconPath {
         type Value = crate::render::path::Path;
@@ -790,17 +780,6 @@ pub mod prop {
             }
             progress.value = value;
             PropertyChange::Visual
-        }
-    }
-
-    impl Property for SliderValue {
-        type Value = crate::types::Fixed;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            let Some(slider) = world.get_mut::<crate::ui::widgets::Slider>(entity) else {
-                return PropertyChange::Unchanged;
-            };
-            slider.update_value(value)
         }
     }
 

@@ -67,6 +67,11 @@ pub fn __style_fields(_input: TokenStream) -> TokenStream {
 ///
 /// `#[depends_on(T)]` on an `Entity` or `Option<Entity>` field requests that source's current output. On the component type it refers to the owner. Type-level `#[retain_previous(T)]` requests owner history. Declarations activate when a View filtered by this component is registered; ordinary fields and component instances retain their authored types.
 ///
+/// `#[property(constrain = Self::limit(value, max))]` on `value` passes
+/// its requested value and the current `max` to a pure function returning
+/// the effective value. Each argument names a direct property of this
+/// component. The fields must implement `Copy` and `PartialEq`.
+///
 /// On a named custom component field, `#[property(P)]` binds a reactive `field: ${ expression }` through the declared [`Property`](https://docs.rs/mirui/latest/mirui/ui/property/trait.Property.html). The getter's result converts to `P::Value`. The display binding starts after View attachment, pauses in inactive branches, and is retired with the widget. Static field values initialize the component directly.
 #[proc_macro_attribute]
 pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {

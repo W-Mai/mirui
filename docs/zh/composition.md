@@ -354,6 +354,31 @@ app.with_widget(paint_counter::view());
 - 自定义控件还可以在组件字段上标注 `#[property(P)]`（其中 `P: Property`），使其在 `ui!` 中直接支持 `$` 响应式属性绑定。
 - 空函数体的 `#[view]`（如 `TabPages` 或 `LazyList`）只注册挂载钩子、观察与系统，不注册绘制回调。
 
+### 关联属性 {#constrained-properties}
+
+在目标字段上写出约束函数的完整调用。目标字段名传入请求值，其他参数取同一组件的直接属性。框架在一次初始绑定或响应式刷新结束时统一计算有效值，书写顺序不影响结果。
+
+```rust
+#[derive(Default)]
+#[component]
+struct Gauge {
+    #[property]
+    cap: u8,
+    #[property(constrain = Self::limit(level, cap))]
+    level: u8,
+}
+
+impl Gauge {
+    fn limit(requested: u8, cap: u8) -> u8 {
+        requested.min(cap)
+    }
+}
+```
+
+例如绑定请求 80，上限从 100 降至 50 再恢复到 100，显示值依次为 80、50、80。仅提供静态初值时，最后仍为 50。对目标字段显式赋值后，以新值为准，直到该绑定再次发布。
+
+参与计算的字段需支持复制和相等比较。约束函数只计算返回值。参数仅接受字段名，计算表达式写在函数体中。可用 `#[property(layout, constrain = Self::limit(level, cap))]` 指定布局失效。自定义 `Property` 自行控制写入，不能用作约束输入。
+
 ---
 
 ## 可复用插槽组件 (`ui!(compose Name)`) {#reusable-niches}

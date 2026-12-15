@@ -119,6 +119,7 @@ impl<'w> UiScope<'w> {
         R::complete(self.world, entity);
         super::construction::finish_widget_static(self.world, self.parent, entity);
         properties.install(self.world, entity);
+        super::property::constraints::finish_properties(self.world, entity);
         events.install(self.world, entity);
         entity
     }

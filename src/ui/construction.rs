@@ -21,6 +21,10 @@ impl ComponentRequirements<'_> {
         }
     }
 
+    pub fn constrain<C: super::property::constraints::Constrained>(&mut self) {
+        super::property::constraints::initialize::<C>(self.world, self.entity);
+    }
+
     pub fn ensure<C: Component + Default>(&mut self) {
         // Existing data may have been supplied through a raw ECS insert.
         // Select its behavior too, but never replay its dependencies.
@@ -386,7 +390,7 @@ impl<C: crate::ecs::Component, V: crate::anim::Animatable> AnimatedFieldProperty
     }
 }
 
-fn prepare_direct_field<V: 'static>(
+pub(super) fn prepare_direct_field<V: 'static>(
     once: bool,
     read: impl Fn() -> V + 'static,
     apply: impl Fn(&mut World, Entity, V) + 'static,

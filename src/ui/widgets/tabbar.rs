@@ -32,11 +32,19 @@ impl crate::ecs::Component for TabBarPrev {}
 #[mirui::native(component)]
 #[derive(Clone, Copy)]
 pub struct TabBar {
+    #[property(constrain = Self::clamp_index(selected, count))]
     pub selected: u8,
+    #[property]
     pub count: u8,
     pub indicator_offset: Fixed,
     pub indicator_color: ThemedColor,
     pub indicator_height: Fixed,
+}
+
+impl TabBar {
+    fn clamp_index(selected: u8, count: u8) -> u8 {
+        selected.min(count.saturating_sub(1))
+    }
 }
 
 #[mirui::native]
@@ -94,9 +102,7 @@ impl<P, B> TabBarBuilder<P, B> {
 
     /// Initially selected tab, clamped to the tab count.
     pub fn selected(mut self, index: u8) -> Self {
-        let index = index.min(self.tab_bar.count.saturating_sub(1));
         self.tab_bar.selected = index;
-        self.tab_bar.indicator_offset = Fixed::from_int(i32::from(index));
         self
     }
 

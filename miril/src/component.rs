@@ -2,6 +2,8 @@
 
 use proc_macro2::TokenStream;
 
+pub mod constraint;
+
 /// Parse the direct same-entity dependencies on the declaration. Both
 /// front ends subsequently check the resolved identities of these types.
 pub fn requirements(

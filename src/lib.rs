@@ -198,6 +198,10 @@ pub mod __macro_support {
         ForwardProp, KeepField, apply_component_field, component_event, component_type,
         init_scroll_container,
     };
+    pub use crate::ui::property::constraints::{
+        Constrained, ConstrainedField, Request, finish_properties, finish_since,
+        property_checkpoint,
+    };
     pub use crate::ui::widgets::page_view::{
         PageWidget, insert_page_widget, set_page_of, set_transition_of,
     };

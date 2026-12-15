@@ -2,6 +2,7 @@ use crate::function_attrs::cfg_attrs;
 use miril::binding::{
     BindingCardinality, BindingSource, BindingSpec, COMPONENT_FIELD_ROLES, ModelSource, RoleKind,
 };
+use miril::component::constraint::{self, Member};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use syn::visit::Visit;
@@ -15,13 +16,15 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     let greedy_viewport = take_greedy_viewport(&mut item)?;
     let dependencies = lower_output_dependencies(&mut item)?;
     let mut properties = Vec::new();
+    let mut members = Vec::new();
     let (name, generics, clone_impl) = match &mut item {
         Item::Struct(item) => {
             let clone_impl = match &mut item.fields {
                 Fields::Named(fields) => {
+                    members = constraint::members(fields)?;
                     let mut model_fields = Vec::new();
                     for (index, field) in fields.named.iter_mut().enumerate() {
-                        properties.extend(lower_property(field, Some(index))?);
+                        properties.extend(lower_property(field, Some(index), &members)?);
                         if lower_model_field(field, &mut item.generics)? {
                             model_fields.push(field.ident.clone().expect("named field"));
                         }
@@ -88,7 +91,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                 }
                 fields => {
                     for field in fields.iter_mut() {
-                        lower_property(field, None)?;
+                        lower_property(field, None, &[])?;
                     }
                     reject_model_roles(
                         fields,
@@ -112,7 +115,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                     ));
                 }
                 for field in variant.fields.iter_mut() {
-                    lower_property(field, None)?;
+                    lower_property(field, None, &[])?;
                 }
                 reject_model_roles(
                     &variant.fields,
@@ -144,7 +147,16 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
             }
         }
     });
-    let marker = marker_impl(&name, &generics, &dependencies, greedy_viewport, &required);
+    let constraints =
+        constraint_impl(&name, &generics, &members).map(|tokens| quote!(#(#conditional)* #tokens));
+    let marker = marker_impl(
+        &name,
+        &generics,
+        &dependencies,
+        greedy_viewport,
+        &required,
+        !members.is_empty(),
+    );
     let clone_impl = clone_impl.map(|clone_impl| quote!(#(#conditional)* #clone_impl));
     Ok(quote! {
         #item
@@ -152,10 +164,84 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
         #marker
         #clone_impl
         #property_impl
+        #constraints
     })
 }
 
-fn lower_property(field: &mut Field, index: Option<usize>) -> syn::Result<Vec<TokenStream>> {
+fn constraint_impl(
+    name: &syn::Ident,
+    generics: &Generics,
+    members: &[Member],
+) -> Option<TokenStream> {
+    if members.is_empty() {
+        return None;
+    }
+    let mut types = Vec::new();
+    let mut empty = Vec::new();
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    let request = quote!(::mirui::__macro_support::Request);
+    let change = quote!(::mirui::ui::property::PropertyChange);
+    for (slot, member) in members.iter().enumerate() {
+        let i = syn::Index::from(slot);
+        let field = &member.name;
+        let ty = &member.ty;
+        let kind = syn::Ident::new(member.change, field.span());
+        let assign = quote! {
+            if self.#field != next {
+                self.#field = next;
+                change = change.merge(#change::#kind);
+            }
+        };
+        if let Some(call) = &member.constraint {
+            types.push(quote!(#request<#ty>));
+            empty.push(quote!(#request::Current));
+            let function = &call.function;
+            let args = call.arguments.iter().map(|arg| {
+                if arg == field {
+                    quote!(requested)
+                } else {
+                    quote!(self.#arg)
+                }
+            });
+            outputs.push(quote! {
+                {
+                    let requested = inputs.#i.take(self.#field);
+                    let next = #function(#(#args),*);
+                    if mounting && self.#field != next {
+                        inputs.#i = #request::Once(requested);
+                    }
+                    #assign
+                }
+            });
+        } else {
+            types.push(quote!(::core::option::Option<#ty>));
+            empty.push(quote!(::core::option::Option::None));
+            inputs.push(
+                quote! { if let ::core::option::Option::Some(next) = inputs.#i.take() { #assign } },
+            );
+        }
+    }
+    let (ig, tg, wc) = generics.split_for_impl();
+    Some(quote! {
+        impl #ig ::mirui::__macro_support::Constrained for #name #tg #wc {
+            type Inputs = (#(#types,)*);
+            const EMPTY: Self::Inputs = (#(#empty,)*);
+            fn reconcile(&mut self, inputs: &mut Self::Inputs, mounting: bool) -> #change {
+                let mut change = #change::Unchanged;
+                #(#inputs)*
+                #(#outputs)*
+                change
+            }
+        }
+    })
+}
+
+fn lower_property(
+    field: &mut Field,
+    index: Option<usize>,
+    members: &[Member],
+) -> syn::Result<Vec<TokenStream>> {
     let declarations =
         take_conditional_helpers(&mut field.attrs, &|meta| meta.path().is_ident("property"))?;
     let cfg = cfg_attrs(&field.attrs);
@@ -180,29 +266,38 @@ fn lower_property(field: &mut Field, index: Option<usize>) -> syn::Result<Vec<To
         let name = field.ident.as_ref().expect("named component field");
         let marker = quote::format_ident!("__mirui_property_{name}");
         let vis = &field.vis;
-        let property = match &meta {
-            Meta::Path(_) => None,
-            Meta::List(list) => Some(list.parse_args::<Type>()?),
-            Meta::NameValue(_) => {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "expected `#[property]` or `#[property(...)]`",
-                ));
-            }
-        };
-        let change = match &property {
-            None => Some("Visual"),
-            Some(Type::Path(ty)) if ty.qself.is_none() => {
-                match ty.path.get_ident().map(ToString::to_string).as_deref() {
-                    Some("visual") => Some("Visual"),
-                    Some("layout") => Some("Layout"),
-                    Some("transform") => Some("Transform"),
-                    _ => None,
+        let property = constraint::Property::parse_meta(&meta)?;
+        if property.constraint.is_some()
+            && !members
+                .iter()
+                .any(|m| m.name == *name && m.constraint.is_some())
+        {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "declare the constraint on an unconditional property",
+            ));
+        }
+        let change = property.change();
+        let (descriptor, value) = if let Some(slot) = members.iter().position(|m| m.name == *name) {
+            let ty = &field.ty;
+            let i = syn::Index::from(slot);
+            let assignment = if members[slot].constraint.is_some() {
+                quote! {
+                    if bound { ::mirui::__macro_support::Request::Bound(value) }
+                    else { ::mirui::__macro_support::Request::Once(value) }
                 }
-            }
-            _ => None,
-        };
-        let (descriptor, value) = if let Some(change) = change {
+            } else {
+                quote!(::core::option::Option::Some(value))
+            };
+            let field = quote!(::mirui::__macro_support::ConstrainedField);
+            (
+                quote!(#field<Self, #ty>),
+                quote!(#field::<Self, #ty>::new(|inputs, value, bound| {
+                    let _ = bound;
+                    inputs.#i = #assignment;
+                })),
+            )
+        } else if let Some(change) = change {
             let slot = u16::try_from(index).map_err(|_| {
                 syn::Error::new_spanned(name, "component property slot exceeds u16")
             })?;
@@ -218,7 +313,7 @@ fn lower_property(field: &mut Field, index: Option<usize>) -> syn::Result<Vec<To
                 )),
             )
         } else {
-            let property = property.expect("explicit property type");
+            let property = property.kind.expect("explicit property type");
             (
                 quote!(::mirui::__macro_support::FieldProperty<#property>),
                 quote!(::mirui::__macro_support::FieldProperty::MARKER),
@@ -574,6 +669,7 @@ fn marker_impl(
     dependencies: &[TokenStream],
     greedy_viewport: bool,
     required: &[Type],
+    constrained: bool,
 ) -> TokenStream {
     let (_, type_generics, _) = generics.split_for_impl();
     let mut component_generics = generics.clone();
@@ -582,10 +678,11 @@ fn marker_impl(
         .predicates
         .push(syn::parse_quote!(#name #type_generics: 'static));
     let (impl_generics, _, where_clause) = component_generics.split_for_impl();
-    let requirements = (!required.is_empty()).then(|| {
+    let requirements = (constrained || !required.is_empty()).then(|| {
+        let initialize = constrained.then(|| quote!(__requirements.constrain::<Self>();));
         // Rust resolves type aliases and qualified paths. For generic
         // parameters the equality may only become known at instantiation.
-        let check = if generics.params.is_empty() {
+        let check = if required.is_empty() {TokenStream::new()} else if generics.params.is_empty() {
             let declarations = required.iter().map(|ty| quote_spanned!(ty.span()=> impl DistinctRequirement for #ty {}));
             quote! {
                 #[allow(dead_code)]
@@ -608,7 +705,7 @@ fn marker_impl(
         });
         quote! {
             const REQUIREMENTS: ::core::option::Option<fn(&mut ::mirui::__macro_support::ComponentRequirements<'_>)> =
-                ::core::option::Option::Some(|__requirements| { #check #(#ensure)* });
+                ::core::option::Option::Some(|__requirements| { #check #(#ensure)* #initialize });
         }
     });
     let greedy = greedy_viewport.then(|| {

@@ -3323,12 +3323,14 @@ impl VmRuntime {
         args: &[Val],
         next_sibling: Option<Entity>,
     ) -> Result<(MountId, Entity), VmError> {
+        let start = mirui::__macro_support::property_checkpoint(world);
         let res = Self::with_runtime_checked(world, |rt, world| {
             rt.mount_inner(world, parent, module_id, compose_name, args, next_sibling)
         });
         if res.is_ok() {
             install_pending_effects(world);
         }
+        mirui::__macro_support::finish_since(world, start);
         res
     }
 

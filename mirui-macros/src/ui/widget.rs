@@ -465,10 +465,13 @@ impl MiruiRune {
                 }
             } else {
                 let value = quote! { ::core::convert::Into::into(__v) };
+                let single = once
+                    .as_ref()
+                    .map_or_else(|| quote!(false), |flag| quote!(#flag));
                 quote! {
                     let __v = #expr;
                     mirui::ui::property::apply_binding::<mirui::ui::property::prop::#property>(
-                        #var, #value, &#mounted,
+                        #var, #value, &#mounted, #single,
                     );
                 }
             };
@@ -550,6 +553,8 @@ impl MiruiRune {
         for install in &cmd.field_bindings {
             tokens.extend(quote! { #install(#world, #var); });
         }
+
+        tokens.extend(quote! { ::mirui::__macro_support::finish_properties(#world, #var); });
 
         if !cmd.layout_binds.is_empty() {
             let mut dependencies = Vec::new();

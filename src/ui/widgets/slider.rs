@@ -18,12 +18,21 @@ crate::input::event::contract::widget_events! {
 #[crate::component]
 #[derive(Clone)]
 pub struct Slider {
+    #[property(constrain = Self::clamp_value(value, min, max))]
     pub value: Fixed,
+    #[property]
     pub min: Fixed,
+    #[property]
     pub max: Fixed,
     pub track_color: ThemedColor,
     pub fill_color: ThemedColor,
     pub thumb_color: ThemedColor,
+}
+
+impl Slider {
+    fn clamp_value(value: Fixed, min: Fixed, max: Fixed) -> Fixed {
+        value.clamp(min.min(max), min.max(max))
+    }
 }
 
 #[mirui::native]
@@ -81,9 +90,7 @@ impl Slider {
 
     pub(crate) fn update_value(&mut self, value: Fixed) -> PropertyChange {
         let old = self.value;
-        let lower = self.min.min(self.max);
-        let upper = self.min.max(self.max);
-        let new = value.clamp(lower, upper);
+        let new = Self::clamp_value(value, self.min, self.max);
         if old == new {
             PropertyChange::Unchanged
         } else {
@@ -116,9 +123,9 @@ impl<P, B> SliderBuilder<P, B> {
         self
     }
 
-    /// Clamped to the builder's range.
+    /// Applied with the final range when the slider is mounted.
     pub fn value(mut self, value: impl Into<Fixed>) -> Self {
-        self.slider.update_value(value.into());
+        self.slider.value = value.into();
         self
     }
 
