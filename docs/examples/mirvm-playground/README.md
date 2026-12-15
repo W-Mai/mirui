@@ -1,0 +1,38 @@
+# Playground examples
+
+## Pace
+
+Open `lib.rs` to use the running watch. The preview follows the selected file.
+In `activity.rs`, switch between the history and a single session. In
+`controls.rs`, press, drag away from and release the run button. Open
+`mini.rs` to see the same run on a 128 × 128 display.
+
+The page previews reuse the `WATCH_FACE` and `PAGE` styles. They compose
+the selected page directly so inspecting a detail does not navigate the
+full watch. The clock and goal live in `session.rs`. The dashboard and
+compact display share that model.
+
+The tests next to the Rust code run natively. From the workspace root, run
+
+```sh
+cargo test -p mirui-mirvm-playground --test pace
+cargo test -p mirui-mirvm-playground --lib tests::pace
+```
+
+The first command tests the watch logic. The second compiles the project
+in the VM and exercises navigation, input, animation and per-file previews
+with the MCU runtime limits.
+
+## Formatting
+
+Use **Format ui!** in the editor status bar to format the active Rust file.
+Press **Control + Shift + F** on macOS or **Alt + Shift + F** elsewhere.
+One undo restores the previous text. Blocks containing comments, multiline
+literals or unfinished syntax are preserved.
+
+For files on disk, run Rust formatting first, followed by DSL formatting.
+
+```sh
+rustfmt --edition 2024 docs/examples/mirvm-playground/src/presets/pace/lib.rs
+cargo run -p mircc -- fmt docs/examples/mirvm-playground/src/presets/pace/*.rs
+```

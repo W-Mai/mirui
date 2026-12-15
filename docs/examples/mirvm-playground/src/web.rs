@@ -25,6 +25,11 @@ pub struct MirvmPlayground {
 
 #[wasm_bindgen]
 impl MirvmPlayground {
+    /// Format a Rust buffer independently of the mounted module and preview.
+    pub fn format_ui_macros(source: &str) -> String {
+        mircc::format_ui_macros(source)
+    }
+
     #[wasm_bindgen(constructor)]
     pub fn new(canvas: HtmlCanvasElement, dark: bool) -> Result<Self, JsError> {
         let surface = WebCanvasSurface::new(canvas);

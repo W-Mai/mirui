@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { history, redo, undo } from '@codemirror/commands';
 import {
   analyzeMirvmScope,
   applyMirvmClosingBracket,
@@ -17,6 +18,7 @@ import {
   extractLocalEnums,
   extractModelFieldTypes,
   findSourceLineForWidget,
+  formatMirvmSource,
   scanSourceColorTokens,
 } from '../.vitepress/theme/mirvm-cm.js';
 import {
@@ -590,4 +592,32 @@ test('mirvm-studio manages multi-project localStorage drafts, forks, starters, a
   expect(clamped.split).toBe(72);
   expect(clamped.inspectorWidth).toBe(240);
   expect(clamped.studioDock).toBeUndefined();
+});
+
+test('format maps the selected identifier through multiple edits as one undo step', () => {
+  const raw = 'let title = "海🌊";\nui!{Text(title)}\nui!{View()}';
+  const formatted = 'let title = "海🌊";\nui! {\n    Text (title)\n}\nui! {\n    View ()\n}';
+  const anchor = raw.lastIndexOf('title');
+  let state = EditorState.create({
+    doc: raw, selection: { anchor, head: anchor + 5 }, extensions: [history()],
+  });
+  const editor = {
+    get state() { return state; },
+    dispatch: transaction => { state = state.update(transaction).state; },
+  };
+  expect(formatMirvmSource(editor, () => formatted)).toBe(true);
+  expect(state.doc.toString()).toBe(formatted);
+  const { from, to } = state.selection.main;
+  expect(state.sliceDoc(from, to)).toBe('title');
+  expect(formatMirvmSource(editor, source => source)).toBe(false);
+  expect(undo(editor)).toBe(true);
+  expect(state.doc.toString()).toBe(raw);
+  expect(undo(editor)).toBe(false);
+  expect(redo(editor)).toBe(true);
+  expect(state.doc.toString()).toBe(formatted);
+});
+
+test('read-only buffers never invoke the formatter', () => {
+  const state = EditorState.create({ doc: 'ui!{View()}', extensions: [EditorState.readOnly.of(true)] });
+  expect(formatMirvmSource({ state }, () => { throw new Error('unexpected format'); })).toBe(false);
 });

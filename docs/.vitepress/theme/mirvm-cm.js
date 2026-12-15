@@ -1,3 +1,4 @@
+import { diff } from '@codemirror/merge';
 import { Compartment, EditorState, Prec, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
 import {
   Decoration,
@@ -28,6 +29,7 @@ import {
   history,
   historyKeymap,
   indentWithTab,
+  isolateHistory,
 } from '@codemirror/commands';
 import {
   acceptCompletion,
@@ -1425,6 +1427,25 @@ function buildTomlHighlightPlugin() {
   );
 }
 
+// Map selections, folds and decorations through just the edited ranges. Keep
+// formatting separate from typing on either side in this file's undo history.
+export function formatMirvmSource(view, format) {
+  if (view.state.readOnly) return false;
+  const source = view.state.doc.toString();
+  const formatted = format(source);
+  if (formatted === source) return false;
+  const changes = diff(source, formatted).map(({ fromA, toA, fromB, toB }) => ({
+    from: fromA, to: toA, insert: formatted.slice(fromB, toB),
+  }));
+  view.dispatch({
+    changes,
+    annotations: isolateHistory.of('full'),
+    userEvent: 'input.format',
+    scrollIntoView: true,
+  });
+  return true;
+}
+
 /**
  * Create a CodeMirror 6 instance configured for MirUI dynamic modules
  * with 4-space indentation, Tab+Enter snippet acceptance, live diagnostics,
@@ -1440,6 +1461,7 @@ export function createMirvmEditor({
   getLivePalette,
   onChange,
   onCompile,
+  onFormat,
   onColorPick,
   onScrub,
   onCursorLine,
@@ -1510,6 +1532,12 @@ export function createMirvmEditor({
       readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
       Prec.highest(
         keymap.of([
+          {
+            key: 'Shift-Alt-f',
+            // Option with a letter enters accented text on macOS.
+            mac: 'Shift-Ctrl-f',
+            run: () => onFormat?.() ?? false,
+          },
           {
             key: 'Mod-Enter',
             run: () => {
@@ -1583,6 +1611,11 @@ export function createMirvmEditor({
     },
     getValue() {
       return view.state.doc.toString();
+    },
+    format(formatSource) {
+      const changed = formatMirvmSource(view, formatSource);
+      view.focus();
+      return changed;
     },
     setValue(nextDoc) {
       if (view.state.doc.toString() === nextDoc) return;
