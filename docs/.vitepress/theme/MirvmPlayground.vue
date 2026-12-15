@@ -7,6 +7,7 @@ import TRACK_HUD from '../../examples/mirvm-playground/src/presets/track_hud.rs?
 import MOTION_LAB from '../../examples/mirvm-playground/src/presets/motion_lab.rs?raw';
 import ECS_LAB from '../../examples/mirvm-playground/src/presets/ecs_lab.rs?raw';
 import NEARBY from '../../examples/mirvm-playground/src/presets/nearby.rs?raw';
+import PACE from '../../examples/mirvm-playground/src/presets/pace.rs?raw';
 import ORBIT_CONSOLE from '../../examples/mirvm-playground/src/presets/orbit_console.rs?raw';
 import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_widgets.rs?raw';
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
@@ -104,6 +105,7 @@ const sourceByName = Object.fromEntries(
     MOTION_LAB,
     ECS_LAB,
     NEARBY,
+    PACE,
     ORBIT_CONSOLE,
     TABBAR_WIDGETS,
     GLASS_THEME,
@@ -316,6 +318,20 @@ const PRESETS = [
     challengeZh: '点开 terrain.rs 隔离查看 2.5D 峡谷预览，再去 control.rs 调 PID 参数。',
     code: FLIGHT_PID_FILES['lib.rs'],
     files: FLIGHT_PID_FILES,
+  },
+  {
+    id: 'pace',
+    category: 'canvas-3d',
+    theme: 'minimal',
+    en: 'Pace • Running watch',
+    zh: 'Pace 运动手表',
+    descEn: 'Track a simulated run, browse sessions and set a new goal.',
+    descZh: '模拟跑步计时，翻看训练记录，用历史成绩设定新目标。',
+    tipEn: 'Tap Resume to start the clock. Open Activity and pick a session to reuse its duration.',
+    tipZh: '点 Resume 继续计时。打开 Activity，任选一条记录，把这次用时设为新目标。',
+    challengeEn: 'Enable recovery pace in Tune, then switch to Pace Mini for a 128 × 128 display.',
+    challengeZh: '在 Tune 里开启恢复跑，再切到适合 128 × 128 屏幕的 Pace Mini。',
+    code: sourceByName.PACE,
   },
   {
     id: 'orbit',

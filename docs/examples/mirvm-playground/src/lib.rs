@@ -2883,6 +2883,7 @@ mod tests {
             ("motion", presets::MOTION_LAB, BundleTheme::MotionLab),
             ("ecs", presets::ECS_LAB, BundleTheme::EcsLab),
             ("nearby", presets::NEARBY, BundleTheme::Nearby),
+            ("pace", presets::PACE, BundleTheme::Minimal),
             (
                 "orbit_console",
                 presets::ORBIT_CONSOLE,
@@ -3092,6 +3093,7 @@ mod tests {
 
         for (name, source, theme) in [
             ("nearby", presets::NEARBY, BundleTheme::Nearby),
+            ("pace", presets::PACE, BundleTheme::Minimal),
             (
                 "orbit_console",
                 presets::ORBIT_CONSOLE,
@@ -3142,7 +3144,7 @@ mod tests {
                         "a palette with its own id must not overwrite ThemeCatalog[\"dark\"]"
                     );
                 }
-                "orbit_console" | "three_body" => {
+                "pace" | "orbit_console" | "three_body" => {
                     let canvas_ops = {
                         let q = host.app.world.query::<Canvas>();
                         q.iter().next().expect("canvas").1.ops.len()
@@ -3201,6 +3203,65 @@ pub fn preview() -> Entity {
     ui! { lab(&state) }
 }
 "#;
+
+    #[test]
+    fn pace_runs_a_session_and_shares_the_goal_with_the_small_watch() {
+        use mirui::input::event::input::{InputEvent, PointerKind};
+
+        type Watch = PlaygroundHost<
+            FramebufSurface<mirui::app::HeadlessFlush>,
+            mirui::app::SwRendererFactory,
+        >;
+        fn tap(host: &mut Watch, x: i32, y: i32) {
+            let (x, y) = (Fixed::from_int(x), Fixed::from_int(y));
+            let kind = PointerKind::Touch;
+            host.app
+                .send_input(InputEvent::PointerDown { kind, id: 0, x, y });
+            host.step_frame_ms(50);
+            host.app
+                .send_input(InputEvent::PointerUp { kind, id: 0, x, y });
+            for _ in 0..5 {
+                host.step_frame_ms(16);
+            }
+        }
+        fn visible(host: &Watch, expected: &str) {
+            let texts = collect_texts(&host.app.world, host.root);
+            assert!(
+                texts.iter().any(|s| s == expected),
+                "missing {expected} in {texts:?}"
+            );
+        }
+
+        let mut host = headless_host(348, 436, true).unwrap();
+        let report = host.compile_and_reload(presets::PACE, BundleTheme::Minimal, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        assert_eq!(report.previews.len(), 2);
+        assert!(host.last_mirx_bytes().len() <= 48 * 1024);
+        visible(&host, "18:42");
+        tap(&mut host, 110, 380);
+        visible(&host, "Pause");
+        for _ in 0..20 {
+            host.step_frame_ms(50);
+        }
+        visible(&host, "18:43");
+        tap(&mut host, 110, 380);
+        tap(&mut host, 276, 47);
+        visible(&host, "Hill repeats");
+        tap(&mut host, 160, 188);
+        visible(&host, "Set 41 min goal");
+        tap(&mut host, 150, 380);
+        tap(&mut host, 270, 380);
+        visible(&host, "41 min");
+        tap(&mut host, 280, 147);
+        visible(&host, "46 min");
+        tap(&mut host, 275, 300);
+        visible(&host, "8:20 /km");
+        tap(&mut host, 145, 380);
+        visible(&host, "RECOVERY");
+        assert!(host.select_preview(1));
+        visible(&host, "46m");
+        visible(&host, "Goal");
+    }
 
     #[test]
     fn preview_initializes_from_the_local_model_and_preserves_edits_on_reload() {
