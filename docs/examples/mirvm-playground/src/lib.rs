@@ -3266,6 +3266,22 @@ pub fn preview() -> Entity {
         assert!(host.select_preview(1));
         visible(&host, "46m");
         visible(&host, "Goal");
+        let mounted = |host: &Watch, id: &str| {
+            host.app
+                .world
+                .resource::<mirui::ui::IdMap>()
+                .unwrap()
+                .get(id)
+                .is_some()
+        };
+        assert!(!mounted(&host, "goal"));
+        tap(&mut host, 240, 400);
+        assert!(mounted(&host, "goal"));
+        assert!(!mounted(&host, "play"));
+        visible(&host, "46 min");
+        tap(&mut host, 120, 400);
+        assert!(mounted(&host, "play"));
+        assert!(!mounted(&host, "goal"));
     }
 
     #[test]
