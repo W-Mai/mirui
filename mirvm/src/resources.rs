@@ -62,6 +62,8 @@ const MIRX_MAGIC: [u8; 4] = *b"MIRX";
 pub enum ModuleBytes {
     Static(&'static [u8]),
     Owned(Rc<[u8]>),
+    /// Keep the allocation of a received or loaded vector across probes and mounts.
+    Buffer(Rc<Vec<u8>>),
 }
 
 impl ModuleBytes {
@@ -69,6 +71,7 @@ impl ModuleBytes {
         match self {
             Self::Static(b) => b,
             Self::Owned(rc) => rc,
+            Self::Buffer(bytes) => bytes.as_slice(),
         }
     }
 }
@@ -81,7 +84,7 @@ impl From<&'static [u8]> for ModuleBytes {
 
 impl From<Vec<u8>> for ModuleBytes {
     fn from(bytes: Vec<u8>) -> Self {
-        Self::Owned(Rc::from(bytes))
+        Self::Buffer(Rc::new(bytes))
     }
 }
 
@@ -374,7 +377,11 @@ impl Module {
 
 impl HasSize for Module {
     fn cache_size(&self) -> usize {
-        self.raw_bytes().len().max(1)
+        match &self.bytes {
+            ModuleBytes::Buffer(bytes) => bytes.capacity(),
+            other => other.as_slice().len(),
+        }
+        .max(1)
     }
 }
 

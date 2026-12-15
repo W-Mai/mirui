@@ -1,6 +1,5 @@
 //! Sequential chunk receiver with heap-reserve guard and idle watchdog support.
 
-use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -113,7 +112,7 @@ impl RxTransfer {
         Ok(self.received)
     }
 
-    pub(super) fn verify_and_take(&mut self) -> Result<(String, Rc<[u8]>), StatusCode> {
+    pub(super) fn verify_and_take(&mut self) -> Result<(String, mirvm::ModuleBytes), StatusCode> {
         if !self.active {
             return Err(StatusCode::NotFound);
         }
@@ -125,17 +124,40 @@ impl RxTransfer {
             return Err(StatusCode::CrcMismatch);
         }
         self.active = false;
-        let rc: Rc<[u8]> = Rc::from(&self.buf[..self.expected_len]);
-        let token = core::mem::take(&mut self.token);
-        self.buf.clear();
-        self.buf.shrink_to_fit();
-        Ok((token, rc))
+        // Keep the receive allocation when sharing the package with the VM.
+        let package = mirvm::ModuleBytes::from(core::mem::take(&mut self.buf));
+        Ok((core::mem::take(&mut self.token), package))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn largest_mcu_package_reuses_the_receive_allocation() {
+        let limits = LiveLimits::mcu_256k();
+        let max = 48 * 1024;
+        assert_eq!(limits.max_module_bytes, max);
+        let mut rx = RxTransfer::new();
+        let payload = alloc::vec![0x5a; max];
+        let available = max + limits.min_free_heap_reserve;
+        rx.begin("watch", max, crc32(&payload), &limits, Some(available), 0)
+            .unwrap();
+        let start = rx.buf.as_ptr();
+        for (i, chunk) in payload.chunks(256).enumerate() {
+            rx.write_chunk(i * 256, chunk, 1).unwrap();
+        }
+        let (_, package) = rx.verify_and_take().unwrap();
+        assert_eq!(rx.buf.capacity(), 0);
+        assert!(!rx.is_active());
+        assert_eq!(package.as_slice().as_ptr(), start);
+        let mounted = package.clone();
+        drop(package);
+        rx.begin("second", 8, 0, &limits, None, 2).unwrap();
+        assert_eq!(mounted.as_slice().as_ptr(), start);
+        assert_eq!(mounted.as_slice(), payload);
+    }
 
     #[test]
     fn replacing_an_incomplete_transfer_reserves_the_entire_new_length() {
@@ -171,6 +193,6 @@ mod tests {
         rx.write_chunk(0, b"ok", 6).unwrap();
         let (token, bytes) = rx.verify_and_take().unwrap();
         assert_eq!(token, "retry");
-        assert_eq!(&*bytes, b"ok");
+        assert_eq!(bytes.as_slice(), b"ok");
     }
 }

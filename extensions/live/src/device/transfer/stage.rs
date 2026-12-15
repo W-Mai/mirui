@@ -1,7 +1,6 @@
 //! Module probing, `#[compose] stage_shell` mounting, and auto-bind export discovery.
 
 use alloc::format;
-use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -22,7 +21,7 @@ pub(super) struct ProbedPreview {
 pub(super) fn probe_module(
     runtime: &VmRuntime,
     token: &str,
-    bytes: &Rc<[u8]>,
+    bytes: &mirvm::ModuleBytes,
     preview_idx: usize,
 ) -> Result<ProbedPreview, String> {
     let module = Module::from_mirx(bytes.clone())

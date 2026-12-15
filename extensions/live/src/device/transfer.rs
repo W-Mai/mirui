@@ -30,7 +30,7 @@ use crate::wire::{
 pub(crate) struct TransferService {
     default_token: String,
     pending_token: Rc<RefCell<String>>,
-    pending_mirx: Rc<RefCell<Option<Rc<[u8]>>>>,
+    pending_mirx: Rc<RefCell<Option<mirvm::ModuleBytes>>>,
     sync_outcome: Rc<RefCell<Option<Result<ModuleId, String>>>>,
     rx: RxTransfer,
     active_token: String,
@@ -91,16 +91,14 @@ impl TransferService {
 
         app.add_plugin(
             ModuleResourcesPlugin::from_profile(profile)
-                .with_values_budget(MaxSize::Bytes(16 * 1024))
+                .with_values_budget(MaxSize::Count(1))
                 .with_probes_budget(MaxSize::Count(4))
                 .with_max_source_bytes(max_bytes)
                 .with_byte_loader(move |token| {
                     if token != token_cell.borrow().as_str() {
                         return None;
                     }
-                    Some(Ok::<Rc<[u8]>, String>(Rc::clone(
-                        loader_buf.borrow().as_ref()?,
-                    )))
+                    Some(Ok::<_, String>(loader_buf.borrow().as_ref()?.clone()))
                 })
                 .on_sync(move |event| {
                     if event.token == observed_token.borrow().as_str() {
@@ -262,7 +260,7 @@ impl TransferService {
         mirror: &mut MirrorService,
         report: &mut LivePollReport,
     ) {
-        let (token, mirx_rc) = match self.rx.verify_and_take() {
+        let (token, package) = match self.rx.verify_and_take() {
             Ok(v) => v,
             Err(code) => {
                 return send_err(
@@ -274,11 +272,11 @@ impl TransferService {
             }
         };
 
-        let mirx_len = mirx_rc.len() as u32;
+        let mirx_len = package.as_slice().len() as u32;
         let Some(runtime) = app.world.resource::<VmRuntime>() else {
             return send_err(tx, seq, free_heap, "VM runtime is unavailable");
         };
-        let probed = match probe_module(runtime, &token, &mirx_rc, preview_idx) {
+        let probed = match probe_module(runtime, &token, &package, preview_idx) {
             Ok(p) => p,
             Err(msg) => return send_err(tx, seq, free_heap, &msg),
         };
@@ -289,7 +287,7 @@ impl TransferService {
         let first_mount = self.active_module_id.is_none() || self.active_token != token;
         *self.pending_token.borrow_mut() = token.clone();
         self.sync_outcome.borrow_mut().take();
-        *self.pending_mirx.borrow_mut() = Some(mirx_rc);
+        *self.pending_mirx.borrow_mut() = Some(package);
 
         let load_res = self.mount_or_reload(app, &token, &probed.target, first_mount);
         match load_res {
