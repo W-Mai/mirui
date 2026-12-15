@@ -162,7 +162,6 @@ pub enum WidgetDefault {
     ZeroMinWidth,
     ZeroMinHeight,
     ClipChildren,
-    HitTestTransparent,
     ScrollContainer,
 }
 
@@ -273,7 +272,7 @@ pub fn style_defaults(widget: &str) -> (DefaultDirection, bool) {
 
 /// Resolve the attributes of one widget. `attrs` are in source order with
 /// formatted text already expanded.
-pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr], has_handlers: bool) -> WidgetPlan<'a> {
+pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr]) -> WidgetPlan<'a> {
     let desc = widget_by_name(widget);
     let mut errors = Vec::new();
     if desc.is_some()
@@ -323,7 +322,7 @@ pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr], has_handlers: bool) -> Wid
     }
 
     let defaults = desc.map_or_else(Vec::new, |desc| {
-        defaults(desc, has_handlers, |name| has(&entries, name), &entries)
+        defaults(desc, |name| has(&entries, name), &entries)
     });
     entries.extend(inferred);
     entries.extend(defaults.into_iter().map(|default| Entry {
@@ -335,7 +334,6 @@ pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr], has_handlers: bool) -> Wid
 
 fn defaults(
     desc: &WidgetDescriptor,
-    has_handlers: bool,
     has: impl Fn(&str) -> bool,
     entries: &[Entry<'_>],
 ) -> Vec<WidgetDefault> {
@@ -368,9 +366,6 @@ fn defaults(
     }
     if desc.clips_children && !has("clip_children") {
         out.push(WidgetDefault::ClipChildren);
-    }
-    if desc.ignore_hit_test_without_handlers && !has_handlers {
-        out.push(WidgetDefault::HitTestTransparent);
     }
     if desc.scroll_container {
         out.push(WidgetDefault::ScrollContainer);
@@ -634,7 +629,7 @@ mod tests {
 
     fn plan(widget: &str, attrs: proc_macro2::TokenStream, check: impl FnOnce(WidgetPlan<'_>)) {
         let attrs: xrune::ds_node::ds_attr::DsAttrs = syn::parse2(quote!((#attrs))).unwrap();
-        check(resolve(widget, &attrs.attrs, false));
+        check(resolve(widget, &attrs.attrs));
     }
 
     fn derived(plan: &WidgetPlan<'_>) -> (Vec<Inferred>, Vec<WidgetDefault>) {
@@ -697,10 +692,7 @@ mod tests {
         );
         plan("Row", quote!(), |plan| assert!(derived(&plan).1.is_empty()));
         plan("Spacer", quote!(grow: 1), |plan| {
-            assert_eq!(
-                derived(&plan).1,
-                [D::ZeroMinWidth, D::ZeroMinHeight, D::HitTestTransparent]
-            );
+            assert_eq!(derived(&plan).1, [D::ZeroMinWidth, D::ZeroMinHeight]);
         });
     }
 

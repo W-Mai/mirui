@@ -169,10 +169,7 @@ fn static_styles_are_built_by_described_calls() {
             }
         })
         .collect();
-    assert_eq!(
-        callees,
-        ["spawn", "layout", "IgnoreHitTest", "finish_widget_static"]
-    );
+    assert_eq!(callees, ["spawn", "layout", "finish_widget_static"]);
 }
 
 /// A text widget's static text is typed: its `Text` is inserted through

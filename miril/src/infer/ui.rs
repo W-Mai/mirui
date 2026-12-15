@@ -3151,7 +3151,6 @@ impl FnCx<'_, '_> {
                         vec![StepArg::Value(Box::new(syn::parse_quote!(true)))],
                         entry.span,
                     )),
-                    WidgetDefault::HitTestTransparent => inserts.push("IgnoreHitTest"),
                     WidgetDefault::ScrollContainer => {
                         construction.push(("init_scroll_container", vec![StepArg::Widget]));
                     }

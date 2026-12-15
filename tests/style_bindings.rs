@@ -303,7 +303,7 @@ fn stack_spacer_frame_and_integer_flex_factors_work_in_ui_macro() {
     let layer_fill = app.world.find_by_id("layer_fill").unwrap();
     let layer_center = app.world.find_by_id("layer_center").unwrap();
 
-    assert!(app.world.has::<IgnoreHitTest>(gap));
+    assert!(!app.world.has::<IgnoreHitTest>(gap));
     assert_eq!(
         app.world.get::<ComputedRect>(leading).unwrap().0,
         Rect::new(10, 5, 24, 24)
@@ -631,4 +631,32 @@ fn text_paragraph_shorthands_work_in_const_style_and_ui() {
         text_para("inline_button"),
         ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
     );
+}
+
+#[test]
+fn spacer_uses_normal_hit_target_rules() {
+    use mirui::ui::{HitTarget, IgnoreHitTest};
+    let mut app = App::headless(120, 120);
+    let root = app.spawn_root().id();
+    let parent = app.compose(root, |cx| {
+        ui! {
+            Column(width:120,height:120) [HitTarget] {
+                Spacer(id:"pass")
+                Spacer(id:"target") [HitTarget]
+                Spacer(id:"ignored") [HitTarget,IgnoreHitTest]
+                Spacer(id:"tap") on Tap {}
+            }
+        }
+    });
+    app.step();
+    app.render().unwrap();
+    for (y, id) in [
+        (15, None),
+        (45, Some("target")),
+        (75, None),
+        (105, Some("tap")),
+    ] {
+        let target = id.map_or(parent, |id| app.find_by_id(id).unwrap());
+        assert_eq!(app.hit_test(10.into(), y.into()), Some(target), "{id:?}");
+    }
 }

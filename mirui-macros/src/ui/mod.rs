@@ -427,13 +427,7 @@ impl DsRune for MiruiRune {
             return;
         }
         let var = self.next_var();
-        let parsed = self.parse_attrs(
-            attrs,
-            &name.to_string(),
-            kind,
-            !on_handlers.is_empty(),
-            &var,
-        );
+        let parsed = self.parse_attrs(attrs, &name.to_string(), kind, &var);
         let mut id_lookups = parsed.id_lookups;
         let mut enchant_tokens: Vec<proc_macro2::TokenStream> = parsed.component_inserts;
         for e in enchants.iter() {

@@ -28,7 +28,7 @@
 | **`Column`** | `FlexDirection::Column` | 纵向列表、表单与页面主体，支持 `gap`、`padding`、`justify`、`align`。 |
 | **`Row`** | `FlexDirection::Row` | 工具栏、水平操作条与状态栏。 |
 | **`Stack`** | `FlexDirection::Stack`，子节点按声明顺序层叠 | 角标、叠层卡片、`DropShadow` + 前景面板与悬浮 HUD 覆盖层。 |
-| **`Spacer`** | `grow: 1`、`min_width: 0`、`min_height: 0`、`IgnoreHitTest` | 在 `Row` 或 `Column` 中撑开相邻控件间距。 |
+| **`Spacer`** | `grow: 1`、`min_width: 0`、`min_height: 0` | 在 `Row` 或 `Column` 中撑开相邻控件间距。没有命中目标时点击自然穿透。可显式添加 `HitTarget`。 |
 | **`Scroll`** | `FlexDirection::Column`、`grow: 1`、`min_width: 0`、`min_height: 0`、`clip_children: true`、`ScrollOffset` + `ScrollConfig { elastic: false }` | 带惯性的可滚视口（详见 [滚动容器与惯性控制](scrolling.md)）。 |
 
 注：`App::spawn_root()` 默认采用 `FlexDirection::Stack` + `AlignItems::Stretch`，便于顶层页面与弹窗层共用完整视口；若需根节点直接纵排子控件，可调用 `app.spawn_root().direction(FlexDirection::Column).id()`。

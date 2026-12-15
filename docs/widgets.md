@@ -28,7 +28,7 @@ Toggle `Switch` and `Checkbox`, drag `Slider`, and click `Button` to observe how
 | **`Column`** | `FlexDirection::Column` | Vertical lists, forms, and page stacks. Supports `gap`, `padding`, `justify`, `align`. |
 | **`Row`** | `FlexDirection::Row` | Toolbars, inline action rows, and status bars. |
 | **`Stack`** | `FlexDirection::Stack`, children overlap in declaration order | Badges, layered cards, `DropShadow` + foreground panels, and floating HUD overlays. |
-| **`Spacer`** | `grow: 1`, `min_width: 0`, `min_height: 0`, `IgnoreHitTest` | Pushes sibling items apart inside a `Row` or `Column`. |
+| **`Spacer`** | `grow: 1`, `min_width: 0`, `min_height: 0` | Pushes sibling items apart inside a `Row` or `Column`. Pointer input passes through empty space. Add `HitTarget` to opt in. |
 | **`Scroll`** | `FlexDirection::Column`, `grow: 1`, `min_width: 0`, `min_height: 0`, `clip_children: true`, `ScrollOffset` + `ScrollConfig { elastic: false }` | Scrollable viewport with inertia (see [Scrolling](scrolling.md)). |
 
 Note that `App::spawn_root()` uses `FlexDirection::Stack` + `AlignItems::Stretch` so top-level content and modal overlays share the full viewport; call `app.spawn_root().direction(FlexDirection::Column).id()` if a single-column root is preferred.

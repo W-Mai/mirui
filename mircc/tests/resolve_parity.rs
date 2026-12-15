@@ -171,7 +171,7 @@ fn widgets_start_in_the_same_state_in_both_builds() {
     assert_eq!(style("scroll").layout.min_height, Dimension::ZERO);
     assert!(style("scroll").clip_children);
     assert!(!style("scroll_authored").clip_children);
-    assert!(aot.world.has::<IgnoreHitTest>(widget("spacer")));
+    assert!(!aot.world.has::<IgnoreHitTest>(widget("spacer")));
     assert!(!aot.world.has::<IgnoreHitTest>(widget("spacer_tapped")));
     assert!(!aot.world.has::<IgnoreHitTest>(widget("spacer_key")));
     assert!(aot.world.has::<IgnoreHitTest>(widget("explicit_ignore")));

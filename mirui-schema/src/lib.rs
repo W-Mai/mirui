@@ -138,7 +138,6 @@ pub const fn schema_abi_fingerprint() -> u64 {
         };
         hash = fnv_u8(hash, desc.greedy_viewport as u8);
         hash = fnv_u8(hash, desc.clips_children as u8);
-        hash = fnv_u8(hash, desc.ignore_hit_test_without_handlers as u8);
         hash = fnv_u16(hash, desc.component_style_fields.len() as u16);
         let mut f = 0;
         while f < desc.component_style_fields.len() {

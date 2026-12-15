@@ -25,7 +25,7 @@ Six built-in layout primitives cover horizontal flow, vertical flow, Z-axis laye
 | `Row` | `FlexDirection::Row` | Toolbars, chips, horizontal controls (hugs content on main axis, propagates flexibility upward per axis) |
 | `Column` | `FlexDirection::Column` | Pages, cards, vertical forms (hugs content on main axis, propagates flexibility upward per axis) |
 | `Stack` | `FlexDirection::Stack` | Layered vector icons, tab decks, HUD overlays on top of a stage—non-absolute children overlap within the padded content rect without repeating `Position::Absolute` or `100%` dimensions |
-| `Spacer` | `grow: 1`, `min_width: 0`, `min_height: 0`, `IgnoreHitTest` | Flexible gap between siblings in a `Row` or `Column` |
+| `Spacer` | `grow: 1`, `min_width: 0`, `min_height: 0` | Flexible gap between siblings in a `Row` or `Column`. Pointer input passes through empty space. Add `HitTarget` to opt in. |
 | `Scroll` | `FlexDirection::Column`, `grow: 1`, `min_width: 0`, `min_height: 0`, `clip_children: true`, `ScrollOffset` + `ScrollConfig` | Scrollable viewport that automatically fills remaining space when `Auto`-sized |
 | `View` | `FlexDirection::Row` | Generic container or custom-painted box |
 

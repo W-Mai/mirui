@@ -25,7 +25,7 @@
 | `Row` | `FlexDirection::Row` | 工具栏、标签条、水平控件组（主轴自动包住子内容，并按轴向上透传子项弹性） |
 | `Column` | `FlexDirection::Column` | 页面骨架、卡片、纵向表单（主轴自动包住子内容，并按轴向上透传子项弹性） |
 | `Stack` | `FlexDirection::Stack` | 多层矢量图标、Tab 页面叠层、画布之上的 HUD 浮层——非绝对定位子项自动在内边距内容区内按绘制顺序叠加，无需重复写 `Position::Absolute` 与 `100%` 宽高 |
-| `Spacer` | `grow: 1`、`min_width: 0`、`min_height: 0`、`IgnoreHitTest` | `Row` 或 `Column` 中推开相邻控件的空白弹性占位（不拦截点击） |
+| `Spacer` | `grow: 1`、`min_width: 0`、`min_height: 0` | `Row` 或 `Column` 中推开相邻控件的空白弹性占位。没有命中目标时点击自然穿透。可显式添加 `HitTarget`。 |
 | `Scroll` | `FlexDirection::Column`、`grow: 1`、`min_width: 0`、`min_height: 0`、`clip_children: true`、附带 `ScrollOffset` + `ScrollConfig` | `Auto` 尺寸下自动吃满剩余空间的滚动视口 |
 | `View` | `FlexDirection::Row` | 通用容器或自定义绘制盒 |
 

@@ -36,7 +36,6 @@ impl MiruiRune {
         attrs: &[DsAttr],
         widget_name: &str,
         widget_kind: WidgetKind,
-        has_handlers: bool,
         var: &syn::Ident,
     ) -> ParsedAttrs {
         let formatted = miril::ui::formatted_text_attrs(widget_name, attrs);
@@ -85,7 +84,7 @@ impl MiruiRune {
                 .into_iter()
                 .map(|entry| (entry.key.to_string(), entry)),
         );
-        let plan = resolve(widget_name, attrs, has_handlers);
+        let plan = resolve(widget_name, attrs);
         errors.extend(plan.errors.iter().map(syn::Error::to_compile_error));
         let mut component_inserts = Vec::new();
         match miril::ui::parse_container(attrs) {
@@ -158,9 +157,6 @@ impl MiruiRune {
                         translation
                             .builder_calls
                             .push(quote! { .clip_children(true) });
-                    }
-                    WidgetDefault::HitTestTransparent => {
-                        component_inserts.push(quote! { ::mirui::ui::IgnoreHitTest });
                     }
                     WidgetDefault::ScrollContainer => construction.push(quote! {
                         ::mirui::__macro_support::init_scroll_container(#world, #var);

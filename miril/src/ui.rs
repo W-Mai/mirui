@@ -89,7 +89,7 @@ pub struct WidgetNodeIr {
 impl WidgetNodeIr {
     #[doc(hidden)]
     pub fn resolve(&self) -> crate::resolve::WidgetPlan<'_> {
-        crate::resolve::resolve(&self.name.to_string(), &self.attrs, !self.events.is_empty())
+        crate::resolve::resolve(&self.name.to_string(), &self.attrs)
     }
 
     /// Rewrite the value of every `$` attribute.
@@ -362,8 +362,8 @@ impl UiLowerer {
 
     /// Report what the shared rules reject, and the `id` forms a dynamic
     /// module cannot name a widget with.
-    fn check_widget_attrs(&mut self, widget: &str, attrs: &[DsAttr], has_handlers: bool) {
-        let plan = crate::resolve::resolve(widget, attrs, has_handlers);
+    fn check_widget_attrs(&mut self, widget: &str, attrs: &[DsAttr]) {
+        let plan = crate::resolve::resolve(widget, attrs);
         for (authored, span) in plan.authored() {
             if authored.name == "id" && authored.binding != Binding::Static {
                 self.record_error(syn::Error::new(
@@ -467,7 +467,7 @@ impl DsRune for UiLowerer {
                 })
                 .collect()
         });
-        self.check_widget_attrs(&widget_name, &attrs, !events.is_empty());
+        self.check_widget_attrs(&widget_name, &attrs);
         let children = self.collect_children(children);
         self.stack
             .last_mut()
