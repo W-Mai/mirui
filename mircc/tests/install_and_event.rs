@@ -767,3 +767,44 @@ fn manual_timer_reloaded_before_first_fire_updates_immediately() {
     app.step();
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1));
 }
+
+#[test]
+fn reload_retires_managed_callbacks_but_reports_missing_manual_bindings() {
+    struct Warnings(Arc<Mutex<Vec<String>>>);
+    impl mirui::core::log::Sink for Warnings {
+        fn emit(&self, event: &mirui::core::log::Event<'_>) {
+            if event.meta.target == "mirvm::scheduler" {
+                let message = event.args.to_string();
+                if message.contains("retired_") {
+                    self.0.lock().unwrap().push(message);
+                }
+            }
+        }
+    }
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let _subscription = mirui::core::log::subscribe(Warnings(warnings.clone()));
+    let source = compile(
+        r#"
+        #[timer(every = 50, export)]
+        fn retired_tick() {}
+        #[system(export)]
+        fn retired_frame() {}
+        "#,
+    );
+    let replacement = compile("#[system(export)] fn next_frame() {}");
+    let mut app = App::headless(32, 20);
+    app.with_default_systems()
+        .add_resource(MonoClock::manual(0));
+    let module = app.load_module(&source).unwrap();
+    VmRuntime::install_scheduler_exports(&mut app, module.id()).unwrap();
+    // Same symbol, separate owner. Only the manual binding needs a diagnostic.
+    app.add_timer(module.timer("retired_tick").unwrap());
+    app.step();
+    app.reload_module(&module, &replacement).unwrap();
+    app.step();
+    VmRuntime::install_scheduler_exports(&mut app, module.id()).unwrap();
+    app.step();
+    let warnings = warnings.lock().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("retired_tick could not rebind"));
+}

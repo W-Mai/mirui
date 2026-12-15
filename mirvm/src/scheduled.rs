@@ -545,20 +545,31 @@ impl DynamicBinding {
         self.module_position.set(rt.module_position(self.module));
         self.revision.set(loaded.revision);
         self.faulted.set(false);
-        let result = lookup(loaded.view(), &self.name, self.kind, self.private).and_then(
-            |(desc, signature)| {
-                if signature != self.signature {
-                    return Err(VmError::TypeMismatch);
-                }
-                resolve(
-                    loaded.view(),
-                    Some((rt, loaded)),
-                    desc,
-                    &self.supplied[..usize::from(self.supplied_len)],
-                    Some(self),
-                )
-            },
-        );
+        let target = lookup(loaded.view(), &self.name, self.kind, self.private);
+        // Installers and automatic exports reconcile their own registrations after
+        // reload. A removed callback must go idle in the intervening tick. Manual
+        // bindings (even to the same name) have no such owner to retire them.
+        if matches!(target, Err(VmError::FunctionNotFound))
+            && loaded
+                .installed_exports
+                .iter()
+                .any(|export| core::ptr::eq(export.binding.as_ptr(), self))
+        {
+            self.resolved.set(None);
+            return None;
+        }
+        let result = target.and_then(|(desc, signature)| {
+            if signature != self.signature {
+                return Err(VmError::TypeMismatch);
+            }
+            resolve(
+                loaded.view(),
+                Some((rt, loaded)),
+                desc,
+                &self.supplied[..usize::from(self.supplied_len)],
+                Some(self),
+            )
+        });
         match result {
             Ok(resolved) => {
                 let next_schedule = Schedule::from_desc(resolved.desc);
