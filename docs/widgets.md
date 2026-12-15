@@ -27,6 +27,20 @@ The meter grows into the available space. The panel keeps its height because att
 
 Each direct attribute takes precedence over inline style, followed by classes and the construction defaults. An explicit zero counts. Use a single `.style(...)` for a preset or a tuple of presets. A whole `Style` supplies every ordinary style field, including values equal to their defaults. Dropping a class restores the next applicable value for each field.
 
+**Layout builders**
+
+Use `View`, `Row`, `Column`, `Stack`, `Scroll` or `Spacer` from `mirui::ui::widgets` to construct a layout in ordinary Rust. A spacer takes the available space on its parent’s main axis. It needs no child or dedicated component. A scroll container respects an explicit `ScrollConfig` or `ScrollOffset` in either tuple order.
+
+```rust
+use mirui::ui::widgets::{Row, Spacer, View};
+
+cx.children(Row::build(), |cx| {
+    cx.spawn(View::build().style(style!(width: 32)));
+    cx.spawn(Spacer::build());
+    cx.spawn(View::build().style(style!(width: 24)));
+});
+```
+
 Every built-in widget uses semantic `ColorToken` defaults, supports reactive `${ ... }` attributes inside `ui!`, and composes cleanly inside flexbox containers.
 
 <MiruiSnippet recipe="controls-gallery" label="Button, Switch, Checkbox, Slider & ProgressBar" file="recipes.rs" height="230px">

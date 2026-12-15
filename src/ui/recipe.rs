@@ -250,13 +250,13 @@ macro_rules! widget_builder_bindings {
     ($builder:ident, $widget:ty => $events:ty, $($field:ident),+) => {
         $crate::ui::recipe::widget_builder_bindings!(@impl $builder, $widget, $events, [], $($field),+);
     };
-    (@impl $builder:ident, $widget:ty, $events:ty, [$($param:ident),*], $($field:ident),+) => {
-        impl<P, B $(, $param)*> $builder<P, B $(, $param)*> {
+    (@methods $builder:ident, [$($kind:ident),*], $events:ty, [$($param:ident),*], $($field:ident),+) => {
+        impl<$($kind,)* P, B $(, $param)*> $builder<$($kind,)* P, B $(, $param)*> {
             /// Bind a reactive property after static components and View attachment.
             pub fn bind_property<Q: $crate::ui::property::Property>(
                 self,
                 read: impl Fn() -> Q::Value + 'static,
-            ) -> $builder<impl $crate::__macro_support::PropertyBindings, B $(, $param)*>
+            ) -> $builder<$($kind,)* impl $crate::__macro_support::PropertyBindings, B $(, $param)*>
             where
                 P: $crate::__macro_support::PropertyBindings,
             {
@@ -273,7 +273,7 @@ macro_rules! widget_builder_bindings {
                 self,
                 key: $crate::input::event::contract::EventKey<E>,
                 callback: $crate::__macro_support::EventCallback<E, $crate::__macro_support::EntityContext<$events>>,
-            ) -> $builder<P, (B, $crate::__macro_support::EventBinding<E, $crate::__macro_support::EntityContext<$events>>) $(, $param)*>
+            ) -> $builder<$($kind,)* P, (B, $crate::__macro_support::EventBinding<E, $crate::__macro_support::EntityContext<$events>>) $(, $param)*>
             where
                 E: $crate::input::event::contract::Event,
                 E::Route: $crate::__macro_support::EntityInstallRoute<E>,
@@ -286,7 +286,9 @@ macro_rules! widget_builder_bindings {
                 }
             }
         }
-
+    };
+    (@impl $builder:ident, $widget:ty, $events:ty, [$($param:ident),*], $($field:ident),+) => {
+        $crate::ui::recipe::widget_builder_bindings!(@methods $builder, [], $events, [$($param),*], $($field),+);
         impl<P:$crate::__macro_support::PropertyBindings, B $(, $param)*> $crate::ui::recipe::sealed::Recipe for $builder<P, B $(, $param)*> {
             const BUILDERS:usize=1;
             fn main_type()->Option<core::any::TypeId>{Some(core::any::TypeId::of::<$widget>())}
@@ -306,13 +308,13 @@ macro_rules! widget_builder_bindings {
 pub(crate) use widget_builder_bindings;
 
 macro_rules! widget_builder_classes {
-    ($builder:ident, $($field:ident),+) => {
-        impl<P, B, S, C> $builder<P, B, S, C> {
+    ($builder:ident, $([$kind:ident],)? $($field:ident),+) => {
+        impl<$($kind,)? P, B, S, C> $builder<$($kind,)? P, B, S, C> {
             /// Set the widget's ordered stylesheet class names.
             pub fn class(
                 self,
                 names: impl Into<$crate::ui::ClassList>,
-            ) -> $builder<P, B, S, impl $crate::__macro_support::PropertyBindings> {
+            ) -> $builder<$($kind,)? P, B, S, impl $crate::__macro_support::PropertyBindings> {
                 $builder {
                     classes: $crate::ui::style::StaticClasses::new(names),
                     $($field: self.$field,)+
@@ -323,7 +325,7 @@ macro_rules! widget_builder_classes {
             pub fn bind_class<L: $crate::ui::style::ClassValue>(
                 self,
                 read: impl Fn() -> L + 'static,
-            ) -> $builder<P, B, S, impl $crate::__macro_support::PropertyBindings> {
+            ) -> $builder<$($kind,)? P, B, S, impl $crate::__macro_support::PropertyBindings> {
                 $builder {
                     classes: $crate::ui::style::ClassBinding::new(read),
                     $($field: self.$field,)+

@@ -3684,6 +3684,30 @@ pub(crate) fn builtin_widgets() -> Result<TokenStream> {
             });
         }
         out.extend(quote!(#[derive(Clone,Copy,Debug)] pub struct #ident;));
+        if desc.kind == mirui_schema::widget::WidgetKind::Layout {
+            let rule = format_ident!("{}", format!("{:?}", desc.default_style));
+            let complete = desc.scroll_container.then(|| {
+                quote! {
+                    crate::ui::construction::init_scroll_container(_world, _entity);
+                }
+            });
+            out.extend(quote! {
+                impl #ident {
+                    /// Create this layout with the same defaults as its `ui!` form.
+                    pub const fn build() -> crate::ui::widgets::LayoutBuilder<Self> {
+                        crate::ui::widgets::LayoutBuilder::new()
+                    }
+                }
+                impl crate::ui::recipe::sealed::Recipe for #ident {
+                    fn rule() -> mirui_schema::widget::DefaultStyle {
+                        mirui_schema::widget::DefaultStyle::#rule
+                    }
+                    fn complete(_world: &mut World, _entity: Entity) {
+                        #complete
+                    }
+                }
+            });
+        }
         out.extend(widget_fragment(&ident, desc.name, Some(desc), &[])?);
     }
     let common = format_ident!("CommonProps");

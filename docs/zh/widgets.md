@@ -27,6 +27,20 @@ let panel = ui! { View(height: 24) [Meter { level: 7 }] };
 
 每个字段按直接属性、内联样式、样式类、构造默认值的顺序取值。显式的零也算一次声明。多个预设可以组成元组交给一次 `.style(...)`。传入完整的 `Style` 会声明全部普通样式字段，包含值恰好等于默认值的字段。撤掉样式类后，各字段恢复为下一层有效的值。
 
+**布局构造**
+
+在普通 Rust 代码里，`mirui::ui::widgets` 下的 `View`、`Row`、`Column`、`Stack`、`Scroll` 和 `Spacer` 都提供 `build()`。占位用的 `Spacer` 沿父容器主轴分配剩余空间，无须子节点或专属组件。`Scroll` 保留元组中显式给出的 `ScrollConfig` 和 `ScrollOffset`，不受排列顺序影响。
+
+```rust
+use mirui::ui::widgets::{Row, Spacer, View};
+
+cx.children(Row::build(), |cx| {
+    cx.spawn(View::build().style(style!(width: 32)));
+    cx.spawn(Spacer::build());
+    cx.spawn(View::build().style(style!(width: 24)));
+});
+```
+
 所有内置控件默认使用 `ColorToken` 语义配色，支持在 `ui!` 中直接绑定 `${ ... }` 响应式属性，并无缝嵌套于 Flexbox 布局容器内。
 
 <MiruiSnippet recipe="controls-gallery" label="Button、Switch、Checkbox、Slider 与 ProgressBar" file="recipes.rs" height="230px">
