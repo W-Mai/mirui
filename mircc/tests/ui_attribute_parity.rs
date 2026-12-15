@@ -328,3 +328,56 @@ fn every_component_style_field_reaches_its_component() {
         }
     }
 }
+
+#[test]
+fn reports_both_compose_calls_and_the_id_declaration() {
+    let src = r#"use mirui::prelude::*;
+#[compose(export)]
+fn row() -> Entity { ui! { Text(id: "name", "A") } }
+#[compose(export)]
+fn nested() -> Entity { ui! { Column { row() } } }
+#[preview]
+fn preview() -> Entity {
+    ui! { Column {
+        nested()
+        nested()
+    } }
+}"#;
+    for part in [
+        "duplicate widget id",
+        "name",
+        "lib.rs:10:9",
+        "lib.rs:9:9",
+        "lib.rs:3:37",
+    ] {
+        rejected(src, part);
+    }
+    Compiler::new()
+        .compile_str(&src.replace("nested()\n        nested()", "nested()"))
+        .unwrap();
+    rejected(
+        &module(r#"Column { View(id: "title") Text(id: "title", "Hello") }"#),
+        "duplicate widget id",
+    );
+}
+
+#[test]
+fn a_second_independent_mount_traps_without_stealing_the_id() {
+    use mirui::app::App;
+    use mirvm::runtime::{MirvmAppExt, VmRuntime};
+    let output = Compiler::new()
+        .compile_str(&module(r#"Text(id: "name", "A")"#))
+        .unwrap();
+    let package = mirvm::ModulePackage::new(output.mrvm_bytes)
+        .encode_mirx()
+        .unwrap();
+    let module = mirvm::Module::from_mirx(package).unwrap();
+    let mut app = App::headless(240, 160);
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+    let first = entity(&app.world, "name");
+    let error = VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap_err();
+    assert!(error.to_string().contains("DuplicateWidgetId"), "{error}");
+    assert_eq!(entity(&app.world, "name"), first);
+}

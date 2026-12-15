@@ -40,6 +40,7 @@ mod traits;
 mod ui;
 mod unify;
 mod view;
+mod widget_ids;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use syn::ext::IdentExt;
@@ -385,7 +386,8 @@ pub fn check_crate_with_file_check<E>(
                 views: std::mem::take(&mut cx.views),
             };
             cx.finish_generics(&mut program);
-            Some(program)
+            widget_ids::check(&program, &krate.sources, diags);
+            (!diags.has_errors()).then_some(program)
         }
     };
     if let Some(err) = check_err {

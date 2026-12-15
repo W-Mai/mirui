@@ -57,6 +57,8 @@ pub enum Trap {
     NoStrings,
     /// A resource the call reads is not installed.
     MissingResource,
+    /// The widget id is already bound to another entity.
+    DuplicateWidgetId,
     /// A component or model the call reads is missing on the entity.
     MissingComponent,
     /// A handle slot does not refer to a live object.
@@ -608,6 +610,7 @@ impl From<NativeTrap> for Trap {
                 got: got.min(u16::MAX as usize) as u16,
             },
             NativeTrap::MissingResource => Self::MissingResource,
+            NativeTrap::DuplicateWidgetId => Self::DuplicateWidgetId,
             NativeTrap::MissingComponent => Self::MissingComponent,
             NativeTrap::InvalidHandle => Self::InvalidHandle,
             NativeTrap::OutOfBounds => Self::OutOfBounds,

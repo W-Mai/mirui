@@ -72,6 +72,7 @@ codes! {
     MOVE_OUT_OF_BORROW = "M0226", help = "borrow the value instead of moving it, or `.clone()` it";
     BORROW_CONFLICT = "M0227", help = "end the other borrow before this use (use it last before here), or `.clone()` what it reads";
     EVENT_NOT_INSTALLABLE = "M0228", help = "`on` installs a handler of a bubbling event only for a gesture (`Tap`, `LongPress`, `Drag*`, `Pinch`, `Rotate`); give the event a notification route to handle it with `on`";
+    DUPLICATE_WIDGET_ID = "M0229", help = "remove the fixed id from a reusable widget, or give each mounted instance a unique id";
 
     // Rejected constructs (design §6, marked ↪).
     GENERICS = "M0300", help = "write the function or type for each concrete type it is used with";

@@ -60,7 +60,7 @@ pub fn with_widget_requirements<R>(world: &mut World, build: impl FnOnce(&mut Wo
 #[mirui::native(
     path = "__macro_support",
     check = "id_is_free(world, entity)",
-    trap = MissingResource,
+    trap = DuplicateWidgetId,
     no_panic = "World::insert skips a dead entity, and the check rejects an id bound to another entity before IdMap::insert asserts it"
 )]
 pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
@@ -114,11 +114,13 @@ pub fn spawn(world: &mut World) -> NewWidget {
 
 /// `ReservedWidget::new`: an entity registered under `name` in the
 /// [`IdMap`] before its widget is built. Traps `MissingResource` without an
-/// `IdMap` or when `name` is already bound.
+/// `IdMap` and `DuplicateWidgetId` when `name` is already bound.
 #[mirui::native(
     path = "__macro_support::widget",
+    check = "world.resource::<IdMap>().is_some()",
+    trap = MissingResource,
     check = "world.resource::<IdMap>().is_some_and(|ids| ids.resolve(name.as_str()).is_none())",
-    trap = MissingResource
+    trap = DuplicateWidgetId
 )]
 pub fn reserve(world: &mut World, name: &str) -> NewWidget {
     NewWidget(ReservedWidget::new(world, String::from(name)).entity())

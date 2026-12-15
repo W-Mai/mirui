@@ -19,6 +19,8 @@ pub enum NativeTrap {
         got: usize,
     },
     MissingResource,
+    /// The widget id is already bound to another entity.
+    DuplicateWidgetId,
     MissingComponent,
     InvalidHandle,
     OutOfBounds,

@@ -344,6 +344,7 @@ pub struct NativeComposeArg {
 /// place instead.)
 #[derive(Clone, Debug)]
 pub struct UiCompose {
+    pub span: Span,
     pub callee: FnId,
     pub args: Vec<Expr>,
 }
@@ -398,6 +399,8 @@ pub struct UiBranches {
 /// given its props in source order, its event bindings, then its children.
 #[derive(Clone, Debug)]
 pub struct WidgetNode {
+    /// The literal registry key and its declaration in the UI source.
+    pub literal_id: Option<(String, Span)>,
     pub name: String,
     /// The node the widget is attached to, as its build receives it.
     pub parent: LocalId,

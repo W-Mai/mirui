@@ -281,10 +281,20 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "no_panic" => args.no_panic = Some(string(&meta)?),
             "check" => {
                 let lit = meta.value()?.parse::<LitStr>()?;
-                check = Some(lit.parse::<Expr>()?);
+                if check.replace(lit.parse::<Expr>()?).is_some() {
+                    return Err(meta.error("missing `trap` for preceding `check`"));
+                }
             }
-            "trap" => trap = Some(meta.value()?.parse::<Expr>()?),
+            "trap" => {
+                if trap.replace(meta.value()?.parse::<Expr>()?).is_some() {
+                    return Err(meta.error("missing `check` for preceding `trap`"));
+                }
+            }
             _ => return Err(meta.error("unknown `native` option")),
+        }
+        if check.is_some() && trap.is_some() {
+            args.checks
+                .push((check.take().unwrap(), trap.take().unwrap()));
         }
         Ok(())
     });
@@ -313,15 +323,11 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "`resource(borrowed)` requires `opaque` representation",
         ));
     }
-    match (check, trap) {
-        (Some(c), Some(t)) => args.checks.push((c, t)),
-        (None, None) => {}
-        _ => {
-            return Err(Error::new(
-                tokens.span(),
-                "`check` and `trap` are declared together",
-            ));
-        }
+    if check.is_some() || trap.is_some() {
+        return Err(Error::new(
+            tokens.span(),
+            "`check` and `trap` are declared together",
+        ));
     }
     Ok(args)
 }

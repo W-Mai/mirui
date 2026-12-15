@@ -1475,7 +1475,11 @@ impl FnCx<'_, '_> {
                 args.push(value);
             }
             let callee = self.cx.instance(def, None);
-            return vec![UiNode::Compose(UiCompose { callee, args })];
+            return vec![UiNode::Compose(UiCompose {
+                callee,
+                args,
+                span: at,
+            })];
         }
         if self.inlined_composes.iter().any(|(d, _)| *d == def) {
             self.error(
@@ -2501,6 +2505,7 @@ impl FnCx<'_, '_> {
             })
             .flatten();
         Some(WidgetNode {
+            literal_id: literal_id(w).map(|s| (s.value(), self.span(s))),
             name,
             parent,
             entity,
@@ -5676,6 +5681,16 @@ fn route_reads(tokens: TokenStream, param: &syn::Ident) -> TokenStream {
     out.into_iter().collect()
 }
 
+fn literal_id(w: &WidgetNodeIr) -> Option<&syn::LitStr> {
+    w.attrs.iter().find_map(|a| match &a.value {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(s),
+            ..
+        }) if !a.reactive && a.name_str().as_deref() == Some("id") => Some(s),
+        _ => None,
+    })
+}
+
 /// For each of `nodes`, the key it is reserved under: its literal `id:`
 /// when an earlier sibling looks that up with `id(..)`.
 fn reserved_widgets(nodes: &[UiNodeIr]) -> Vec<Option<String>> {
@@ -5686,16 +5701,7 @@ fn reserved_widgets(nodes: &[UiNodeIr]) -> Vec<Option<String>> {
             let UiNodeIr::Widget(w) = node else {
                 return None;
             };
-            let key = w.attrs.iter().find_map(|a| {
-                let syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) = &a.value
-                else {
-                    return None;
-                };
-                (a.name_str().as_deref() == Some("id") && !a.reactive).then(|| s.value())
-            })?;
+            let key = literal_id(w)?.value();
             nodes[..index]
                 .iter()
                 .any(|n| looks_up(n, &key))
