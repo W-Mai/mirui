@@ -117,7 +117,7 @@ pub fn spawn(world: &mut World) -> NewWidget {
 /// `IdMap` or when `name` is already bound.
 #[mirui::native(
     path = "__macro_support::widget",
-    check = "world.resource::<IdMap>().is_some_and(|ids| ids.get(name.as_str()).is_none())",
+    check = "world.resource::<IdMap>().is_some_and(|ids| ids.resolve(name.as_str()).is_none())",
     trap = MissingResource
 )]
 pub fn reserve(world: &mut World, name: &str) -> NewWidget {
@@ -214,7 +214,7 @@ pub fn insert_path(world: &mut World, path: Path) -> Result<PathId, PathAccessEr
 /// `id` it refers to.
 #[mirui::native(path = "__macro_support::widget")]
 pub fn find_by_id(world: &World, id: &str) -> Option<Entity> {
-    world.find_by_id(id)
+    ReservedWidget::resolve(world, id)
 }
 
 #[cfg(test)]

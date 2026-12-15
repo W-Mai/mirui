@@ -145,7 +145,7 @@ impl MiruiRune {
 
         for (ident, key) in &cmd.id_lookups {
             tokens.extend(quote! {
-                let #ident = mirui::ecs::World::find_by_id(&*(#world), #key)
+                let #ident = ::mirui::__macro_support::ReservedWidget::resolve(&*(#world), #key)
                     .expect(concat!("ui!: id '", #key, "' not found in IdMap"));
             });
         }

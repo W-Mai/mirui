@@ -4587,17 +4587,19 @@ impl VmRuntime {
             default_model_slot,
             ..ExecContext::default()
         };
-        exec_function_with_receiver(
-            self,
-            world,
-            module_id,
-            fn_idx,
-            Val::from_entity(parent),
-            args,
-            ctx,
-            fuel,
-            depth,
-        )
+        mirui::api::__private::with_widget_batch(world, parent, |world| {
+            exec_function_with_receiver(
+                self,
+                world,
+                module_id,
+                fn_idx,
+                Val::from_entity(parent),
+                args,
+                ctx,
+                fuel,
+                depth,
+            )
+        })
     }
 
     /// A compose function's index and its module's default model slot.
@@ -4766,7 +4768,9 @@ impl VmRuntime {
         fuel: &mut u32,
         depth: usize,
     ) -> Result<Entity, VmError> {
-        self.mount_blueprint_ops(world, module_id, parent, bp_idx, compose_args, fuel, depth)
+        mirui::api::__private::with_widget_batch(world, parent, |world| {
+            self.mount_blueprint_ops(world, module_id, parent, bp_idx, compose_args, fuel, depth)
+        })
     }
 
     /// Run a blueprint's ops. An op that runs bytecode can mount another

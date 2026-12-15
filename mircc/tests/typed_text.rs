@@ -239,7 +239,11 @@ fn failed_widget_reservation_reports_the_requested_bytes_and_traps() {
             use mirui::prelude::*;
             #[compose(export)]
             fn panel() -> Entity {{
-                ui! {{ {widget} (capacity: 32749, "status") }}
+                ui! {{ Column {{
+                    MirrorOf(id("later"),id:"mirror")
+                    {widget} (capacity: 32749, "status")
+                    View(id:"later")
+                }} }}
             }}
         "#
         );
@@ -251,6 +255,9 @@ fn failed_widget_reservation_reports_the_requested_bytes_and_traps() {
         FAIL_RESERVATION.set(Some(32749));
         let result = VmRuntime::mount(&mut app.world, root, id, "panel", &[]);
         assert!(FAIL_RESERVATION.take().is_none());
+        assert!(app.world.find_by_id("mirror").is_none());
+        assert!(app.world.find_by_id("later").is_none());
+        assert_eq!(app.world.query::<mirui::ui::Widget>().iter().count(), 1);
         let mirvm::VmError::Trap(info) = result.unwrap_err() else {
             panic!("expected a reservation trap");
         };
@@ -261,5 +268,8 @@ fn failed_widget_reservation_reports_the_requested_bytes_and_traps() {
         let message = info.message.unwrap();
         assert!(message.as_str().contains(widget), "{message}");
         assert!(message.as_str().contains("32749"), "{message}");
+        let mount = VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+        assert!(app.world.find_by_id("later").is_some());
+        VmRuntime::unmount(&mut app.world, mount);
     }
 }

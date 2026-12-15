@@ -175,6 +175,34 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_construction_releases_forward_references_and_partial_nodes() {
+        use mirui::ui::{Children, Widget};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut app = mirui::app::App::headless(64, 64);
+        let root = app.spawn_root().id();
+        let original = app.compose(root, |cx| ui! { View(id:"original") });
+        let fail = || -> i32 { panic!("interrupted") };
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            app.compose(root, |cx| {
+                ui! {
+                    Column {
+                        View(id:"first")[Reference(id(later))]
+                        View(width:fail())
+                        View(id:"later")
+                    }
+                }
+            })
+        }));
+        assert!(result.is_err());
+        assert!(app.world.find_by_id("first").is_none());
+        assert!(app.world.find_by_id("later").is_none());
+        assert_eq!(app.world.get::<Children>(root).unwrap().0, [original]);
+        assert_eq!(app.world.query::<Widget>().iter().count(), 2);
+        let recreated = app.compose(root, |cx| ui! {View(id:"later")});
+        assert_eq!(app.world.find_by_id("later"), Some(recreated));
+    }
+
+    #[test]
     fn forward_identity_preserves_expression_child_and_attachment_order() {
         use mirui::ui::{Children, NamedId};
         struct LinkTo(mirui::ecs::Entity);

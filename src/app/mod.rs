@@ -1148,10 +1148,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         parent: crate::ecs::Entity,
         f: impl FnOnce(&mut crate::ui::UiScope<'_>) -> R,
     ) -> R {
-        let output = {
-            let mut cx = crate::ui::UiScope::new(&mut self.world, parent);
-            f(&mut cx)
-        };
+        let Ok(output) = crate::ui::id::with_widget_batch(&mut self.world, parent, |world| {
+            let mut cx = crate::ui::UiScope::new(world, parent);
+            Ok::<_, core::convert::Infallible>(f(&mut cx))
+        });
         self.install_view_systems();
         self.prepare_dirty_storage();
         output

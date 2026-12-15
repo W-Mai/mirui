@@ -467,6 +467,9 @@ pub(crate) fn spawn_widget(world: &mut World) -> Entity {
 }
 
 fn initialize_widget(world: &mut World, entity: Entity) {
+    if let Some(ids) = world.resource_mut::<IdMap>() {
+        ids.begin(entity);
+    }
     world.insert(entity, Widget::default());
     world.insert(entity, Style::default());
     world.insert(entity, Children(alloc::vec::Vec::new()));
@@ -477,12 +480,21 @@ pub struct ReservedWidget(Entity);
 
 impl ReservedWidget {
     pub fn new(world: &mut World, name: impl Into<alloc::borrow::Cow<'static, str>>) -> Self {
+        let name = name.into();
+        let ids = world
+            .resource::<IdMap>()
+            .expect("widget construction requires an ID registry");
+        assert!(
+            ids.resolve(&name).is_none(),
+            "widget id `{name}` is already bound to another entity"
+        );
         let entity = world.spawn_empty();
-        world
-            .resource_mut::<IdMap>()
-            .expect("widget construction requires an ID registry")
-            .insert(name, entity);
+        world.resource_mut::<IdMap>().unwrap().reserve(name, entity);
         Self(entity)
+    }
+
+    pub fn resolve(world: &World, key: &str) -> Option<Entity> {
+        world.resource::<IdMap>()?.resolve(key)
     }
 
     pub(crate) fn from_entity(entity: Entity) -> Self {
@@ -509,10 +521,12 @@ pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
         world.insert(parent, Children(alloc::vec![entity]));
     }
     super::sibling_order::rank_attached_child(world, parent, entity);
-    if let Some(name) = world.get::<NamedId>(entity).map(|name| name.0.clone())
-        && let Some(ids) = world.resource_mut::<IdMap>()
-    {
-        ids.insert(name, entity);
+    let name = world.get::<NamedId>(entity).map(|name| name.0.clone());
+    if let Some(ids) = world.resource_mut::<IdMap>() {
+        if let Some(name) = name {
+            ids.insert(name, entity);
+        }
+        ids.finish(entity);
     }
     crate::ui::lifecycle::attach_handlers_for(world, entity);
 }
@@ -525,6 +539,6 @@ pub(crate) fn id_is_free(world: &World, entity: Entity) -> bool {
     };
     world
         .resource::<IdMap>()
-        .and_then(|ids| ids.get(name.as_str()))
+        .and_then(|ids| ids.resolve(name.as_str()))
         .is_none_or(|bound| bound == entity)
 }
