@@ -93,8 +93,9 @@ pub struct Member {
     pub constraint: Option<Call>,
 }
 
-/// Return participating fields once, in declaration order, even for
-/// several outputs sharing the same bounds.
+/// Return each participating field once. Raw inputs are sampled together.
+/// Order constrained outputs by dependency, with declaration order as the
+/// starting order. The plan is shared by the Rust and module front ends.
 pub fn members(fields: &syn::FieldsNamed) -> syn::Result<Vec<Member>> {
     let mut direct = Vec::new();
     let mut used = std::collections::BTreeSet::new();
@@ -136,30 +137,70 @@ pub fn members(fields: &syn::FieldsNamed) -> syn::Result<Vec<Member>> {
         });
     }
     direct.retain(|m| used.contains(&m.name.to_string()));
-    for m in &direct {
-        if let Some(call) = &m.constraint {
-            for arg in &call.arguments {
-                if *arg == m.name {
-                    continue;
-                }
-                let Some(other) = direct.iter().find(|x| x.name == *arg) else {
-                    return Err(syn::Error::new(
-                        arg.span(),
-                        format!(
-                            "expected a direct #[property] field named `{arg}` on this component"
-                        ),
-                    ));
-                };
-                if other.constraint.is_some() {
-                    return Err(syn::Error::new(
-                        arg.span(),
-                        "a constraint cannot read another constrained output",
-                    ));
-                }
+    if direct.is_empty() {
+        return Ok(direct);
+    }
+
+    // Only output-to-output references impose an evaluation order. The
+    // target's own name always refers to the request, never to its result.
+    let mut dependencies = vec![Vec::new(); direct.len()];
+    for (i, field) in direct.iter().enumerate() {
+        let Some(call) = &field.constraint else {
+            continue;
+        };
+        for arg in call.arguments.iter().rev() {
+            if *arg == field.name {
+                continue;
+            }
+            let Some(slot) = direct.iter().position(|m| m.name == *arg) else {
+                return Err(syn::Error::new(
+                    arg.span(),
+                    format!("expected a direct #[property] field named `{arg}` on this component"),
+                ));
+            };
+            if direct[slot].constraint.is_some() {
+                dependencies[i].push((slot, arg.span()));
             }
         }
     }
-    Ok(direct)
+    if dependencies.iter().all(Vec::is_empty) {
+        return Ok(direct);
+    }
+
+    // Iterative postorder avoids recursing on arbitrarily long source chains.
+    let mut ordered = Vec::with_capacity(direct.len());
+    let mut pending: Vec<_> = direct.into_iter().map(Some).collect();
+    let mut path = Vec::new();
+    for start in 0..pending.len() {
+        if pending[start].is_none() {
+            continue;
+        }
+        path.push(start);
+        while let Some(&i) = path.last() {
+            if let Some((next, span)) = dependencies[i].pop() {
+                if pending[next].is_none() {
+                    continue;
+                }
+                if let Some(at) = path.iter().position(|&slot| slot == next) {
+                    let cycle = path[at..]
+                        .iter()
+                        .chain([&next])
+                        .map(|&slot| pending[slot].as_ref().unwrap().name.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" -> ");
+                    return Err(syn::Error::new(
+                        span,
+                        format!("cyclic property constraint: {cycle}"),
+                    ));
+                }
+                path.push(next);
+            } else {
+                path.pop();
+                ordered.push(pending[i].take().expect("unvisited property"));
+            }
+        }
+    }
+    Ok(ordered)
 }
 
 #[cfg(test)]
@@ -191,6 +232,31 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["min", "value", "max"]
         );
+    }
+
+    #[test]
+    fn shared_outputs_precede_consumers_and_cycles_point_to_the_edge() {
+        let fields = parse(
+            "{
+            #[property(constrain = f(total, left, right))] total: i32,
+            #[property(constrain = g(left, cap))] left: i32,
+            #[property(constrain = g(right, cap))] right: i32,
+            #[property(constrain = h(cap))] cap: i32
+        }",
+        )
+        .unwrap();
+        let order: Vec<_> = fields.iter().map(|f| f.name.to_string()).collect();
+        assert_eq!(order, ["cap", "left", "right", "total"]);
+        let err = parse(
+            "{
+            #[property(constrain = f(a, b))] a: i32,
+            #[property(constrain = f(b, c))] b: i32,
+            #[property(constrain = f(c, a))] c: i32
+        }",
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("a -> b -> c -> a"), "{err}");
     }
 
     #[test]

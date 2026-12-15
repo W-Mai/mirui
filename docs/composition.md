@@ -356,7 +356,7 @@ app.with_widget(paint_counter::view());
 
 ### Constrained properties {#constrained-properties}
 
-Write the complete constraint call on the target field. The target name passes the requested value. Other arguments read direct properties of the same component. Initial bindings and each reactive refresh commit together, independent of declaration order.
+Write the complete constraint call on the target field. The target name passes the requested value. Other arguments read the effective values of properties on the same component. If `level` is bounded by `cap` and `cap` by `ceiling`, the framework resolves `cap` first. A cycle between fields is a compile error. Initial bindings and each reactive refresh commit together, independent of declaration order.
 
 ```rust
 #[derive(Default)]

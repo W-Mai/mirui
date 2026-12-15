@@ -3762,10 +3762,10 @@ impl FnCx<'_, '_> {
         self.file = def.file;
         let self_ty = self.self_ty.replace(Ty::Adt(id));
         let mut writes = Vec::new();
-        for ((member, place), (_, local, bound)) in members.iter().zip(places).zip(&inputs) {
+        for (i, (member, place)) in members.iter().zip(places).enumerate() {
             let next = if let Some(call) = &member.constraint {
                 let function = &call.function;
-                let inputs = call.arguments.iter().map(|arg| {
+                let args = call.arguments.iter().map(|arg| {
                     let slot = members
                         .iter()
                         .position(|m| m.name == *arg)
@@ -3773,14 +3773,17 @@ impl FnCx<'_, '_> {
                     &inputs[slot].0
                 });
                 let call: syn::Expr =
-                    syn::parse_quote_spanned!(function.span()=> #function(#(#inputs),*));
+                    syn::parse_quote_spanned!(function.span()=> #function(#(#args),*));
                 let value = self.expr_coerce(&call, &place.ty);
                 let name = self.fresh_ident("effective");
                 let (stmt, local) = self.temp_stmt(&name, value, false);
                 stmts.push(stmt);
+                // Later constraints read this effective value. Writes to the
+                // component row still wait for the entire group to resolve.
+                inputs[i].0 = name;
                 mk(ExprKind::Local(local), place.ty.clone(), span)
-            } else if *bound {
-                mk(ExprKind::Local(*local), place.ty.clone(), span)
+            } else if inputs[i].2 {
+                mk(ExprKind::Local(inputs[i].1), place.ty.clone(), span)
             } else {
                 continue;
             };

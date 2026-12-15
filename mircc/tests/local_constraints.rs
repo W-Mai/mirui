@@ -86,3 +86,42 @@ fn invalid_local_constraints_are_diagnosed() {
         .expect_err("unknown constraint input");
     assert!(error.to_string().contains("typo"), "{error}");
 }
+
+#[test]
+fn chained_fields_read_effective_values_before_publishing_the_row() {
+    // Declaration and authored order both put the final consumer first.
+    let source = SOURCE
+        .replace("Self::limit(cap, level)", "Self::limit(other, level)")
+        .replace("other:90", "other:$ m.level()")
+        .replace("level:$ m.level()", "level:$ m.level()+10");
+    let output = Compiler::new().compile_str(&source).unwrap();
+    let module =
+        Module::from_mirx(ModulePackage::new(output.mrvm_bytes).encode_mirx().unwrap()).unwrap();
+    let mut app = App::headless(120, 100);
+    let root = app.spawn_root().id();
+    let mid = app.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut app.world, root, mid, "panel", &[]).unwrap();
+    let slot = app.module_model_slot(mid, "Mode").unwrap();
+    for (action, expected) in [
+        ("", [50, 50, 50]),
+        ("widen", [80, 100, 80]),
+        ("narrow", [30, 30, 30]),
+        ("widen", [70, 100, 70]),
+    ] {
+        if !action.is_empty() {
+            app.call_model_method(mid, slot, action, &[]).unwrap();
+            flush_signal_dirty(&mut app.world);
+        }
+        for id in ["a", "b"] {
+            let entity = app.find_by_id(id).unwrap();
+            let row = VmRuntime::local_component_fields(&app.world, entity, mid, 0).unwrap();
+            assert_eq!(row, expected.map(Val::i32), "{id} after {action}");
+        }
+    }
+    let cycle = source.replace("Self::limit(cap, other)", "Self::limit(level, other)");
+    let error = Compiler::new().compile_str(&cycle).expect_err("cycle");
+    assert!(
+        error.to_string().contains("level -> other -> level"),
+        "{error}"
+    );
+}

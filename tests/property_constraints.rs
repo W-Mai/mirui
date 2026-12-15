@@ -226,3 +226,48 @@ fn queued_binding_cannot_write_through_retired_entity() {
     assert_eq!(app.world.get::<Slider>(next).unwrap().value.to_int(), 7);
     assert_eq!(mirui::__macro_support::property_checkpoint(&app.world), 0);
 }
+
+#[derive(Default)]
+#[component]
+struct Cascade {
+    #[property(layout, constrain = Self::bounded(level, limit))]
+    level: i32,
+    #[property(constrain = Self::bounded(limit, cap))]
+    limit: i32,
+    #[property]
+    cap: i32,
+}
+
+impl Cascade {
+    fn bounded(request: i32, maximum: i32) -> i32 {
+        request.min(maximum)
+    }
+}
+
+#[test]
+fn chained_constraints_restore_each_request_without_allocating_on_refresh() {
+    let mut app = App::headless(120, 100);
+    let root = app.spawn_root().id();
+    let cap = Signal::new(35);
+    let high = cap.clone();
+    let level = Signal::new(90);
+    let limit = Signal::new(70);
+    let node = app.compose(root, |cx| {
+        ui! {
+            Cascade(level: $ level.get(), cap: $ high.get(), limit: $ limit.get())
+        }
+    });
+    let read = |app: &App<_>| {
+        let data = app.world.get::<Cascade>(node).unwrap();
+        (data.level, data.limit)
+    };
+    assert_eq!(read(&app), (35, 35));
+    let counts = tracking_allocator::tracked_requests(|| {
+        for n in [95, 20, 95] {
+            cap.set(n);
+            flush_signal_dirty(&mut app.world);
+            assert_eq!(read(&app), (70.min(n), 70.min(n)));
+        }
+    });
+    assert_eq!(counts, (0, 0));
+}

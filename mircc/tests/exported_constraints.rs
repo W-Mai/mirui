@@ -13,8 +13,10 @@ mod bounds {
             pub struct $name {
                 #[property(layout, constrain = Self::limit(cap, level))]
                 pub level: i32,
-                #[property]
+                #[property(constrain = Self::limit(ceiling, cap))]
                 pub cap: i32,
+                #[property]
+                pub ceiling: i32,
                 #[allow(dead_code)]
                 pub raw: i32,
                 #[cfg(any())]
@@ -79,10 +81,10 @@ fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
         }
         #[compose(export)] pub fn panel(m: model!(Mode)) {
             ui! {Column{
-                Meter(id:"a",level:$ m.level(), cap:$ m.cap())
-                Dial(id:"b",cap:$ m.cap(),level:$ m.level())
-                Meter(id:"c",level:80,cap:$ m.cap())
-                Dial(id:"d",level:80,cap:60)
+                Meter(id:"a",level:$ m.level(), cap:$ m.level()+5, ceiling:$ m.cap())
+                Dial(id:"b",ceiling:$ m.cap(),cap:$ m.level()+5,level:$ m.level())
+                Meter(id:"c",level:80,cap:$ m.cap(),ceiling:100)
+                Dial(id:"d",level:80,cap:60,ceiling:100)
             }}
         }
     "#;
@@ -90,7 +92,7 @@ fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
     for widget in &api.widgets[..2] {
         assert_eq!(
             widget.props.iter().map(|p| p.name).collect::<Vec<_>>(),
-            ["level", "cap"]
+            ["level", "cap", "ceiling"]
         );
         assert_eq!(
             widget.default_style,
@@ -128,6 +130,9 @@ fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
             app.world.get::<bounds::Dial>(id("b")).unwrap().level,
             expected
         );
+        let limit = if expected == 50 { 50 } else { 85 };
+        assert_eq!(app.world.get::<bounds::Meter>(id("a")).unwrap().cap, limit);
+        assert_eq!(app.world.get::<bounds::Dial>(id("b")).unwrap().cap, limit);
         for name in ["a", "b", "c", "d"] {
             assert_eq!(
                 app.world.get::<Style>(id(name)).unwrap().layout.grow,
