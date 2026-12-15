@@ -46,13 +46,15 @@ pub fn panel(state: model!(State)) -> Entity {
             justify: JustifyContent::Center,
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
-            border_radius: 10,
+            border_radius: 10
         ) {
             Text (font_size: 18, text_color: ColorToken::OnSurface, "Hello mirui")
-            Text (font_size: 13, text_color: ColorToken::OnSurfaceVariant, \${ format_args!("Count: {}", state.count()) })
-            Button (frame: (112, 34), border_radius: 8, "Tap me") on Tap {
-                state.inc();
-            }
+            Text (
+                font_size: 13,
+                text_color: ColorToken::OnSurfaceVariant,
+                \${ format_args!("Count: {}", state.count()) }
+            )
+            Button (frame: (112, 34), border_radius: 8, "Tap me") on Tap { state.inc(); }
         }
     }
 }
@@ -60,7 +62,9 @@ pub fn panel(state: model!(State)) -> Entity {
 #[preview(name = "Default", size = (340, 220), theme = "dark")]
 #[preview(name = "Light", size = (340, 220), theme = "light")]
 pub fn starter_preview(state: model!(State)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }`,
   },
   {
@@ -144,10 +148,12 @@ pub fn panel() -> Entity {
             gap: 10,
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
-            border_radius: 10,
+            border_radius: 10
         ) {
             Text (font_size: 12, text_color: ColorToken::OnSurfaceVariant, "CANVAS 2D SKETCH")
-            Canvas (id: "sketch", width: Dimension::FULL, grow: 1) [SketchScope]
+            Canvas (id: "sketch", width: Dimension::FULL, grow: 1) [
+                SketchScope,
+            ]
         }
     }
 }
@@ -155,7 +161,9 @@ pub fn panel() -> Entity {
 #[preview(name = "Sketch · Dark", size = (320, 220), theme = "dark")]
 #[preview(name = "Sketch · Light", size = (320, 220), theme = "light")]
 pub fn canvas_preview() -> Entity {
-    ui! { panel() }
+    ui! {
+        panel ()
+    }
 }`,
   },
 ];

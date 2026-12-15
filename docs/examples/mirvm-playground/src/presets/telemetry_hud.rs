@@ -61,7 +61,10 @@ pub struct Telemetry {
 #[model]
 impl Telemetry {
     pub fn new() -> Self {
-        Self { rpm: 4800, mode: DriveMode::Sport }
+        Self {
+            rpm: 4800,
+            mode: DriveMode::Sport,
+        }
     }
 
     pub fn rev(&mut self, delta: i32) {
@@ -98,12 +101,20 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
             grow: 1,
             justify: JustifyContent::SpaceBetween
         ) {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Image (src: "emblem_img", frame: 22)
                     Column (gap: 1) {
                         Text (font_size: 14, text_color: ColorToken::OnSurface, t!("hud.banner"))
-                        Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "mircc -> .mirx -> mirvm")
+                        Text (
+                            font_size: 10,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            "mircc -> .mirx -> mirvm"
+                        )
                     }
                 }
                 Row (
@@ -117,34 +128,37 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     View (
                         frame: 6,
                         border_radius: 3,
-                        bg_color: ${ match state.mode() {
-                            DriveMode::Eco => ColorToken::Success,
-                            DriveMode::Sport => ColorToken::Primary,
-                            DriveMode::Boost => ColorToken::Error,
-                        }}
+                        bg_color: ${
+                            match state.mode() {
+                                DriveMode::Eco => ColorToken::Success,
+                                DriveMode::Sport => ColorToken::Primary,
+                                DriveMode::Boost => ColorToken::Error,
+                            }
+                        }
                     )
                     Text (
                         capacity: 12,
                         font_size: 10,
                         text_color: ColorToken::OnSurface,
-                        ${ match state.mode() {
-                            DriveMode::Eco => "ECO",
-                            DriveMode::Sport => "SPORT",
-                            DriveMode::Boost => "BOOST",
-                        }}
+                        ${
+                            match state.mode() {
+                                DriveMode::Eco => "ECO",
+                                DriveMode::Sport => "SPORT",
+                                DriveMode::Boost => "BOOST",
+                            }
+                        }
                     )
                 }
             }
-
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: @(id(hud).width) {
-                            if hud.width < 280 { 24_u16 }
-                            else if hud.width > 440 { 44_u16 }
-                            else { 34_u16 }
-                        },
+                        font_size: @(id(hud).width) { if hud.width < 280 { 24_u16 } else if hud.width > 440 { 44_u16 } else { 34_u16 } },
                         text_color: ColorToken::OnSurface,
                         ${ format_args!("{:04}", state.rpm()) }
                     )
@@ -155,7 +169,11 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                         capacity: 20,
                         font_size: 11,
                         text_color: ColorToken::OnSurface,
-                        ${ format_args!("BOOST +{}.{} BAR", (state.rpm() / 400 + 2) / 10, (state.rpm() / 400 + 2) % 10) }
+                        ${
+                            format_args!(
+                                "BOOST +{}.{} BAR", (state.rpm() / 400 + 2) / 10, (state.rpm() / 400 + 2) % 10
+                            )
+                        }
                     )
                     Text (
                         capacity: 20,
@@ -165,7 +183,6 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     )
                 }
             }
-
             Column (style: GAUGE_WELL, frame: (Dimension::FULL, 26)) {
                 Row (frame: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
@@ -185,23 +202,28 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     }
                 }
             }
-
-            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < 280 { Padding::ZERO } else { Padding::hv(4, 0) } }) {
-                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+400 RPM") on Tap {
-                    state.rev(400);
-                }
-                Button (style: BTN_NEUTRAL, grow: 1, height: 32, capacity: 12, "Mode") on Tap {
-                    state.cycle_mode();
-                }
-                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Reset") on Tap {
-                    state.reset();
-                }
+            Row (
+                width: Dimension::FULL,
+                gap: 8,
+                padding: @width { if width < 280 { Padding::ZERO } else { Padding::hv(4, 0) } }
+            ) {
+                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+400 RPM") on Tap { state.rev(400); }
+                Button (style: BTN_NEUTRAL, grow: 1, height: 32, capacity: 12, "Mode") on Tap { state.cycle_mode(); }
+                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Reset") on Tap { state.reset(); }
             }
-
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Image (src: "bolt_vec", frame: 14, color: ColorToken::Primary)
-                    Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "hud_mono + bolt_vec")
+                    Text (
+                        font: FontToken::custom("hud_mono"),
+                        font_size: 10,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        "hud_mono + bolt_vec"
+                    )
                 }
                 Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, t!("bundle.tag"))
             }
@@ -213,5 +235,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 #[preview(name = "Compact · 240", size = (240, 240), theme = "dark")]
 #[preview(name = "Daylight · Light", size = (440, 260), theme = "light")]
 pub fn hud_preview(state: model!(Telemetry)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

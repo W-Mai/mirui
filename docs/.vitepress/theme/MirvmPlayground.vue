@@ -165,9 +165,13 @@ pub fn panel(state: model!(Counter)) -> Entity {
                 id: "counter_value",
                 capacity: 12,
                 font_size: @(id(counter_card).width) {
-                    if counter_card.width < 260 { 30_u16 }
-                    else if counter_card.width > 420 { 54_u16 }
-                    else { 42_u16 }
+                    if counter_card.width < 260 {
+                        30_u16
+                    } else if counter_card.width > 420 {
+                        54_u16
+                    } else {
+                        42_u16
+                    }
                 },
                 text_color: \${ if state.count() < 0 { ColorToken::Error } else { ColorToken::Primary } },
                 \${ format_args!("{:+}", state.count()) }
@@ -182,9 +186,7 @@ pub fn panel(state: model!(Counter)) -> Entity {
                     pressed_color: ColorToken::Outline,
                     text_color: ColorToken::OnSurface,
                     "-1"
-                ) on Tap {
-                    state.add(-1);
-                }
+                ) on Tap { state.add(-1); }
                 Button (
                     id: "btn_plus",
                     grow: 1.3,
@@ -194,9 +196,7 @@ pub fn panel(state: model!(Counter)) -> Entity {
                     pressed_color: ColorToken::Secondary,
                     text_color: ColorToken::OnPrimary,
                     "+5"
-                ) on Tap {
-                    state.add(5);
-                }
+                ) on Tap { state.add(5); }
                 Button (
                     id: "btn_zero",
                     grow: 1,
@@ -207,9 +207,7 @@ pub fn panel(state: model!(Counter)) -> Entity {
                     text_color: ColorToken::OnSurfaceVariant,
                     border: (ColorToken::Outline, 1),
                     "Zero"
-                ) on Tap {
-                    state.zero();
-                }
+                ) on Tap { state.zero(); }
             }
         }
     }
@@ -219,7 +217,9 @@ pub fn panel(state: model!(Counter)) -> Entity {
 #[preview(name = "Counter · Watch", size = (240, 240), theme = "dark")]
 #[preview(name = "Counter · Light", size = (340, 220), theme = "light")]
 pub fn counter_preview(state: model!(Counter)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }`;
 
 const PRESET_CATEGORIES = [
@@ -428,16 +428,16 @@ impl Probe {
 pub fn panel(state: model!(Probe)) -> Entity {
     ui! {
         Column (padding: 16) {
-            Button ("Attempt") on Tap {
-                state.attempt_escape();
-            }
+            Button ("Attempt") on Tap { state.attempt_escape(); }
         }
     }
 }
 
 #[preview(name = "Sandbox Probe", size = (320, 180), theme = "dark")]
 pub fn probe_preview(state: model!(Probe)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }`,
   },
 ];

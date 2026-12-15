@@ -64,7 +64,11 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Icon (path: ICON_HOME, color: ColorToken::Primary, frame: 16)
                     Text (font_size: 13, text_color: ColorToken::OnSurface, "WIDGETS & TABBAR")
@@ -86,27 +90,36 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                 Text ("Controls", style: TAB_ITEM)
                 Text ("Icons", style: TAB_ITEM)
                 Text ("Status", style: TAB_ITEM)
-            } on SelectionChanged {
-                state.select_tab(event.new);
-            }
+            } on SelectionChanged { state.select_tab(event.new); }
             Stack (
                 width: Dimension::FULL,
                 grow: 1,
                 border_radius: 8,
                 bg_color: ColorToken::SurfaceVariant
             ) {
-                Column (padding: 12, gap: 10) [TabContent { tab_bar: id("lab_tabs"), index: 0 }] {
-                    Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                Column (padding: 12, gap: 10) [
+                    TabContent {
+                        tab_bar: id("lab_tabs"),
+                        index: 0,
+                    },
+                ] {
+                    Row (
+                        width: Dimension::FULL,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
+                    ) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "Power Output")
                         Switch (
                             frame: (44, 24),
                             off_color: ColorToken::Outline,
                             on: ${ state.enabled() }
-                        ) on Toggled {
-                            state.set_enabled(event.now);
-                        }
+                        ) on Toggled { state.set_enabled(event.now); }
                     }
-                    Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                    Row (
+                        width: Dimension::FULL,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
+                    ) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "Favorite Star")
                         Checkbox (
                             frame: 20,
@@ -114,18 +127,14 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                             border: (ColorToken::Outline, 1),
                             unchecked_color: ColorToken::Surface,
                             checked: ${ state.starred() }
-                        ) on Toggled {
-                            state.set_starred(event.now);
-                        }
+                        ) on Toggled { state.set_starred(event.now); }
                     }
                     Slider (
                         frame: (Dimension::FULL, 18),
                         min: 0,
                         max: 100,
                         value: ${ state.level() }
-                    ) on ValueChanged {
-                        state.set_level(event.new);
-                    }
+                    ) on ValueChanged { state.set_level(event.new); }
                     ProgressBar (
                         frame: (Dimension::FULL, 8),
                         value: ${ state.level() / 100 }
@@ -136,14 +145,24 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     gap: 14,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
-                ) [TabContent { tab_bar: id("lab_tabs"), index: 1 }] {
+                ) [
+                    TabContent {
+                        tab_bar: id("lab_tabs"),
+                        index: 1,
+                    },
+                ] {
                     Icon (path: ICON_HOME, color: ColorToken::Primary, frame: 24)
                     Icon (path: ICON_STAR, color: ColorToken::Secondary, frame: 24)
                     Icon (path: ICON_HEART, color: ColorToken::Error, frame: 24)
                     Icon (path: ICON_PLAY, color: ColorToken::Success, frame: 24)
                     Icon (path: ICON_CHECK, color: ColorToken::OnSurface, frame: 24)
                 }
-                Column (padding: 12, gap: 6) [TabContent { tab_bar: id("lab_tabs"), index: 2 }] {
+                Column (padding: 12, gap: 6) [
+                    TabContent {
+                        tab_bar: id("lab_tabs"),
+                        index: 2,
+                    },
+                ] {
                     Text (
                         capacity: 32,
                         font_size: 13,
@@ -165,5 +184,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
 #[preview(name = "Widgets · Dark", size = (380, 260), theme = "dark")]
 #[preview(name = "Widgets · Light", size = (380, 260), theme = "light")]
 pub fn widgets_preview(state: model!(WidgetLab)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

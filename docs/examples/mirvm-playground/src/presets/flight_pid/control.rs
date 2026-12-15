@@ -232,8 +232,7 @@ impl FlightDeck {
         let dt: Fixed = 0.125.into();
         let roll_damp: Fixed = 0.062.into();
         let roll_err = self.target_roll - self.roll;
-        self.roll_int = (self.roll_int + roll_err * dt)
-            .clamp((-18).into(), 18.into());
+        self.roll_int = (self.roll_int + roll_err * dt).clamp((-18).into(), 18.into());
         let trim_torque: Fixed = match self.mode {
             FlightMode::Hover => (-32).into(),
             _ => Fixed::ZERO,
@@ -243,29 +242,22 @@ impl FlightDeck {
         let torque = self.kp * roll_err + self.ki * self.roll_int - self.kd * self.roll_rate;
         let roll_accel = (torque - roll_damp * self.roll_rate + self.gust + trim_torque)
             .clamp((-480).into(), 480.into());
-        self.roll_rate = (self.roll_rate + roll_accel * dt)
-            .clamp((-260).into(), 260.into());
-        self.roll = (self.roll + self.roll_rate * dt)
-            .clamp((-64).into(), 64.into());
+        self.roll_rate = (self.roll_rate + roll_accel * dt).clamp((-260).into(), 260.into());
+        self.roll = (self.roll + self.roll_rate * dt).clamp((-64).into(), 64.into());
 
         // 3. REAL AERODYNAMICS — Bank angle generates lateral lift sin(roll) & vertical lift drop
         let lift_lat = Fixed::sin_deg(self.roll) * 34;
         let lat_drag = self.vel_x * Fixed::from(0.59);
-        self.vel_x = (self.vel_x + (lift_lat - lat_drag) * dt)
-            .clamp((-36).into(), 36.into());
-        self.jet_x = (self.jet_x + self.vel_x * dt)
-            .clamp((-16).into(), 16.into());
+        self.vel_x = (self.vel_x + (lift_lat - lat_drag) * dt).clamp((-36).into(), 36.into());
+        self.jet_x = (self.jet_x + self.vel_x * dt).clamp((-16).into(), 16.into());
 
         // Vertical lift loss during steep banks: (1 - cos(roll)) naturally dips nose & altitude
         let lift_loss = Fixed::ONE - Fixed::cos_deg(self.roll);
-        let target_pitch = Fixed::from(3)
-            + self.gust.abs() * Fixed::from(0.047)
-            - lift_loss * 14;
+        let target_pitch = Fixed::from(3) + self.gust.abs() * Fixed::from(0.047) - lift_loss * 14;
         self.pitch = self.pitch + (target_pitch - self.pitch) * Fixed::from(0.375);
 
         let bob = Fixed::cos_deg(self.phase.into()) * Fixed::from(0.7);
-        self.altitude = (Fixed::from(14) + bob - lift_loss * 9)
-            .clamp(5.into(), 22.into());
+        self.altitude = (Fixed::from(14) + bob - lift_loss * 9).clamp(5.into(), 22.into());
 
         if self.gust.abs() > 6 {
             self.gust = self.gust * Fixed::from(0.81);

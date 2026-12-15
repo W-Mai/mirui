@@ -108,7 +108,11 @@ pub fn panel(state: model!(WaveState)) -> Entity {
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Text (font_size: 13, text_color: ColorToken::OnSurface, "SIGNAL SCOPE")
                 Text (
                     capacity: 20,
@@ -117,14 +121,18 @@ pub fn panel(state: model!(WaveState)) -> Entity {
                     ${ format_args!("{} nodes · {} deg", state.count(), state.phase()) }
                 )
             }
-            Canvas (width: Dimension::FULL, grow: 1, min_height: 140) [WaveField]
+            Canvas (width: Dimension::FULL, grow: 1, min_height: 140) [
+                WaveField,
+            ]
             Row (width: Dimension::FULL, gap: 8) {
-                Button (grow: 1, height: 28, border_radius: 6, font_size: 11, ${ if state.running() { "Pause" } else { "Resume" } }) on Tap {
-                    state.toggle();
-                }
-                Button (grow: 1, height: 28, border_radius: 6, font_size: 11, "Nodes +2") on Tap {
-                    state.cycle_count();
-                }
+                Button (
+                    grow: 1,
+                    height: 28,
+                    border_radius: 6,
+                    font_size: 11,
+                    ${ if state.running() { "Pause" } else { "Resume" } }
+                ) on Tap { state.toggle(); }
+                Button (grow: 1, height: 28, border_radius: 6, font_size: 11, "Nodes +2") on Tap { state.cycle_count(); }
             }
         }
     }
@@ -133,5 +141,7 @@ pub fn panel(state: model!(WaveState)) -> Entity {
 #[preview(name = "Scope · Dark", size = (380, 260), theme = "dark")]
 #[preview(name = "Scope · Watch", size = (240, 240), theme = "dark")]
 pub fn scope_preview(state: model!(WaveState)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

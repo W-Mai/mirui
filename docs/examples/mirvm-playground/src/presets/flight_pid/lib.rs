@@ -5,8 +5,8 @@ pub mod terrain;
 
 use mirui::prelude::*;
 use mirui::types::Color;
-use mirui::ui::{ComputedRect, IgnoreHitTest};
 use mirui::ui::widgets::{BackgroundBlur, Button, Slider, Text};
+use mirui::ui::{ComputedRect, IgnoreHitTest};
 
 use control::{FlightDeck, FlightMode, flight_tick};
 use scope::{paint_pid_scope, scope_card};
@@ -47,10 +47,7 @@ const TOOLBAR_BTN: StylePreset<Button> = style! {
 struct FlightDeckRoot;
 
 #[system(order = Animation, export)]
-fn sync_layout(
-    state: model!(FlightDeck),
-    decks: query!(ComputedRect; with FlightDeckRoot;),
-) {
+fn sync_layout(state: model!(FlightDeck), decks: query!(ComputedRect; with FlightDeckRoot;)) {
     for rect in decks {
         if rect.0.w > 40 {
             state.set_compact(rect.0.w < 400);
@@ -346,5 +343,7 @@ pub fn panel(state: model!(FlightDeck)) -> Entity {
 #[preview(name = "Cockpit · Daylight", size = (540, 320), theme = "light")]
 #[preview(name = "Handheld · Compact", size = (320, 260), theme = "dark")]
 pub fn flight_preview(state: model!(FlightDeck)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

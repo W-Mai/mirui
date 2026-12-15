@@ -101,7 +101,11 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Text (font_size: 13, text_color: ColorToken::OnSurface, "ORBIT CONSOLE")
                 Text (
                     capacity: 16,
@@ -110,7 +114,9 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
                     ${ format_args!("PHASE {:03} deg", state.angle()) }
                 )
             }
-            Canvas (width: Dimension::FULL, grow: 1, min_height: 140) [OrbitScope]
+            Canvas (width: Dimension::FULL, grow: 1, min_height: 140) [
+                OrbitScope,
+            ]
             Row (width: Dimension::FULL, gap: 10, align: AlignItems::Center) {
                 Text (font_size: 11, text_color: ColorToken::OnSurfaceVariant, "Speed")
                 Slider (
@@ -119,16 +125,12 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
                     min: 1,
                     max: 12,
                     value: ${ state.speed() }
-                ) on ValueChanged {
-                    state.set_speed(event.new);
-                }
+                ) on ValueChanged { state.set_speed(event.new); }
                 Switch (
                     frame: (42, 22),
                     off_color: ColorToken::Outline,
                     on: ${ !state.paused() }
-                ) on Toggled {
-                    state.set_paused(!event.now);
-                }
+                ) on Toggled { state.set_paused(!event.now); }
             }
         }
     }
@@ -137,5 +139,7 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
 #[preview(name = "Console · 380", size = (380, 280), theme = "dark")]
 #[preview(name = "Watch · 240", size = (240, 240), theme = "dark")]
 pub fn orbit_preview(state: model!(OrbitState)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

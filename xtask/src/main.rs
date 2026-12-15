@@ -376,9 +376,10 @@ fn cmd_riscv_clippy() -> Result {
 
 fn cmd_format() -> Result {
     cargo(&["fmt", "--all", "--check"])?;
-    println!("  → xrune-fmt --check gallery/examples + src/gallery/demos");
+    println!("  → xrune-fmt --check Gallery and Playground examples");
     xrune_fmt_check_dir("gallery/examples")?;
     xrune_fmt_check_dir("src/gallery/demos")?;
+    xrune_fmt_check_dir("docs/examples/mirvm-playground/src/presets")?;
     Ok(())
 }
 

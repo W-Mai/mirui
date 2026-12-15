@@ -93,7 +93,11 @@ pub fn panel(state: model!(GlassState)) -> Entity {
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Text (font_size: 13, text_color: ColorToken::OnSurface, "GLASS & 3D THEME")
                 Button (
                     height: 26,
@@ -113,7 +117,10 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                 justify: JustifyContent::Center
             ) {
                 View () [
-                    DropShadow::new(id("glass_card")).with_offset(0, 8).with_blur_radius(8).with_opacity(110),
+                    DropShadow::new(id("glass_card"))
+                        .with_offset(0, 8)
+                        .with_blur_radius(8)
+                        .with_opacity(110),
                     IgnoreHitTest,
                 ]
                 Column (
@@ -134,7 +141,11 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                         capacity: 32,
                         font_size: 10,
                         text_color: ColorToken::OnPrimary,
-                        ${ format_args!("Tilt {} deg · Blur {}px", state.tilt().to_int(), state.blur().to_int()) }
+                        ${
+                            format_args!(
+                                "Tilt {} deg · Blur {}px", state.tilt().to_int(), state.blur().to_int()
+                            )
+                        }
                     )
                 }
                 Column (
@@ -142,7 +153,9 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     padding: 8,
                     align: AlignItems::Center,
                     justify: JustifyContent::FlexEnd
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     Row (
                         padding: (10, 4),
                         border_radius: 8,
@@ -164,9 +177,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     min: -32,
                     max: 32,
                     value: ${ state.tilt() }
-                ) on ValueChanged {
-                    state.set_tilt(event.new);
-                }
+                ) on ValueChanged { state.set_tilt(event.new); }
                 Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Blur")
                 Slider (
                     grow: 1,
@@ -174,9 +185,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     min: 0,
                     max: 16,
                     value: ${ state.blur() }
-                ) on ValueChanged {
-                    state.set_blur(event.new);
-                }
+                ) on ValueChanged { state.set_blur(event.new); }
             }
         }
     }
@@ -185,5 +194,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
 #[preview(name = "Glass · Dark", size = (380, 260), theme = "dark")]
 #[preview(name = "Glass · Light", size = (380, 260), theme = "light")]
 pub fn glass_preview(state: model!(GlassState)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

@@ -42,11 +42,7 @@ fn trigger_pulse(delay: i32, rows: query!(Entity, mut Beacon)) {
 }
 
 #[system(export)]
-fn charge(
-    rows: query!(Entity, mut Beacon),
-    dt: res!(DeltaTimeMs),
-    commands: commands!(),
-) {
+fn charge(rows: query!(Entity, mut Beacon), dt: res!(DeltaTimeMs), commands: commands!()) {
     for (entity, beacon) in rows {
         beacon.elapsed += dt.0 as i32;
         if beacon.elapsed >= 1600 {
@@ -79,16 +75,14 @@ fn show_beat(pace: model!(Pace), rows: query!(mut Beat, mut Style)) {
 
 #[install(export)]
 pub fn setup(app: &mut Setup<'_>, pace: model!(Pace)) {
-    app.with_style_sheet(
-        StyleSheet::new().class(
-            "beacon-shell",
-            style!(
-                bg_color: ColorToken::Surface,
-                border: (ColorToken::Outline, 1),
-                border_radius: 14
-            )
-        )
-    );
+    app.with_style_sheet(StyleSheet::new().class(
+        "beacon-shell",
+        style!(
+            bg_color: ColorToken::Surface,
+            border: (ColorToken::Outline, 1),
+            border_radius: 14
+        ),
+    ));
     app.add_system(charge::system());
     app.add_system(Pulse::system());
     app.add_system(show_beat::system(pace.clone()));
@@ -146,9 +140,7 @@ pub fn panel() -> Entity {
                 ) [
                     Beacon { elapsed: 1600, pulses: 0 },
                     TransformOrigin::CENTRE,
-                    WidgetTransform3D(
-                        Transform3D::rotate_y_perspective(12.into(), 160.into()),
-                    ),
+                    WidgetTransform3D(Transform3D::rotate_y_perspective(12.into(), 160.into())),
                     HitTarget,
                 ] on Tap(trigger_pulse::callback(1600))
             }
@@ -165,5 +157,7 @@ pub fn panel() -> Entity {
 #[preview(name = "Beacon · Dark", size = (360, 260), theme = "dark")]
 #[preview(name = "Beacon · Light", size = (360, 260), theme = "light")]
 pub fn ecs_preview() -> Entity {
-    ui! { panel() }
+    ui! {
+        panel ()
+    }
 }

@@ -111,12 +111,17 @@ pub fn paint_pid_scope(
         let half_w = plot_w / 2;
         let tick_half: Fixed = 4.into();
         canvas.line(pad_x, bar_y, w - pad_x, bar_y, 2, outline);
-        canvas.line(center_x, bar_y - tick_half, center_x, bar_y + tick_half, 1, outline);
+        canvas.line(
+            center_x,
+            bar_y - tick_half,
+            center_x,
+            bar_y + tick_half,
+            1,
+            outline,
+        );
 
-        let cmd_px = (center_x + (state.target_roll() * half_w) / 60)
-            .clamp(pad_x, w - pad_x);
-        let act_px = (center_x + (state.roll() * half_w) / 60)
-            .clamp(pad_x, w - pad_x);
+        let cmd_px = (center_x + (state.target_roll() * half_w) / 60).clamp(pad_x, w - pad_x);
+        let act_px = (center_x + (state.roll() * half_w) / 60).clamp(pad_x, w - pad_x);
         let bank_err = (state.target_roll() - state.roll()).abs();
         let err_col = if bank_err > 14 { warn } else { accent };
         canvas.line(cmd_px, bar_y, act_px, bar_y, 3, err_col);
@@ -150,7 +155,9 @@ pub fn scope_card(state: model!(FlightDeck)) -> Entity {
                     ${ if state.is_oscillating() { "UNDERDAMP" } else { "STABLE" } }
                 )
             }
-            Canvas (id: "pid_scope", width: Dimension::FULL, grow: 1) [PidScopeCanvas]
+            Canvas (id: "pid_scope", width: Dimension::FULL, grow: 1) [
+                PidScopeCanvas,
+            ]
         }
     }
 }
@@ -161,7 +168,7 @@ pub fn scope_card(state: model!(FlightDeck)) -> Entity {
 pub fn scope_preview(state: model!(FlightDeck)) -> Entity {
     ui! {
         Column (frame: Dimension::FULL, padding: 10, bg_color: ColorToken::Surface) {
-            scope_card(state)
+            scope_card (state)
         }
     }
 }

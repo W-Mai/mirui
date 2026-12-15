@@ -61,7 +61,10 @@ pub struct Telemetry {
 #[model]
 impl Telemetry {
     pub fn new() -> Self {
-        Self { rpm: 4800, mode: DriveMode::Sport }
+        Self {
+            rpm: 4800,
+            mode: DriveMode::Sport,
+        }
     }
 
     pub fn rev(&mut self, delta: i32) {
@@ -98,12 +101,24 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
             grow: 1,
             justify: JustifyContent::SpaceBetween
         ) {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Image (src: "track_emblem", frame: 22)
                     Column (gap: 1) {
-                        Text (font_size: 14, text_color: ColorToken::OnSurface, t!("track.banner"))
-                        Text (font_size: 10, text_color: ColorToken::Primary, "Track Telemetry · v2")
+                        Text (
+                            font_size: 14,
+                            text_color: ColorToken::OnSurface,
+                            t!("track.banner")
+                        )
+                        Text (
+                            font_size: 10,
+                            text_color: ColorToken::Primary,
+                            "Track Telemetry · v2"
+                        )
                     }
                 }
                 Row (
@@ -119,24 +134,25 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                         capacity: 16,
                         font_size: 10,
                         text_color: ColorToken::OnSurface,
-                        ${ match state.mode() {
-                            DriveMode::Eco => "CRUISE",
-                            DriveMode::Sport => "ATTACK",
-                            DriveMode::Boost => "OVERDRIVE",
-                        }}
+                        ${
+                            match state.mode() {
+                                DriveMode::Eco => "CRUISE",
+                                DriveMode::Sport => "ATTACK",
+                                DriveMode::Boost => "OVERDRIVE",
+                            }
+                        }
                     )
                 }
             }
-
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: @(id(hud).width) {
-                            if hud.width < 280 { 24_u16 }
-                            else if hud.width > 440 { 44_u16 }
-                            else { 34_u16 }
-                        },
+                        font_size: @(id(hud).width) { if hud.width < 280 { 24_u16 } else if hud.width > 440 { 44_u16 } else { 34_u16 } },
                         text_color: ColorToken::OnSurface,
                         ${ format_args!("{:04}", state.rpm()) }
                     )
@@ -157,7 +173,6 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     )
                 }
             }
-
             Column (style: GAUGE_WELL, frame: (Dimension::FULL, 26)) {
                 Row (frame: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
@@ -177,23 +192,28 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     }
                 }
             }
-
-            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < 280 { Padding::ZERO } else { Padding::hv(4, 0) } }) {
-                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+600 REV") on Tap {
-                    state.rev(600);
-                }
-                Button (style: BTN_NEUTRAL, grow: 1, height: 32, capacity: 12, "Map") on Tap {
-                    state.cycle_mode();
-                }
-                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Zero") on Tap {
-                    state.reset();
-                }
+            Row (
+                width: Dimension::FULL,
+                gap: 8,
+                padding: @width { if width < 280 { Padding::ZERO } else { Padding::hv(4, 0) } }
+            ) {
+                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+600 REV") on Tap { state.rev(600); }
+                Button (style: BTN_NEUTRAL, grow: 1, height: 32, capacity: 12, "Map") on Tap { state.cycle_mode(); }
+                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Zero") on Tap { state.reset(); }
             }
-
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Image (src: "bolt_vec", frame: 14, color: ColorToken::Success)
-                    Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Apex Crest + hud_mono")
+                    Text (
+                        font: FontToken::custom("hud_mono"),
+                        font_size: 10,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        "Apex Crest + hud_mono"
+                    )
                 }
                 Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, t!("bundle.tag"))
             }
@@ -205,5 +225,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 #[preview(name = "Track · Compact", size = (240, 240), theme = "dark")]
 #[preview(name = "Track · Light", size = (440, 260), theme = "light")]
 pub fn hud_preview(state: model!(Telemetry)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

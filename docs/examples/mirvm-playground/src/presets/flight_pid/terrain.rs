@@ -42,33 +42,178 @@ pub fn build_flight_terrain() -> HeightField {
     let rows = TERRAIN_ROWS;
 
     // 1. Coastal river shallows + central runway asphalt (wraps around col 0)
-    let _ = field.fill_rect([3, 0], [1, rows], TerrainCell { level: 0, material: 1 });
-    let _ = field.fill_rect([28, 0], [1, rows], TerrainCell { level: 0, material: 1 });
-    let _ = field.fill_rect([0, 0], [3, rows], TerrainCell { level: 1, material: 2 });
-    let _ = field.fill_rect([30, 0], [2, rows], TerrainCell { level: 1, material: 2 });
+    let _ = field.fill_rect(
+        [3, 0],
+        [1, rows],
+        TerrainCell {
+            level: 0,
+            material: 1,
+        },
+    );
+    let _ = field.fill_rect(
+        [28, 0],
+        [1, rows],
+        TerrainCell {
+            level: 0,
+            material: 1,
+        },
+    );
+    let _ = field.fill_rect(
+        [0, 0],
+        [3, rows],
+        TerrainCell {
+            level: 1,
+            material: 2,
+        },
+    );
+    let _ = field.fill_rect(
+        [30, 0],
+        [2, rows],
+        TerrainCell {
+            level: 1,
+            material: 2,
+        },
+    );
 
     // 2. Stepped canyon walls: pine foothills -> meadow -> alpine slate -> snow crests
-    let _ = field.fill_rect([6, 0], [2, rows], TerrainCell { level: 3, material: 5 });
-    let _ = field.fill_rect([24, 0], [2, rows], TerrainCell { level: 3, material: 5 });
-    let _ = field.fill_rect([8, 0], [2, rows], TerrainCell { level: 5, material: 6 });
-    let _ = field.fill_rect([22, 0], [2, rows], TerrainCell { level: 5, material: 6 });
-    let _ = field.fill_rect([10, 0], [2, rows], TerrainCell { level: 7, material: 7 });
-    let _ = field.fill_rect([20, 0], [2, rows], TerrainCell { level: 7, material: 7 });
-    let _ = field.fill_rect([12, 0], [2, rows], TerrainCell { level: 9, material: 8 });
-    let _ = field.fill_rect([18, 0], [2, rows], TerrainCell { level: 9, material: 8 });
-    let _ = field.fill_rect([14, 0], [4, rows], TerrainCell { level: 11, material: 9 });
+    let _ = field.fill_rect(
+        [6, 0],
+        [2, rows],
+        TerrainCell {
+            level: 3,
+            material: 5,
+        },
+    );
+    let _ = field.fill_rect(
+        [24, 0],
+        [2, rows],
+        TerrainCell {
+            level: 3,
+            material: 5,
+        },
+    );
+    let _ = field.fill_rect(
+        [8, 0],
+        [2, rows],
+        TerrainCell {
+            level: 5,
+            material: 6,
+        },
+    );
+    let _ = field.fill_rect(
+        [22, 0],
+        [2, rows],
+        TerrainCell {
+            level: 5,
+            material: 6,
+        },
+    );
+    let _ = field.fill_rect(
+        [10, 0],
+        [2, rows],
+        TerrainCell {
+            level: 7,
+            material: 7,
+        },
+    );
+    let _ = field.fill_rect(
+        [20, 0],
+        [2, rows],
+        TerrainCell {
+            level: 7,
+            material: 7,
+        },
+    );
+    let _ = field.fill_rect(
+        [12, 0],
+        [2, rows],
+        TerrainCell {
+            level: 9,
+            material: 8,
+        },
+    );
+    let _ = field.fill_rect(
+        [18, 0],
+        [2, rows],
+        TerrainCell {
+            level: 9,
+            material: 8,
+        },
+    );
+    let _ = field.fill_rect(
+        [14, 0],
+        [4, rows],
+        TerrainCell {
+            level: 11,
+            material: 9,
+        },
+    );
 
     // 3. Runway centerline dashes, amber edge beacons, and staggered canyon ridges
     for band in 0..4 {
         let r = (band * 4) as u16;
-        let _ = field.fill_rect([0, r], [1, 2], TerrainCell { level: 1, material: 3 });
-        let _ = field.set_cell([2, r], TerrainCell { level: 1, material: 4 });
-        let _ = field.set_cell([30, r], TerrainCell { level: 1, material: 4 });
-        let _ = field.fill_rect([7, r], [2, 2], TerrainCell { level: 5, material: 6 });
-        let _ = field.fill_rect([23, r + 2], [2, 2], TerrainCell { level: 5, material: 6 });
-        let _ = field.fill_rect([11, r + 1], [2, 2], TerrainCell { level: 9, material: 8 });
-        let _ = field.fill_rect([19, r], [2, 2], TerrainCell { level: 9, material: 8 });
-        let _ = field.fill_rect([13, r + 2], [2, 2], TerrainCell { level: 11, material: 9 });
+        let _ = field.fill_rect(
+            [0, r],
+            [1, 2],
+            TerrainCell {
+                level: 1,
+                material: 3,
+            },
+        );
+        let _ = field.set_cell(
+            [2, r],
+            TerrainCell {
+                level: 1,
+                material: 4,
+            },
+        );
+        let _ = field.set_cell(
+            [30, r],
+            TerrainCell {
+                level: 1,
+                material: 4,
+            },
+        );
+        let _ = field.fill_rect(
+            [7, r],
+            [2, 2],
+            TerrainCell {
+                level: 5,
+                material: 6,
+            },
+        );
+        let _ = field.fill_rect(
+            [23, r + 2],
+            [2, 2],
+            TerrainCell {
+                level: 5,
+                material: 6,
+            },
+        );
+        let _ = field.fill_rect(
+            [11, r + 1],
+            [2, 2],
+            TerrainCell {
+                level: 9,
+                material: 8,
+            },
+        );
+        let _ = field.fill_rect(
+            [19, r],
+            [2, 2],
+            TerrainCell {
+                level: 9,
+                material: 8,
+            },
+        );
+        let _ = field.fill_rect(
+            [13, r + 2],
+            [2, 2],
+            TerrainCell {
+                level: 11,
+                material: 9,
+            },
+        );
     }
     field
 }
@@ -95,13 +240,13 @@ pub fn sync_stage(
     for (entity, actor) in terrains {
         if !actor.mounted {
             actor.mounted = true;
-            commands
-                .stage(&stage)
-                .attach(entity, StackVisual::new(state.terrain()).at(Pose::default()));
+            commands.stage(&stage).attach(
+                entity,
+                StackVisual::new(state.terrain()).at(Pose::default()),
+            );
         }
     }
-    let yaw_crab = (state.vel_x() * Fixed::from(0.55))
-        .clamp((-22).into(), 22.into());
+    let yaw_crab = (state.vel_x() * Fixed::from(0.55)).clamp((-22).into(), 22.into());
     let jet_pose = Pose {
         position: [state.jet_x(), state.altitude(), state.flight_z()],
         yaw: yaw_crab,
@@ -175,9 +320,15 @@ pub fn chase_viewport(state: model!(FlightDeck)) -> Entity {
 pub fn chase_preview(state: model!(FlightDeck)) -> Entity {
     ui! {
         Stack (frame: Dimension::FULL, padding: 8, bg_color: ColorToken::Surface) {
-            View (frame: 0) [TerrainActor { mounted: false }, IgnoreHitTest]
-            View (frame: 0) [JetActor { mounted: false }, IgnoreHitTest]
-            chase_viewport(state)
+            View (frame: 0) [
+                TerrainActor { mounted: false },
+                IgnoreHitTest,
+            ]
+            View (frame: 0) [
+                JetActor { mounted: false },
+                IgnoreHitTest,
+            ]
+            chase_viewport (state)
         }
     }
 }
@@ -186,8 +337,14 @@ pub fn chase_preview(state: model!(FlightDeck)) -> Entity {
 pub fn overhead_preview(state: model!(FlightDeck)) -> Entity {
     ui! {
         Stack (frame: Dimension::FULL, padding: 8, bg_color: ColorToken::Surface) {
-            View (frame: 0) [TerrainActor { mounted: false }, IgnoreHitTest]
-            View (frame: 0) [JetActor { mounted: false }, IgnoreHitTest]
+            View (frame: 0) [
+                TerrainActor { mounted: false },
+                IgnoreHitTest,
+            ]
+            View (frame: 0) [
+                JetActor { mounted: false },
+                IgnoreHitTest,
+            ]
             StackViewport (
                 stage: ${ state.stage() },
                 camera: ${ overhead_camera(state.jet_x(), state.flight_z()) },

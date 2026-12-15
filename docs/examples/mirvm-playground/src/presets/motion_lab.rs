@@ -14,7 +14,10 @@ pub struct MotionLab {
 #[model]
 impl MotionLab {
     pub fn new() -> Self {
-        Self { alert_open: false, level: 24 }
+        Self {
+            alert_open: false,
+            level: 24,
+        }
     }
 
     pub fn toggle_alert(&mut self) {
@@ -38,9 +41,7 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
             Row (
                 gap: 10,
                 align: AlignItems::Center,
-                direction: @width {
-                    if width < 300 { FlexDirection::Column } else { FlexDirection::Row }
-                }
+                direction: @width { if width < 300 { FlexDirection::Column } else { FlexDirection::Row } }
             ) {
                 Image (id: "pulse", src: "pulse_frames", frame: 32)
                 Text (font_size: 18, t!("motion.title"))
@@ -67,7 +68,9 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
                         bg_color: ColorToken::SurfaceVariant,
                         enter: SNAPPY.slide_px(0, 12).scale(0.94.into()).fade(),
                         exit: INTERACTIVE.scale(0.92.into()).fade()
-                    ) [OffscreenRender::new()] {
+                    ) [
+                        OffscreenRender::new(),
+                    ] {
                         Text (t!("motion.alert"))
                     }
                 }
@@ -80,5 +83,7 @@ pub fn panel(state: model!(MotionLab)) -> Entity {
 #[preview(name = "Motion · Compact", size = (240, 220), theme = "dark")]
 #[preview(name = "Motion · Light", size = (380, 220), theme = "light")]
 pub fn motion_preview(state: model!(MotionLab)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }

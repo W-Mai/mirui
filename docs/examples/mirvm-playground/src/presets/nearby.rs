@@ -290,7 +290,11 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
             width: Dimension::FULL,
             grow: 1
         ) {
-            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Icon (path: ICON_STAR, color: ColorToken::Primary, frame: 14)
                     Text (
@@ -309,19 +313,19 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     pressed_color: ColorToken::Primary,
                     text_color: ColorToken::OnSurface,
                     capacity: 12,
-                    ${ match state.launcher().palette() {
-                        PaletteKind::Forest => "Forest [T]",
-                        PaletteKind::Sunset => "Sunset [T]",
-                        PaletteKind::Night => "Night [T]",
-                    }}
-                ) on Tap {
-                    state.next_palette();
-                }
+                    ${
+                        match state.launcher().palette() {
+                            PaletteKind::Forest => "Forest [T]",
+                            PaletteKind::Sunset => "Sunset [T]",
+                            PaletteKind::Night => "Night [T]",
+                        }
+                    }
+                ) on Tap { state.next_palette(); }
             }
-
             Column (style: SCREEN_BEZEL, width: Dimension::FULL, grow: 1) {
-                Canvas (frame: (Dimension::FULL, 104)) [SceneTag]
-
+                Canvas (frame: (Dimension::FULL, 104)) [
+                    SceneTag,
+                ]
                 TabBar (
                     id: "nearby_tabs",
                     frame: (Dimension::FULL, 26),
@@ -333,60 +337,85 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     Text ("Shelf", style: TAB_LABEL)
                     Text ("Radar", style: TAB_LABEL)
                     Text ("System", style: TAB_LABEL)
-                } on SelectionChanged {
-                    state.set_tab(event.new);
-                }
-
+                } on SelectionChanged { state.set_tab(event.new); }
                 Stack (width: Dimension::FULL, grow: 1) {
-                    Column (gap: 6, padding: 6) [TabContent { tab_bar: id("nearby_tabs"), index: 0 }] {
+                    Column (gap: 6, padding: 6) [
+                        TabContent {
+                            tab_bar: id("nearby_tabs"),
+                            index: 0,
+                        },
+                    ] {
                         Text (
                             capacity: 32,
                             font_size: 12,
                             text_color: ColorToken::Primary,
-                            ${ match state.launcher().selected() {
-                                0 => "01 · PIXEL FLIGHT",
-                                1 => "02 · MOSS STUDY",
-                                2 => "03 · ECHO WALKER",
-                                _ => "04 · TIDAL ATLAS",
-                            }}
+                            ${
+                                match state.launcher().selected() {
+                                    0 => "01 · PIXEL FLIGHT",
+                                    1 => "02 · MOSS STUDY",
+                                    2 => "03 · ECHO WALKER",
+                                    _ => "04 · TIDAL ATLAS",
+                                }
+                            }
                         )
                         Row (width: Dimension::FULL, gap: 6) {
-                            Button (grow: 1, height: 26, border_radius: 6, font_size: 10, "< Prev") on Tap {
-                                state.prev_game();
-                            }
-                            Button (grow: 1, height: 26, border_radius: 6, font_size: 10, "Next >") on Tap {
-                                state.next_game();
-                            }
+                            Button (
+                                grow: 1,
+                                height: 26,
+                                border_radius: 6,
+                                font_size: 10,
+                                "< Prev"
+                            ) on Tap { state.prev_game(); }
+                            Button (
+                                grow: 1,
+                                height: 26,
+                                border_radius: 6,
+                                font_size: 10,
+                                "Next >"
+                            ) on Tap { state.next_game(); }
                         }
                     }
-
-                    Column (gap: 6, padding: 6) [TabContent { tab_bar: id("nearby_tabs"), index: 1 }] {
+                    Column (gap: 6, padding: 6) [
+                        TabContent {
+                            tab_bar: id("nearby_tabs"),
+                            index: 1,
+                        },
+                    ] {
                         Text (
                             capacity: 32,
                             font_size: 12,
                             text_color: ColorToken::OnSurface,
-                            ${ format_args!("Peers nearby: {} ({})", state.room().peers(), if state.room().scanning() { "SCAN" } else { "IDLE" }) }
+                            ${
+                                format_args!(
+                                    "Peers nearby: {} ({})", state.room().peers(), if state.room().scanning() {
+                                    "SCAN" } else { "IDLE" }
+                                )
+                            }
                         )
                         Button (
                             frame: (Dimension::FULL, 26),
                             border_radius: 6,
                             font_size: 10,
                             ${ if state.room().scanning() { "Pause Radar [Space]" } else { "Resume Radar [Space]" } }
-                        ) on Tap {
-                            state.room().toggle_scan();
-                        }
+                        ) on Tap { state.room().toggle_scan(); }
                     }
-
-                    Column (gap: 6, padding: 6) [TabContent { tab_bar: id("nearby_tabs"), index: 2 }] {
-                        Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                    Column (gap: 6, padding: 6) [
+                        TabContent {
+                            tab_bar: id("nearby_tabs"),
+                            index: 2,
+                        },
+                    ] {
+                        Row (
+                            width: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::SpaceBetween
+                        ) {
                             Text (font_size: 11, text_color: ColorToken::OnSurface, "Sound FX")
                             Switch (
                                 frame: (40, 22),
                                 off_color: ColorToken::Outline,
                                 on: ${ state.launcher().sound() }
-                            ) on Toggled {
-                                state.launcher().set_sound(event.now);
-                            }
+                            ) on Toggled { state.launcher().set_sound(event.now); }
                         }
                         Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
                             Text (
@@ -401,9 +430,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                                 min: 0,
                                 max: 100,
                                 value: ${ state.launcher().volume() }
-                            ) on ValueChanged {
-                                state.launcher().set_volume(event.new);
-                            }
+                            ) on ValueChanged { state.launcher().set_volume(event.new); }
                         }
                     }
                 }
@@ -427,5 +454,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
 #[preview(name = "Handheld · 320", size = (320, 240), theme = "dark")]
 #[preview(name = "Wide · 440", size = (440, 260), theme = "dark")]
 pub fn nearby_preview(state: model!(NearbyState)) -> Entity {
-    ui! { panel(state) }
+    ui! {
+        panel (state)
+    }
 }
