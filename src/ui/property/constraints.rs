@@ -197,13 +197,11 @@ impl<C: Constrained, V: 'static> ConstrainedField<C, V> {
         if !world.has::<C>(entity) {
             return;
         }
-        if let Some(inputs) = world.get_mut::<Inputs<C>>(entity) {
+        let (queued, first_binding) = if let Some(inputs) = world.get_mut::<Inputs<C>>(entity) {
             (self.write)(&mut inputs.values, value, bound);
+            let first_binding = bound && !inputs.bound;
             inputs.bound |= bound;
-            if inputs.queued {
-                return;
-            }
-            inputs.queued = true;
+            (core::mem::replace(&mut inputs.queued, true), first_binding)
         } else {
             let mut values = C::EMPTY;
             (self.write)(&mut values, value, bound);
@@ -215,8 +213,19 @@ impl<C: Constrained, V: 'static> ConstrainedField<C, V> {
                     bound,
                 },
             );
+            (false, bound)
+        };
+        if !queued {
+            enqueue(world, entity, finish);
         }
-        enqueue(world, entity, finish);
+        // Mounts commit one node at a time, but a single signal can update
+        // every instance of C together. Reuse the shared queue across types.
+        if first_binding {
+            let count = world.storage::<Inputs<C>>().map_or(0, |s| s.len());
+            if let Some(Pending(queue)) = world.resource_mut::<Pending>() {
+                queue.reserve(count.saturating_sub(queue.len()));
+            }
+        }
     }
 
     pub fn __mirui_apply_with_transition(

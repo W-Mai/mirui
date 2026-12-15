@@ -105,6 +105,25 @@ impl Gauge {
 }
 
 #[test]
+fn first_shared_update_reuses_capacity_for_all_mounted_bindings() {
+    let mut app = App::headless(120, 100);
+    let root = app.spawn_root().id();
+    let bound = Signal::new(100);
+    let nodes: [_; 8] = core::array::from_fn(|_| {
+        let cap = bound.clone();
+        app.compose(root, |cx| ui! { Gauge(level: 82, cap: $ cap.get()) })
+    });
+    let requests = tracking_allocator::tracked_requests(|| {
+        bound.set(50);
+        flush_signal_dirty(&mut app.world);
+    });
+    for node in nodes {
+        assert_eq!(app.world.get::<Gauge>(node).unwrap().level, 50);
+    }
+    assert_eq!(requests, (0, 0));
+}
+
+#[test]
 fn shared_input_preserves_only_bound_requests_with_no_steady_state_allocations() {
     let mut app = App::headless(120, 100);
     let root = app.spawn_root().id();
