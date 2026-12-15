@@ -2874,30 +2874,59 @@ mod tests {
         let fallback_font =
             Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits).unwrap();
 
-        let mut host = headless_host(431, 420, false).unwrap();
         let mut missing = Vec::new();
-
-        for (name, source, theme) in [
-            ("telemetry", presets::TELEMETRY_HUD, BundleTheme::Telemetry),
-            ("track", presets::TRACK_HUD, BundleTheme::TrackHud),
-            ("motion", presets::MOTION_LAB, BundleTheme::MotionLab),
-            ("ecs", presets::ECS_LAB, BundleTheme::EcsLab),
-            ("nearby", presets::NEARBY, BundleTheme::Nearby),
-            ("pace", presets::PACE, BundleTheme::Minimal),
+        for (name, project, theme) in [
+            ("flight_pid", presets::FLIGHT_PID_FILES, BundleTheme::Flight),
+            ("pace", presets::PACE_FILES, BundleTheme::Minimal),
+            (
+                "telemetry",
+                &[("lib.rs", presets::TELEMETRY_HUD)],
+                BundleTheme::Telemetry,
+            ),
+            (
+                "track",
+                &[("lib.rs", presets::TRACK_HUD)],
+                BundleTheme::TrackHud,
+            ),
+            (
+                "motion",
+                &[("lib.rs", presets::MOTION_LAB)],
+                BundleTheme::MotionLab,
+            ),
+            ("ecs", &[("lib.rs", presets::ECS_LAB)], BundleTheme::EcsLab),
+            (
+                "nearby",
+                &[("lib.rs", presets::NEARBY)],
+                BundleTheme::Nearby,
+            ),
             (
                 "orbit_console",
-                presets::ORBIT_CONSOLE,
+                &[("lib.rs", presets::ORBIT_CONSOLE)],
                 BundleTheme::Minimal,
             ),
             (
                 "tabbar_widgets",
-                presets::TABBAR_WIDGETS,
+                &[("lib.rs", presets::TABBAR_WIDGETS)],
                 BundleTheme::Minimal,
             ),
-            ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
-            ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
+            (
+                "glass_theme",
+                &[("lib.rs", presets::GLASS_THEME)],
+                BundleTheme::Minimal,
+            ),
+            (
+                "three_body",
+                &[("lib.rs", presets::THREE_BODY)],
+                BundleTheme::Minimal,
+            ),
         ] {
-            let report = host.compile_and_reload(source, theme, 0.0);
+            // Different projects can export unrelated callbacks with the same name.
+            let mut host = headless_host(431, 420, false).unwrap();
+            let files = project
+                .iter()
+                .map(|&(path, src)| (path.to_owned(), src.to_owned()))
+                .collect();
+            let report = host.compile_and_reload_project(&files, theme, 0.0);
             assert!(report.ok, "{name}: {:?}", report.error);
             if name == "motion" {
                 let module = host.app.module("playground").unwrap().id();
@@ -2907,36 +2936,19 @@ mod tests {
                     .unwrap();
                 host.app.step();
             }
-            for zh in [false, true] {
-                host.set_locale(zh);
-                for text in collect_texts(&host.app.world, host.root) {
-                    for ch in text.chars().filter(|ch| !ch.is_whitespace()) {
-                        let mapped = base_font.map_char(ch).is_some()
-                            || fallback_font.map_char(ch).is_some();
-                        if !mapped {
-                            missing.push((name, zh, ch, text.clone()));
-                        }
-                    }
+            for index in 0..report.previews.len().max(1) {
+                if index != 0 {
+                    assert!(host.select_preview(index), "{name} preview {index}");
                 }
-            }
-        }
-
-        // Also check multi-file `flight_pid` project glyph coverage across both locales.
-        {
-            let files: BTreeMap<String, String> = presets::FLIGHT_PID_FILES
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect();
-            let report = host.compile_and_reload_project(&files, BundleTheme::Flight, 0.0);
-            assert!(report.ok, "flight_pid: {:?}", report.error);
-            for zh in [false, true] {
-                host.set_locale(zh);
-                for text in collect_texts(&host.app.world, host.root) {
-                    for ch in text.chars().filter(|ch| !ch.is_whitespace()) {
-                        let mapped = base_font.map_char(ch).is_some()
-                            || fallback_font.map_char(ch).is_some();
-                        if !mapped {
-                            missing.push(("flight_pid", zh, ch, text.clone()));
+                for zh in [false, true] {
+                    host.set_locale(zh);
+                    for text in collect_texts(&host.app.world, host.root) {
+                        for ch in text.chars().filter(|ch| !ch.is_whitespace()) {
+                            let mapped = base_font.map_char(ch).is_some()
+                                || fallback_font.map_char(ch).is_some();
+                            if !mapped {
+                                missing.push((name, zh, ch, text.clone()));
+                            }
                         }
                     }
                 }
@@ -3093,7 +3105,6 @@ mod tests {
 
         for (name, source, theme) in [
             ("nearby", presets::NEARBY, BundleTheme::Nearby),
-            ("pace", presets::PACE, BundleTheme::Minimal),
             (
                 "orbit_console",
                 presets::ORBIT_CONSOLE,
@@ -3144,7 +3155,7 @@ mod tests {
                         "a palette with its own id must not overwrite ThemeCatalog[\"dark\"]"
                     );
                 }
-                "pace" | "orbit_console" | "three_body" => {
+                "orbit_console" | "three_body" => {
                     let canvas_ops = {
                         let q = host.app.world.query::<Canvas>();
                         q.iter().next().expect("canvas").1.ops.len()
@@ -3248,11 +3259,53 @@ pub fn preview() -> Entity {
                 .resource_mut::<VmRuntime>()
                 .unwrap()
                 .set_vm_limits(mirvm::VmLimits::mcu_standard());
-            let report = host.compile_and_reload(presets::PACE, BundleTheme::Minimal, 0.0);
+            let files = presets::PACE_FILES
+                .iter()
+                .map(|&(name, source)| (name.to_owned(), source.to_owned()))
+                .collect();
+            let report = host.compile_and_reload_project(&files, BundleTheme::Minimal, 0.0);
             assert!(report.ok, "{:?}", report.error);
-            assert_eq!(report.previews.len(), 2);
+            assert_eq!(report.previews.len(), 7);
             assert!(host.last_mirx_bytes().len() <= 48 * 1024);
             host
+        }
+
+        fn show(host: &mut Watch, source: &str, name: &str) {
+            let index = host
+                .initial_report()
+                .previews
+                .iter()
+                .position(|preview| preview.source_file == source && preview.name == name)
+                .unwrap_or_else(|| panic!("missing {source} preview {name}"));
+            assert!(host.select_preview(index), "{source} / {name}");
+            host.step_frame_ms(16);
+        }
+
+        #[test]
+        fn each_page_previews_in_its_own_file_without_redirecting_the_watch() {
+            let mut host = watch();
+            assert!(mounted(&host, "watch").is_some());
+            show(&mut host, "controls.rs", "Run control");
+            visible(&host, "Resume");
+            tap(&mut host, 120, 36);
+            visible(&host, "Pause");
+            tap(&mut host, 120, 36);
+            show(&mut host, "dashboard.rs", "Run");
+            visible(&host, "OUTDOOR RUN");
+            show(&mut host, "activity.rs", "Activity");
+            visible(&host, "Hill repeats");
+            for index in 0..6 {
+                assert!(mounted(&host, &format!("session-{index}")).is_some());
+            }
+            show(&mut host, "activity.rs", "Session");
+            visible(&host, "Set 41 min goal");
+            show(&mut host, "tune.rs", "Tune");
+            visible(&host, "25 min");
+            show(&mut host, "mini.rs", "Pace Mini");
+            visible(&host, "25m");
+            show(&mut host, "lib.rs", "Pace");
+            visible(&host, "OUTDOOR RUN");
+            assert!(mounted(&host, "watch").is_some());
         }
 
         #[test]
@@ -3412,7 +3465,7 @@ pub fn preview() -> Entity {
             visible(&host, "8:20 /km");
             navigate(&mut host, 145, 380, "duration", "run", true);
             visible(&host, "RECOVERY");
-            assert!(host.select_preview(1));
+            show(&mut host, "mini.rs", "Pace Mini");
             visible(&host, "46m");
             visible(&host, "Goal");
             assert!(mounted(&host, "goal").is_none());

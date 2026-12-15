@@ -7,7 +7,13 @@ import TRACK_HUD from '../../examples/mirvm-playground/src/presets/track_hud.rs?
 import MOTION_LAB from '../../examples/mirvm-playground/src/presets/motion_lab.rs?raw';
 import ECS_LAB from '../../examples/mirvm-playground/src/presets/ecs_lab.rs?raw';
 import NEARBY from '../../examples/mirvm-playground/src/presets/nearby.rs?raw';
-import PACE from '../../examples/mirvm-playground/src/presets/pace.rs?raw';
+import PACE_LIB from '../../examples/mirvm-playground/src/presets/pace/lib.rs?raw';
+import PACE_SESSION from '../../examples/mirvm-playground/src/presets/pace/session.rs?raw';
+import PACE_CONTROLS from '../../examples/mirvm-playground/src/presets/pace/controls.rs?raw';
+import PACE_DASHBOARD from '../../examples/mirvm-playground/src/presets/pace/dashboard.rs?raw';
+import PACE_ACTIVITY from '../../examples/mirvm-playground/src/presets/pace/activity.rs?raw';
+import PACE_TUNE from '../../examples/mirvm-playground/src/presets/pace/tune.rs?raw';
+import PACE_MINI from '../../examples/mirvm-playground/src/presets/pace/mini.rs?raw';
 import ORBIT_CONSOLE from '../../examples/mirvm-playground/src/presets/orbit_console.rs?raw';
 import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_widgets.rs?raw';
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
@@ -105,13 +111,22 @@ const sourceByName = Object.fromEntries(
     MOTION_LAB,
     ECS_LAB,
     NEARBY,
-    PACE,
     ORBIT_CONSOLE,
     TABBAR_WIDGETS,
     GLASS_THEME,
     THREE_BODY,
   }).map(([name, code]) => [name, code.trimEnd()]),
 );
+
+const PACE_FILES = {
+  'lib.rs': PACE_LIB.trimEnd(),
+  'session.rs': PACE_SESSION.trimEnd(),
+  'controls.rs': PACE_CONTROLS.trimEnd(),
+  'dashboard.rs': PACE_DASHBOARD.trimEnd(),
+  'activity.rs': PACE_ACTIVITY.trimEnd(),
+  'tune.rs': PACE_TUNE.trimEnd(),
+  'mini.rs': PACE_MINI.trimEnd(),
+};
 
 const FLIGHT_PID_FILES = {
   'lib.rs': FLIGHT_PID_LIB.trimEnd(),
@@ -327,11 +342,12 @@ const PRESETS = [
     zh: 'Pace 运动手表',
     descEn: 'Track a simulated run, browse sessions and set a new goal.',
     descZh: '模拟跑步计时，翻看训练记录，用历史成绩设定新目标。',
-    tipEn: 'Tap Resume to start the clock. Open Activity and pick a session to reuse its duration.',
-    tipZh: '点 Resume 继续计时。打开 Activity，任选一条记录，把这次用时设为新目标。',
-    challengeEn: 'Enable recovery pace in Tune, then switch to Pace Mini for a 128 × 128 display.',
-    challengeZh: '在 Tune 里开启恢复跑，再切到适合 128 × 128 屏幕的 Pace Mini。',
-    code: sourceByName.PACE,
+    tipEn: 'Open lib.rs for the full watch. In activity.rs, switch between the list and a session. Try the same run on mini.rs.',
+    tipZh: '在 lib.rs 操作完整手表。打开 activity.rs 切换列表和详情，再到 mini.rs 看同一场跑步。',
+    challengeEn: 'Change the goal limits in session.rs. Check the dial in dashboard.rs and update the tests in tune.rs.',
+    challengeZh: '试着在 session.rs 调整目标范围，观察 dashboard.rs 的表盘，再更新 tune.rs 里的单测。',
+    code: PACE_FILES['lib.rs'],
+    files: PACE_FILES,
   },
   {
     id: 'orbit',

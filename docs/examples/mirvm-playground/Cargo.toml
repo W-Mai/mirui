@@ -7,6 +7,10 @@ publish = false
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[test]]
+name = "pace"
+path = "src/presets/pace/lib.rs"
+
 [dependencies]
 mirui = { path = "../../..", features = ["std"] }
 mirui-sprite-stack = { path = "../../../extensions/sprite-stack", features = ["widget"] }
