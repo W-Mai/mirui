@@ -1,8 +1,11 @@
+use mirui::anim::ease;
 use mirui::info;
 use mirui::input::event::scroll::ScrollConfig;
 use mirui::prelude::*;
 use mirui::ui::ComputedRect;
+use mirui::ui::widgets::page_view::{CreatePage, PageView};
 use mirui::ui::widgets::{Canvas, Icon, Slider, Switch, Text};
+use mirui::ui::widgets::{PageDirection, PageTransition};
 
 const NIGHT: Color = Color::rgb(12, 16, 22);
 const CARD: Color = Color::rgb(27, 33, 43);
@@ -33,6 +36,8 @@ pub struct Pace {
     pub easy: bool,
     #[observe]
     pub meters: i32,
+    #[observe]
+    pub back: bool,
 }
 
 #[model]
@@ -46,16 +51,18 @@ impl Pace {
             goal: 25,
             easy: false,
             meters: elapsed * 3,
+            back: false,
         }
     }
 
     pub fn show(&mut self, page: i32) {
+        self.back = page == RUN || (page == LOG && self.page >= DETAIL);
         self.page = page;
         info!(target: "pace", "page {}", page);
     }
 
     pub fn inspect(&mut self, row: i32) {
-        self.page = DETAIL + row;
+        self.show(DETAIL + row);
     }
 
     pub fn toggle(&mut self) {
@@ -91,7 +98,7 @@ impl Pace {
 
     pub fn use_goal(&mut self) {
         self.set_goal(minutes(self.page - DETAIL));
-        self.page = RUN;
+        self.show(RUN);
     }
 }
 
@@ -381,18 +388,37 @@ fn settings(p: model!(Pace)) -> Entity {
     }
 }
 
+fn slide(back: bool, duration_ms: u16) -> PageTransition {
+    let direction = if back {
+        PageDirection::Backward
+    } else {
+        PageDirection::Forward
+    };
+    PageTransition::slide(Transition::tween(duration_ms, &ease::IN_OUT_CUBIC))
+        .with_direction(direction)
+}
+
 #[compose(export)]
 pub fn watch(p: model!(Pace)) -> Entity {
     ui! {
-        Column (id: "watch", width: Dimension::FULL, height: Dimension::FULL, padding: 16,
+        Column (id: "watch", width: Dimension::FULL, height: Dimension::FULL, padding: (4, 16),
                 bg_color: NIGHT, border_radius: 30) {
-            // Detail routes carry the index of the selected session.
-            match $ p.page() {
-                RUN => { dashboard(p) }
-                LOG => { activity(p) }
-                TUNE => { settings(p) }
-                route => { detail(p, route - DETAIL) }
-            }
+            PageView (id: "pages", width: Dimension::FULL, height: Dimension::FULL,
+                      page: $ p.page(),
+                      transition: $ slide(p.back(), 300))
+                on CreatePage(|ev: event!(CreatePage<i32>)| {
+                    let route = *ev.route();
+                    ui! {
+                        Column (width: Dimension::FULL, height: Dimension::FULL, padding: (12, 0)) {
+                            match route {
+                                RUN => { dashboard(p) }
+                                LOG => { activity(p) }
+                                TUNE => { settings(p) }
+                                selected => { detail(p, selected - DETAIL) }
+                            }
+                        }
+                    }
+                })
         }
     }
 }
@@ -414,34 +440,51 @@ pub fn face(p: model!(Pace)) -> Entity {
                 Spacer
                 Text ("{}m", font_size: 10, text_color: CITRON, ${ p.goal() })
             }
-            // Bind the route so only the visible controls are mounted on the small display.
-            match $ p.page() {
-                TUNE => {
-                    Text ("{} min", id: "minutes", font_size: 20, text_color: WHITE, ${ p.goal() })
-                    Slider (id: "goal", width: Dimension::FULL, height: 12, min: 20, max: 60, value: ${ Fixed::from_int(p.goal()) },
-                            thumb_color: WHITE, track_color: TRACK, fill_color: CITRON)
-                        on ValueChanged { p.set_goal(event.new.to_int()); }
-                    Row (id: "save", width: Dimension::FULL, height: 27, gap: 4, border_radius: 13,
-                         justify: JustifyContent::Center, align: AlignItems::Center, bg_color: CITRON) {
-                        Icon (ICON_CHECK, color: NIGHT, frame: 14)
-                        Text ("Done", font_size: 12, text_color: NIGHT)
-                    } on Tap { p.show(RUN); }
-                }
-                _page => {
-                    Text ("{:02}:{:02}", id: "elapsed", font_size: 27, capacity: 10, text_color: WHITE,
-                          ${ p.seconds() / 60 }, ${ p.seconds() % 60 })
-                    Row (width: Dimension::FULL, height: 30, gap: 5) {
-                        Row (id: "play", grow: 1, height: 30, border_radius: 15, align: AlignItems::Center,
-                             justify: JustifyContent::Center, bg_color: $ if p.moving() { CORAL } else { CITRON }) {
-                            Icon (frame: 17, color: NIGHT, path: $ if p.moving() { ICON_PAUSE } else { ICON_PLAY })
-                        } on Tap { p.toggle(); }
-                        Row (id: "tune", grow: 1, height: 30, border_radius: 15, align: AlignItems::Center,
-                             justify: JustifyContent::Center, bg_color: TRACK) {
-                            Text ("Goal", font_size: 12, text_color: WHITE)
-                        } on Tap { p.show(TUNE); }
+            PageView (id: "mini_pages", grow: 1, width: Dimension::FULL,
+                      page: $ if p.page() == TUNE { TUNE } else { RUN },
+                      transition: $ slide(p.back(), 210))
+                on CreatePage(|ev: event!(CreatePage<i32>)| {
+                    let route = *ev.route();
+                    ui! {
+                        Column (width: Dimension::FULL, height: Dimension::FULL,
+                                align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                            match route {
+                                TUNE => {
+                                    Row (grow: 1, width: Dimension::FULL, justify: JustifyContent::Center,
+                                         align: AlignItems::Center) {
+                                        Text ("{} min", id: "minutes", font_size: 20, text_color: WHITE, ${ p.goal() })
+                                    }
+                                    Slider (id: "goal", width: Dimension::FULL, height: 14, min: 20, max: 60,
+                                            value: ${ Fixed::from_int(p.goal()) }, thumb_color: WHITE, track_color: TRACK, fill_color: CITRON)
+                                        on ValueChanged { p.set_goal(event.new.to_int()); }
+                                    View (height: 10)
+                                    Row (id: "save", width: Dimension::FULL, height: 27, gap: 4, border_radius: 13,
+                                         justify: JustifyContent::Center, align: AlignItems::Center, bg_color: CITRON) {
+                                        Icon (ICON_CHECK, color: NIGHT, frame: 14)
+                                        Text ("Done", font_size: 12, text_color: NIGHT)
+                                    } on Tap { p.show(RUN); }
+                                }
+                                _ => {
+                                    Row (grow: 1, width: Dimension::FULL,
+                                         justify: JustifyContent::Center, align: AlignItems::Center) {
+                                        Text ("{:02}:{:02}", id: "elapsed", font_size: 27, capacity: 10, text_color: WHITE,
+                                              ${ p.seconds() / 60 }, ${ p.seconds() % 60 })
+                                    }
+                                    Row (width: Dimension::FULL, height: 30, gap: 5) {
+                                        Row (id: "play", grow: 1, height: 30, border_radius: 15, align: AlignItems::Center,
+                                             justify: JustifyContent::Center, bg_color: $ if p.moving() { CORAL } else { CITRON }) {
+                                            Icon (frame: 17, color: NIGHT, path: $ if p.moving() { ICON_PAUSE } else { ICON_PLAY })
+                                        } on Tap { p.toggle(); }
+                                        Row (id: "tune", grow: 1, height: 30, border_radius: 15, align: AlignItems::Center,
+                                             justify: JustifyContent::Center, bg_color: TRACK) {
+                                            Text ("Goal", font_size: 12, text_color: WHITE)
+                                        } on Tap { p.show(TUNE); }
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-            }
+                })
         }
     }
 }

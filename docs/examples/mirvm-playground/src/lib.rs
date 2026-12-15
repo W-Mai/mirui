@@ -3232,6 +3232,48 @@ pub fn preview() -> Entity {
             );
         }
 
+        fn mounted(host: &Watch, id: &str) -> Option<Entity> {
+            host.app
+                .world
+                .resource::<mirui::ui::IdMap>()
+                .unwrap()
+                .get(id)
+        }
+
+        fn page_offset(host: &Watch, id: &str) -> Fixed {
+            use mirui::ui::{Parent, widgets::WidgetTransform};
+            let world = &host.app.world;
+            let mut node = mounted(host, id).unwrap_or_else(|| panic!("missing {id}"));
+            loop {
+                if let Some(pose) = world.get::<WidgetTransform>(node)
+                    && pose.0.tx != Fixed::ZERO
+                {
+                    return pose.0.tx;
+                }
+                node = world
+                    .get::<Parent>(node)
+                    .unwrap_or_else(|| panic!("stationary {id}"))
+                    .0;
+            }
+        }
+
+        fn navigate(host: &mut Watch, x: i32, y: i32, from: &str, to: &str, back: bool) {
+            tap(host, x, y);
+            host.step_frame_ms(48);
+            let outgoing = page_offset(host, from);
+            let incoming = page_offset(host, to);
+            assert_eq!(outgoing > Fixed::ZERO, back, "{from} -> {to}");
+            assert_eq!(incoming < Fixed::ZERO, back, "{from} -> {to}");
+            for _ in 0..16 {
+                host.step_frame_ms(16);
+            }
+            assert!(
+                mounted(host, from).is_none(),
+                "old page {from} was retained"
+            );
+            assert!(mounted(host, to).is_some());
+        }
+
         let mut host = headless_host(348, 436, true).unwrap();
         host.app
             .world
@@ -3250,38 +3292,28 @@ pub fn preview() -> Entity {
         }
         visible(&host, "18:43");
         tap(&mut host, 110, 380);
-        tap(&mut host, 276, 47);
+        navigate(&mut host, 276, 47, "run", "sessions", false);
         visible(&host, "Hill repeats");
-        tap(&mut host, 160, 188);
+        navigate(&mut host, 160, 188, "sessions", "chart", false);
+        navigate(&mut host, 48, 50, "chart", "sessions", true);
+        navigate(&mut host, 160, 188, "sessions", "chart", false);
         visible(&host, "Set 41 min goal");
-        tap(&mut host, 150, 380);
-        tap(&mut host, 270, 380);
+        navigate(&mut host, 150, 380, "chart", "run", true);
+        navigate(&mut host, 270, 380, "run", "duration", false);
         visible(&host, "41 min");
         tap(&mut host, 280, 147);
         visible(&host, "46 min");
         tap(&mut host, 275, 300);
         visible(&host, "8:20 /km");
-        tap(&mut host, 145, 380);
+        navigate(&mut host, 145, 380, "duration", "run", true);
         visible(&host, "RECOVERY");
         assert!(host.select_preview(1));
         visible(&host, "46m");
         visible(&host, "Goal");
-        let mounted = |host: &Watch, id: &str| {
-            host.app
-                .world
-                .resource::<mirui::ui::IdMap>()
-                .unwrap()
-                .get(id)
-                .is_some()
-        };
-        assert!(!mounted(&host, "goal"));
-        tap(&mut host, 240, 400);
-        assert!(mounted(&host, "goal"));
-        assert!(!mounted(&host, "play"));
+        assert!(mounted(&host, "goal").is_none());
+        navigate(&mut host, 240, 400, "play", "goal", false);
         visible(&host, "46 min");
-        tap(&mut host, 120, 400);
-        assert!(mounted(&host, "play"));
-        assert!(!mounted(&host, "goal"));
+        navigate(&mut host, 120, 400, "goal", "play", true);
     }
 
     #[test]
