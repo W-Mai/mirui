@@ -32,6 +32,28 @@ use crate::ui::{
     ComposeCallIr, EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WalkNodeIr, WidgetNodeIr,
 };
 
+/// Resolve the author-visible name once. Only a native definition may supply
+/// insertion, property and event calls, all from its own namespace.
+#[derive(Clone, Copy)]
+enum WidgetOwner {
+    Local(DefId),
+    Native(&'static str, &'static mirui_schema::api::WidgetDesc),
+}
+impl WidgetOwner {
+    fn local(self) -> Option<DefId> {
+        match self {
+            Self::Local(id) => Some(id),
+            Self::Native(..) => None,
+        }
+    }
+    fn native(self) -> Option<(&'static str, &'static mirui_schema::api::WidgetDesc)> {
+        match self {
+            Self::Local(_) => None,
+            Self::Native(ns, d) => Some((ns, d)),
+        }
+    }
+}
+
 /// A `ui!(compose ..)` instance whose template is being expanded: its
 /// `@slot` fills and the scope they are written in.
 pub(crate) struct NicheFrame {
@@ -170,8 +192,7 @@ impl FnCx<'_, '_> {
             match node {
                 UiNodeIr::Widget(w) => {
                     let name = w.name.to_string();
-                    let is_known_widget =
-                        self.find_widget(&name) || self.find_local_component(&w.name).is_some();
+                    let is_known_widget = !matches!(self.widget_owner(w), Ok(None));
                     let niche = (!is_known_widget)
                         .then(|| self.cx.krate.niches.iter().find(|n| n.name == name))
                         .flatten()
@@ -237,8 +258,7 @@ impl FnCx<'_, '_> {
             return keys;
         }
         if let Some(UiNodeIr::Widget(w)) = nodes.first()
-            && (self.find_widget(&w.name.to_string())
-                || self.find_local_component(&w.name).is_some())
+            && !matches!(self.widget_owner(w), Ok(None))
         {
             return keys;
         }
@@ -2096,46 +2116,55 @@ impl FnCx<'_, '_> {
     }
 
     /// Whether the catalog describes widget `name`.
-    fn find_widget(&self, name: &str) -> bool {
-        let catalog = self.cx.catalog;
-        catalog
-            .descriptions()
-            .iter()
-            .any(|d| catalog.find_widget(d.namespace, name).is_some())
-    }
-
-    /// A module-local `#[component]` struct resolved in the current module.
-    fn find_local_component(&self, name: &syn::Ident) -> Option<DefId> {
-        let seg = name.unraw().to_string();
-        match self
-            .cx
-            .res
-            .lookup_name(self.module, &seg, crate::resolve_names::Ns::Type)?
-        {
-            Res::Def(id)
-                if self.cx.def(id).kind == crate::hir::DefKind::Struct
-                    && self.cx.def(id).attrs.component =>
-            {
-                Some(id)
+    fn widget_owner(&self, w: &WidgetNodeIr) -> Result<Option<WidgetOwner>, String> {
+        let name = w.name.unraw().to_string();
+        let (namespace, canonical) = if let Some(id) = w.widget_id {
+            (
+                FRAMEWORK,
+                mirui_schema::widget::widget_by_id(id)
+                    .expect("built-in widget")
+                    .name,
+            )
+        } else {
+            match self.cx.res.widget_type(self.module, &name)? {
+                Some(Res::Def(id))
+                    if self.cx.def(id).kind == crate::hir::DefKind::Struct
+                        && self.cx.def(id).attrs.component =>
+                {
+                    return Ok(Some(WidgetOwner::Local(id)));
+                }
+                Some(Res::Extern(ExternRes::Type(ns, ty))) => (ns, ty.name),
+                _ => return Ok(None),
             }
-            _ => None,
+        };
+        let Some(api) = self.cx.catalog.description(namespace) else {
+            return Ok(None);
+        };
+        let mut matches = api.widgets.iter().filter(|item| item.name == canonical);
+        let Some(widget) = matches.next() else {
+            return Ok(None);
+        };
+        if matches.next().is_some() {
+            return Err(format!("duplicate widget `{namespace}::{canonical}`"));
         }
+        Ok(Some(WidgetOwner::Native(namespace, widget)))
     }
 
     fn ui_widget(&mut self, w: &WidgetNodeIr) -> Option<WidgetNode> {
         let name = w.name.to_string();
         let span = self.span(&w.name);
-        let local_comp = (!self.find_widget(&name))
-            .then(|| self.find_local_component(&w.name))
-            .flatten();
-        if !self.find_widget(&name) && local_comp.is_none() {
-            self.error(
-                codes::UNRESOLVED_NAME,
-                span,
-                format!("no widget `{name}` in the API catalog"),
-            );
-            return None;
-        }
+        let owner = match self.widget_owner(w) {
+            Ok(Some(owner)) => owner,
+            other => {
+                let message = other.err().unwrap_or_else(|| {
+                    let target = self.cx.res.foreign_import(&name).unwrap_or(&name);
+                    format!("no widget `{target}` in the API catalog or current scope")
+                });
+                self.error(codes::UNRESOLVED_NAME, span, message);
+                return None;
+            }
+        };
+        let local_comp = owner.local();
         let entity_ty = self.entity_ty(span)?;
         let plan = w.resolve();
         for err in &plan.errors {
@@ -2202,7 +2231,7 @@ impl FnCx<'_, '_> {
             parent,
             entity,
             route.as_ref().map(|r| &r.0),
-            local_comp,
+            owner,
             &mut components,
             span,
         );
@@ -2317,11 +2346,13 @@ impl FnCx<'_, '_> {
                 _ => continue,
             };
             let catalog = self.cx.catalog;
-            let Some((entry, item)) = catalog
-                .descriptions()
-                .iter()
-                .find_map(|d| catalog.find_prop(d.namespace, &name, prop))
+            let Some((entry, item)) = owner
+                .native()
+                .and_then(|(ns, widget)| catalog.find_prop(ns, widget.name, prop))
                 .or_else(|| {
+                    if matches!(authored.class, Class::Field | Class::BoundField) {
+                        return None;
+                    }
                     catalog
                         .find_callable(
                             FRAMEWORK,
@@ -2343,7 +2374,11 @@ impl FnCx<'_, '_> {
                 self.error(
                     codes::UNRESOLVED_NAME,
                     at,
-                    format!("widget `{name}` has no prop `{prop}`"),
+                    if let Some((ns, d)) = owner.native().filter(|(ns, _)| *ns != FRAMEWORK) {
+                        format!("widget `{ns}::{}` has no prop `{prop}`", d.name)
+                    } else {
+                        format!("widget `{name}` has no prop `{prop}`")
+                    },
                 );
                 continue;
             };
@@ -2398,7 +2433,7 @@ impl FnCx<'_, '_> {
             .events
             .iter()
             .filter(|e| !is_create_page_event(e) && create_cell(e).is_none())
-            .filter_map(|e| self.ui_event(e, &w.name))
+            .filter_map(|e| self.ui_event(e, owner))
             .collect();
         let pages = match (&route, w.events.iter().find(|e| is_create_page_event(e))) {
             (Some((route, _)), Some(e)) => {
@@ -3042,7 +3077,7 @@ impl FnCx<'_, '_> {
         parent: LocalId,
         entity: LocalId,
         route: Option<&Ty>,
-        local_comp: Option<DefId>,
+        owner: WidgetOwner,
         components: &mut Vec<(DefId, Expr)>,
         span: Span,
     ) -> Vec<Expr> {
@@ -3221,12 +3256,12 @@ impl FnCx<'_, '_> {
             ));
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
-        if let Some(comp_id) = local_comp {
+        if let Some(comp_id) = owner.local() {
             if let Some(val) = self.local_component_widget_value(w, plan, comp_id, span) {
                 components.push((comp_id, val));
             }
         } else {
-            out.extend(self.component_insert(w, plan, parent, entity, span));
+            out.extend(self.component_insert(w, owner, plan, parent, entity, span));
         }
         // A `PageView` / `NavigationStack` component, for its route type.
         if let Some(route) = route {
@@ -3755,6 +3790,7 @@ impl FnCx<'_, '_> {
     fn component_insert(
         &mut self,
         w: &WidgetNodeIr,
+        owner: WidgetOwner,
         plan: &WidgetPlan<'_>,
         parent: LocalId,
         entity: LocalId,
@@ -3763,8 +3799,9 @@ impl FnCx<'_, '_> {
         use mirui_schema::widget::WidgetDescriptor;
         let name = w.name.to_string();
         let Some(desc) = mirui_schema::widget::widget_by_name(&name) else {
+            let (ns, widget) = owner.native().expect("native definition");
             let mut out: Vec<Expr> = self
-                .described_insert(&name, entity, span)
+                .described_insert(ns, widget.name, entity, span)
                 .into_iter()
                 .collect();
             out.extend(self.component_defaults(w, plan, &[parent, entity], span));
@@ -4156,14 +4193,13 @@ impl FnCx<'_, '_> {
         locals: &[LocalId],
         span: Span,
     ) -> Option<Expr> {
-        let name = w.name.to_string();
-        let catalog = self.cx.catalog;
         let greedy = !text_widget(w)
-            && catalog
-                .descriptions()
-                .iter()
-                .find_map(|d| catalog.find_widget(d.namespace, &name))
-                .is_some_and(|desc| desc.item.greedy_viewport);
+            && self
+                .widget_owner(w)
+                .ok()
+                .flatten()
+                .and_then(WidgetOwner::native)
+                .is_some_and(|(_, d)| d.greedy_viewport);
         if !greedy {
             return None;
         }
@@ -4429,15 +4465,25 @@ impl FnCx<'_, '_> {
 
     /// The component of described widget `name` at its default value,
     /// inserted as native `ui!` inserts it after the builder steps.
-    fn described_insert(&mut self, name: &str, entity: LocalId, span: Span) -> Option<Expr> {
-        let catalog = self.cx.catalog;
-        let (namespace, id, item) = catalog.descriptions().iter().find_map(|d| {
-            let e = catalog.find_callable(
-                d.namespace,
-                &mut |c| matches!(c, CallableRef::WidgetInsert(w) if w.name == name),
-            )?;
-            Some((e.namespace, e.id?, e.item))
-        })?;
+    fn described_insert(
+        &mut self,
+        ns: &str,
+        name: &str,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Expr> {
+        let Some(entry) = self.cx.catalog.find_callable(
+            ns,
+            &mut |c| matches!(c, CallableRef::WidgetInsert(w) if w.name == name),
+        ) else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("widget `{ns}::{name}` has no insertion operation"),
+            );
+            return None;
+        };
+        let (namespace, id, item) = (entry.namespace, entry.id?, entry.item);
         let entity_ty = self.locals[entity.0 as usize].ty.clone();
         Some(mk(
             ExprKind::Call {
@@ -4576,7 +4622,7 @@ impl FnCx<'_, '_> {
 
     /// `on E(handler::callback(args))`, `on E { .. }` or `on E(|event| ..)`
     /// (see [`crate::hir::compose`]).
-    fn ui_event(&mut self, e: &EventHandlerIr, widget: &syn::Ident) -> Option<UiEvent> {
+    fn ui_event(&mut self, e: &EventHandlerIr, widget: WidgetOwner) -> Option<UiEvent> {
         let span = self.span(&e.name);
         let bound = self.event_bind(e, widget, span)?;
         if let Some(c) = crate::hir::compose::inline_closure(&e.callback) {
@@ -4666,7 +4712,7 @@ impl FnCx<'_, '_> {
     fn event_bind(
         &mut self,
         e: &EventHandlerIr,
-        widget: &syn::Ident,
+        widget: WidgetOwner,
         span: Span,
     ) -> Option<UiBound> {
         let name = e.name.unraw().to_string();
@@ -4674,7 +4720,7 @@ impl FnCx<'_, '_> {
             Some(event) if name == "EVENT" => {
                 let ty = self.lower_ty(&syn::parse_quote!(#event));
                 match ty {
-                    Ty::Extern(x) => self.described_event(|d| {
+                    Ty::Extern(x) => self.described_event(x.namespace, |d| {
                         matches!(d.payload, TyRef::Named(p)
                             if p.namespace == x.namespace && p.name == x.desc.name)
                     }),
@@ -4683,26 +4729,29 @@ impl FnCx<'_, '_> {
                 }
             }
             Some(owner) => {
-                let full = format!("{}{name}", owner.unraw());
-                self.described_event(|d| d.name == full)
+                let (ns, source) = match self.cx.res.lookup_name(
+                    self.module,
+                    &owner.unraw().to_string(),
+                    crate::resolve_names::Ns::Type,
+                ) {
+                    Some(Res::Extern(ExternRes::Type(ns, ty))) => (ns, ty.name.to_owned()),
+                    _ => (FRAMEWORK, owner.unraw().to_string()),
+                };
+                let full = format!("{source}{name}");
+                self.described_event(ns, |d| d.name == full)
             }
             None => {
-                let widget_name = widget.unraw().to_string();
-                let own = format!("{widget_name}{name}");
-                self.described_event(|d| {
-                    d.name == name
-                        && match d.source {
-                            mirui_schema::api::EventSourceDesc::Widget(w) => w == widget_name,
-                            _ => true,
-                        }
-                })
-                .or_else(|| {
-                    self.described_event(|d| {
-                        d.name == own
-                            && matches!(
-                                d.source,
-                                mirui_schema::api::EventSourceDesc::Widget(w) if w == widget_name
-                            )
+                let own=widget.native().and_then(|(ns,desc)| {
+                    let full = format!("{}{name}",desc.name);
+                    self.described_event(ns, |d| {
+                        (d.name==name || d.name==full) &&
+                        matches!(d.source,mirui_schema::api::EventSourceDesc::Widget(w) if w==desc.name)
+                    })
+                });
+                own.or_else(|| {
+                    self.described_event(FRAMEWORK, |d| {
+                        d.name == name
+                            && !matches!(d.source, mirui_schema::api::EventSourceDesc::Widget(_))
                     })
                 })
             }
@@ -4725,26 +4774,24 @@ impl FnCx<'_, '_> {
     /// The described event matching `pick`, with its bind callable.
     fn described_event(
         &self,
+        namespace: &str,
         mut pick: impl FnMut(&mirui_schema::api::EventDesc) -> bool,
     ) -> Option<(NativeRef, &'static mirui_schema::api::EventDesc)> {
-        let catalog = self.cx.catalog;
-        catalog.descriptions().iter().find_map(|d| {
-            let entry = catalog.find_callable(
-                d.namespace,
-                &mut |c| matches!(c, CallableRef::EventBind(desc) if pick(desc)),
-            )?;
-            let CallableRef::EventBind(desc) = entry.item else {
-                return None;
-            };
-            Some((
-                NativeRef {
-                    namespace: entry.namespace,
-                    id: entry.id?,
-                    item: entry.item,
-                },
-                desc,
-            ))
-        })
+        let entry = self.cx.catalog.find_callable(
+            namespace,
+            &mut |c| matches!(c, CallableRef::EventBind(desc) if pick(desc)),
+        )?;
+        let CallableRef::EventBind(desc) = entry.item else {
+            return None;
+        };
+        Some((
+            NativeRef {
+                namespace: entry.namespace,
+                id: entry.id?,
+                item: entry.item,
+            },
+            desc,
+        ))
     }
 
     /// `on E`: the described event `E`, its options and how its handler

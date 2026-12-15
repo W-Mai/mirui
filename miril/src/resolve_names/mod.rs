@@ -953,6 +953,49 @@ impl<'a> Resolver<'a> {
         self.foreign_imports.get(name).map(String::as_str)
     }
 
+    /// Use type resolution for a named widget, retaining all competing glob
+    /// imports at the nearest scope. Explicit imports take precedence.
+    pub(crate) fn widget_type(&self, module: DefId, name: &str) -> Result<Option<Res>, String> {
+        let mut at = Some(module);
+        while let Some(id) = at {
+            at = self.krate.lexical_parent(id);
+            let Some(scope) = self.scopes.get(&id) else {
+                continue;
+            };
+            if let Some(item) = scope.types.get(name) {
+                return Ok(Some(item.res));
+            }
+            let mut chosen = None;
+            let locals = scope.globs.iter().filter_map(|&(module, _)| {
+                self.lookup_glob(module, name, Ns::Type, &mut BTreeSet::new())
+            });
+            let external = scope
+                .extern_globs
+                .iter()
+                .filter_map(|&(ns, path)| self.lookup_extern(ns, path, name, Ns::Type));
+            for item in locals.chain(external) {
+                if let Some(first) = chosen
+                    && first != item
+                {
+                    let label = |item| match item {
+                        Res::Extern(ExternRes::Type(ns, t)) => format!("{ns}::{}", t.name),
+                        _ => format!("local type `{name}`"),
+                    };
+                    return Err(format!(
+                        "ambiguous widget `{name}`: {} and {}",
+                        label(first),
+                        label(item)
+                    ));
+                }
+                chosen = Some(item);
+            }
+            if chosen.is_some() {
+                return Ok(chosen);
+            }
+        }
+        Ok(self.lookup_prelude(name, Ns::Type))
+    }
+
     /// Lookup of a single identifier in a module (with prelude fallback).
     pub fn lookup_name(&self, module: DefId, name: &str, ns: Ns) -> Option<Res> {
         self.lookup_root_segment(module, name, ns)

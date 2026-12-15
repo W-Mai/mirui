@@ -1,7 +1,5 @@
 //! Attribute rules of one `ui!` widget, shared by `mirui-macros` and `mircc`.
 
-use std::collections::BTreeSet;
-
 use mirui_schema::style::fields_by_name;
 use mirui_schema::widget::{primary_attr_for, widget_by_name};
 use proc_macro2::Span;
@@ -16,11 +14,7 @@ use crate::layout::is_layout_placeholder;
 pub struct AttributeRules<'widget> {
     widget: &'widget str,
     positional_consumed: bool,
-    transforms: BTreeSet<&'static str>,
-    fields: BTreeSet<&'static str>,
-    once: BTreeSet<String>,
-    frame: bool,
-    border: bool,
+    fields: std::collections::BTreeMap<&'static str, (Span, String)>,
 }
 
 impl<'widget> AttributeRules<'widget> {
@@ -28,11 +22,7 @@ impl<'widget> AttributeRules<'widget> {
         Self {
             widget,
             positional_consumed: false,
-            transforms: BTreeSet::new(),
-            fields: BTreeSet::new(),
-            once: BTreeSet::new(),
-            frame: false,
-            border: false,
+            fields: Default::default(),
         }
     }
 
@@ -77,13 +67,11 @@ impl<'widget> AttributeRules<'widget> {
             &[]
         };
         if !channels.is_empty() {
-            if channels.iter().any(|field| !self.transforms.insert(*field)) {
-                return error("duplicate transform attribute".into());
-            }
+            self.claim(name, channels.iter().copied(), span)?;
             if placeholder {
                 return error("transform attributes do not support `@` binding".into());
             }
-            self.fields.extend(channels.iter().copied());
+
             return Ok(());
         }
 
@@ -102,9 +90,6 @@ impl<'widget> AttributeRules<'widget> {
                     "`{name}` does not support layout-responsive `@` binding"
                 ));
             }
-            if !self.once.insert(name.into()) {
-                return error(format!("duplicate `{name}` attribute"));
-            }
             return Ok(());
         }
         if name == "frame" {
@@ -118,13 +103,7 @@ impl<'widget> AttributeRules<'widget> {
                     "`frame` does not support layout-responsive `@` binding; bind `width` and `height` separately".into(),
                 );
             }
-            if self.frame || self.fields.contains("width") || self.fields.contains("height") {
-                return error(
-                    "duplicate `width` or `height` attribute (conflicts with `frame`)".into(),
-                );
-            }
-            self.frame = true;
-            self.fields.extend(["width", "height"]);
+            self.claim(name, ["width", "height"], span)?;
             if let Expr::Tuple(tuple) = &attr.value
                 && tuple.elems.len() != 2
             {
@@ -134,11 +113,6 @@ impl<'widget> AttributeRules<'widget> {
                 ));
             }
             return Ok(());
-        }
-        if self.frame && matches!(name, "width" | "height") {
-            return error(format!(
-                "duplicate `{name}` attribute (already set by `frame`)"
-            ));
         }
         if name == "border" {
             if attr.reactive {
@@ -151,46 +125,57 @@ impl<'widget> AttributeRules<'widget> {
                     "`border` does not support layout-responsive `@` binding; bind `border_color` and `border_width` separately".into(),
                 );
             }
-            if self.border
-                || self.fields.contains("border_color")
-                || self.fields.contains("border_width")
-            {
-                return error(
-                    "duplicate `border_color` or `border_width` attribute (conflicts with `border`)"
-                        .into(),
-                );
-            }
+            self.claim(name, ["border_color", "border_width"], span)?;
             if !matches!(&attr.value, Expr::Tuple(tuple) if tuple.elems.len() == 2) {
                 return Err(syn::Error::new_spanned(
                     &attr.value,
                     "`border` must be a two-element tuple: (color, width)",
                 ));
             }
-            self.border = true;
-            self.fields.extend(["border_color", "border_width"]);
             return Ok(());
         }
-        if self.border && matches!(name, "border_color" | "border_width") {
-            return error(format!(
-                "duplicate `{name}` attribute (already set by `border`)"
-            ));
+        self.claim(
+            name,
+            fields_by_name(name)
+                .filter(|f| {
+                    matches!(
+                        f.target,
+                        mirui_schema::style::StyleTarget::Layout
+                            | mirui_schema::style::StyleTarget::Common
+                    )
+                })
+                .map(|f| f.key),
+            span,
+        )?;
+        if is_capacity_attr(self.widget, name) && (attr.reactive || placeholder) {
+            return error(format!("`{name}` must be a compile-time constant"));
         }
-        for field in fields_by_name(name) {
-            if !self.fields.insert(field.key)
-                && field.target == mirui_schema::style::StyleTarget::Layout
-            {
-                return error(format!("duplicate `{}` attribute", field.key));
-            }
-        }
+        Ok(())
+    }
 
-        if is_capacity_attr(self.widget, name) {
-            if self.once.contains(name) {
-                return error(format!("duplicate `{name}`"));
+    fn claim(
+        &mut self,
+        name: &str,
+        fields: impl IntoIterator<Item = &'static str>,
+        span: Span,
+    ) -> syn::Result<()> {
+        for field in fields {
+            if let Some((at, source)) = self.fields.get(field) {
+                let msg=match name {
+                    "frame"=>"duplicate `width` or `height` attribute (conflicts with `frame`)".into(),
+                    "border"=>"duplicate `border_color` or `border_width` attribute (conflicts with `border`)".into(),
+                    _ if !crate::anim::transform_fields(name).is_empty()=>"duplicate transform attribute".into(),
+                    _ if source!=name=>format!("duplicate `{field}` attribute (already set by `{source}`)"),
+                    _=>format!("duplicate `{field}` attribute"),
+                };
+                let mut error = syn::Error::new(span, msg);
+                error.combine(syn::Error::new(
+                    *at,
+                    format!("first input for `{field}` here"),
+                ));
+                return Err(error);
             }
-            if attr.reactive || placeholder {
-                return error(format!("`{name}` must be a compile-time constant"));
-            }
-            self.once.insert(name.into());
+            self.fields.insert(field, (span, name.to_owned()));
         }
         Ok(())
     }

@@ -386,11 +386,9 @@ fn authored<'a>(
     errors: &mut Vec<syn::Error>,
 ) -> Vec<Entry<'a>> {
     let mut rules = AttributeRules::new(widget);
+    let mut inputs = std::collections::BTreeMap::new();
     let mut entries = Vec::new();
     let mut properties = BTreeSet::new();
-    let mut overrides = BTreeSet::new();
-    let mut single = BTreeSet::new();
-    let shows_text = desc.is_some_and(|desc| desc.default_paragraph().is_some());
     for attr in attrs {
         if attr.name.as_ref().is_some_and(|name| {
             name == "animate" || name == "enter" || name == "exit" || name == "container"
@@ -404,6 +402,7 @@ fn authored<'a>(
                 continue;
             }
         };
+        let span = AttributeRules::span(attr);
         if let Err(error) = rules.check(&name, attr) {
             errors.push(error);
             continue;
@@ -415,7 +414,6 @@ fn authored<'a>(
         } else {
             Binding::Static
         };
-        let span = AttributeRules::span(attr);
         let class = match classify(widget, desc, &name, &attr.value, binding, span) {
             Ok(class) => class,
             Err(error) => {
@@ -423,54 +421,26 @@ fn authored<'a>(
                 continue;
             }
         };
-        // `id` and a widget's paragraph are written once, in any binding form.
-        if (matches!(class, Class::Id) || (shows_text && name == "paragraph"))
-            && !single.insert(name.clone())
-        {
-            errors.push(duplicate_attribute(&name, span));
+        let component_field = matches!(class, Class::Field | Class::BoundField)
+            || matches!(class,Class::Style(field) if matches!(field.target,StyleTarget::Text | StyleTarget::Button));
+        if let Some(&previous) = inputs.get(&name) {
+            let mut error = if component_field {
+                duplicate_property(&name, span)
+            } else {
+                duplicate_attribute(&name, span)
+            };
+            if !matches!(name.as_str(), "id" | "paragraph") {
+                error.combine(syn::Error::new(
+                    previous,
+                    format!("first `{name}` input here"),
+                ));
+            }
+            errors.push(error);
             continue;
         }
-        match class {
-            // These all become fields of the component value.
-            Class::Field | Class::BoundField => {
-                if !properties.insert(name.clone()) {
-                    errors.push(duplicate_property(&name, span));
-                    continue;
-                }
-            }
-            Class::Style(spec)
-                if matches!(spec.target, StyleTarget::Text | StyleTarget::Button) =>
-            {
-                if !properties.insert(name.clone()) {
-                    errors.push(duplicate_property(&name, span));
-                    continue;
-                }
-            }
-            Class::ParagraphPart(key) => {
-                if !overrides.insert(key.name()) {
-                    errors.push(duplicate_attribute(&name, span));
-                    continue;
-                }
-            }
-            Class::Id
-            | Class::Preset
-            | Class::Classes
-            | Class::Capacity { .. }
-            | Class::Frame { .. }
-            | Class::Border { .. }
-            | Class::Gap
-            | Class::Style(_)
-            | Class::Paragraph
-            | Class::Transform(_)
-            | Class::Responsive(..)
-            | Class::Bound(_)
-            | Class::Property(_)
-            | Class::PrimaryText
-            | Class::TextPath
-            | Class::ComponentSetter
-            | Class::Image
-            | Class::LayoutText
-            | Class::Unknown => {}
+        inputs.insert(name.clone(), span);
+        if component_field {
+            properties.insert(name.clone());
         }
         entries.push(Entry {
             kind: Kind::Authored(Authored {
