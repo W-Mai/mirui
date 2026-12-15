@@ -4,7 +4,6 @@ use super::style::*;
 use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::ui::UserState;
-use crate::ui::widgets::{Button, Text};
 
 mod host;
 pub(crate) use host::{InspectorHost, Visibility};

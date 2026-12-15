@@ -1,7 +1,7 @@
 use super::state::Page;
 use crate::prelude::*;
 use crate::types::Transform3D;
-use crate::ui::widgets::{ParagraphStyle, Text, TransformOrigin, WidgetTransform3D};
+use crate::ui::widgets::{ParagraphStyle, TransformOrigin, WidgetTransform3D};
 
 #[compose]
 pub fn build_widgets() {

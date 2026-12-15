@@ -1,0 +1,14 @@
+error: widget input `width` conflicts with the common style field `width`
+  --> tests/ui/component_widget_inputs.rs:12:9
+   |
+12 |     pub width: i32,
+   |         ^^^^^
+
+error[E0599]: no method named `__mirui_property_internal` found for struct `Meter` in the current scope
+  --> tests/ui/component_widget_inputs.rs:17:17
+   |
+ 5 | pub struct Meter {
+   | ---------------- method `__mirui_property_internal` not found for this struct
+...
+17 |     ui! { Meter(internal: 3) };
+   |                 ^^^^^^^^ method not found in `Meter`

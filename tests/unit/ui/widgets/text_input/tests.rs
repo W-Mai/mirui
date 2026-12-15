@@ -186,7 +186,7 @@ fn tapped_document_edits_keep_partial_and_full_frames_identical() {
     use crate::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
     use crate::prelude::*;
     use crate::surface::FramebufferAccess;
-    use crate::ui::widgets::{Text, TextDocument, TextSelection};
+    use crate::ui::widgets::{TextDocument, TextSelection};
 
     #[crate::compose]
     fn panel(document: model!(TextDocument)) -> (Entity, Entity) {

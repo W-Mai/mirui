@@ -845,7 +845,7 @@ fn input_layout_is_prepared_before_paint_and_tracks_its_display_content() {
     use crate::prelude::*;
     use crate::ui::ComputedRect;
     use crate::ui::widgets::Placeholder;
-    use crate::ui::widgets::TextInput;
+
     use crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle;
 
     #[crate::compose]
@@ -984,7 +984,7 @@ fn input_layout_recycles_bounded_storage_across_content_updates() {
 fn input_layout_failure_is_reported_before_paint() {
     use crate::prelude::*;
     use crate::ui::widgets::Placeholder;
-    use crate::ui::widgets::TextInput;
+
     use crate::ui::widgets::text_editing::geometry::TextEditingLayoutHandle;
 
     #[crate::compose]

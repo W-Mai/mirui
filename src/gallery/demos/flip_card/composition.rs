@@ -1,7 +1,7 @@
 use super::state::FlipCard;
 use crate::prelude::*;
 use crate::types::Transform3D;
-use crate::ui::widgets::{ParagraphStyle, Text, WidgetTransform3D};
+use crate::ui::widgets::{ParagraphStyle, WidgetTransform3D};
 
 #[compose]
 pub fn build_widgets() {

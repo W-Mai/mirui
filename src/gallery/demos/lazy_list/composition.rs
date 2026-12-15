@@ -3,7 +3,6 @@ use crate::app::plugins::StdInstantClockPlugin;
 use crate::gallery::sample_widgets::{NUMBERED_ROW_HEIGHT, create_numbered_row};
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
-use crate::ui::widgets::{LazyList, Text};
 
 const ITEM_COUNT: u32 = 1 << 16;
 

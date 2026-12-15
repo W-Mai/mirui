@@ -32,6 +32,18 @@ impl Cx<'_> {
                 continue;
             }
             if let syn::Fields::Named(fields) = &s.fields {
+                for field in &fields.named {
+                    if crate::component::is_input(field)
+                        && let Err(e) =
+                            crate::component::check_input_name(field.ident.as_ref().unwrap())
+                    {
+                        self.error(
+                            codes::UNSUPPORTED_ITEM,
+                            Span::of(def.file, e.span()),
+                            e.to_string(),
+                        );
+                    }
+                }
                 match crate::component::constraint::members(fields) {
                     Ok(members) if !members.is_empty() => {
                         self.constraints.insert(id, members.into());

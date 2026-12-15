@@ -4,9 +4,7 @@ use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::render::font::FontToken;
 use crate::ui::Theme;
-use crate::ui::widgets::{
-    Button, ButtonSize, LazyList, ProgressBar, Slider, Switch, TabBar, TabContent, Text, TextAlign,
-};
+use crate::ui::widgets::{ButtonSize, TabContent, TextAlign};
 
 #[compose]
 pub fn build_widgets() {

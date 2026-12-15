@@ -6,7 +6,7 @@ use super::pixel::{ChoiceSprite, Stage::Walker, art};
 use super::style::*;
 use super::widgets::{label, paragraph, shadow};
 use crate::prelude::*;
-use crate::ui::widgets::{Text, TextAlign};
+use crate::ui::widgets::TextAlign;
 use TextAlign::Center;
 #[compose]
 pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> Entity {

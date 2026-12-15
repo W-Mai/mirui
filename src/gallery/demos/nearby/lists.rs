@@ -10,10 +10,7 @@ use super::style::*;
 use super::widgets::{caption, label, paragraph, shadow, text_block};
 use crate::prelude::*;
 use crate::types::Transform;
-use crate::ui::widgets::{
-    Image, Text,
-    TextAlign::{Center, Start},
-};
+use crate::ui::widgets::TextAlign::{Center, Start};
 
 const DECK_PEEK: Fixed = Fixed::from_ratio(14, 100);
 const DECK_FULL: Fixed = Fixed::from_ratio(86, 100);

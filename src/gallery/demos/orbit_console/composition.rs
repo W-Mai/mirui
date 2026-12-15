@@ -4,7 +4,7 @@ use super::style::{ACCENT, BG, BORDER, OK, RAISED, SURFACE, TEXT, TEXT_MUTED};
 use super::visuals::{ActivityPlot, OrbitInstrument, SignalMeter};
 use crate::gallery::brand::MiruiMark;
 use crate::prelude::*;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Slider, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle, Text};
 
 #[compose]
 fn compose_header() -> Entity {

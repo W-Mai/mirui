@@ -3704,12 +3704,6 @@ fn widget_fragment(
         let field_ty = &input.ty;
         let form = &input.form;
         let slot = input.index;
-        if mirui_schema::style::common_field_names().any(|k| k == fname) {
-            return Err(Error::new_spanned(
-                access,
-                format!("widget input `{fname}` conflicts with the common style field `{fname}`"),
-            ));
-        }
         let ty = match form {
             FieldForm::Forward(value) | FieldForm::Declared(Some(value)) => value,
             _ => field_ty,

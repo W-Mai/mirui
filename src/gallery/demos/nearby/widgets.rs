@@ -3,7 +3,7 @@ use super::{
     style::*,
 };
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextWrap};
+use crate::ui::widgets::{ParagraphStyle, TextAlign, TextOverflow, TextWrap};
 use TextAlign::Center;
 use TextField::Next;
 use alloc::{borrow::ToOwned, string::String};

@@ -1,6 +1,6 @@
 use super::state::{FpsReadout, PanelTarget};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 const PANEL_W: i32 = 280;
 const PANEL_H: i32 = 260;

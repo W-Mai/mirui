@@ -9,10 +9,7 @@ use super::pixel::{ActorAnchor, Scenery, Stage};
 use super::style::*;
 use super::widgets::{caption, paragraph, shadow};
 use crate::prelude::*;
-use crate::ui::widgets::{
-    Image, Text,
-    TextAlign::{Center, Start},
-};
+use crate::ui::widgets::TextAlign::{Center, Start};
 use alloc::{format, string::String, vec::Vec};
 
 pub(super) const KEYS: [&str; 40] = [

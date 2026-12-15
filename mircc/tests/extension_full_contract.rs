@@ -56,7 +56,6 @@ mod ext_full {
     use mirui::prelude::*;
     use mirui::types::{Color, Fixed};
     use mirui::ui::property::{Property, PropertyChange};
-    use mirui::ui::widgets::Text;
 
     // 4. Custom value types: struct (consts, ctors, methods, Add) & enum.
     #[mirui::native]
@@ -396,7 +395,6 @@ mod ext_full {
 
 mod ext_alpha {
     use mirui::prelude::*;
-    use mirui::ui::widgets::Text;
 
     #[mirui::native(namespace = "ext_alpha")]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -431,7 +429,6 @@ mod ext_alpha {
 
 mod ext_beta {
     use mirui::prelude::*;
-    use mirui::ui::widgets::Text;
 
     #[mirui::native(namespace = "ext_beta")]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,6 +1,5 @@
 use mirui::types::Fixed;
 use mirui::ui;
-use mirui::ui::widgets::Text;
 
 fn main() {
     let mut app = mirui::app::App::headless(32, 32);

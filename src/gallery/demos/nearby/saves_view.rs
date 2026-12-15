@@ -9,10 +9,7 @@ use super::{
     widgets::{control_key, control_label, shadow, text_block},
 };
 use crate::prelude::*;
-use crate::ui::widgets::{
-    Image, Text,
-    TextAlign::{Center, Start},
-};
+use crate::ui::widgets::TextAlign::{Center, Start};
 
 pub(super) fn preview_texture() -> crate::render::texture::Texture<'static> {
     use crate::render::texture::{ColorFormat, Texture};

@@ -1,6 +1,5 @@
 use crate::input::event::input::{KEY_BACKSPACE, KEY_RETURN};
 use crate::prelude::*;
-use crate::ui::widgets::{Button, Text};
 
 #[crate::model]
 #[derive(Default)]

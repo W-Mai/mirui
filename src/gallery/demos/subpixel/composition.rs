@@ -1,6 +1,6 @@
 use super::state::{BAR_H, BAR_MARGIN, BAR_W, BarState, START_Y};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets() {

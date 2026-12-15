@@ -60,7 +60,6 @@ fn assert_pixels_identical(label: &str, aot: &[u8], vm: &[u8]) {
 #[mirui::module]
 mod telemetry_hud_aot {
     use mirui::prelude::*;
-    use mirui::ui::widgets::{Button, Text};
 
     const HUD_PANEL: StylePreset = style! {
         padding: 8,

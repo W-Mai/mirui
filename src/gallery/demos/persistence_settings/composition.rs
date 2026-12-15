@@ -1,6 +1,6 @@
 use super::model::SettingsModel;
 use crate::prelude::*;
-use crate::ui::widgets::{Button, Checkbox, ParagraphStyle, Slider, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets(settings: model!(SettingsModel)) {

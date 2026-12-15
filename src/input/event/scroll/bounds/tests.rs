@@ -139,7 +139,6 @@ fn clipping_and_resizing_share_the_controller_extent_algorithm() {
 
 #[test]
 fn failed_layout_keeps_last_published_scroll_geometry() {
-    use crate::ui::widgets::TextInput;
     use crate::ui::widgets::text_input::Placeholder;
     let (mut app, root, list) = setup();
     app.set_text_layout_limits(crate::text::TextLayoutLimits {

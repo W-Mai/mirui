@@ -1,6 +1,5 @@
 use mirui::core::i18n::{I18n, Locale};
 use mirui::prelude::*;
-use mirui::ui::widgets::{Button, Text};
 
 #[model]
 #[derive(Default)]

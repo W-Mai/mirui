@@ -18,7 +18,7 @@ use crate::gallery::play::post::{
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 const STATION_LETTERS: [&str; 3] = ["A", "B", "C"];

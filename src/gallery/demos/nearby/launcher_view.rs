@@ -12,7 +12,7 @@ use super::snapshot::frozen_backdrop;
 use super::style::*;
 use super::widgets::shadow;
 use crate::prelude::*;
-use crate::ui::widgets::page_view::{CreatePage, PageView};
+use crate::ui::widgets::page_view::CreatePage;
 use Screen::{Favorites, Search};
 use alloc::vec::Vec;
 

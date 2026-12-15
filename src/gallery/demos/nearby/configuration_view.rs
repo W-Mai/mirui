@@ -7,7 +7,7 @@ use super::{
 };
 use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 use crate::prelude::*;
-use crate::ui::widgets::{Image, Text, TextAlign::Start};
+use crate::ui::widgets::TextAlign::Start;
 use alloc::borrow::ToOwned;
 
 const TITLE_SIZE: u16 = 24;

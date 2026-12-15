@@ -8,7 +8,6 @@ use super::{
 };
 use crate::prelude::*;
 use crate::ui::OffscreenRender;
-use crate::ui::widgets::Text;
 use crate::ui::widgets::TextAlign::{Center, End, Start};
 use alloc::{format, string::ToString};
 

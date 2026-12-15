@@ -345,7 +345,6 @@ mod ext_ev {
 mod described_native {
     use super::ext_ev::Beep;
     use mirui::prelude::*;
-    use mirui::ui::widgets::*;
 
     #[model(export)]
     pub struct P {
@@ -520,13 +519,14 @@ fn described_events_emit_and_handle_in_native_order() {
 fn a_bubbling_event_that_is_not_a_gesture_is_rejected() {
     use mirui::api::NativeApi;
     let source = r#"
+        use ext_ev::Poke;
         #[event]
         fn poked() {}
 
         #[compose(export)]
         pub fn panel() -> Entity {
             ui! {
-                Column on Poke(poked::callback())
+                Column on Poke::EVENT(poked::callback())
             }
         }
     "#;
@@ -539,5 +539,6 @@ fn a_bubbling_event_that_is_not_a_gesture_is_rejected() {
         "{error}"
     );
     // The same compose with a gesture compiles.
-    compile_with(&compiler, &source.replace("Poke(", "Tap(")).unwrap_or_else(|e| panic!("{e}"));
+    compile_with(&compiler, &source.replace("Poke::EVENT(", "Tap("))
+        .unwrap_or_else(|e| panic!("{e}"));
 }

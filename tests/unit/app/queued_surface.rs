@@ -79,7 +79,7 @@ impl FramebufferAccess for QueuedSurface {
 fn clipboard_acknowledgments_complete_once_in_active_and_suspended_apps() {
     use crate::prelude::*;
     use crate::ui::clipboard::{ClipboardFinished, ClipboardOutcome};
-    use crate::ui::widgets::{TextEditing, TextInput, TextSelection};
+    use crate::ui::widgets::{TextEditing, TextSelection};
     for suspended in [false, true] {
         let mut app = App::new(QueuedSurface::new(64, 32, Fixed::ONE));
         let root = app.spawn_root().id();
@@ -141,7 +141,7 @@ fn clipboard_acknowledgments_complete_once_in_active_and_suspended_apps() {
 fn clipboard_reads_apply_once_in_active_and_suspended_apps() {
     use crate::prelude::*;
     use crate::ui::clipboard::{ClipboardData, ClipboardFinished, ClipboardOutcome};
-    use crate::ui::widgets::{TextEditing, TextInput, TextSelection};
+    use crate::ui::widgets::{TextEditing, TextSelection};
     for suspended in [false, true] {
         let mut app = App::new(QueuedSurface::new(64, 32, Fixed::ONE));
         let root = app.spawn_root().id();
@@ -205,7 +205,7 @@ fn clipboard_reads_apply_once_in_active_and_suspended_apps() {
 #[test]
 fn native_editor_context_is_updated_before_poll_and_after_layout() {
     use crate::input::event::focus::FocusState;
-    use crate::ui::widgets::TextInput;
+
     #[crate::compose]
     fn panel() -> Entity {
         crate::ui! {
@@ -240,7 +240,7 @@ fn native_editor_context_is_updated_before_poll_and_after_layout() {
 
 #[test]
 fn input_boundary_establishes_a_session_and_edits_without_rendering() {
-    use crate::ui::widgets::{TextEditing, TextInput};
+    use crate::ui::widgets::TextEditing;
     #[crate::compose]
     fn panel() -> Entity {
         crate::ui! {

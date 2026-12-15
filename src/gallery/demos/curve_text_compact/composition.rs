@@ -5,7 +5,7 @@ use crate::gallery::brand::MiruiMark;
 use crate::prelude::*;
 use crate::render::font::FontToken;
 use crate::ui::IgnoreHitTest;
-use crate::ui::widgets::{Text, TextAlign};
+use crate::ui::widgets::TextAlign;
 
 #[compose]
 pub fn build_widgets(path: PathId) {

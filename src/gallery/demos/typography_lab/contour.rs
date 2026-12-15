@@ -9,7 +9,9 @@ use crate::ui::Theme;
 #[crate::component]
 pub(super) struct RasterContour {
     pub(super) font: FontToken,
+    #[property]
     pub(super) character: char,
+    #[property]
     pub(super) ppem: u16,
 }
 

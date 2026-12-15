@@ -12,8 +12,8 @@ use crate::gallery::brand::MiruiMark;
 use crate::prelude::*;
 use crate::types::Transform3D;
 use crate::ui::widgets::{
-    Button, FontFeatures, LanguageTag, ParagraphStyle, ShapingPolicy, Slider, Text, TextDirection,
-    TextOverflow, TextWrap, WidgetTransform3D,
+    FontFeatures, LanguageTag, ParagraphStyle, ShapingPolicy, TextDirection, TextOverflow,
+    TextWrap, WidgetTransform3D,
 };
 
 fn paragraph(language: Option<&'static str>, direction: TextDirection) -> ParagraphStyle {

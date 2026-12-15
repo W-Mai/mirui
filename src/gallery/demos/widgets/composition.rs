@@ -4,10 +4,7 @@ use crate::gallery::sample_widgets::{NUMBERED_ROW_HEIGHT, create_numbered_row};
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::ui::OffscreenRender;
-use crate::ui::widgets::{
-    Button, Checkbox, Image, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, TabBar,
-    TabContent, Text,
-};
+use crate::ui::widgets::{ParagraphStyle, TabContent, Text};
 
 const ITEM_COUNT: u32 = 50;
 const FORM_BUTTON: StylePreset = style!(grow: 1, height: 40, border_radius: 20);

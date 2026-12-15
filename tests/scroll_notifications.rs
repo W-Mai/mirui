@@ -1,6 +1,5 @@
 use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
 use mirui::prelude::*;
-use mirui::ui::widgets::LazyList;
 
 #[model]
 struct Count {

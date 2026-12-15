@@ -8,7 +8,7 @@ use crate::input::event::BubbleControl;
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::ui::UserState;
-use crate::ui::widgets::{Button, Checkbox, ParagraphStyle, Placeholder, Switch, Text, TextInput};
+use crate::ui::widgets::{ParagraphStyle, Placeholder};
 
 #[compose]
 fn compose_header(model: model!(InteractionModel)) -> Entity {

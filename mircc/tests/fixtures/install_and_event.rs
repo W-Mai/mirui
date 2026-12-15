@@ -1,7 +1,6 @@
 use mirui::ecs::DeltaTimeMs;
 use mirui::input::event::gesture::Tap;
 use mirui::prelude::*;
-use mirui::ui::widgets::Slider;
 
 #[model(export)]
 pub struct Counter {

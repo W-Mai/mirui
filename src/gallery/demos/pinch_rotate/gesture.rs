@@ -3,7 +3,6 @@ use super::state::{PinchModel, PinchTarget};
 use crate::prelude::*;
 use crate::ui::icons::ICON_PLUS;
 use crate::ui::theme::ThemedColor;
-use crate::ui::widgets::icon::Icon;
 
 const BASE_W: i32 = 160;
 const BASE_H: i32 = 120;

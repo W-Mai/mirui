@@ -4,7 +4,7 @@ use crate::gallery::play::marble::{MarbleModel, PALETTE, THEMES};
 use crate::gallery::play::paint::PlayPainter;
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 const SCENE_CARD_LEFT: i32 = 18;
 const SCENE_CARD_TOP: i32 = 24;

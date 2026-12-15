@@ -47,15 +47,35 @@ pub(crate) fn expand_item(
                     members = constraint::members(fields)?;
                     let mut model_fields = Vec::new();
                     for (index, field) in fields.named.iter_mut().enumerate() {
+                        if lower_model_field(field, &mut item.generics)? {
+                            model_fields.push(field.ident.clone().expect("named field"));
+                        }
                         let exported =
                             native.is_some() && crate::native_attr::exported_input(field)?;
-                        let mut input = forwarded_type(&field.ty).map(FieldForm::Forward);
+                        let mut input =
+                            miril::component::forwarded_type(&field.ty).map(FieldForm::Forward);
                         properties.extend(lower_property(
                             field,
                             Some(index),
                             &members,
                             &mut input,
                         )?);
+                        if input.is_some() {
+                            let name = field.ident.as_ref().unwrap();
+                            miril::component::check_input_name(name)?;
+                            if matches!(&input, Some(FieldForm::Forward(_))) {
+                                let marker = quote::format_ident!("__mirui_property_{name}");
+                                let cfg = cfg_attrs(&field.attrs);
+                                let vis = &field.vis;
+                                properties.push(quote!{
+                                    #(#cfg)*
+                                    #[doc(hidden)]
+                                    #vis fn #marker(&self) -> ::mirui::__macro_support::ForwardProp {
+                                        ::mirui::__macro_support::ForwardProp
+                                    }
+                                });
+                            }
+                        }
                         if exported && let Some(form) = input {
                             inputs.push(WidgetInput {
                                 name: field.ident.clone().unwrap(),
@@ -63,9 +83,6 @@ pub(crate) fn expand_item(
                                 index,
                                 form,
                             });
-                        }
-                        if lower_model_field(field, &mut item.generics)? {
-                            model_fields.push(field.ident.clone().expect("named field"));
                         }
                     }
 
@@ -300,23 +317,6 @@ fn constraint_impl(
             }
         }
     })
-}
-
-fn forwarded_type(ty: &Type) -> Option<Type> {
-    let Type::Path(path) = ty else {
-        return None;
-    };
-    let last = path.path.segments.last()?;
-    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
-        return None;
-    };
-    if last.ident != "Prop" || args.args.len() != 1 {
-        return None;
-    }
-    let syn::GenericArgument::Type(value) = args.args.first()? else {
-        return None;
-    };
-    Some(value.clone())
 }
 
 fn lower_property(

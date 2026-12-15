@@ -8,9 +8,7 @@ use crate::ecs::{SystemScheduler, World};
 use crate::prelude::*;
 use crate::ui::Children;
 use crate::ui::dirty::VisualDirty;
-use crate::ui::widgets::{
-    Button, Checkbox, Image, LazyList, ProgressBar, Slider, Switch, TabBar, Text,
-};
+use crate::ui::widgets::{Button, Checkbox, Image, ProgressBar, Slider, TabBar, Text};
 
 #[test]
 fn timeline_ignores_other_lists_and_controls() {

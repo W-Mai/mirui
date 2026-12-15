@@ -8,7 +8,9 @@ pub(super) static DIAMOND_PATH: Path = path!(M 50 0 L 100 50 L 50 100 L 0 50 Z);
 #[crate::component]
 #[derive(Clone, Copy)]
 pub struct Diamond {
+    #[property]
     pub color: Color,
+    #[property]
     pub line_width: Fixed,
 }
 

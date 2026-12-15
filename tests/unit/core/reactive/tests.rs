@@ -717,7 +717,6 @@ fn static_widget_input_runs_once_without_retaining_an_effect() {
 #[test]
 fn composition_inputs_register_only_dynamic_leaf_consumers() {
     use crate::ui::Prop;
-    use crate::ui::widgets::Text;
 
     #[crate::compose]
     fn leaf(text: prop!(alloc::string::String)) -> Entity {

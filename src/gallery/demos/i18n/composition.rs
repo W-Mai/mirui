@@ -4,7 +4,7 @@ use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE, PRIMARY_ACTI
 use crate::prelude::*;
 use crate::render::font::FontManager;
 use crate::t;
-use crate::ui::widgets::{Button, Text};
+use crate::ui::widgets::Text;
 
 #[compose]
 pub fn build_widgets() {

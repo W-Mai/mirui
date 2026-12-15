@@ -5,7 +5,7 @@ use crate::app::plugins::StdInstantClockPlugin;
 #[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, TabBar, TabContent, Text};
+use crate::ui::widgets::{ParagraphStyle, TabContent, Text};
 use alloc::format;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

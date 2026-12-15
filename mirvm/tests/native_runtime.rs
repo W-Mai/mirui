@@ -1329,7 +1329,7 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
     use mirui::input::event::scroll::{ScrollDragState, ScrollMotion, ScrollOffset};
     use mirui::ui;
     use mirui::ui::Children;
-    use mirui::ui::widgets::{LazyList, Text};
+    use mirui::ui::widgets::Text;
     use mirui_schema::prop::PropId;
     use mirvm::format::ModuleEventSchema;
 
@@ -1592,7 +1592,7 @@ fn described_create_cell_rebinds_live_list_item_across_scroll() {
 fn navigation_stack_with_described_path_matches_native_push_pop_clear() {
     use mirui::api::{ApiType, DynValue};
     use mirui::ui;
-    use mirui::ui::widgets::{NavigationError, NavigationPath, NavigationStack, Text};
+    use mirui::ui::widgets::{NavigationError, NavigationPath, Text};
     use mirui::ui::{Children, Hidden};
     use mirui_schema::prop::PropId;
 

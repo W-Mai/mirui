@@ -4,7 +4,7 @@ use super::style::{
 };
 use crate::gallery::brand::MiruiMark;
 use crate::prelude::*;
-use crate::ui::widgets::{Image, ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub(super) fn compose_header() -> Entity {

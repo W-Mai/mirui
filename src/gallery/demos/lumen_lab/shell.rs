@@ -12,7 +12,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 /// Where the board sits; the result card covers the same box.

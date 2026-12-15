@@ -1,6 +1,6 @@
 use crate::gallery::sample_style::{PRIMARY_ACTION, SECONDARY_ACTION};
 use crate::prelude::*;
-use crate::ui::widgets::{Button, ProgressBar, Text};
+use crate::ui::widgets::Text;
 
 const TILE: StylePreset = style!(grow: 1, height: 60, border_radius: 18);
 const MESSAGE: StylePreset =

@@ -248,3 +248,41 @@ fn inferred_border_restores_after_class_removal() {
         );
     }
 }
+
+#[test]
+fn a_local_name_does_not_change_a_reserved_constructor() {
+    struct Button;
+    let _ = Button;
+    let mut app = App::headless(64, 64);
+    let root = app.spawn_root().id();
+    let button = app.compose(root, |cx| ui! { Button("ok") });
+    assert!(app.world.has::<mirui::ui::widgets::Button>(button));
+}
+
+#[path = "support/tracking_allocator.rs"]
+mod tracking_allocator;
+
+#[test]
+fn stable_default_styles_do_not_allocate_per_frame() {
+    let mut app = App::headless(120, 100);
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        for _ in 0..127 {
+            cx.spawn(Meter);
+        }
+    });
+    app.step();
+    app.step();
+    assert_eq!(
+        tracking_allocator::tracked_allocations(|| app.compose(root, |_| ())),
+        0
+    );
+    assert_eq!(
+        tracking_allocator::tracked_requests(|| {
+            for _ in 0..120 {
+                app.step();
+            }
+        }),
+        (0, 0)
+    );
+}

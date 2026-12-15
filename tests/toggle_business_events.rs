@@ -7,7 +7,7 @@ mod tests {
     use mirui::types::{Fixed, PhysicalRect, Rect};
     use mirui::ui;
     use mirui::ui::ComputedRect;
-    use mirui::ui::widgets::{Checkbox, ProgressBar, Switch};
+
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 

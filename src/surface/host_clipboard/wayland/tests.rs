@@ -3,7 +3,7 @@ use crate::{
     prelude::*,
     ui::{
         clipboard::{self, ClipboardRequest},
-        widgets::{TextEditing, TextInput, TextSelection},
+        widgets::{TextEditing, TextSelection},
     },
 };
 use std::os::unix::net::UnixStream;

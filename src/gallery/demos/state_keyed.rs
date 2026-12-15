@@ -2,7 +2,6 @@ extern crate alloc;
 
 use crate::gallery::sample_style::{CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
-use crate::ui::widgets::{Button, Text};
 
 #[derive(Clone, Copy)]
 struct Card {

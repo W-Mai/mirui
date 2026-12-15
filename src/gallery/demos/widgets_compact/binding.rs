@@ -1,7 +1,7 @@
 use super::style::bitmap_label;
 use crate::prelude::*;
+use crate::ui::widgets::TextAlign;
 use crate::ui::widgets::lazy_list::CreateCell;
-use crate::ui::widgets::{Text, TextAlign};
 
 pub(super) const ROW_HEIGHT: i32 = 12;
 pub(super) const VIRTUAL_ITEM_COUNT: u32 = 600_000;

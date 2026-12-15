@@ -4,7 +4,7 @@ use crate::input::event::input::{InputEvent, PointerKind};
 use crate::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
 use crate::prelude::*;
 use crate::surface::FramebufferAccess;
-use crate::ui::widgets::{TextDocument, TextInput};
+use crate::ui::widgets::TextDocument;
 
 #[crate::compose]
 fn panel(document: model!(TextDocument)) -> Entity {

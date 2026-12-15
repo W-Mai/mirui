@@ -2,7 +2,7 @@ use super::*;
 use crate::input::event::gesture::GestureEvent;
 use crate::prelude::*;
 use crate::surface::framebuf::FramebufSurface;
-use crate::ui::widgets::{TextEditing, TextInput, TextSelection};
+use crate::ui::widgets::{TextEditing, TextSelection};
 use alloc::{string::String, vec::Vec};
 
 mod cut;

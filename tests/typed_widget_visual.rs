@@ -10,7 +10,6 @@ mod tests {
     use mirui::types::Viewport;
     use mirui::ui::layout::FlexDirection;
     use mirui::ui::render_system;
-    use mirui::ui::widgets::{Button, Text};
 
     fn count_non_bg_pixels(
         buf: &[u8],

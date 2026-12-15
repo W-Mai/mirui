@@ -2,7 +2,7 @@ use super::model::{TodoItemModel, TodoModel};
 use crate::core::model::ModelHandle;
 use crate::prelude::*;
 use crate::ui::icons::ICON_CHECK;
-use crate::ui::widgets::{Button, Icon, ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 const ACTION: StylePreset = style!(grow: 1, border_radius: 17);
 const LIST_WIDTH: StylePreset = style!(width: Dimension::FULL, max_width: 280);

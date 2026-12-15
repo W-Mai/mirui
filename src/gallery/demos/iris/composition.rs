@@ -9,7 +9,7 @@ use super::style::{BG, BORDER, MUTED, OK, PANEL, RAISED, SEE, TEXT, label};
 use crate::gallery::brand::MiruiMark;
 use crate::prelude::*;
 use crate::types::Transform;
-use crate::ui::widgets::{Button, ButtonSize, Slider, Text, TextAlign};
+use crate::ui::widgets::{ButtonSize, TextAlign};
 
 /// Full stops printed under the aperture slider.
 const APERTURE_MARKS: [&str; 8] = ["1.4", "2", "2.8", "4", "5.6", "8", "11", "16"];

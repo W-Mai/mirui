@@ -5,7 +5,7 @@ use mirui::text::{
     FontAccessError, FontId, FontMetrics, ShapeError, ShapeRequest, ShapedGlyph, TextMeasure,
     Typeface,
 };
-use mirui::ui::widgets::{ParagraphStyle, Text, TextWrap};
+use mirui::ui::widgets::{ParagraphStyle, TextWrap};
 use textflow::layout::{LayoutScratch, WrapMode};
 
 const MENU: &[u8] = include_bytes!("../src/gallery/demos/assets/nearby-menu.mirx");

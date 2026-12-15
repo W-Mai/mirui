@@ -20,7 +20,7 @@ use crate::gallery::play::picture::{
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign, TextVerticalAlign};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle, TextAlign, TextVerticalAlign};
 use crate::ui::{ComputedRect, IgnoreHitTest};
 use core::fmt;
 

@@ -6,7 +6,7 @@ use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
 use crate::tr;
 use crate::types::Fixed64;
-use crate::ui::widgets::{ParagraphStyle, Slider, Switch, Text};
+use crate::ui::widgets::ParagraphStyle;
 use core::fmt;
 
 /// `GRAVITY · 0.80 g` and `TEMPO · 96 BPM`, or `重力 0.80 g` and

@@ -8,10 +8,7 @@ use super::style::*;
 use super::widgets::{control_key, control_label, shadow, text_block};
 use super::wifi_view::{heading as wifi_heading, hints as wifi_hints, panel as wifi_panel};
 use crate::prelude::*;
-use crate::ui::widgets::{
-    Image, Text,
-    TextAlign::{Center, Start},
-};
+use crate::ui::widgets::TextAlign::{Center, Start};
 use ActionLayout::{Grid, Levels};
 
 #[component]

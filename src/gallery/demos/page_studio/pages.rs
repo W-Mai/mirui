@@ -1,7 +1,7 @@
 use super::model::{Route, Scene};
 use super::style::*;
 use crate::prelude::*;
-use crate::ui::widgets::{Button, Placeholder, Slider, Switch, Text, TextInput};
+use crate::ui::widgets::Placeholder;
 use crate::ui::widgets::{
     navigation::{CreatePage, NavigationPath},
     page_view,

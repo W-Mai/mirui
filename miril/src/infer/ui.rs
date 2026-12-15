@@ -2299,6 +2299,20 @@ impl FnCx<'_, '_> {
             // fields were already written into the attached struct; reactive
             // fields update the component in place.
             if let Some(comp_id) = local_comp {
+                if matches!(authored.class, Class::Field | Class::BoundField)
+                    && let ItemNode::Struct(s) = &self.cx.def(comp_id).node
+                    && !s.fields.iter().any(|field| {
+                        field.ident.as_ref().is_some_and(|id| *id == authored.name)
+                            && crate::component::is_input(field)
+                    })
+                {
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        at,
+                        format!("`{name}` has no declared input `{}`", authored.name),
+                    );
+                    continue;
+                }
                 match &authored.class {
                     Class::Field => continue,
                     Class::BoundField => {

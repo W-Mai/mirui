@@ -9,7 +9,7 @@ use super::style::{
 use crate::gallery::brand::MiruiMark;
 use crate::prelude::*;
 use crate::ui::IgnoreHitTest;
-use crate::ui::widgets::{Button, ParagraphStyle, Slider, Text, TextDirection};
+use crate::ui::widgets::{ParagraphStyle, TextDirection};
 
 #[compose]
 fn compose_header() -> Entity {

@@ -4,7 +4,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::types::Fixed64;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Slider, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle};
 
 /// A ring around the swatch of the selected pad's colour.
 const SWATCH_RING: Color = Color::rgb(225, 233, 214);

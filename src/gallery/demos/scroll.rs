@@ -1,6 +1,6 @@
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets() {

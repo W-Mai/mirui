@@ -23,7 +23,7 @@ fixture! {
     use mirui::anim::{Presence, ease};
     use mirui::ui::{OffscreenRender, layout::{FlexDirection, Padding}};
     use mirui::ui::widgets::navigation::PageTransition;
-    use mirui::ui::widgets::page_view::{CreatePage, PageView};
+    use mirui::ui::widgets::page_view::CreatePage;
 
     const ENTER: Presence = Presence::new(SNAPPY)
         .slide_px(0, 12).scale(Fixed::from_f32(0.94)).fade();

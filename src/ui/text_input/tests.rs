@@ -1,7 +1,7 @@
 use super::*;
 use crate::core::model::BindType;
 use crate::prelude::*;
-use crate::ui::widgets::{TextDocument, TextInput, TextSelection};
+use crate::ui::widgets::{TextDocument, TextSelection};
 
 #[derive(Default)]
 struct AppKeys(u32);

@@ -6,7 +6,7 @@ use mirui::input::event::scroll::{
 use mirui::prelude::*;
 use mirui::render::texture::ColorFormat;
 use mirui::surface::{FramebufferAccess, framebuf::FramebufSurface};
-use mirui::ui::{Children, HitTarget, widgets::Text};
+use mirui::ui::{Children, HitTarget};
 
 fn offset(y: i32) -> ScrollOffset {
     ScrollOffset {

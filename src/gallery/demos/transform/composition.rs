@@ -1,7 +1,7 @@
 use super::motion::Spinner;
 use crate::prelude::*;
 use crate::types::Transform;
-use crate::ui::widgets::{Image, ParagraphStyle, Text, WidgetTransform};
+use crate::ui::widgets::{ParagraphStyle, WidgetTransform};
 
 #[compose]
 pub fn build_widgets() {

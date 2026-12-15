@@ -1,7 +1,7 @@
 #![allow(clippy::needless_update)]
 
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 use super::view::{Diamond, PALETTE};
 

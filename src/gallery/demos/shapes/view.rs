@@ -20,6 +20,7 @@ const HEADER_HEIGHT: i32 = 38;
 #[crate::component]
 #[derive(Clone, Copy, Default)]
 pub struct Shapes {
+    #[property]
     pub start_ms: u32,
     pub dial: u8,
 }

@@ -131,14 +131,26 @@ impl MiruiRune {
                     );
                     constructor = Some(quote!(#value));
                 }
-                Kind::Authored(authored) => self.translate_authored(
-                    authored,
-                    entry.span,
-                    &mut translation,
-                    &mut custom_transitions,
-                    &mut id_lookups,
-                    &mut errors,
-                ),
+                Kind::Authored(authored) => {
+                    if desc.is_none() && matches!(authored.class, Class::Field) {
+                        let marker = quote::format_ident!(
+                            "__mirui_property_{}",
+                            authored.name,
+                            span = entry.span
+                        );
+                        translation
+                            .component_fields
+                            .push(quote! { let _ = __c.#marker(); });
+                    }
+                    self.translate_authored(
+                        authored,
+                        entry.span,
+                        &mut translation,
+                        &mut custom_transitions,
+                        &mut id_lookups,
+                        &mut errors,
+                    )
+                }
                 Kind::Inferred(Inferred::AbsolutePosition) => translation
                     .layout_fields
                     .push(quote! { position: ::mirui::ui::layout::Position::Absolute }),
@@ -369,8 +381,7 @@ impl MiruiRune {
                 });
                 out.component_fields.push(quote! {
                     let #install = {
-                        // An inherent field declaration selects a typed property. Components
-                        // without one keep the existing forwarded Prop conversion.
+                        // Only an explicit conversion from Prop<V> can take this route.
                         #[allow(dead_code)]
                         trait ForwardInput {
                             fn #marker(&self) -> ::mirui::__macro_support::ForwardProp {

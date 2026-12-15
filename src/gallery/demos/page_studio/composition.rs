@@ -3,9 +3,7 @@ use super::model::{MotionKind, Route, Scene, Studio, transition};
 use super::pages::{create_page, create_scene, home};
 use super::style::*;
 use crate::prelude::*;
-use crate::ui::widgets::navigation::{NavigationPath, NavigationStack};
-use crate::ui::widgets::page_view::PageView;
-use crate::ui::widgets::{Button, Text};
+use crate::ui::widgets::navigation::NavigationPath;
 
 const CONTROL_CHIP: StylePreset = style!(height: 34, border_radius: 10, font_size: 12);
 const NAV_BUTTON: StylePreset = style!(height: 30, border_radius: 8, font_size: 12);

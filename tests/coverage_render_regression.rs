@@ -13,7 +13,6 @@ use mirui::surface::FramebufferAccess;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Viewport;
 use mirui::ui::render_system;
-use mirui::ui::widgets::Text;
 
 const COVERAGE_FONT_BYTES: &[u8] = include_bytes!("fixtures/misans_coverage_16_4bit.mirx");
 

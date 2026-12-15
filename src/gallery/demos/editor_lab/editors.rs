@@ -4,18 +4,21 @@ use crate::ui::widgets::{TextDocument, TextEditing, TextInput};
 #[crate::component]
 #[derive(Default)]
 pub(super) struct SearchEditor {
+    #[property]
     pub(super) document: model!(optional TextDocument),
 }
 
 #[crate::component]
 #[derive(Default)]
 pub(super) struct CommandEditor {
+    #[property]
     pub(super) document: model!(optional TextDocument),
 }
 
 #[crate::component]
 #[derive(Default)]
 pub(super) struct SharedEditor {
+    #[property]
     pub(super) document: model!(optional TextDocument),
 }
 

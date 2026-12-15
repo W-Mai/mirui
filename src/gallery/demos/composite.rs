@@ -2,7 +2,7 @@ extern crate alloc;
 
 use crate::prelude::*;
 use crate::render::command::CompositeMode;
-use crate::ui::widgets::{Image, ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 const MODES: &[(&str, CompositeMode)] = &[
     ("source-over", CompositeMode::SourceOver),
@@ -125,6 +125,7 @@ mod tests {
     use crate::types::Viewport;
     use crate::ui::ComputedRect;
     use crate::ui::render_system::try_update_layout;
+    use crate::ui::widgets::Image;
 
     #[test]
     fn every_composite_mode_has_one_image_sample() {

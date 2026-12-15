@@ -3,7 +3,7 @@ extern crate alloc;
 use crate::core::reactive::{Computed, Signal};
 use crate::gallery::sample_style::{CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
-use crate::ui::widgets::{Button, Checkbox, Placeholder, Text, TextEditing, TextInput};
+use crate::ui::widgets::{Placeholder, TextEditing};
 
 const FORM_WIDTH: StylePreset = style!(width: Dimension::FULL, max_width: 280);
 const SUBMIT_STYLE: StylePreset =
@@ -108,6 +108,7 @@ mod tests {
     use crate::ecs::World;
     use crate::input::event::input::{InputEvent, PointerKind, TextCommitted};
     use crate::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use crate::ui::widgets::{Button, Checkbox};
     use crate::ui::{Children, ComputedRect};
 
     type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>>;

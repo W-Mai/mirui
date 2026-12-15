@@ -1,7 +1,7 @@
 use super::motion::{AnimateTweenY, SpringBall};
 use crate::anim::{BOUNCY, PlayMode, SMOOTH, Spring, Tween, ease};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets() {

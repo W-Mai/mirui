@@ -66,7 +66,7 @@ fn expand_decl(name: syn::Ident, params: Vec<NicheParam>, children: &[DsTreeRef]
             if p.prop {
                 quote! { pub #n: ::mirui::ui::Prop<#t> }
             } else {
-                quote! { pub #n: #t }
+                quote! { #[property] pub #n: #t }
             }
         });
         let bind_names: Vec<_> = params.iter().map(|p| &p.name).collect();
@@ -98,9 +98,8 @@ fn expand_decl(name: syn::Ident, params: Vec<NicheParam>, children: &[DsTreeRef]
     };
 
     quote! {
+        #[::mirui::component]
         #struct_decl
-
-        impl ::mirui::ecs::Component for #name {}
 
         impl #name {
             #( #slot_methods )*

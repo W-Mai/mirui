@@ -1,9 +1,6 @@
 use super::state::{ACCENT, ThemeChoice};
 use crate::prelude::*;
-use crate::ui::widgets::{
-    Button, Checkbox, ParagraphStyle, Placeholder, ProgressBar, Slider, Switch, TabBar, Text,
-    TextInput,
-};
+use crate::ui::widgets::{ParagraphStyle, Placeholder};
 
 const THEME_BUTTON: StylePreset = style!(grow: 1, height: 40, border_radius: 20);
 const CONTROL_ROW: StylePreset = style!(

@@ -273,7 +273,7 @@ fn explicit_scroll_view_keeps_its_resources_when_systems_are_replaced() {
 #[test]
 fn an_initially_hidden_list_installs_scrolling_before_the_first_snapshot() {
     use mirui::input::event::scroll::{ScrollDragState, ScrollMotion, scroll_inertia_system};
-    use mirui::ui::widgets::LazyList;
+
     let mut app = App::headless(64, 40);
     let root = app.spawn_root().id();
     app.with_default_systems();

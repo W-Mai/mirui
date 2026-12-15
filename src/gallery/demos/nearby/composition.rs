@@ -7,7 +7,7 @@ use super::{
     style::*,
 };
 use crate::prelude::*;
-use crate::ui::widgets::page_view::{CreatePage, PageView};
+use crate::ui::widgets::page_view::CreatePage;
 
 #[event]
 fn create_page(

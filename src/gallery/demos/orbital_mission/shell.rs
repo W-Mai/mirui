@@ -16,7 +16,7 @@ use crate::gallery::play::orbit::{
 use crate::prelude::*;
 use crate::tr;
 use crate::types::Fixed64;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle};
 use core::fmt;
 
 /// Footer buttons sit this far below the top of the footer.

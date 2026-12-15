@@ -3,7 +3,6 @@ use crate::gallery::sample_style::{
     CENTERED_LABEL, CENTERED_SAMPLE, PRIMARY_ACTION, SECONDARY_ACTION, STEPPER_TRACK,
 };
 use crate::prelude::*;
-use crate::ui::widgets::{Button, Text};
 
 #[compose]
 pub fn build_widgets(counter: model!(CounterModel)) {

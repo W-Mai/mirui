@@ -1,7 +1,7 @@
 use super::model::{Studio, transition_config};
 use super::style::*;
 use crate::prelude::*;
-use crate::ui::widgets::{Button, FollowBounds, Text};
+use crate::ui::widgets::FollowBounds;
 
 #[event]
 fn select(

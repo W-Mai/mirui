@@ -4,7 +4,9 @@ use crate::render::scene::Scene;
 
 #[crate::component]
 pub struct VectorMandala {
+    #[property]
     pub start_ms: u32,
+    #[property]
     pub petals: u8,
     pub(super) frame: RefCell<Scene>,
     pub(super) emblem: RefCell<Option<Scene>>,

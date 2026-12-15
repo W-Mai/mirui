@@ -1653,8 +1653,6 @@ fn systems_only_view_is_not_indexed_for_paint() {
 
 #[test]
 fn niche_descriptors_keep_attach_without_paint_hooks() {
-    use crate::ui::widgets::Text;
-
     crate::ui!(compose StaticNiche {
         @@body
     });

@@ -2,7 +2,6 @@
 use crate::app::plugins::StdInstantClockPlugin;
 use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE};
 use crate::prelude::*;
-use crate::ui::widgets::{Slider, Text};
 
 #[derive(Clone, Copy, Default)]
 struct Stats {
@@ -109,6 +108,7 @@ pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_mos
 mod tests {
     use super::*;
     use crate::ui::Children;
+    use crate::ui::widgets::Text;
 
     #[test]
     fn build_widgets_smoke() {

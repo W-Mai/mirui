@@ -18,7 +18,11 @@ impl MiruiRune {
                 None if RESERVED_LAYOUT_NAMES.contains(&widget_name) => quote!(::mirui::ui::Widget),
                 None => {
                     let component = syn::Ident::new(widget_name, proc_macro2::Span::call_site());
-                    quote!(#component)
+                    if widget_by_name(widget_name).is_some() {
+                        quote!(::mirui::ui::widgets::#component)
+                    } else {
+                        quote!(#component)
+                    }
                 }
             };
             let key = syn::Ident::new("__mirui_event_key", proc_macro2::Span::mixed_site());
@@ -177,7 +181,12 @@ impl MiruiRune {
         let holds_text = desc.is_some_and(|desc| desc.default_paragraph().is_some());
         let has_label = desc.is_some_and(WidgetDescriptor::has_label);
         if cmd.kind == WidgetKind::Component {
-            let comp_name = &cmd.name;
+            let name = &cmd.name;
+            let comp_name = if desc.is_some() {
+                quote!(::mirui::ui::widgets::#name)
+            } else {
+                quote!(#name)
+            };
             if desc.is_some_and(WidgetDescriptor::is_content_widget) {
                 // The construction steps typed code calls.
                 let steps = quote!(::mirui::__macro_support::widget);
@@ -348,13 +357,15 @@ impl MiruiRune {
         let rule = if let Some(d) = desc {
             let id = quote::format_ident!("{}", format!("{:?}", d.default_style));
             quote!(::mirui::__macro_support::DefaultStyle::#id)
+        } else if cmd.kind != WidgetKind::Component {
+            quote!(::mirui::__macro_support::DefaultStyle::Plain)
         } else {
             let kind_var = quote::format_ident!("{var}_kind");
             quote!(::mirui::__macro_support::component_rule(#kind_var))
         };
         let kind = &cmd.name;
         let widget = if holds_text {
-            quote!(#kind)
+            quote!(::mirui::ui::widgets::#kind)
         } else {
             quote!(())
         };
@@ -525,7 +536,7 @@ impl MiruiRune {
                 let kind = quote::format_ident!("{var}_kind");
                 let ty = &cmd.name;
                 if desc.is_some_and(WidgetDescriptor::uses_direct_event_selector) {
-                    tokens.extend(quote! {let _=[#host,::core::marker::PhantomData::<fn()->#ty>];});
+                    tokens.extend(quote! {let _=[#host,::core::marker::PhantomData::<fn()->::mirui::ui::widgets::#ty>];});
                 } else {
                     tokens.extend(quote! {let _=[#host,#kind];});
                 }

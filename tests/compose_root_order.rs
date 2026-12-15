@@ -1,6 +1,5 @@
 use mirui::compose;
 use mirui::ui;
-use mirui::ui::widgets::Text;
 use mirui::ui::{Children, NicheMap};
 
 #[compose]

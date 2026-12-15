@@ -399,7 +399,6 @@ impl NativeStrings for Strings {
 /// modules use.
 mod ext_m {
     use mirui::prelude::*;
-    use mirui::ui::widgets::Text;
 
     #[model(export)]
     pub struct Counter {

@@ -1,5 +1,5 @@
 use mirui::prelude::*;
-use mirui::ui::widgets::{Button, ParagraphStyle, Text, TextInput};
+use mirui::ui::widgets::ParagraphStyle;
 
 #[compose]
 fn panel() -> mirui::ecs::Entity {

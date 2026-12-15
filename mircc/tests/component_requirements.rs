@@ -174,7 +174,7 @@ fn a_primary_widget_resolves_its_dependencies_in_the_declaration_module() {
 
             #[component(requires(Policy))]
             #[derive(Default)]
-            pub struct Panel { pub count: i32 }
+            pub struct Panel { #[property] pub count: i32 }
         }
         use panels::Panel;
         #[compose(export)]

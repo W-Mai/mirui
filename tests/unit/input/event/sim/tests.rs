@@ -1095,7 +1095,6 @@ use crate::surface::InputEvent;
 use crate::types::Dimension;
 use crate::ui::builder::WidgetBuilder;
 use crate::ui::layout::{AlignItems, FlexDirection, JustifyContent, LayoutStyle};
-use crate::ui::widgets::slider::Slider;
 use crate::ui::widgets::switch::Switch;
 use crate::ui::widgets::tab_pages::{TabContent, tab_pages_system};
 use crate::ui::widgets::tabbar::TabBar;

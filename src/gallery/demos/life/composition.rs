@@ -2,7 +2,7 @@ use super::runtime::dims_from_px;
 use super::runtime::install_runtime;
 use super::state::seeded_board;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets(view_w: u16, view_h: u16) {

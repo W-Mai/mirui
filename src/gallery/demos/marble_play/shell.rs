@@ -4,7 +4,7 @@ use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::marble::{MarbleModel, Page};
 use crate::prelude::*;
 use crate::tr;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle};
 use core::fmt;
 
 #[cfg(feature = "audio")]

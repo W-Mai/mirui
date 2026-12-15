@@ -3,7 +3,7 @@ use super::keyboard::panel as keyboard_panel;
 use super::model::{EditorLab, TOOLS};
 use crate::prelude::*;
 use crate::ui::clipboard::ClipboardFinished;
-use crate::ui::widgets::{Button, ParagraphStyle, Placeholder, Text, TextEditing};
+use crate::ui::widgets::{ParagraphStyle, Placeholder, TextEditing};
 
 const EDITOR_ACTION: StylePreset = style!(font_size: 12, border_radius: 8);
 const EDITOR_STYLE: StylePreset =

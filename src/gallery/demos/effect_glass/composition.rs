@@ -2,7 +2,7 @@ use super::DEFAULT_VIEW;
 use super::motion::{GaussRadius, GlassX};
 use crate::anim::{PlayMode, Tween, ease};
 use crate::prelude::*;
-use crate::ui::widgets::{BackgroundBlur, MirrorOf, ParagraphStyle, Text};
+use crate::ui::widgets::{BackgroundBlur, MirrorOf, ParagraphStyle};
 
 const GLASS_W: i32 = 60;
 const GLASS_MARGIN: i32 = 8;

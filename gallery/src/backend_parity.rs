@@ -3,7 +3,7 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::types::Transform;
-use mirui::ui::widgets::{Text, WidgetTransform};
+use mirui::ui::widgets::WidgetTransform;
 
 pub const WIDTH: u16 = 640;
 pub const HEIGHT: u16 = 390;

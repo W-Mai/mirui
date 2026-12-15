@@ -12,7 +12,6 @@ use mirui::ui::render_system;
 use mirui::ui::widgets::slider::Slider;
 use mirui::ui::widgets::switch::Switch;
 use mirui::ui::widgets::tab_pages::{TabContent, tab_pages_system};
-use mirui::ui::widgets::tabbar::TabBar;
 
 const W: u16 = 128;
 const H: u16 = 128;

@@ -13,6 +13,7 @@ struct MountSeed(u8);
 mod encapsulated {
     #[mirui::component]
     pub struct PrivateState {
+        #[property]
         pub value: u16,
         state: u16,
     }

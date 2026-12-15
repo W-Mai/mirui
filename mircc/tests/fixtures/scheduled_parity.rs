@@ -1,6 +1,5 @@
 use mirui::ecs::Entity;
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 
 #[component]
 pub struct Spin {

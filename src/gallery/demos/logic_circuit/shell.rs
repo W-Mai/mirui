@@ -24,7 +24,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle, TextAlign};
 use core::fmt;
 
 const TITLE: Phrase = tr!(en: "LOGIC BENCH", zh: "逻辑工作台");

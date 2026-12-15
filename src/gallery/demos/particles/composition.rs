@@ -1,7 +1,7 @@
 use super::render::Field;
 use super::state::Swarm;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets(swarm: model!(Swarm)) {

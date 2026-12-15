@@ -8,7 +8,7 @@ use super::sessions::{host, joined, leaving, network_panel, unavailable};
 use super::style::*;
 use super::widgets::paragraph;
 use crate::prelude::*;
-use crate::ui::widgets::{Text, TextAlign::Start};
+use crate::ui::widgets::TextAlign::Start;
 use alloc::string::String;
 #[compose]
 pub(super) fn page(

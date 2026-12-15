@@ -3,7 +3,6 @@ extern crate alloc;
 use crate::core::reactive::{Computed, Signal};
 use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
-use crate::ui::widgets::{Button, Text};
 
 #[compose]
 pub fn build_widgets() {

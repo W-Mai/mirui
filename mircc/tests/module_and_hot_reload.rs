@@ -18,7 +18,6 @@ pub struct HostClockService {
 #[mirui::module]
 pub mod dual_mode_inline {
     use mirui::prelude::*;
-    use mirui::ui::widgets::Text;
 
     #[model(export)]
     pub struct InlineCounter {

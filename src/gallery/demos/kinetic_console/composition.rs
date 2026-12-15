@@ -4,7 +4,7 @@ use super::style::{ACCENT, BACKGROUND, BORDER, HELD, LIVE, PANEL, RAISED, TEXT, 
 use crate::gallery::brand::MiruiLogo;
 use crate::prelude::*;
 use crate::ui::IgnoreHitTest;
-use crate::ui::widgets::{Button, ParagraphStyle, Slider, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleMotion)) {

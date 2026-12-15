@@ -1,7 +1,7 @@
 use super::gesture::pinch_target;
 use super::state::PinchModel;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub(super) fn build_widgets(model: model!(PinchModel)) {

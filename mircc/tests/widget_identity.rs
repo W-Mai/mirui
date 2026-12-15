@@ -119,3 +119,27 @@ fn a_constructor_requires_its_inputs_and_owns_its_primary_data() {
         assert!(e.contains(reason) && e.contains("2:"), "{node}: {e}");
     }
 }
+
+#[test]
+fn data_visibility_alone_does_not_grant_a_widget_input() {
+    let local = "#[component] #[derive(Default)] pub struct Data { pub state:i32 }";
+    let c = Compiler::new();
+    compile(&c, local, "View()[Data { state: 2 }]").unwrap();
+    for node in ["Data(state:2)", "Data(state:$ 2)"] {
+        let err = compile(&c, local, node).unwrap_err();
+        assert!(
+            err.contains("declared input `state`") && err.contains("2:"),
+            "{err}"
+        );
+    }
+    let err = compile(
+        &c,
+        "#[component] #[derive(Default)] pub struct Data { #[property] pub width:i32 }",
+        "Data()",
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("common style field `width`") && err.contains("1:"),
+        "{err}"
+    );
+}

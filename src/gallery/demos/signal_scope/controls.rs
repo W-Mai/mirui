@@ -3,7 +3,7 @@ use super::signal::uart_label;
 use super::state::{ScopeControl, ScopeModel, TriggerEdge};
 use crate::prelude::*;
 use crate::ui::IgnoreHitTest;
-use crate::ui::widgets::{Image, ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 const CONTROL_TOP: i32 = 382;
 const CONTROL_HEIGHT: i32 = 58;

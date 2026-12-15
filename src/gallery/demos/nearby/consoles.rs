@@ -1,5 +1,4 @@
 use crate::prelude::*;
-use crate::ui::widgets::Image;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Platform {
     Unknown,

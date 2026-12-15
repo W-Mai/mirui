@@ -21,7 +21,7 @@ use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
 use crate::ui::clipboard::{ClipboardFinished, ClipboardOutcome};
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
+use crate::ui::widgets::{ButtonSize, ParagraphStyle};
 use core::fmt;
 
 /// The title row's right side: the last clipboard result until the next

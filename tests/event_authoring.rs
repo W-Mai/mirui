@@ -34,8 +34,8 @@ fn text_notifications(
     function: model!(EventCounter),
 ) {
     use mirui::input::event::input::Key;
+    use mirui::ui::widgets::TextEditing;
     use mirui::ui::widgets::text_editing::{SelectionChanged, Submitted};
-    use mirui::ui::widgets::{TextEditing, TextInput};
     ui! {
         Column () {
             TextInput (id: "text_block") on TextEditing::Submitted { block.increment(); } on TextEditing::SelectionChanged { block.increment(); }

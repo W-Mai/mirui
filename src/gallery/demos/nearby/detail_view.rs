@@ -3,7 +3,7 @@ use super::launcher::Launcher;
 use super::style::*;
 use super::widgets::shadow;
 use crate::prelude::*;
-use crate::ui::widgets::{Text, TextAlign::Start};
+use crate::ui::widgets::TextAlign::Start;
 use alloc::string::String;
 
 #[compose]

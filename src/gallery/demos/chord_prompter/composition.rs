@@ -1,7 +1,7 @@
 use super::{Session, strips::RhythmStrip};
 use crate::prelude::*;
 use crate::ui::IgnoreHitTest;
-use crate::ui::widgets::{Button, ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 fn compact(width: Fixed, height: Fixed) -> bool {
     width < 256 || height < Fixed::from_int(200)

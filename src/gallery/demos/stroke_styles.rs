@@ -5,12 +5,13 @@ use crate::prelude::*;
 use crate::render::scene::{LineCap, LineJoin, Paint};
 use crate::types::Transform;
 use crate::ui::Theme;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 /// One row of samples; `kind` picks caps, joins, dashes or widths.
 #[crate::component]
 #[derive(Default)]
 pub struct StrokeStyles {
+    #[property]
     pub kind: u8,
 }
 

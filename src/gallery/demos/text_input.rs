@@ -5,7 +5,7 @@ use crate::app::plugins::StdInstantClockPlugin;
 #[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
-use crate::ui::widgets::{Placeholder, Text, TextInput};
+use crate::ui::widgets::Placeholder;
 
 #[compose]
 pub fn build_widgets() {

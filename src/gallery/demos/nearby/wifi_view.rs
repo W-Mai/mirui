@@ -9,7 +9,7 @@ use super::{
 };
 use crate::prelude::*;
 use crate::ui::widgets::TextAlign::{Center, Start};
-use crate::ui::widgets::{Image, Text, TextEditing};
+use crate::ui::widgets::TextEditing;
 use alloc::string::{String, ToString};
 const TITLE_SIZE: u16 = 24;
 const BODY_SIZE: u16 = 12;

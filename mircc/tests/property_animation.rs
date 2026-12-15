@@ -16,7 +16,7 @@ macro_rules! fixture {
 
 fixture! {
     use mirui::prelude::*;
-    use mirui::ui::widgets::{Button, Text, TransformOrigin};
+    use mirui::ui::widgets::TransformOrigin;
 
     const CARD: StylePreset = style! {
         frame: (64, 40),

@@ -6,7 +6,7 @@ use crate::app::plugins::StdInstantClockPlugin;
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, Canvas, ParagraphStyle, Slider, Switch, Text};
+use crate::ui::widgets::{Canvas, ParagraphStyle, Text};
 use alloc::format;
 
 #[model]

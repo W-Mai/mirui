@@ -12,7 +12,6 @@ use mirui::model;
 use mirui::render::{DrawCommand, DrawRequest, RenderError, RenderRoute, Renderer};
 use mirui::types::{Color, Dimension, Fixed, Viewport};
 use mirui::ui::render_system;
-use mirui::ui::widgets::Text;
 use mirui::ui::{Children, Hidden, InteractionState, Style};
 use mirui::{input::event::hit_test::hit_test, ui};
 

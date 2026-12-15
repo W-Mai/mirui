@@ -8,7 +8,6 @@ use mirui::surface::framebuf::FramebufSurface;
 use mirui::text::{TextLayoutCapacity, WorkspaceCapacity};
 use mirui::types::Color;
 use mirui::ui;
-use mirui::ui::widgets::{Button, Text};
 
 #[path = "support/tracking_allocator.rs"]
 mod tracking_allocator;

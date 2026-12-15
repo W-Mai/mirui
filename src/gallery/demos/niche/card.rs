@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 //~focus-start
 ui!(compose Card {

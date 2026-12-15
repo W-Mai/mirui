@@ -4,8 +4,7 @@ use crate::prelude::*;
 use crate::ui;
 use crate::ui::icons::{ICON_CIRCLE, ICON_HEART, ICON_PLAY, ICON_PLUS, ICON_STAR};
 use crate::ui::theme::{ColorToken, ThemedColor};
-use crate::ui::widgets::icon::Icon;
-use crate::ui::widgets::{Image, ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets() {

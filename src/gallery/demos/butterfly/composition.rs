@@ -2,7 +2,7 @@ use super::motion::{DriftX, DriftY, Flap};
 use super::state::Butterfly;
 use crate::anim::{Motion, PlayMode, Tween, ease};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 /// A full turn, from 0 to 360 degrees, every `period_ms`, forever.
 fn turn_every(period_ms: u16) -> Motion {

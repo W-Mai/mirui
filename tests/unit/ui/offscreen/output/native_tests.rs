@@ -699,7 +699,7 @@ fn independent_native_transfer_preserves_receipts_and_validates_without_readback
 fn extracted_native_images_use_standard_source_preparation_and_errors() {
     use crate::core::cache::Handle;
     use crate::surface::FramebufferAccess;
-    use crate::ui::widgets::Image;
+
     let mut renderer = Fixture::default();
     let outputs = Outputs::<WidgetTexture>::with_budget(2 * native_bytes());
     let key = super::tests::key(1, 1);

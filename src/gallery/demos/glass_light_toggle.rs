@@ -11,7 +11,7 @@ use self::render::{GlassToggle, glass_render};
 use self::state::GlassModel;
 use crate::ecs::DeltaTimeMs;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_least(320, 320);
 pub const VIEWPORT: (u16, u16) = (760, 520);

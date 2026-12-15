@@ -1,6 +1,45 @@
 //! `#[component]` declaration rules shared by `mirui-macros` and `mircc`.
 
 use proc_macro2::TokenStream;
+use syn::Type;
+
+/// The value forwarded by a component field declared as `Prop<T>`.
+pub fn forwarded_type(ty: &Type) -> Option<Type> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    let last = path.path.segments.last()?;
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+    if last.ident != "Prop" || args.args.len() != 1 {
+        return None;
+    }
+    let syn::GenericArgument::Type(value) = args.args.first()? else {
+        return None;
+    };
+    Some(value.clone())
+}
+
+/// A field without an input declaration is ordinary Rust data.
+pub fn is_input(field: &syn::Field) -> bool {
+    forwarded_type(&field.ty).is_some()
+        || field
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("property"))
+}
+
+/// Both front ends reserve the same layout names on widget declarations.
+pub fn check_input_name(name: &syn::Ident) -> syn::Result<()> {
+    if mirui_schema::style::common_field_names().any(|k| name == k) {
+        return Err(syn::Error::new(
+            name.span(),
+            format!("widget input `{name}` conflicts with the common style field `{name}`"),
+        ));
+    }
+    Ok(())
+}
 
 pub mod constraint;
 

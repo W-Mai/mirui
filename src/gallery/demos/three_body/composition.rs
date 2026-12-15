@@ -1,7 +1,7 @@
 use super::render::Field;
 use super::state::Orbit;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text};
+use crate::ui::widgets::ParagraphStyle;
 
 #[compose]
 pub fn build_widgets(orbit: model!(Orbit)) {

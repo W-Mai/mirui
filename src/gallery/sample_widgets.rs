@@ -1,6 +1,6 @@
 use crate::prelude::*;
 use crate::ui::widgets::lazy_list::{CreateCell, ListItem};
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, TextAlign};
 
 pub(super) const NUMBERED_ROW_HEIGHT: i32 = 38;
 

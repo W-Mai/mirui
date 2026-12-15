@@ -3,8 +3,7 @@ use super::style::tile_color;
 use crate::anim::{PlayMode, Tween, ease};
 use crate::prelude::*;
 use crate::ui::widgets::{
-    BackgroundBlur, DropGlow, DropShadow, MirrorOf, ParagraphStyle, TemporalMix, Text,
-    WidgetTransform,
+    BackgroundBlur, DropGlow, DropShadow, MirrorOf, ParagraphStyle, TemporalMix, WidgetTransform,
 };
 
 #[compose]

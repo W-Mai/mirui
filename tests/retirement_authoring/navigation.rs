@@ -1,7 +1,7 @@
 use mirui::prelude::*;
 use mirui::ui::Style;
-use mirui::ui::widgets::navigation::{self, CreatePage, NavigationPath, NavigationStack};
-use mirui::ui::widgets::page_view::{self, CreatePage as CreateSelectedPage, PageView};
+use mirui::ui::widgets::navigation::{self, CreatePage, NavigationPath};
+use mirui::ui::widgets::page_view::{self, CreatePage as CreateSelectedPage};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

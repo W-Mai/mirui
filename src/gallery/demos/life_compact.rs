@@ -1,7 +1,7 @@
 use crate::gallery::demos::life::{self, LifeBoard};
 use crate::prelude::*;
 use crate::render::font::FontToken;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign, TextVerticalAlign, TextWrap};
+use crate::ui::widgets::{ParagraphStyle, TextAlign, TextVerticalAlign, TextWrap};
 
 pub const VIEWPORT: (u16, u16) = (128, 128);
 
