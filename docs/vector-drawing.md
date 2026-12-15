@@ -99,10 +99,13 @@ use mirui::ui::widgets::Icon;
 
 ui! {
     Row (gap: 8, align: AlignItems::Center) {
+        Icon (ICON_STAR, color: ColorToken::Primary)
         Icon (path: BOLT.clone(), frame: 20, color: ColorToken::Primary)
         Text ("Vector icon scaled at draw time")
     }
 };
 ```
+
+The first positional argument to `Icon` is its `path`. Icons have a natural size of 24 × 24 logical pixels. Set `size: 18` for an 18-pixel edge, or use `frame` or explicit dimensions to define the layout box. The `scale` multiplier only affects painting.
 
 `Icon` scales directly via the draw transform instead of copying or mutating path vertices, keeping static `path!` icons zero-allocation during every repaint.

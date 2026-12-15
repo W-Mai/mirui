@@ -1293,6 +1293,14 @@ export function buildMirvmCompletionSource(getCatalog, getDark) {
 
     // 4c. Live `Mirui::description()` catalog fallback (respecting UI context)
     if (catalog) {
+      if (uiCtx === 'value' || prefix.startsWith('icon_')) {
+        for (const name of catalog.icons || []) {
+          const key = name.toLowerCase();
+          if (!key.startsWith(prefix) || seenLabels.has(key)) continue;
+          seenLabels.add(key);
+          options.push({ label: name, type: 'constant', detail: 'IconAsset', boost: 35 });
+        }
+      }
       if (uiCtx === 'block') {
         for (const w of catalog.widgets || []) {
           if (prefix && !w.name.toLowerCase().startsWith(prefix)) continue;

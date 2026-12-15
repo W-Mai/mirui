@@ -376,6 +376,7 @@ pub mod prelude {
         TextGeometryRead, TextPath,
     };
     pub use crate::types::{Color, Dimension, Fixed, PhysicalRect, Point, Rect};
+    pub use crate::ui::icons::*;
     pub use crate::ui::layout::{
         AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutStyle, Padding, Position,
     };

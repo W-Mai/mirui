@@ -318,11 +318,11 @@ fn tabbar_canvas_image_mirror_and_lazy_list_match_native_state_and_pixels() {
 }
 
 crate::dual_module!(icon_module {
-    use mirui::ui::icons::*;
-    use mirui::ui::icons::IconAsset;
+    use mirui::ui::icons::ICON_PLAY;
+    use mirui::prelude::ICON_HOME as HOME;
     use mirui::ui::widgets::{Icon, Image};
 
-    const HOME_ASSET: IconAsset = ICON_HOME;
+    const HOME_ASSET: IconAsset = HOME;
 
     #[model(export)]
     pub struct IconDemo {
@@ -345,7 +345,7 @@ crate::dual_module!(icon_module {
     pub fn icons_panel(state: model!(IconDemo)) -> Entity {
         ui! {
             Row (width: 120, height: 32, gap: 6, padding: 4) {
-                Icon (id: "home", path: HOME_ASSET, color: Color::rgb(40, 140, 240), width: 20, height: 20)
+                Icon (HOME_ASSET, id: "home", color: Color::rgb(40, 140, 240))
                 Icon (
                     id: "toggle",
                     path: $ if state.starred() { ICON_STAR } else { ICON_HEART },
@@ -353,7 +353,7 @@ crate::dual_module!(icon_module {
                     width: 20,
                     height: 20,
                 )
-                Icon (id: "play", path: ICON_PLAY, color: Color::rgb(60, 200, 90), width: 20, height: 20)
+                Icon (id: "play", path: ICON_PLAY, color: Color::rgb(60, 200, 90), size: 18)
                 Image (
                     id: "check_img",
                     src: ICON_CHECK,
@@ -397,6 +397,17 @@ fn builtin_icons_and_icon_widget_match_native_pixels() {
     vm.step();
     let initial_native_px = pixels(&mut native);
     let initial_vm_px = pixels(&mut vm);
+    for app in [&native, &vm] {
+        for (key, size) in [("home", 24), ("play", 18), ("toggle", 20)] {
+            let rect = app
+                .world
+                .get::<ComputedRect>(support::entity(&app.world, key))
+                .unwrap()
+                .0;
+            assert_eq!(rect.w, Fixed::from_int(size), "{key}: {rect:?}");
+            assert!(rect.h >= Fixed::from_int(size), "{key}: {rect:?}");
+        }
+    }
     assert_eq!(initial_native_px, initial_vm_px, "initial icon pixels");
     assert_eq!(
         dump_tree(&native.world, native_root),

@@ -99,10 +99,13 @@ use mirui::ui::widgets::Icon;
 
 ui! {
     Row (gap: 8, align: AlignItems::Center) {
+        Icon (ICON_STAR, color: ColorToken::Primary)
         Icon (path: BOLT.clone(), frame: 20, color: ColorToken::Primary)
         Text ("绘制期就地缩放的矢量图标")
     }
 };
 ```
+
+`Icon` 的第一个位置参数是 `path`。图标默认占用 24 × 24 个逻辑像素。`size: 18` 提供 18 像素的自然边长，`frame` 或显式宽高决定布局框。`scale` 只影响绘制。
 
 `Icon` 在绘制阶段通过变换矩阵直接缩放路径，不复制也不修改静态 `path!` 顶点，每帧重绘保持零分配。

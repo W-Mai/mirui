@@ -213,7 +213,7 @@ widget_table! {
     },
     Icon => {
         kind: WidgetKind::Component,
-        primary_attr: None,
+        primary_attr: Some("path"),
         default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,

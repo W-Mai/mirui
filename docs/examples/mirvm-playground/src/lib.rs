@@ -2209,6 +2209,13 @@ pub fn api_catalog_json() -> String {
         }
     }
     let api = apis[0];
+    out.push_str("],\"icons\":[");
+    for (i, icon) in mirui::schema::icon::IconId::ALL.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(&mut out, icon.const_name());
+    }
     out.push_str("],\"common_props\":[");
     for (i, p) in api.common_props.iter().enumerate() {
         if i > 0 {
@@ -3187,6 +3194,9 @@ mod tests {
         }
         assert!(catalog.contains("\"ColorToken\""));
         assert!(catalog.contains("\"Primary\""));
+        for icon in mirui::schema::icon::IconId::ALL {
+            assert!(catalog.contains(icon.const_name()));
+        }
 
         // Layout X-Ray JSON contains mounted widget ids & rects
         let layout = host.layout_tree_json();

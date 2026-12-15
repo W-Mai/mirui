@@ -27,6 +27,17 @@ fn node_scrolls_x(world: &World, entity: Entity) -> bool {
     })
 }
 
+fn apply_leaf_intrinsics(world: &World, entity: Entity, style: &Style, node: &mut LayoutNode) {
+    apply_static_glyph_intrinsic(world, entity, style, node);
+    apply_input_intrinsic(world, entity, style, node);
+    if node.intrinsic_width.is_none()
+        && node.intrinsic_height.is_none()
+        && let Some(icon) = world.get::<ui::widgets::Icon>(entity)
+    {
+        ui::widgets::icon::apply_intrinsic(icon, node);
+    }
+}
+
 fn layout_node(
     world: &World,
     entity: Entity,
@@ -48,8 +59,7 @@ fn layout_node(
     }
     if active {
         apply_text_intrinsic(world, entity, &mut node)?;
-        apply_static_glyph_intrinsic(world, entity, style, &mut node);
-        apply_input_intrinsic(world, entity, style, &mut node);
+        apply_leaf_intrinsics(world, entity, style, &mut node);
     }
     Ok(Some(node))
 }
@@ -354,8 +364,7 @@ fn refresh_layout_values(
     if !reused {
         apply_text_intrinsic(world, entity, node)?;
     }
-    apply_static_glyph_intrinsic(world, entity, style, node);
-    apply_input_intrinsic(world, entity, style, node);
+    apply_leaf_intrinsics(world, entity, style, node);
     if observe_solve
         && (style_changed || old_intrinsic != (node.intrinsic_width, node.intrinsic_height))
     {
