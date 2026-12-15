@@ -310,7 +310,7 @@ mircc inspect device.rs --extension dist/my_ext.mrapi
 
 使用 `#[component]` 声明模块局部的单元组件、元组组件或具名字段组件。可在节点的方括号列表中初始化组件，也可通过 `commands!()` 插入组件。`query!(Entity, mut Counter)` 读取实体和组件行，`res!(DeltaTimeMs)` 读取内置资源，`entity!()` 在相应声明中绑定当前实体，`com!` 在 `#[compose]` 函数的 `let` 语句中读取组件。普通函数只接收值，不声明角色。插入、移除和销毁命令在回调成功后提交。
 
-模块局部的 `#[component]` 可以用 [`#[requires(...)]`](composition.md#required-components) 声明其他局部组件或宿主描述的原生组件。`mircc` 为缺失的局部数据生成初始化代码。宿主负责补齐原生组件自身的依赖。例如脚本只挂载 `ScrollConfig` 时，设备自动提供位置，脚本无需额外导入 `ScrollOffset` 的构造或挂载函数。
+模块局部的 `#[component]` 可以用 [`#[component(requires(...))]`](composition.md#required-components) 声明其他局部组件或宿主描述的原生组件。`mircc` 为缺失的局部数据生成初始化代码。宿主负责补齐原生组件自身的依赖。例如脚本只挂载 `ScrollConfig` 时，设备自动提供位置，脚本无需额外导入 `ScrollOffset` 的构造或挂载函数。
 
 只有能通过延迟插入触发的局部规则才需要写入模块的依赖表。每条直接依赖占 4 字节，同一目标共享初始化函数。初始化受 VM 调用深度和指令预算约束。回调失败而取消的命令、目标已失效的命令都不会构造默认值。
 

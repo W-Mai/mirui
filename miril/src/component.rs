@@ -2,47 +2,47 @@
 
 use proc_macro2::TokenStream;
 
-pub fn reject_component_arguments(arguments: &TokenStream) -> syn::Result<()> {
-    if arguments.is_empty() {
-        return Ok(());
-    }
-    Err(syn::Error::new_spanned(
-        arguments,
-        "`#[component]` does not accept arguments; declare Model fields with `model!(T)`",
-    ))
-}
-
-/// Parse the data dependencies of a component. The native macro and the
-/// module compiler must consume the same helper attribute.
-pub fn take_requirements(
-    attrs: &mut Vec<syn::Attribute>,
+/// Parse the direct same-entity dependencies on the declaration. Both
+/// front ends subsequently check the resolved identities of these types.
+pub fn requirements(
+    arguments: TokenStream,
     name: &syn::Ident,
     generics: &syn::Generics,
 ) -> syn::Result<Vec<syn::Type>> {
     use quote::{ToTokens, quote};
-    use syn::{Type, punctuated::Punctuated};
-
-    let Some(index) = attrs.iter().position(|a| a.path().is_ident("requires")) else {
-        return Ok(Vec::new());
-    };
-    let attr = attrs.remove(index);
-    if let Some(duplicate) = attrs.iter().find(|a| a.path().is_ident("requires")) {
-        return Err(syn::Error::new_spanned(
-            duplicate,
-            "list all required components in one `#[requires(...)]` attribute",
-        ));
+    use syn::{Meta, Type, parse::Parser, punctuated::Punctuated};
+    let mut required = Vec::new();
+    for option in Punctuated::<Meta, syn::Token![,]>::parse_terminated.parse2(arguments)? {
+        if !option.path().is_ident("requires") {
+            return Err(syn::Error::new_spanned(
+                option.path(),
+                "unknown component option",
+            ));
+        }
+        if !required.is_empty() {
+            return Err(syn::Error::new_spanned(
+                option,
+                "duplicate component requirements",
+            ));
+        }
+        let types = option
+            .require_list()?
+            .parse_args_with(Punctuated::<Type, syn::Token![,]>::parse_terminated)?;
+        if types.is_empty() {
+            return Err(syn::Error::new_spanned(
+                option,
+                "expected at least one required component type",
+            ));
+        }
+        required.extend(types);
     }
-    let types = attr.parse_args_with(Punctuated::<Type, syn::Token![,]>::parse_terminated)?;
-    if types.is_empty() {
-        return Err(syn::Error::new_spanned(
-            attr,
-            "expected at least one required component type",
-        ));
+    if required.is_empty() {
+        return Ok(required);
     }
     let (_, args, _) = generics.split_for_impl();
     let own = quote!(#name #args).to_string();
     let mut seen = std::collections::BTreeSet::new();
-    for ty in &types {
+    for ty in &required {
         let key = ty.to_token_stream().to_string();
         if key == "Self" || key == own {
             return Err(syn::Error::new_spanned(
@@ -54,53 +54,35 @@ pub fn take_requirements(
             return Err(syn::Error::new_spanned(ty, "duplicate required component"));
         }
     }
-    Ok(types.into_iter().collect())
+    Ok(required)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use syn::{ItemStruct, parse_quote};
+    use quote::quote;
+    use syn::parse_quote;
 
     #[test]
     fn checks_requirement_declarations_at_the_type() {
-        let invalid: [ItemStruct; 5] = [
-            parse_quote!(
-                #[requires()]
-                struct Test;
-            ),
-            parse_quote!(
-                #[requires(Self)]
-                struct Test;
-            ),
-            parse_quote!(
-                #[requires(Test<T>)]
-                struct Test<T>(T);
-            ),
-            parse_quote!(
-                #[requires(A, A)]
-                struct Test;
-            ),
-            parse_quote!(
-                #[requires(A)]
-                #[requires(B)]
-                struct Test;
-            ),
-        ];
-        for mut item in invalid {
-            assert!(take_requirements(&mut item.attrs, &item.ident, &item.generics).is_err());
+        let parse = |tokens| requirements(tokens, &parse_quote!(Test), &parse_quote!(<T>));
+        for invalid in [
+            quote!(requires()),
+            quote!(requires(Self)),
+            quote!(requires(Test<T>)),
+            quote!(requires(A, A)),
+            quote!(requires(A), requires(B)),
+            quote!(requires = A),
+            quote!(other(A)),
+        ] {
+            assert!(parse(invalid).is_err());
         }
-        let mut item: ItemStruct = parse_quote!(
-            #[requires(another::Test, State<T>,)]
-            #[derive(Default)]
-            struct Test<T>(T);
-        );
+        assert!(parse(quote!()).unwrap().is_empty());
         assert_eq!(
-            take_requirements(&mut item.attrs, &item.ident, &item.generics)
+            parse(quote!(requires(another::Test, State<T>),))
                 .unwrap()
                 .len(),
             2
         );
-        assert!(item.attrs[0].path().is_ident("derive"));
     }
 }

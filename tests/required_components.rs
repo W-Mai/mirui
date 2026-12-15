@@ -21,36 +21,30 @@ impl Default for Value {
     }
 }
 
-#[component]
-#[requires(Value)]
+#[component(requires(Value))]
 #[derive(Default)]
 struct Left;
 
-#[component]
-#[requires(Value)]
+#[component(requires(Value))]
 #[derive(Default)]
 enum Right {
     #[default]
     Start,
 }
 
-#[component]
-#[requires(Left, Right)]
+#[component(requires(Left, Right))]
 #[derive(Default)]
 struct Pair;
 
-#[component]
-#[requires(Back)]
+#[component(requires(Back))]
 #[derive(Default)]
 struct Front;
 
-#[component]
-#[requires(Front)]
+#[component(requires(Front))]
 #[derive(Default)]
 struct Back;
 
-#[component]
-#[requires(Checkbox)]
+#[component(requires(Checkbox))]
 struct Toggle;
 
 #[mirui::view(component = Left, name = "Left", priority = 81)]
@@ -193,8 +187,7 @@ fn resolving_an_existing_requirement_needs_no_scratch_allocations() {
     assert_eq!(defaults(), 1);
 }
 
-#[component]
-#[requires(T)]
+#[component(requires(T))]
 struct Needs<T: Component + Default>(std::marker::PhantomData<T>);
 
 #[test]

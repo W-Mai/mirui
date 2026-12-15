@@ -89,7 +89,7 @@ System, event, timer, and View factories preserve authored `self::` and `super::
 
 ### Required components {#required-components}
 
-Declare the data a component needs on its own widget with `#[requires(...)]`. List the direct dependencies once. Each must implement `Component + Default`.
+Declare the data a component needs on its own widget with `#[component(requires(...))]`. List the direct dependencies once. Each must implement `Component + Default`.
 
 ```rust
 use mirui::input::event::scroll::ScrollConfig;
@@ -99,8 +99,7 @@ use mirui::prelude::*;
 #[derive(Default)]
 pub struct Selection(pub u32);
 
-#[component]
-#[requires(ScrollConfig, Selection)]
+#[component(requires(ScrollConfig, Selection))]
 pub struct Playlist;
 
 #[compose(export)]

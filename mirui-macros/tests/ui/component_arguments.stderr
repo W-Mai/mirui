@@ -1,4 +1,4 @@
-error: `#[component]` does not accept arguments; declare Model fields with `model!(T)`
+error: unknown component option
  --> tests/ui/component_arguments.rs:5:13
   |
 5 | #[component(unexpected)]

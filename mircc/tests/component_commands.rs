@@ -11,13 +11,11 @@ const SOURCE: &str = r#"
     #[component]
     pub struct Target;
 
-    #[component]
-    #[requires(Group, State)]
+    #[component(requires(Group, State))]
     #[derive(Default)]
     pub struct Source;
 
-    #[component]
-    #[requires(Source, State, ScrollConfig)]
+    #[component(requires(Source, State, ScrollConfig))]
     #[derive(Default)]
     pub struct Group;
 
@@ -172,8 +170,7 @@ fn an_explicit_value_skips_a_fallible_default_and_failed_initialization_cleans_u
         #[component]
         pub struct Target;
 
-        #[component]
-        #[requires(State)]
+        #[component(requires(State))]
         pub struct Source;
 
         #[component]
@@ -213,8 +210,7 @@ fn system_only_initializers_verify_without_granting_ownership_of_host_entities()
         r#"
         #[component]
         pub struct Target;
-        #[component]
-        #[requires(State)]
+        #[component(requires(State))]
         pub struct Source;
         #[component]
         #[derive(Default)]

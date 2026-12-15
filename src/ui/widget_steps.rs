@@ -223,8 +223,7 @@ mod tests {
     use crate::ui::construction::CompleteComponent;
     use crate::ui::view::insert_component;
 
-    #[crate::component]
-    #[requires(Companion)]
+    #[crate::component(requires(Companion))]
     struct Source;
 
     #[derive(Default)]

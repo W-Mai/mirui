@@ -58,7 +58,7 @@ pub fn __style_fields(_input: TokenStream) -> TokenStream {
 
 /// Declare entity data with optional Model fields, required components and output dependencies.
 ///
-/// `#[requires(Position, Velocity)]` fills missing components on the same
+/// `#[component(requires(Position, Velocity))]` fills missing components on the same
 /// widget. Each target must implement `Component + Default`. During widget
 /// construction all explicit values take precedence, regardless of order.
 /// A live attachment resolves its own requirements immediately. Removing

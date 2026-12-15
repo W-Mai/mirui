@@ -307,13 +307,11 @@ mod fixture {
     }
 
     // Neither the private helper nor its policy appears in the manifest.
-    #[mirui::component]
-    #[requires(super::ScrollConfig)]
+    #[mirui::component(requires(super::ScrollConfig))]
     #[derive(Default)]
     struct Helper;
 
-    #[mirui::component]
-    #[requires(ExtComp, Helper)]
+    #[mirui::component(requires(ExtComp, Helper))]
     #[mirui::native(namespace = "fixture", component)]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct ExtTag;

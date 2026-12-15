@@ -10,13 +10,11 @@ use support::{entity, mount};
 #[test]
 fn local_requirements_share_one_default_and_keep_explicit_values_in_either_order() {
     let source = r#"
-        #[component]
-        #[requires(Branch, State)]
+        #[component(requires(Branch, State))]
         #[derive(Default)]
         pub struct RootTag;
 
-        #[component]
-        #[requires(State, RootTag)]
+        #[component(requires(State, RootTag))]
         #[derive(Default)]
         pub struct Branch;
 
@@ -66,8 +64,7 @@ fn local_requirements_share_one_default_and_keep_explicit_values_in_either_order
 fn local_components_can_require_native_defaults_with_their_own_host_requirements() {
     let app = mount(
         r#"
-        #[component]
-        #[requires(ScrollConfig)]
+        #[component(requires(ScrollConfig))]
         pub struct Panel;
 
         #[compose(export)]
@@ -98,26 +95,26 @@ fn local_components_can_require_native_defaults_with_their_own_host_requirements
 fn invalid_requirements_are_diagnosed_even_without_a_mount() {
     for (decl, message) in [
         (
-            "#[component] #[requires()] pub struct Source;",
+            "#[component(requires())] pub struct Source;",
             "at least one",
         ),
         (
-            "#[component] #[requires(Source)] pub struct Source;",
+            "#[component(requires(Source))] pub struct Source;",
             "cannot require itself",
         ),
         (
-            "#[component] #[requires(Tag, Tag)] pub struct Source;",
+            "#[component(requires(Tag, Tag))] pub struct Source;",
             "duplicate required component",
         ),
+        ("#[component(requires(Tag))] pub struct Source;", "Default"),
         (
-            "#[component] #[requires(Tag)] pub struct Source;",
-            "Default",
-        ),
-        (
-            "#[component] #[requires(i32)] pub struct Source;",
+            "#[component(requires(i32))] pub struct Source;",
             "is not a component",
         ),
-        ("#[requires(Tag)] pub struct Source;", "only"),
+        (
+            "#[component(requires(Tag), requires(Tag))] pub struct Source;",
+            "duplicate component requirements",
+        ),
     ] {
         let source = format!(
             "#[component] pub struct Tag;\n{decl}\n#[compose(export)] pub fn panel() {{ ui! {{ View () }} }}"
@@ -139,7 +136,6 @@ fn explicit_native_data_does_not_add_query_or_default_imports() {
         Vec<mirvm::format::NativeImport>,
     ) {
         let source = r#"
-            #[component]
             @attr
             pub struct Policy;
 
@@ -159,7 +155,10 @@ fn explicit_native_data_does_not_add_query_or_default_imports() {
                 .collect(),
         )
     }
-    assert_eq!(profile("#[requires(ScrollConfig)]"), profile(""));
+    assert_eq!(
+        profile("#[component(requires(ScrollConfig))]"),
+        profile("#[component]")
+    );
 }
 
 #[test]
@@ -169,13 +168,11 @@ fn a_primary_widget_resolves_its_dependencies_in_the_declaration_module() {
         mod panels {
             use mirui::prelude::*;
 
-            #[component]
-            #[requires(ScrollConfig)]
+            #[component(requires(ScrollConfig))]
             #[derive(Default)]
             pub struct Policy;
 
-            #[component]
-            #[requires(Policy)]
+            #[component(requires(Policy))]
             #[derive(Default)]
             pub struct Panel { pub count: i32 }
         }

@@ -310,7 +310,7 @@ A Rust program that links the extension can use `Compiler::new().with_api(MyExt:
 
 Declare module-local unit, tuple, or named-field components with `#[component]`. Initialize them in a node’s bracket list or with `commands!()`. Use `query!(Entity, mut Counter)` for entity and component rows, `res!(DeltaTimeMs)` for a built-in resource, `entity!()` for the current entity where the declaration provides one, and `com!` in the `let` statements of a `#[compose]` function to read a component. Plain functions take values and declare no roles. Commands queue insertions, removals, and despawns for successful callback completion.
 
-A module-local `#[component]` can [require](composition.md#required-components) other local components or native components described by the host. `mircc` emits initializers for missing local data. The host supplies the dependencies of its own native components. For example, attaching only `ScrollConfig` needs no extra imports to construct or attach `ScrollOffset`.
+Use [`#[component(requires(...))]`](composition.md#required-components) on a module-local type to request other local components or native components described by the host. `mircc` emits initializers for missing local data. The host supplies the dependencies of its own native components. For example, attaching only `ScrollConfig` needs no extra imports to construct or attach `ScrollOffset`.
 
 Only local rules reachable from deferred insertions need entries in the module’s dependency table. Each direct edge takes four bytes. Edges with the same target share an initializer. VM call depth and instruction budgets apply. A command discarded on callback failure or targeting a retired entity runs no defaults.
 

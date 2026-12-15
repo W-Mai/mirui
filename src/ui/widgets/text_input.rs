@@ -11,8 +11,7 @@ use super::text_editing::{CursorBlinkPhase, TextEditing};
 
 /// Single-line editor appearance. TextEditing supplies its document and input behavior.
 #[mirui::native(component)]
-#[crate::component]
-#[requires(TextEditing)]
+#[crate::component(requires(TextEditing))]
 #[derive(Clone)]
 pub struct TextInput {
     pub placeholder_color: ThemedColor,

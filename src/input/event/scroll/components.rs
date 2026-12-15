@@ -69,8 +69,7 @@ impl ScrollOffset {
 /// A zero content dimension derives that extent from the widget's retained
 /// descendants. Virtualized content can provide an explicit dimension.
 #[mirui::native(component)]
-#[crate::component]
-#[requires(ScrollOffset)]
+#[crate::component(requires(ScrollOffset))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollConfig {
     pub direction: ScrollAxis,

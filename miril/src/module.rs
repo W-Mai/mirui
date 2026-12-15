@@ -6,7 +6,6 @@ use syn::{Attribute, Block, Ident, Item, ItemEnum, ItemFn, ItemStruct, Meta};
 
 use crate::animate::{AnimateArgs, reject_motion_component_alias};
 use crate::binding::BindingSpec;
-use crate::component::reject_component_arguments;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
 use crate::compose_decl::{parse_compose_export, validate_compose_declaration};
 use crate::diag::{Diagnostics, FileId, Span, codes};
@@ -167,13 +166,12 @@ impl ProgramMeta {
                     let options = parse_model_options(attribute_arguments(model_attr))?;
                     validate_model_fields(item_struct, &options)?;
                     self.models.push(parse_model_struct(item_struct, &options)?);
-                } else if let Some(attr) = item_struct.attrs.iter().find(|attr| {
+                } else if item_struct.attrs.iter().any(|attr| {
                     attr.path().is_ident("component")
                         || attr.path().segments.len() == 2
                             && attr.path().segments[0].ident == "mirui"
                             && attr_is(attr, "component")
                 }) {
-                    reject_component_arguments(&attribute_arguments(attr))?;
                     if !item_struct.generics.params.is_empty()
                         || item_struct.generics.where_clause.is_some()
                     {
@@ -361,7 +359,7 @@ fn validate_event_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<()> {
 }
 
 /// Tokens a native attribute macro receives as its argument list.
-fn attribute_arguments(attr: &Attribute) -> proc_macro2::TokenStream {
+pub(crate) fn attribute_arguments(attr: &Attribute) -> proc_macro2::TokenStream {
     match &attr.meta {
         Meta::Path(_) => Default::default(),
         Meta::List(list) => list.tokens.clone(),
@@ -454,21 +452,6 @@ fn check_declaration_target(item: &Item) -> syn::Result<()> {
             "model" => (!matches!(item, Item::Struct(_) | Item::Impl(_)))
                 .then_some("a struct or an impl block"),
             "component" => (!matches!(item, Item::Struct(_))).then_some("a struct"),
-            "requires" => {
-                if !attr.path().is_ident("requires")
-                    || !matches!(item, Item::Struct(_))
-                    || !attrs
-                        .iter()
-                        .take_while(|a| !a.path().is_ident("requires"))
-                        .any(|a| attr_is(a, "component"))
-                {
-                    return Err(syn::Error::new_spanned(
-                        attr,
-                        "`#[requires(...)]` is only valid after `#[component]` on a struct",
-                    ));
-                }
-                None
-            }
             _ => None,
         };
         if let Some(target) = target {

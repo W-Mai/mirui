@@ -28,14 +28,23 @@ impl Cx<'_> {
             let ItemNode::Struct(s) = &def.node else {
                 continue;
             };
-            if !def.attrs.component || !s.attrs.iter().any(|a| a.path().is_ident("requires")) {
+            if !def.attrs.component {
                 continue;
             }
-            let types = match crate::component::take_requirements(
-                &mut s.attrs.clone(),
+            let Some(attr) = s.attrs.iter().find(|a| {
+                a.path()
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "component")
+            }) else {
+                continue;
+            };
+            let types = match crate::component::requirements(
+                crate::module::attribute_arguments(attr),
                 &s.ident,
                 &s.generics,
             ) {
+                Ok(types) if types.is_empty() => continue,
                 Ok(types) => types,
                 Err(err) => {
                     self.error(

@@ -2,7 +2,6 @@ use crate::function_attrs::cfg_attrs;
 use miril::binding::{
     BindingCardinality, BindingSource, BindingSpec, COMPONENT_FIELD_ROLES, ModelSource, RoleKind,
 };
-use miril::component::reject_component_arguments;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use syn::visit::Visit;
@@ -12,7 +11,6 @@ use syn::{
 };
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
-    reject_component_arguments(&attr)?;
     let mut item = syn::parse2::<Item>(item)?;
     let greedy_viewport = take_greedy_viewport(&mut item)?;
     let dependencies = lower_output_dependencies(&mut item)?;
@@ -135,7 +133,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
         Item::Enum(item) => &mut item.attrs,
         _ => unreachable!("component shape was checked"),
     };
-    let required = miril::component::take_requirements(attrs, &name, &generics)?;
+    let required = miril::component::requirements(attr, &name, &generics)?;
     let conditional = cfg_attrs(attrs);
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let property_impl = (!properties.is_empty()).then(|| {
@@ -585,12 +583,32 @@ fn marker_impl(
         .push(syn::parse_quote!(#name #type_generics: 'static));
     let (impl_generics, _, where_clause) = component_generics.split_for_impl();
     let requirements = (!required.is_empty()).then(|| {
+        // Rust resolves type aliases and qualified paths. For generic
+        // parameters the equality may only become known at instantiation.
+        let check = if generics.params.is_empty() {
+            let declarations = required.iter().map(|ty| quote_spanned!(ty.span()=> impl DistinctRequirement for #ty {}));
+            quote! {
+                #[allow(dead_code)]
+                trait DistinctRequirement {}
+                impl DistinctRequirement for #name {}
+                #(#declarations)*
+            }
+        } else {
+            let checks = required.iter().enumerate().map(|(index, ty)| {
+                let earlier = &required[..index];
+                quote_spanned!(ty.span()=>
+                    assert!(::core::any::TypeId::of::<Self>() != ::core::any::TypeId::of::<#ty>(), "a component cannot require itself");
+                    #(assert!(::core::any::TypeId::of::<#earlier>() != ::core::any::TypeId::of::<#ty>(), "duplicate required component");)*
+                )
+            });
+            quote!(#(#checks)*)
+        };
         let ensure = required.iter().map(|ty| {
             quote_spanned! {ty.span()=> __requirements.ensure::<#ty>(); }
         });
         quote! {
             const REQUIREMENTS: ::core::option::Option<fn(&mut ::mirui::__macro_support::ComponentRequirements<'_>)> =
-                ::core::option::Option::Some(|__requirements| { #(#ensure)* });
+                ::core::option::Option::Some(|__requirements| { #check #(#ensure)* });
         }
     });
     let greedy = greedy_viewport.then(|| {
@@ -679,7 +697,7 @@ mod tests {
     use syn::parse_quote;
 
     #[test]
-    fn rejects_attribute_arguments() {
+    fn rejects_unknown_component_options() {
         let error = expand(
             quote!(unexpected),
             quote!(
@@ -689,7 +707,7 @@ mod tests {
             ),
         )
         .unwrap_err();
-        assert!(error.to_string().contains("does not accept arguments"));
+        assert!(error.to_string().contains("unknown component option"));
     }
 
     #[test]

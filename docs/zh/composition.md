@@ -89,7 +89,7 @@ ui! {
 
 ### 组件依赖 {#required-components}
 
-组件需要同一控件上的其他数据时，在定义处用一个 `#[requires(...)]` 列出直接依赖。每个目标类型都要实现 `Component + Default`。
+组件需要同一控件上的其他数据时，在定义处用一个 `#[component(requires(...))]` 列出直接依赖。每个目标类型都要实现 `Component + Default`。
 
 ```rust
 use mirui::input::event::scroll::ScrollConfig;
@@ -99,8 +99,7 @@ use mirui::prelude::*;
 #[derive(Default)]
 pub struct Selection(pub u32);
 
-#[component]
-#[requires(ScrollConfig, Selection)]
+#[component(requires(ScrollConfig, Selection))]
 pub struct Playlist;
 
 #[compose(export)]
