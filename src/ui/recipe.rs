@@ -70,6 +70,10 @@ pub trait PropertyBindings {
 
     fn install(self, world: &mut World, entity: Entity);
 
+    fn includes<Q: Property>() -> bool {
+        false
+    }
+
     fn style_fields(&self) -> u64 {
         0
     }
@@ -117,6 +121,10 @@ impl<P, F> PropertyBinding<P, F> {
 impl<P: Property, F: Fn() -> P::Value + 'static> PropertyBindings for PropertyBinding<P, F> {
     fn install(self, world: &mut World, entity: Entity) {
         bind_property::<P>(world, entity, self.read);
+    }
+
+    fn includes<Q: Property>() -> bool {
+        core::any::TypeId::of::<P>() == core::any::TypeId::of::<Q>()
     }
 
     fn style_fields(&self) -> u64 {
@@ -186,6 +194,10 @@ macro_rules! recipe_tuple {
                 $($item.install(world, entity);)+
             }
 
+            fn includes<Bound: Property>() -> bool {
+                false $(|| $item::includes::<Bound>())+
+            }
+
             fn style_fields(&self) -> u64 {
                 #[allow(non_snake_case)]
                 let ($($item,)+) = self;
@@ -214,6 +226,8 @@ recipe_tuple!(A, B, C, D, E, F, G);
 recipe_tuple!(A, B, C, D, E, F, G, H);
 
 macro_rules! widget_builder_bindings {
+    (@direct $this:ident, explicit) => { $this.explicit };
+    (@direct $this:ident, $other:ident) => { 0u64 };
     ($builder:ident, $widget:ty $(=> $events:ty)?, data($($field:ident),+))=>{
         impl<P,B> $builder<P,B,()> {
             /// Supply one complete style or a composition of style presets.
@@ -246,6 +260,7 @@ macro_rules! widget_builder_bindings {
             where
                 P: $crate::__macro_support::PropertyBindings,
             {
+                assert!(!P::includes::<Q>(), "duplicate property binding");
                 $builder {
                     $($field: self.$field,)+
                     properties: (self.properties, $crate::ui::recipe::PropertyBinding::<Q, _>::new(read)),
@@ -276,7 +291,11 @@ macro_rules! widget_builder_bindings {
             const BUILDERS:usize=1;
             fn main_type()->Option<core::any::TypeId>{Some(core::any::TypeId::of::<$widget>())}
             fn rule()->mirui_schema::widget::DefaultStyle{$crate::ui::defaults::initial::<$widget>()}
-            fn check(&self){let _=self.properties.style_fields();}
+            fn check(&self) {
+                let bound=self.properties.style_fields();
+                let direct=0u64 $(| $crate::ui::recipe::widget_builder_bindings!(@direct self,$field))+;
+                assert!(direct & bound == 0, "duplicate direct style binding");
+            }
             fn complete(world: &mut $crate::ecs::World, entity: $crate::ecs::Entity) {
                 $crate::ui::construction::ComponentRequirements::resolve::<$widget>(world, entity);
             }

@@ -106,7 +106,7 @@ fn conflicts_fail_before_allocating_or_evaluating_attachments() {
         panic::{AssertUnwindSafe, catch_unwind},
     };
     type Alias = Meter;
-    for case in 0..8 {
+    for case in 0..12 {
         let mut app = App::headless(120, 100);
         let root = app.spawn_root().id();
         let calls = Cell::new(0);
@@ -124,6 +124,26 @@ fn conflicts_fail_before_allocating_or_evaluating_attachments() {
                 5 => ui! {Meter(id:"bad")[make()]},
                 6 => ui! {View(style:style!(grow:1))[Style::default()]},
                 7 => ui! {View()[Style::default(),Style::default()]},
+                8 => cx.spawn(
+                    Button::build()
+                        .text_color(Color::rgb(255, 255, 255))
+                        .bind_property::<prop::TextColor>(|| Color::rgb(0, 0, 0).into()),
+                ),
+                9 => cx.spawn(
+                    mirui::ui::widgets::Text::build("x")
+                        .bind_property::<prop::FontSize>(|| 12.into())
+                        .font_size(9),
+                ),
+                10 => cx.spawn(
+                    mirui::ui::widgets::TextInput::build()
+                        .font_size(9)
+                        .bind_property::<prop::FontSize>(|| 12.into()),
+                ),
+                11 => cx.spawn(
+                    mirui::ui::widgets::Slider::build(0, 100)
+                        .bind_property::<prop::SliderValue>(|| Fixed::ZERO)
+                        .bind_property::<prop::SliderValue>(|| Fixed::ONE),
+                ),
                 _ => unreachable!(),
             })
         }));

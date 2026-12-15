@@ -56,12 +56,7 @@ pub trait Unlisted {
     const BUILTIN: Option<WidgetId> = None;
 }
 impl<C> Unlisted for Selector<C> {}
-impl Selector<super::widgets::Button> {
-    pub const BUILTIN: Option<WidgetId> = Some(WidgetId::Button);
-}
-impl Selector<super::widgets::LazyList> {
-    pub const BUILTIN: Option<WidgetId> = Some(WidgetId::LazyList);
-}
+// Route widgets also retain the caller's generic parameter.
 impl<R: Clone + PartialEq + 'static> Selector<super::widgets::PageView<R>> {
     pub const BUILTIN: Option<WidgetId> = Some(WidgetId::PageView);
 }

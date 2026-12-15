@@ -96,7 +96,7 @@ fn a_target_cannot_be_written_twice_in_one_layer() {
         r#"Button(text:"b","a")"#,
         "View(width: 1, frame: 3)",
         "View(gap: 9, column_gap: 2)",
-        "View(bg_color: Color::BLACK,bg_color: Color::WHITE)",
+        "View(bg_color: Color::rgb(0,0,0),bg_color: Color::rgb(255,255,255))",
         "Slider(value:1,value:$ 2)",
     ] {
         let e = compile(&Compiler::new(), "", node).unwrap_err();

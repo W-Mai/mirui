@@ -3673,6 +3673,16 @@ pub(crate) fn builtin_widgets() -> Result<TokenStream> {
     let mut out = TokenStream::new();
     for desc in mirui_schema::widget::BUILTIN_WIDGETS {
         let ident = format_ident!("{}", desc.name);
+        // The data type, including its module path, selects the same defaults
+        // for direct construction and for the built-in widget syntax.
+        if desc.kind == mirui_schema::widget::WidgetKind::Component && !desc.is_page_widget() {
+            out.extend(quote! {
+                impl crate::ui::defaults::Selector<crate::ui::widgets::#ident> {
+                    pub const BUILTIN: Option<mirui_schema::widget::WidgetId> =
+                        Some(mirui_schema::widget::WidgetId::#ident);
+                }
+            });
+        }
         out.extend(quote!(#[derive(Clone,Copy,Debug)] pub struct #ident;));
         out.extend(widget_fragment(&ident, desc.name, Some(desc), &[])?);
     }
