@@ -334,7 +334,7 @@ fn scrolling_world() -> (World, Entity) {
         last_resolved_target: Some(node),
         ..Default::default()
     });
-    world.insert(node, crate::ui::Widget);
+    world.insert(node, crate::ui::Widget::default());
     world.insert(
         node,
         crate::ui::Style {

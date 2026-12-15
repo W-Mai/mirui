@@ -10,7 +10,7 @@ use crate::ui::{Children, OffscreenRender, Outputs, Parent, Style, Widget, Widge
 
 fn spawn(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
     let e = world.spawn_empty();
-    world.insert(e, Widget);
+    world.insert(e, Widget::default());
     world.insert(e, style);
     if let Some(p) = parent {
         world.insert(e, Parent(p));
@@ -699,7 +699,7 @@ fn offscreen_render_red_panel_with_child_matches_inline_across_frames() {
         world.insert_resource(Theme::dark());
 
         let panel = world.spawn_empty();
-        world.insert(panel, Widget);
+        world.insert(panel, Widget::default());
         world.insert(
             panel,
             Style {
@@ -717,7 +717,7 @@ fn offscreen_render_red_panel_with_child_matches_inline_across_frames() {
         }
 
         let child = world.spawn_empty();
-        world.insert(child, Widget);
+        world.insert(child, Widget::default());
         world.insert(child, Parent(panel));
         world.insert(panel, Children(std::vec![child]));
         world.insert(
@@ -793,7 +793,7 @@ fn offscreen_render_with_widget_transform_matches_inline() {
         world.insert_resource(Theme::dark());
 
         let panel = world.spawn_empty();
-        world.insert(panel, Widget);
+        world.insert(panel, Widget::default());
         world.insert(
             panel,
             Style {
@@ -812,7 +812,7 @@ fn offscreen_render_with_widget_transform_matches_inline() {
         }
 
         let child = world.spawn_empty();
-        world.insert(child, Widget);
+        world.insert(child, Widget::default());
         world.insert(child, Parent(panel));
         world.insert(panel, Children(std::vec![child]));
         world.insert(
@@ -918,7 +918,7 @@ fn offscreen_render_form_page_subtree_matches_inline() {
 
     fn spawn_styled(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
         let e = world.spawn_empty();
-        world.insert(e, Widget);
+        world.insert(e, Widget::default());
         world.insert(e, style);
         if let Some(p) = parent {
             add_child(world, p, e);
@@ -1742,7 +1742,7 @@ fn snapshot_widget_does_not_pollute_source_components() {
     app.with_default_systems();
 
     let panel = app.world.spawn_empty();
-    app.world.insert(panel, Widget);
+    app.world.insert(panel, Widget::default());
     app.world.insert(
         panel,
         Style {

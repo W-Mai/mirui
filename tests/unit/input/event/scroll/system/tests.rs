@@ -44,7 +44,7 @@ fn fallback_scroll_world() -> (World, Entity) {
     use crate::ui::{Style, Widget};
 
     let mut world = World::new();
-    let root = world.spawn(Widget);
+    let root = world.spawn(Widget::default());
     world.insert(
         root,
         Style {
@@ -824,7 +824,7 @@ fn run_drag(elastic: bool, init_y: i32, dy_per_frame: i32, frames: usize) -> Fix
     let mut world = World::new();
     world.insert_resource(ScrollDragState::default());
     let target = world.spawn_empty();
-    world.insert(target, Widget);
+    world.insert(target, Widget::default());
     world.insert(
         target,
         ComputedRect(crate::types::Rect::new(0, 0, 128, 114)),
@@ -897,7 +897,7 @@ fn elastic_false_pointer_up_clamps_inertia_projection() {
     world.insert_resource(ScrollDragState::default());
     world.insert_resource(ScrollMotion::default());
     let target = world.spawn_empty();
-    world.insert(target, Widget);
+    world.insert(target, Widget::default());
     world.insert(
         target,
         ComputedRect(crate::types::Rect::new(0, 0, 128, 114)),
@@ -961,7 +961,7 @@ fn pointer_cancel_stops_drag_without_inertia() {
     world.insert_resource(ScrollDragState::default());
     world.insert_resource(ScrollMotion::default());
     let target = world.spawn_empty();
-    world.insert(target, Widget);
+    world.insert(target, Widget::default());
     world.insert(
         target,
         ComputedRect(crate::types::Rect::new(0, 0, 128, 100)),
@@ -1027,7 +1027,7 @@ fn elastic_false_inertia_never_paints_beyond_the_bottom_edge() {
     world.insert_resource(ScrollDragState::default());
     world.insert_resource(ScrollMotion::default());
     let target = world.spawn_empty();
-    world.insert(target, Widget);
+    world.insert(target, Widget::default());
     world.insert(
         target,
         ComputedRect(crate::types::Rect::new(0, 0, 128, 100)),
@@ -1093,7 +1093,7 @@ fn find_scroll_target_walks_to_matching_axis() {
     use crate::ui::{ComputedRect, Widget};
     let mut world = World::new();
     let target = world.spawn_empty();
-    world.insert(target, Widget);
+    world.insert(target, Widget::default());
     world.insert(
         target,
         ComputedRect(crate::types::Rect::new(0, 0, 128, 114)),
@@ -1197,7 +1197,7 @@ fn drag_updates_scroll_offset_across_frames() {
     let mut world = World::new();
     world.insert_resource(ScrollDragState::default());
     let target = world.spawn_empty();
-    world.insert(target, Widget);
+    world.insert(target, Widget::default());
     world.insert(
         target,
         ComputedRect(crate::types::Rect::new(0, 0, 128, 100)),

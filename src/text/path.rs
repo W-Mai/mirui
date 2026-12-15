@@ -425,7 +425,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(PathStore::new(2).unwrap());
         let widget = world.spawn_empty();
-        world.insert(widget, crate::ui::Widget);
+        world.insert(widget, crate::ui::Widget::default());
         let first = world
             .resource_mut::<PathStore>()
             .unwrap()
@@ -498,7 +498,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(PathStore::new(1).unwrap());
         let widget = world.spawn_empty();
-        world.insert(widget, crate::ui::Widget);
+        world.insert(widget, crate::ui::Widget::default());
         let id = world
             .resource_mut::<PathStore>()
             .unwrap()
@@ -525,7 +525,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(PathStore::new(1).unwrap());
         let widget = world.spawn_empty();
-        world.insert(widget, crate::ui::Widget);
+        world.insert(widget, crate::ui::Widget::default());
         let id = world
             .resource_mut::<PathStore>()
             .unwrap()
@@ -552,7 +552,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(PathStore::new(1).unwrap());
         let widget = world.spawn_empty();
-        world.insert(widget, crate::ui::Widget);
+        world.insert(widget, crate::ui::Widget::default());
         let id = world
             .resource_mut::<PathStore>()
             .unwrap()

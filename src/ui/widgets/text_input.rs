@@ -59,7 +59,9 @@ impl TextInput {
         TextInputBuilder {
             text_input: TextInput::new(),
             editing: None,
-            style: None,
+            style: (),
+            direct: None,
+            explicit: 0,
             placeholder: None,
             properties: (),
             bindings: (),
@@ -74,16 +76,18 @@ impl Default for TextInput {
     }
 }
 
-pub struct TextInputBuilder<P = (), B = ()> {
+pub struct TextInputBuilder<P = (), B = (), S = ()> {
     text_input: TextInput,
     editing: Option<TextEditing>,
-    style: Option<crate::ui::Style>,
+    style: S,
+    direct: Option<crate::ui::Style>,
+    explicit: u64,
     placeholder: Option<alloc::borrow::Cow<'static, str>>,
     properties: P,
     bindings: B,
 }
 
-impl<P, B> TextInputBuilder<P, B> {
+impl<P, B, S> TextInputBuilder<P, B, S> {
     pub fn capacity(mut self, capacity: usize) -> Result<Self, TextEditError> {
         self.editing = Some(self.editing.unwrap_or_default().with_capacity(capacity)?);
         Ok(self)
@@ -98,33 +102,40 @@ impl<P, B> TextInputBuilder<P, B> {
         Ok(self)
     }
 
-    pub fn style(mut self, style: crate::ui::Style) -> Self {
-        self.style = Some(style);
-        self
-    }
-
     pub fn placeholder(mut self, ph: impl Into<alloc::borrow::Cow<'static, str>>) -> Self {
         self.placeholder = Some(ph.into());
         self
     }
 
     pub fn font(mut self, token: impl Into<crate::render::font::FontToken>) -> Self {
-        self.style.get_or_insert_default().set_font_token(token);
+        let bit = crate::ui::style::StyleField::font_stack.bit();
+        assert!(self.explicit & bit == 0, "duplicate direct style property");
+        self.explicit |= bit;
+        self.direct.get_or_insert_default().set_font_token(token);
         self
     }
 
     pub fn font_stack(mut self, stack: impl Into<crate::render::font::FontStack>) -> Self {
-        self.style.get_or_insert_default().set_font_stack(stack);
+        let bit = crate::ui::style::StyleField::font_stack.bit();
+        assert!(self.explicit & bit == 0, "duplicate direct style property");
+        self.explicit |= bit;
+        self.direct.get_or_insert_default().set_font_stack(stack);
         self
     }
 
     pub fn font_size(mut self, size: impl Into<crate::ui::FontSize>) -> Self {
-        self.style.get_or_insert_default().set_font_size(size);
+        let bit = crate::ui::style::StyleField::font_size.bit();
+        assert!(self.explicit & bit == 0, "duplicate direct style property");
+        self.explicit |= bit;
+        self.direct.get_or_insert_default().set_font_size(size);
         self
     }
 
     pub fn text_color(mut self, color: impl Into<ThemedColor>) -> Self {
-        self.style.get_or_insert_default().set_text_color(color);
+        let bit = crate::ui::style::StyleField::text_color.bit();
+        assert!(self.explicit & bit == 0, "duplicate direct style property");
+        self.explicit |= bit;
+        self.direct.get_or_insert_default().set_text_color(color);
         self
     }
 
@@ -149,33 +160,33 @@ impl<P, B> TextInputBuilder<P, B> {
     }
 }
 
-crate::ui::recipe::widget_builder_bindings!(
-    TextInputBuilder,
-    TextInput => TextEditing,
-    text_input,
-    editing,
-    style,
-    placeholder
-);
+crate::ui::recipe::widget_builder_bindings!(TextInputBuilder,TextInput => TextEditing, data(text_input,editing,placeholder,direct,explicit));
 
-impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::EntityEventBindings>
-    crate::ui::recipe::WidgetRecipe for TextInputBuilder<P, B>
+impl<
+    P: crate::__macro_support::PropertyBindings,
+    B: crate::__macro_support::EntityEventBindings,
+    S: crate::__macro_support::PropertyBindings,
+> crate::ui::recipe::WidgetRecipe for TextInputBuilder<P, B, S>
 {
-    type Properties = P;
+    type Properties = (S, P);
     type Events = B;
 
-    fn insert(self, world: &mut World, entity: Entity) -> (P, B) {
+    fn insert(self, world: &mut World, entity: Entity) -> ((S, P), B) {
         crate::ui::view::insert_component(world, entity, self.text_input);
         if let Some(editing) = self.editing {
             crate::ui::view::insert_component(world, entity, editing);
         }
-        if let Some(style) = self.style {
-            world.insert(entity, style);
-        }
+
         if let Some(ph) = self.placeholder {
             world.insert(entity, Placeholder(ph));
         }
-        (self.properties, self.bindings)
+        if let Some(style) = self.direct {
+            if let Some(node) = world.get_mut::<crate::ui::Widget>(entity) {
+                node.claim(self.explicit);
+            }
+            crate::ui::style::apply_direct(world, entity, style, self.explicit);
+        }
+        ((self.style, self.properties), self.bindings)
     }
 }
 

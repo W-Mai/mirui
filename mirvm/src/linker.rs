@@ -5,10 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mirui::ecs::{Entity, World};
-use mirui::types::{Dimension, Fixed};
-use mirui::ui::layout::FlexDirection;
-use mirui::ui::{Children, Parent, Style, Widget};
-use mirui_schema::widget::DefaultDirection;
+use mirui_schema::widget::DefaultStyle;
 
 use crate::error::VmError;
 use crate::model::ModelSlotId;
@@ -30,38 +27,13 @@ pub struct EventBindTarget {
 pub fn spawn_widget_entity(
     world: &mut World,
     parent: Entity,
-    default_direction: DefaultDirection,
-    greedy_viewport: bool,
-    clips_children: bool,
+    rule: DefaultStyle,
     init: impl FnOnce(&mut World, Entity),
 ) -> Entity {
-    let entity = world.spawn_empty();
-    world.insert(entity, Widget);
-    world.insert(entity, Children(Vec::new()));
-    let mut style = Style::default();
-    match default_direction {
-        DefaultDirection::Row => style.layout.direction = FlexDirection::Row,
-        DefaultDirection::Column => style.layout.direction = FlexDirection::Column,
-        DefaultDirection::Stack => style.layout.direction = FlexDirection::Stack,
-    }
-    if greedy_viewport {
-        style.layout.grow = Fixed::ONE;
-        style.layout.min_width = Dimension::ZERO;
-        style.layout.min_height = Dimension::ZERO;
-    }
-    if clips_children {
-        style.clip_children = true;
-    }
-    world.insert(entity, style);
+    let entity = mirui::__macro_support::WidgetBuilder::new(world).id();
     init(world, entity);
-    world.insert(entity, Parent(parent));
-    if let Some(children) = world.get_mut::<Children>(parent) {
-        children.0.push(entity);
-    } else {
-        world.insert(parent, Children(alloc::vec![entity]));
-    }
-    mirui::__macro_support::rank_attached_child(world, parent, entity);
-    mirui::ui::attach_handlers_for(world, entity);
+    mirui::__macro_support::initialize(world, entity, rule, 0, 0, false);
+    mirui::__macro_support::finish_widget_static(world, parent, entity);
     entity
 }
 

@@ -97,7 +97,7 @@ transform_style_fields! {
 
 pub(crate) mod binding;
 pub(crate) use binding::StyleBinding;
-pub use binding::{StyleDefaults, apply_style_binding, prepare_style_binding};
+pub use binding::{apply_style_binding, prepare_style_binding};
 
 pub(crate) mod classes;
 pub(crate) use classes::{ClassBinding, StaticClasses, reconcile_classes, set_or_replace_classes};
@@ -308,24 +308,6 @@ impl StyleField {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct ExplicitButtonLayout(pub(super) u64);
-
-impl crate::ecs::Component for ExplicitButtonLayout {}
-
-#[doc(hidden)]
-#[mirui::native(path = "ui::style", no_panic = "World::insert skips a dead entity")]
-pub fn mark_button_layout(world: &mut World, entity: Entity, fields: u64) {
-    let layout = fields
-        & (StyleField::padding.bit()
-            | StyleField::min_height.bit()
-            | StyleField::justify.bit()
-            | StyleField::align.bit());
-    if layout != 0 {
-        world.insert(entity, ExplicitButtonLayout(layout));
-    }
-}
-
 /// An independently reusable set of declared style fields.
 ///
 /// Use [`crate::style!`] to construct a preset. The default type parameter
@@ -401,78 +383,47 @@ impl StyleTarget for Button {
     type Fields = ButtonStyleFields;
 }
 
-#[mirui::native]
-impl StylePreset {
-    /// Fill both width and height (`width: Dimension::FULL, height: Dimension::FULL`).
-    pub const FILL: Self = Self::from_common(StyleFields {
-        width: Some(Dimension::FULL),
-        height: Some(Dimension::FULL),
-        ..StyleFields::EMPTY
-    });
+macro_rules! define_presets {
+    ($(#[$doc:meta] $name:ident $rule:ident {$($field:ident:$value:expr),+})*)=>{
+        #[mirui::native]
+        impl StylePreset {
+            $(#[$doc]
+            pub const $name:Self=Self::from_common(StyleFields{
+                $($field:Some($value),)+ ..StyleFields::EMPTY
+            });)*
+            #[doc(hidden)]
+            pub const fn from_common(common: StyleFields) -> Self {
+                Self::from_common_parts(common, &[], &[])
+            }
 
-    /// Fill parent width (`width: Dimension::FULL`).
-    pub const FILL_W: Self = Self::from_common(StyleFields {
-        width: Some(Dimension::FULL),
-        ..StyleFields::EMPTY
-    });
-
-    /// Fill parent height (`height: Dimension::FULL`).
-    pub const FILL_H: Self = Self::from_common(StyleFields {
-        height: Some(Dimension::FULL),
-        ..StyleFields::EMPTY
-    });
-
-    /// Grow into remaining main-axis space while allowing shrinking to zero (`grow: 1, min_width: 0, min_height: 0`).
-    pub const EXPAND: Self = Self::from_common(StyleFields {
-        grow: Some(Fixed::ONE),
-        min_width: Some(Dimension::ZERO),
-        min_height: Some(Dimension::ZERO),
-        ..StyleFields::EMPTY
-    });
-
-    /// Absolute full-bleed overlay (`position: Absolute, left: 0, top: 0, width: FULL, height: FULL`).
-    pub const OVERLAY: Self = Self::from_common(StyleFields {
-        position: Some(Position::Absolute),
-        left: Some(Dimension::ZERO),
-        top: Some(Dimension::ZERO),
-        width: Some(Dimension::FULL),
-        height: Some(Dimension::FULL),
-        ..StyleFields::EMPTY
-    });
-
-    /// Center children along both axes (`align: Center, justify: Center`).
-    pub const CENTER: Self = Self::from_common(StyleFields {
-        align: Some(AlignItems::Center),
-        justify: Some(JustifyContent::Center),
-        ..StyleFields::EMPTY
-    });
-
-    /// Prevent shrinking along the flex main axis (`shrink: 0`).
-    pub const FIXED: Self = Self::from_common(StyleFields {
-        shrink: Some(Fixed::ZERO),
-        ..StyleFields::EMPTY
-    });
-
-    #[doc(hidden)]
-    pub const fn from_common(common: StyleFields) -> Self {
-        Self::from_common_parts(common, &[], &[])
-    }
-
-    #[doc(hidden)]
-    #[native(skip)]
-    pub const fn from_common_parts(
-        common: StyleFields,
-        transitions: &'static [(AnimSlot, Transition)],
-        presence: &'static [(PresencePhase, Presence)],
-    ) -> Self {
-        Self {
-            common,
-            specific: (),
-            transitions: Cow::Borrowed(transitions),
-            presence: Cow::Borrowed(presence),
+            #[doc(hidden)]
+            #[native(skip)]
+            pub const fn from_common_parts(
+                common: StyleFields,
+                transitions: &'static [(AnimSlot, Transition)],
+                presence: &'static [(PresencePhase, Presence)],
+            ) -> Self {
+                Self {
+                    common,
+                    specific: (),
+                    transitions: Cow::Borrowed(transitions),
+                    presence: Cow::Borrowed(presence),
+                }
+            }
+        }
+        // An arm can set one field or several independently protected fields.
+        #[allow(clippy::collapsible_match)]
+        pub(super) fn restore_preset(rule:mirui_schema::widget::DefaultStyle,style:&mut Style,protected:u64){
+            match rule{
+                $(mirui_schema::widget::DefaultStyle::$rule=>{
+                    $(if protected&StyleField::$field.bit()==0 {style.layout.$field=$value;})+
+                })*
+                _=>{}
+            }
         }
     }
 }
+mirui_schema::common_presets!(define_presets);
 
 /// Combines two compatible [`StylePreset`] values. Fields on `Rhs` override `Self`.
 pub trait StyleMerge<Rhs> {
@@ -692,13 +643,19 @@ impl<W> StyleInput<W> for StylePreset {
     }
 }
 
+pub(crate) fn apply_direct(world: &mut World, entity: Entity, style: Style, direct: u64) {
+    if let Some(current) = world.get_mut::<Style>(entity) {
+        StyleFields::from_style(style).apply(current, !direct);
+    }
+}
+
 impl<W> StyleInput<W> for Style {
     const COMPLETE: bool = true;
 
     fn apply_style(self, style: &mut Style, explicit: u64) -> u64 {
         if explicit == 0 {
             *style = self;
-            0
+            StyleField::PLAIN
         } else {
             StyleFields::from_style(self).apply(style, explicit)
         }
@@ -1180,37 +1137,18 @@ fn update_paragraph(
     declared
 }
 
-/// The layout defaults of a greedy-viewport component (what
-/// [`apply_component_layout_defaults`] applies when
-/// `C::DEFAULT_GREEDY_VIEWPORT` holds) for the fields not in `explicit`.
 #[doc(hidden)]
 #[mirui::native(path = "ui::style")]
-pub fn apply_greedy_viewport_defaults(world: &mut World, entity: Entity, explicit: u64) {
-    let explicit = StyleFieldMask::from_raw(explicit);
-    let Some(style) = world.get_mut::<Style>(entity) else {
-        return;
-    };
-    if !explicit.intersects(StyleFieldMask::from_raw(StyleField::grow.bit())) {
-        style.layout.grow = Fixed::ONE;
-    }
-    if !explicit.intersects(StyleFieldMask::from_raw(StyleField::min_width.bit())) {
-        style.layout.min_width = Dimension::ZERO;
-    }
-    if !explicit.intersects(StyleFieldMask::from_raw(StyleField::min_height.bit())) {
-        style.layout.min_height = Dimension::ZERO;
-    }
-}
-
-#[doc(hidden)]
-#[inline(always)]
-pub fn apply_component_layout_defaults<C: crate::ecs::Component>(
-    _kind: core::marker::PhantomData<fn() -> C>,
+pub fn initialize_style(
     world: &mut World,
     entity: Entity,
-    explicit: u64,
+    rule: u8,
+    direct: u64,
+    fields: u64,
+    border: bool,
 ) {
-    if C::DEFAULT_GREEDY_VIEWPORT {
-        apply_greedy_viewport_defaults(world, entity, explicit);
+    if let Some(rule) = mirui_schema::widget::DefaultStyle::from_raw(rule) {
+        super::defaults::initialize(world, entity, rule, direct, fields & !direct, border);
     }
 }
 
@@ -1260,11 +1198,10 @@ pub fn apply_style_binding_common(
     entity: Entity,
     preset: StylePreset,
     explicit: u64,
-    defaults: StyleDefaults,
     applied: u64,
     initial: bool,
 ) -> u64 {
-    apply_style_binding::<(), _>(world, entity, preset, explicit, defaults, applied, initial)
+    apply_style_binding::<(), _>(world, entity, preset, explicit, applied, initial)
 }
 
 /// [`apply_style_binding`] with a text preset on a `Text` widget.
@@ -1275,11 +1212,10 @@ pub fn apply_style_binding_text(
     entity: Entity,
     preset: StylePreset<Text>,
     explicit: u64,
-    defaults: StyleDefaults,
     applied: u64,
     initial: bool,
 ) -> u64 {
-    apply_style_binding::<Text, _>(world, entity, preset, explicit, defaults, applied, initial)
+    apply_style_binding::<Text, _>(world, entity, preset, explicit, applied, initial)
 }
 
 /// [`apply_style_binding`] with a button preset on a `Button` widget.
@@ -1290,11 +1226,10 @@ pub fn apply_style_binding_button(
     entity: Entity,
     preset: StylePreset<Button>,
     explicit: u64,
-    defaults: StyleDefaults,
     applied: u64,
     initial: bool,
 ) -> u64 {
-    apply_style_binding::<Button, _>(world, entity, preset, explicit, defaults, applied, initial)
+    apply_style_binding::<Button, _>(world, entity, preset, explicit, applied, initial)
 }
 
 #[doc(hidden)]

@@ -8,15 +8,7 @@ use crate::ui::bindings::widget_binding::prepare_widget_effect;
 use crate::ui::property::{PropertyChange, invalidate_for_change};
 use crate::ui::recipe::PropertyBindings;
 
-use super::{Button, Dimension, FlexDirection, Style, StyleField, StyleInput, metrics_changed};
-
-#[doc(hidden)]
-#[mirui::native]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct StyleDefaults {
-    pub direction: FlexDirection,
-    pub clip_children: bool,
-}
+use super::{Button, Dimension, Style, StyleField, StyleInput, metrics_changed};
 
 pub(crate) struct StyleBinding<W, F> {
     read: F,
@@ -38,9 +30,7 @@ impl<W: 'static, S: StyleInput<W>, F: Fn() -> S + 'static> PropertyBindings for 
     const HAS_DYNAMIC_STYLE: bool = true;
 
     fn install(self, world: &mut World, entity: Entity) {
-        prepare_style_binding::<W, S>(entity, self.explicit, StyleDefaults::default(), self.read)(
-            world, false,
-        );
+        prepare_style_binding::<W, S>(entity, self.explicit, self.read)(world, false);
     }
 
     fn set_explicit_style(&mut self, fields: u64) {
@@ -52,7 +42,6 @@ impl<W: 'static, S: StyleInput<W>, F: Fn() -> S + 'static> PropertyBindings for 
 pub fn prepare_style_binding<W: 'static, S: StyleInput<W>>(
     entity: Entity,
     explicit: u64,
-    defaults: StyleDefaults,
     read: impl Fn() -> S + 'static,
 ) -> impl FnOnce(&mut World, bool) {
     let applied = Cell::new(0);
@@ -66,7 +55,6 @@ pub fn prepare_style_binding<W: 'static, S: StyleInput<W>>(
                     entity,
                     style,
                     explicit,
-                    defaults,
                     applied.get(),
                     !mounted.replace(true),
                 ));
@@ -92,7 +80,6 @@ pub fn apply_style_binding<W: 'static, S: StyleInput<W>>(
     entity: Entity,
     style: S,
     explicit: u64,
-    defaults: StyleDefaults,
     applied: u64,
     initial: bool,
 ) -> u64 {
@@ -107,7 +94,31 @@ pub fn apply_style_binding<W: 'static, S: StyleInput<W>>(
     let mut presence = super::PresenceList::default();
     style.collect_presence(&mut presence);
     super::install_inline_presence(world, entity, presence);
-    reconcile_style::<W, S>(world, entity, style, explicit, defaults, previous, initial)
+    reconcile_style::<W, S>(world, entity, style, explicit, previous, initial)
+}
+
+/// Only a Button construction owns conditional metrics. Attaching its data
+/// elsewhere can enable input without changing any host style.
+pub(crate) fn refresh_button(world: &mut World, entity: Entity, initial: bool) {
+    let Some(node) = world.get::<crate::ui::Widget>(entity) else {
+        return;
+    };
+    if node.rule != mirui_schema::widget::DefaultStyle::Button {
+        return;
+    }
+    let protected = node.direct() | node.inline() | super::classes::class_fields(world, entity);
+    let reset = StyleField::min_height.bit()
+        | StyleField::padding.bit()
+        | StyleField::justify.bit()
+        | StyleField::align.bit();
+    reconcile_style::<(), _>(
+        world,
+        entity,
+        super::StylePreset::default(),
+        protected,
+        reset,
+        initial,
+    );
 }
 
 pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
@@ -115,7 +126,6 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
     entity: Entity,
     mut style: S,
     explicit: u64,
-    base: StyleDefaults,
     previous: u64,
     initial: bool,
 ) -> u64 {
@@ -135,8 +145,11 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
         .transform
         .reconcile(world, entity, explicit, removed, initial);
     let mut defaults = Style::default();
-    defaults.layout.direction = base.direction;
-    defaults.clip_children = base.clip_children;
+    let owner = world
+        .get::<crate::ui::Widget>(entity)
+        .copied()
+        .unwrap_or_default();
+    owner.restore(&mut defaults, 0);
 
     let height = StyleField::height.bit();
     let minimum = StyleField::min_height.bit();
@@ -145,7 +158,8 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
         | StyleField::padding.bit()
         | StyleField::justify.bit()
         | StyleField::align.bit();
-    if affected & BUTTON_LAYOUT != 0
+    if owner.rule == mirui_schema::widget::DefaultStyle::Button
+        && affected & BUTTON_LAYOUT != 0
         && let Some(button) = world.get::<Button>(entity)
     {
         let authored = explicit | declared;

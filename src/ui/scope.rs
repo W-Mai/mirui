@@ -24,6 +24,24 @@ impl<'w> UiScope<'w> {
         if !self.can_edit_component::<C>(entity) {
             return;
         }
+        if TypeId::of::<C>() == TypeId::of::<super::Style>() {
+            let mut component = component;
+            let value = core::mem::take(
+                (&mut component as &mut dyn Any)
+                    .downcast_mut::<super::Style>()
+                    .unwrap(),
+            );
+            let node = self.world.get::<super::Widget>(entity).copied().unwrap();
+            super::style::apply_style_binding::<(), _>(
+                self.world,
+                entity,
+                value,
+                node.direct(),
+                node.inline(),
+                false,
+            );
+            return;
+        }
         if TypeId::of::<C>() == TypeId::of::<Hidden>() {
             Visible::apply(self.world, entity, false);
         } else {
@@ -52,6 +70,9 @@ impl<'w> UiScope<'w> {
         if !self.can_edit_component::<C>(entity) {
             return None;
         }
+        if TypeId::of::<C>() == TypeId::of::<super::Style>() {
+            return None;
+        }
         let mut removed = None;
         if let Some(hidden) = (&mut removed as &mut dyn Any).downcast_mut::<Option<Hidden>>() {
             *hidden = self.world.has::<Hidden>(entity).then_some(Hidden);
@@ -66,6 +87,9 @@ impl<'w> UiScope<'w> {
             && ids.get(name.as_str()) == Some(entity)
         {
             ids.remove(name.as_str());
+        }
+        if removed.is_some() && TypeId::of::<C>() == TypeId::of::<super::widgets::Button>() {
+            super::style::binding::refresh_button(self.world, entity, false);
         }
         if removed.is_some() && TypeId::of::<C>() == TypeId::of::<super::OffscreenRender>() {
             super::offscreen::reconcile_texture_outputs(self.world);
@@ -110,12 +134,42 @@ impl<'w> UiScope<'w> {
     /// Construct a child from static components and typed widget builders.
     ///
     /// Tuples insert their static components in order. Parent and ID registration precede View attachment, initial property bindings, and event installation. Every node receives default `Widget`, `Style`, and `Children` components.
+    #[track_caller]
     pub fn spawn<R: super::recipe::WidgetRecipe>(&mut self, recipe: R) -> Entity {
         use super::recipe::PropertyBindings;
         use crate::input::event::binding::EntityEventBindings;
 
+        assert!(R::BUILDERS <= 1, "one builder per node");
+        assert!(
+            R::BUILDERS != 0 || R::RULES <= 1,
+            "multiple default styles require an explicit widget"
+        );
+        if let Some(main) = R::main_type() {
+            assert!(
+                R::provides(main) == 0,
+                "the builder already supplies this component"
+            );
+        }
+        let raw = R::provides(TypeId::of::<super::Style>());
+        assert!(
+            raw + R::Properties::INLINE <= 1,
+            "one inline style per node"
+        );
+        recipe.check();
+        let rule = R::rule();
         let entity = super::construction::spawn_widget(self.world);
-        let (properties, events) = recipe.insert(self.world, entity);
+        let (mut properties, events) = recipe.insert(self.world, entity);
+        let direct = properties.style_fields()
+            | self
+                .world
+                .get::<super::Widget>(entity)
+                .map_or(0, super::Widget::direct);
+        let inline = if raw == 1 {
+            super::style::StyleField::PLAIN
+        } else {
+            properties.prepare(self.world, entity, direct)
+        };
+        super::defaults::initialize(self.world, entity, rule, direct, inline, false);
         R::complete(self.world, entity);
         super::construction::finish_widget_static(self.world, self.parent, entity);
         properties.install(self.world, entity);
@@ -567,7 +621,7 @@ mod tests {
         let mut world = World::new();
         let root = world.spawn_empty();
         let widget = world.spawn_empty();
-        world.insert(widget, Widget);
+        world.insert(widget, Widget::default());
         world.insert(widget, Style::default());
         let width = Signal::new(crate::types::Fixed::from_int(2));
         let bound_width = width.clone();

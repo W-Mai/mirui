@@ -152,6 +152,7 @@ struct WidgetCmd {
     classes: Option<StyleAttr>,
     presence: Option<proc_macro2::TokenStream>,
     transitions: Option<proc_macro2::TokenStream>,
+    inferred_border: bool,
     style_fields: std::collections::BTreeSet<&'static str>,
     /// Statements that run once the widget exists.
     construction: Vec<proc_macro2::TokenStream>,
@@ -180,6 +181,7 @@ pub(super) struct ParsedAttrs {
     classes: Option<StyleAttr>,
     presence: Option<proc_macro2::TokenStream>,
     transitions: Option<proc_macro2::TokenStream>,
+    inferred_border: bool,
     style_fields: std::collections::BTreeSet<&'static str>,
     construction: Vec<proc_macro2::TokenStream>,
     pub(super) errors: Vec<proc_macro2::TokenStream>,
@@ -302,6 +304,11 @@ impl MiruiRune {
         parent_var: &'a proc_macro2::TokenStream,
     ) -> impl Iterator<Item = proc_macro2::TokenStream> + 'a {
         let mut declarations = proc_macro2::TokenStream::new();
+        for cmd in body {
+            if let Cmd::Widget(w) = cmd {
+                declarations.extend(Self::preflight(w));
+            }
+        }
         let reserved: Vec<_> = body
             .iter()
             .enumerate()
@@ -474,6 +481,7 @@ impl DsRune for MiruiRune {
             presence: parsed.presence,
             transitions: parsed.transitions,
             style_fields: parsed.style_fields,
+            inferred_border: parsed.inferred_border,
             construction: parsed.construction,
             errors: parsed.errors,
             enchants: enchant_tokens,

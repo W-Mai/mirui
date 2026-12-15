@@ -84,8 +84,8 @@ fn main() {
     assert_component::<Tuple>();
     assert_component::<Variant>();
     assert_component::<SingleVariant>();
-    assert_eq!(Consumer::OUTPUT_DEPENDENCIES.len(), 5);
-    assert_eq!(Conditional::OUTPUT_DEPENDENCIES.len(), 1);
-    assert_eq!(Tuple::OUTPUT_DEPENDENCIES.len(), 3);
-    assert_eq!(Variant::OUTPUT_DEPENDENCIES.len(), 2);
+    assert_eq!(mirui::__macro_support::outputs::<Consumer>().len(), 5);
+    assert_eq!(mirui::__macro_support::outputs::<Conditional>().len(), 1);
+    assert_eq!(mirui::__macro_support::outputs::<Tuple>().len(), 3);
+    assert_eq!(mirui::__macro_support::outputs::<Variant>().len(), 2);
 }

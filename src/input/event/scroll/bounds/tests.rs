@@ -30,7 +30,7 @@ fn setup() -> (TestApp, Entity, Entity) {
 fn standalone_registry_publishes_bounds_after_joining_a_world() {
     let mut world = World::new();
     world.insert_resource(crate::ui::view::ViewRegistry::with_builtins());
-    let root = world.spawn(crate::ui::Widget);
+    let root = world.spawn(crate::ui::Widget::default());
     world.insert(root, crate::ui::Style::default());
     world.insert(root, ScrollOffset::default());
     world.insert(

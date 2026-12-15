@@ -4,17 +4,49 @@ use proc_macro2::TokenStream;
 
 pub mod constraint;
 
+#[derive(Default)]
+pub struct Options {
+    pub required: Vec<syn::Type>,
+    pub default_style: Option<mirui_schema::widget::DefaultStyle>,
+}
+
 /// Parse the direct same-entity dependencies on the declaration. Both
 /// front ends subsequently check the resolved identities of these types.
-pub fn requirements(
+pub fn options(
     arguments: TokenStream,
     name: &syn::Ident,
     generics: &syn::Generics,
-) -> syn::Result<Vec<syn::Type>> {
+) -> syn::Result<Options> {
     use quote::{ToTokens, quote};
     use syn::{Meta, Type, parse::Parser, punctuated::Punctuated};
     let mut required = Vec::new();
+    let mut default_style = None;
     for option in Punctuated::<Meta, syn::Token![,]>::parse_terminated.parse2(arguments)? {
+        if option.path().is_ident("default_style") {
+            use mirui_schema::widget::DefaultStyle;
+            if default_style.is_some() {
+                return Err(syn::Error::new_spanned(option, "duplicate default style"));
+            }
+            let value = &option.require_name_value()?.value;
+            let invalid =
+                || syn::Error::new_spanned(value, "expected a common StylePreset constant");
+            let syn::Expr::Path(v) = value else {
+                return Err(invalid());
+            };
+            let path = &v.path;
+            if v.qself.is_some()
+                || path.leading_colon.is_some()
+                || path.segments.len() != 2
+                || path.segments[0].ident != "StylePreset"
+                || path.segments.iter().any(|s| !s.arguments.is_empty())
+            {
+                return Err(invalid());
+            }
+            default_style = Some(
+                DefaultStyle::preset(&path.segments[1].ident.to_string()).ok_or_else(invalid)?,
+            );
+            continue;
+        }
         if !option.path().is_ident("requires") {
             return Err(syn::Error::new_spanned(
                 option.path(),
@@ -39,7 +71,10 @@ pub fn requirements(
         required.extend(types);
     }
     if required.is_empty() {
-        return Ok(required);
+        return Ok(Options {
+            required,
+            default_style,
+        });
     }
     let (_, args, _) = generics.split_for_impl();
     let own = quote!(#name #args).to_string();
@@ -56,7 +91,10 @@ pub fn requirements(
             return Err(syn::Error::new_spanned(ty, "duplicate required component"));
         }
     }
-    Ok(required)
+    Ok(Options {
+        required,
+        default_style,
+    })
 }
 
 #[cfg(test)]
@@ -67,7 +105,8 @@ mod tests {
 
     #[test]
     fn checks_requirement_declarations_at_the_type() {
-        let parse = |tokens| requirements(tokens, &parse_quote!(Test), &parse_quote!(<T>));
+        let parse =
+            |tokens| options(tokens, &parse_quote!(Test), &parse_quote!(<T>)).map(|o| o.required);
         for invalid in [
             quote!(requires()),
             quote!(requires(Self)),

@@ -291,3 +291,28 @@ pub fn is_display_style_property(property: &str) -> bool {
         _ => false,
     })
 }
+
+/// Static common presets shared by construction, style restoration and the
+/// declaration parser. Each entry contains only fields of the layout.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! common_presets {
+    ($emit:ident)=> {
+        $emit! {
+            /// Fill both width and height (`width: Dimension::FULL, height: Dimension::FULL`).
+            FILL Fill { width:Dimension::FULL, height:Dimension::FULL }
+            /// Fill parent width (`width: Dimension::FULL`).
+            FILL_W FillW { width:Dimension::FULL }
+            /// Fill parent height (`height: Dimension::FULL`).
+            FILL_H FillH { height:Dimension::FULL }
+            /// Grow into remaining main-axis space while allowing shrinking to zero (`grow: 1, min_width: 0, min_height: 0`).
+            EXPAND Expand { grow:Fixed::ONE, min_width:Dimension::ZERO, min_height:Dimension::ZERO }
+            /// Absolute full-bleed overlay (`position: Absolute, left: 0, top: 0, width: FULL, height: FULL`).
+            OVERLAY Overlay { position:Position::Absolute, left:Dimension::ZERO, top:Dimension::ZERO, width:Dimension::FULL, height:Dimension::FULL }
+            /// Center children along both axes (`align: Center, justify: Center`).
+            CENTER Center { align:AlignItems::Center, justify:JustifyContent::Center }
+            /// Prevent shrinking along the flex main axis (`shrink: 0`).
+            FIXED Fixed { shrink:Fixed::ZERO }
+        }
+    }
+}

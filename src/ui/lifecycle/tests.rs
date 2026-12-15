@@ -97,7 +97,7 @@ fn initialize_step(
 fn notification_delivery_initializes_changes_before_the_next_notification() {
     use crate::input::event::{contract::Event, emission, runtime};
     let mut world = world(true);
-    let node = world.spawn(crate::ui::Widget);
+    let node = world.spawn(crate::ui::Widget::default());
     attach_handlers_for(&mut world, node);
     runtime::install_entity(
         &mut world,

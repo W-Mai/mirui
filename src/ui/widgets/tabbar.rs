@@ -80,26 +80,21 @@ impl TabBar {
     pub fn build(count: u8) -> TabBarBuilder {
         TabBarBuilder {
             tab_bar: TabBar::new(count),
-            style: None,
+            style: (),
             properties: (),
             bindings: (),
         }
     }
 }
 
-pub struct TabBarBuilder<P = (), B = ()> {
+pub struct TabBarBuilder<P = (), B = (), S = ()> {
     tab_bar: TabBar,
-    style: Option<crate::ui::Style>,
+    style: S,
     properties: P,
     bindings: B,
 }
 
-impl<P, B> TabBarBuilder<P, B> {
-    pub fn style(mut self, style: crate::ui::Style) -> Self {
-        self.style = Some(style);
-        self
-    }
-
+impl<P, B, S> TabBarBuilder<P, B, S> {
     /// Initially selected tab, clamped to the tab count.
     pub fn selected(mut self, index: u8) -> Self {
         self.tab_bar.selected = index;
@@ -117,20 +112,21 @@ impl<P, B> TabBarBuilder<P, B> {
     }
 }
 
-crate::ui::recipe::widget_builder_bindings!(TabBarBuilder, TabBar, tab_bar, style);
+crate::ui::recipe::widget_builder_bindings!(TabBarBuilder, TabBar, data(tab_bar));
 
-impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::EntityEventBindings>
-    crate::ui::recipe::WidgetRecipe for TabBarBuilder<P, B>
+impl<
+    P: crate::__macro_support::PropertyBindings,
+    B: crate::__macro_support::EntityEventBindings,
+    S: crate::__macro_support::PropertyBindings,
+> crate::ui::recipe::WidgetRecipe for TabBarBuilder<P, B, S>
 {
-    type Properties = P;
+    type Properties = (S, P);
     type Events = B;
 
-    fn insert(self, world: &mut World, entity: Entity) -> (P, B) {
+    fn insert(self, world: &mut World, entity: Entity) -> ((S, P), B) {
         crate::ui::view::insert_component(world, entity, self.tab_bar);
-        if let Some(style) = self.style {
-            world.insert(entity, style);
-        }
-        (self.properties, self.bindings)
+
+        ((self.style, self.properties), self.bindings)
     }
 }
 

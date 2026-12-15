@@ -69,7 +69,7 @@ fn sparse_publication_matches_full_walk_with_live_ancestor_geometry() {
         .insert(scroller, GeometryReader { source: content });
     for _ in 0..64 {
         let entity = app.world.spawn_empty();
-        app.world.insert(entity, crate::ui::Widget);
+        app.world.insert(entity, crate::ui::Widget::default());
         app.world.insert(entity, crate::ui::Parent(root));
         app.world.insert(entity, Style::default());
         app.world
@@ -426,7 +426,7 @@ fn hidden_detached_and_replaced_sources_do_not_leave_readable_records() {
     assert!(outputs(&app).get(source).is_none());
     app.world.despawn(source);
     let replacement = app.world.spawn_empty();
-    app.world.insert(replacement, crate::ui::Widget);
+    app.world.insert(replacement, crate::ui::Widget::default());
     app.world.insert(replacement, Style::default());
     crate::ui::render_system::try_update_layout(
         &mut app.world,

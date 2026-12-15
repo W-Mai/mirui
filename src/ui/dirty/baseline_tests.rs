@@ -10,6 +10,7 @@ mod tests {
     fn setup_world() -> (World, mirui::ecs::Entity, mirui::ecs::Entity) {
         let mut world = World::new();
         let root = world.spawn((
+            crate::ui::Widget::default(),
             Style {
                 layout: LayoutStyle {
                     width: Dimension::px(128),
@@ -21,6 +22,7 @@ mod tests {
             Children(Vec::new()),
         ));
         let child = world.spawn((
+            crate::ui::Widget::default(),
             Style {
                 layout: LayoutStyle {
                     position: Position::Absolute,
@@ -176,6 +178,7 @@ mod tests {
         for _ in 0..1000 {
             let mut world = World::new();
             let root = world.spawn((
+                crate::ui::Widget::default(),
                 Style {
                     layout: LayoutStyle {
                         width: Dimension::px(128),
@@ -195,6 +198,7 @@ mod tests {
             let h = Fixed::from_int(8 + (rng() % 20));
 
             let child = world.spawn((
+                crate::ui::Widget::default(),
                 Style {
                     layout: LayoutStyle {
                         position: Position::Absolute,
@@ -277,6 +281,7 @@ mod tests {
         for _ in 0..50 {
             let mut world = World::new();
             let root = world.spawn((
+                crate::ui::Widget::default(),
                 Style {
                     bg_color: Some(mirui::types::Color::rgb(30, 30, 30).into()),
                     layout: LayoutStyle {
@@ -295,6 +300,7 @@ mod tests {
             let widget_h = Fixed::from_int(10 + (rng() % 8));
 
             let child = world.spawn((
+                crate::ui::Widget::default(),
                 Style {
                     bg_color: Some(mirui::types::Color::rgb(255, 100, 50).into()),
                     layout: LayoutStyle {
@@ -407,6 +413,7 @@ mod tests {
         for _ in 0..30 {
             let mut world = World::new();
             let root = world.spawn((
+                crate::ui::Widget::default(),
                 Style {
                     bg_color: Some(mirui::types::Color::rgb(30, 30, 30).into()),
                     layout: LayoutStyle {
@@ -430,6 +437,7 @@ mod tests {
                 let wh = Fixed::from_int(8 + (rng() % 6));
 
                 let child = world.spawn((
+                    crate::ui::Widget::default(),
                     Style {
                         bg_color: Some(
                             mirui::types::Color::rgb(

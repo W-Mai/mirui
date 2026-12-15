@@ -86,6 +86,40 @@ impl MiruiRune {
         }
         tokens
     }
+    // Type inference links the witnesses to the actual insertions. None of
+    // the attachment expressions run before their normal evaluation point.
+    pub(super) fn preflight(cmd: &WidgetCmd) -> proc_macro2::TokenStream {
+        let mut checks = proc_macro2::TokenStream::new();
+        if cmd.enchants.is_empty() {
+            return checks;
+        }
+        let var = &cmd.var;
+        let host = quote::format_ident!("{var}_primary");
+        let styles = quote::format_ident!("{var}_inline");
+        let initial = usize::from(cmd.preset.is_some());
+        checks.extend(quote!(let mut #styles=#initial;));
+        if cmd.kind == WidgetKind::Component {
+            checks.extend(quote!(let #host=::core::marker::PhantomData::<fn()->_>;));
+        }
+        for i in 0..cmd.enchants.len() {
+            let w = quote::format_ident!("{var}_probe_{i}");
+            let unique = (cmd.kind == WidgetKind::Component).then(|| {
+                quote!(
+                    assert!(__key(#w)!=__key(#host),"duplicate primary component");
+                )
+            });
+            checks.extend(quote!{
+                let #w=::core::marker::PhantomData::<fn()->_>;
+                {
+                    fn __key<T:'static>(_: ::core::marker::PhantomData<fn()->T>)->::core::any::TypeId{::core::any::TypeId::of::<T>()}
+                    #unique
+                    if __key(#w)==::core::any::TypeId::of::<::mirui::ui::Style>(){#styles+=1;}
+                }
+            });
+        }
+        checks.extend(quote!(assert!(#styles<=1,"one inline style per node");));
+        checks
+    }
     pub(super) fn emit_widget(
         cmd: &WidgetCmd,
         world: &proc_macro2::TokenStream,
@@ -304,19 +338,13 @@ impl MiruiRune {
             .iter()
             .map(|key| quote::format_ident!("{key}"));
         let explicit = quote! { (0u64 #(| ::mirui::ui::style::StyleField::#layout_fields.bit())*) };
-        if cmd.kind == WidgetKind::Component
-            && !desc.is_some_and(WidgetDescriptor::uses_direct_event_selector)
-        {
+        let rule = if let Some(d) = desc {
+            let id = quote::format_ident!("{}", format!("{:?}", d.default_style));
+            quote!(::mirui::__macro_support::DefaultStyle::#id)
+        } else {
             let kind_var = quote::format_ident!("{var}_kind");
-            tokens.extend(quote! {
-                ::mirui::ui::style::apply_component_layout_defaults(
-                    #kind_var,
-                    #world,
-                    #var,
-                    #explicit,
-                );
-            });
-        }
+            quote!(::mirui::__macro_support::component_rule(#kind_var))
+        };
         let kind = &cmd.name;
         let widget = if holds_text {
             quote!(#kind)
@@ -350,19 +378,11 @@ impl MiruiRune {
             });
         }
 
-        let (direction, clips) = miril::resolve::style_defaults(&cmd.name.to_string());
-        let direction = super::attrs::direction_ident(direction);
-        let defaults = quote! {
-            ::mirui::ui::style::StyleDefaults {
-                direction: ::mirui::ui::layout::FlexDirection::#direction,
-                clip_children: #clips,
-            }
-        };
         let class_installation = cmd.classes.as_ref().map(|classes| {
             if !classes.reactive {
                 let names = &classes.value;
                 return quote! {
-                    ::mirui::ui::style::install_classes(#world, #var, #names, #fields, #defaults);
+                    ::mirui::ui::style::install_classes(#world, #var, #names, #fields);
                 };
             }
             let run = syn::Ident::new("__mirui_class_binding", proc_macro2::Span::mixed_site());
@@ -378,7 +398,7 @@ impl MiruiRune {
             });
             quote! {
                 ::mirui::ui::style::install_classes(
-                    #world, #var, ::mirui::ui::ClassList::default(), #fields, #defaults,
+                    #world, #var, ::mirui::ui::ClassList::default(), #fields,
                 );
                 #run(#world, #once);
             }
@@ -400,7 +420,7 @@ impl MiruiRune {
                 tokens.extend(quote! {
                     let #once = #static_input;
                     let #name = ::mirui::ui::style::prepare_style_binding::<#widget, _>(
-                        #var, #explicit, #defaults, move || #read,
+                        #var, #explicit, move || #read,
                     );
                 });
                 (name, once)
@@ -492,26 +512,34 @@ impl MiruiRune {
             prepared_bindings.push((prepared, once));
         }
 
+        if !cmd.enchants.is_empty() {
+            if cmd.kind == WidgetKind::Component {
+                let host = quote::format_ident!("{var}_primary");
+                let kind = quote::format_ident!("{var}_kind");
+                let ty = &cmd.name;
+                if desc.is_some_and(WidgetDescriptor::uses_direct_event_selector) {
+                    tokens.extend(quote! {let _=[#host,::core::marker::PhantomData::<fn()->#ty>];});
+                } else {
+                    tokens.extend(quote! {let _=[#host,#kind];});
+                }
+            }
+            tokens.extend(quote! {::mirui::__macro_support::claim_fields(#world,#var,#explicit);});
+        }
         for (i, enchant) in cmd.enchants.iter().enumerate() {
             let pending = quote::format_ident!("{var}_attachment_{i}");
             tokens.extend(quote! {
                 let #pending = ::mirui::ui::view::insert_component(#world,#var, #enchant);
             });
+            let witness = quote::format_ident!("{var}_probe_{i}");
+            tokens.extend(quote! {let _=[#witness,#pending];});
             inserted.push(pending);
         }
         tokens.extend(cmd.construction.iter().cloned());
-        if has_label || cmd.classes.is_some() {
-            tokens.extend(quote! {
-                let #fields = #applied;
-            });
-        } else if static_preset.is_some() {
-            tokens.extend(quote! { #applied; });
-        }
-        if has_label {
-            tokens.extend(quote! {
-                ::mirui::ui::style::mark_button_layout(#world, #var, #fields);
-            });
-        }
+        let inferred = cmd.inferred_border;
+        tokens.extend(quote! {
+            let #fields = #applied;
+            ::mirui::__macro_support::initialize(#world, #var, #rule, #explicit, #fields & !#explicit,#inferred);
+        });
 
         if let Some(id_lit) = &cmd.id {
             tokens.extend(quote! {

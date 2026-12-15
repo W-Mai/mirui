@@ -49,7 +49,7 @@ fn setup_with_capacity(capacity: super::super::EventCapacity) -> (World, [Entity
     world.insert_resource(Trace::default());
     let nodes = core::array::from_fn(|index| {
         let node = world.spawn_empty();
-        world.insert(node, Widget);
+        world.insert(node, Widget::default());
         world.insert(
             node,
             Style {

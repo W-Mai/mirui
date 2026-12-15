@@ -69,7 +69,7 @@ fn setup(capacity: super::super::EventCapacity) -> (World, Entity, Entity) {
     let root = world.spawn_empty();
     let child = world.spawn_empty();
     for entity in [root, child] {
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(
             entity,
             Style {

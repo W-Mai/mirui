@@ -385,7 +385,7 @@ pub mod __private {
         greedy_viewport: bool,
     ) -> Entity {
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, Children(alloc::vec::Vec::new()));
         let mut style = Style::default();
         style.layout.direction = match direction {

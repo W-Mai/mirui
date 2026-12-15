@@ -289,6 +289,10 @@ pub mod __macro_support {
     pub use crate::ui::bindings::widget_binding::{PreparedWidgetEffect, prepare_widget_effect};
     pub use crate::ui::builder::WidgetBuilder;
     pub use crate::ui::construction::{ReservedWidget, finish_widget_static};
+    pub use crate::ui::defaults::{
+        DefaultStyle, Mount, Selector, Unlisted, claim_fields, component_rule, declare, initialize,
+        outputs, requirements, select,
+    };
     /// Widget construction steps over the widget entity.
     pub mod widget {
         pub use crate::ui::construction::widget::{
@@ -305,7 +309,7 @@ pub mod __macro_support {
         dispatch_gesture as dispatch_entity_gesture, flush as flush_entity_events,
     };
     pub use crate::ui::layout_binding::LayoutBinding;
-    pub use crate::ui::recipe::{PropertyBindings, WidgetRecipe};
+    pub use crate::ui::recipe::PropertyBindings;
     pub use crate::ui::view::generated::{
         ViewDescriptor, ViewObservationBindings, assemble_view, report_query_reads,
     };

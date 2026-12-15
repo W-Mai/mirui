@@ -6,6 +6,27 @@
 
 对于泛型路由，[`ui!` 的导航语法](./navigation.md) 会按路由类型安装 View。直接把 `PageView<Route>` 或 `NavigationStack<Route>` 数据传给 `cx.spawn` 时，需先分别调用 `app.with_widget(page_view::view::<Route>())` 或 `app.with_widget(navigation::view::<Route>())`。这两个模块都位于 `mirui::ui::widgets` 下。
 
+## 构造和默认样式 {#construction}
+
+创建节点的组件可以声明一个通用预设。通过泛型函数把值转交给 `cx.spawn` 时，同一份声明也会生效。
+
+```rust
+#[mirui::component(default_style = StylePreset::EXPAND)]
+#[derive(Default)]
+struct Meter {
+    #[property]
+    pub level: i32,
+}
+
+// 在组合函数中
+let meter = cx.spawn(Meter { level: 7 });
+let panel = ui! { View(height: 24) [Meter { level: 7 }] };
+```
+
+这里的 `meter` 会占满剩余空间。`panel` 的高度保持 24，附加数据和 `#[component(requires(...))]` 补齐的依赖都会沿用宿主的布局规则。一个元组最多提供一个 Builder。没有 Builder 时，直接传入的数据中至多有一种可以声明默认样式。
+
+每个字段按直接属性、内联样式、样式类、构造默认值的顺序取值。显式的零也算一次声明。多个预设可以组成元组交给一次 `.style(...)`。传入完整的 `Style` 会声明全部普通样式字段，包含值恰好等于默认值的字段。撤掉样式类后，各字段恢复为下一层有效的值。
+
 所有内置控件默认使用 `ColorToken` 语义配色，支持在 `ui!` 中直接绑定 `${ ... }` 响应式属性，并无缝嵌套于 Flexbox 布局容器内。
 
 <MiruiSnippet recipe="controls-gallery" label="Button、Switch、Checkbox、Slider 与 ProgressBar" file="recipes.rs" height="230px">

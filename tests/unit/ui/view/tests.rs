@@ -666,48 +666,75 @@ mod output_contracts {
     }
 
     impl crate::ecs::Component for Sources {
-        const OUTPUT_DEPENDENCIES: &'static [OutputDependency] = &[
-            OutputDependency::current::<WidgetTexture>(|world, owner| {
-                Some(world.get::<Self>(owner)?.first)
-            }),
-            OutputDependency::current::<WidgetTexture>(|world, owner| {
-                world.get::<Self>(owner)?.second
-            }),
-        ];
+        const DECLARATION: crate::ecs::bundle::ComponentDeclaration = crate::ui::defaults::declare(
+            &crate::ui::defaults::Mount {
+                require: None,
+                outputs: &[
+                    OutputDependency::current::<WidgetTexture>(|world, owner| {
+                        Some(world.get::<Self>(owner)?.first)
+                    }),
+                    OutputDependency::current::<WidgetTexture>(|world, owner| {
+                        world.get::<Self>(owner)?.second
+                    }),
+                ],
+            },
+            &mirui_schema::widget::DefaultStyle::Plain,
+        );
     }
 
     struct OtherSource(Entity);
 
     impl crate::ecs::Component for OtherSource {
-        const OUTPUT_DEPENDENCIES: &'static [OutputDependency] =
-            &[OutputDependency::current::<WidgetTexture>(
-                |world, owner| Some(world.get::<Self>(owner)?.0),
-            )];
+        const DECLARATION: crate::ecs::bundle::ComponentDeclaration = crate::ui::defaults::declare(
+            &crate::ui::defaults::Mount {
+                require: None,
+                outputs: &[OutputDependency::current::<WidgetTexture>(
+                    |world, owner| Some(world.get::<Self>(owner)?.0),
+                )],
+            },
+            &mirui_schema::widget::DefaultStyle::Plain,
+        );
     }
 
     struct RetainedSource(Entity);
 
     impl crate::ecs::Component for RetainedSource {
-        const OUTPUT_DEPENDENCIES: &'static [OutputDependency] = &[
-            OutputDependency::current::<WidgetTexture>(|world, owner| {
-                Some(world.get::<Self>(owner)?.0)
-            }),
-            OutputDependency::previous::<WidgetTexture>(),
-        ];
+        const DECLARATION: crate::ecs::bundle::ComponentDeclaration = crate::ui::defaults::declare(
+            &crate::ui::defaults::Mount {
+                require: None,
+                outputs: &[
+                    OutputDependency::current::<WidgetTexture>(|world, owner| {
+                        Some(world.get::<Self>(owner)?.0)
+                    }),
+                    OutputDependency::previous::<WidgetTexture>(),
+                ],
+            },
+            &mirui_schema::widget::DefaultStyle::Plain,
+        );
     }
 
     struct OwnerHistory;
 
     impl crate::ecs::Component for OwnerHistory {
-        const OUTPUT_DEPENDENCIES: &'static [OutputDependency] =
-            &[OutputDependency::previous::<WidgetTexture>()];
+        const DECLARATION: crate::ecs::bundle::ComponentDeclaration = crate::ui::defaults::declare(
+            &crate::ui::defaults::Mount {
+                require: None,
+                outputs: &[OutputDependency::previous::<WidgetTexture>()],
+            },
+            &mirui_schema::widget::DefaultStyle::Plain,
+        );
     }
 
     struct OtherOwnerHistory;
 
     impl crate::ecs::Component for OtherOwnerHistory {
-        const OUTPUT_DEPENDENCIES: &'static [OutputDependency] =
-            &[OutputDependency::previous::<WidgetTexture>()];
+        const DECLARATION: crate::ecs::bundle::ComponentDeclaration = crate::ui::defaults::declare(
+            &crate::ui::defaults::Mount {
+                require: None,
+                outputs: &[OutputDependency::previous::<WidgetTexture>()],
+            },
+            &mirui_schema::widget::DefaultStyle::Plain,
+        );
     }
 
     fn registry<C: crate::ecs::Component>() -> ViewRegistry {
@@ -801,8 +828,14 @@ mod output_contracts {
             }
         }
         impl<const N: usize> crate::ecs::Component for Probe<N> {
-            const OUTPUT_DEPENDENCIES: &'static [OutputDependency] =
-                &[OutputDependency::current::<Self>(|_, _| None)];
+            const DECLARATION: crate::ecs::bundle::ComponentDeclaration =
+                crate::ui::defaults::declare(
+                    &crate::ui::defaults::Mount {
+                        require: None,
+                        outputs: &[OutputDependency::current::<Self>(|_, _| None)],
+                    },
+                    &mirui_schema::widget::DefaultStyle::Plain,
+                );
         }
         let mut world = World::default();
         world.insert_resource(Calls::default());

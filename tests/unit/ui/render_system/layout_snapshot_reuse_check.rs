@@ -8,7 +8,7 @@ use crate::ui::{Hidden, branch::CachedBranchVisibility};
 
 fn widget(world: &mut World, width: i32) -> Entity {
     let entity = world.spawn_empty();
-    world.insert(entity, Widget);
+    world.insert(entity, Widget::default());
     world.insert(
         entity,
         Style {
@@ -432,7 +432,7 @@ fn parked_nodes_release_removed_layout_components_and_restore_current_structure(
             if let Some(style) = style {
                 world.insert(target, style);
             } else {
-                world.insert(target, Widget);
+                world.insert(target, Widget::default());
             }
             world.get_mut::<Children>(hidden).unwrap().0.swap(0, 1);
             world.remove::<Hidden>(hidden);

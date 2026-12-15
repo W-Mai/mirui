@@ -145,7 +145,7 @@ mod tests {
     fn pre_render_lazy_spawns_rotary_after_root_set() {
         let mut app = make_app();
         let root = app.world.spawn_empty();
-        app.world.insert(root, crate::ui::Widget);
+        app.world.insert(root, crate::ui::Widget::default());
         app.world.insert(root, crate::ui::Style::default());
         app.world.insert_resource(WidgetRoot(root));
         app.add_plugin(InputFeedbackPlugin::new());
@@ -165,7 +165,7 @@ mod tests {
         // ESP rotary-only path leaks an unused entity into every frame.
         let mut app = make_app();
         let root = app.world.spawn_empty();
-        app.world.insert(root, crate::ui::Widget);
+        app.world.insert(root, crate::ui::Widget::default());
         app.world.insert(root, crate::ui::Style::default());
         app.world.insert_resource(WidgetRoot(root));
         app.add_plugin(InputFeedbackPlugin::new());

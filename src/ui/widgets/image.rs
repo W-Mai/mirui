@@ -184,16 +184,16 @@ impl Image {
     pub fn build(src: impl Into<ImageSource>) -> ImageBuilder {
         ImageBuilder {
             image: Image::new(src),
-            style: None,
+            style: (),
             properties: (),
             bindings: (),
         }
     }
 }
 
-pub struct ImageBuilder<P = (), B = ()> {
+pub struct ImageBuilder<P = (), B = (), S = ()> {
     image: Image,
-    style: Option<crate::ui::Style>,
+    style: S,
     properties: P,
     bindings: B,
 }
@@ -319,12 +319,7 @@ pub(crate) fn vector_transform(
     )
 }
 
-impl<P, B> ImageBuilder<P, B> {
-    pub fn style(mut self, style: crate::ui::Style) -> Self {
-        self.style = Some(style);
-        self
-    }
-
+impl<P, B, S> ImageBuilder<P, B, S> {
     pub fn composite(mut self, mode: CompositeMode) -> Self {
         self.image.composite = mode;
         self
@@ -351,20 +346,21 @@ impl<P, B> ImageBuilder<P, B> {
     }
 }
 
-crate::ui::recipe::widget_builder_bindings!(ImageBuilder, Image, image, style);
+crate::ui::recipe::widget_builder_bindings!(ImageBuilder, Image, data(image));
 
-impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::EntityEventBindings>
-    crate::ui::recipe::WidgetRecipe for ImageBuilder<P, B>
+impl<
+    P: crate::__macro_support::PropertyBindings,
+    B: crate::__macro_support::EntityEventBindings,
+    S: crate::__macro_support::PropertyBindings,
+> crate::ui::recipe::WidgetRecipe for ImageBuilder<P, B, S>
 {
-    type Properties = P;
+    type Properties = (S, P);
     type Events = B;
 
-    fn insert(self, world: &mut World, entity: Entity) -> (P, B) {
+    fn insert(self, world: &mut World, entity: Entity) -> ((S, P), B) {
         crate::ui::view::insert_component(world, entity, self.image);
-        if let Some(style) = self.style {
-            world.insert(entity, style);
-        }
-        (self.properties, self.bindings)
+
+        ((self.style, self.properties), self.bindings)
     }
 }
 
@@ -714,12 +710,8 @@ mod tests {
         app.add_resource(image_manager());
         let root = app.spawn_root().id();
         let (dsl, builder) = app.compose(root, |cx| {
-            let dsl = crate::ui! {
-                Image ("unused") [
-                    Image::new("blue"),
-                ]
-            };
-            let builder = cx.spawn((Image::build("unused"), Image::new("blue")));
+            let dsl = crate::ui! { Image ("blue") };
+            let builder = cx.spawn(Image::build("blue"));
             (dsl, builder)
         });
         for entity in [dsl, builder] {

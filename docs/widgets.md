@@ -6,6 +6,27 @@ Use `app.with_widget(custom::view())` to install a custom View or provide a repl
 
 For generic routes, [the navigation forms of `ui!`](./navigation.md) install the View for the route type. If you pass a raw `PageView<Route>` or `NavigationStack<Route>` to `cx.spawn`, register `app.with_widget(page_view::view::<Route>())` or `app.with_widget(navigation::view::<Route>())` first. Both modules live under `mirui::ui::widgets`.
 
+## Construction and default styles {#construction}
+
+Choose the common preset on the component that creates the node. The same declaration works when a generic function forwards a value to `cx.spawn`.
+
+```rust
+#[mirui::component(default_style = StylePreset::EXPAND)]
+#[derive(Default)]
+struct Meter {
+    #[property]
+    pub level: i32,
+}
+
+// Inside a composition
+let meter = cx.spawn(Meter { level: 7 });
+let panel = ui! { View(height: 24) [Meter { level: 7 }] };
+```
+
+The meter grows into the available space. The panel keeps its height because attaching data leaves the host's layout rule in place. The same applies to dependencies supplied by `#[component(requires(...))]`. A tuple can contain one builder and additional components. Without a builder, at most one direct component may declare a default style.
+
+Each direct attribute takes precedence over inline style, followed by classes and the construction defaults. An explicit zero counts. Use a single `.style(...)` for a preset or a tuple of presets. A whole `Style` supplies every ordinary style field, including values equal to their defaults. Dropping a class restores the next applicable value for each field.
+
 Every built-in widget uses semantic `ColorToken` defaults, supports reactive `${ ... }` attributes inside `ui!`, and composes cleanly inside flexbox containers.
 
 <MiruiSnippet recipe="controls-gallery" label="Button, Switch, Checkbox, Slider & ProgressBar" file="recipes.rs" height="230px">

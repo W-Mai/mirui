@@ -8,7 +8,7 @@ use crate::ui::{Children, Hidden, Parent, Style, Widget};
 
 fn spawn(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
     let e = world.spawn_empty();
-    world.insert(e, Widget);
+    world.insert(e, Widget::default());
     world.insert(e, style);
     if let Some(p) = parent {
         world.insert(e, Parent(p));

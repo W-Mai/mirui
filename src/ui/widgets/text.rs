@@ -885,16 +885,23 @@ pub struct TextBuilder<P = (), B = (), S = (), C = ()> {
     bindings: B,
 }
 
-impl<P, B, R, C> TextBuilder<P, B, R, C> {
-    pub fn style<S: crate::ui::style::StyleInput<Text>>(mut self, mut style: S) -> Self {
-        if S::COMPLETE {
-            self.explicit |= crate::ui::style::StyleField::PLAIN;
+impl<P, B, C> TextBuilder<P, B, (), C> {
+    /// Supply one complete style or a composition of style presets.
+    pub fn style<S: crate::ui::style::StyleInput<Text>>(
+        self,
+        style: S,
+    ) -> TextBuilder<P, B, impl crate::__macro_support::PropertyBindings, C> {
+        TextBuilder {
+            style_binding: crate::ui::recipe::Inline::<Text, _>::new(style),
+            text: self.text,
+            style: self.style,
+            path: self.path,
+            explicit: self.explicit,
+            classes: self.classes,
+            properties: self.properties,
+            bindings: self.bindings,
         }
-        self.explicit |= style.apply_widget(&mut self.text, 0);
-        self.explicit |= style.apply_style(self.style.get_or_insert_default(), 0);
-        self
     }
-
     /// Bind a style computed from reactive values.
     pub fn bind_style<S: crate::ui::style::StyleInput<Text>>(
         self,
@@ -911,9 +918,14 @@ impl<P, B, R, C> TextBuilder<P, B, R, C> {
             bindings: self.bindings,
         }
     }
-
+}
+impl<P, B, R, C> TextBuilder<P, B, R, C> {
     pub fn paragraph(mut self, paragraph: ParagraphStyle) -> Self {
         self.text.paragraph = paragraph;
+        assert!(
+            self.explicit & crate::ui::style::StyleField::paragraph.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= crate::ui::style::StyleField::paragraph.bit();
         self
     }
@@ -925,18 +937,30 @@ impl<P, B, R, C> TextBuilder<P, B, R, C> {
 
     pub fn font(mut self, token: impl Into<crate::render::font::FontToken>) -> Self {
         self.style.get_or_insert_default().set_font_token(token);
+        assert!(
+            self.explicit & crate::ui::style::StyleField::font_stack.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= crate::ui::style::StyleField::font_stack.bit();
         self
     }
 
     pub fn font_stack(mut self, stack: impl Into<crate::render::font::FontStack>) -> Self {
         self.style.get_or_insert_default().set_font_stack(stack);
+        assert!(
+            self.explicit & crate::ui::style::StyleField::font_stack.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= crate::ui::style::StyleField::font_stack.bit();
         self
     }
 
     pub fn font_size(mut self, size: impl Into<crate::ui::FontSize>) -> Self {
         self.style.get_or_insert_default().set_font_size(size);
+        assert!(
+            self.explicit & crate::ui::style::StyleField::font_size.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= crate::ui::style::StyleField::font_size.bit();
         self
     }
@@ -977,8 +1001,11 @@ impl<
 
     fn insert(mut self, world: &mut World, entity: Entity) -> ((C, S, P), B) {
         crate::ui::view::insert_component(world, entity, self.text);
+        if let Some(node) = world.get_mut::<crate::ui::Widget>(entity) {
+            node.claim(self.explicit);
+        }
         if let Some(style) = self.style {
-            world.insert(entity, style);
+            crate::ui::style::apply_direct(world, entity, style, self.explicit);
         }
         if let Some(path) = self.path {
             world.insert(entity, path);

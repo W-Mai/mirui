@@ -88,7 +88,14 @@ use alloc::vec::Vec;
 use crate::types::Fixed;
 use crate::ui::layout::LayoutStyle;
 
-pub struct Widget;
+/// Per-node construction defaults and field ownership.
+#[derive(Clone, Copy)]
+pub struct Widget {
+    pub(crate) rule: mirui_schema::widget::DefaultStyle,
+    direct: defaults::Fields,
+    inline: defaults::Fields,
+}
+pub(crate) mod defaults;
 
 impl crate::ecs::Component for Widget {}
 

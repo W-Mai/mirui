@@ -4075,36 +4075,6 @@ fn component_fragment(
             },
         ));
     }
-    // `impl Component`: its associated const, read from the native impl,
-    // so `apply_component_layout_defaults::<C>` lowers literally.
-    let self_ty: Type = syn::parse_quote!(#ident);
-    let self_tr = ty_ref(&self_ty)?;
-    let component_impl = fragment(
-        &format_ident!("__native_component_impl_{}", ident),
-        &syn::Generics::default(),
-        quote!(#p::ImplDesc),
-        quote!(#p::ImplDesc {
-            self_ty: #self_tr,
-            trait_name: Some("Component"),
-            consts: &[#p::ConstDesc {
-                name: "DEFAULT_GREEDY_VIEWPORT",
-                ty: #p::TyRef::Bool,
-                is_static: false,
-            }],
-            fns: &[],
-        }),
-        vec![(
-            format_ident!("__const_DEFAULT_GREEDY_VIEWPORT"),
-            quote! {
-                #p::__check_slots!(__A, __args => 0, __out => 1);
-                <bool as #p::ApiValue>::write::<__A>(
-                    <#ident as ::mirui::ecs::Component>::DEFAULT_GREEDY_VIEWPORT,
-                    __cx,
-                    __out,
-                )
-            },
-        )],
-    );
     let marker = format_ident!("__native_component_{}", ident);
     let fragment = fragment_with(
         &marker,
@@ -4122,7 +4092,7 @@ fn component_fragment(
         thunks,
         extra,
     );
-    Ok(quote!(#fragment #component_impl))
+    Ok(fragment)
 }
 
 // ---------------------------------------------------------------------------
@@ -4247,9 +4217,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                 .collect()
         };
         let types = markers("types", "type")?;
-        // A described component's `impl Component` follows the listed impls.
-        let mut impls = markers("impls", "impl")?;
-        impls.extend(markers("components", "component_impl")?);
+        let impls = markers("impls", "impl")?;
         let derived = markers("types", "derived")?;
         let mut modules = markers("fns", "fn")?;
         modules.extend(markers("consts", "const")?);

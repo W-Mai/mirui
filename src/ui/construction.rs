@@ -14,7 +14,7 @@ pub struct ComponentRequirements<'w> {
 
 impl ComponentRequirements<'_> {
     pub(crate) fn resolve<C: Component>(world: &mut World, entity: Entity) {
-        if let Some(require) = C::REQUIREMENTS
+        if let Some(require) = super::defaults::requirements::<C>()
             && world.is_alive(entity)
         {
             require(&mut ComponentRequirements { world, entity });
@@ -51,7 +51,7 @@ impl<C: Component> CompleteComponent for core::marker::PhantomData<fn() -> C> {
     }
 
     fn __mirui_defer(self, world: &mut World, entity: Entity) {
-        if C::REQUIREMENTS.is_some() && world.is_alive(entity) {
+        if super::defaults::requirements::<C>().is_some() && world.is_alive(entity) {
             super::widget_steps::defer(world, entity, ComponentRequirements::resolve::<C>);
         }
     }
@@ -451,7 +451,7 @@ pub(crate) fn spawn_widget(world: &mut World) -> Entity {
 }
 
 fn initialize_widget(world: &mut World, entity: Entity) {
-    world.insert(entity, Widget);
+    world.insert(entity, Widget::default());
     world.insert(entity, Style::default());
     world.insert(entity, Children(alloc::vec::Vec::new()));
 }

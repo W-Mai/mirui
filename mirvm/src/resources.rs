@@ -44,7 +44,7 @@ use mirui::ui::layout::Padding;
 use mirui::ui::theme::ThemedColor;
 use mirui::ui::widgets::Text;
 use mirui::ui::{FontSize, Style, UiScope, despawn_subtree};
-use mirui_schema::widget::DefaultDirection;
+use mirui_schema::widget::DefaultStyle;
 
 use crate::error::VmError;
 use crate::format::{CapabilityMask, ExportKind, ModuleView, VerifyLimits, verify_module};
@@ -1828,28 +1828,21 @@ fn spawn_error_frame(world: &mut World, parent: Entity, target: &str, reason: &s
         target: "mirvm::mount",
         "mirvm::mount({target}) failed: {reason}"
     );
-    let frame = spawn_widget_entity(
-        world,
-        parent,
-        DefaultDirection::Column,
-        false,
-        false,
-        |w, e| {
-            if let Some(style) = w.get_mut::<Style>(e) {
-                style.bg_color = Some(ThemedColor::Raw(Color::rgba(28, 12, 18, 245)));
-                style.border_color = Some(ThemedColor::Raw(Color::rgb(235, 76, 94)));
-                style.border_width = Fixed::from_int(2);
-                style.border_radius = Fixed::from_int(6);
-                style.layout.padding = Padding::hv_px(12, 8);
-                style.layout.row_gap = Dimension::px(4);
-                style.layout.column_gap = Dimension::px(4);
-                style.layout.min_width = Dimension::px(140);
-                style.layout.min_height = Dimension::px(42);
-            }
-        },
-    );
+    let frame = spawn_widget_entity(world, parent, DefaultStyle::Column, |w, e| {
+        if let Some(style) = w.get_mut::<Style>(e) {
+            style.bg_color = Some(ThemedColor::Raw(Color::rgba(28, 12, 18, 245)));
+            style.border_color = Some(ThemedColor::Raw(Color::rgb(235, 76, 94)));
+            style.border_width = Fixed::from_int(2);
+            style.border_radius = Fixed::from_int(6);
+            style.layout.padding = Padding::hv_px(12, 8);
+            style.layout.row_gap = Dimension::px(4);
+            style.layout.column_gap = Dimension::px(4);
+            style.layout.min_width = Dimension::px(140);
+            style.layout.min_height = Dimension::px(42);
+        }
+    });
     // Header line: high-contrast fault tag (readable over dark crimson on both light & dark themes)
-    spawn_widget_entity(world, frame, DefaultDirection::Row, false, false, |w, e| {
+    spawn_widget_entity(world, frame, DefaultStyle::Plain, |w, e| {
         w.insert(e, Text::new(String::from("[MRVM // MOUNT FAULT]")));
         if let Some(style) = w.get_mut::<Style>(e) {
             style.text_color = Some(ThemedColor::Raw(Color::rgb(255, 114, 128)));
@@ -1857,7 +1850,7 @@ fn spawn_error_frame(world: &mut World, parent: Entity, target: &str, reason: &s
         }
     });
     // Target + error detail line: explicit high-contrast light ink so light theme OnSurface never turns dark-on-dark
-    spawn_widget_entity(world, frame, DefaultDirection::Row, false, false, |w, e| {
+    spawn_widget_entity(world, frame, DefaultStyle::Plain, |w, e| {
         w.insert(e, Text::new(format!("{target} :: {reason}")));
         if let Some(style) = w.get_mut::<Style>(e) {
             style.text_color = Some(ThemedColor::Raw(Color::rgb(245, 232, 236)));
@@ -1868,19 +1861,12 @@ fn spawn_error_frame(world: &mut World, parent: Entity, target: &str, reason: &s
 }
 
 fn spawn_async_placeholder(world: &mut World, parent: Entity) -> Entity {
-    spawn_widget_entity(
-        world,
-        parent,
-        DefaultDirection::Column,
-        false,
-        false,
-        |w, e| {
-            if let Some(style) = w.get_mut::<Style>(e) {
-                style.layout.width = Dimension::ZERO;
-                style.layout.height = Dimension::ZERO;
-            }
-        },
-    )
+    spawn_widget_entity(world, parent, DefaultStyle::Column, |w, e| {
+        if let Some(style) = w.get_mut::<Style>(e) {
+            style.layout.width = Dimension::ZERO;
+            style.layout.height = Dimension::ZERO;
+        }
+    })
 }
 
 fn try_mount_target(

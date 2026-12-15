@@ -354,6 +354,7 @@ pub fn check_crate_with_file_check<E>(
             erased_args: Vec::new(),
             dynamic_models: BTreeSet::new(),
             requirements: BTreeMap::new(),
+            component_styles: BTreeMap::new(),
             constraints: BTreeMap::new(),
         };
         cx.collect_impls();
@@ -432,6 +433,7 @@ pub(crate) struct Cx<'a> {
     /// `ModelList<M>` or owned children of one).
     dynamic_models: BTreeSet<DefId>,
     /// Direct dependencies in declaration scope, keyed by the source struct.
+    component_styles: BTreeMap<DefId, mirui_schema::widget::DefaultStyle>,
     requirements: BTreeMap<DefId, Vec<(crate::thir::CompRef, Span)>>,
     constraints: BTreeMap<DefId, std::rc::Rc<[crate::component::constraint::Member]>>,
 }

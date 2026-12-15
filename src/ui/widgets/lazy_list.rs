@@ -23,7 +23,6 @@ pub use items::ListItems;
 /// `item_extent` is the cell size along `ScrollConfig.direction` (vertical by default). Supply one `on CreateCell` callback and bind cell properties to `event.item.index()`.
 #[mirui::native(component)]
 #[crate::component(requires(ScrollConfig, CellPool))]
-#[greedy_viewport]
 #[derive(Clone)]
 pub struct LazyList {
     pub items: ListItems,

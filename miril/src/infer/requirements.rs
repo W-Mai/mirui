@@ -54,13 +54,20 @@ impl Cx<'_> {
             }) else {
                 continue;
             };
-            let types = match crate::component::requirements(
+            let types = match crate::component::options(
                 crate::module::attribute_arguments(attr),
                 &s.ident,
                 &s.generics,
             ) {
-                Ok(types) if types.is_empty() => continue,
-                Ok(types) => types,
+                Ok(o) => {
+                    if let Some(rule) = o.default_style {
+                        self.component_styles.insert(id, rule);
+                    }
+                    if o.required.is_empty() {
+                        continue;
+                    }
+                    o.required
+                }
                 Err(err) => {
                     self.error(
                         codes::UNSUPPORTED_ITEM,

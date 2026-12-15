@@ -18,7 +18,6 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     {
         return Ok(widget);
     }
-    let greedy_viewport = take_greedy_viewport(&mut item)?;
     let dependencies = lower_output_dependencies(&mut item)?;
     let mut properties = Vec::new();
     let mut members = Vec::new();
@@ -141,7 +140,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
         Item::Enum(item) => &mut item.attrs,
         _ => unreachable!("component shape was checked"),
     };
-    let required = miril::component::requirements(attr, &name, &generics)?;
+    let options = miril::component::options(attr, &name, &generics)?;
     let conditional = cfg_attrs(attrs);
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let property_impl = (!properties.is_empty()).then(|| {
@@ -158,8 +157,8 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
         &name,
         &generics,
         &dependencies,
-        greedy_viewport,
-        &required,
+        options.default_style,
+        &options.required,
         !members.is_empty(),
     );
     let clone_impl = clone_impl.map(|clone_impl| quote!(#(#conditional)* #clone_impl));
@@ -655,42 +654,11 @@ fn push_where_predicate_once(generics: &mut Generics, predicate: syn::WherePredi
     generics.make_where_clause().predicates.push(predicate);
 }
 
-fn take_greedy_viewport(item: &mut Item) -> syn::Result<bool> {
-    let attrs = match item {
-        Item::Struct(item) => &mut item.attrs,
-        Item::Enum(item) => &mut item.attrs,
-        _ => return Ok(false),
-    };
-    let mut found = false;
-    let mut index = 0;
-    while index < attrs.len() {
-        if attrs[index].path().is_ident("greedy_viewport") {
-            let attr = attrs.remove(index);
-            if !matches!(attr.meta, Meta::Path(_)) {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "`#[greedy_viewport]` does not accept arguments",
-                ));
-            }
-            if found {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "duplicate `#[greedy_viewport]` attribute",
-                ));
-            }
-            found = true;
-        } else {
-            index += 1;
-        }
-    }
-    Ok(found)
-}
-
 fn marker_impl(
     name: &syn::Ident,
     generics: &syn::Generics,
     dependencies: &[TokenStream],
-    greedy_viewport: bool,
+    default_style: Option<mirui_schema::widget::DefaultStyle>,
     required: &[Type],
     constrained: bool,
 ) -> TokenStream {
@@ -701,12 +669,16 @@ fn marker_impl(
         .predicates
         .push(syn::parse_quote!(#name #type_generics: 'static));
     let (impl_generics, _, where_clause) = component_generics.split_for_impl();
-    let requirements = (constrained || !required.is_empty()).then(|| {
+    let requirements = if constrained || !required.is_empty() {
         let initialize = constrained.then(|| quote!(__requirements.constrain::<Self>();));
         // Rust resolves type aliases and qualified paths. For generic
         // parameters the equality may only become known at instantiation.
-        let check = if required.is_empty() {TokenStream::new()} else if generics.params.is_empty() {
-            let declarations = required.iter().map(|ty| quote_spanned!(ty.span()=> impl DistinctRequirement for #ty {}));
+        let check = if required.is_empty() {
+            TokenStream::new()
+        } else if generics.params.is_empty() {
+            let declarations = required
+                .iter()
+                .map(|ty| quote_spanned!(ty.span()=> impl DistinctRequirement for #ty {}));
             quote! {
                 #[allow(dead_code)]
                 trait DistinctRequirement {}
@@ -726,23 +698,31 @@ fn marker_impl(
         let ensure = required.iter().map(|ty| {
             quote_spanned! {ty.span()=> __requirements.ensure::<#ty>(); }
         });
-        quote! {
-            const REQUIREMENTS: ::core::option::Option<fn(&mut ::mirui::__macro_support::ComponentRequirements<'_>)> =
-                ::core::option::Option::Some(|__requirements| { #check #(#ensure)* #initialize });
-        }
-    });
-    let greedy = greedy_viewport.then(|| {
-        quote! {
-            const DEFAULT_GREEDY_VIEWPORT: bool = true;
-        }
-    });
+        quote!(Some(|__requirements| { #check #(#ensure)* #initialize }))
+    } else {
+        quote!(None)
+    };
+    let custom = default_style.map_or_else(
+        || quote!(None),
+        |rule| {
+            let id = quote::format_ident!("{}", format!("{rule:?}"));
+            quote!(Some(::mirui::__macro_support::DefaultStyle::#id))
+        },
+    );
     quote! {
+        impl #impl_generics #name #type_generics #where_clause {
+            #[doc(hidden)]
+            pub const __MIRUI_DEFAULT_STYLE: ::mirui::__macro_support::DefaultStyle = {
+                #[allow(unused_imports)]
+                use ::mirui::__macro_support::Unlisted as _;
+                ::mirui::__macro_support::select(::mirui::__macro_support::Selector::<Self>::BUILTIN,#custom)
+            };
+        }
         impl #impl_generics ::mirui::ecs::Component for #name #type_generics #where_clause {
-            const OUTPUT_DEPENDENCIES: &'static [::mirui::ui::outputs::OutputDependency] = &[
-                #(#dependencies),*
-            ];
-            #greedy
-            #requirements
+            const DECLARATION: ::mirui::ecs::bundle::ComponentDeclaration = ::mirui::__macro_support::declare(
+                &::mirui::__macro_support::Mount{require:#requirements,outputs:&[#(#dependencies),*]},
+                &Self::__MIRUI_DEFAULT_STYLE
+            );
         }
     }
 }

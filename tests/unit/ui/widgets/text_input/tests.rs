@@ -345,7 +345,7 @@ fn caret_hit_reuses_painted_positions_and_rejects_stale_layouts() {
     assert_eq!(hit(&mut world, entity, Point::new(9, 5)), 2);
     assert_eq!(hit(&mut world, entity, Point::new(-20, 5)), 0);
 
-    let parent = world.spawn(crate::ui::Widget);
+    let parent = world.spawn(crate::ui::Widget::default());
     world.insert(parent, ComputedRect(Rect::new(0, 0, 100, 100)));
     world.insert(
         parent,
@@ -920,7 +920,7 @@ fn typed_paint_prepares_optional_dependencies_and_preserves_early_returns_withou
     assert_eq!(descriptor.name(), "TextInput");
     assert_eq!(descriptor.priority(), Some(70));
     assert!(descriptor.auto_attach().is_none());
-    assert!(<TextInput as crate::ecs::Component>::REQUIREMENTS.is_some());
+    assert!(crate::__macro_support::requirements::<TextInput>().is_some());
     assert!(descriptor.inputs().is_none());
     let mut systems = 0;
     let descriptor = descriptor.install(|_| systems += 1);

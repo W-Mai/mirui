@@ -311,7 +311,7 @@ mod tests {
 
     fn widget(world: &mut World, width: i32, height: i32) -> Entity {
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(
             entity,
             Style {

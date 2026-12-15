@@ -21,42 +21,14 @@ fn spawn(
     id: WidgetId,
     init: impl FnOnce(&mut World, Entity),
 ) -> Entity {
-    use crate::types::{Dimension, Fixed};
-    use crate::ui::layout::FlexDirection;
-    use crate::ui::{Children, Parent, Style, Widget};
-    use mirui_schema::widget::DefaultDirection;
-
-    let desc = widget_by_id(id);
-    let entity = world.spawn_empty();
-    world.insert(entity, Widget);
-    world.insert(entity, Children(alloc::vec::Vec::new()));
-    let mut style = Style::default();
-    if let Some(desc) = desc {
-        style.layout.direction = match desc.default_direction {
-            DefaultDirection::Row => FlexDirection::Row,
-            DefaultDirection::Column => FlexDirection::Column,
-            DefaultDirection::Stack => FlexDirection::Stack,
-        };
-        if desc.greedy_viewport {
-            style.layout.grow = Fixed::ONE;
-            style.layout.min_width = Dimension::ZERO;
-            style.layout.min_height = Dimension::ZERO;
-        }
-        style.clip_children = desc.clips_children;
-    }
-    world.insert(entity, style);
-    if desc.is_some_and(|d| d.scroll_container) {
+    let desc = widget_by_id(id).expect("built-in widget declaration");
+    let entity = crate::ui::construction::spawn_widget(world);
+    if desc.scroll_container {
         crate::ui::construction::init_scroll_container(world, entity);
     }
     init(world, entity);
-    world.insert(entity, Parent(parent));
-    if let Some(children) = world.get_mut::<Children>(parent) {
-        children.0.push(entity);
-    } else {
-        world.insert(parent, Children(alloc::vec![entity]));
-    }
-    crate::ui::sibling_order::rank_attached_child(world, parent, entity);
-    crate::ui::attach_handlers_for(world, entity);
+    crate::ui::defaults::initialize(world, entity, desc.default_style, 0, 0, false);
+    crate::ui::construction::finish_widget_static(world, parent, entity);
     entity
 }
 

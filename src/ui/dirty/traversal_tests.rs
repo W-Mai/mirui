@@ -70,7 +70,7 @@ fn cached_branches_reserve_geometry_components_without_creating_placeholders() {
     world.insert(first, Children(vec![first_child]));
     world.insert(second, Children(vec![second_child]));
     for entity in [first, first_child, second, second_child] {
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, Style::default());
     }
     let branches = [vec![first], vec![second]];

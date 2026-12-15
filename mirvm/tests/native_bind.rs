@@ -300,9 +300,7 @@ mod ext_a {
         pub shape: Shape,
     }
 
-    impl Component for Speed {
-        const DEFAULT_GREEDY_VIEWPORT: bool = true;
-    }
+    impl Component for Speed {}
 
     /// Not `Clone`: by-value arguments move it out of its handle.
     #[native(namespace = "ext_a", opaque(owned))]
@@ -2678,8 +2676,8 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
     for schema in BUILTIN_WIDGETS {
         let w = r.find_widget("mirui", schema.name).unwrap();
         assert_eq!(w.item.primary_prop, schema.primary_attr, "{}", schema.name);
-        assert_eq!(w.item.default_direction, schema.default_direction);
-        assert_eq!(w.item.greedy_viewport, schema.greedy_viewport);
+        assert_eq!(w.item.default_direction, schema.default_style.direction());
+        assert_eq!(w.item.greedy_viewport, schema.default_style.expands());
         let mut world = World::new();
         let parent = world.spawn_empty();
         let mut out = [Val::UNIT];
@@ -2691,15 +2689,13 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
         )
         .unwrap();
         let dynamic = out[0].as_entity().unwrap();
-        let native = mirvm::linker::spawn_widget_entity(
-            &mut world,
-            parent,
-            schema.default_direction,
-            schema.greedy_viewport,
-            schema.clips_children,
-            |w, e| {
+        let native =
+            mirvm::linker::spawn_widget_entity(&mut world, parent, schema.default_style, |w, e| {
                 if schema.scroll_container {
                     mirui::__macro_support::init_scroll_container(w, e);
+                }
+                if schema.id == WidgetId::Button {
+                    w.insert(e, mirui::ui::widgets::Button::default());
                 }
                 if matches!(
                     schema.id,
@@ -2711,8 +2707,7 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
                 ) {
                     w.insert(e, mirui::ui::HitTarget);
                 }
-            },
-        );
+            });
         let style = |e| format!("{:?}", world.get::<mirui::ui::Style>(e).unwrap());
         assert_eq!(style(dynamic), style(native), "{}", schema.name);
         assert_eq!(
@@ -4418,16 +4413,14 @@ fn paired_transform_props_apply_like_native() {
 /// layout marks, class installation and the preset applications.
 #[test]
 fn construction_callables_run_like_native() {
-    use mirui::api::ApiValue;
     use mirui::prelude::*;
-    use mirui::ui::layout::FlexDirection;
+
     use mirui::ui::style::{
-        ButtonStyleFields, StyleDefaults, StyleFields, StylePreset, apply_greedy_viewport_defaults,
-        apply_preset, install_classes, mark_button_layout,
+        ButtonStyleFields, StyleFields, StylePreset, apply_preset, initialize_style,
+        install_classes,
     };
     use mirui::ui::widgets::{Button, ParagraphStyle, Text};
     use mirui::ui::{ClassList, Style};
-    use mirvm::native::VmAbi;
 
     let r = registry();
     let ns = "mirui";
@@ -4435,10 +4428,7 @@ fn construction_callables_run_like_native() {
         let entry = r.find_fn(ns, path).unwrap_or_else(|| panic!("{path}"));
         link(&r, ns, entry.id.unwrap())
     };
-    let defaults = StyleDefaults {
-        direction: FlexDirection::Column,
-        clip_children: true,
-    };
+
     let common = StylePreset::FILL;
     let text = StylePreset::<Text>::from_text(StyleFields::EMPTY, ParagraphStyle::label());
     let button = StylePreset::<Button>::from_button(
@@ -4464,9 +4454,23 @@ fn construction_callables_run_like_native() {
     {
         let w = &mut app.world;
         mirui::__macro_support::init_scroll_container(w, native[0]);
-        apply_greedy_viewport_defaults(w, native[0], explicit);
-        mark_button_layout(w, native[2], explicit);
-        install_classes(w, native[0], "card", explicit, defaults);
+        initialize_style(
+            w,
+            native[0],
+            mirui_schema::widget::DefaultStyle::Scroll as u8,
+            explicit,
+            explicit,
+            false,
+        );
+        initialize_style(
+            w,
+            native[2],
+            mirui_schema::widget::DefaultStyle::Button as u8,
+            explicit,
+            explicit,
+            false,
+        );
+        install_classes(w, native[0], "card", explicit);
     }
     let native_applied = [
         apply_preset::<(), _>(&mut app.world, native[0], common.clone(), explicit),
@@ -4492,29 +4496,33 @@ fn construction_callables_run_like_native() {
         vec![e[0]],
         0,
     );
-    run(
-        &mut cx,
-        "ui::style::apply_greedy_viewport_defaults",
-        [&[e[0]][..], &bits].concat(),
-        0,
-    );
-    run(
-        &mut cx,
-        "ui::style::mark_button_layout",
-        [&[e[2]][..], &bits].concat(),
-        0,
-    );
+    for (node, rule) in [
+        (e[0], mirui_schema::widget::DefaultStyle::Scroll),
+        (e[2], mirui_schema::widget::DefaultStyle::Button),
+    ] {
+        run(
+            &mut cx,
+            "ui::style::initialize_style",
+            [
+                &[node, Val::u32(rule as u32)][..],
+                &bits,
+                &bits,
+                &[Val::bool(false)],
+            ]
+            .concat(),
+            0,
+        );
+    }
     let classes = cx
         .handles()
         .unwrap()
         .put(std::rc::Rc::new(ClassList::from(String::from("card"))))
         .unwrap();
-    let mut base = vec![Val::UNIT; <StyleDefaults as mirui::api::ApiType>::SLOTS];
-    defaults.write::<VmAbi>(&mut cx, &mut base).unwrap();
+
     run(
         &mut cx,
         "ui::style::install_classes",
-        [&[e[0], classes][..], &bits, &base].concat(),
+        [&[e[0], classes][..], &bits].concat(),
         0,
     );
     let mut dynamic_applied = Vec::new();
@@ -4565,12 +4573,10 @@ fn construction_callables_run_like_native() {
 /// list and bounded text.
 #[test]
 fn binding_callables_run_like_native() {
-    use mirui::api::ApiValue;
     use mirui::prelude::*;
-    use mirui::ui::layout::FlexDirection;
+
     use mirui::ui::style::{
-        ButtonStyleFields, StyleDefaults, StyleFields, StylePreset, apply_style_binding,
-        install_classes,
+        ButtonStyleFields, StyleFields, StylePreset, apply_style_binding, install_classes,
     };
     use mirui::ui::widgets::{Button, ParagraphStyle, Text};
     use mirui::ui::{ClassList, Style};
@@ -4582,10 +4588,7 @@ fn binding_callables_run_like_native() {
         let entry = r.find_fn(ns, path).unwrap_or_else(|| panic!("{path}"));
         link(&r, ns, entry.id.unwrap())
     };
-    let defaults = StyleDefaults {
-        direction: FlexDirection::Column,
-        clip_children: true,
-    };
+
     let commons = [StylePreset::FILL, StylePreset::default()];
     let text = StylePreset::<Text>::from_text(StyleFields::EMPTY, ParagraphStyle::label());
     let button = StylePreset::<Button>::from_button(
@@ -4606,7 +4609,7 @@ fn binding_callables_run_like_native() {
         world.insert(a, Text::new_bounded(8).unwrap());
         world.insert(b, Text::new("x"));
         world.insert(c, Button::default());
-        install_classes(world, a, "card", explicit, defaults);
+        install_classes(world, a, "card", explicit);
         [a, b, c]
     };
     let native = widgets(&mut app.world);
@@ -4623,7 +4626,6 @@ fn binding_callables_run_like_native() {
                 native[0],
                 preset.clone(),
                 explicit,
-                defaults,
                 applied,
                 i == 0,
             );
@@ -4634,7 +4636,6 @@ fn binding_callables_run_like_native() {
             native[1],
             text.clone(),
             explicit,
-            defaults,
             0,
             true,
         ));
@@ -4643,7 +4644,6 @@ fn binding_callables_run_like_native() {
             native[2],
             button.clone(),
             explicit,
-            defaults,
             0,
             true,
         ));
@@ -4668,8 +4668,7 @@ fn binding_callables_run_like_native() {
             .unwrap_or_else(|e| panic!("{path}: {e:?}"));
         o
     };
-    let mut base = vec![Val::UNIT; <StyleDefaults as mirui::api::ApiType>::SLOTS];
-    defaults.write::<VmAbi>(&mut cx, &mut base).unwrap();
+
     let mut dynamic_applied = Vec::new();
     let mut style = |cx: &mut NativeCx,
                      path: &str,
@@ -4681,7 +4680,6 @@ fn binding_callables_run_like_native() {
         let args = [
             &[entity, handle][..],
             &bits(explicit),
-            &base,
             &bits(applied),
             &[Val::bool(initial)],
         ]
@@ -4753,35 +4751,6 @@ fn binding_callables_run_like_native() {
     for i in 0..3 {
         assert_eq!(show(dynamic[i]), show(native[i]), "widget {i}");
     }
-}
-
-/// A described component's `impl Component` carries the native
-/// `DEFAULT_GREEDY_VIEWPORT`, which `apply_component_layout_defaults`
-/// branches on.
-#[test]
-fn components_describe_their_greedy_viewport_const() {
-    use mirui::api::ApiType;
-    use mirui::ecs::Component;
-    use mirui::ui::id::NamedId;
-
-    let r = registry();
-    let read = |ty: mirui::api::TyRef| {
-        let entry = r
-            .find_const_of(&ty, "DEFAULT_GREEDY_VIEWPORT")
-            .unwrap_or_else(|| panic!("{ty:?}"));
-        let out = call(&r, link(&r, entry.namespace, entry.id.unwrap()), &[], 1);
-        out[0].as_bool().unwrap()
-    };
-    assert!(read(<ext_a::Speed as ApiType>::TY));
-    assert_eq!(
-        read(<ext_a::Speed as ApiType>::TY),
-        <ext_a::Speed as Component>::DEFAULT_GREEDY_VIEWPORT
-    );
-    assert!(!read(<NamedId as ApiType>::TY));
-    assert_eq!(
-        read(<NamedId as ApiType>::TY),
-        <NamedId as Component>::DEFAULT_GREEDY_VIEWPORT
-    );
 }
 
 /// A method receiver of an opaque type is borrowed where it lives: in its
@@ -5505,7 +5474,7 @@ fn input_fallback_and_layout_notification_events_bind_like_native() {
 
     let mut app = App::headless(64, 48);
     let target = app.world.spawn_empty();
-    app.world.insert(target, Widget);
+    app.world.insert(target, Widget::default());
 
     let log = Rc::new(RefCell::new(Vec::<String>::new()));
     let make_handler = |tag: &'static str, consume: bool| {

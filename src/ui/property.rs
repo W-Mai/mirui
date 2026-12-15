@@ -269,7 +269,12 @@ pub fn apply_to_world<P: Property>(
     entity: Entity,
     value: P::Value,
 ) -> PropertyChange {
+    let fields = super::style::StyleField::property::<P>();
+    super::defaults::claim_fields(world, entity, fields);
     let change = P::apply(world, entity, value);
+    if fields & super::style::StyleField::height.bit() != 0 {
+        super::style::binding::refresh_button(world, entity, false);
+    }
     invalidate_for_change(world, entity, change);
     change
 }
@@ -330,7 +335,7 @@ pub mod prop {
         type Value = crate::ui::ClassList;
 
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            crate::ui::style::replace_classes(world, entity, value);
+            crate::ui::style::set_or_replace_classes(world, entity, value);
             // Reconciliation publishes the actual layout and paint changes.
             PropertyChange::Unchanged
         }
@@ -649,6 +654,9 @@ pub mod prop {
                     target,
                     initial,
                 );
+                if matches!(AnimSlot::$slot, AnimSlot::Height) {
+                    crate::ui::style::binding::refresh_button(world, entity, initial);
+                }
             }
         };
     }
@@ -2139,7 +2147,7 @@ mod tests {
 
         let mut world = World::new();
         let node = world.spawn_empty();
-        world.insert(node, Widget);
+        world.insert(node, Widget::default());
         let position = ScrollOffset {
             x: -Fixed::ONE / 4,
             y: Fixed::from_int(80) + Fixed::ONE / 2,
@@ -2180,7 +2188,7 @@ mod tests {
     fn transform_property_records_subtree_motion_without_invalidating_local_content() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         let child = world.spawn_empty();
         world.insert(entity, Children(alloc::vec![child]));
         world.insert(child, Parent(entity));
@@ -2227,7 +2235,7 @@ mod tests {
     fn render_key_invalidates_visuals_only_when_it_changes() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
 
         assert_eq!(
             apply_to_world::<prop::RenderKey>(&mut world, entity, 7),
@@ -2248,7 +2256,7 @@ mod tests {
     fn deferred_property_uses_the_same_change_classification() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         let mut queue = crate::ecs::commands::CommandQueue::default();
 
         let mut batch = queue.begin();
@@ -2278,7 +2286,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(PathStore::new(1).unwrap());
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         let path = world
             .resource_mut::<PathStore>()
             .unwrap()
@@ -2307,7 +2315,7 @@ mod tests {
     fn typed_property_updates_share_widget_mut() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, crate::ui::Style::default());
 
         world
@@ -2327,12 +2335,12 @@ mod tests {
     fn reactive_projection_properties_update_semantic_widgets() {
         let mut world = World::new();
         let parent = world.spawn_empty();
-        world.insert(parent, Widget);
+        world.insert(parent, Widget::default());
         let visible = world.spawn_empty();
-        world.insert(visible, Widget);
+        world.insert(visible, Widget::default());
         world.insert(visible, Parent(parent));
         let child = world.spawn_empty();
-        world.insert(child, Widget);
+        world.insert(child, Widget::default());
         world.insert(child, Dirty);
         world.insert(child, VisualDirty::New);
         world.insert(visible, Children(alloc::vec![child]));
@@ -2354,7 +2362,7 @@ mod tests {
         assert!(world.has::<Dirty>(child));
 
         let progress = world.spawn_empty();
-        world.insert(progress, Widget);
+        world.insert(progress, Widget::default());
         world.insert(progress, ProgressBar::new());
         assert_eq!(
             apply_to_world::<prop::ProgressValue>(&mut world, progress, Fixed::from_ratio(1, 2)),
@@ -2393,7 +2401,7 @@ mod tests {
     fn slider_projection_clamps_and_skips_unchanged_values() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, Slider::new(Fixed::ZERO, Fixed::from_int(10)));
 
         assert_eq!(
@@ -2416,7 +2424,7 @@ mod tests {
     fn unchanged_plain_text_does_not_invalidate_layout() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, Text::from("ready"));
 
         assert_eq!(
@@ -2436,7 +2444,7 @@ mod tests {
     fn switch_projection_animates_external_changes_without_restarting() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, Switch::new());
         world.insert(entity, crate::ui::ComputedRect(Rect::new(0, 0, 54, 24)));
 
@@ -2461,7 +2469,7 @@ mod tests {
     fn checkbox_projection_updates_without_user_event() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, Checkbox::new());
         assert_eq!(
             apply_to_world::<prop::CheckboxChecked>(&mut world, entity, true),
@@ -2631,7 +2639,7 @@ mod tests {
     fn unchanged_layout_property_does_not_invalidate_widget() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, crate::ui::Style::default());
 
         apply_to_world::<prop::Width>(&mut world, entity, Dimension::Auto);
@@ -2648,7 +2656,7 @@ mod tests {
 
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         let kind = TypeId::of::<WidgetTransform>();
         world.watch_component_lifetime(kind);
         world.watch_component_type(kind);
@@ -2695,7 +2703,7 @@ mod tests {
     fn style_properties_publish_precise_change_kind() {
         let mut world = World::new();
         let entity = world.spawn_empty();
-        world.insert(entity, Widget);
+        world.insert(entity, Widget::default());
         world.insert(entity, crate::ui::Style::default());
         world.watch_component_type(TypeId::of::<crate::ui::Style>());
         world.drain_component_changes(|_, _| {});

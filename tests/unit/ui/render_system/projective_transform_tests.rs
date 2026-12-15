@@ -176,7 +176,7 @@ fn projective_scope_forwards_text_run_identity() {
 fn projective_widget_keeps_the_leaf_unprojected() {
     let mut app = crate::app::App::headless(32, 24);
     let root = app.world.spawn_empty();
-    app.world.insert(root, Widget);
+    app.world.insert(root, Widget::default());
     app.world.insert(
         root,
         Style {
@@ -209,7 +209,7 @@ fn projective_widget_keeps_the_leaf_unprojected() {
 fn projective_widget_failure_reaches_render_caller() {
     let mut app = crate::app::App::headless(32, 24);
     let root = app.world.spawn_empty();
-    app.world.insert(root, Widget);
+    app.world.insert(root, Widget::default());
     app.world.insert(
         root,
         Style {
@@ -249,7 +249,7 @@ fn projective_widget_failure_reaches_render_caller() {
 fn affine_widget_failure_reaches_render_caller() {
     let mut app = crate::app::App::headless(32, 24);
     let root = app.world.spawn_empty();
-    app.world.insert(root, Widget);
+    app.world.insert(root, Widget::default());
     app.world.insert(
         root,
         Style {

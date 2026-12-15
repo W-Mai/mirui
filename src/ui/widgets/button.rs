@@ -1,10 +1,12 @@
 use crate::ecs::{Entity, World};
 use crate::render::command::DrawCommand;
 use crate::types::Dimension;
+#[cfg(test)]
+use crate::ui::Style;
 use crate::ui::layout::{AlignItems, JustifyContent, LayoutStyle, Padding};
-use crate::ui::style::{ExplicitButtonLayout, StyleField, StyleInput, mark_button_layout};
+use crate::ui::style::{StyleField, StyleInput};
 use crate::ui::theme::{ColorToken, ThemedColor};
-use crate::ui::{HitTarget, InteractionFeedback, Style};
+use crate::ui::{HitTarget, InteractionFeedback};
 
 #[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -127,7 +129,6 @@ impl Button {
         ButtonBuilder {
             button: Button::new(),
             style: None,
-            layout_fields: 0,
             explicit: 0,
             style_binding: (),
             classes: (),
@@ -140,7 +141,6 @@ impl Button {
 pub struct ButtonBuilder<P = (), B = (), S = (), C = ()> {
     button: Button,
     style: Option<crate::ui::Style>,
-    layout_fields: u64,
     explicit: u64,
     style_binding: S,
     classes: C,
@@ -148,19 +148,22 @@ pub struct ButtonBuilder<P = (), B = (), S = (), C = ()> {
     bindings: B,
 }
 
-impl<P, B, R, C> ButtonBuilder<P, B, R, C> {
-    pub fn style<S: StyleInput<Button>>(mut self, mut style: S) -> Self {
-        if S::COMPLETE {
-            self.layout_fields = 0;
-            self.explicit |= StyleField::PLAIN;
+impl<P, B, C> ButtonBuilder<P, B, (), C> {
+    /// Supply one complete style or a composition of style presets.
+    pub fn style<S: StyleInput<Button>>(
+        self,
+        style: S,
+    ) -> ButtonBuilder<P, B, impl crate::__macro_support::PropertyBindings, C> {
+        ButtonBuilder {
+            style_binding: crate::ui::recipe::Inline::<Button, _>::new(style),
+            button: self.button,
+            style: self.style,
+            explicit: self.explicit,
+            classes: self.classes,
+            properties: self.properties,
+            bindings: self.bindings,
         }
-        self.explicit |= style.apply_widget(&mut self.button, 0);
-        let fields = style.apply_style(self.style.get_or_insert_default(), 0);
-        self.layout_fields |= fields;
-        self.explicit |= fields;
-        self
     }
-
     /// Bind a style computed from reactive values.
     pub fn bind_style<S: StyleInput<Button>>(
         self,
@@ -170,23 +173,31 @@ impl<P, B, R, C> ButtonBuilder<P, B, R, C> {
             style_binding: crate::ui::style::StyleBinding::<Button, _>::new(read),
             button: self.button,
             style: self.style,
-            layout_fields: self.layout_fields,
             explicit: self.explicit,
             classes: self.classes,
             properties: self.properties,
             bindings: self.bindings,
         }
     }
-
+}
+impl<P, B, R, C> ButtonBuilder<P, B, R, C> {
     /// Set the label's foreground colour.
     pub fn text_color(mut self, color: impl Into<ThemedColor>) -> Self {
         self.style.get_or_insert_default().set_text_color(color);
+        assert!(
+            self.explicit & StyleField::text_color.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= StyleField::text_color.bit();
         self
     }
 
     pub fn normal_color(mut self, color: impl Into<ThemedColor>) -> Self {
         self.button.normal_color = color.into();
+        assert!(
+            self.explicit & StyleField::normal_color.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= StyleField::normal_color.bit();
         self
     }
@@ -198,12 +209,20 @@ impl<P, B, R, C> ButtonBuilder<P, B, R, C> {
 
     pub fn pressed_color(mut self, color: impl Into<ThemedColor>) -> Self {
         self.button.pressed_color = color.into();
+        assert!(
+            self.explicit & StyleField::pressed_color.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= StyleField::pressed_color.bit();
         self
     }
 
     pub fn pressed_text_color(mut self, color: impl Into<ThemedColor>) -> Self {
         self.button.pressed_text_color = Some(color.into());
+        assert!(
+            self.explicit & StyleField::pressed_text_color.bit() == 0,
+            "duplicate direct style property"
+        );
         self.explicit |= StyleField::pressed_text_color.bit();
         self
     }
@@ -215,7 +234,6 @@ crate::ui::recipe::widget_builder_bindings!(
     [S, C],
     button,
     style,
-    layout_fields,
     explicit,
     style_binding,
     classes
@@ -225,7 +243,6 @@ crate::ui::recipe::widget_builder_classes!(
     ButtonBuilder,
     button,
     style,
-    layout_fields,
     explicit,
     style_binding,
     properties,
@@ -244,10 +261,12 @@ impl<
 
     fn insert(mut self, world: &mut World, entity: Entity) -> ((C, S, P), B) {
         crate::ui::view::insert_component(world, entity, self.button);
-        if let Some(style) = self.style {
-            world.insert(entity, style);
+        if let Some(node) = world.get_mut::<crate::ui::Widget>(entity) {
+            node.claim(self.explicit);
         }
-        mark_button_layout(world, entity, self.layout_fields);
+        if let Some(style) = self.style {
+            crate::ui::style::apply_direct(world, entity, style, self.explicit);
+        }
         if S::HAS_DYNAMIC_STYLE || C::HAS_CLASSES {
             let fields = self.explicit | self.properties.style_fields();
             self.style_binding.set_explicit_style(fields);
@@ -285,26 +304,9 @@ fn button_render(component: component!(), paint: paint!(), theme: res!(crate::ui
 }
 
 #[crate::event]
-fn button_attach(
-    entity: entity!(),
-    buttons: query!(Button),
-    styles: query!(mut Style),
-    explicit_layouts: query!(ExplicitButtonLayout),
-    commands: commands!(),
-) {
-    let Some(button) = buttons.get(entity) else {
+fn button_attach(entity: entity!(), buttons: query!(Button), commands: commands!()) {
+    if buttons.get(entity).is_none() {
         return;
-    };
-    let explicit = explicit_layouts.get(entity).map_or(0, |layout| layout.0);
-    if explicit != 0 {
-        commands.remove::<ExplicitButtonLayout>(entity);
-    }
-    if button.size != ButtonSize::Custom
-        && let Some(style) = styles.get(entity)
-    {
-        button
-            .size
-            .apply_layout_defaults(&mut style.layout, explicit);
     }
     commands.insert(entity, HitTarget);
     commands.insert(entity, InteractionFeedback);
@@ -321,6 +323,15 @@ mod tests {
         let entity = world.spawn_empty();
         world.insert(entity, button);
         world.insert(entity, style);
+        world.insert(entity, crate::ui::Widget::default());
+        crate::ui::defaults::initialize(
+            world,
+            entity,
+            crate::ui::defaults::initial::<Button>(),
+            0,
+            0,
+            false,
+        );
         view().auto_attach().unwrap().invoke(world, entity);
         entity
     }
@@ -366,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn attach_applies_regular_control_metrics_and_hit_target() {
+    fn button_construction_applies_regular_metrics_and_attach_supplies_hit_target() {
         let mut world = World::new();
         let entity = styled_button(&mut world, Button::new(), Style::default());
         let style = world.get::<Style>(entity).unwrap();
@@ -425,7 +436,7 @@ mod tests {
     fn regular_metrics_center_text_content() {
         let mut app = crate::app::App::headless(100, 40);
         let button = app.world.spawn_empty();
-        app.world.insert(button, crate::ui::Widget);
+        app.world.insert(button, crate::ui::Widget::default());
         app.world.insert(button, Button::new());
         app.world.insert(
             button,
@@ -438,10 +449,18 @@ mod tests {
                 ..Style::default()
             },
         );
+        crate::ui::defaults::initialize(
+            &mut app.world,
+            button,
+            crate::ui::defaults::initial::<Button>(),
+            0,
+            0,
+            false,
+        );
         view().auto_attach().unwrap().invoke(&mut app.world, button);
 
         let label = app.world.spawn_empty();
-        app.world.insert(label, crate::ui::Widget);
+        app.world.insert(label, crate::ui::Widget::default());
         app.world.insert(label, crate::ui::Parent(button));
         app.world
             .insert(label, crate::ui::widgets::Text::label("OK"));
@@ -474,7 +493,7 @@ mod tests {
     fn explicit_twenty_pixel_height_keeps_label_inside_button() {
         let mut app = crate::app::App::headless(80, 20);
         let button = app.world.spawn_empty();
-        app.world.insert(button, crate::ui::Widget);
+        app.world.insert(button, crate::ui::Widget::default());
         app.world.insert(button, Button::new());
         app.world.insert(
             button,
@@ -487,10 +506,18 @@ mod tests {
                 ..Style::default()
             },
         );
+        crate::ui::defaults::initialize(
+            &mut app.world,
+            button,
+            crate::ui::defaults::initial::<Button>(),
+            0,
+            0,
+            false,
+        );
         view().auto_attach().unwrap().invoke(&mut app.world, button);
 
         let label = app.world.spawn_empty();
-        app.world.insert(label, crate::ui::Widget);
+        app.world.insert(label, crate::ui::Widget::default());
         app.world.insert(label, crate::ui::Parent(button));
         app.world
             .insert(label, crate::ui::widgets::Text::label("OK"));

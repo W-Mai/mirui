@@ -63,26 +63,21 @@ impl Checkbox {
     pub fn build() -> CheckboxBuilder {
         CheckboxBuilder {
             checkbox: Checkbox::new(),
-            style: None,
+            style: (),
             properties: (),
             bindings: (),
         }
     }
 }
 
-pub struct CheckboxBuilder<P = (), B = ()> {
+pub struct CheckboxBuilder<P = (), B = (), S = ()> {
     checkbox: Checkbox,
-    style: Option<crate::ui::Style>,
+    style: S,
     properties: P,
     bindings: B,
 }
 
-impl<P, B> CheckboxBuilder<P, B> {
-    pub fn style(mut self, style: crate::ui::Style) -> Self {
-        self.style = Some(style);
-        self
-    }
-
+impl<P, B, S> CheckboxBuilder<P, B, S> {
     pub fn checked(mut self, v: bool) -> Self {
         self.checkbox.checked = v;
         self
@@ -99,20 +94,21 @@ impl<P, B> CheckboxBuilder<P, B> {
     }
 }
 
-crate::ui::recipe::widget_builder_bindings!(CheckboxBuilder, Checkbox, checkbox, style);
+crate::ui::recipe::widget_builder_bindings!(CheckboxBuilder, Checkbox, data(checkbox));
 
-impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::EntityEventBindings>
-    crate::ui::recipe::WidgetRecipe for CheckboxBuilder<P, B>
+impl<
+    P: crate::__macro_support::PropertyBindings,
+    B: crate::__macro_support::EntityEventBindings,
+    S: crate::__macro_support::PropertyBindings,
+> crate::ui::recipe::WidgetRecipe for CheckboxBuilder<P, B, S>
 {
-    type Properties = P;
+    type Properties = (S, P);
     type Events = B;
 
-    fn insert(self, world: &mut World, entity: Entity) -> (P, B) {
+    fn insert(self, world: &mut World, entity: Entity) -> ((S, P), B) {
         crate::ui::view::insert_component(world, entity, self.checkbox);
-        if let Some(style) = self.style {
-            world.insert(entity, style);
-        }
-        (self.properties, self.bindings)
+
+        ((self.style, self.properties), self.bindings)
     }
 }
 

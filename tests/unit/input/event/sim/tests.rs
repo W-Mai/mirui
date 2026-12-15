@@ -947,7 +947,7 @@ fn cycle_stability_two_cycles_match() {
 fn spawn_widget(world: &mut World, parent: Option<Entity>, style: crate::ui::Style) -> Entity {
     use crate::ui::{Children, Parent, Widget};
     let e = world.spawn_empty();
-    world.insert(e, Widget);
+    world.insert(e, Widget::default());
     world.insert(e, style);
     if let Some(p) = parent {
         world.insert(e, Parent(p));

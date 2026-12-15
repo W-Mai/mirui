@@ -252,13 +252,7 @@ fn retiring_subtree_detaches_its_bindings_and_ids_before_departure() {
     for (entity, name) in [(target, "target"), (descendant, "descendant")] {
         world.insert(entity, NamedId::new(name));
         world.insert(entity, LayoutBinding::new(&DEPS, |_, _, _| false));
-        crate::ui::style::install_classes(
-            &mut world,
-            entity,
-            "isolation-check",
-            0,
-            crate::ui::style::StyleDefaults::default(),
-        );
+        crate::ui::style::install_classes(&mut world, entity, "isolation-check", 0);
         let (source, calls) = (signal.clone(), Rc::clone(&calls));
         crate::core::reactive::with_world_scope(&mut world, || {
             crate::core::reactive::effect_with_widget(entity, move || {

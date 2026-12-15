@@ -65,6 +65,12 @@ pub fn __style_fields(_input: TokenStream) -> TokenStream {
 /// either component leaves the other intact. Raw ECS inserts do not run
 /// these rules.
 ///
+/// `#[component(default_style = StylePreset::EXPAND)]` supplies a layout
+/// preset for nodes constructed with this component through `ui!` or
+/// `cx.spawn`. Attaching the component or satisfying a dependency never
+/// changes the host's chosen rule. Other common presets are `FILL`,
+/// `FILL_W`, `FILL_H`, `FIXED`, `CENTER` and `OVERLAY`.
+///
 /// `#[depends_on(T)]` on an `Entity` or `Option<Entity>` field requests that source's current output. On the component type it refers to the owner. Type-level `#[retain_previous(T)]` requests owner history. Declarations activate when a View filtered by this component is registered; ordinary fields and component instances retain their authored types.
 ///
 /// `#[property(constrain = Self::limit(value, max))]` on `value` passes

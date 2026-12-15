@@ -14,7 +14,7 @@ use crate::ui::widgets::transform_3d::WidgetTransform3D;
 
 fn spawn(world: &mut World, parent: Option<Entity>, style: Style) -> Entity {
     let entity = world.spawn_empty();
-    world.insert(entity, Widget);
+    world.insert(entity, Widget::default());
     world.insert(entity, style);
     if let Some(parent) = parent {
         world.insert(entity, Parent(parent));

@@ -15,15 +15,45 @@ pub enum DefaultDirection {
     Stack = 2,
 }
 
+macro_rules! preset_rules{
+    ($(#[$doc:meta] $name:ident $rule:ident {$($field:ident:$value:expr),+})*)=>{
+        #[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
+        #[repr(u8)]
+        pub enum DefaultStyle {Plain,Column,Stack,Scroll,Button,$($rule),*}
+        impl DefaultStyle{
+            pub fn preset(name:&str)->Option<Self>{
+                match name{$(stringify!($name)=>Some(Self::$rule),)* _=>None}
+            }
+            pub fn from_raw(raw:u8)->Option<Self>{
+                [Self::Plain,Self::Column,Self::Stack,Self::Scroll,Self::Button,$(Self::$rule),*].get(raw as usize).copied()
+            }
+        }
+    }
+}
+crate::common_presets!(preset_rules);
+impl DefaultStyle {
+    pub const fn direction(self) -> DefaultDirection {
+        match self {
+            Self::Column | Self::Scroll => DefaultDirection::Column,
+            Self::Stack => DefaultDirection::Stack,
+            _ => DefaultDirection::Row,
+        }
+    }
+    pub const fn clips(self) -> bool {
+        matches!(self, Self::Scroll)
+    }
+    pub const fn expands(self) -> bool {
+        matches!(self, Self::Expand | Self::Scroll)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidgetDescriptor {
     pub id: WidgetId,
     pub name: &'static str,
     pub kind: WidgetKind,
     pub primary_attr: Option<&'static str>,
-    pub default_direction: DefaultDirection,
-    pub greedy_viewport: bool,
-    pub clips_children: bool,
+    pub default_style: DefaultStyle,
     pub component_style_fields: &'static [&'static str],
     /// `ui!` gives the widget the scroll runtime state when it builds it.
     #[doc(hidden)]
@@ -137,189 +167,147 @@ widget_table! {
     View => {
         kind: WidgetKind::Layout,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Row => {
         kind: WidgetKind::Layout,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Column => {
         kind: WidgetKind::Layout,
         primary_attr: None,
-        default_direction: DefaultDirection::Column,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Column,
         component_style_fields: &[],
         scroll_container: false,
     },
     Scroll => {
         kind: WidgetKind::Layout,
         primary_attr: None,
-        default_direction: DefaultDirection::Column,
-        greedy_viewport: true,
-        clips_children: true,
+        default_style: DefaultStyle::Scroll,
         component_style_fields: &[],
         scroll_container: true,
     },
     Stack => {
         kind: WidgetKind::Layout,
         primary_attr: None,
-        default_direction: DefaultDirection::Stack,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Stack,
         component_style_fields: &[],
         scroll_container: false,
     },
     Spacer => {
         kind: WidgetKind::Layout,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: true,
-        clips_children: false,
+        default_style: DefaultStyle::Expand,
         component_style_fields: &[],
         scroll_container: false,
     },
     Text => {
         kind: WidgetKind::Component,
         primary_attr: Some("text"),
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Button => {
         kind: WidgetKind::Component,
         primary_attr: Some("text"),
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Button,
         component_style_fields: &[],
         scroll_container: false,
     },
     Image => {
         kind: WidgetKind::Component,
         primary_attr: Some("src"),
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Icon => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     ProgressBar => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Slider => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Switch => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Checkbox => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     TextInput => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: TEXT_INPUT_STYLE_FIELDS,
         scroll_container: false,
     },
     LazyList => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: true,
-        clips_children: false,
+        default_style: DefaultStyle::Expand,
         component_style_fields: &[],
         scroll_container: false,
     },
     PageView => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: true,
-        clips_children: false,
+        default_style: DefaultStyle::Expand,
         component_style_fields: &[],
         scroll_container: false,
     },
     NavigationStack => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: true,
-        clips_children: false,
+        default_style: DefaultStyle::Expand,
         component_style_fields: &[],
         scroll_container: false,
     },
     MirrorOf => {
         kind: WidgetKind::Component,
         primary_attr: Some("source"),
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     TabBar => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },
     Canvas => {
         kind: WidgetKind::Component,
         primary_attr: None,
-        default_direction: DefaultDirection::Row,
-        greedy_viewport: false,
-        clips_children: false,
+        default_style: DefaultStyle::Plain,
         component_style_fields: &[],
         scroll_container: false,
     },

@@ -85,7 +85,7 @@ pub(crate) mod generated {
         View::from_descriptor(
             descriptor,
             Some(ComponentKey::of::<C>()),
-            C::OUTPUT_DEPENDENCIES,
+            crate::ui::defaults::outputs::<C>(),
         )
     }
 
@@ -566,7 +566,7 @@ impl<Systems> View<Systems> {
     #[cfg(test)]
     pub(crate) fn with_filter<T: crate::ecs::Component>(mut self) -> Self {
         self.definition.component_filter = Some(ComponentKey::of::<T>());
-        self.definition.output_dependencies = T::OUTPUT_DEPENDENCIES;
+        self.definition.output_dependencies = crate::ui::defaults::outputs::<T>();
         self
     }
 

@@ -3087,7 +3087,6 @@ impl FnCx<'_, '_> {
         let mut steps = Vec::new();
         let mut layout_preludes = Vec::new();
         let mut layout_fields = Vec::new();
-        let mut default_direction = None;
         let mut border_color = None;
         let mut implied_border_width = None;
         let mut construction = Vec::new();
@@ -3166,34 +3165,11 @@ impl FnCx<'_, '_> {
                 }
                 Kind::Inferred(Inferred::BorderWidth { px }) => implied_border_width = Some(*px),
                 Kind::Default(default) => match *default {
-                    WidgetDefault::Direction(direction) => {
-                        let direction = format_ident!("{direction:?}");
-                        default_direction = Some(
-                            quote! { direction: ::mirui::ui::layout::FlexDirection::#direction },
-                        );
-                    }
-                    WidgetDefault::Grow => {
-                        layout_fields.push(quote! { grow: ::mirui::types::Fixed::ONE });
-                    }
-                    WidgetDefault::ZeroMinWidth => {
-                        layout_fields.push(quote! { min_width: ::mirui::types::Dimension::ZERO });
-                    }
-                    WidgetDefault::ZeroMinHeight => {
-                        layout_fields.push(quote! { min_height: ::mirui::types::Dimension::ZERO });
-                    }
-                    WidgetDefault::ClipChildren => steps.push((
-                        "clip_children".to_string(),
-                        vec![StepArg::Value(Box::new(syn::parse_quote!(true)))],
-                        entry.span,
-                    )),
                     WidgetDefault::ScrollContainer => {
                         construction.push(("init_scroll_container", vec![StepArg::Widget]));
                     }
                 },
             }
-        }
-        if let Some(direction) = default_direction {
-            layout_fields.insert(0, direction);
         }
         let width: syn::Expr;
         if let Some((color, at)) = border_color {
@@ -3261,7 +3237,7 @@ impl FnCx<'_, '_> {
                 components.push((comp_id, val));
             }
         } else {
-            out.extend(self.component_insert(w, owner, plan, parent, entity, span));
+            out.extend(self.component_insert(w, owner, plan, entity, span));
         }
         // A `PageView` / `NavigationStack` component, for its route type.
         if let Some(route) = route {
@@ -3271,7 +3247,6 @@ impl FnCx<'_, '_> {
                 "insert_page_view"
             };
             out.extend(self.erased_call(insert, entity, None, route, span));
-            out.extend(self.component_defaults(w, plan, &[parent, entity], span));
         }
         for component in inserts {
             let ident = quote::format_ident!("{component}");
@@ -3388,11 +3363,9 @@ impl FnCx<'_, '_> {
         let mut fields = StepArg::Value(Box::new(syn::parse_quote!(#explicit)));
         let preset = preset.map(|p| self.preset_parts(p.value, w, &mut out, span));
         if let Some(parts) = preset {
-            let need_final_mask = classes.is_some() || labelled(w);
-            let last_idx = parts.len().saturating_sub(1);
             // Native `StyleInput<(A, B)>` / `(A, B, C)` applies right-to-left,
             // threading `explicit | applied` so later elements take precedence.
-            for (step_idx, (value, kind)) in parts.into_iter().rev().enumerate() {
+            for (value, kind) in parts.into_iter().rev() {
                 let explicit_arg = match &fields {
                     StepArg::Typed(place) => StepArg::Typed(place.clone()),
                     _ => StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
@@ -3403,30 +3376,48 @@ impl FnCx<'_, '_> {
                     &[parent, entity],
                     span,
                 ) {
-                    if step_idx < last_idx || need_final_mask {
-                        let ty = applied.ty.clone();
-                        let local = self.new_local("__mirui_style_fields", ty.clone(), false, span);
-                        let place = mk(ExprKind::Local(local), ty, span);
-                        out.push(mk(
-                            ExprKind::Assign(Box::new(place.clone()), Box::new(applied)),
-                            Ty::Unit,
-                            span,
-                        ));
-                        fields = StepArg::Typed(place);
-                    } else {
-                        out.push(applied);
-                    }
+                    let ty = applied.ty.clone();
+                    let local = self.new_local("__mirui_style_fields", ty.clone(), false, span);
+                    let place = mk(ExprKind::Local(local), ty, span);
+                    out.push(mk(
+                        ExprKind::Assign(Box::new(place.clone()), Box::new(applied)),
+                        Ty::Unit,
+                        span,
+                    ));
+                    fields = StepArg::Typed(place);
                 }
             }
         }
-        if labelled(w) {
+        use mirui_schema::widget::DefaultStyle;
+        let rule = match owner {
+            WidgetOwner::Local(id) => self
+                .cx
+                .component_styles
+                .get(&id)
+                .copied()
+                .unwrap_or(DefaultStyle::Plain),
+            WidgetOwner::Native(_, desc) => mirui_schema::widget::widget_by_name(desc.name)
+                .map_or(DefaultStyle::Plain, |d| d.default_style),
+        };
+        if rule != DefaultStyle::Plain
+            || plan.explicit_mask() != 0
+            || matches!(fields, StepArg::Typed(_))
+        {
             let fields = match &fields {
                 StepArg::Typed(place) => StepArg::Typed(place.clone()),
                 _ => StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
             };
+            let rule = proc_macro2::Literal::u8_suffixed(rule as u8);
+            let border = implied_border_width.is_some();
             out.extend(self.native_step(
-                "ui::style::mark_button_layout",
-                vec![StepArg::Widget, fields],
+                "ui::style::initialize_style",
+                vec![
+                    StepArg::Widget,
+                    StepArg::Value(Box::new(syn::parse_quote!(#rule))),
+                    StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+                    fields,
+                    StepArg::Value(Box::new(syn::parse_quote!(#border))),
+                ],
                 &[parent, entity],
                 span,
             ));
@@ -3444,7 +3435,6 @@ impl FnCx<'_, '_> {
             span,
         ));
         if let Some(classes) = classes {
-            let defaults = style_defaults(w);
             let static_names = static_class_names(classes.value);
             let names = match classes.binding {
                 Binding::Static | Binding::Responsive => match &static_names {
@@ -3457,12 +3447,7 @@ impl FnCx<'_, '_> {
             };
             out.extend(self.native_step(
                 "ui::style::install_classes",
-                vec![
-                    StepArg::Widget,
-                    names,
-                    fields,
-                    StepArg::Value(Box::new(defaults)),
-                ],
+                vec![StepArg::Widget, names, fields],
                 &[parent, entity],
                 span,
             ));
@@ -3574,7 +3559,6 @@ impl FnCx<'_, '_> {
                 StepArg::Widget,
                 StepArg::Lowered(value),
                 StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
-                StepArg::Value(Box::new(style_defaults(w))),
                 StepArg::Typed(mk(ExprKind::Local(applied), mask, span)),
                 StepArg::Typed(mk(ExprKind::Local(initial), Ty::Bool, span)),
             ],
@@ -3792,7 +3776,6 @@ impl FnCx<'_, '_> {
         w: &WidgetNodeIr,
         owner: WidgetOwner,
         plan: &WidgetPlan<'_>,
-        parent: LocalId,
         entity: LocalId,
         span: Span,
     ) -> Vec<Expr> {
@@ -3800,11 +3783,11 @@ impl FnCx<'_, '_> {
         let name = w.name.to_string();
         let Some(desc) = mirui_schema::widget::widget_by_name(&name) else {
             let (ns, widget) = owner.native().expect("native definition");
-            let mut out: Vec<Expr> = self
+            let out: Vec<Expr> = self
                 .described_insert(ns, widget.name, entity, span)
                 .into_iter()
                 .collect();
-            out.extend(self.component_defaults(w, plan, &[parent, entity], span));
+
             return out;
         };
         if !matches!(w.kind, crate::ui::UiWidgetKind::Component)
@@ -3871,7 +3854,7 @@ impl FnCx<'_, '_> {
                 out.extend(self.attach_value("TextEditing", editing, entity, span));
             }
         }
-        out.extend(self.component_defaults(w, plan, &[parent, entity], span));
+
         out
     }
 
@@ -4141,7 +4124,7 @@ impl FnCx<'_, '_> {
                 span,
             ));
         }
-        out.extend(self.component_defaults(w, plan, &locals, span));
+
         out
     }
 
@@ -4182,37 +4165,6 @@ impl FnCx<'_, '_> {
             text_val = self.with_bindings(vec![(v, text_val, false)], &body, Some(&text_ty), span);
         }
         self.attach_value("Text", text_val, entity, span)
-    }
-
-    /// The layout defaults of a component that fills the viewport by
-    /// default, applied after it is inserted.
-    fn component_defaults(
-        &mut self,
-        w: &WidgetNodeIr,
-        plan: &WidgetPlan<'_>,
-        locals: &[LocalId],
-        span: Span,
-    ) -> Option<Expr> {
-        let greedy = !text_widget(w)
-            && self
-                .widget_owner(w)
-                .ok()
-                .flatten()
-                .and_then(WidgetOwner::native)
-                .is_some_and(|(_, d)| d.greedy_viewport);
-        if !greedy {
-            return None;
-        }
-        let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
-        self.native_step(
-            "ui::style::apply_greedy_viewport_defaults",
-            vec![
-                StepArg::Widget,
-                StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
-            ],
-            locals,
-            span,
-        )
     }
 
     /// The run of a `$` text binding: the value formatted and applied to
@@ -5579,17 +5531,6 @@ fn style_kind(w: &WidgetNodeIr) -> &'static str {
     } else {
         "common"
     }
-}
-
-/// The base the style calls of widget `w` restore: its default direction
-/// and clipping, as the native expansion spells them.
-fn style_defaults(w: &WidgetNodeIr) -> syn::Expr {
-    let (direction, clips) = crate::resolve::style_defaults(&w.name.to_string());
-    let direction = quote::format_ident!("{direction:?}");
-    syn::parse_quote!(::mirui::ui::style::StyleDefaults {
-        direction: ::mirui::ui::layout::FlexDirection::#direction,
-        clip_children: #clips,
-    })
 }
 
 /// A value no read can change: a literal or a name.

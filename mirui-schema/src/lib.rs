@@ -131,13 +131,11 @@ pub const fn schema_abi_fingerprint() -> u64 {
         hash = fnv_u16(hash, desc.id as u16);
         hash = fnv_str(hash, desc.name);
         hash = fnv_u8(hash, desc.kind as u8);
-        hash = fnv_u8(hash, desc.default_direction as u8);
+        hash = fnv_u8(hash, desc.default_style as u8);
         hash = match desc.primary_attr {
             Some(attr) => fnv_str(fnv_u8(hash, 1), attr),
             None => fnv_u8(hash, 0),
         };
-        hash = fnv_u8(hash, desc.greedy_viewport as u8);
-        hash = fnv_u8(hash, desc.clips_children as u8);
         hash = fnv_u16(hash, desc.component_style_fields.len() as u16);
         let mut f = 0;
         while f < desc.component_style_fields.len() {

@@ -1226,7 +1226,7 @@ impl ScrollFixture {
         use crate::ui::layout::LayoutStyle;
 
         let mut world = World::new();
-        let root = world.spawn(crate::ui::Widget);
+        let root = world.spawn(crate::ui::Widget::default());
         world.insert(
             root,
             crate::ui::Style {

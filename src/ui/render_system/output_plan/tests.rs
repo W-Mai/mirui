@@ -954,7 +954,7 @@ fn missing_external_source_does_not_enable_a_cyclic_capture() {
     register_counter(&mut app);
     let root = app.spawn_root().id();
     app.compose(root, cyclic_captures());
-    let detached = app.world.spawn(Widget);
+    let detached = app.world.spawn(Widget::default());
     app.world.insert(detached, Style::default());
     let cycle = app.world.find_by_id("cycle_a").unwrap();
     app.compose(cycle, missing_inline_source(detached));

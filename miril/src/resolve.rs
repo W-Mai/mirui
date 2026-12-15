@@ -7,9 +7,7 @@ use std::collections::BTreeSet;
 use mirui_schema::prop::{PropDescriptor, reactive_prop, responsive_prop};
 use mirui_schema::style::{StyleFieldId, StyleFieldSpec, StyleTarget, fields_by_name};
 use mirui_schema::text::ParagraphKey;
-use mirui_schema::widget::{
-    DefaultDirection, WidgetDescriptor, WidgetKind, is_component_style_field, widget_by_name,
-};
+use mirui_schema::widget::{WidgetDescriptor, is_component_style_field, widget_by_name};
 use proc_macro2::Span;
 use syn::Expr;
 use xrune::ds_node::ds_attr::DsAttr;
@@ -157,11 +155,6 @@ impl Authored<'_> {
 /// State a built-in widget starts with, as its descriptor declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WidgetDefault {
-    Direction(DefaultDirection),
-    Grow,
-    ZeroMinWidth,
-    ZeroMinHeight,
-    ClipChildren,
     ScrollContainer,
 }
 
@@ -263,13 +256,6 @@ pub fn implies_absolute_position(has: impl Fn(&str) -> bool) -> bool {
     (has("left") || has("top")) && !has("position")
 }
 
-/// The direction and clipping a widget has before any attribute.
-pub fn style_defaults(widget: &str) -> (DefaultDirection, bool) {
-    widget_by_name(widget).map_or((DefaultDirection::Row, false), |desc| {
-        (desc.default_direction, desc.clips_children)
-    })
-}
-
 /// Resolve the attributes of one widget. `attrs` are in source order with
 /// formatted text already expanded.
 pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr]) -> WidgetPlan<'a> {
@@ -321,56 +307,14 @@ pub fn resolve<'a>(widget: &str, attrs: &'a [DsAttr]) -> WidgetPlan<'a> {
         });
     }
 
-    let defaults = desc.map_or_else(Vec::new, |desc| {
-        defaults(desc, |name| has(&entries, name), &entries)
-    });
     entries.extend(inferred);
-    entries.extend(defaults.into_iter().map(|default| Entry {
-        kind: Kind::Default(default),
-        span: Span::call_site(),
-    }));
+    if desc.is_some_and(|d| d.scroll_container) {
+        entries.push(Entry {
+            kind: Kind::Default(WidgetDefault::ScrollContainer),
+            span: Span::call_site(),
+        });
+    }
     WidgetPlan { entries, errors }
-}
-
-fn defaults(
-    desc: &WidgetDescriptor,
-    has: impl Fn(&str) -> bool,
-    entries: &[Entry<'_>],
-) -> Vec<WidgetDefault> {
-    let mut out = Vec::new();
-    // A bound `direction` starts from the default until its first run.
-    let static_direction = entries.iter().any(|entry| {
-        matches!(
-            &entry.kind,
-            Kind::Authored(Authored {
-                class: Class::Style(spec),
-                binding: Binding::Static,
-                ..
-            }) if spec.id == StyleFieldId::Direction
-        )
-    });
-    if desc.default_direction != DefaultDirection::Row && !static_direction {
-        out.push(WidgetDefault::Direction(desc.default_direction));
-    }
-    // A component declares its own viewport behaviour on its type.
-    if desc.kind == WidgetKind::Layout && desc.greedy_viewport {
-        for (field, default) in [
-            ("grow", WidgetDefault::Grow),
-            ("min_width", WidgetDefault::ZeroMinWidth),
-            ("min_height", WidgetDefault::ZeroMinHeight),
-        ] {
-            if !has(field) {
-                out.push(default);
-            }
-        }
-    }
-    if desc.clips_children && !has("clip_children") {
-        out.push(WidgetDefault::ClipChildren);
-    }
-    if desc.scroll_container {
-        out.push(WidgetDefault::ScrollContainer);
-    }
-    out
 }
 
 /// Attribute names a built-in widget may be given, for suggestions.
@@ -640,30 +584,11 @@ mod tests {
     }
 
     #[test]
-    fn defaults_come_from_the_descriptor_and_yield_to_attributes() {
-        use WidgetDefault as D;
-        plan("Scroll", quote!(), |plan| {
-            assert_eq!(
-                derived(&plan).1,
-                [
-                    D::Direction(DefaultDirection::Column),
-                    D::Grow,
-                    D::ZeroMinWidth,
-                    D::ZeroMinHeight,
-                    D::ClipChildren,
-                    D::ScrollContainer,
-                ]
-            );
+    fn only_data_defaults_require_explicit_construction_steps() {
+        plan("Scroll", quote!(), |p| {
+            assert_eq!(derived(&p).1, [WidgetDefault::ScrollContainer])
         });
-        plan(
-            "Scroll",
-            quote!(direction: d, grow: 2, clip_children: false, min_width: 1, min_height: 1),
-            |plan| assert_eq!(derived(&plan).1, [D::ScrollContainer]),
-        );
-        plan("Row", quote!(), |plan| assert!(derived(&plan).1.is_empty()));
-        plan("Spacer", quote!(grow: 1), |plan| {
-            assert_eq!(derived(&plan).1, [D::ZeroMinWidth, D::ZeroMinHeight]);
-        });
+        plan("Spacer", quote!(), |p| assert!(derived(&p).1.is_empty()));
     }
 
     #[test]

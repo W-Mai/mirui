@@ -9,8 +9,8 @@ use crate::ecs::{Component, Entity, World};
 use crate::ui::recipe::PropertyBindings;
 
 use super::{
-    Button, ButtonStyleFields, ParagraphStyle, PresenceList, Presences, StyleDefaults, StyleFields,
-    StyleInput, StylePreset, Text, TransitionList, Transitions,
+    Button, ButtonStyleFields, ParagraphStyle, PresenceList, Presences, StyleFields, StyleInput,
+    StylePreset, Text, TransitionList, Transitions,
     binding::reconcile_style,
     transitions::{install_class_presence, install_class_transitions},
     update_paragraph,
@@ -427,9 +427,7 @@ impl StyleSheetPlugin {
 
 struct Membership {
     names: ClassList,
-    base: StyleDefaults,
-    explicit: u64,
-    inline: u64,
+
     written: u64,
     released: u64,
     pending: bool,
@@ -441,6 +439,12 @@ struct Membership {
 }
 
 impl Component for Membership {}
+
+pub(super) fn class_fields(world: &World, entity: Entity) -> u64 {
+    world
+        .get::<Membership>(entity)
+        .map_or(0, |member| member.written)
+}
 
 pub(crate) fn has_class_membership(world: &World, entity: Entity) -> bool {
     world.has::<Membership>(entity)
@@ -477,8 +481,10 @@ pub fn install_classes(
     entity: Entity,
     names: impl Into<ClassList>,
     explicit: u64,
-    base: StyleDefaults,
 ) {
+    if let Some(node) = world.get_mut::<crate::ui::Widget>(entity) {
+        node.claim(explicit & !node.inline());
+    }
     if world.resource::<StyleSheet>().is_none() {
         world.insert_resource(StyleSheet::default());
     }
@@ -486,9 +492,7 @@ pub fn install_classes(
         entity,
         Membership {
             names: names.into(),
-            base,
-            explicit,
-            inline: 0,
+
             written: 0,
             released: 0,
             pending: false,
@@ -550,14 +554,7 @@ pub(crate) fn set_or_replace_classes(world: &mut World, entity: Entity, names: C
         replace_classes(world, entity, names);
         return;
     }
-    let defaults = world
-        .get::<crate::ui::Style>(entity)
-        .map(|s| StyleDefaults {
-            direction: s.layout.direction,
-            clip_children: s.clip_children,
-        })
-        .unwrap_or_default();
-    install_classes(world, entity, names, 0, defaults);
+    install_classes(world, entity, names, 0);
 }
 
 pub(super) fn release_inline_fields<W, S: StyleInput<W>>(
@@ -567,17 +564,24 @@ pub(super) fn release_inline_fields<W, S: StyleInput<W>>(
     explicit: u64,
     previous: u64,
 ) -> (u64, u64) {
+    let Some(node) = world.get_mut::<crate::ui::Widget>(entity) else {
+        return (previous, explicit);
+    };
+    let explicit = explicit | node.direct();
+    let previous = node.inline();
+    let declared = style.declared() & !explicit;
+    if previous != declared {
+        node.set_inline(declared);
+    }
     let Some(member) = world.get::<Membership>(entity) else {
         return (previous, explicit);
     };
-    let declared = style.declared() & !explicit;
     let min_height = super::StyleField::min_height.bit();
     let restored = (member.written | member.released | (previous & !declared)) & min_height;
     let restore_default = explicit | restored & !declared;
-    if member.inline != declared {
+    if previous != declared {
         let released = previous & !declared;
         if let Some(member) = world.get_mut::<Membership>(entity) {
-            member.inline = declared;
             member.released = (member.released | released) & !declared;
             member.written &= !declared;
         }
@@ -764,9 +768,12 @@ fn reconcile_pending(world: &mut World) {
                 }
                 continue;
             }
-            let explicit = member.explicit | member.inline;
+            let owner = world
+                .get::<crate::ui::Widget>(entity)
+                .copied()
+                .unwrap_or_default();
+            let explicit = owner.direct() | owner.inline();
             let previous = member.written | member.released;
-            let base = member.base;
             let mut value = sheet.resolve(world, entity, &member.names, explicit, member.diagnose);
             let initial = member.initial_reconcile;
             let transition = if initial {
@@ -778,7 +785,7 @@ fn reconcile_pending(world: &mut World) {
             install_class_transitions(world, entity, core::mem::take(&mut value.transitions));
             install_class_presence(world, entity, core::mem::take(&mut value.presence));
             let written =
-                reconcile_style::<(), _>(world, entity, value, explicit, base, previous, initial);
+                reconcile_style::<(), _>(world, entity, value, explicit, previous, initial);
             if let Some(member) = world.get_mut::<Membership>(entity) {
                 member.written = written;
                 member.released = 0;
@@ -822,13 +829,7 @@ impl PropertyBindings for StaticClasses {
     const HAS_CLASSES: bool = true;
 
     fn install(self, world: &mut World, entity: Entity) {
-        install_classes(
-            world,
-            entity,
-            self.names,
-            self.explicit,
-            StyleDefaults::default(),
-        );
+        install_classes(world, entity, self.names, self.explicit);
     }
 
     fn set_explicit_style(&mut self, fields: u64) {
@@ -851,13 +852,7 @@ impl<L: ClassValue, F: Fn() -> L + 'static> PropertyBindings for ClassBinding<F>
     const HAS_CLASSES: bool = true;
 
     fn install(self, world: &mut World, entity: Entity) {
-        install_classes(
-            world,
-            entity,
-            ClassList::default(),
-            self.explicit,
-            StyleDefaults::default(),
-        );
+        install_classes(world, entity, ClassList::default(), self.explicit);
         prepare_class_binding(entity, self.read)(world, false);
     }
 
@@ -895,7 +890,7 @@ mod transition_tests {
         let entity = world.spawn_empty();
         world.insert(entity, Style::default());
         world.insert(entity, ComputedRect(crate::types::Rect::new(0, 0, 24, 24)));
-        install_classes(&mut world, entity, "card", 0, StyleDefaults::default());
+        install_classes(&mut world, entity, "card", 0);
         world
             .resource_mut::<StyleSheet>()
             .unwrap()
@@ -933,7 +928,7 @@ mod transition_tests {
         let mut world = World::new();
         let entity = world.spawn_empty();
         world.insert(entity, Style::default());
-        install_classes(&mut world, entity, "first", 0, StyleDefaults::default());
+        install_classes(&mut world, entity, "first", 0);
         let source = Signal::new(3);
         let read = source.clone();
         with_transition(SNAPPY, || {

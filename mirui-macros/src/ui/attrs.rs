@@ -6,7 +6,7 @@ use miril::resolve::{
 };
 use mirui_schema::style::StyleFieldId;
 use mirui_schema::text::ParagraphBase;
-use mirui_schema::widget::{DefaultDirection, WidgetDescriptor};
+use mirui_schema::widget::WidgetDescriptor;
 
 /// What the authored attributes of one widget turn into.
 struct Translation {
@@ -112,7 +112,6 @@ impl MiruiRune {
             layout_binds: Vec::new(),
         };
         let mut implied_border_width = None;
-        let mut default_direction = None;
         let mut construction = Vec::new();
         let world = &self.world_expr;
         for entry in &plan.entries {
@@ -132,32 +131,6 @@ impl MiruiRune {
                     implied_border_width = Some(proc_macro2::Literal::i32_unsuffixed(*px));
                 }
                 Kind::Default(default) => match *default {
-                    WidgetDefault::Direction(direction) => {
-                        let direction = direction_ident(direction);
-                        default_direction = Some(
-                            quote! { direction: mirui::ui::layout::FlexDirection::#direction },
-                        );
-                    }
-                    WidgetDefault::Grow => {
-                        translation
-                            .layout_fields
-                            .push(quote! { grow: mirui::types::Fixed::ONE });
-                    }
-                    WidgetDefault::ZeroMinWidth => {
-                        translation
-                            .layout_fields
-                            .push(quote! { min_width: mirui::types::Dimension::ZERO });
-                    }
-                    WidgetDefault::ZeroMinHeight => {
-                        translation
-                            .layout_fields
-                            .push(quote! { min_height: mirui::types::Dimension::ZERO });
-                    }
-                    WidgetDefault::ClipChildren => {
-                        translation
-                            .builder_calls
-                            .push(quote! { .clip_children(true) });
-                    }
                     WidgetDefault::ScrollContainer => construction.push(quote! {
                         ::mirui::__macro_support::init_scroll_container(#world, #var);
                     }),
@@ -167,7 +140,7 @@ impl MiruiRune {
         let Translation {
             mut builder_calls,
             layout_preludes,
-            mut layout_fields,
+            layout_fields,
             preset,
             classes,
             component_fields,
@@ -183,9 +156,7 @@ impl MiruiRune {
             property_values,
             layout_binds,
         } = translation;
-        if let Some(default_direction) = default_direction {
-            layout_fields.insert(0, default_direction);
-        }
+        let inferred_border = implied_border_width.is_some();
         if let Some(color) = static_border_color {
             builder_calls.push(match implied_border_width {
                 Some(width) => quote! { .border(#color, #width) },
@@ -226,6 +197,7 @@ impl MiruiRune {
             presence,
             transitions,
             style_fields: plan.explicit_fields(),
+            inferred_border,
             construction,
             errors,
             component_inserts,
@@ -485,9 +457,4 @@ impl MiruiRune {
             quote! { __c.#field_ident = (#value).into(); }
         }
     }
-}
-
-/// The `FlexDirection` variant, spelled as the schema variant.
-pub(super) fn direction_ident(direction: DefaultDirection) -> proc_macro2::Ident {
-    proc_macro2::Ident::new(&format!("{direction:?}"), proc_macro2::Span::call_site())
 }

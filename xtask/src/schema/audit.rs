@@ -238,7 +238,6 @@ struct CoreItems {
     structs: BTreeMap<String, Fields>,
     enums: BTreeSet<String>,
     resources: BTreeSet<String>,
-    greedy_viewports: BTreeSet<String>,
 }
 
 fn test_only(attrs: &[Attribute]) -> bool {
@@ -377,12 +376,6 @@ fn scan_items(
                 }
                 _ => {}
             }
-            if attrs
-                .iter()
-                .any(|attr| last(attr.path()) == "greedy_viewport")
-            {
-                core.greedy_viewports.insert(name.clone());
-            }
             if attrs.iter().any(|attr| last(attr.path()) == "resource") {
                 core.resources.insert(name.clone());
             }
@@ -489,7 +482,6 @@ pub fn classify(root: &Path) -> AuditResult<Vec<String>> {
     audit_ecs(&core, &mut findings);
     audit_styles(&core, &mut findings);
     audit_layouts(&mut findings);
-    audit_viewports(&core, &mut findings);
     audit_anim_slots(root, &mut findings)?;
     audit_wire_enums(root, &mut findings)?;
     audit_named_sets(root, &mut findings)?;
@@ -746,21 +738,6 @@ fn audit_layouts(findings: &mut Vec<String>) {
             .and_then(|tokens| parse_ui(tokens).ok());
         if !parsed.is_some_and(|tree| matches!(&tree.nodes[..], [UiNodeIr::Widget(node)] if node.kind == expected && node.widget_id == Some(desc.id))) {
             findings.push(format!("miril parses widget `{}` differently from its descriptor.", desc.name));
-        }
-    }
-}
-
-// Native builds read a component's viewport behaviour from its type, dynamic
-// modules from its descriptor.
-fn audit_viewports(core: &CoreItems, findings: &mut Vec<String>) {
-    for desc in BUILTIN_WIDGETS {
-        if desc.kind == WidgetKind::Component
-            && desc.greedy_viewport != core.greedy_viewports.contains(desc.name)
-        {
-            findings.push(format!(
-                "`{}` disagrees with its descriptor about `#[greedy_viewport]`.",
-                desc.name
-            ));
         }
     }
 }

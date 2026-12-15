@@ -129,6 +129,13 @@ impl<C, F: FnOnce() -> Declaration<C>> BoundView<C, F> {
 }
 
 impl<C: Component, F> recipe::sealed::Recipe for BoundView<C, F> {
+    const RULES: usize = <C as recipe::sealed::Recipe>::RULES;
+    fn rule() -> mirui_schema::widget::DefaultStyle {
+        ui::defaults::initial::<C>()
+    }
+    fn provides(ty: core::any::TypeId) -> usize {
+        <C as recipe::sealed::Recipe>::provides(ty)
+    }
     fn complete(world: &mut World, entity: Entity) {
         ui::construction::ComponentRequirements::resolve::<C>(world, entity);
     }
@@ -184,6 +191,22 @@ pub fn insert_component<T: 'static>(
 ) -> core::marker::PhantomData<fn() -> T> {
     if world.is_alive(entity) {
         ViewRegistry::demand::<T>(world);
+        if core::any::TypeId::of::<T>() == core::any::TypeId::of::<ui::Style>()
+            && let Some(node) = world.get_mut::<ui::Widget>(entity)
+        {
+            node.set_inline(ui::style::StyleField::PLAIN);
+            let direct = node.direct();
+            if direct != 0 {
+                let mut component = component;
+                let value = core::mem::take(
+                    (&mut component as &mut dyn core::any::Any)
+                        .downcast_mut::<ui::Style>()
+                        .unwrap(),
+                );
+                ui::style::apply_direct(world, entity, value, !direct);
+                return core::marker::PhantomData;
+            }
+        }
         world.insert(entity, component);
     }
     core::marker::PhantomData
@@ -192,6 +215,9 @@ pub fn insert_component<T: 'static>(
 pub(crate) fn attach_component<C: Component>(world: &mut World, entity: Entity, value: C) {
     insert_component(world, entity, value);
     ui::construction::ComponentRequirements::resolve::<C>(world, entity);
+    if core::any::TypeId::of::<C>() == core::any::TypeId::of::<ui::widgets::Button>() {
+        ui::style::binding::refresh_button(world, entity, false);
+    }
 }
 
 // Resolve the factory on commit. Aborted batches do not install Views.

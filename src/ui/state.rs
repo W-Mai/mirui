@@ -389,7 +389,7 @@ mod hover_press_e2e {
     fn make_world_with_button() -> (World, Entity) {
         let mut world = crate::app::App::headless(64, 64).world;
         let root = world.spawn_empty();
-        world.insert(root, Widget);
+        world.insert(root, Widget::default());
         world.insert(
             root,
             Style {
@@ -414,7 +414,7 @@ mod hover_press_e2e {
     fn make_world_with_text_child() -> (World, Entity, Entity) {
         let (mut world, root) = make_world_with_button();
         let child = world.spawn_empty();
-        world.insert(child, Widget);
+        world.insert(child, Widget::default());
         world.insert(child, Parent(root));
         world.insert(child, Text::from("Tap me"));
         world.insert(

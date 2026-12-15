@@ -11,18 +11,21 @@ pub trait IntoBundle {
     fn spawn_into(self, world: &mut World, entity: Entity);
 }
 
-/// A single component type with static output dependencies. Gates the blanket `IntoBundle` so builders (which impl `IntoBundle` directly) stay coherent.
+/// Data stored on an entity. A handwritten component needs no declarations.
 pub trait Component: 'static {
-    /// Same-entity defaults requested at typed UI mount time. Raw ECS
-    /// inserts and bundles do not run the UI construction protocol.
     #[doc(hidden)]
-    const REQUIREMENTS: Option<fn(&mut crate::ui::construction::ComponentRequirements<'_>)> = None;
-    #[doc(hidden)]
-    const OUTPUT_DEPENDENCIES: &'static [crate::ui::outputs::OutputDependency] = &[];
-    /// When `true`, `ui!` fills unset `grow`/`min_width`/`min_height` so viewport
-    /// components claim available space by default without hardcoding widget names.
-    #[doc(hidden)]
-    const DEFAULT_GREEDY_VIEWPORT: bool = false;
+    const DECLARATION: ComponentDeclaration = ComponentDeclaration {
+        shared: None,
+        create: None,
+    };
+}
+
+/// Optional static metadata for typed consumers. ECS insertion never evaluates it.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct ComponentDeclaration {
+    pub(crate) shared: Option<&'static (dyn core::any::Any + Sync)>,
+    pub(crate) create: Option<&'static (dyn core::any::Any + Sync)>,
 }
 
 impl<C: Component> IntoBundle for C {
@@ -56,7 +59,6 @@ impl World {
     /// Allocate an entity and let `bundle` unfold its components onto it.
     pub fn spawn<B: IntoBundle>(&mut self, bundle: B) -> Entity {
         let entity = self.spawn_empty();
-        self.insert(entity, crate::ui::Widget);
         bundle.spawn_into(self, entity);
         entity
     }

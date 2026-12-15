@@ -103,26 +103,21 @@ impl Slider {
     pub fn build(min: impl Into<Fixed>, max: impl Into<Fixed>) -> SliderBuilder {
         SliderBuilder {
             slider: Slider::new(min.into(), max.into()),
-            style: None,
+            style: (),
             properties: (),
             bindings: (),
         }
     }
 }
 
-pub struct SliderBuilder<P = (), B = ()> {
+pub struct SliderBuilder<P = (), B = (), S = ()> {
     slider: Slider,
-    style: Option<crate::ui::Style>,
+    style: S,
     properties: P,
     bindings: B,
 }
 
-impl<P, B> SliderBuilder<P, B> {
-    pub fn style(mut self, style: crate::ui::Style) -> Self {
-        self.style = Some(style);
-        self
-    }
-
+impl<P, B, S> SliderBuilder<P, B, S> {
     /// Applied with the final range when the slider is mounted.
     pub fn value(mut self, value: impl Into<Fixed>) -> Self {
         self.slider.value = value.into();
@@ -145,20 +140,21 @@ impl<P, B> SliderBuilder<P, B> {
     }
 }
 
-crate::ui::recipe::widget_builder_bindings!(SliderBuilder, Slider, slider, style);
+crate::ui::recipe::widget_builder_bindings!(SliderBuilder, Slider, data(slider));
 
-impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::EntityEventBindings>
-    crate::ui::recipe::WidgetRecipe for SliderBuilder<P, B>
+impl<
+    P: crate::__macro_support::PropertyBindings,
+    B: crate::__macro_support::EntityEventBindings,
+    S: crate::__macro_support::PropertyBindings,
+> crate::ui::recipe::WidgetRecipe for SliderBuilder<P, B, S>
 {
-    type Properties = P;
+    type Properties = (S, P);
     type Events = B;
 
-    fn insert(self, world: &mut World, entity: Entity) -> (P, B) {
+    fn insert(self, world: &mut World, entity: Entity) -> ((S, P), B) {
         crate::ui::view::insert_component(world, entity, self.slider);
-        if let Some(style) = self.style {
-            world.insert(entity, style);
-        }
-        (self.properties, self.bindings)
+
+        ((self.style, self.properties), self.bindings)
     }
 }
 
