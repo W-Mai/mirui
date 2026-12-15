@@ -361,7 +361,9 @@ fn local_component_view_widget_in_ui_parity() {
         #[component]
         #[derive(Clone, Copy)]
         pub struct Diamond {
+            #[property]
             pub color: Color,
+            #[property]
             pub line_width: Fixed,
         }
 

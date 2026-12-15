@@ -43,7 +43,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x22ce_4f52_6b6b_8b4c
+        0xa1a0_9b4a_1495_eccb
     );
 }
 
@@ -291,7 +291,11 @@ fn compiler_accepts_every_easing_constant() {
 fn ir_recognizes_every_widget_and_event() {
     for desc in BUILTIN_WIDGETS {
         let name = format_ident!("{}", desc.name);
-        let tree = parse_ui(quote!(#name())).unwrap_or_else(|err| panic!("{name}: {err}"));
+        let args = desc.required_input().map(|key| {
+            let key = format_ident!("{key}");
+            quote!(#key: id(target))
+        });
+        let tree = parse_ui(quote!(#name(#args))).unwrap_or_else(|err| panic!("{name}: {err}"));
         let [UiNodeIr::Widget(widget)] = &tree.nodes[..] else {
             panic!("expected one widget for {name}");
         };

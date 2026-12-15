@@ -757,6 +757,7 @@ fn p1_4_direct_and_reactive_handle_field_writes_preserve_lifecycle() {
 
         #[component]
         pub struct ReactiveThemeBadge {
+            #[property]
             pub theme: ThemeId,
         }
 
