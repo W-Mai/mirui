@@ -22,7 +22,7 @@ impl Cx<'_> {
         }
     }
 
-    pub(super) fn collect_requirements(&mut self) {
+    pub(super) fn collect_component_rules(&mut self) {
         for id in self.krate.user_ids() {
             let def = self.def(id);
             let ItemNode::Struct(s) = &def.node else {
@@ -30,6 +30,21 @@ impl Cx<'_> {
             };
             if !def.attrs.component {
                 continue;
+            }
+            if let syn::Fields::Named(fields) = &s.fields {
+                match crate::component::constraint::members(fields) {
+                    Ok(members) if !members.is_empty() => {
+                        self.constraints.insert(id, members.into());
+                    }
+                    Err(err) => {
+                        self.error(
+                            codes::UNSUPPORTED_ITEM,
+                            Span::of(def.file, err.span()),
+                            err.to_string(),
+                        );
+                    }
+                    _ => {}
+                }
             }
             let Some(attr) = s.attrs.iter().find(|a| {
                 a.path()

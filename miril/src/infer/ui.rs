@@ -2210,6 +2210,21 @@ impl FnCx<'_, '_> {
         let style_bind = self.style_bind(w, &plan, parent, entity);
         let text_bind = self.text_bind(w, &plan, parent, entity).map(Box::new);
         let mut props = Vec::new();
+        // An attachment can also be supplied by a requirement. Resolve once
+        // per type after all the rows, including repeated inserts, are in place.
+        for (index, (id, _)) in components.iter().enumerate() {
+            let Some(members) = self.cx.constraints.get(id).cloned() else {
+                continue;
+            };
+            if components[..index].iter().any(|(prior, _)| prior == id) {
+                continue;
+            }
+            let inputs = (local_comp == Some(*id)).then_some(&plan);
+            if let Some(prop) = self.local_constraint_binding(*id, entity, inputs, &members, span) {
+                props.push(prop);
+            }
+        }
+        let constraints = local_comp.and_then(|id| self.cx.constraints.get(&id).cloned());
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
             // `page:` / `path:` and `transition:` of a page widget
@@ -2258,6 +2273,12 @@ impl FnCx<'_, '_> {
                 match &authored.class {
                     Class::Field => continue,
                     Class::BoundField => {
+                        if constraints
+                            .as_ref()
+                            .is_some_and(|members| members.iter().any(|m| m.name == authored.name))
+                        {
+                            continue;
+                        }
                         if let Some(update) = self.local_component_bound_field(
                             comp_id,
                             entity,
@@ -3591,14 +3612,11 @@ impl FnCx<'_, '_> {
         Some(self.coerce(value, &ty))
     }
 
-    /// Reactive field update for a `${ ... }` field on a module-local
-    /// `#[component]` custom widget: writes the field in place on `entity`.
-    fn local_component_bound_field(
+    fn local_field_place(
         &mut self,
         comp_id: DefId,
         entity: LocalId,
         field_name: &str,
-        value: &syn::Expr,
         span: Span,
     ) -> Option<Expr> {
         let (field_idx, field_ty) = {
@@ -3611,8 +3629,6 @@ impl FnCx<'_, '_> {
                 .find(|(_, f)| f.name == field_name)?;
             (idx as u32, field.ty.clone())
         };
-        let reactive = self.reactive_expr(value);
-        let rhs = self.expr_coerce(&reactive, &field_ty);
         let row = mk(
             ExprKind::ComponentRow {
                 entity,
@@ -3621,12 +3637,114 @@ impl FnCx<'_, '_> {
             Ty::Ref(true, Box::new(Ty::Adt(comp_id))),
             span,
         );
-        let place = mk(ExprKind::Field(Box::new(row), field_idx), field_ty, span);
+        Some(mk(
+            ExprKind::Field(Box::new(row), field_idx),
+            field_ty,
+            span,
+        ))
+    }
+
+    /// Reactive field update for a `${ ... }` field on a module-local
+    /// `#[component]` custom widget: writes the field in place on `entity`.
+    fn local_component_bound_field(
+        &mut self,
+        comp_id: DefId,
+        entity: LocalId,
+        field_name: &str,
+        value: &syn::Expr,
+        span: Span,
+    ) -> Option<Expr> {
+        let place = self.local_field_place(comp_id, entity, field_name, span)?;
+        let rhs = self.expr_coerce(&self.reactive_expr(value), &place.ty);
         Some(mk(
             ExprKind::Assign(Box::new(place), Box::new(rhs)),
             Ty::Unit,
             span,
         ))
+    }
+
+    /// A module-local widget owns its fields directly. Evaluate all participating
+    /// bindings in one effect, then call the constraints on that snapshot before
+    /// writing any field. Unbound requests come from the current component row.
+    fn local_constraint_binding(
+        &mut self,
+        id: DefId,
+        entity: LocalId,
+        plan: Option<&WidgetPlan<'_>>,
+        members: &[crate::component::constraint::Member],
+        span: Span,
+    ) -> Option<UiProp> {
+        let places = members
+            .iter()
+            .map(|m| self.local_field_place(id, entity, &m.name.to_string(), span))
+            .collect::<Option<Vec<_>>>()?;
+        let mut stmts = Vec::new();
+        let mut inputs = Vec::new();
+        let mut reactive = false;
+        self.scopes.push(Vec::new());
+        for (member, place) in members.iter().zip(&places) {
+            let bound = plan.and_then(|plan| {
+                plan.authored()
+                    .find(|(a, _)| member.name == a.name && matches!(a.class, Class::BoundField))
+            });
+            let value = match bound {
+                Some((a, _)) => self.expr_coerce(&self.reactive_expr(a.value), &place.ty),
+                None => place.clone(),
+            };
+            reactive |= bound.is_some();
+            let name = self.fresh_ident("input");
+            let (stmt, local) = self.temp_stmt(&name, value, false);
+            stmts.push(stmt);
+            inputs.push((name, local, bound.is_some()));
+        }
+        // Resolve Self and private functions at the declaration. Binding
+        // expressions above use the caller's module and lexical scope.
+        let def = self.cx.def(id);
+        let (module, file) = (self.module, self.file);
+        self.module = def.module;
+        self.file = def.file;
+        let self_ty = self.self_ty.replace(Ty::Adt(id));
+        let mut writes = Vec::new();
+        for ((member, place), (_, local, bound)) in members.iter().zip(places).zip(&inputs) {
+            let next = if let Some(call) = &member.constraint {
+                let function = &call.function;
+                let inputs = call.arguments.iter().map(|arg| {
+                    let slot = members
+                        .iter()
+                        .position(|m| m.name == *arg)
+                        .expect("validated input");
+                    &inputs[slot].0
+                });
+                let call: syn::Expr =
+                    syn::parse_quote_spanned!(function.span()=> #function(#(#inputs),*));
+                let value = self.expr_coerce(&call, &place.ty);
+                let name = self.fresh_ident("effective");
+                let (stmt, local) = self.temp_stmt(&name, value, false);
+                stmts.push(stmt);
+                mk(ExprKind::Local(local), place.ty.clone(), span)
+            } else if *bound {
+                mk(ExprKind::Local(*local), place.ty.clone(), span)
+            } else {
+                continue;
+            };
+            writes.push(Stmt::Expr(mk(
+                ExprKind::Assign(Box::new(place), Box::new(next)),
+                Ty::Unit,
+                span,
+            )));
+        }
+        self.scopes.pop();
+        self.self_ty = self_ty;
+        self.module = module;
+        self.file = file;
+        stmts.extend(writes);
+        Some(UiProp {
+            span,
+            reactive,
+            layout: Vec::new(),
+            apply: PropApply::Call(mirui_schema::prop::PropertyEffectRole::Display),
+            value: mk(ExprKind::Block(Block { stmts, tail: None }), Ty::Unit, span),
+        })
     }
 
     /// The component of a widget that is one (`ProgressBar`, `Slider`,
