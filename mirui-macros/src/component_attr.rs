@@ -180,6 +180,13 @@ fn constraint_impl(
     let mut empty = Vec::new();
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
+    let value_types = members.iter().map(|member| &member.ty);
+    let names = members.iter().map(|member| &member.name);
+    let assignments = members.iter().enumerate().map(|(i, member)| {
+        let field = &member.name;
+        let index = syn::Index::from(i);
+        quote!(self.#field = values.#index;)
+    });
     let request = quote!(::mirui::__macro_support::Request);
     let change = quote!(::mirui::ui::property::PropertyChange);
     for (slot, member) in members.iter().enumerate() {
@@ -189,7 +196,7 @@ fn constraint_impl(
         let kind = syn::Ident::new(member.change, field.span());
         let assign = quote! {
             if self.#field != next {
-                self.#field = next;
+                values.#i = next;
                 change = change.merge(#change::#kind);
             }
         };
@@ -201,7 +208,13 @@ fn constraint_impl(
                 if arg == field {
                     quote!(requested)
                 } else {
-                    quote!(self.#arg)
+                    let j = syn::Index::from(
+                        members
+                            .iter()
+                            .position(|m| m.name == *arg)
+                            .expect("validated constraint input"),
+                    );
+                    quote!(values.#j)
                 }
             });
             outputs.push(quote! {
@@ -227,11 +240,16 @@ fn constraint_impl(
         impl #ig ::mirui::__macro_support::Constrained for #name #tg #wc {
             type Inputs = (#(#types,)*);
             const EMPTY: Self::Inputs = (#(#empty,)*);
-            fn reconcile(&mut self, inputs: &mut Self::Inputs, mounting: bool) -> #change {
+            type Values = (#(#value_types,)*);
+            fn reconcile(&self, inputs: &mut Self::Inputs, mounting: bool) -> (#change, Self::Values) {
+                let mut values = (#(self.#names,)*);
                 let mut change = #change::Unchanged;
                 #(#inputs)*
                 #(#outputs)*
-                change
+                (change, values)
+            }
+            fn write(&mut self, values: Self::Values) {
+                #(#assignments)*
             }
         }
     })

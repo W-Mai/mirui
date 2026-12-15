@@ -19,8 +19,8 @@ impl crate::ecs::Component for TabContent {}
 
 pub(crate) fn tab_pages_system(world: &mut World) -> Result<(), crate::ecs::CommandError> {
     drive_indicator_tweens(world);
-    detect_programmatic_selection_changes(world);
-    apply_visibility(world);
+    world.for_each_stable::<TabBar>(|world, bar| sync_indicator(world, bar, true));
+    apply_visibility(world, None);
     Ok(())
 }
 
@@ -52,50 +52,63 @@ fn drive_indicator_tweens(world: &mut World) {
     }
 }
 
-/// Catches programmatic `TabBar.selected` mutations and starts the
-/// indicator tween. `tabbar_handler` syncs `TabBarPrev` itself, so tap
-/// path doesn't double-fire here.
-fn detect_programmatic_selection_changes(world: &mut World) {
-    world.for_each_stable::<TabBar>(|world, bar| {
-        let current = match world.get::<TabBar>(bar) {
-            Some(tb) => tb.selected,
-            None => return,
-        };
-        let previous = world.get::<TabBarPrev>(bar).map(|p| p.selected);
-        match previous {
-            Some(prev) if prev == current => return,
-            Some(prev) => {
-                let from = Fixed::from_int(prev as i32);
-                let to = Fixed::from_int(current as i32);
-                world.insert(
-                    bar,
-                    TabIndicatorTween {
-                        tween: Tween::ease_to(from, to, INDICATOR_TWEEN_MS),
-                    },
-                );
-            }
-            None => {
-                if let Some(tb) = world.get_mut::<TabBar>(bar) {
-                    tb.indicator_offset = Fixed::from_int(current as i32);
-                }
-            }
-        }
-        world.insert(bar, TabBarPrev { selected: current });
-    });
+// A binding can commit after systems have run. Keep the indicator and
+// page visibility in step with that final selection before layout.
+pub(crate) fn selection_committed(world: &mut World, bar: Entity, seed: bool) {
+    sync_indicator(world, bar, seed);
+    apply_visibility(world, Some(bar));
 }
 
-fn apply_visibility(world: &mut World) {
+fn sync_indicator(world: &mut World, bar: Entity, seed: bool) {
+    let Some(tab) = world.get::<TabBar>(bar) else {
+        return;
+    };
+    let current = tab.selected;
+    let previous = world.get::<TabBarPrev>(bar).map(|p| p.selected);
+    if tab.count == 0 {
+        if tab.indicator_offset != Fixed::ZERO {
+            world.get_mut::<TabBar>(bar).unwrap().indicator_offset = Fixed::ZERO;
+        }
+        if previous.is_some() {
+            world.remove::<TabBarPrev>(bar);
+            world.remove::<TabIndicatorTween>(bar);
+        }
+        return;
+    }
+    let limit = Fixed::from_int(i32::from(tab.count - 1));
+    let from = tab.indicator_offset.clamp(Fixed::ZERO, limit);
+    if previous == Some(current) && from == tab.indicator_offset {
+        return;
+    }
+    let to = Fixed::from_int(i32::from(current));
+    let snap = (previous.is_none() && seed) || from == to;
+    world.get_mut::<TabBar>(bar).unwrap().indicator_offset = if snap { to } else { from };
+    if snap {
+        world.remove::<TabIndicatorTween>(bar);
+    } else {
+        world.insert(
+            bar,
+            TabIndicatorTween {
+                tween: Tween::ease_to(from, to, INDICATOR_TWEEN_MS),
+            },
+        );
+    }
+    world.insert(bar, TabBarPrev { selected: current });
+}
+
+fn apply_visibility(world: &mut World, changed_bar: Option<Entity>) {
     world.for_each_stable::<TabContent>(|world, e| {
         let Some(tc) = world.get::<TabContent>(e) else {
             return;
         };
         let bar = tc.tab_bar;
-        let index = tc.index;
-        let bar_selected = match world.get::<TabBar>(bar) {
-            Some(tb) => tb.selected,
-            None => return,
+        if changed_bar.is_some_and(|target| target != bar) {
+            return;
+        }
+        let Some(tab) = world.get::<TabBar>(bar) else {
+            return;
         };
-        let want_hidden = index != bar_selected;
+        let want_hidden = tab.count == 0 || tc.index != tab.selected;
         let is_hidden = world.get::<Hidden>(e).is_some();
         match (want_hidden, is_hidden) {
             (true, false) => {
@@ -230,6 +243,37 @@ mod tests {
         let tb = world.get::<TabBar>(bar).unwrap();
         assert_eq!(tb.indicator_offset, Fixed::from_int(2));
         assert!(world.get::<TabIndicatorTween>(bar).is_none());
+    }
+
+    #[test]
+    fn interrupted_selection_retargets_from_the_displayed_position_and_resets_at_zero() {
+        let mut world = World::default();
+        let bar = make_bar(&mut world, 3);
+        tab_pages_system(&mut world).unwrap();
+        world.get_mut::<TabBar>(bar).unwrap().selected = 2;
+        selection_committed(&mut world, bar, false);
+        tab_pages_system(&mut world).unwrap();
+        let displayed = world.get::<TabBar>(bar).unwrap().indicator_offset;
+        assert!(displayed > Fixed::ZERO && displayed < Fixed::from_int(2));
+        world.get_mut::<TabBar>(bar).unwrap().selected = 1;
+        selection_committed(&mut world, bar, false);
+        assert_eq!(
+            world.get::<TabIndicatorTween>(bar).unwrap().tween.value(),
+            displayed
+        );
+        world.get_mut::<TabBar>(bar).unwrap().count = 0;
+        selection_committed(&mut world, bar, true);
+        assert!(!world.has::<TabIndicatorTween>(bar));
+        assert_eq!(
+            world.get::<TabBar>(bar).unwrap().indicator_offset,
+            Fixed::ZERO
+        );
+        world.get_mut::<TabBar>(bar).unwrap().count = 3;
+        selection_committed(&mut world, bar, true);
+        assert_eq!(
+            world.get::<TabBar>(bar).unwrap().indicator_offset,
+            Fixed::ONE
+        );
     }
 
     #[test]

@@ -414,11 +414,10 @@ pub mod prop {
         crate::render::command::CompositeMode
     );
 
-    /// Keeps `selected` inside the new tab range.
     // Use the component's generated field for every entry point, including
     // typed commands and VM calls through the built-in property markers.
     macro_rules! constrained_property {
-        ($name:ident, $ty:ty, $component:ident, $field:ident) => {
+        ($name:ident, $ty:ty, $component:ident, $field:ident $(, $after:path)?) => {
             impl Property for $name {
                 type Value = $ty;
                 fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
@@ -426,12 +425,12 @@ pub mod prop {
                     else {
                         return PropertyChange::Unchanged;
                     };
-                    component.$field().set(world, entity, value)
+                    let change = component.$field().set(world, entity, value);
+                    $(if change.changed() { $after(world, entity, false); })?
+                    change
                 }
                 fn apply_once(world: &mut World, entity: Entity, value: Self::Value) {
-                    if let Some(component) = world.get::<crate::ui::widgets::$component>(entity) {
-                        component.$field().stage(world, entity, value, false);
-                    }
+                    Self::stage(world,entity,value,false);
                 }
                 fn apply_binding(
                     world: &mut World,
@@ -439,15 +438,35 @@ pub mod prop {
                     value: Self::Value,
                     _initial: bool,
                 ) {
+                    Self::stage(world,entity,value,true);
+                }
+            }
+            impl $name {
+                fn stage(world: &mut World, entity: Entity, value: $ty, bound: bool) {
                     if let Some(component) = world.get::<crate::ui::widgets::$component>(entity) {
-                        component.$field().stage(world, entity, value, true);
+                        component.$field().stage_with(world, entity, value, bound, |world,entity| {
+                            let _change = super::constraints::commit::<crate::ui::widgets::$component>(world,entity);
+                            $(if _change.changed() { $after(world, entity, true); })?
+                        });
                     }
                 }
             }
         };
     }
-    constrained_property!(TabBarCount, u8, TabBar, __mirui_property_count);
-    constrained_property!(TabBarSelected, u8, TabBar, __mirui_property_selected);
+    constrained_property!(
+        TabBarCount,
+        u8,
+        TabBar,
+        __mirui_property_count,
+        crate::ui::widgets::tab_pages::selection_committed
+    );
+    constrained_property!(
+        TabBarSelected,
+        u8,
+        TabBar,
+        __mirui_property_selected,
+        crate::ui::widgets::tab_pages::selection_committed
+    );
     constrained_property!(SliderMin, Fixed, Slider, __mirui_property_min);
     constrained_property!(SliderMax, Fixed, Slider, __mirui_property_max);
     constrained_property!(SliderValue, Fixed, Slider, __mirui_property_value);

@@ -11,7 +11,28 @@ pub trait Constrained: Component {
     type Inputs: Copy;
     const EMPTY: Self::Inputs;
 
-    fn reconcile(&mut self, inputs: &mut Self::Inputs, mounting: bool) -> PropertyChange;
+    type Values;
+    fn reconcile(
+        &self,
+        inputs: &mut Self::Inputs,
+        mounting: bool,
+    ) -> (PropertyChange, Self::Values);
+    fn write(&mut self, values: Self::Values);
+}
+
+// Mutable access alone notifies component observers. Resolve into a small
+// tuple first so that an equal effective value stays invisible to the view.
+fn reconcile<C: Constrained>(
+    world: &mut World,
+    entity: Entity,
+    inputs: &mut C::Inputs,
+    mounting: bool,
+) -> Option<PropertyChange> {
+    let (change, values) = world.get::<C>(entity)?.reconcile(inputs, mounting);
+    if change.changed() {
+        world.get_mut::<C>(entity)?.write(values);
+    }
+    Some(change)
 }
 
 #[doc(hidden)]
@@ -44,8 +65,8 @@ struct Inputs<C: Constrained> {
 type Commit = fn(&mut World, Entity);
 struct Pending(Vec<(Entity, Commit)>);
 
-fn enqueue<C: Constrained>(world: &mut World, entity: Entity) {
-    let entry: (Entity, Commit) = (entity, commit::<C>);
+fn enqueue(world: &mut World, entity: Entity, commit: Commit) {
+    let entry = (entity, commit);
     if let Some(queue) = world.resource_mut::<Pending>() {
         queue.0.push(entry);
     } else {
@@ -86,39 +107,38 @@ pub(crate) fn flush_properties(world: &mut World) {
     finish_since(world, 0);
 }
 
-fn commit<C: Constrained>(world: &mut World, entity: Entity) {
+pub(super) fn commit<C: Constrained>(world: &mut World, entity: Entity) -> PropertyChange {
     let Some(inputs) = world.get_mut::<Inputs<C>>(entity) else {
-        return;
+        return PropertyChange::Unchanged;
     };
     if !inputs.queued {
-        return;
+        return PropertyChange::Unchanged;
     }
     inputs.queued = false;
     let mut values = inputs.values;
     let keep = inputs.bound;
-    let Some(component) = world.get_mut::<C>(entity) else {
+    let Some(change) = reconcile::<C>(world, entity, &mut values, false) else {
         world.remove::<Inputs<C>>(entity);
-        return;
+        return PropertyChange::Unchanged;
     };
-    let change = component.reconcile(&mut values, false);
     if keep {
         world.get_mut::<Inputs<C>>(entity).unwrap().values = values;
     } else {
         world.remove::<Inputs<C>>(entity);
     }
     invalidate_for_change(world, entity, change);
+    change
 }
 
 pub(crate) fn initialize<C: Constrained>(world: &mut World, entity: Entity) {
     world.remove::<Inputs<C>>(entity);
     let mounting = !world.has::<crate::ui::Parent>(entity);
-    let Some(component) = world.get_mut::<C>(entity) else {
-        return;
-    };
     let mut values = C::EMPTY;
     // Attachment sees valid data. If an authored target was clipped by
     // a temporary default, retain it until the initial bindings arrive.
-    if component.reconcile(&mut values, mounting).changed() && mounting {
+    if reconcile::<C>(world, entity, &mut values, mounting).is_some_and(PropertyChange::changed)
+        && mounting
+    {
         world.insert(
             entity,
             Inputs::<C> {
@@ -127,7 +147,9 @@ pub(crate) fn initialize<C: Constrained>(world: &mut World, entity: Entity) {
                 bound: false,
             },
         );
-        enqueue::<C>(world, entity);
+        enqueue(world, entity, |world, entity| {
+            commit::<C>(world, entity);
+        });
     }
 }
 
@@ -150,10 +172,8 @@ impl<C: Constrained, V: 'static> ConstrainedField<C, V> {
             .get::<Inputs<C>>(entity)
             .map_or(C::EMPTY, |i| i.values);
         (self.write)(&mut values, value, false);
-        let change = world
-            .get_mut::<C>(entity)
-            .unwrap()
-            .reconcile(&mut values, false);
+        let change =
+            reconcile::<C>(world, entity, &mut values, false).unwrap_or(PropertyChange::Unchanged);
         if let Some(inputs) = world.get_mut::<Inputs<C>>(entity) {
             inputs.values = values;
         }
@@ -161,6 +181,19 @@ impl<C: Constrained, V: 'static> ConstrainedField<C, V> {
     }
 
     pub fn stage(&self, world: &mut World, entity: Entity, value: V, bound: bool) {
+        self.stage_with(world, entity, value, bound, |world, entity| {
+            commit::<C>(world, entity);
+        });
+    }
+
+    pub(super) fn stage_with(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        value: V,
+        bound: bool,
+        finish: Commit,
+    ) {
         if !world.has::<C>(entity) {
             return;
         }
@@ -183,7 +216,7 @@ impl<C: Constrained, V: 'static> ConstrainedField<C, V> {
                 },
             );
         }
-        enqueue::<C>(world, entity);
+        enqueue(world, entity, finish);
     }
 
     pub fn __mirui_prepare_field<F: Fn() -> V + 'static>(

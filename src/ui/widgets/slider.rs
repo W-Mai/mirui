@@ -70,10 +70,10 @@ impl Slider {
         self
     }
 
-    #[native(no_panic = "range is checked > Fixed::ZERO before dividing")]
+    #[native(no_panic = "range is checked for zero before dividing")]
     pub fn ratio(&self) -> Fixed {
         let range = self.max - self.min;
-        if range <= Fixed::ZERO {
+        if range == Fixed::ZERO {
             return Fixed::ZERO;
         }
         ((self.value - self.min) / range).clamp(Fixed::ZERO, Fixed::ONE)
@@ -243,13 +243,13 @@ fn slider_render(component: component!(), paint: paint!(), theme: res!(crate::ui
     });
 }
 
-fn slider_value(slider: &Slider, rect: Rect, x: Fixed) -> Option<ValueChanged> {
+fn slider_value(slider: &Slider, rect: Rect, x: Fixed) -> ValueChanged {
     let ratio = (x - rect.x).max(Fixed::ZERO) / rect.w;
     let new = slider.value_from_ratio(ratio);
-    (new != slider.value).then_some(ValueChanged {
+    ValueChanged {
         new,
         old: slider.value,
-    })
+    }
 }
 
 #[crate::event]
@@ -265,8 +265,10 @@ fn slider_tap(
     if rect.0.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(changed) = slider_value(slider, rect.0, input.x) {
-        commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
+    let changed = slider_value(slider, rect.0, input.x);
+    // An interaction takes ownership even at an already clamped endpoint.
+    commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
+    if changed.old != changed.new {
         commands.emit(node, changed);
     }
     true
@@ -285,8 +287,10 @@ fn slider_drag(
     if rect.0.w <= Fixed::ZERO {
         return false;
     }
-    if let Some(changed) = slider_value(slider, rect.0, input.x) {
-        commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
+    let changed = slider_value(slider, rect.0, input.x);
+    // An interaction takes ownership even at an already clamped endpoint.
+    commands.set::<crate::ui::property::prop::SliderValue>(node, changed.new);
+    if changed.old != changed.new {
         commands.emit(node, changed);
     }
     true

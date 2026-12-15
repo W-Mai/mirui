@@ -167,7 +167,7 @@ fn tab_bar_render(tb: component!(), theme: res!(crate::ui::Theme), paint: paint!
 fn tabbar_tap(
     node: entity!(),
     input: event!(Tap),
-    tabs: query!(mut TabBar, ComputedRect),
+    tabs: query!(TabBar, ComputedRect),
     commands: commands!(),
 ) -> bool {
     let Some((tab, rect)) = tabs.get(node) else {
@@ -177,26 +177,17 @@ fn tabbar_tap(
         return false;
     }
     let tab_w = rect.0.w / Fixed::from_int(tab.count as i32);
+    if tab_w == Fixed::ZERO {
+        return false;
+    }
     let idx = ((input.x - rect.0.x).max(Fixed::ZERO) / tab_w)
         .to_int()
         .clamp(0, tab.count as i32 - 1) as u8;
     let old = tab.selected;
-    if old == idx {
-        return true;
+    commands.set::<crate::ui::property::prop::TabBarSelected>(node, idx);
+    if old != idx {
+        commands.emit(node, SelectionChanged { old, new: idx });
     }
-    tab.selected = idx;
-    commands.insert(
-        node,
-        TabIndicatorTween {
-            tween: Tween::ease_to(
-                tab.indicator_offset,
-                Fixed::from_int(idx as i32),
-                INDICATOR_TWEEN_MS,
-            ),
-        },
-    );
-    commands.insert(node, TabBarPrev { selected: idx });
-    commands.emit(node, SelectionChanged { old, new: idx });
     true
 }
 
