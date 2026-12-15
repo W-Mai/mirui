@@ -3240,6 +3240,17 @@ pub fn preview() -> Entity {
                 .get(id)
         }
 
+        fn action_size(host: &Watch) -> (Fixed, Fixed) {
+            use mirui::ui::{ComputedRect, widgets::WidgetTransform};
+            let world = &host.app.world;
+            let action = mounted(host, "action").unwrap();
+            let width = world.get::<ComputedRect>(action).unwrap().0.w;
+            let scale = world
+                .get::<WidgetTransform>(action)
+                .map_or(Fixed::ONE, |pose| pose.0.m00);
+            (width, scale)
+        }
+
         fn page_offset(host: &Watch, id: &str) -> Fixed {
             use mirui::ui::{Parent, widgets::WidgetTransform};
             let world = &host.app.world;
@@ -3285,13 +3296,37 @@ pub fn preview() -> Entity {
         assert_eq!(report.previews.len(), 2);
         assert!(host.last_mirx_bytes().len() <= 48 * 1024);
         visible(&host, "18:42");
+        let (wide, _) = action_size(&host);
+        let (kind, id, x, y) = (PointerKind::Touch, 0, 110.into(), 380.into());
+        host.app
+            .send_input(InputEvent::PointerDown { kind, id, x, y });
+        for _ in 0..6 {
+            host.step_frame_ms(16);
+        }
+        let (width, scale) = action_size(&host);
+        assert_eq!(width, wide);
+        assert!(scale < Fixed::ONE);
+        host.app
+            .send_input(InputEvent::PointerCancel { kind, id, x, y });
+        for _ in 0..25 {
+            host.step_frame_ms(16);
+        }
+        assert_eq!(action_size(&host), (wide, Fixed::ONE));
+        visible(&host, "Resume");
         tap(&mut host, 110, 380);
         visible(&host, "Pause");
+        let (intermediate, _) = action_size(&host);
         for _ in 0..20 {
             host.step_frame_ms(50);
         }
         visible(&host, "18:43");
+        let (narrow, _) = action_size(&host);
+        assert!(narrow < intermediate && intermediate < wide);
         tap(&mut host, 110, 380);
+        for _ in 0..25 {
+            host.step_frame_ms(16);
+        }
+        assert_eq!(action_size(&host), (wide, Fixed::ONE));
         navigate(&mut host, 276, 47, "run", "sessions", false);
         visible(&host, "Hill repeats");
         navigate(&mut host, 160, 188, "sessions", "chart", false);
@@ -3311,6 +3346,14 @@ pub fn preview() -> Entity {
         visible(&host, "46m");
         visible(&host, "Goal");
         assert!(mounted(&host, "goal").is_none());
+        let (wide, _) = action_size(&host);
+        tap(&mut host, 80, 400);
+        let (intermediate, _) = action_size(&host);
+        for _ in 0..25 {
+            host.step_frame_ms(16);
+        }
+        let (narrow, _) = action_size(&host);
+        assert!(narrow < intermediate && intermediate < wide);
         navigate(&mut host, 240, 400, "play", "goal", false);
         visible(&host, "46 min");
         navigate(&mut host, 120, 400, "goal", "play", true);

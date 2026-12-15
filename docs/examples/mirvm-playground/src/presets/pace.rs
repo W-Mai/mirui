@@ -5,7 +5,7 @@ use mirui::prelude::*;
 use mirui::ui::ComputedRect;
 use mirui::ui::widgets::page_view::{CreatePage, PageView};
 use mirui::ui::widgets::{Canvas, Icon, Slider, Switch, Text};
-use mirui::ui::widgets::{PageDirection, PageTransition};
+use mirui::ui::widgets::{PageDirection, PageTransition, TransformOrigin};
 
 const NIGHT: Color = Color::rgb(12, 16, 22);
 const CARD: Color = Color::rgb(27, 33, 43);
@@ -199,6 +199,35 @@ fn setup(app: &mut Setup<'_>, p: model!(Pace)) {
 }
 
 #[compose]
+fn run_control(p: model!(Pace), mini: bool) -> Entity {
+    let held = Signal::new(false);
+    let height = if mini { 30 } else { 48 };
+    ui! {
+        Row (id: if mini { "play" } else { "start" }, grow: 1, height: height) {
+            Row (id: "action", width: Dimension::FULL, height: height,
+                 align: AlignItems::Center, justify: JustifyContent::Center,
+                 gap: if mini { 0 } else { 6 },
+                 border_radius: $ if p.moving() { if mini { 9 } else { 14 } } else { height / 2 },
+                 bg_color: $ if p.moving() { CORAL } else { CITRON },
+                 origin: TransformOrigin::CENTRE,
+                 scale: $ if held.get() { 0.88 } else { 1.0 },
+                 animate: (scale = SNAPPY, border_radius = SNAPPY, bg_color = INTERACTIVE)) {
+                Icon (path: $ if p.moving() { ICON_PAUSE } else { ICON_PLAY },
+                      frame: if mini { 20 } else { 24 }, color: NIGHT)
+                if !mini {
+                    Text ("{}", font_size: 17, text_color: NIGHT,
+                          ${ if p.moving() { "Pause" } else if p.seconds() >= p.goal() * 60 { "New run" } else { "Resume" } })
+                }
+            }
+        }
+        on Pressed { held.set(true); }
+        on Released { held.set(false); }
+        on PressCancelled { held.set(false); }
+        on Tap { p.toggle(); }
+    }
+}
+
+#[compose]
 fn dashboard(p: model!(Pace)) -> Entity {
     ui! {
         Column (id: "run", width: Dimension::FULL, height: Dimension::FULL,
@@ -240,12 +269,9 @@ fn dashboard(p: model!(Pace)) -> Entity {
                 }
             }
             Row (width: Dimension::FULL, height: 48, gap: 10) {
-                Row (id: "start", grow: 1, height: 48, border_radius: 24, align: AlignItems::Center,
-                     justify: JustifyContent::Center, gap: 7, bg_color: $ if p.moving() { CORAL } else { CITRON }) {
-                    Icon (path: $ if p.moving() { ICON_PAUSE } else { ICON_PLAY }, frame: 20, color: NIGHT)
-                    Text ("{}", font_size: 17, text_color: NIGHT, ${ if p.moving() { "Pause" } else if p.seconds() >= p.goal() * 60 { "New run" } else { "Resume" } })
-                } on Tap { p.toggle(); }
-                Row (id: "settings", width: 88, height: 48, border_radius: 24, align: AlignItems::Center,
+                run_control(p, false)
+                Row (id: "settings", width: $ if p.moving() { 136 } else { 88 },
+                     animate: (width = SNAPPY), height: 48, border_radius: 24, align: AlignItems::Center,
                      justify: JustifyContent::Center, bg_color: CARD, gap: 6) {
                     Icon (path!("M2 6 H6 V3 H10 V6 H22 V9 H10 V12 H6 V9 H2 Z M2 15 H14 V12 H18 V15 H22 V18 H18 V21 H14 V18 H2 Z"), frame: 16, color: WHITE)
                     Text ("Tune", font_size: 14, text_color: WHITE)
@@ -471,11 +497,9 @@ pub fn face(p: model!(Pace)) -> Entity {
                                               ${ p.seconds() / 60 }, ${ p.seconds() % 60 })
                                     }
                                     Row (width: Dimension::FULL, height: 30, gap: 5) {
-                                        Row (id: "play", grow: 1, height: 30, border_radius: 15, align: AlignItems::Center,
-                                             justify: JustifyContent::Center, bg_color: $ if p.moving() { CORAL } else { CITRON }) {
-                                            Icon (frame: 17, color: NIGHT, path: $ if p.moving() { ICON_PAUSE } else { ICON_PLAY })
-                                        } on Tap { p.toggle(); }
-                                        Row (id: "tune", grow: 1, height: 30, border_radius: 15, align: AlignItems::Center,
+                                        run_control(p, true)
+                                        Row (id: "tune", width: $ if p.moving() { Dimension::percent(54) } else { Dimension::percent(40) },
+                                             animate: (width = SNAPPY), height: 30, border_radius: 15, align: AlignItems::Center,
                                              justify: JustifyContent::Center, bg_color: TRACK) {
                                             Text ("Goal", font_size: 12, text_color: WHITE)
                                         } on Tap { p.show(TUNE); }
