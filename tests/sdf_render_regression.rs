@@ -87,27 +87,46 @@ fn embedded_font_hello_byte_hash_is_stable() {
 }
 
 #[test]
+fn twelve_pixel_sample_exercises_enlarged_grayscale_glyphs() {
+    use mirui::render::font::GlyphKind;
+    use mirx::font::FontRepresentationKind;
+
+    let font = Font::from_mirx(
+        "MiSans-Regular",
+        12,
+        UI_FONT_BYTES,
+        &mirx::reader::PayloadLimits::HOST,
+    )
+    .unwrap();
+    for ch in ['A', 'g'] {
+        let GlyphKind::Raster { representation, .. } = font.glyph(ch, 12).unwrap().kind else {
+            panic!("expected an atlas glyph for {ch}");
+        };
+        assert_eq!(
+            representation.kind(),
+            FontRepresentationKind::Coverage { bits: 8 }
+        );
+        assert_eq!(representation.design_ppem(), 11);
+    }
+}
+
+#[test]
 fn real_font_size_matrix_byte_hashes_are_stable() {
-    let hashes = [10, 12, 14, 18, 24, 36, 48, 96].map(|size| {
+    for (size, expected) in [
+        (10, 0x7d5e_bbf6_60e0_eb8e),
+        (12, 0xb149_30bc_d565_1232),
+        (14, 0xb5b6_74e6_a854_c85c),
+        (18, 0x7bd1_6301_73d1_7677),
+        (24, 0xf409_9bb3_6484_9342),
+        (36, 0x427f_a81b_d214_9c8e),
+        (48, 0x27bc_b921_cc3e_8f5c),
+        (96, 0xbdda_e610_7b73_2143),
+    ] {
         let pixels = render_text("Ag", FontToken::Heading, Some(size));
         assert_eq!(
             pixels.len(),
             240 * usize::from(size.saturating_mul(2).max(48)) * 4
         );
-        fnv1a64(&pixels)
-    });
-    assert_eq!(
-        hashes,
-        [
-            0x7d5e_bbf6_60e0_eb8e,
-            0xf995_7c1e_d1ed_7556,
-            0xb5b6_74e6_a854_c85c,
-            0x7bd1_6301_73d1_7677,
-            0xf409_9bb3_6484_9342,
-            0x427f_a81b_d214_9c8e,
-            0x27bc_b921_cc3e_8f5c,
-            0xbdda_e610_7b73_2143,
-        ],
-        "production UI font pixels drifted; inspect the size matrix before updating",
-    );
+        assert_eq!(fnv1a64(&pixels), expected, "MiSans Ag at {size} px");
+    }
 }
