@@ -3204,9 +3204,10 @@ pub fn preview() -> Entity {
 }
 "#;
 
-    #[test]
-    fn pace_runs_a_session_and_shares_the_goal_with_the_small_watch() {
+    mod pace {
+        use super::*;
         use mirui::input::event::input::{InputEvent, PointerKind};
+        use mirui::ui::widgets::{Canvas, CanvasOp, WidgetTransform};
 
         type Watch = PlaygroundHost<
             FramebufSurface<mirui::app::HeadlessFlush>,
@@ -3240,8 +3241,84 @@ pub fn preview() -> Entity {
                 .get(id)
         }
 
+        fn watch() -> Watch {
+            let mut host = headless_host(348, 436, true).unwrap();
+            host.app
+                .world
+                .resource_mut::<VmRuntime>()
+                .unwrap()
+                .set_vm_limits(mirvm::VmLimits::mcu_standard());
+            let report = host.compile_and_reload(presets::PACE, BundleTheme::Minimal, 0.0);
+            assert!(report.ok, "{:?}", report.error);
+            assert_eq!(report.previews.len(), 2);
+            assert!(host.last_mirx_bytes().len() <= 48 * 1024);
+            host
+        }
+
+        #[test]
+        fn instruments_follow_the_run_and_settle() {
+            fn drawing<'a>(host: &'a Watch, id: &str) -> &'a [CanvasOp] {
+                &host
+                    .app
+                    .world
+                    .get::<Canvas>(mounted(host, id).unwrap())
+                    .unwrap()
+                    .ops
+            }
+
+            fn beat(host: &Watch) -> Fixed {
+                host.app
+                    .world
+                    .get::<WidgetTransform>(mounted(host, "heart").unwrap())
+                    .unwrap()
+                    .0
+                    .m00
+            }
+
+            let mut host = watch();
+            host.step_frame_ms(100);
+            let early = drawing(&host, "dial").to_vec();
+            assert!(matches!(early.last(), Some(CanvasOp::FillCircle { .. })));
+            for _ in 0..12 {
+                host.step_frame_ms(50);
+            }
+            let dial = drawing(&host, "dial");
+            assert_ne!(early, dial);
+            assert_eq!(
+                early.last(),
+                dial.last(),
+                "the actual goal marker moved during the sweep"
+            );
+
+            tap(&mut host, 110, 380);
+            let running = drawing(&host, "trace").to_vec();
+            let pulse = beat(&host);
+            host.step_frame_ms(100);
+            assert_ne!(running, drawing(&host, "trace"));
+            assert_ne!(pulse, beat(&host));
+            tap(&mut host, 110, 380);
+            let frozen = drawing(&host, "trace").to_vec();
+            for _ in 0..12 {
+                host.step_frame_ms(50);
+            }
+            assert_eq!(frozen, drawing(&host, "trace"));
+            assert_eq!(beat(&host), Fixed::ONE);
+
+            navigate(&mut host, 276, 47, "run", "sessions", false);
+            navigate(&mut host, 160, 188, "sessions", "chart", false);
+            let partial = drawing(&host, "chart").to_vec();
+            assert_eq!(partial.len(), 30);
+            for _ in 0..10 {
+                host.step_frame_ms(50);
+            }
+            let full = drawing(&host, "chart").to_vec();
+            assert_ne!(partial, full);
+            host.step_frame_ms(50);
+            assert_eq!(full, drawing(&host, "chart"));
+        }
+
         fn action_size(host: &Watch) -> (Fixed, Fixed) {
-            use mirui::ui::{ComputedRect, widgets::WidgetTransform};
+            use mirui::ui::ComputedRect;
             let world = &host.app.world;
             let action = mounted(host, "action").unwrap();
             let width = world.get::<ComputedRect>(action).unwrap().0.w;
@@ -3252,7 +3329,7 @@ pub fn preview() -> Entity {
         }
 
         fn page_offset(host: &Watch, id: &str) -> Fixed {
-            use mirui::ui::{Parent, widgets::WidgetTransform};
+            use mirui::ui::Parent;
             let world = &host.app.world;
             let mut node = mounted(host, id).unwrap_or_else(|| panic!("missing {id}"));
             loop {
@@ -3285,78 +3362,72 @@ pub fn preview() -> Entity {
             assert!(mounted(host, to).is_some());
         }
 
-        let mut host = headless_host(348, 436, true).unwrap();
-        host.app
-            .world
-            .resource_mut::<VmRuntime>()
-            .unwrap()
-            .set_vm_limits(mirvm::VmLimits::mcu_standard());
-        let report = host.compile_and_reload(presets::PACE, BundleTheme::Minimal, 0.0);
-        assert!(report.ok, "{:?}", report.error);
-        assert_eq!(report.previews.len(), 2);
-        assert!(host.last_mirx_bytes().len() <= 48 * 1024);
-        visible(&host, "18:42");
-        let (wide, _) = action_size(&host);
-        let (kind, id, x, y) = (PointerKind::Touch, 0, 110.into(), 380.into());
-        host.app
-            .send_input(InputEvent::PointerDown { kind, id, x, y });
-        for _ in 0..6 {
-            host.step_frame_ms(16);
+        #[test]
+        fn runs_a_session_and_shares_the_goal_with_the_small_watch() {
+            let mut host = watch();
+            visible(&host, "18:42");
+            let (wide, _) = action_size(&host);
+            let (kind, id, x, y) = (PointerKind::Touch, 0, 110.into(), 380.into());
+            host.app
+                .send_input(InputEvent::PointerDown { kind, id, x, y });
+            for _ in 0..6 {
+                host.step_frame_ms(16);
+            }
+            let (width, scale) = action_size(&host);
+            assert_eq!(width, wide);
+            assert!(scale < Fixed::ONE);
+            host.app
+                .send_input(InputEvent::PointerCancel { kind, id, x, y });
+            for _ in 0..25 {
+                host.step_frame_ms(16);
+            }
+            assert_eq!(action_size(&host), (wide, Fixed::ONE));
+            visible(&host, "Resume");
+            tap(&mut host, 110, 380);
+            visible(&host, "Pause");
+            let (intermediate, _) = action_size(&host);
+            for _ in 0..20 {
+                host.step_frame_ms(50);
+            }
+            visible(&host, "18:43");
+            let (narrow, _) = action_size(&host);
+            assert!(narrow < intermediate && intermediate < wide);
+            tap(&mut host, 110, 380);
+            for _ in 0..25 {
+                host.step_frame_ms(16);
+            }
+            assert_eq!(action_size(&host), (wide, Fixed::ONE));
+            navigate(&mut host, 276, 47, "run", "sessions", false);
+            visible(&host, "Hill repeats");
+            navigate(&mut host, 160, 188, "sessions", "chart", false);
+            navigate(&mut host, 48, 50, "chart", "sessions", true);
+            navigate(&mut host, 160, 188, "sessions", "chart", false);
+            visible(&host, "Set 41 min goal");
+            navigate(&mut host, 150, 380, "chart", "run", true);
+            navigate(&mut host, 270, 380, "run", "duration", false);
+            visible(&host, "41 min");
+            tap(&mut host, 280, 147);
+            visible(&host, "46 min");
+            tap(&mut host, 275, 300);
+            visible(&host, "8:20 /km");
+            navigate(&mut host, 145, 380, "duration", "run", true);
+            visible(&host, "RECOVERY");
+            assert!(host.select_preview(1));
+            visible(&host, "46m");
+            visible(&host, "Goal");
+            assert!(mounted(&host, "goal").is_none());
+            let (wide, _) = action_size(&host);
+            tap(&mut host, 80, 400);
+            let (intermediate, _) = action_size(&host);
+            for _ in 0..25 {
+                host.step_frame_ms(16);
+            }
+            let (narrow, _) = action_size(&host);
+            assert!(narrow < intermediate && intermediate < wide);
+            navigate(&mut host, 240, 400, "play", "goal", false);
+            visible(&host, "46 min");
+            navigate(&mut host, 120, 400, "goal", "play", true);
         }
-        let (width, scale) = action_size(&host);
-        assert_eq!(width, wide);
-        assert!(scale < Fixed::ONE);
-        host.app
-            .send_input(InputEvent::PointerCancel { kind, id, x, y });
-        for _ in 0..25 {
-            host.step_frame_ms(16);
-        }
-        assert_eq!(action_size(&host), (wide, Fixed::ONE));
-        visible(&host, "Resume");
-        tap(&mut host, 110, 380);
-        visible(&host, "Pause");
-        let (intermediate, _) = action_size(&host);
-        for _ in 0..20 {
-            host.step_frame_ms(50);
-        }
-        visible(&host, "18:43");
-        let (narrow, _) = action_size(&host);
-        assert!(narrow < intermediate && intermediate < wide);
-        tap(&mut host, 110, 380);
-        for _ in 0..25 {
-            host.step_frame_ms(16);
-        }
-        assert_eq!(action_size(&host), (wide, Fixed::ONE));
-        navigate(&mut host, 276, 47, "run", "sessions", false);
-        visible(&host, "Hill repeats");
-        navigate(&mut host, 160, 188, "sessions", "chart", false);
-        navigate(&mut host, 48, 50, "chart", "sessions", true);
-        navigate(&mut host, 160, 188, "sessions", "chart", false);
-        visible(&host, "Set 41 min goal");
-        navigate(&mut host, 150, 380, "chart", "run", true);
-        navigate(&mut host, 270, 380, "run", "duration", false);
-        visible(&host, "41 min");
-        tap(&mut host, 280, 147);
-        visible(&host, "46 min");
-        tap(&mut host, 275, 300);
-        visible(&host, "8:20 /km");
-        navigate(&mut host, 145, 380, "duration", "run", true);
-        visible(&host, "RECOVERY");
-        assert!(host.select_preview(1));
-        visible(&host, "46m");
-        visible(&host, "Goal");
-        assert!(mounted(&host, "goal").is_none());
-        let (wide, _) = action_size(&host);
-        tap(&mut host, 80, 400);
-        let (intermediate, _) = action_size(&host);
-        for _ in 0..25 {
-            host.step_frame_ms(16);
-        }
-        let (narrow, _) = action_size(&host);
-        assert!(narrow < intermediate && intermediate < wide);
-        navigate(&mut host, 240, 400, "play", "goal", false);
-        visible(&host, "46 min");
-        navigate(&mut host, 120, 400, "goal", "play", true);
     }
 
     #[test]
