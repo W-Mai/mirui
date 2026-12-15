@@ -917,12 +917,17 @@ impl NativeAbi for VmAbi {
         slot: Val,
         f: impl FnOnce(&T, &mut NativeCx<'_>) -> R,
     ) -> Result<R, Trap> {
-        let Some(entity) = slot.as_entity() else {
-            let recv = Self::share_handle::<T>(cx, slot)?;
-            return Ok(f(&recv, cx));
-        };
-        if let Some(world) = cx.world.as_ref() {
-            world.record_query_entity(entity);
+        let entity = slot.as_entity();
+        if let Some(entity) = entity {
+            if let Some(world) = cx.world.as_ref() {
+                world.record_query_entity(entity);
+            }
+        } else {
+            let handle = cx.handles()?.share(slot)?;
+            if !handle.is::<mirui::api::__private::BorrowedResource<T>>() {
+                let recv = handle.downcast_ref::<T>().ok_or(Trap::InvalidHandle)?;
+                return Ok(f(recv, cx));
+            }
         }
         cx.check(Caps::READ_WORLD)?;
         let NativeCx {
@@ -937,13 +942,13 @@ impl NativeAbi for VmAbi {
             ..
         } = cx;
         let world = world.as_ref().ok_or(Trap::NoWorld)?;
-        let recv = world
-            .get()
-            .map_err(|_| Trap::NoWorld)?
-            .get::<T>(entity)
-            .ok_or(Trap::MissingComponent)?;
-        // The row stays borrowed from the World while `f` runs, so the rest
-        // of the call shares it.
+        let shared = world.get().map_err(|_| Trap::NoWorld)?;
+        let recv = match entity {
+            Some(entity) => shared.get::<T>(entity).ok_or(Trap::MissingComponent)?,
+            None => shared.resource::<T>().ok_or(Trap::MissingResource)?,
+        };
+        // The receiver stays borrowed while `f` runs, including when a
+        // returned string is copied into VM storage.
         let mut lent = NativeCx {
             world: Some(world.shared()),
             granted: *granted,

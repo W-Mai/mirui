@@ -8,6 +8,8 @@ use mirui::ui::widgets::{Canvas, CanvasOp};
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 
 mod support;
+#[path = "../../tests/support/tracking_allocator.rs"]
+mod tracking_allocator;
 use support::Headless;
 
 /// The native build of [`SOURCE`].
@@ -108,4 +110,33 @@ fn canvas_drawing_matches_native() {
             "frame {frame} pixels"
         );
     }
+}
+
+#[test]
+fn drawing_with_the_current_theme_does_not_allocate_after_warmup() {
+    let out = Compiler::new().compile_str(SOURCE).unwrap();
+    let module = mirvm::Module::from_mrvm(out.mrvm_bytes).unwrap();
+    let mut app: Headless = App::headless(80, 60);
+    let root = app.spawn_root().id();
+    let handle = app.load_module(&module).unwrap();
+    VmRuntime::mount(&mut app.world, root, handle.id(), "panel", &[]).unwrap();
+    app.add_system(handle.system("draw").unwrap());
+    for _ in 0..3 {
+        app.step();
+    }
+    let before = ops(&app);
+    let allocations = tracking_allocator::tracked_allocations(|| {
+        for _ in 0..8 {
+            app.step();
+        }
+    });
+    assert_eq!(allocations, 0);
+    app.edit_theme(|theme| {
+        theme.set(
+            mirui::prelude::ColorToken::Primary,
+            mirui::prelude::Color::rgb(17, 23, 27),
+        );
+    });
+    app.step();
+    assert_ne!(ops(&app), before);
 }

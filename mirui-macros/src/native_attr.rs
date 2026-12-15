@@ -40,7 +40,7 @@ pub(crate) struct Args {
     owned: bool,
     resource: bool,
     writable: bool,
-    /// `resource(borrowed)`: read-only non-`Clone` resource borrowed directly
+    /// `resource(borrowed)`: read-only resource borrowed directly
     /// from the World on method calls via `BorrowedResource<Self>`.
     borrowed: bool,
     /// Impl / method reads the World (e.g. `&self` methods on a borrowed resource).
@@ -2663,78 +2663,32 @@ pub(crate) fn expand_type(
             };
             codec = if args.ty_only {
                 quote!()
-            } else if args.owned {
-                quote! {
-                    impl #cg #p::ApiValue for #ident #ty_g #where_g {
-                        fn read<__A: #p::NativeAbi>(
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                            _base: usize,
-                        ) -> ::core::result::Result<Self, __A::Trap> {
-                            __A::take_handle::<Self>(__cx, __slots[0])
-                        }
-                        fn write<__A: #p::NativeAbi>(
-                            self,
-                            __cx: &mut __A::Cx<'_>,
-                            __out: &mut [__A::Slot],
-                        ) -> ::core::result::Result<(), __A::Trap> {
-                            __out[0] = __A::put_handle::<Self>(__cx, self)?;
-                            Ok(())
-                        }
-                        fn __with_ref<__A: #p::NativeAbi, __R>(
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                            _base: usize,
-                            __f: impl FnOnce(&Self) -> __R,
-                        ) -> ::core::result::Result<__R, __A::Trap> {
-                            #with_ref_body
-                        }
-                        fn __with_ref_cx<__A: #p::NativeAbi, __R>(
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                            _base: usize,
-                            __f: impl FnOnce(&Self, &mut __A::Cx<'_>) -> __R,
-                        ) -> ::core::result::Result<__R, __A::Trap> {
-                            __A::with_receiver_cx::<Self, __R>(__cx, __slots[0], __f)
-                        }
-                        fn __with_mut_cx<__A: #p::NativeAbi, __R>(
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                            __base: usize,
-                            __out: &mut [__A::Slot],
-                            __f: impl FnOnce(&mut Self, &mut __A::Cx<'_>) -> __R,
-                        ) -> ::core::result::Result<__R, __A::Trap> {
-                            if __A::is_row(&__slots[0]) {
-                                let __r = __A::with_row_mut_cx::<Self, __R>(__cx, __slots[0], __f)?;
-                                __out[0] = __slots[0];
-                                return Ok(__r);
-                            }
-                            let mut __value = <Self as #p::ApiValue>::read::<__A>(__cx, __slots, __base)?;
-                            let __r = __f(&mut __value, __cx);
-                            <Self as #p::ApiValue>::write::<__A>(__value, __cx, __out)?;
-                            Ok(__r)
-                        }
+            } else {
+                let read = if args.owned {
+                    quote!(__A::take_handle::<Self>(__cx, __slots[0]))
+                } else if args.borrowed {
+                    quote!(#p::__private::with_borrowed_resource::<__A, Self, _>(
+                        __cx, __slots[0], ::core::clone::Clone::clone
+                    ))
+                } else {
+                    quote!(__A::get_handle::<Self>(__cx, __slots[0]))
+                };
+                // A borrowed resource marker is not an Rc<Self>. A separate &T
+                // argument outlives the context borrow, so use ApiValue's copy
+                // for cloneable resources. Receivers still borrow in place.
+                let lend = if args.borrowed && !args.owned {
+                    quote!()
+                } else {
+                    quote! {
                         fn __lend<__A: #p::NativeAbi>(
                             __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
                             _base: usize,
                         ) -> ::core::result::Result<#p::__Lent<Self>, __A::Trap> {
                             __A::share_handle::<Self>(__cx, __slots[0]).map(#p::__Lent::Shared)
-                        }
-                        fn __with_mut<__A: #p::NativeAbi, __R>(
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                            _base: usize,
-                            __out: &mut [__A::Slot],
-                            __f: impl FnOnce(&mut Self) -> __R,
-                        ) -> ::core::result::Result<__R, __A::Trap> {
-                            let __r = __A::with_receiver_mut::<Self, __R>(__cx, __slots[0], __f)?;
-                            __out[0] = __slots[0];
-                            Ok(__r)
                         }
                     }
-                }
-            } else {
+                };
                 quote! {
                     impl #cg #p::ApiValue for #ident #ty_g #where_g {
                         fn read<__A: #p::NativeAbi>(
@@ -2742,7 +2696,7 @@ pub(crate) fn expand_type(
                             __slots: &[__A::Slot],
                             _base: usize,
                         ) -> ::core::result::Result<Self, __A::Trap> {
-                            __A::get_handle::<Self>(__cx, __slots[0])
+                            #read
                         }
                         fn write<__A: #p::NativeAbi>(
                             self,
@@ -2785,13 +2739,7 @@ pub(crate) fn expand_type(
                             <Self as #p::ApiValue>::write::<__A>(__value, __cx, __out)?;
                             Ok(__r)
                         }
-                        fn __lend<__A: #p::NativeAbi>(
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                            _base: usize,
-                        ) -> ::core::result::Result<#p::__Lent<Self>, __A::Trap> {
-                            __A::share_handle::<Self>(__cx, __slots[0]).map(#p::__Lent::Shared)
-                        }
+                        #lend
                         fn __with_mut<__A: #p::NativeAbi, __R>(
                             __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],

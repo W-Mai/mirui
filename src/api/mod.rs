@@ -264,14 +264,15 @@ pub mod __private {
     }
 
     /// Zero-sized handle payload representing a read-only borrow of a World
-    /// resource `T` that does not implement `Clone`.
+    /// resource `T`.
     ///
     /// `ResourceGet` / `ResourceTryGet` verifies that `T` is installed in the
     /// World and returns a handle carrying this marker instead of cloning `T`.
     /// Read-only methods on `T` resolve the receiver directly against
     /// `A::world(cx)?.resource::<T>()` (requiring `Caps::READ_WORLD`), or fall
-    /// back to an owned opaque handle of `T` when constructed locally. Moving
-    /// or mutably borrowing a borrowed resource handle traps `InvalidHandle`.
+    /// back to an owned handle when constructed locally. By-value reads copy
+    /// cloneable resources. Moving a non-cloneable resource or borrowing the
+    /// marker mutably traps `InvalidHandle`.
     pub struct BorrowedResource<T: 'static>(core::marker::PhantomData<fn() -> *const T>);
 
     impl<T: 'static> BorrowedResource<T> {
@@ -286,7 +287,7 @@ pub mod __private {
         }
     }
 
-    /// `ResourceGet` thunk helper for a non-`Clone` read-only World resource.
+    /// `ResourceGet` thunk helper for a read-only World resource.
     pub fn get_borrowed_resource<A: super::NativeAbi, T: 'static>(
         cx: &mut A::Cx<'_>,
         out: &mut [A::Slot],
@@ -298,7 +299,7 @@ pub mod __private {
         Ok(())
     }
 
-    /// `ResourceTryGet` thunk helper for a non-`Clone` read-only World resource.
+    /// `ResourceTryGet` thunk helper for a read-only World resource.
     pub fn try_get_borrowed_resource<A: super::NativeAbi, T: 'static>(
         cx: &mut A::Cx<'_>,
         out: &mut [A::Slot],

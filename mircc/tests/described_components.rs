@@ -1614,7 +1614,9 @@ fn theme_id_as_str_paragraph_fields_and_fixed64_match_native() {
         #[system(export)]
         pub fn report(theme: res!(Theme), q: query!(Entity, mut Text)) {
             let is_light = theme.id().as_str() == "light";
-            let same_const = theme.id().as_str() == ThemeId::new("light").as_str();
+            let primary = mirui::ui::theme::ThemedColor::Token(ColorToken::Primary);
+            let same_const = theme.id().as_str() == ThemeId::new("light").as_str()
+                && primary.resolve(&theme) == theme.resolve(ColorToken::Primary);
             let info = theme.info();
             let delta = (Fixed64::from_int(10) + Fixed64::from_int(5) - Fixed64::from_int(3)).to_int();
             let msg = format!(

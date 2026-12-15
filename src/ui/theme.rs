@@ -298,7 +298,7 @@ impl ThemeInfo {
 ///   / placeholder text
 /// - `Success` / `Error`: state feedback
 /// - `Outline` / `Shadow`: borders / elevation
-#[mirui::native(opaque, resource)]
+#[mirui::native(opaque, resource(borrowed))]
 #[derive(Clone, Debug)]
 pub struct Theme {
     info: ThemeInfo,
