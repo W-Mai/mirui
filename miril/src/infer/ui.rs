@@ -140,7 +140,14 @@ impl FnCx<'_, '_> {
             let nodes = self.ui_nodes(&tree.nodes);
             self.compose_props = saved_props;
             self.module = outer_module;
-            return mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
+            return mk(
+                ExprKind::Ui(Box::new(UiTree {
+                    nodes,
+                    preview_models: self.preview_models.take().unwrap_or_default(),
+                })),
+                ret.clone(),
+                span,
+            );
         }
         // `p.get()` of a `prop!` parameter reads its value here too.
         let lets: Vec<syn::Stmt> = runtime_stmts
@@ -171,7 +178,14 @@ impl FnCx<'_, '_> {
         self.scopes.pop();
         self.compose_props = saved_props;
         self.module = outer_module;
-        let tree = mk(ExprKind::Ui(Box::new(UiTree { nodes })), ret.clone(), span);
+        let tree = mk(
+            ExprKind::Ui(Box::new(UiTree {
+                nodes,
+                preview_models: self.preview_models.take().unwrap_or_default(),
+            })),
+            ret.clone(),
+            span,
+        );
         mk(
             ExprKind::Block(Block {
                 stmts,
@@ -1455,6 +1469,25 @@ impl FnCx<'_, '_> {
                                 }) && b.tail.as_deref().is_some_and(is_singleton_model_expr)
                             }
                             _ => false,
+                        }
+                    }
+                    // An owned preview value passed by reference supplies
+                    // the initial fields. Forwarded handles already own a slot.
+                    let mut source = &value;
+                    while let ExprKind::Ref(false, inner) | ExprKind::Deref(inner) = &source.kind {
+                        source = inner;
+                    }
+                    if let ExprKind::Local(local) = source.kind
+                        && let Ty::Adt(adt) = self.shallow(&self.locals[local.0 as usize].ty)
+                        && let Some(models) = &mut self.preview_models
+                    {
+                        if let Some(&(previous, _)) = models.iter().find(|(_, ty)| *ty == adt) {
+                            if local != previous {
+                                self.error(codes::UNSUPPORTED_EXPR, value.span,
+                                    "this preview binds two different values to the same singleton model type");
+                            }
+                        } else {
+                            models.push((local, adt));
                         }
                     }
                     if !is_singleton_model_expr(&value) {

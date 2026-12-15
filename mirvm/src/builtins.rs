@@ -258,6 +258,7 @@ pub(crate) fn bind_create_page(
                 compose_args: bind.compose_args,
                 self_entity: Some(target),
                 default_model_slot: bind.default_model_slot,
+                ..ExecContext::default()
             };
             let parent_val = Val::from_entity(target);
             Ok(rt

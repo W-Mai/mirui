@@ -75,7 +75,12 @@ impl MirvmPlayground {
         report.to_json()
     }
 
-    pub fn compile_and_reload_project(&mut self, files_json: &str, bundle_theme: &str) -> String {
+    pub fn compile_and_reload_project(
+        &mut self,
+        files_json: &str,
+        bundle_theme: &str,
+        restart: bool,
+    ) -> String {
         let t0 = now_ms();
         let files = match crate::project::parse_files_json(files_json) {
             Ok(map) => map,
@@ -88,7 +93,10 @@ impl MirvmPlayground {
         self.drawing.borrow_mut().reset();
         let mut report =
             self.host
-                .compile_and_reload_project(&files, BundleTheme::parse(bundle_theme), 0.0);
+                .run_project(&files, BundleTheme::parse(bundle_theme), 0.0, restart);
+        if restart && report.ok {
+            self.last_tick_ms = None;
+        }
         report.elapsed_ms = (now_ms() - t0).max(0.1);
         let _ = self.host.app.prepare_text_layout();
         report.to_json()

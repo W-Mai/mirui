@@ -306,6 +306,8 @@ pub struct NativeRef {
 /// The nodes of a `ui!` tree, in source order.
 #[derive(Clone, Debug)]
 pub struct UiTree {
+    /// Owned preview locals bound to singleton model roles in this tree.
+    pub preview_models: Vec<(LocalId, DefId)>,
     pub nodes: Vec<UiNode>,
 }
 

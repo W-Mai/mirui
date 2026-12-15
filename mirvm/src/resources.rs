@@ -883,6 +883,18 @@ impl ModuleSyncState {
         });
     }
 
+    /// Keep watching the token. Its next published revision must create
+    /// a new instance because the previous id has been retired.
+    pub(crate) fn forget_instance(world: &World, id: ModuleId) {
+        if let Some(sync) = world.resource::<RefCell<Self>>() {
+            for entry in &mut sync.borrow_mut().managed {
+                if entry.module_id == Some(id) {
+                    entry.module_id = None;
+                }
+            }
+        }
+    }
+
     pub(crate) fn module_id_for_token(&self, token: &str) -> Option<ModuleId> {
         self.managed
             .iter()

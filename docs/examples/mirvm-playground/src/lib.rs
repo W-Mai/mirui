@@ -1159,6 +1159,16 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         theme: BundleTheme,
         elapsed_ms: f64,
     ) -> CompileReport {
+        self.run_project(files, theme, elapsed_ms, false)
+    }
+
+    fn run_project(
+        &mut self,
+        files: &BTreeMap<String, String>,
+        theme: BundleTheme,
+        elapsed_ms: f64,
+        restart: bool,
+    ) -> CompileReport {
         let CompiledProject {
             output: compiled,
             assets_rs,
@@ -1213,7 +1223,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         let mirx_bytes: Rc<[u8]> = Rc::from(mirx_vec.as_slice());
 
         let prev_target = self.active_target.clone();
-        let target_changed = self.showing_fault || next_target != prev_target;
+        let target_changed = restart || self.showing_fault || next_target != prev_target;
         if target_changed {
             // Detach the previous mount target before reloading so VmRuntime::reload
             // migrates live ModelSlots without trying to remount an entry name that
@@ -1238,6 +1248,11 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 elapsed_ms,
             );
         }
+        // Only retire a live instance after the replacement has compiled,
+        // packaged and reached the loader. A syntax error keeps the stage alive.
+        if restart && let Some(id) = self.active_module_id.take() {
+            self.app.unload_module(id);
+        }
         self.app.update_tick();
         self.pending.mirx.borrow_mut().take();
         let outcome = self
@@ -1246,7 +1261,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .borrow_mut()
             .take()
             .unwrap_or_else(|| Err("Preview reload did not complete".to_owned()));
-        let is_reload = outcome.is_ok();
+        let is_reload = !restart && outcome.is_ok();
         let (schedule, error) = match outcome {
             Ok(id) => {
                 self.active_module_id = Some(id);
@@ -3163,6 +3178,60 @@ mod tests {
                 }
                 _ => {}
             }
+        }
+    }
+
+    const EXPLICIT_PREVIEW: &str = r#"
+use mirui::prelude::*;
+#[model(export)]
+pub struct LogLab { #[observe] pub value:i32 }
+#[model]
+impl LogLab {
+    pub fn new(value:i32) -> Self { Self { value } }
+    pub fn step(&mut self) { self.value += 1; }
+}
+#[compose(export)]
+pub fn lab(state:model!(LogLab)) -> Entity {
+    ui! { Text("{}", ${ state.value() }) on Tap { state.step(); } }
+}
+#[preview(name="Log Lab", size=(156,156), theme="dark")]
+#[preview(name="Log Lab2", size=(156,156), theme="dark")]
+pub fn preview() -> Entity {
+    let state = LogLab::new({ let a = 3; let b = 4; a + b });
+    ui! { lab(&state) }
+}
+"#;
+
+    #[test]
+    fn preview_initializes_from_the_local_model_and_preserves_edits_on_reload() {
+        let mut host = headless_host(156, 156, true).unwrap();
+        let report = host.compile_and_reload(EXPLICIT_PREVIEW, BundleTheme::parse("minimal"), 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        assert_eq!(report.previews.len(), 2);
+        let values = collect_texts(&host.app.world, host.root);
+        assert!(values.iter().any(|s| s == "7"), "{values:?}");
+        assert!(host.select_preview(1));
+        assert!(host.set_model_field(0, 0, "19"));
+        let changed = EXPLICIT_PREVIEW.replace("a + b", "a * b");
+        let report = host.compile_and_reload(&changed, BundleTheme::parse("minimal"), 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        assert_eq!(report.active_preview, Some(1));
+        let values = collect_texts(&host.app.world, host.root);
+        assert!(values.iter().any(|s| s == "19"), "{values:?}");
+
+        let mut project = BTreeMap::from([("lib.rs".to_owned(), String::from("fn incomplete("))]);
+        let report = host.run_project(&project, BundleTheme::Minimal, 0.0, true);
+        assert!(!report.ok);
+        assert_eq!(collect_texts(&host.app.world, host.root), values);
+        project.insert("lib.rs".to_owned(), changed);
+        for _ in 0..3 {
+            let previous = host.active_module_id;
+            let report = host.run_project(&project, BundleTheme::Minimal, 0.0, true);
+            assert!(report.ok, "{:?}", report.error);
+            assert!(!report.is_reload);
+            assert_ne!(previous, host.active_module_id);
+            assert_eq!(report.active_preview, Some(1));
+            assert_eq!(collect_texts(&host.app.world, host.root), ["12"]);
         }
     }
 

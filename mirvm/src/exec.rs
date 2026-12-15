@@ -39,6 +39,8 @@ pub struct ExecContext {
     pub event_payload: [Val; 8],
     pub event_origin: Option<Entity>,
     pub compose_args: [Val; 8],
+    /// Rebuilding a live tree after code replacement or rollback.
+    pub is_remount: bool,
     pub self_entity: Option<Entity>,
     pub default_model_slot: Option<ModelSlotId>,
 }
@@ -2115,6 +2117,7 @@ fn exec_cold(
         | Op::LoadLayoutValue
         | Op::LoadEventField
         | Op::LoadEventSlot
+        | Op::IsRemount
         | Op::LoadComposeArg
         | Op::PushNone => exec_stack(rt, at, frame, inst, pc),
         Op::Arith | Op::Cmp | Op::Unary | Op::Cast => exec_integer(rt, at, frame, inst, pc),
@@ -2330,6 +2333,7 @@ fn exec_stack(
                 .ok_or(VmError::TypeMismatch)?;
             push!(val)?;
         }
+        Op::IsRemount => push!(Val::bool(ctx.is_remount))?,
         Op::LoadComposeArg => {
             let idx = usize::from(inst.aux);
             let val = ctx

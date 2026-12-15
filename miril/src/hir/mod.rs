@@ -133,6 +133,8 @@ pub struct DefAttrs {
     pub event: bool,
     /// A `#[compose]` the typed pipeline compiles (see [`compose::typed`]).
     pub compose: bool,
+    /// A compose entry that may supply its own initial model values.
+    pub preview: bool,
     /// A `#[view]` the typed pipeline compiles into Section 20.
     pub view: bool,
 }
@@ -1986,6 +1988,7 @@ fn lang_attr(attrs: &[Attribute]) -> Option<String> {
 fn fn_attrs(attrs: &[Attribute], sig: &syn::Signature) -> DefAttrs {
     DefAttrs {
         model: false,
+        preview: has_attr(attrs, "preview"),
         intrinsic: has_attr(attrs, "intrinsic"),
         lang: lang_attr(attrs),
         is_const_fn: sig.constness.is_some(),

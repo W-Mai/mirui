@@ -851,6 +851,7 @@ impl<'a> MountState<'a> {
                                 compose_args,
                                 self_entity: Some(target_entity),
                                 default_model_slot,
+                                ..ExecContext::default()
                             };
                             let widget = Val::from_entity(target_entity);
                             if let Ok(val) =
@@ -4340,6 +4341,7 @@ impl VmRuntime {
                 module_id,
                 &remount.compose_name,
                 &remount.new_args,
+                true,
             ) {
                 self.pending_effects.truncate(pending_before);
                 for anchor in self.mount_anchors.drain(anchors_before..) {
@@ -4442,6 +4444,7 @@ impl VmRuntime {
                         module_id,
                         &remount.compose_name,
                         &remount.old_args,
+                        true,
                     )
                     .is_ok()
                 {
@@ -4508,7 +4511,8 @@ impl VmRuntime {
         let before = world.get::<Children>(parent).map_or(0, |c| c.0.len());
         let pending_before = self.pending_effects.len();
         let anchors_before = self.mount_anchors.len();
-        if let Err(err) = self.run_compose_into(world, parent, module_id, compose_name, args) {
+        if let Err(err) = self.run_compose_into(world, parent, module_id, compose_name, args, false)
+        {
             self.pending_effects.truncate(pending_before);
             for anchor in self.mount_anchors.drain(anchors_before..) {
                 if world.is_alive(anchor) {
@@ -4547,11 +4551,15 @@ impl VmRuntime {
         module_id: ModuleId,
         compose_name: &str,
         args: &[Val],
+        is_remount: bool,
     ) -> Result<Val, VmError> {
         self.scratch.clear();
         self.arena.reset();
         let mut fuel = self.fuel_budget;
-        let mut ctx = ExecContext::default();
+        let mut ctx = ExecContext {
+            is_remount,
+            ..ExecContext::default()
+        };
         self.run_compose_into_nested(
             world,
             parent,
@@ -4583,6 +4591,7 @@ impl VmRuntime {
         // The caller owns the context, so a nested mount keeps it out of
         // this frame.
         *ctx = ExecContext {
+            is_remount: ctx.is_remount,
             self_entity: Some(parent),
             default_model_slot,
             ..ExecContext::default()
@@ -4737,6 +4746,7 @@ impl VmRuntime {
             self.unmount_inner(world, mid);
         }
         let mut loaded = self.modules.remove(pos);
+        crate::resources::ModuleSyncState::forget_instance(world, module_id);
         loaded.live.replace(None);
         crate::scheduled::cleanup_unloaded_module(world, &mut loaded);
         for slot_id in &loaded.model_slots {
@@ -5921,6 +5931,7 @@ fn install_bound_effect(
                     compose_args,
                     self_entity: Some(entity),
                     default_model_slot,
+                    ..ExecContext::default()
                 };
                 let initial = !mounted.get();
                 let (args, n) = args(initial);
@@ -6068,6 +6079,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     compose_args,
                                     self_entity: Some(entity),
                                     default_model_slot,
+                                    ..ExecContext::default()
                                 };
                                 let mode = if mounted.get() {
                                     PropMode::BindUpdate
@@ -6135,6 +6147,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     compose_args,
                                     self_entity: Some(entity),
                                     default_model_slot,
+                                    ..ExecContext::default()
                                 };
                                 let Ok(val) =
                                     rt.call_inner(world, module_id, count_fn_id, &[], ctx)

@@ -188,6 +188,7 @@ pub enum Op {
     ModelLoadFieldUntracked = 42, // aux: model_local_or_slot, imm: field_idx
     ModelStoreField = 43,         // aux: model_local_or_slot, imm: field_idx
     ModelCommit = 44,             // aux: model_local_or_slot, imm: Inst::COMMIT_RESULT
+    IsRemount = 55,               // -> bool, rebuilding a previously mounted tree on reload
     LoadLayoutValue = 56,         // aux: dep_idx -> Fixed
     LoadEventField = 57,          // aux: field_idx (0..4 fields, 4 origin, 5..13 payload) -> Val
     MountBlueprint = 58, // imm: blueprint_idx, aux: forwarded local count (pops parent_entity -> spawned_entity)
@@ -287,6 +288,7 @@ impl Op {
             42 => Some(Self::ModelLoadFieldUntracked),
             43 => Some(Self::ModelStoreField),
             44 => Some(Self::ModelCommit),
+            55 => Some(Self::IsRemount),
             56 => Some(Self::LoadLayoutValue),
             57 => Some(Self::LoadEventField),
             58 => Some(Self::MountBlueprint),
@@ -3314,6 +3316,7 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         | Op::ModelLoadFieldUntracked
         | Op::LoadLayoutValue
         | Op::LoadEventField
+        | Op::IsRemount
         | Op::LoadComposeArg
         | Op::PushNone
         | Op::IsNone
@@ -3452,6 +3455,7 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
         | Op::LoadLayoutValue
         | Op::LoadEventField
         | Op::LoadEventSlot
+        | Op::IsRemount
         | Op::LoadComposeArg
         | Op::PushNone => (0, 1),
         Op::ReadAnimatedSignal => (

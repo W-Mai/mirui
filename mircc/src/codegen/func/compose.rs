@@ -377,7 +377,7 @@ pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) ->
     let forwarded = forwarded(m, id)?;
     let total: u16 = forwarded.iter().map(|(_, _, n)| n).sum();
     let name = m.program().func(id).name.clone();
-    let (lets, _) = body_parts(m, id)?;
+    let (lets, tree) = body_parts(m, id)?;
     if lets.is_empty() {
         let mut cx = FnCx::bare(m, 1 + total, 1);
         cx.load_local(0, 1)?;
@@ -407,6 +407,15 @@ pub(in crate::codegen) fn compile_entry(m: &mut ModCx<'_>, id: FnId, bp: u16) ->
             return Err("a `#[compose]` body runs only `let` statements".into());
         };
         cx.let_stmt(pat, init.as_ref(), otherwise.as_deref())?;
+    }
+    if !tree.preview_models.is_empty() {
+        cx.emit(Inst::op(Op::IsRemount), 0, 1)?;
+        let keep = cx.jump(Op::JumpIfTrue)?;
+        for (local, adt) in tree.preview_models {
+            let (off, _) = cx.local(local)?;
+            cx.initialize_model(adt, off)?;
+        }
+        cx.patch_here(&[keep])?;
     }
     // `MountBlueprint` forwards the slots after the parent: the locals
     // move there after the parameters, all read before any is written.

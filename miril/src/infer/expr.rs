@@ -88,6 +88,7 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Lowering the `let` statements of a `#[compose]`, where `com!` reads
     /// a component.
     pub composing: bool,
+    pub preview_models: Option<Vec<(LocalId, DefId)>>,
     /// Lowering the values of a `ui!` tree, where `id("name")` and
     /// `id(name)` look the widget up as the native expansion does.
     pub id_lookups: bool,
@@ -372,6 +373,7 @@ pub(crate) fn lower_fn_body(
                 ItemNode::Fn { sig, .. } => super::ui::prop_params(sig),
                 _ => Default::default(),
             };
+            f.preview_models = def.attrs.preview.then(Vec::new);
             f.compose_body(b, &ret, &props)
         }
         Some(b) if !def.attrs.intrinsic => {
@@ -474,6 +476,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             closures: Vec::new(),
             queries: Vec::new(),
             composing: false,
+            preview_models: None,
             id_lookups: false,
             reserve_now: Vec::new(),
             reserved_widget: None,

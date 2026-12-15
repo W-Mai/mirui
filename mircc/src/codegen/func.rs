@@ -373,8 +373,6 @@ pub(super) fn compile_model_init(
     let ty = Ty::Adt(adt);
     let n = m.slots(&ty)?;
     let target = m.fn_index(new)?;
-    let slots = m.model_slots(adt).ok_or("model without a schema")?;
-    let (selector, fields) = (slots.selector, slots.fields.clone());
     let mut cx = FnCx {
         site: Default::default(),
         m,
@@ -398,52 +396,7 @@ pub(super) fn compile_model_init(
     cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
     let t = cx.alloc_temp(n)?;
     cx.store_local(t, n)?;
-    // Watch revisions after the declared fields are the VM's.
-    let declared = cx.m.adt_field_count(adt);
-    for (i, field) in fields.iter().enumerate().take(declared) {
-        let Some(field) = *field else { continue };
-        let fty =
-            cx.m.adt_field_ty(adt, i as u32)
-                .ok_or("model field out of range")?;
-        let off = cx.m.layout.field_offset(&ty, 0, i as u32)?;
-        let k = cx.slots(&fty)?;
-        cx.load_local(t + off, k)?;
-        match cx.m.repr(&fty) {
-            Ok(super::boundary::Repr::Direct) | Err(_) => {
-                for j in (0..k).rev() {
-                    cx.emit(Inst::new(Op::ModelStoreField, selector, field + j), 1, 0)?;
-                }
-            }
-            Ok(r) => {
-                cx.boxed(&r)?;
-                cx.emit(Inst::new(Op::ModelStoreField, selector, field), 1, 0)?;
-            }
-        }
-    }
-    // Populate any direct owned `ModelList`, `ModelMap`, or `ModelSet` fields on this singleton model.
-    let has_direct_collections = (0..declared).any(|i| {
-        cx.m.model_slots(adt)
-            .and_then(|s| s.children.get(i).copied().flatten())
-            .is_some()
-            && matches!(
-                cx.m.adt_field_ty(adt, i as u32),
-                Some(Ty::ModelList(..) | Ty::ModelMap(..) | Ty::ModelSet(..))
-            )
-    });
-    if has_direct_collections {
-        cx.m.module.row_access =
-            cx.m.module
-                .row_access
-                .union(mirvm::format::CapabilityMask::ECS_SYSTEMS);
-        let t_owner = cx.alloc_temp(1)?;
-        cx.emit(
-            Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
-            0,
-            1,
-        )?;
-        cx.store_local(t_owner, 1)?;
-        cx.populate_nested_lists(adt, t_owner, t, false)?;
-    }
+    cx.initialize_model(adt, t)?;
     cx.emit(Inst::op(Op::Ret), 0, 0)?;
     let local_slots = u16::try_from(cx.next_local.get())
         .map_err(|_| "more than 65535 local slots".to_string())?;
@@ -468,6 +421,64 @@ fn u8_count(n: u16) -> R<u8> {
 }
 
 impl FnCx<'_, '_> {
+    /// Use the same field layout and boxed representations for a module
+    /// initializer and for a value constructed in a preview entry.
+    fn initialize_model(&mut self, adt: miril::hir::DefId, t: u16) -> R {
+        let ty = Ty::Adt(adt);
+        let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
+        let (selector, fields) = (slots.selector, slots.fields.clone());
+        // Watch revisions after the declared fields are the VM's.
+        let declared = self.m.adt_field_count(adt);
+        for (i, field) in fields.iter().enumerate().take(declared) {
+            let Some(field) = *field else { continue };
+            let fty = self
+                .m
+                .adt_field_ty(adt, i as u32)
+                .ok_or("model field out of range")?;
+            let off = self.m.layout.field_offset(&ty, 0, i as u32)?;
+            let k = self.slots(&fty)?;
+            self.load_local(t + off, k)?;
+            match self.m.repr(&fty) {
+                Ok(super::boundary::Repr::Direct) | Err(_) => {
+                    for j in (0..k).rev() {
+                        self.emit(Inst::new(Op::ModelStoreField, selector, field + j), 1, 0)?;
+                    }
+                }
+                Ok(r) => {
+                    self.boxed(&r)?;
+                    self.emit(Inst::new(Op::ModelStoreField, selector, field), 1, 0)?;
+                }
+            }
+        }
+        // Populate any direct owned `ModelList`, `ModelMap`, or `ModelSet` fields on this singleton model.
+        let has_direct_collections = (0..declared).any(|i| {
+            self.m
+                .model_slots(adt)
+                .and_then(|s| s.children.get(i).copied().flatten())
+                .is_some()
+                && matches!(
+                    self.m.adt_field_ty(adt, i as u32),
+                    Some(Ty::ModelList(..) | Ty::ModelMap(..) | Ty::ModelSet(..))
+                )
+        });
+        if has_direct_collections {
+            self.m.module.row_access = self
+                .m
+                .module
+                .row_access
+                .union(mirvm::format::CapabilityMask::ECS_SYSTEMS);
+            let t_owner = self.alloc_temp(1)?;
+            self.emit(
+                Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+                0,
+                1,
+            )?;
+            self.store_local(t_owner, 1)?;
+            self.populate_nested_lists(adt, t_owner, t, false)?;
+        }
+        Ok(())
+    }
+
     // ---- emission primitives -------------------------------------------------
 
     pub fn pc(&self) -> R<u16> {

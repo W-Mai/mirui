@@ -1954,12 +1954,12 @@ async function boot() {
   }
 }
 
-function compileNow(forceDevice = false) {
+function compileNow(forceDevice = false, restart = false) {
   if (!playground) return;
   clearTimeout(autoCompileTimer);
-  if (isStudio.value) liveLink.value.invalidateMirx();
-  const raw = isMultiFile.value && typeof playground.compile_and_reload_project === 'function'
-    ? playground.compile_and_reload_project(JSON.stringify(files.value), bundleTheme.value)
+  if (isStudio.value && !restart) liveLink.value.invalidateMirx();
+  const raw = restart || isMultiFile.value
+    ? playground.compile_and_reload_project(JSON.stringify(files.value), bundleTheme.value, restart)
     : playground.compile_and_reload(primarySourceOf(files.value), bundleTheme.value);
   const next = parseJsonSafe(
     raw,
@@ -1985,7 +1985,10 @@ function compileNow(forceDevice = false) {
         applyStageViewportSize(p.width, p.height);
       }
     }
-    if (next.is_reload) {
+    if (restart) {
+      clearTimeout(hotReloadNoticeTimer);
+      hotReloadNotice.value = null;
+    } else if (next.is_reload) {
       reloadCount.value += 1;
       const modelCount = next.models?.length || modelSlots.value.length || 0;
       hotReloadNotice.value = { models: modelCount, seq: reloadCount.value };
@@ -2009,7 +2012,7 @@ function compileNow(forceDevice = false) {
     }
   }
   pollRuntimeTelemetry();
-  if (isStudio.value && next.ok && playground) {
+  if (isStudio.value && !restart && next.ok && playground) {
     liveLink.value.pushMirx(playground.download_mirx(), {
       checkDevice: wasmModule.MirvmPlayground.check_device_json,
       drawingSince: revision => playground.drawing_features_since(revision),
@@ -3376,6 +3379,18 @@ onBeforeUnmount(() => {
 
             <!-- SwiftUI-style Auto-Sync toggle + Instant Hot-Reload split control -->
             <div class="mv-reload-group" role="group">
+              <button
+                type="button"
+                class="mv-reload-auto mv-restart"
+                :disabled="status !== 'ready'"
+                :aria-label="zh ? '从头运行当前预览' : 'Restart current preview'"
+                :title="zh ? '重新编译并重置当前预览的状态，仅在本地运行' : 'Recompile and restart this preview with fresh state locally'"
+                @click="compileNow(false, true)"
+              >
+                <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 7a6.3 6.3 0 1 1 .9 5.6M3 2.8V7h4.2" />
+                </svg>
+              </button>
               <button
                 type="button"
                 class="mv-reload-auto"
