@@ -43,6 +43,7 @@ fn background_blur_skips_empty_readback() {
     app.with_widget(mirui::ui::widgets::background_blur::view());
     let mut world = app.world;
     let widget = world.spawn((
+        mirui::ui::Widget::default(),
         Style {
             layout: LayoutStyle {
                 width: Dimension::px(64),
@@ -56,6 +57,7 @@ fn background_blur_skips_empty_readback() {
     world.insert(widget, BackgroundBlur::new(Fixed::from_int(4)));
 
     let root = world.spawn((
+        mirui::ui::Widget::default(),
         Style {
             layout: LayoutStyle {
                 width: Dimension::px(64),
@@ -102,6 +104,7 @@ fn background_blur_reports_unsupported_readback() {
     app.with_widget(mirui::ui::widgets::background_blur::view());
     let mut world = app.world;
     let widget = world.spawn((
+        mirui::ui::Widget::default(),
         Style {
             layout: LayoutStyle {
                 width: Dimension::px(64),

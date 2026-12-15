@@ -1,9 +1,9 @@
 error[E0277]: the trait bound `bool: EventResult<mirui::input::event::contract::WidgetConstruction>` is not satisfied
- --> tests/event_type_contracts/fail/cell_create_result.rs:6:5
+ --> tests/event_type_contracts/fail/cell_create_result.rs:5:5
   |
-6 | /     ui! {
-7 | |         LazyList () on CreateCell(|_| true)
-8 | |     };
+5 | /     ui! {
+6 | |         LazyList () on CreateCell(|_| true)
+7 | |     };
   | |_____^ the trait `EventResult<mirui::input::event::contract::WidgetConstruction>` is not implemented for `bool`
   |
 help: `bool` implements trait `EventResult<R>`

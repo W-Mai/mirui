@@ -1,5 +1,4 @@
 use mirui::prelude::*;
-use mirui::ui::widgets::LazyList;
 
 #[compose]
 fn panel() {

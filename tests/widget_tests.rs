@@ -43,6 +43,7 @@ mod tests {
         let mut world = app.world;
 
         let child = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(255, 0, 0).into()),
                 layout: LayoutStyle {
@@ -56,6 +57,7 @@ mod tests {
         ));
 
         let root = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(0, 0, 0).into()),
                 layout: LayoutStyle {
@@ -109,6 +111,7 @@ mod tests {
         let mut world = app.world;
 
         let c1 = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(255, 0, 0).into()),
                 layout: LayoutStyle {
@@ -122,6 +125,7 @@ mod tests {
         ));
 
         let c2 = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(0, 255, 0).into()),
                 layout: LayoutStyle {
@@ -135,6 +139,7 @@ mod tests {
         ));
 
         let root = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 layout: LayoutStyle {
                     direction: FlexDirection::Row,

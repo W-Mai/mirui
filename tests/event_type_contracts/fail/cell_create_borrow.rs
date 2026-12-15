@@ -1,6 +1,6 @@
 use mirui::prelude::*;
+use mirui::ui::widgets::Text;
 use mirui::ui::widgets::lazy_list::CreateCell;
-use mirui::ui::widgets::{LazyList, Text};
 
 #[event]
 fn create(event: event!(CreateCell), texts: query!(mut Text)) -> Entity {

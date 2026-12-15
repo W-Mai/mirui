@@ -82,6 +82,7 @@ mod tests {
     fn hit_test_finds_child() {
         let mut world = World::new();
         let child = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(255, 0, 0).into()),
                 layout: LayoutStyle {
@@ -96,6 +97,7 @@ mod tests {
         attach_counter(&mut world, child);
 
         let root = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 layout: LayoutStyle {
                     direction: FlexDirection::Row,
@@ -118,6 +120,7 @@ mod tests {
     fn hit_test_misses_outside() {
         let mut world = World::new();
         let child = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(255, 0, 0).into()),
                 layout: LayoutStyle {
@@ -132,6 +135,7 @@ mod tests {
         attach_counter(&mut world, child);
 
         let root = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 layout: LayoutStyle {
                     direction: FlexDirection::Row,
@@ -154,6 +158,7 @@ mod tests {
     fn hit_test_deepest_wins() {
         let mut world = World::new();
         let inner = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(0, 255, 0).into()),
                 layout: LayoutStyle {
@@ -168,6 +173,7 @@ mod tests {
         attach_counter(&mut world, inner);
 
         let outer = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 bg_color: Some(Color::rgb(255, 0, 0).into()),
                 layout: LayoutStyle {
@@ -184,6 +190,7 @@ mod tests {
         attach_counter(&mut world, outer);
 
         let root = world.spawn((
+            mirui::ui::Widget::default(),
             Style {
                 layout: LayoutStyle {
                     width: Dimension::px(200),

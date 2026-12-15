@@ -85,6 +85,7 @@ fn make_world(with_outputs: bool) -> (World, mirui::ecs::Entity) {
     let mut world = app.world;
 
     let panel = world.spawn((
+        mirui::ui::Widget::default(),
         Style {
             bg_color: Some(Color::rgb(255, 0, 0).into()),
             layout: LayoutStyle {
