@@ -559,9 +559,9 @@ impl MiruiRune {
             ::mirui::__macro_support::initialize(#world, #var, #rule, #explicit, #fields & !#explicit,#inferred);
         });
 
-        if let Some(id_lit) = &cmd.id {
+        if let Some(id) = &cmd.id {
             tokens.extend(quote! {
-                (#world).insert(#var, mirui::ui::NamedId::new(#id_lit));
+                (#world).insert(#var, mirui::ui::NamedId::new(#id));
             });
         }
         tokens.extend(quote! {

@@ -166,7 +166,7 @@ struct WidgetCmd {
     capacity: Option<proc_macro2::TokenStream>,
     preedit_capacity: Option<proc_macro2::TokenStream>,
     text_paragraph_value: Option<proc_macro2::TokenStream>,
-    id: Option<syn::LitStr>,
+    id: Option<syn::Expr>,
     id_lookups: Vec<(syn::Ident, String)>,
     reactive_binds: Vec<ReactiveBind>,
     property_values: Vec<(syn::Ident, proc_macro2::TokenStream)>,
@@ -194,7 +194,7 @@ pub(super) struct ParsedAttrs {
     capacity: Option<proc_macro2::TokenStream>,
     preedit_capacity: Option<proc_macro2::TokenStream>,
     text_paragraph_value: Option<proc_macro2::TokenStream>,
-    id: Option<syn::LitStr>,
+    id: Option<syn::Expr>,
     id_lookups: Vec<(syn::Ident, String)>,
     pub(super) reactive_binds: Vec<ReactiveBind>,
     pub(super) property_values: Vec<(syn::Ident, proc_macro2::TokenStream)>,
@@ -318,7 +318,15 @@ impl MiruiRune {
                 let Cmd::Widget(widget) = cmd else {
                     return None;
                 };
-                let id = widget.id.as_ref()?;
+                // Only literal names can satisfy forward references without
+                // evaluating a later sibling's expression out of order.
+                let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(id),
+                    ..
+                }) = widget.id.as_ref()?
+                else {
+                    return None;
+                };
                 let key = id.value();
                 if !body[..index]
                     .iter()

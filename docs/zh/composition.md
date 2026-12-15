@@ -198,6 +198,26 @@ app.compose(root, configured_panel());
 
 `App` 在创建时自带具名控件 ID 注册表。在 `ui!` 中声明 `id: "name"` 即可登记实体身份，且已登记的名称对后续的 `compose` 调用持续可见。
 
+框架只在控件挂载时计算一次 `id`。字符串字面量和 `&'static str` 直接借用，按数据生成的名称可以传入 `String`。多次创建同一个组合时，给每个实例传入唯一名称。
+
+```rust,ignore
+#[compose]
+fn session_tile(name: String) -> Entity {
+    ui! {
+        View (id: name)
+    }
+}
+
+ui! {
+    Column () {
+        session_tile (format!("run-{}", 7))
+        session_tile (format!("run-{}", 8))
+    }
+}
+```
+
+需要前向引用时，目标控件的 `id` 请使用字面量。计算得到的名称在控件挂载后可用，在这次挂载期间保持不变。
+
 在同一个静态兄弟节点序列中，`id("source")` 或 `id(source)` 支持**前向引用**排在后面的具名控件（包括在排在前面的兄弟节点的子树或子组合参数中引用它）。宏会在执行该序列前先行预留目标控件的 `Entity` ID，随后按声明顺序依次初始化组件、挂载视图并追加子节点。注意：前向引用拿到的是 `Entity` 标识，此时目标控件上的组件尚未完成初始化。在条件分支（`if` / `match`）、循环体（`walk`）、子组合函数或插槽内部声明的 `id` 不会跨越各自的作用域向外预留。控件具名 ID 在整个应用内必须保持唯一。
 
 ```rust,ignore

@@ -39,6 +39,61 @@ mod tests {
         assert_eq!(marker.0, "hero");
     }
 
+    #[mirui::compose]
+    fn session_tile(name: String) -> mirui::ecs::Entity {
+        ui! {
+            View (id: name)
+        }
+    }
+
+    #[test]
+    fn mount_time_id_expressions_run_once_and_keep_their_storage() {
+        use mirui::ui::NamedId;
+        use std::borrow::Cow;
+
+        let mut app = mirui::app::App::headless(64, 64);
+        let root = app.spawn_root().id();
+        let mut evaluations = 0;
+        let compact = true;
+        app.compose(root, |cx| {
+            ui! {
+                Column () {
+                    View (id: if compact { "play" } else { "start" })
+                    session_tile (format!("run-{}", 7))
+                    session_tile (format!("run-{}", 8))
+                    View (id: {
+                        evaluations += 1;
+                        format!("item-{evaluations}")
+                    })
+                }
+            }
+        });
+        assert_eq!(evaluations, 1);
+        let name = |key: &str| {
+            let node = app.world.find_by_id(key).unwrap();
+            &app.world.get::<NamedId>(node).unwrap().0
+        };
+        assert!(matches!(name("play"), Cow::Borrowed("play")));
+        assert!(matches!(name("item-1"), Cow::Owned(_)));
+        assert_ne!(name("run-7"), name("run-8"));
+        assert!(app.world.find_by_id("start").is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "widget id `run-7` is already bound to another entity")]
+    fn computed_ids_share_the_literal_namespace() {
+        let mut app = mirui::app::App::headless(64, 64);
+        let root = app.spawn_root().id();
+        app.compose(root, |cx| {
+            ui! {
+                Column () {
+                    View (id: "run-7")
+                    session_tile (format!("run-{}", 7))
+                }
+            }
+        });
+    }
+
     #[test]
     fn id_lookup_supports_bare_ident() {
         struct LinkTo(mirui::ecs::Entity);

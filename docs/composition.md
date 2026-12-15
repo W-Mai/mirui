@@ -198,6 +198,26 @@ Compute resource-backed arguments before passing them to `ui!`, `format!`, or an
 
 Application creation supplies the named-widget ID registry. Compositions declare `id: ...` without initializing that registry, and existing named entries remain available to later compositions.
 
+The `id` expression runs once when a widget mounts. A string literal or an `&'static str` stays borrowed. Pass an owned `String` for a generated name. Give each mounted instance a unique name.
+
+```rust,ignore
+#[compose]
+fn session_tile(name: String) -> Entity {
+    ui! {
+        View (id: name)
+    }
+}
+
+ui! {
+    Column () {
+        session_tile (format!("run-{}", 7))
+        session_tile (format!("run-{}", 8))
+    }
+}
+```
+
+Use a literal on the target for forward references. A computed name becomes available when its widget mounts and stays fixed for that mount.
+
 `id("source")` and `id(source)` can reference a later named widget in the same static sibling sequence, including references inside an earlier sibling's children or child-composition arguments. The macro reserves that widget's identity before executing the sequence; it initializes components, attaches the widget, and appends children in declaration order. A forward reference supplies an `Entity`, not an already initialized component set. IDs declared inside a conditional branch, loop body, child composition, or Niche are not reserved outside that scope. Names remain unique across the application.
 
 ```rust,ignore

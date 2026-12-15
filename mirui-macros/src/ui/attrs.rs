@@ -24,7 +24,7 @@ struct Translation {
     /// Ordered like [`PARAGRAPH_OVERRIDES`].
     paragraph_overrides: [Option<proc_macro2::TokenStream>; 5],
     static_border_color: Option<proc_macro2::TokenStream>,
-    id: Option<syn::LitStr>,
+    id: Option<syn::Expr>,
     reactive_binds: Vec<ReactiveBind>,
     property_values: Vec<(syn::Ident, proc_macro2::TokenStream)>,
     layout_binds: Vec<LayoutBind>,
@@ -285,16 +285,18 @@ impl MiruiRune {
         };
 
         match &authored.class {
-            Class::Id => match Self::extract_id_str(value) {
-                Some(id) => out.id = Some(id),
-                None => errors.push(
-                    syn::Error::new_spanned(
-                        value,
-                        "id attribute must be a string literal, e.g. `id: \"submit\"`",
-                    )
-                    .to_compile_error(),
-                ),
-            },
+            Class::Id => {
+                if let syn::Expr::Lit(literal) = value
+                    && !matches!(literal.lit, syn::Lit::Str(_))
+                {
+                    errors.push(
+                        syn::Error::new_spanned(value, "widget id must be a string")
+                            .to_compile_error(),
+                    );
+                } else {
+                    out.id = Some(compose_input::normalize(value, &self.props));
+                }
+            }
             Class::Preset | Class::Classes => {
                 let style = StyleAttr {
                     value: value.clone(),
@@ -455,18 +457,6 @@ impl MiruiRune {
                 }
                 errors.push(syn::Error::new(span, message).to_compile_error());
             }
-        }
-    }
-
-    fn extract_id_str(expr: &syn::Expr) -> Option<syn::LitStr> {
-        if let syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Str(s),
-            ..
-        }) = expr
-        {
-            Some(s.clone())
-        } else {
-            None
         }
     }
 
