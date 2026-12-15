@@ -20,7 +20,7 @@ use super::channel::DeviceTx;
 use super::{LiveLimits, LivePollReport, LiveXray};
 use crate::wire::{
     DeviceLayoutNode, FrameHeader, LiveLink, ModelDelta, Pointer, PointerEventKind, QueryLayout,
-    QueryModels, SetModelField, SetXray, StatusCode, WireMessage, WireReader, XrayState,
+    QueryModels, SetModelField, SetXray, StatusCode, WireMessage, WireReader, WireVal, XrayState,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,16 +60,8 @@ impl MirrorService {
         let (Some(mid), Some(rt)) = (active_module, world.resource::<VmRuntime>()) else {
             return;
         };
-        for slot in rt.inspect_module_models(mid) {
-            for field in slot.fields {
-                if vm_val_to_wire(field.value).is_some() {
-                    self.cached_models.push(CachedField {
-                        slot: slot.slot.0,
-                        field_idx: field.index,
-                        val_bits: field.value.to_bits(),
-                    });
-                }
-            }
+        for (field, _) in model_fields(rt, mid) {
+            self.cached_models.push(field);
         }
     }
 
@@ -162,7 +154,11 @@ impl MirrorService {
                             )
                             .is_ok() =>
                         {
-                            self.record_cached_field(msg.slot, msg.field_idx, val.to_bits());
+                            self.record_cached_field(CachedField {
+                                slot: msg.slot,
+                                field_idx: msg.field_idx,
+                                val_bits: val.to_bits(),
+                            });
                             let _ = app.prepare_text_layout();
                             app.update_tick();
                             report.force_full_render = true;
@@ -196,19 +192,18 @@ impl MirrorService {
         }
     }
 
-    fn record_cached_field(&mut self, slot: u32, field_idx: u16, val_bits: u64) {
+    fn record_cached_field(&mut self, field: CachedField) -> bool {
         if let Some(entry) = self
             .cached_models
             .iter_mut()
-            .find(|e| e.slot == slot && e.field_idx == field_idx)
+            .find(|e| e.slot == field.slot && e.field_idx == field.field_idx)
         {
-            entry.val_bits = val_bits;
+            let changed = field.val_bits != entry.val_bits;
+            *entry = field;
+            changed
         } else {
-            self.cached_models.push(CachedField {
-                slot,
-                field_idx,
-                val_bits,
-            });
+            self.cached_models.push(field);
+            true
         }
     }
 
@@ -223,41 +218,46 @@ impl MirrorService {
             return 0;
         };
         let mut sent = 0u16;
-        for slot in rt.inspect_module_models(mid) {
-            for field in slot.fields {
-                let Some(value) = vm_val_to_wire(field.value) else {
-                    continue;
-                };
-                let bits = field.value.to_bits();
-                let changed = if let Some(entry) = self
-                    .cached_models
-                    .iter_mut()
-                    .find(|e| e.slot == slot.slot.0 && e.field_idx == field.index)
-                {
-                    let diff = entry.val_bits != bits;
-                    entry.val_bits = bits;
-                    diff
-                } else {
-                    self.cached_models.push(CachedField {
-                        slot: slot.slot.0,
-                        field_idx: field.index,
-                        val_bits: bits,
-                    });
-                    true
-                };
-                if force_all || changed {
-                    tx.send(
-                        0,
-                        &ModelDelta {
-                            slot: slot.slot.0,
-                            field_idx: field.index,
-                            value,
-                        },
-                    );
-                    sent = sent.saturating_add(1);
-                }
+        for (field, value) in model_fields(rt, mid) {
+            if self.record_cached_field(field) || force_all {
+                tx.send(
+                    0,
+                    &ModelDelta {
+                        slot: field.slot,
+                        field_idx: field.field_idx,
+                        value,
+                    },
+                );
+                sent = sent.saturating_add(1);
             }
         }
         sent
     }
+}
+
+// Inspect the live slots directly. A sync only needs scalar values and
+// their original indices, including gaps left by non-wire fields.
+fn model_fields(
+    rt: &VmRuntime,
+    mid: ModuleId,
+) -> impl Iterator<Item = (CachedField, WireVal<'static>)> + '_ {
+    rt.module_model_slots(mid)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(move |&id| {
+            rt.get_model_slot(id)
+                .into_iter()
+                .flat_map(|slot| slot.fields.iter().enumerate())
+                .filter_map(move |(idx, field)| {
+                    let value = vm_val_to_wire(field.value)?;
+                    Some((
+                        CachedField {
+                            slot: id.0,
+                            field_idx: idx as u16,
+                            val_bits: field.value.to_bits(),
+                        },
+                        value,
+                    ))
+                })
+        })
 }

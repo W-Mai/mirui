@@ -1,5 +1,8 @@
 #![cfg(all(feature = "device", feature = "host"))]
 
+#[path = "../../../tests/support/tracking_allocator.rs"]
+mod tracking_allocator;
+
 use std::net::TcpListener;
 use std::sync::{
     Arc, Mutex,
@@ -512,10 +515,117 @@ fn omitted_call_preserves_splash_and_running_preview_until_retry() {
     check_native_rejection(profile, true);
 }
 
-fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
-    use mirui_live::wire::{ModuleChunk, ModuleCommit, crc32};
-    type Link = CobsLink<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>;
+type Link = CobsLink<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>;
 
+fn transfer(
+    host: &mut HostClient<Link>,
+    device: &mut LiveHost<Link>,
+    app: &mut App<mirui::surface::framebuf::FramebufSurface<mirui::app::HeadlessFlush>>,
+    token: &str,
+    bytes: &[u8],
+    dark: bool,
+) -> Result<(), String> {
+    use mirui_live::wire::{ModuleChunk, ModuleCommit, crc32};
+    host.send(&ModuleBegin {
+        total_len: bytes.len() as u32,
+        crc32: crc32(bytes),
+        token,
+    })
+    .unwrap();
+    assert!(device.poll(app, 0).transfer_active);
+    for (i, data) in bytes.chunks(256).enumerate() {
+        host.send(&ModuleChunk {
+            offset: (i * 256) as u32,
+            data,
+        })
+        .unwrap();
+        device.poll(app, 0);
+    }
+    host.send(&ModuleCommit {
+        preview_idx: 0,
+        dark,
+        theme: "",
+    })
+    .unwrap();
+    let report = device.poll(app, 0);
+    assert!(!report.transfer_active);
+    let mut events = Vec::new();
+    host.drain_events(&mut events).unwrap();
+    let outcome = events
+        .into_iter()
+        .find_map(|event| match event {
+            HostEvent::ModuleStatus { ok, msg, .. } => Some(if ok { Ok(()) } else { Err(msg) }),
+            _ => None,
+        })
+        .expect("module status");
+    assert_eq!(report.force_full_render, outcome.is_ok());
+    outcome
+}
+
+#[test]
+fn warmed_model_polls_and_deltas_do_not_allocate_snapshots() {
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut host = HostClient::new(Link::new(host_pipe));
+    let mut device = LiveHost::new(Link::new(dev_pipe));
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    device.attach(&mut app);
+    app.spawn_root().id();
+    transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "playground",
+        &compile_demo(SOURCE_V1),
+        false,
+    )
+    .unwrap();
+    let id = device.active_module_id().unwrap();
+    let slot = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .find_model_slot(id, "Counter")
+        .unwrap();
+
+    let mut events = Vec::new();
+    device.poll(&mut app, 100);
+    host.drain_events(&mut events).unwrap();
+    for i in 1..=8 {
+        VmRuntime::set_model_field(&mut app.world, slot, 0, Val::i32(i)).unwrap();
+        // Only the first of two consecutive polls has a delta to transmit.
+        let calls = tracking_allocator::tracked_allocations(|| {
+            assert_eq!(device.poll(&mut app, 200 * i as u64).model_deltas_sent, 1);
+            assert_eq!(
+                device
+                    .poll(&mut app, 200 * i as u64 + 100)
+                    .model_deltas_sent,
+                0
+            );
+        });
+        assert_eq!(calls, 0);
+        events.clear();
+        host.drain_events(&mut events).unwrap();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            HostEvent::ModelDelta { slot: id, field_idx: 0, value: OwnedWireVal::I32(n) }
+                if *id == slot.0 && *n == i
+        )));
+    }
+    // An explicit read includes the current value even when the cache is fresh.
+    events.clear();
+    host.send(&mirui_live::wire::QueryModels).unwrap();
+    device.poll(&mut app, 1800);
+    host.drain_events(&mut events).unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        HostEvent::ModelDelta { slot: id, field_idx: 0, value: OwnedWireVal::I32(8) }
+            if *id == slot.0
+    )));
+}
+
+fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
     let plain = compile_demo(
         r#"
         use mirui::prelude::*;
@@ -565,67 +675,51 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
         "missing or incompatible native API mirx".to_string()
     };
 
-    let mut transfer =
-        |device: &mut LiveHost<Link>, app: &mut App<_>, token: &str, bytes: &[u8], dark| {
-            host.send(&ModuleBegin {
-                total_len: bytes.len() as u32,
-                crc32: crc32(bytes),
-                token,
-            })
-            .unwrap();
-            assert!(device.poll(app, 0).transfer_active);
-            for (i, data) in bytes.chunks(256).enumerate() {
-                host.send(&ModuleChunk {
-                    offset: (i * 256) as u32,
-                    data,
-                })
-                .unwrap();
-                device.poll(app, 0);
-            }
-            host.send(&ModuleCommit {
-                preview_idx: 0,
-                dark,
-                theme: "",
-            })
-            .unwrap();
-            let report = device.poll(app, 0);
-            assert!(!report.transfer_active);
-            let mut events = Vec::new();
-            host.drain_events(&mut events).unwrap();
-            let outcome = events
-                .into_iter()
-                .find_map(|event| match event {
-                    HostEvent::ModuleStatus { ok, msg, .. } => {
-                        Some(if ok { Ok(()) } else { Err(msg) })
-                    }
-                    _ => None,
-                })
-                .expect("module status");
-            assert_eq!(report.force_full_render, outcome.is_ok());
-            outcome
-        };
-
     let splash = app.spawn_root().id();
     app.with_theme(mirui::ui::theme::Theme::light());
     let light = app.theme().resolve(ColorToken::Surface);
-    let invalid = transfer(&mut device, &mut app, "playground", b"bad data", true).unwrap_err();
+    let invalid = transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "playground",
+        b"bad data",
+        true,
+    )
+    .unwrap_err();
     assert!(invalid.contains("invalid mirx"), "{invalid}");
     assert_eq!(app.root, Some(splash));
     assert_eq!(app.theme().resolve(ColorToken::Surface), light);
 
-    let err = transfer(&mut device, &mut app, "playground", &needs_mirx, true).unwrap_err();
+    let err = transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "playground",
+        &needs_mirx,
+        true,
+    )
+    .unwrap_err();
     assert_eq!(app.root, Some(splash));
     assert_eq!(app.theme().resolve(ColorToken::Surface), light);
     assert_eq!(device.active_module_id(), None);
     assert_eq!(device.reloads(), 0);
     assert_eq!(err, expected);
 
-    transfer(&mut device, &mut app, "playground", &plain, false).unwrap();
+    transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "playground",
+        &plain,
+        false,
+    )
+    .unwrap();
     let active = device.active_module_id().unwrap();
     let root = app.root;
     let original = app.find_by_id("out").unwrap();
     for token in ["playground", "other"] {
-        let err = transfer(&mut device, &mut app, token, &needs_mirx, true).unwrap_err();
+        let err = transfer(&mut host, &mut device, &mut app, token, &needs_mirx, true).unwrap_err();
         assert_eq!(err, expected);
         assert_eq!(device.active_module_id(), Some(active));
         assert_eq!(device.reloads(), 1);
@@ -652,7 +746,7 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
             .unwrap();
         needs_mirx
     };
-    transfer(&mut device, &mut app, "playground", &retry, true).unwrap();
+    transfer(&mut host, &mut device, &mut app, "playground", &retry, true).unwrap();
     assert_eq!(device.reloads(), 2);
     assert_ne!(app.theme().resolve(ColorToken::Surface), light);
     assert_eq!(
