@@ -1835,7 +1835,12 @@ pub fn try_mount(
 
 /// Spawn a sci-fi rectangular diagnostic failure frame when [`mount`] cannot
 /// resolve or execute a dynamic module, preventing panics inside `ui!`.
-fn spawn_error_frame(world: &mut World, parent: Entity, target: &str, reason: &str) -> Entity {
+pub(crate) fn spawn_error_frame(
+    world: &mut World,
+    parent: Entity,
+    target: &str,
+    reason: &str,
+) -> Entity {
     mirui::warn!(
         target: "mirvm::mount",
         "mirvm::mount({target}) failed: {reason}"

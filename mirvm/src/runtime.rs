@@ -6467,6 +6467,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             let start = world.get::<Children>(entity).map_or(0, |c| c.0.len());
                             let built = VmRuntime::with_runtime_checked(world, |rt, world| {
                                 let anchors_before = rt.mount_anchors.len();
+                                let effects_before = rt.pending_effects.len();
                                 let mut fuel = rt.fuel_budget;
                                 match rt.mount_blueprint_nested(
                                     world,
@@ -6482,6 +6483,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                         Ok(e)
                                     }
                                     Err(err) => {
+                                        rt.pending_effects.truncate(effects_before);
                                         for anchor in rt.mount_anchors.drain(anchors_before..) {
                                             if world.is_alive(anchor) {
                                                 despawn_subtree(world, anchor);
@@ -6491,9 +6493,16 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     }
                                 }
                             });
-                            if built.is_err() {
+                            if let Err(error) = built {
                                 cleanup_spawned_children(world, entity, start);
-                                return;
+                                // Keep the fault in the same sibling region so a later
+                                // successful selection retires it with the failed arm.
+                                crate::resources::spawn_error_frame(
+                                    world,
+                                    entity,
+                                    &alloc::format!("branch {arm}"),
+                                    &alloc::format!("{error}"),
+                                );
                             }
                             if let Some(children) = world.get::<Children>(entity) {
                                 roots.extend_from_slice(children.0.get(start..).unwrap_or(&[]));

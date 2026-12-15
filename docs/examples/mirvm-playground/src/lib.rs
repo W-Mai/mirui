@@ -3236,6 +3236,43 @@ pub fn preview() -> Entity {
     }
 
     #[test]
+    fn failing_rebuilt_arm_shows_the_fault_then_releases_it_on_recovery() {
+        let mut host = headless_host(348, 436, true).unwrap();
+        let src = EXPLICIT_PREVIEW.replace(
+            r#"Text("{}", ${ state.value() }) on Tap { state.step(); }"#,
+            r#"Column {
+                match $ state.value() {
+                    7 => { Text("ready") }
+                    8 => { walk 0..1000 with i { View } }
+                    count => {
+                        walk 0..count with i { Text("row", id: "repeated") }
+                    }
+                }
+            }"#,
+        );
+        let report = host.compile_and_reload(&src, BundleTheme::Minimal, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        assert_eq!(collect_texts(&host.app.world, host.root), ["ready"]);
+        assert!(host.set_model_field(0, 0, "8"));
+        let fault = collect_texts(&host.app.world, host.root);
+        assert!(
+            fault.iter().any(|s| s.contains("fuel budget exhausted")),
+            "{fault:?}"
+        );
+        assert!(host.set_model_field(0, 0, "2"));
+        let fault = collect_texts(&host.app.world, host.root);
+        assert!(
+            fault.iter().any(|s| s.contains("DuplicateWidgetId")),
+            "{fault:?}"
+        );
+        assert!(!fault.iter().any(|s| s == "row"));
+        assert!(host.set_model_field(0, 0, "1"));
+        assert_eq!(collect_texts(&host.app.world, host.root), ["row"]);
+        assert!(host.set_model_field(0, 0, "7"));
+        assert_eq!(collect_texts(&host.app.world, host.root), ["ready"]);
+    }
+
+    #[test]
     fn preview_variants_live_model_xray_and_matrix_tiles_work_end_to_end() {
         let mut host = headless_host(440, 260, true).unwrap();
         let initial = host.initial_report().clone();
