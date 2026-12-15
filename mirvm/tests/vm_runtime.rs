@@ -615,8 +615,18 @@ fn default_module_plugin_preserves_a_preinstalled_compact_runtime() {
 
 #[test]
 fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
+    counter_mirx_hot_path(u32::MAX);
+    counter_mirx_hot_path(0);
+}
+
+fn counter_mirx_hot_path(predecode_instructions: u32) {
     let mirx_bytes = build_counter_mirx("Count: ", false);
     let mut app = App::headless(240, 120);
+    app.world
+        .insert_resource(VmRuntime::new().with_vm_limits(mirvm::VmLimits {
+            predecode_instructions,
+            ..Default::default()
+        }));
     let root = app.spawn_root().id();
 
     let module_id = VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(mirx_bytes))

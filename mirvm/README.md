@@ -23,6 +23,12 @@ assert_eq!(vm.vm_limits().ram_bytes(), 20 * 1024);
 | `mcu_standard()` | 12 | 512 | 8 KiB | 8 KiB |
 | `desktop()` (default on all targets) | 16 | 1,536 | 32 KiB | 16 KiB |
 
+At load and reload, `predecode_instructions` sets the largest instruction count
+eligible for the decoded cache. The MCU preset caches up to 2,048 instructions
+(about 20 KiB of instruction words and source offsets, plus function and switch
+tables). Larger modules execute directly from the verified buffer. The desktop
+preset caches all modules. Set the threshold to zero to disable predecoding.
+
 Both presets keep the same fuel, model slot and generation limits. Override
 individual fields with Rust struct update syntax. The first call allocates
 the shared stack. `ram_bytes()` counts that stack and one module's string

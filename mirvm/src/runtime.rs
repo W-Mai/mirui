@@ -421,7 +421,7 @@ pub(crate) struct LoadedModule {
     pub(crate) model_slots: Vec<ModelSlotId>,
     /// Pre-indexed `ModelMap`/`ModelSet` schemas sorted by `(model, child)`.
     pub(crate) model_collections: alloc::boxed::Box<[ModelCollectionMeta]>,
-    /// Flat predecoded bytecode and superinstructions built once per module revision.
+    /// Optional instruction cache built once per module revision.
     pub(crate) fast_mod: Rc<crate::fast::FastModule>,
     /// Per function, the instance its `ModelCommit` addresses: set for the
     /// mutating methods of a Model, which run as an update of that
@@ -1084,6 +1084,9 @@ pub struct VmLimits {
     pub fuel_per_callback: u32,
     /// Nested calls, including calls the runtime makes on behalf of bytecode.
     pub max_call_depth: u16,
+    /// Predecode modules up to this many instructions when loading or reloading.
+    /// Larger modules execute from verified bytecode. Zero disables the cache.
+    pub predecode_instructions: u32,
     /// Slots of the shared value stack holding every frame.
     pub value_stack_slots: u32,
     /// Bytes all string slots of one module may hold together.
@@ -1108,6 +1111,7 @@ impl VmLimits {
     pub const fn mcu_standard() -> Self {
         Self {
             max_call_depth: 12,
+            predecode_instructions: 2048,
             value_stack_slots: 512,
             string_bytes: 8 * 1024,
             heap_bytes: 8 * 1024,
@@ -1121,6 +1125,7 @@ impl VmLimits {
         Self {
             fuel_per_callback: DEFAULT_FUEL,
             max_call_depth: MAX_CALL_DEPTH as u16,
+            predecode_instructions: u32::MAX,
             // 16 frames of the former fixed 64 operand + 32 local slots.
             value_stack_slots: (MAX_CALL_DEPTH * 96) as u32,
             // 128 string slots of the former 256-byte cap.
@@ -3760,7 +3765,10 @@ impl VmRuntime {
 
         let event_keys = self.alloc_event_keys(view);
         let model_collections = index_model_collections(view);
-        let fast_mod = Rc::new(crate::fast::FastModule::new(view));
+        let fast_mod = Rc::new(crate::fast::FastModule::new(
+            view,
+            self.vm_limits.predecode_instructions,
+        ));
         local_components::register_module_components(world, id, view);
         self.modules.push(LoadedModule {
             revision: 1,
@@ -4262,7 +4270,10 @@ impl VmRuntime {
         self.modules[mod_pos].commit_selectors = commit_selectors(new_view);
         let old_fast_mod = core::mem::replace(
             &mut self.modules[mod_pos].fast_mod,
-            Rc::new(crate::fast::FastModule::new(new_view)),
+            Rc::new(crate::fast::FastModule::new(
+                new_view,
+                self.vm_limits.predecode_instructions,
+            )),
         );
         let old_model_collections = core::mem::replace(
             &mut self.modules[mod_pos].model_collections,

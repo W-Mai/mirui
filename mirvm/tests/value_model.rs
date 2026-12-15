@@ -374,11 +374,31 @@ fn switch_tables_and_function_pointers() {
             Inst::op(Op::Ret),
         ],
     );
-    let (mut app, module) = load!(b);
-    let mut out = [Val::UNIT; 1];
-    for (tag, expected) in [(0, 100), (1, 42), (2, -1), (99, -1)] {
-        call(&mut app.world, module, pick, &[Val::u32(tag)], &mut out).unwrap();
-        assert_eq!(out[0], Val::i32(expected), "tag {tag}");
+    for predecode_instructions in [0, 16, 17] {
+        let mut app = App::headless(64, 64);
+        app.world
+            .insert_resource(VmRuntime::new().with_vm_limits(VmLimits {
+                predecode_instructions,
+                ..VmLimits::desktop()
+            }));
+        let module = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).unwrap();
+        let mut out = [Val::UNIT; 1];
+        for (tag, expected) in [(0, 100), (1, 42), (2, -1), (99, -1)] {
+            call(&mut app.world, module, pick, &[Val::u32(tag)], &mut out).unwrap();
+            assert_eq!(out[0], Val::i32(expected), "tag {tag}");
+        }
+        // Only the selected instructions consume fuel. The switch table is data.
+        app.world.resource_mut::<VmRuntime>().unwrap().fuel_budget = 4;
+        call(&mut app.world, module, pick, &[Val::u32(0)], &mut out).unwrap();
+        app.world.resource_mut::<VmRuntime>().unwrap().fuel_budget = 3;
+        let err = call(&mut app.world, module, pick, &[Val::u32(0)], &mut out).unwrap_err();
+        assert_eq!(err, VmError::OutOfFuel);
+        let err = call(&mut app.world, module, pick, &[Val::bool(false)], &mut out).unwrap_err();
+        let VmError::Trap(trap) = err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(trap.pc, 1);
+        assert_eq!(trap.code, TrapCode::BadOperand);
     }
 }
 

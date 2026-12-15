@@ -1993,6 +1993,10 @@ impl<'a> ModuleView<'a> {
         None
     }
 
+    pub(crate) fn code_bytes(&self) -> &'a [u8] {
+        self.code
+    }
+
     pub fn function_code(&self, hdr: FunctionHeader) -> Option<&'a [u8]> {
         let start = usize::try_from(hdr.code_offset).ok()?;
         let len = usize::try_from(hdr.code_len).ok()?;

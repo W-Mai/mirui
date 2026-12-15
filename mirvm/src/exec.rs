@@ -956,10 +956,10 @@ fn run_data_slow(
     exec_data(rt, world, &at, frame, inst, fuel, orig_pc_after)
 }
 
-/// The dispatch loop. Runs `entry` with `args` over load-time predecoded
+/// The dispatch loop. Runs `entry` with `args` over decoded
 /// 8-byte [`crate::fast::FastInst`] superinstructions and a frame-local slice
 /// `&mut rt.vstack[base..limit]`. Basic-block fuel accounting uses
-/// [`FastFn::orig_pc`] so fuel consumption and trap PCs match the raw MRVM
+/// [`crate::fast::Instructions::original_pc`] so fuel consumption and trap PCs match the raw MRVM
 /// instruction stream bit-for-bit.
 #[allow(clippy::too_many_arguments)]
 fn interpret(
@@ -980,7 +980,7 @@ fn interpret(
         return Err(VmError::ModuleNotFound);
     };
     let entry_fast = fast_mod
-        .meta(entry.fn_idx)
+        .meta(&view, entry.fn_idx)
         .ok_or(VmError::FunctionNotFound)?;
     let mut act = Activation {
         frame: enter_frame_fast(rt, entry_fast, module_id, entry.fn_idx, args)?,
@@ -988,7 +988,6 @@ fn interpret(
     };
     let preparing_installer = rt.pending_install.is_some();
     let restricted = !world.is_write();
-    let switch_targets = fast_mod.switch_targets();
     let mut rem_fuel = *fuel;
     let res = (|| -> Result<(usize, bool), VmError> {
         loop {
@@ -1000,20 +999,23 @@ fn interpret(
                 cursor_base,
             } = act;
             rt.reentry_depth = depth + 1;
-            let fast = fast_mod.meta(fn_idx).ok_or(VmError::FunctionNotFound)?;
-            let code = fast_mod.code(fast);
-            let orig_pc = fast_mod.orig_pc(fast);
+            let fast = fast_mod
+                .meta(&view, fn_idx)
+                .ok_or(VmError::FunctionNotFound)?;
+            let instructions = fast_mod.code(&view, fast);
+            let orig_pc =
+                |pos: usize| instructions.original_pc(pos.min(usize::from(fast.code_len)));
             let scoped = fast.scoped;
             let base = frame.base;
             let limit = frame.limit;
             let local_slots = frame.stack_base - base;
             let mut sp = frame.sp - base;
-            let mut block_orig_start = orig_pc[pc.min(code.len())];
+            let mut block_orig_start = orig_pc(pc);
             let mut slots = &mut rt.vstack[base..limit];
 
             macro_rules! charge_fuel {
                 () => {{
-                    let used = u32::from(orig_pc[pc]) - u32::from(block_orig_start);
+                    let used = u32::from(orig_pc(pc)) - u32::from(block_orig_start);
                     if used > rem_fuel {
                         rem_fuel = 0;
                         return Err(VmError::OutOfFuel);
@@ -1028,12 +1030,12 @@ fn interpret(
             }
             macro_rules! trap {
                 ($code:expr) => {
-                    trap_at!(orig_pc[pc - 1], $code)
+                    trap_at!(orig_pc(pc - 1), $code)
                 };
             }
 
             let exit = loop {
-                let Some(&inst) = code.get(pc) else {
+                let Some(inst) = instructions.get(pc, &view, fast.local_slots) else {
                     charge_fuel!();
                     let count = usize::from(fast.ret_slots);
                     let abs_sp = base + sp;
@@ -1142,7 +1144,7 @@ fn interpret(
                     fop::JUMP => {
                         charge_fuel!();
                         pc = usize::from(inst.b);
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::JUMP_IF_FALSE => {
                         charge_fuel!();
@@ -1153,7 +1155,7 @@ fn interpret(
                         if !slots[sp].as_bool()? {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::JUMP_IF_TRUE => {
                         charge_fuel!();
@@ -1164,11 +1166,11 @@ fn interpret(
                         if slots[sp].as_bool()? {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::SWITCH => {
                         // Switch itself consumes 1 original instruction, not its CaseTarget table.
-                        let used = u32::from(orig_pc[pc - 1]) + 1 - u32::from(block_orig_start);
+                        let used = u32::from(orig_pc(pc - 1)) + 1 - u32::from(block_orig_start);
                         if used > rem_fuel {
                             rem_fuel = 0;
                             return Err(VmError::OutOfFuel);
@@ -1184,15 +1186,15 @@ fn interpret(
                             _ => trap!(TrapCode::BadOperand),
                         };
                         let idx = (inst.c as usize) + tag.min(u32::from(inst.b)) as usize;
-                        pc = usize::from(switch_targets[idx]);
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        pc = usize::from(instructions.switch_target(idx));
+                        block_orig_start = orig_pc(pc);
                     }
                     // --- Superinstructions ---
                     fop::INC_LOCAL_I32 => {
                         let idx = usize::from(inst.a);
                         let v = slots[idx];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         slots[idx] = Val::i32((v.data as i32).wrapping_add(inst.c as i32));
                     }
@@ -1200,7 +1202,7 @@ fn interpret(
                         let idx = usize::from(inst.a);
                         let v = slots[idx];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         slots[idx] = Val::u32(v.data.wrapping_add(inst.c));
                     }
@@ -1219,7 +1221,7 @@ fn interpret(
                         if !cond {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_JT => {
                         charge_fuel!();
@@ -1236,7 +1238,7 @@ fn interpret(
                         if cond {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_LOC_JF => {
                         charge_fuel!();
@@ -1244,12 +1246,12 @@ fn interpret(
                         let y = (inst.c >> 16) as usize;
                         let cond = match hot_cmp_val(inst.a, slots[x], slots[y]) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 2, code),
                         };
                         if !cond {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_STK_IMM_JF_I32 => {
                         charge_fuel!();
@@ -1259,12 +1261,12 @@ fn interpret(
                         sp -= 1;
                         let a = slots[sp];
                         if !is_num_word(a) {
-                            trap_at!(orig_pc[pc - 1] + 1, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 1, TrapCode::BadOperand);
                         }
                         if !hot_cmp_i32(inst.a, a.data as i32, inst.c as i32) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_STK_LOC_JF => {
                         charge_fuel!();
@@ -1276,107 +1278,107 @@ fn interpret(
                         let b = slots[inst.c as usize];
                         let cond = match hot_cmp_val(inst.a, a, b) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 1, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 1, code),
                         };
                         if !cond {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_I32_EQ => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if (v.data as i32) != (inst.c as i32) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_I32_NE => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if (v.data as i32) == (inst.c as i32) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_I32_LT => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if !((v.data as i32) < (inst.c as i32)) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_I32_LE => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if !((v.data as i32) <= (inst.c as i32)) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_I32_GT => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if !((v.data as i32) > (inst.c as i32)) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_I32_GE => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if !((v.data as i32) >= (inst.c as i32)) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_U32_LT => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if !(v.data < inst.c) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::CMP_LOC_IMM_JF_U32_LE => {
                         charge_fuel!();
                         let v = slots[usize::from(inst.a)];
                         if !is_num_word(v) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         if !(v.data <= inst.c) {
                             pc = usize::from(inst.b);
                         }
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                     }
                     fop::ARITH_LOC_LOC_TO_LOC => {
                         let x = (inst.c & 0xffff) as usize;
                         let y = (inst.c >> 16) as usize;
                         let val = match hot_arith_val(inst.a, slots[x], slots[y]) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 2, code),
                         };
                         slots[usize::from(inst.b)] = val;
                     }
@@ -1390,7 +1392,7 @@ fn interpret(
                             slots[inst.c as usize],
                         ) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 2, code),
                         };
                         slots[sp] = val;
                         sp += 1;
@@ -1401,11 +1403,11 @@ fn interpret(
                         }
                         let a = slots[usize::from(inst.b)];
                         if !is_num_word(a) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         let val = match hot_arith_i32(inst.a, a.data as i32, inst.c as i32) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 2, code),
                         };
                         slots[sp] = val;
                         sp += 1;
@@ -1416,11 +1418,11 @@ fn interpret(
                         }
                         let a = slots[usize::from(inst.b)];
                         if !is_num_word(a) {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                         }
                         let val = match hot_arith_fixed(inst.a, a.data as i32, inst.c as i32) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 2, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 2, code),
                         };
                         slots[sp] = val;
                         sp += 1;
@@ -1431,11 +1433,11 @@ fn interpret(
                         }
                         let a = slots[sp - 1];
                         if !is_num_word(a) {
-                            trap_at!(orig_pc[pc - 1] + 1, TrapCode::BadOperand);
+                            trap_at!(orig_pc(pc - 1) + 1, TrapCode::BadOperand);
                         }
                         let val = match hot_arith_i32(inst.a, a.data as i32, inst.c as i32) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 1, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 1, code),
                         };
                         slots[sp - 1] = val;
                     }
@@ -1447,7 +1449,7 @@ fn interpret(
                         let b = slots[usize::from(inst.b)];
                         let val = match hot_arith_val(inst.a, a, b) {
                             Ok(v) => v,
-                            Err(code) => trap_at!(orig_pc[pc - 1] + 1, code),
+                            Err(code) => trap_at!(orig_pc(pc - 1) + 1, code),
                         };
                         slots[sp - 1] = val;
                     }
@@ -1460,12 +1462,12 @@ fn interpret(
                             if idx_v.tag == ValTag::I32 as u8 || idx_v.tag == ValTag::U32 as u8 {
                                 idx_v.data
                             } else {
-                                trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                                trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                             };
                         let len = inst.c;
                         if idx_val >= len {
                             trap_at!(
-                                orig_pc[pc - 1] + 2,
+                                orig_pc(pc - 1) + 2,
                                 TrapCode::OutOfBounds {
                                     index: idx_val,
                                     len
@@ -1474,7 +1476,7 @@ fn interpret(
                         }
                         let elem = usize::from(inst.b) + idx_val as usize;
                         if elem >= local_slots {
-                            trap_at!(orig_pc[pc - 1] + 3, TrapCode::BadReference);
+                            trap_at!(orig_pc(pc - 1) + 3, TrapCode::BadReference);
                         }
                         slots[sp] = slots[elem];
                         sp += 1;
@@ -1488,12 +1490,12 @@ fn interpret(
                             if idx_v.tag == ValTag::I32 as u8 || idx_v.tag == ValTag::U32 as u8 {
                                 idx_v.data
                             } else {
-                                trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadOperand);
+                                trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadOperand);
                             };
                         let len = inst.c;
                         if idx_val >= len {
                             trap_at!(
-                                orig_pc[pc - 1] + 2,
+                                orig_pc(pc - 1) + 2,
                                 TrapCode::OutOfBounds {
                                     index: idx_val,
                                     len
@@ -1503,7 +1505,7 @@ fn interpret(
                         let Some(abs_slot) =
                             ((base + usize::from(inst.b)) as u32).checked_add(idx_val)
                         else {
-                            trap_at!(orig_pc[pc - 1] + 2, TrapCode::BadReference);
+                            trap_at!(orig_pc(pc - 1) + 2, TrapCode::BadReference);
                         };
                         slots[sp] = Val::reference(RefRegion::Stack, 0, abs_slot);
                         sp += 1;
@@ -1532,7 +1534,7 @@ fn interpret(
                                 cursor_base,
                                 &mut frame,
                                 Inst::new(Op::Arith, aux, 0),
-                                usize::from(orig_pc[pc - 1]) + 1,
+                                usize::from(orig_pc(pc - 1)) + 1,
                             )?;
                             slots = &mut rt.vstack[base..limit];
                             sp = frame.sp - base;
@@ -1561,7 +1563,7 @@ fn interpret(
                                 cursor_base,
                                 &mut frame,
                                 Inst::new(Op::Cmp, aux, 0),
-                                usize::from(orig_pc[pc - 1]) + 1,
+                                usize::from(orig_pc(pc - 1)) + 1,
                             )?;
                             slots = &mut rt.vstack[base..limit];
                             sp = frame.sp - base;
@@ -1603,7 +1605,7 @@ fn interpret(
                                 cursor_base,
                                 &mut frame,
                                 Inst::new(Op::Unary, aux, 0),
-                                usize::from(orig_pc[pc - 1]) + 1,
+                                usize::from(orig_pc(pc - 1)) + 1,
                             )?;
                             slots = &mut rt.vstack[base..limit];
                             sp = frame.sp - base;
@@ -1638,7 +1640,7 @@ fn interpret(
                                 cursor_base,
                                 &mut frame,
                                 Inst::new(Op::Cast, aux, 0),
-                                usize::from(orig_pc[pc - 1]) + 1,
+                                usize::from(orig_pc(pc - 1)) + 1,
                             )?;
                             slots = &mut rt.vstack[base..limit];
                             sp = frame.sp - base;
@@ -1689,7 +1691,7 @@ fn interpret(
                             &mut frame,
                             Inst::new(Op::RefLoad, inst.a, inst.b),
                             &mut rem_fuel,
-                            usize::from(orig_pc[pc - 1]) + 1,
+                            usize::from(orig_pc(pc - 1)) + 1,
                         )?;
                         slots = &mut rt.vstack[base..limit];
                         sp = frame.sp - base;
@@ -1724,7 +1726,7 @@ fn interpret(
                             &mut frame,
                             Inst::new(Op::RefStore, inst.a, inst.b),
                             &mut rem_fuel,
-                            usize::from(orig_pc[pc - 1]) + 1,
+                            usize::from(orig_pc(pc - 1)) + 1,
                         )?;
                         slots = &mut rt.vstack[base..limit];
                         sp = frame.sp - base;
@@ -1845,7 +1847,7 @@ fn interpret(
                             trap!(TrapCode::BadOperand);
                         }
                         let callee = pointer.data as u16;
-                        let Some(callee_fast) = fast_mod.meta(callee) else {
+                        let Some(callee_fast) = fast_mod.meta(&view, callee) else {
                             trap!(TrapCode::BadOperand);
                         };
                         if callee_fast.param_slots != u16::from(inst.a)
@@ -1894,7 +1896,7 @@ fn interpret(
                     // --- Cold / side-effecting ops ---
                     _ => {
                         charge_fuel!();
-                        block_orig_start = orig_pc[pc.min(code.len())];
+                        block_orig_start = orig_pc(pc);
                         let raw = inst.c.to_le_bytes();
                         let raw_inst = Inst::from_bytes(raw).ok_or(VmError::TypeMismatch)?;
                         if raw_inst.op == Op::CaseTarget {
@@ -1914,7 +1916,7 @@ fn interpret(
                             &mut frame,
                             raw_inst,
                             &mut rem_fuel,
-                            usize::from(orig_pc[pc - 1]) + 1,
+                            usize::from(orig_pc(pc - 1)) + 1,
                             preparing_installer,
                             restricted,
                         )?;
@@ -1939,7 +1941,7 @@ fn interpret(
                             parent_scoped: scoped,
                         };
                         if let Some(update) = opening_update(rt, &call)? {
-                            let trap_at = (fn_idx, orig_pc[pc.saturating_sub(1)]);
+                            let trap_at = (fn_idx, orig_pc(pc.saturating_sub(1)));
                             let (from, count) =
                                 call_in_update(rt, world, call, &mut rem_fuel, update, trap_at)?;
                             match results {
@@ -1967,7 +1969,9 @@ fn interpret(
                             continue;
                         }
                     }
-                    let callee_fast = fast_mod.meta(callee).ok_or(VmError::FunctionNotFound)?;
+                    let callee_fast = fast_mod
+                        .meta(&view, callee)
+                        .ok_or(VmError::FunctionNotFound)?;
                     let string_base = rt.string_scope.len();
                     let borrow_base = rt.borrow_arena.len();
                     let callee_cursor_base = rt.query_cursors.len();

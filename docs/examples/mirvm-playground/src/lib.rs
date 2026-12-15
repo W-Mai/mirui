@@ -3233,6 +3233,11 @@ pub fn preview() -> Entity {
         }
 
         let mut host = headless_host(348, 436, true).unwrap();
+        host.app
+            .world
+            .resource_mut::<VmRuntime>()
+            .unwrap()
+            .set_vm_limits(mirvm::VmLimits::mcu_standard());
         let report = host.compile_and_reload(presets::PACE, BundleTheme::Minimal, 0.0);
         assert!(report.ok, "{:?}", report.error);
         assert_eq!(report.previews.len(), 2);

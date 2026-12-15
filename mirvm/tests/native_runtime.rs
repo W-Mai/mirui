@@ -701,6 +701,7 @@ fn execution_presets_bound_shared_and_per_module_memory() {
         SMALL,
         VmLimits {
             max_call_depth: 12,
+            predecode_instructions: 2048,
             value_stack_slots: 512,
             string_bytes: 8192,
             heap_bytes: 8192,
