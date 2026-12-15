@@ -244,7 +244,6 @@ mod ext_a {
         widget(
             spawn = spawn_dial,
             props(level = DialLevel, opacity = mirui::ui::property::prop::Opacity),
-            apply_first(level)
         )
     )]
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2592,7 +2591,7 @@ fn marker_props_apply_like_native_property_writes() {
         Val::i32(3),
         PropMode::Set,
     );
-    assert!(level.apply_first && level.reactive && !level.responsive);
+    assert!(level.reactive && !level.responsive);
     assert_eq!(world.get::<ext_a::Dial>(dial).unwrap().level, 3);
     apply(
         &mut world,
@@ -2739,7 +2738,6 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
                 .collect()
         };
         for d in found {
-            assert_eq!(d.apply_first, p.id.apply_first(), "{}", p.attr_name);
             assert_eq!(d.responsive, p.supports_responsive, "{}", p.attr_name);
             assert_eq!(d.reactive, p.supports_reactive, "{}", p.attr_name);
         }

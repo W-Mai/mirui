@@ -475,9 +475,6 @@ pub struct PropDesc {
     pub ty: TyRef,
     pub reactive: bool,
     pub responsive: bool,
-    /// Applied before the widget's other props (e.g. a slider's range
-    /// before its value).
-    pub apply_first: bool,
     /// Ordering of a reactive binding's effect among the widget's effects,
     /// as native bindings order them.
     pub effect_role: crate::prop::PropertyEffectRole,
@@ -487,7 +484,7 @@ pub struct PropDesc {
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PropMode {
-    /// A plain write (`apply_to_world`): initial attribute values.
+    /// An immediate write, including a layout query that needs a result.
     Set = 0,
     /// First evaluation of a reactive binding (`Property::apply_binding`
     /// with `initial`), which snaps instead of animating.
@@ -495,6 +492,8 @@ pub enum PropMode {
     /// Later evaluations of a reactive binding, which run the widget's
     /// transitions.
     BindUpdate = 2,
+    /// Static attribute participating in the initial group of property writes.
+    Initialize = 3,
 }
 
 impl PropMode {
@@ -503,6 +502,7 @@ impl PropMode {
             0 => Self::Set,
             1 => Self::BindInitial,
             2 => Self::BindUpdate,
+            3 => Self::Initialize,
             _ => return None,
         })
     }

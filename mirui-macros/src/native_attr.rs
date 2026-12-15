@@ -85,8 +85,6 @@ pub(crate) struct Args {
     props: Vec<(String, Type)>,
     /// The unit type lists the props every widget accepts.
     common_props: bool,
-    /// Props applied before the others.
-    apply_first: Vec<String>,
     /// Props accepting responsive values.
     responsive: Vec<String>,
     /// Props that take a value once, without reactive bindings.
@@ -111,7 +109,7 @@ const REPRS: &[&str] = &["opaque", "packed", "scalar"];
 fn owners_of(key: &str) -> &'static [&'static str] {
     match key {
         "spawn" | "direction" | "children" | "primary" | "greedy" | "events" => &["widget"],
-        "props" | "apply_first" | "responsive" | "static_props" => &["widget", "common_props"],
+        "props" | "responsive" | "static_props" => &["widget", "common_props"],
         "no_emit" => &["event"],
         "writable" | "borrowed" => &["resource"],
         "id_ref" | "before_props" => &["enchant"],
@@ -190,7 +188,6 @@ fn owned_option(args: &mut Args, owner: &str, meta: syn::meta::ParseNestedMeta) 
                 Ok(())
             })?;
         }
-        "apply_first" => args.apply_first.extend(ident_list(&meta, "a prop name")?),
         "responsive" => args.responsive.extend(ident_list(&meta, "a prop name")?),
         "static_props" => args.static_props.extend(ident_list(&meta, "a prop name")?),
         "events" => args.events.extend(ident_list(&meta, "an event name")?),
@@ -2553,6 +2550,36 @@ fn field_list(
     Ok((shape, quote!(&[#(#descs),*]), list))
 }
 
+// The widget exporter needs to see field helpers before the component
+// consumes them. Expand in that order for either spelling of the pair.
+pub(crate) fn expand_inner_widget(
+    item: &mut syn::ItemStruct,
+    component: &TokenStream,
+) -> Result<Option<TokenStream>> {
+    for (i, attr) in item.attrs.iter().enumerate() {
+        let syn::Meta::List(meta) = &attr.meta else {
+            continue;
+        };
+        if !meta
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "native")
+        {
+            continue;
+        }
+        let args = parse_args(meta.tokens.clone())?;
+        if !args.widget {
+            continue;
+        }
+        item.attrs.remove(i);
+        item.attrs
+            .insert(0, syn::parse_quote!(#[::mirui::component(#component)]));
+        return expand_type(args, item.clone().into()).map(Some);
+    }
+    Ok(None)
+}
+
 fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
     if let Some(span) = args.impl_builders {
         return Err(Error::new(
@@ -2999,7 +3026,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         out.extend(event_fragment(ident, &name, &args)?);
     }
     if args.widget {
-        let forms = field_forms(&input.data);
+        let forms = field_forms(&input.data)?;
         out.extend(widget_fragment(ident, &name, &args, &fields, &forms)?);
     }
     if args.common_props {
@@ -3541,12 +3568,7 @@ fn marker_role(marker: &Type) -> Ident {
 fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
     let p = p();
     let names: Vec<&str> = args.props.iter().map(|(n, _)| n.as_str()).collect();
-    for n in args
-        .apply_first
-        .iter()
-        .chain(&args.responsive)
-        .chain(&args.static_props)
-    {
+    for n in args.responsive.iter().chain(&args.static_props) {
         if !names.contains(&n.as_str()) {
             return Err(Error::new(
                 Span::call_site(),
@@ -3560,14 +3582,12 @@ fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
         let value = quote!(<#marker as ::mirui::ui::property::Property>::Value);
         let reactive = !args.static_props.contains(name);
         let responsive = args.responsive.contains(name);
-        let first = args.apply_first.contains(name);
         let role = marker_role(marker);
         descs.push(quote!(#p::PropDesc {
             name: #name,
             ty: <#value as #p::ApiType>::TY,
             reactive: #reactive,
             responsive: #responsive,
-            apply_first: #first,
             effect_role: #p::__private::PropertyEffectRole::#role,
         }));
         thunks.push((
@@ -3587,6 +3607,10 @@ fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
                 let __changed = match __mode {
                     #p::PropMode::Set => {
                         ::mirui::ui::property::apply_to_world::<#marker>(__world, __e, __v).changed()
+                    }
+                    #p::PropMode::Initialize => {
+                        <#marker as ::mirui::ui::property::Property>::apply_once(__world, __e, __v);
+                        true
                     }
                     #p::PropMode::BindInitial | #p::PropMode::BindUpdate => {
                         <#marker as ::mirui::ui::property::Property>::apply_binding(
@@ -3633,45 +3657,36 @@ enum FieldForm {
 }
 
 /// The [`FieldForm`] of each named field that has one.
-fn field_forms(data: &Data) -> Vec<(String, FieldForm)> {
+fn field_forms(data: &Data) -> Result<Vec<(String, FieldForm)>> {
     let Data::Struct(s) = data else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    s.fields
-        .iter()
-        .filter_map(|f| {
-            let name = f.ident.as_ref()?.to_string();
-            if let Some(attr) = f.attrs.iter().find(|a| a.path().is_ident("property")) {
-                // `#[property(visual)]` and its kin write the field itself.
-                let marker = match &attr.meta {
-                    syn::Meta::List(list) => list
-                        .parse_args::<Type>()
-                        .ok()
-                        .filter(|t| {
-                            !last_ident(t).is_some_and(|i| {
-                                ["visual", "layout", "transform"].contains(&i.to_string().as_str())
-                            })
-                        })
-                        .map(|t| syn::parse_quote!(<#t as ::mirui::ui::property::Property>::Value)),
-                    _ => None,
-                };
-                return Some((name, FieldForm::Declared(marker)));
-            }
-            let Type::Path(tp) = &f.ty else {
-                return None;
+    let mut forms = Vec::new();
+    for field in &s.fields {
+        let Some(name) = &field.ident else {
+            continue;
+        };
+        if let Some(attr) = field.attrs.iter().find(|a| a.path().is_ident("property")) {
+            let property = miril::component::constraint::Property::parse_meta(&attr.meta)?;
+            let marker = if property.change().is_some() {
+                None
+            } else {
+                property
+                    .kind
+                    .map(|t| syn::parse_quote!(<#t as ::mirui::ui::property::Property>::Value))
             };
-            let last = tp.path.segments.last()?;
-            let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
-                return None;
-            };
-            match (last.ident == "Prop", args.args.first()) {
-                (true, Some(syn::GenericArgument::Type(v))) if args.args.len() == 1 => {
-                    Some((name, FieldForm::Forward(v.clone())))
-                }
-                _ => None,
-            }
-        })
-        .collect()
+            forms.push((name.to_string(), FieldForm::Declared(marker)));
+        } else if let Type::Path(tp) = &field.ty
+            && let Some(last) = tp.path.segments.last()
+            && last.ident == "Prop"
+            && let syn::PathArguments::AngleBracketed(args) = &last.arguments
+            && args.args.len() == 1
+            && let Some(syn::GenericArgument::Type(v)) = args.args.first()
+        {
+            forms.push((name.to_string(), FieldForm::Forward(v.clone())));
+        }
+    }
+    Ok(forms)
 }
 
 fn widget_fragment(
@@ -3752,7 +3767,6 @@ fn widget_fragment(
             ty: #tr,
             reactive: true,
             responsive: false,
-            apply_first: false,
             effect_role: #p::__private::PropertyEffectRole::Ordinary,
         }));
         let write = match form {
@@ -3771,7 +3785,7 @@ fn widget_fragment(
                     // A static value is converted into the field as native
                     // `field: value` writes it, not applied through `P`.
                     Some(value) => quote! {
-                        if __mode == #p::PropMode::Set {
+                        if matches!(__mode, #p::PropMode::Set | #p::PropMode::Initialize) {
                             #[allow(unused_imports)]
                             use ::mirui::__macro_support::{ConvertField as _, KeepField as _};
                             let __field = (&::mirui::__macro_support::FieldValue::<#field_ty, #value>::new(__v))
@@ -3800,7 +3814,7 @@ fn widget_fragment(
                             __e,
                             #fname,
                             __v,
-                            __mode == #p::PropMode::BindUpdate,
+                            __mode,
                         );
                     },
                 }
@@ -3815,7 +3829,7 @@ fn widget_fragment(
                         #slot,
                         |__c| &mut __c.#access,
                         __v,
-                        __mode == #p::PropMode::Set,
+                        matches!(__mode, #p::PropMode::Set | #p::PropMode::Initialize),
                     ) {
                         return Err(__A::trap(#p::NativeTrap::MissingComponent));
                     }

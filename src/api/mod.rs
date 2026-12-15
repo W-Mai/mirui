@@ -366,7 +366,6 @@ pub mod __private {
         ty: TyRef::Unit,
         reactive: false,
         responsive: false,
-        apply_first: false,
         effect_role: mirui_schema::prop::PropertyEffectRole::Ordinary,
     };
 
@@ -652,7 +651,9 @@ pub mod __private {
                     }
                     slot
                 }
-                super::PropMode::BindUpdate | super::PropMode::Set => {
+                super::PropMode::BindUpdate
+                | super::PropMode::Set
+                | super::PropMode::Initialize => {
                     if let Some((_, _, sig)) = props.0.get(slot as usize)
                         && let Some(signal) = sig.downcast_ref::<crate::core::reactive::Signal<T>>()
                     {

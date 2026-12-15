@@ -13,6 +13,11 @@ use syn::{
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let mut item = syn::parse2::<Item>(item)?;
+    if let Item::Struct(s) = &mut item
+        && let Some(widget) = crate::native_attr::expand_inner_widget(s, &attr)?
+    {
+        return Ok(widget);
+    }
     let greedy_viewport = take_greedy_viewport(&mut item)?;
     let dependencies = lower_output_dependencies(&mut item)?;
     let mut properties = Vec::new();

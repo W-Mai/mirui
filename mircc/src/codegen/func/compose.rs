@@ -1080,7 +1080,7 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<u16
     if bound {
         cx.load_local(1, 1)?;
     } else {
-        cx.push_u32(PropMode::Set as u32)?;
+        cx.push_u32(PropMode::Initialize as u32)?;
     }
     let args = 2 + n;
     let import = cx.m.import(apply.namespace, apply.id, args, 0, prop.span)?;

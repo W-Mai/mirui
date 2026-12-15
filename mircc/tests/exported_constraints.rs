@@ -1,0 +1,98 @@
+//! Both orders of the native and component annotations expose the same writes.
+use mircc::Compiler;
+use mirui::api::NativeApi;
+use mirui::core::reactive::flush_signal_dirty;
+use mirui::prelude::*;
+use mirvm::{Module, ModulePackage, VmRuntime, runtime::MirvmAppExt};
+
+mod bounds {
+    macro_rules! gauge {
+        ($name:ident, $(#[$attr:meta])*) => {
+            $(#[$attr])*
+            #[derive(Default,Clone)]
+            pub struct $name {
+                #[property(layout, constrain = Self::limit(cap, level))]
+                pub level: i32,
+                #[property]
+                pub cap: i32,
+            }
+            impl $name {
+                fn limit(cap: i32, level: i32) -> i32 { level.min(cap) }
+            }
+        }
+    }
+    gauge!(Meter,
+        #[mirui::native(namespace="bounds",opaque,widget)]
+        #[mirui::component]
+    );
+    gauge!(Dial,
+        #[mirui::component]
+        #[mirui::native(namespace="bounds",opaque,widget)]
+    );
+    mirui::native_manifest! {
+        pub Bounds;
+        namespace = "bounds";
+        version = 1;
+        types: [Meter, Dial];
+        widgets: [Meter, Dial];
+    }
+}
+
+#[test]
+fn both_annotation_orders_resolve_static_and_subscribed_fields_on_the_host() {
+    let code = r#"
+        use mirui::prelude::*;
+        use bounds::{Meter,Dial};
+        #[model] pub struct Mode {
+            #[observe] pub cap: i32,
+            #[observe] pub level: i32,
+        }
+        #[model] impl Mode {
+            pub fn new() -> Self {Self {cap: 50, level: 80}}
+            pub fn widen(&mut self) {self.cap = 100;}
+        }
+        #[compose(export)] pub fn panel(m: model!(Mode)) {
+            ui! {Column{
+                Meter(id:"a",level:$ m.level(), cap:$ m.cap())
+                Dial(id:"b",cap:$ m.cap(),level:$ m.level())
+                Meter(id:"c",level:80,cap:$ m.cap())
+                Dial(id:"d",level:80,cap:60)
+            }}
+        }
+    "#;
+    let api = bounds::Bounds::description();
+    let wire = mirui::api::wire::encode(api);
+    let output = Compiler::new()
+        .with_api(mirui::api::wire::decode(&wire).unwrap())
+        .compile_str(code)
+        .unwrap();
+    let bytes = ModulePackage::new(output.mrvm_bytes).encode_mirx().unwrap();
+    let module = Module::from_mirx(bytes).unwrap();
+    let mut app = App::headless(120, 100);
+    app.world.insert_resource(
+        VmRuntime::new()
+            .with_native_api::<bounds::Bounds>()
+            .unwrap(),
+    );
+    let root = app.spawn_root().id();
+    let mid = app.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut app.world, root, mid, "panel", &[]).unwrap();
+    for expected in [50, 80] {
+        if expected == 80 {
+            let slot = app.module_model_slot(mid, "Mode").unwrap();
+            app.call_model_method(mid, slot, "widen", &[]).unwrap();
+            flush_signal_dirty(&mut app.world);
+        }
+        let id = |name| app.find_by_id(name).unwrap();
+        assert_eq!(
+            app.world.get::<bounds::Meter>(id("a")).unwrap().level,
+            expected
+        );
+        assert_eq!(
+            app.world.get::<bounds::Dial>(id("b")).unwrap().level,
+            expected
+        );
+        assert_eq!(app.world.get::<bounds::Meter>(id("c")).unwrap().level, 50);
+        assert_eq!(app.world.get::<bounds::Dial>(id("d")).unwrap().level, 60);
+    }
+}

@@ -295,7 +295,7 @@ pub trait ApplyAnimatedField<V> {
         entity: Entity,
         field: &str,
         value: V,
-        animate: bool,
+        mode: crate::api::PropMode,
     );
 }
 
@@ -308,9 +308,9 @@ impl<C: crate::ecs::Component, V: crate::anim::Animatable> ApplyAnimatedField<V>
         entity: Entity,
         field: &str,
         value: V,
-        animate: bool,
+        mode: crate::api::PropMode,
     ) {
-        if animate
+        if mode == crate::api::PropMode::BindUpdate
             && let Some(transition) = crate::ui::style::field_transition(world, entity, field)
         {
             crate::anim::PropertyAnimationPool::animate_field(
@@ -337,7 +337,7 @@ pub trait ApplyPlainField<V> {
         entity: Entity,
         field: &str,
         value: V,
-        animate: bool,
+        mode: crate::api::PropMode,
     );
 }
 
@@ -350,7 +350,7 @@ impl<C: crate::ecs::Component, V: PartialEq + 'static> ApplyPlainField<V>
         entity: Entity,
         _field: &str,
         value: V,
-        _animate: bool,
+        _mode: crate::api::PropMode,
     ) {
         crate::anim::write_field(world, entity, (self.read, self.write), value, self.change);
     }

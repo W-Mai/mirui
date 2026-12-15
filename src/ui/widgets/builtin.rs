@@ -182,7 +182,7 @@ pub fn spawn_progress_bar(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `Slider` widget.
-#[mirui::native(widget(spawn = spawn_slider, direction = "row", children = "many", props(value = prop::SliderValue, min = prop::SliderMin, max = prop::SliderMax, track_color = prop::SliderTrackColor, fill_color = prop::SliderFillColor, thumb_color = prop::SliderThumbColor), apply_first(min, max), events(SliderValueChanged, SliderDragStarted, SliderDragEnded, SliderDragCancelled)))]
+#[mirui::native(widget(spawn = spawn_slider, direction = "row", children = "many", props(value = prop::SliderValue, min = prop::SliderMin, max = prop::SliderMax, track_color = prop::SliderTrackColor, fill_color = prop::SliderFillColor, thumb_color = prop::SliderThumbColor), events(SliderValueChanged, SliderDragStarted, SliderDragEnded, SliderDragCancelled)))]
 #[derive(Clone, Copy, Debug)]
 pub struct Slider;
 
@@ -289,7 +289,7 @@ pub fn spawn_mirror_of(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `TabBar` widget.
-#[mirui::native(widget(spawn = spawn_tab_bar, direction = "row", children = "many", props(count = prop::TabBarCount, selected = prop::TabBarSelected, indicator_color = prop::TabBarIndicatorColor, indicator_height = prop::TabBarIndicatorHeight), apply_first(count), events(TabBarSelectionChanged)))]
+#[mirui::native(widget(spawn = spawn_tab_bar, direction = "row", children = "many", props(count = prop::TabBarCount, selected = prop::TabBarSelected, indicator_color = prop::TabBarIndicatorColor, indicator_height = prop::TabBarIndicatorHeight), events(TabBarSelectionChanged)))]
 #[derive(Clone, Copy, Debug)]
 pub struct TabBar;
 

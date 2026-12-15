@@ -120,7 +120,6 @@ const DESC: ApiDescription = ApiDescription {
             ty: POINT,
             reactive: true,
             responsive: false,
-            apply_first: false,
             effect_role: mirui_schema::prop::PropertyEffectRole::Display,
         }],
         events: &["Moved"],
@@ -130,7 +129,6 @@ const DESC: ApiDescription = ApiDescription {
         ty: TyRef::U32,
         reactive: true,
         responsive: true,
-        apply_first: false,
         effect_role: mirui_schema::prop::PropertyEffectRole::Ordinary,
     }],
     ..ApiDescription::EMPTY

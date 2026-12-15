@@ -219,6 +219,25 @@ impl<C: Constrained, V: 'static> ConstrainedField<C, V> {
         enqueue(world, entity, finish);
     }
 
+    pub fn __mirui_apply_with_transition(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        _field: &str,
+        value: V,
+        mode: crate::api::PropMode,
+    ) {
+        use crate::api::PropMode;
+        match mode {
+            PropMode::Set => {
+                let change = self.set(world, entity, value);
+                invalidate_for_change(world, entity, change);
+            }
+            PropMode::Initialize => self.stage(world, entity, value, false),
+            PropMode::BindInitial | PropMode::BindUpdate => self.stage(world, entity, value, true),
+        }
+    }
+
     pub fn __mirui_prepare_field<F: Fn() -> V + 'static>(
         self,
         _field: &mut V,
