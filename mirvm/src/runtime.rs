@@ -5480,6 +5480,11 @@ impl VmRuntime {
         )?;
         let mut objects = Vec::new();
         for (index, value) in (0u8..).zip(&values) {
+            // A record holds the full width of each captured value. An enum
+            // variant with a shorter payload leaves its unused slots as unit.
+            if *value == Val::UNIT {
+                continue;
+            }
             if value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8 {
                 let object = self
                     .native_handles

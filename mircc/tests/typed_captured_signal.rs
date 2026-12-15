@@ -36,6 +36,41 @@ const SOURCE: &str = r#"
             }
         }
     }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Page {
+        Home,
+        Detail(i32),
+    }
+
+    #[compose]
+    fn link(page: Page) -> Entity {
+        let s = Signal::new(0);
+        ui! {
+            Column () {
+                Text (id: "t", text: $s.get())
+                Button (id: "go", "go") on Tap {
+                    let target = match page {
+                        Page::Home => 1,
+                        Page::Detail(index) => index,
+                    };
+                    s.set(target);
+                }
+            }
+        }
+    }
+
+    #[compose(export)]
+    pub fn home() -> Entity {
+        let route = Page::Home;
+        ui! { link(route) }
+    }
+
+    #[compose(export)]
+    pub fn detail() -> Entity {
+        let route = Page::Detail(42);
+        ui! { link(route) }
+    }
 "#;
 
 fn mounted(compose: &str) -> Headless {
@@ -90,4 +125,14 @@ fn a_capture_record_keeps_the_signal_it_holds() {
     app.step();
     assert_eq!(text(&app.world, "t"), "20");
     assert_eq!(handles(&app), after_one);
+}
+
+#[test]
+fn a_capture_record_keeps_both_empty_and_populated_enum_variants() {
+    for (compose, expected) in [("home", "1"), ("detail", "42")] {
+        let mut app = mounted(compose);
+        tap(&mut app, "go");
+        app.step();
+        assert_eq!(text(&app.world, "t"), expected);
+    }
 }
