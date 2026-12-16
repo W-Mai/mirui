@@ -8,6 +8,7 @@
 //! descriptor sequences):
 //! - Canonicalize 1-slot `LoadSlots`/`StoreSlots`/`PopSlots`/`DupSlots` to
 //!   `LoadLocal`/`StoreLocal`/`Pop`/`Dup`.
+//! - Combine consecutive local reads after copy propagation and dead store removal.
 //! - Jump-to-jump threading (including `Switch` `CaseTarget` entries) and
 //!   fallthrough `Jump(next)` elimination.
 //! - Branch polarity folding (`Not + JumpIfFalse/True`, `Not + Not`, constant
@@ -73,8 +74,10 @@ pub(super) fn optimize(
         );
     }
 
-    // Compact away non-protected Nops and remap all jump/switch targets.
-    compact_nops(code, &protected);
+    // Bulk reads pin an entire range during local analysis, so form them last.
+    let targets = collect_targets(code);
+    join_local_reads(code, local_slots, &protected, &targets);
+    compact_nops(code, &protected, &targets);
 }
 
 fn canonicalize_single_slot_ops(code: &mut [Inst]) {
@@ -300,6 +303,7 @@ fn is_pure_single_push(inst: Inst) -> bool {
             | Op::LocalRef
             | Op::ConstRef
     ) || (inst.op == Op::LoadSlots && inst.aux == 1)
+        || (inst.op == Op::LoadComposeArg && inst.aux < 8)
 }
 
 fn fold_pairs(code: &mut [Inst], local_slots: u16, protected: &[bool], is_target: &[bool]) -> bool {
@@ -652,7 +656,60 @@ fn optimize_locals(
     changed
 }
 
-fn compact_nops(code: &mut Vec<Inst>, protected: &[bool]) {
+fn join_local_reads(code: &mut [Inst], slots: u16, protected: &[bool], targets: &[bool]) {
+    let mut run: Option<(usize, u16, u8)> = None;
+    for i in 0..code.len() {
+        // A targeted Nop can become the next surviving instruction.
+        if targets[i] || protected[i] {
+            run = None;
+        }
+        let inst = code[i];
+        let (start, count) = match inst.op {
+            Op::Nop => continue,
+            Op::LoadLocal => (u16::from(inst.aux), 1),
+            Op::LoadSlots if inst.aux > 0 => (inst.imm, inst.aux),
+            _ => {
+                run = None;
+                continue;
+            }
+        };
+        if start
+            .checked_add(u16::from(count))
+            .is_none_or(|end| end > slots)
+            || (count == 1 && feeds_numeric_op(code, protected, i))
+        {
+            run = None;
+            continue;
+        }
+        if let Some((first, offset, width)) = run
+            && offset + u16::from(width) == start
+            && let Some(total) = width.checked_add(count)
+        {
+            code[first] = Inst::new(Op::LoadSlots, total, offset);
+            code[i] = Inst::op(Op::Nop);
+            run = Some((first, offset, total));
+        } else {
+            run = Some((i, start, count));
+        }
+    }
+}
+
+// Keep both operands visible to fast instruction fusion in the interpreter.
+fn feeds_numeric_op(code: &[Inst], protected: &[bool], pc: usize) -> bool {
+    let Some(next) = next_live_pc(code, protected, pc + 1) else {
+        return false;
+    };
+    match code[next].op {
+        Op::Arith | Op::Cmp => true,
+        Op::LoadLocal | Op::LoadSlots | Op::PushConst | Op::PushSmallI32 => {
+            next_live_pc(code, protected, next + 1)
+                .is_some_and(|after| matches!(code[after].op, Op::Arith | Op::Cmp))
+        }
+        _ => false,
+    }
+}
+
+fn compact_nops(code: &mut Vec<Inst>, protected: &[bool], is_target: &[bool]) {
     // Only compact if there is at least one removable Nop.
     let has_removable_nop = code
         .iter()
@@ -663,7 +720,6 @@ fn compact_nops(code: &mut Vec<Inst>, protected: &[bool]) {
     }
 
     // Keep trailing Nops only if a jump actually targets past the last surviving instruction.
-    let is_target = collect_targets(code);
     let last_live = code
         .iter()
         .enumerate()
@@ -725,6 +781,85 @@ fn compact_nops(code: &mut Vec<Inst>, protected: &[bool]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drops_only_in_range_discarded_compose_arguments() {
+        let mut code = vec![
+            Inst::new(Op::LoadComposeArg, 7, 0),
+            Inst::op(Op::Pop),
+            Inst::new(Op::LoadComposeArg, 8, 0),
+            Inst::op(Op::Pop),
+            Inst::new(Op::LoadComposeArg, 1, 0),
+            Inst::op(Op::Ret),
+        ];
+        let expected = code[2..].to_vec();
+        optimize(&mut code, 0, 0, &[]);
+        assert_eq!(code, expected);
+    }
+
+    #[test]
+    fn joins_adjacent_slot_reads_and_remaps_branch_destinations() {
+        let mut code = vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::JumpIfFalse, 0, 6),
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::new(Op::LoadSlots, 2, 2),
+            Inst::new(Op::LoadLocal, 4, 0),
+            Inst::op(Op::Ret),
+            Inst::new(Op::LoadSlots, 4, 0),
+            Inst::op(Op::Ret),
+        ];
+        optimize(&mut code, 5, 5, &[]);
+        assert_eq!(
+            code,
+            [
+                Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::JumpIfFalse, 0, 4),
+                Inst::new(Op::LoadSlots, 4, 1),
+                Inst::op(Op::Ret),
+                Inst::new(Op::LoadSlots, 4, 0),
+                Inst::op(Op::Ret),
+            ]
+        );
+    }
+
+    #[test]
+    fn preserves_arithmetic_fusion_and_noncontiguous_reads() {
+        use crate::codegen::ops::{ArithOp, NumKind, arith};
+        let mut code = vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::LoadLocal, 1, 0),
+            arith(ArithOp::Sub, NumKind::I32),
+            Inst::new(Op::StoreLocal, 2, 0),
+            Inst::new(Op::LoadLocal, 3, 0),
+            Inst::new(Op::LoadLocal, 2, 0),
+            Inst::op(Op::Ret),
+        ];
+        let before = code.clone();
+        optimize(&mut code, 4, 4, &[]);
+        assert_eq!(code, before);
+    }
+
+    #[test]
+    fn never_joins_across_a_switch_target_or_overflows_the_count() {
+        let mut code = vec![
+            Inst::new(Op::Switch, 0, 1),
+            Inst::new(Op::CaseTarget, 0, 3),
+            Inst::new(Op::CaseTarget, 0, 5),
+            Inst::new(Op::LoadSlots, 254, 0),
+            Inst::new(Op::LoadLocal, 254, 0),
+            Inst::new(Op::LoadLocal, 255, 0),
+            Inst::new(Op::LoadSlots, 255, 256),
+            Inst::new(Op::LoadSlots, 1, 511),
+            Inst::op(Op::Ret),
+        ];
+        optimize(&mut code, 512, 512, &[]);
+        assert_eq!(code[2], Inst::new(Op::CaseTarget, 0, 4));
+        assert_eq!(code[3], Inst::new(Op::LoadSlots, 255, 0));
+        assert_eq!(code[4], Inst::new(Op::LoadLocal, 255, 0));
+        assert_eq!(code[5], Inst::new(Op::LoadSlots, 255, 256));
+        assert_eq!(code[6], Inst::new(Op::LoadSlots, 1, 511));
+    }
 
     #[test]
     fn threads_jumps_and_removes_fallthrough() {

@@ -245,13 +245,7 @@ fn u8_and_i64_arithmetic() {
     assert_eq!((f.param_slots, f.ret_slots, f.max_stack), (2, 2, 4));
     assert_eq!(
         listing(&m, "shl"),
-        [
-            "LoadSlots 2 @0",
-            "LoadSlots 2 @2",
-            "Cast i64 -> u32",
-            "Arith shl i64",
-            "Ret"
-        ]
+        ["LoadSlots 4 @0", "Cast i64 -> u32", "Arith shl i64", "Ret"]
     );
 }
 
@@ -702,8 +696,7 @@ fn slices() {
     assert_eq!(
         listing(&m, "at"),
         [
-            "LoadSlots 2 @0",
-            "LoadLocal @2",
+            "LoadSlots 3 @0",
             "IndexRefDyn elem=1",
             "RefLoad 1 @0",
             "Ret"

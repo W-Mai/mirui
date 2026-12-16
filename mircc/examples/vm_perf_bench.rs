@@ -201,7 +201,6 @@ fn print_header(title: &str) {
 
 mod native_hud {
     use mirui::prelude::*;
-    use mirui::ui::widgets::Text;
 
     #[model(export)]
     pub struct NativeHud {
@@ -294,7 +293,6 @@ mod native_view_bench {
 
 mod bench_ext {
     use mirui::prelude::*;
-    use mirui::ui::widgets::Text;
 
     #[compose(export)]
     pub fn meter_badge(label: &str, value: prop!(i32)) -> Entity {
