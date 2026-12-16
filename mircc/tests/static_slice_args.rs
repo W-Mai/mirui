@@ -408,3 +408,47 @@ fn byte_strings_and_large_include_bytes_run_and_cross_native() {
         Ok(expected_rt16k_sum + 16384 + 4 + 2 + 30 + u32::from(rt16k[1025]) + 2)
     );
 }
+
+#[test]
+fn borrowed_commands_and_utf8_bytes_need_no_warm_allocations() {
+    let (bytes, functions) = compile(
+        r#"
+        use mirui::prelude::*;
+        use mirui::render::path::PathCmd;
+        static LINE: Path = path!(M 0 0 L 9 3);
+        fn read(i: usize) -> i32 {
+            let cmds = LINE.commands();
+            match &cmds[i] {
+                PathCmd::LineTo(point) => point.x.to_int() + "跑".as_bytes()[0] as i32,
+                _ => 0,
+            }
+        }
+        "#,
+        &["read"],
+    );
+    let mut app = App::headless(16, 16);
+    app.world.insert_resource(VmRuntime::new());
+    let id = VmRuntime::load_mrvm(&mut app.world, Rc::from(bytes)).unwrap();
+    let mut read = |index| {
+        let mut out = [Val::UNIT];
+        VmRuntime::call_slots(
+            &mut app.world,
+            id,
+            FnId(functions[0]),
+            &[Val::u32(index)],
+            &mut out,
+        )?;
+        Ok::<_, mirvm::VmError>(out[0].data)
+    };
+    let expected = 9 + u32::from("跑".as_bytes()[0]);
+    assert_eq!(read(1).unwrap(), expected);
+    assert!(read(2).is_err());
+    assert_eq!(
+        allocations(|| {
+            for _ in 0..100 {
+                assert_eq!(read(1).unwrap(), expected);
+            }
+        }),
+        0
+    );
+}

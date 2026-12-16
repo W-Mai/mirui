@@ -124,7 +124,6 @@ impl Path {
         })
     }
 
-    #[native(skip)]
     pub fn commands(&self) -> &[PathCmd] {
         &self.cmds
     }

@@ -4056,6 +4056,9 @@ pub(crate) fn ref_read(
                 return None;
             }
             match source {
+                BorrowSource::Native { owner, read } => {
+                    read(rt.native_handles.value_ref(module_id, *owner)?.as_ref(), at)
+                }
                 BorrowSource::Owned(_) => None,
                 BorrowSource::Bytes { slot, generation } => {
                     let text = rt.string_slots.get(*slot as usize)?.as_ref()?;
@@ -4333,6 +4336,19 @@ impl crate::native::NativeVm for VmBridge<'_> {
             self.rt.string_scope.push(entry);
         }
         Ok(handle)
+    }
+
+    fn borrow_slice(
+        &mut self,
+        owner: Val,
+        read: fn(&dyn core::any::Any, u32) -> Option<Val>,
+    ) -> Result<Val, crate::native::Trap> {
+        self.rt
+            .borrow_slice(
+                self.module,
+                crate::runtime::BorrowSource::Native { owner, read },
+            )
+            .map_err(|_| crate::native::Trap::HeapBudget)
     }
 
     fn alloc_borrow(&mut self, slots: &[Val]) -> Result<Val, crate::native::Trap> {

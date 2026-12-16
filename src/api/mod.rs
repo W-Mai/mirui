@@ -43,9 +43,9 @@ mod route;
 #[doc(hidden)]
 pub use crate::__mirui_native_slots as __check_slots;
 pub use abi::CLOSURE_SLOTS as __CLOSURE_SLOTS;
-#[doc(hidden)]
-pub use abi::Lent as __Lent;
 pub use abi::{ApiType, ApiValue, EventHandler, NativeAbi, NativeFragment, NativeTrap, Thunk};
+#[doc(hidden)]
+pub use abi::{Lent as __Lent, SliceSource as __SliceSource};
 pub use erased::DynValue;
 pub use manifest::Mirui;
 #[cfg(feature = "audio")]

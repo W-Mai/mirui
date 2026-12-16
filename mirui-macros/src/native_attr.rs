@@ -809,6 +809,8 @@ enum RetMode {
     CopyStr,
     /// Shared reference `&T` cloned into owned `T` inside the receiver borrow.
     CloneRef,
+    /// A shared slice projected from a zero-argument method on an opaque receiver.
+    BorrowSlice,
 }
 
 struct Callable {
@@ -973,6 +975,14 @@ fn analyze_sig(
                 ));
             }
             (raw_ret, RetMode::CopyStr)
+        }
+        Type::Reference(r)
+            if r.mutability.is_none()
+                && matches!(&*r.elem, Type::Slice(_))
+                && recv == Recv::Ref
+                && call_params.is_empty() =>
+        {
+            (raw_ret, RetMode::BorrowSlice)
         }
         Type::Reference(r) if r.mutability.is_none() && !matches!(&*r.elem, Type::Slice(_)) => {
             ((*r.elem).clone(), RetMode::CloneRef)
@@ -1220,6 +1230,34 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         Target::Handle(h) => Some((**h).clone()),
         _ => self_ty.cloned(),
     };
+    if c.ret_mode == RetMode::BorrowSlice {
+        let (Target::Path(path), Some(owner), Type::Reference(reference)) =
+            (target, self_ty, &c.ret)
+        else {
+            return Err(Error::new(
+                c.ret.span(),
+                "a slice result needs a shared native receiver",
+            ));
+        };
+        let Type::Slice(slice) = &*reference.elem else {
+            unreachable!()
+        };
+        let item = &slice.elem;
+        let method = format_ident!("{}", c.name);
+        return Ok(quote! {
+            #p::__check_slots!(__A, __args => 1usize, __out => 2usize);
+            struct __Source;
+            impl #p::__SliceSource for __Source {
+                type Owner = #owner;
+                type Item = #item;
+                fn items(owner: &Self::Owner) -> &[Self::Item] {
+                    #path::#method(owner)
+                }
+            }
+            __out.copy_from_slice(&__A::borrow_slice::<__Source>(__cx, __args[0])?);
+            Ok(())
+        });
+    }
     let decoded_recv =
         matches!(target, Target::Path(_) | Target::Handle(_)) && c.recv != Recv::None;
     // Statements after the call: `&mut [T]` write-backs.
@@ -1446,6 +1484,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     let ret = &c.ret;
     let wrap_ret = |expr: TokenStream| -> TokenStream {
         match c.ret_mode {
+            RetMode::BorrowSlice => unreachable!(),
             RetMode::Owned => expr,
             RetMode::CopyStr => quote!(__A::put_str(__cx, #expr)?),
             RetMode::CloneRef => {

@@ -925,8 +925,15 @@ pub(crate) fn intern_static_slice<T: PartialEq + Send + Sync + 'static>(
 /// The owner of a scoped native result. A slice costs one descriptor regardless
 /// of its length; a dynamic string slot must still be the same allocation.
 pub(crate) enum BorrowSource {
+    Native {
+        owner: Val,
+        read: fn(&dyn core::any::Any, u32) -> Option<Val>,
+    },
     Owned(Val),
-    Bytes { slot: u32, generation: u32 },
+    Bytes {
+        slot: u32,
+        generation: u32,
+    },
 }
 
 #[derive(Default)]
@@ -2927,12 +2934,6 @@ impl VmRuntime {
             .filter(|s| s.owner_module == owner)
             .ok_or(TrapCode::BadReference)?
             .generation;
-        // Repeated indexing in a loop needs only one descriptor per live owner.
-        if let Some(key) = self.borrow_arena.iter().rposition(|(module, source)| {
-            *module == owner && matches!(source, BorrowSource::Bytes { slot: s, generation: g } if *s == slot && *g == generation)
-        }) {
-            return Ok(Val::reference(crate::val::RefRegion::Slice, key as u16, 0));
-        }
         self.borrow_slice(owner, BorrowSource::Bytes { slot, generation })
     }
 
@@ -2941,6 +2942,26 @@ impl VmRuntime {
         owner: ModuleId,
         source: BorrowSource,
     ) -> Result<Val, TrapCode> {
+        // Repeated indexing in a loop needs only one view per live source.
+        if let Some(key) = self.borrow_arena.iter().rposition(|(module, previous)| {
+            *module == owner
+                && match (&source, previous) {
+                    (
+                        BorrowSource::Bytes { slot, generation },
+                        BorrowSource::Bytes {
+                            slot: s,
+                            generation: g,
+                        },
+                    ) => slot == s && generation == g,
+                    (
+                        BorrowSource::Native { owner, read },
+                        BorrowSource::Native { owner: o, read: r },
+                    ) => owner == o && core::ptr::fn_addr_eq(*read, *r),
+                    _ => false,
+                }
+        }) {
+            return Ok(Val::reference(crate::val::RefRegion::Slice, key as u16, 0));
+        }
         let key = u16::try_from(self.borrow_arena.len()).map_err(|_| TrapCode::HeapBudget)?;
         if (usize::from(key) + 1) * core::mem::size_of::<(ModuleId, BorrowSource)>()
             > self.vm_limits.heap_bytes as usize

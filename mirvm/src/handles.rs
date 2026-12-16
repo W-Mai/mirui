@@ -181,10 +181,14 @@ impl VmHandles {
 
     /// The value of the entry `value` names, if `owner` holds it.
     pub fn value_of(&self, owner: ModuleId, value: Val) -> Option<Rc<dyn Any>> {
+        self.value_ref(owner, value).cloned()
+    }
+
+    pub fn value_ref(&self, owner: ModuleId, value: Val) -> Option<&Rc<dyn Any>> {
         let (id, generation) = decode(value)?;
         let entry = self.entries.get(id as usize)?;
         (entry.owner == owner && entry.generation == generation)
-            .then(|| entry.value.clone())
+            .then_some(entry.value.as_ref())
             .flatten()
     }
 

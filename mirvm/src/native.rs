@@ -258,6 +258,14 @@ pub trait NativeVm {
         let _ = (elem_slots, len, slots);
         Err(Trap::Unsupported)
     }
+    /// Project a read-only slice from a generation-checked receiver.
+    fn borrow_slice(
+        &mut self,
+        _owner: Val,
+        _read: fn(&dyn Any, u32) -> Option<Val>,
+    ) -> Result<Val, Trap> {
+        Err(Trap::Unsupported)
+    }
     /// Store `slots` in the runtime's scoped borrow arena and return a read-only
     /// [`RefRegion::Borrow`] reference pointing to the first slot.
     fn alloc_borrow(&mut self, slots: &[Val]) -> Result<Val, Trap> {
@@ -836,6 +844,41 @@ impl NativeAbi for VmAbi {
             slots.extend_from_slice(buf);
         }
         cx.vec_new(elem_slots, len, &slots)
+    }
+    fn borrow_slice<S: mirui::api::__SliceSource>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+    ) -> Result<[Val; 2], Trap> {
+        use mirui::api::{ApiType, ApiValue};
+        // Project one inline element on demand. Never flatten a path into a
+        // second vector of slots, even for a length check or a subslice.
+        const MAX_SLOTS: usize = 16;
+        fn read<S: mirui::api::__SliceSource>(owner: &dyn Any, offset: u32) -> Option<Val> {
+            let width = S::Item::SLOTS;
+            let items = S::items(owner.downcast_ref::<S::Owner>()?);
+            let item = items.get(offset as usize / width)?;
+            let mut slots = [Val::UNIT; MAX_SLOTS];
+            item.clone()
+                .write::<VmAbi>(&mut NativeCx::pure(), &mut slots[..width])
+                .ok()?;
+            Some(slots[offset as usize % width])
+        }
+        if !(1..=MAX_SLOTS).contains(&S::Item::SLOTS) {
+            return Err(Trap::Unsupported);
+        }
+        let owner = cx.handles()?.get(slot)?;
+        let items = S::items(
+            owner
+                .downcast_ref::<S::Owner>()
+                .ok_or(Trap::InvalidHandle)?,
+        );
+        let len = u32::try_from(items.len()).map_err(|_| Trap::OutOfBounds)?;
+        let reference = cx
+            .vm
+            .as_deref_mut()
+            .ok_or(Trap::NoVm)?
+            .borrow_slice(slot, read::<S>)?;
+        Ok([reference, Val::u32(len)])
     }
     fn put_ref<T: mirui::api::ApiValue>(cx: &mut NativeCx<'_>, value: T) -> Result<Val, Trap> {
         let n = T::SLOTS;

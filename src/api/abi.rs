@@ -54,6 +54,15 @@ pub struct EventHandler {
     pub construct: Option<alloc::rc::Rc<dyn Fn(&mut World, Entity, &dyn Any) -> Option<Entity>>>,
 }
 
+/// A read-only projection from a native handle. The generated implementation
+/// keeps the receiver type and method together without a captured closure.
+#[doc(hidden)]
+pub trait SliceSource: 'static {
+    type Owner: 'static;
+    type Item: ApiValue + Clone;
+    fn items(owner: &Self::Owner) -> &[Self::Item];
+}
+
 /// Concrete slot, context and trap types supplied by a VM.
 ///
 /// Generated thunks are generic over this trait so that a crate below the
@@ -171,6 +180,13 @@ pub trait NativeAbi: Sized + 'static {
     /// Fails with `Unsupported` where the runtime does not allocate return
     /// references.
     fn put_ref<T: ApiValue>(_cx: &mut Self::Cx<'_>, _value: T) -> Result<Self::Slot, Self::Trap> {
+        Err(Self::trap(NativeTrap::Unsupported))
+    }
+    /// Borrow the elements of a native receiver for the current call scope.
+    fn borrow_slice<S: SliceSource>(
+        _cx: &mut Self::Cx<'_>,
+        _owner: Self::Slot,
+    ) -> Result<[Self::Slot; 2], Self::Trap> {
         Err(Self::trap(NativeTrap::Unsupported))
     }
     /// Store a shared `Rc<T>` opaque handle in runtime-managed borrow storage

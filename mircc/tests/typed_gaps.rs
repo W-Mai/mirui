@@ -1,17 +1,11 @@
-//! Known gaps of the typed pipeline, one minimal program per file under
-//! `tests/fixtures/typed_gaps/`. Each file states the gap in its
-//! header and what conformance requires:
+//! Typed language conformance, one program per file in `tests/fixtures/typed_closed_gaps/`.
+//! The header records the expected result or diagnostics.
 //!
 //! - `// expect: N`: compiles and `probe()` returns the `i32` `N` in the VM
 //!   (the native result);
 //! - `// expect-errors: N`: rejected with exactly `N` errors;
 //! - `// help-contains: text` (one line each) / `// help-not: text`: the
 //!   diagnostics do / do not contain `text`.
-//!
-//! Ignored until the gaps are closed; run with
-//! `cargo test -p mircc --test typed_gaps -- --ignored --nocapture`.
-//! A fixed gap moves to `tests/fixtures/typed_closed_gaps/`, which
-//! runs as a regular test.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -135,13 +129,6 @@ fn run_dir(dir: &str) -> usize {
     }
     println!("{open}/{} open in {dir}", paths.len());
     open
-}
-
-#[test]
-#[ignore = "known gaps of the typed pipeline; run with --ignored"]
-fn typed_gaps() {
-    let open = run_dir("typed_gaps");
-    assert_eq!(open, 0, "{open} gaps open");
 }
 
 /// Closed gaps, kept as regression tests.
