@@ -3415,6 +3415,37 @@ pub fn preview() -> Entity {
         }
 
         #[test]
+        fn repeated_watch_resizes_keep_constructing_the_selected_page() {
+            let mut host = watch();
+            let counts = |host: &Watch| {
+                host.app
+                    .world
+                    .resource::<VmRuntime>()
+                    .unwrap()
+                    .native_handle_counts()
+            };
+            let baseline = counts(&host);
+            for change in 0..20 {
+                let compact = change % 2 == 0;
+                let width = if compact { 299 } else { 300 };
+                host.app.resize(width, 392);
+                for _ in 0..3 {
+                    host.step_frame_ms(16);
+                }
+                let control = if compact { "tune" } else { "settings" };
+                assert!(
+                    mounted(&host, control).is_some(),
+                    "missing {control} after resize {change}"
+                );
+                assert_eq!(
+                    counts(&host),
+                    baseline,
+                    "capture leak after resize {change}"
+                );
+            }
+        }
+
+        #[test]
         fn each_page_previews_in_its_own_file_without_redirecting_the_watch() {
             let mut host = watch();
             assert!(mounted(&host, "watch").is_some());

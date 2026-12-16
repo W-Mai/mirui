@@ -20,12 +20,6 @@ use crate::error::VmError;
 use crate::format::{ComponentView, ModuleView};
 use crate::val::{Val, ValTag};
 
-/// Owned field values detached by a local component despawn hook while
-/// [`VmRuntime`] was checked out of the `World`. Drained by
-/// [`VmRuntime::drain_dropped_local_components`].
-#[derive(Default)]
-pub(super) struct DroppedLocalComponentValues(pub(super) Vec<(ModuleId, Val)>);
-
 /// The World key of each component type of each loaded module.
 #[derive(Default)]
 #[doc(hidden)]
@@ -166,26 +160,8 @@ fn on_local_component_despawn(world: &mut World, entity: Entity, id: DynComponen
         }
         (instance.module_id, inline, inline_len, spilled)
     };
-    if let Some(rt) = world.resource_mut::<VmRuntime>() {
-        for &val in &inline[..inline_len] {
-            rt.drop_value(module_id, val);
-        }
-        for val in spilled {
-            rt.drop_value(module_id, val);
-        }
-    } else {
-        if world.resource::<DroppedLocalComponentValues>().is_none() {
-            world.insert_resource(DroppedLocalComponentValues::default());
-        }
-        if let Some(queue) = world.resource_mut::<DroppedLocalComponentValues>() {
-            for &val in &inline[..inline_len] {
-                queue.0.push((module_id, val));
-            }
-            for val in spilled {
-                queue.0.push((module_id, val));
-            }
-        }
-    }
+    super::captures::release(world, module_id, &inline[..inline_len]);
+    super::captures::release(world, module_id, &spilled);
 }
 
 fn register(world: &mut World) -> DynComponentId {

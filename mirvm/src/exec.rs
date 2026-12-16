@@ -3691,18 +3691,22 @@ fn op_mount_blueprint(
         } else {
             Val::UNIT
         };
-        note_string_moved(rt, *slot);
     }
+    let world = world.write()?;
+    let captures = rt.claim_captures(world, module_id, parent, &compose_args[..fwd_count]);
     let spawned = rt.mount_blueprint_nested(
-        world.write()?,
+        world,
         module_id,
         parent,
         inst.imm,
         &compose_args,
         fuel,
         depth + 1,
-    )?;
-    push!(Val::from_entity(spawned))?;
+    );
+    if let Some(captures) = captures {
+        captures.finish(rt, world, spawned.as_ref().ok().copied(), &compose_args);
+    }
+    push!(Val::from_entity(spawned?))?;
     Ok(())
 }
 
@@ -4418,9 +4422,7 @@ pub(crate) fn native_caps(mask: crate::format::CapabilityMask) -> Caps {
 /// A string handle stored outside the value stack no longer belongs to the
 /// scoped frame that created it.
 pub(crate) fn note_string_moved(rt: &mut VmRuntime, value: Val) {
-    if let Some(entry) = VmRuntime::scope_entry(value) {
-        rt.release_string_ownership(entry);
-    }
+    rt.take_scoped_value(value);
 }
 
 /// An owned value taken out of a vector belongs to the scoped frame that

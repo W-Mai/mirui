@@ -10,7 +10,7 @@ use std::rc::Rc;
 use mircc::Compiler;
 use mirui::app::App;
 use mirvm::ModulePackage;
-use mirvm::runtime::{MirvmAppExt, VmRuntime};
+use mirvm::runtime::{MirvmAppExt, MountId, VmRuntime};
 use support::{Headless, tap, text};
 
 const SOURCE: &str = r#"
@@ -73,7 +73,7 @@ const SOURCE: &str = r#"
     }
 "#;
 
-fn mounted(compose: &str) -> Headless {
+fn mount(compose: &str) -> (Headless, MountId) {
     let out = Compiler::new()
         .compile_str(SOURCE)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -82,10 +82,14 @@ fn mounted(compose: &str) -> Headless {
     let mut app: Headless = App::headless(240, 160);
     let root = app.spawn_root().id();
     let id = app.load_module(&module).expect("load").id();
-    VmRuntime::mount(&mut app.world, root, id, compose, &[]).expect("mount");
+    let mount = VmRuntime::mount(&mut app.world, root, id, compose, &[]).expect("mount");
     app.step();
     assert_eq!(text(&app.world, "t"), "0");
-    app
+    (app, mount)
+}
+
+fn mounted(compose: &str) -> Headless {
+    mount(compose).0
 }
 
 fn handles(app: &Headless) -> usize {
@@ -134,5 +138,17 @@ fn a_capture_record_keeps_both_empty_and_populated_enum_variants() {
         tap(&mut app, "go");
         app.step();
         assert_eq!(text(&app.world, "t"), expected);
+    }
+}
+
+#[test]
+fn unmount_releases_compose_signals_without_unloading_the_module() {
+    for compose in ["panel", "wide", "home", "detail"] {
+        let (mut app, mount) = mount(compose);
+        tap(&mut app, "go");
+        app.step();
+        assert!(handles(&app) > 0, "{compose}");
+        assert!(VmRuntime::unmount(&mut app.world, mount));
+        assert_eq!(handles(&app), 0, "{compose}");
     }
 }

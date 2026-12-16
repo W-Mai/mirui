@@ -262,14 +262,22 @@ pub(crate) fn bind_create_page(
             };
             let parent_val = Val::from_entity(target);
             Ok(rt
-                .call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
-                .ok()
-                .and_then(Val::as_entity)
+                .call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)?
+                .as_entity()
                 .filter(|&page| {
                     page != target
                         && world.is_alive(page)
                         && crate::runtime::is_entity_owned_by_module(world, page, bind.module_id)
                 }))
+        })
+        .inspect_err(|error| {
+            mirui::warn!(
+                target: "mirvm::event",
+                "module {} page callback {} faulted: {}",
+                bind.module_id.0,
+                bind.fn_id.0,
+                error
+            );
         })
         .ok()
         .flatten();

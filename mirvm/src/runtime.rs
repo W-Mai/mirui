@@ -66,15 +66,16 @@ impl VmFieldStorage {
     fn defaults(schema: ComponentView<'_>) -> Self {
         let values = (0..schema.field_count)
             .map(|idx| schema.get_field(idx).expect("verified field").default_val);
-        if schema.field_count <= 4 {
+        Self::from_values(schema.field_count, values)
+    }
+
+    fn from_values(len: u8, values: impl Iterator<Item = Val>) -> Self {
+        if len <= 4 {
             let mut fields = [Val::UNIT; 4];
             for (field, value) in fields.iter_mut().zip(values) {
                 *field = value;
             }
-            Self::Inline {
-                fields,
-                len: schema.field_count,
-            }
+            Self::Inline { fields, len }
         } else {
             Self::Spilled(values.collect())
         }
@@ -110,15 +111,16 @@ pub struct VmComponentInstance {
     pub fields: VmFieldStorage,
 }
 
+mod captures;
 mod local_components;
 mod views;
-use local_components::{
-    DroppedLocalComponentValues, attach_local_component, commit_local_migration,
-    for_each_module_instance, migrate_local_components, remove_local_component,
-    remove_module_local_components, restore_local_components,
-};
 pub use local_components::{
     VmComponentKeys, local_component, local_component_entities, local_components_of,
+};
+use local_components::{
+    attach_local_component, commit_local_migration, for_each_module_instance,
+    migrate_local_components, remove_local_component, remove_module_local_components,
+    restore_local_components,
 };
 pub(crate) use local_components::{has_module_component, local_component_mut};
 
@@ -1225,25 +1227,6 @@ impl VmRuntime {
         }
     }
 
-    /// Reclaim owned VM values queued by local-component despawn hooks while
-    /// this runtime was checked out of `world`.
-    pub(crate) fn drain_dropped_local_components(&mut self, world: &mut World) {
-        let Some(mut queued) = world
-            .resource_mut::<DroppedLocalComponentValues>()
-            .map(|q| core::mem::take(&mut q.0))
-        else {
-            return;
-        };
-        for (module, val) in queued.drain(..) {
-            self.drop_value(module, val);
-        }
-        if let Some(slot) = world.resource_mut::<DroppedLocalComponentValues>() {
-            if slot.0.is_empty() {
-                slot.0 = queued;
-            }
-        }
-    }
-
     /// Clear all staged effects while releasing any unconsumed owned values
     /// (from traps, errors, or skipped commands targeting dead entities) and
     /// retaining backing storage for future ticks.
@@ -1361,7 +1344,7 @@ impl VmRuntime {
         world: &mut World,
     ) -> Result<(), VmError> {
         let result = self.apply_staged_commands(world);
-        self.drain_dropped_local_components(world);
+        self.drain_dropped_values(world);
         self.discard_staged_commands();
         result
     }
@@ -1456,7 +1439,7 @@ impl VmRuntime {
             self.native_commands
                 .commit_through(world, command.native_mark)
                 .map_err(VmError::Command)?;
-            self.drain_dropped_local_components(world);
+            self.drain_dropped_values(world);
             let VmDeferredCmd {
                 module,
                 entity,
@@ -1561,7 +1544,7 @@ impl VmRuntime {
                         entity,
                         retiring_subtree_is_owned,
                     );
-                    self.drain_dropped_local_components(world);
+                    self.drain_dropped_values(world);
                 }
             }
         }
@@ -2883,10 +2866,16 @@ impl VmRuntime {
         }
     }
 
-    pub(crate) fn release_string_ownership(&mut self, entry: u32) {
+    /// Take a value out of its frame's cleanup list exactly once.
+    pub(crate) fn take_scoped_value(&mut self, value: Val) -> bool {
+        let Some(entry) = Self::scope_entry(value) else {
+            return false;
+        };
         if let Some(found) = self.string_scope.iter_mut().rev().find(|id| **id == entry) {
             *found = u32::MAX;
+            return true;
         }
+        false
     }
 
     /// The scope entry naming an owned string, heap vector or native handle.
@@ -2925,9 +2914,7 @@ impl VmRuntime {
     /// payload of a type-erased `Signal<T>` when its last handle drops), or a
     /// vector together with the values its elements own.
     pub(crate) fn drop_value(&mut self, owner: ModuleId, value: Val) {
-        if let Some(entry) = Self::scope_entry(value) {
-            self.release_string_ownership(entry);
-        }
+        self.take_scoped_value(value);
         let mut work = core::mem::take(&mut self.heap.worklist);
         work.clear();
         let mut pending_vals = Vec::new();
@@ -3200,9 +3187,9 @@ impl VmRuntime {
         }
         let res = world
             .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.drain_dropped_local_components(world);
+                rt.drain_dropped_values(world);
                 let out = f(rt, world);
-                rt.drain_dropped_local_components(world);
+                rt.drain_dropped_values(world);
                 out
             })
             .ok_or(VmError::Reentrancy)?;
@@ -4236,7 +4223,7 @@ impl VmRuntime {
                 });
             }
         }
-        self.drain_dropped_local_components(world);
+        self.drain_dropped_values(world);
         let old_local_components_snapshot =
             migrate_local_components(world, module_id, old_view, new_view);
 
@@ -4390,7 +4377,7 @@ impl VmRuntime {
                     }
                 }
             }
-            self.drain_dropped_local_components(world);
+            self.drain_dropped_values(world);
             for sid in newly_allocated_slots {
                 self.release_model_slot(sid);
             }
@@ -4737,7 +4724,7 @@ impl VmRuntime {
                 despawn_subtree(world, anchor);
             }
         }
-        self.drain_dropped_local_components(world);
+        self.drain_dropped_values(world);
         true
     }
 
