@@ -831,6 +831,26 @@ fn crossing_merge_keeps_equal_edges_in_path_order_across_both_runs() {
 }
 
 #[test]
+fn dense_crossing_groups_preserve_winding_order_without_allocating() {
+    for n in [127, 128, 129, 256, 511, 512, 513, 1024, 2049] {
+        for groups in [2, 7, 19, n] {
+            let mut seed = 0xd4382199u32;
+            let mut row = Vec::with_capacity(n + n / 2);
+            for _ in 0..n {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let x = ((seed >> 8) as usize % groups) as i32;
+                row.push((Fixed::from_bits(x), if seed & 1 == 0 { 1 } else { -1 }));
+            }
+            let mut expected = row.clone();
+            expected.sort_by_key(|edge| edge.0);
+            let allocations = crate::test_support::tracked_allocations(|| sort_crossings(&mut row));
+            assert_eq!(row, expected, "{n} crossings across {groups} positions");
+            assert_eq!(allocations, 0);
+        }
+    }
+}
+
+#[test]
 fn dense_scanlines_reuse_crossing_storage_and_match_stable_path_order() {
     let mut seed = 0xfe1234bc_u32;
     let mut acc = Vec::with_capacity(8);

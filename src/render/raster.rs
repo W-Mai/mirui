@@ -651,6 +651,14 @@ fn merge_sort(xs: &mut [(Fixed, i8)], scratch: &mut [(Fixed, i8)]) {
     // The unmerged right run is the tail of the output. Its first item
     // always sits exactly left.len() slots ahead of the next write.
     scratch[..mid].copy_from_slice(&xs[..mid]);
+    // A run of equal coordinates in the sorted half is a cheap signal
+    // that whole spans can amortize a binary search and a bulk copy.
+    const MIN_RUN: usize = 8;
+    let sample = mid / 2;
+    if mid >= 64 && scratch[sample].0 == scratch[sample + MIN_RUN - 1].0 {
+        merge_groups(&scratch[..mid], xs);
+        return;
+    }
     let mut left = &scratch[..mid];
     let mut out = xs;
     while let Some((&a, rest)) = left.split_first() {
@@ -666,6 +674,27 @@ fn merge_sort(xs: &mut [(Fixed, i8)], scratch: &mut [(Fixed, i8)]) {
             *dst = b;
         }
         out = next;
+    }
+}
+
+fn merge_groups(mut left: &[(Fixed, i8)], mut out: &mut [(Fixed, i8)]) {
+    while !left.is_empty() && out.len() > left.len() {
+        let right = left.len();
+        // Take ties from the left only. The right run can overlap its destination.
+        let count = if left[0].0 <= out[right].0 {
+            let n = left.partition_point(|edge| edge.0 <= out[right].0);
+            out[..n].copy_from_slice(&left[..n]);
+            left = &left[n..];
+            n
+        } else {
+            let n = out[right..].partition_point(|edge| edge.0 < left[0].0);
+            out.copy_within(right..right + n, 0);
+            n
+        };
+        out = &mut out[count..];
+    }
+    if !left.is_empty() {
+        out.copy_from_slice(left);
     }
 }
 
