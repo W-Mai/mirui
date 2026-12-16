@@ -106,3 +106,38 @@ impl Checkpoint {
         }
     }
 }
+
+/// A suspended program needs contiguous memory to run, but not to wait.
+/// Keep its bytes in small blocks if the incoming allocation cannot fit.
+pub(super) struct ParkedPackage {
+    blocks: Vec<Vec<u8>>,
+}
+
+impl ParkedPackage {
+    const BLOCK: usize = 4096;
+
+    pub(super) fn save(bytes: &[u8]) -> Option<Self> {
+        let mut blocks = Vec::new();
+        blocks
+            .try_reserve_exact(bytes.len().div_ceil(Self::BLOCK))
+            .ok()?;
+        for chunk in bytes.chunks(Self::BLOCK) {
+            let mut block = Vec::new();
+            block.try_reserve_exact(chunk.len()).ok()?;
+            block.extend_from_slice(chunk);
+            blocks.push(block);
+        }
+        Some(Self { blocks })
+    }
+
+    pub(super) fn restore(self, mut buffer: Vec<u8>) -> Option<mirvm::ModuleBytes> {
+        buffer.clear();
+        buffer
+            .try_reserve_exact(self.blocks.iter().map(Vec::len).sum())
+            .ok()?;
+        for block in self.blocks {
+            buffer.extend_from_slice(&block);
+        }
+        Some(buffer.into())
+    }
+}

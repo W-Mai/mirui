@@ -14,6 +14,7 @@ pub(super) struct RxTransfer {
     received: usize,
     last_activity_ms: u64,
     buf: Vec<u8>,
+    loaned: bool,
 }
 
 impl RxTransfer {
@@ -26,6 +27,7 @@ impl RxTransfer {
             received: 0,
             last_activity_ms: 0,
             buf: Vec::new(),
+            loaned: false,
         }
     }
 
@@ -46,7 +48,9 @@ impl RxTransfer {
         self.received = 0;
         self.expected_len = 0;
         self.buf.clear();
-        self.buf.shrink_to_fit();
+        if !self.loaned {
+            self.buf.shrink_to_fit();
+        }
     }
 
     /// Save one retired allocation for the next edit. The active VM module
@@ -55,6 +59,18 @@ impl RxTransfer {
         debug_assert!(!self.active);
         bytes.clear();
         self.buf = bytes;
+    }
+
+    /// Keep this allocation even on cancellation so rollback cannot fail
+    /// because the allocator split the only block large enough for the VM.
+    pub(super) fn lend(&mut self, bytes: Vec<u8>) {
+        self.recycle(bytes);
+        self.loaned = true;
+    }
+
+    pub(super) fn return_loan(&mut self) -> Vec<u8> {
+        self.loaned = false;
+        core::mem::take(&mut self.buf)
     }
 
     pub(super) fn begin(
@@ -73,15 +89,20 @@ impl RxTransfer {
         // The heap probe already excludes this allocation, whether it holds a
         // partial upload or a retired module. Credit it only when releasing it.
         let capacity = self.buf.capacity();
-        let (available, additional) = if total_len > capacity || capacity / 2 > total_len {
-            self.buf = Vec::new();
-            (
-                free_heap.map(|free| free.saturating_add(capacity)),
-                total_len,
-            )
-        } else {
-            (free_heap, 0)
-        };
+        if self.loaned && total_len > capacity {
+            self.abort();
+            return Err(StatusCode::OutOfMemory);
+        }
+        let (available, additional) =
+            if !self.loaned && (total_len > capacity || capacity / 2 > total_len) {
+                self.buf = Vec::new();
+                (
+                    free_heap.map(|free| free.saturating_add(capacity)),
+                    total_len,
+                )
+            } else {
+                (free_heap, 0)
+            };
         if let Some(free) = available
             && additional.saturating_add(limits.min_free_heap_reserve) > free
         {
@@ -92,6 +113,19 @@ impl RxTransfer {
         self.token.clear();
         // Reservations are relative to length, which is now zero. Geometric
         // growth on a restarted transfer can exceed the negotiated heap budget.
+        // At the upper limit leave room for one last, partial wire chunk.
+        // This lets a slightly larger edit reuse the same contiguous slot.
+        // If only the exact length fits, still accept the original upload.
+        if self.buf.capacity() == 0
+            && limits.max_module_bytes - total_len < usize::from(limits.max_chunk_bytes)
+            && available.is_some_and(|free| {
+                free >= limits
+                    .max_module_bytes
+                    .saturating_add(limits.min_free_heap_reserve)
+            })
+        {
+            let _ = self.buf.try_reserve_exact(limits.max_module_bytes);
+        }
         if self.buf.try_reserve_exact(total_len).is_err()
             || self.token.try_reserve_exact(token.len()).is_err()
         {
@@ -145,7 +179,7 @@ impl RxTransfer {
         }
         self.active = false;
         // Keep the receive allocation when sharing the package with the VM.
-        let package = mirvm::ModuleBytes::from(core::mem::take(&mut self.buf));
+        let package = mirvm::ModuleBytes::from(self.return_loan());
         Ok((core::mem::take(&mut self.token), package))
     }
 }

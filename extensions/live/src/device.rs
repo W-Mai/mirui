@@ -188,9 +188,21 @@ where
         let backend = self.app.take().expect("mounted preview").backend;
         // Reserve the one large contiguous block before the new World's small
         // allocations can split it. Recheck the headroom after setup as well.
-        let status = host
-            .transfer
-            .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
+        let mut status =
+            host.transfer
+                .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
+        if status == StatusCode::OutOfMemory
+            && host.transfer.park(
+                msg.total_len as usize,
+                host.session.free_heap_opt(),
+                &host.limits,
+            )
+        {
+            status = host
+                .transfer
+                .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
+        }
+
         let mut app = (self.build)(host, backend);
         if let Some(theme) = theme {
             app.with_theme(theme);

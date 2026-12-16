@@ -17,7 +17,7 @@ use mirui::surface::Surface;
 use mirui::ui::despawn_subtree;
 use mirvm::{MirvmAppExt, Module, ModuleId, ModuleResourcesPlugin, VmRuntime};
 
-use self::checkpoint::Checkpoint;
+use self::checkpoint::{Checkpoint, ParkedPackage};
 use self::rx::RxTransfer;
 use self::stage::{mount_stage_shell, probe_module, scheduled_installs};
 use super::appearance::AppearanceService;
@@ -39,6 +39,7 @@ pub(crate) struct TransferService {
     active_module_id: Option<ModuleId>,
     active_target: Option<String>,
     suspended: Option<Checkpoint>,
+    parked: Option<ParkedPackage>,
     current_mirx: Option<mirvm::ModuleBytes>,
     reloads: u16,
 }
@@ -55,6 +56,7 @@ impl TransferService {
             active_module_id: None,
             active_target: None,
             suspended: None,
+            parked: None,
             current_mirx: None,
             reloads: 0,
         }
@@ -157,8 +159,48 @@ impl TransferService {
         true
     }
 
+    /// After dropping the preview, the heap can have ample free space but
+    /// no second module-sized hole. Only borrow an exclusively owned slot.
+    pub(super) fn park(&mut self, len: usize, free: Option<usize>, limits: &LiveLimits) -> bool {
+        let Some(mirvm::ModuleBytes::Buffer(bytes)) = self.current_mirx.as_mut() else {
+            return false;
+        };
+        let Some(buffer) = Rc::get_mut(bytes) else {
+            return false;
+        };
+        if buffer.capacity() < len
+            || free.is_some_and(|n| n < buffer.len().saturating_add(limits.min_free_heap_reserve))
+        {
+            return false;
+        }
+        let Some(parked) = ParkedPackage::save(buffer) else {
+            return false;
+        };
+        self.rx.lend(core::mem::take(buffer));
+        self.current_mirx = None;
+        self.parked = Some(parked);
+        true
+    }
+
     pub(super) fn needs_resume(&self) -> bool {
         self.suspended.is_some() && !self.rx.is_active()
+    }
+
+    fn unpark(&mut self) -> Result<(), String> {
+        if let Some(parked) = self.parked.take() {
+            let buffer = match self.current_mirx.take() {
+                Some(mirvm::ModuleBytes::Buffer(bytes)) => {
+                    Rc::try_unwrap(bytes).unwrap_or_default()
+                }
+                _ => self.rx.return_loan(),
+            };
+            self.current_mirx = parked.restore(buffer);
+            if self.current_mirx.is_none() {
+                self.suspended = None;
+                return Err(String::from("could not restore suspended package"));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn resume<B: Surface, F: RendererFactory<B>>(
@@ -167,6 +209,7 @@ impl TransferService {
         mirror: &mut MirrorService,
         report: &mut LivePollReport,
     ) -> Result<(), String> {
+        self.unpark()?;
         let token = self.active_token.clone();
         let target = self
             .active_target
@@ -320,6 +363,10 @@ impl TransferService {
             }
         };
 
+        if self.parked.is_some() {
+            // Retain the slot for rollback if the probe or initial mount rejects it.
+            self.current_mirx = Some(package.clone());
+        }
         let Some(runtime) = app.world.resource::<VmRuntime>() else {
             return send_err(tx, seq, free_heap, "VM runtime is unavailable");
         };
@@ -339,6 +386,7 @@ impl TransferService {
         let load_res = self.mount_or_reload(app, &token, &probed.target, first_mount);
         match load_res {
             Ok(mid) => {
+                self.parked = None;
                 // A suspended preview has no live tree to reuse. Release its
                 // package as soon as the candidate mounts, before drawing it.
                 if let Some(mirvm::ModuleBytes::Buffer(old)) = self.current_mirx.replace(package)
@@ -458,4 +506,53 @@ fn send_err<L: LiveLink>(tx: &mut DeviceTx<'_, L>, seq: u16, free_heap: u32, msg
             msg,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::crc32;
+
+    #[test]
+    fn fragmented_heap_can_rollback_in_the_original_allocation() {
+        let limits = LiveLimits::mcu_256k();
+        let len = limits.max_module_bytes - 44;
+        let free = Some(limits.max_module_bytes + limits.min_free_heap_reserve);
+        let mut service = TransferService::new();
+        let source = (0..len).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+        let msg = ModuleBegin {
+            total_len: len as u32,
+            crc32: crc32(&source),
+            token: "watch",
+        };
+        assert_eq!(service.begin(msg, &limits, free, 0), StatusCode::Ok);
+        service.rx.write_chunk(0, &source, 0).unwrap();
+        let (_, package) = service.rx.verify_and_take().unwrap();
+        let ptr = package.as_slice().as_ptr();
+        service.current_mirx = Some(package.clone());
+        // Borrowing is forbidden until every VM and asset reference is gone.
+        assert!(!service.park(len, free, &limits));
+        drop(package);
+        assert!(!service.park(len, Some(len + limits.min_free_heap_reserve - 1), &limits));
+        for reason in ["abort", "crc", "invalid"] {
+            assert!(service.park(limits.max_module_bytes, free, &limits));
+            let edit = b"rejected";
+            let next = ModuleBegin {
+                total_len: edit.len() as u32,
+                crc32: crc32(edit) ^ u32::from(reason == "crc"),
+                ..msg
+            };
+            assert_eq!(service.begin(next, &limits, free, 1), StatusCode::Ok);
+            service.rx.write_chunk(0, edit, 1).unwrap();
+            match reason {
+                "abort" => service.abort_upload(),
+                "crc" => assert_eq!(service.rx.verify_and_take(), Err(StatusCode::CrcMismatch)),
+                _ => service.current_mirx = Some(service.rx.verify_and_take().unwrap().1),
+            }
+            service.unpark().unwrap();
+            let restored = service.current_mirx.as_ref().unwrap().as_slice();
+            assert_eq!(restored.as_ptr(), ptr);
+            assert_eq!(restored, source);
+        }
+    }
 }
