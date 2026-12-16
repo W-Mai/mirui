@@ -377,9 +377,12 @@ pub(crate) struct CallRecord {
 
 #[inline]
 fn returns_borrow(slots: &[Val]) -> bool {
-    slots
-        .iter()
-        .any(|&v| matches!(v.as_reference(), Some((RefRegion::Borrow, _, _))))
+    slots.iter().any(|&v| {
+        matches!(
+            v.as_reference(),
+            Some((RefRegion::Borrow | RefRegion::Slice, _, _))
+        )
+    })
 }
 
 /// Run a function to completion. Bytecode calls inside it run in the same
@@ -4037,7 +4040,34 @@ pub(crate) fn ref_read(
             rt.borrow_arena
                 .get(at)
                 .filter(|(owner, _)| *owner == module_id)
-                .map(|(_, val)| *val)
+                .and_then(|(_, source)| match source {
+                    crate::runtime::BorrowSource::Owned(value) => Some(*value),
+                    _ => None,
+                })
+        }
+        RefRegion::LiteralBytes => {
+            let byte = view.get_str(key)?.as_bytes().get(at as usize)?;
+            Some(Val::u32(u32::from(*byte)))
+        }
+        RefRegion::Slice => {
+            use crate::runtime::BorrowSource;
+            let (owner, source) = rt.borrow_arena.get(usize::from(key))?;
+            if *owner != module_id {
+                return None;
+            }
+            match source {
+                BorrowSource::Owned(_) => None,
+                BorrowSource::Bytes { slot, generation } => {
+                    let text = rt.string_slots.get(*slot as usize)?.as_ref()?;
+                    if text.generation != *generation || text.owner_module != module_id {
+                        return None;
+                    }
+                    text.buf
+                        .as_bytes()
+                        .get(at as usize)
+                        .map(|&b| Val::u32(u32::from(b)))
+                }
+            }
         }
     }
 }
@@ -4090,7 +4120,7 @@ pub(crate) fn ref_write(
                 .filter(|slot| slot.owner_module == Some(module_id))
                 .is_some_and(|slot| slot.store(field, value).is_ok())
         }
-        RefRegion::Const | RefRegion::Borrow => false,
+        RefRegion::Const | RefRegion::Borrow | RefRegion::LiteralBytes | RefRegion::Slice => false,
     }
 }
 
@@ -4322,14 +4352,19 @@ impl crate::native::NativeVm for VmBridge<'_> {
             .len()
             .checked_add(slots.len())
             .ok_or(Trap::HeapBudget)?;
-        if next_slots.saturating_mul(core::mem::size_of::<Val>()) > budget {
+        if next_slots
+            .saturating_mul(core::mem::size_of::<(ModuleId, crate::runtime::BorrowSource)>())
+            > budget
+        {
             return Err(Trap::HeapBudget);
         }
         let start = u32::try_from(self.rt.borrow_arena.len()).map_err(|_| Trap::HeapBudget)?;
         for &value in slots {
             note_string_moved(self.rt, value);
             self.rt.native_handles.keep_created(value);
-            self.rt.borrow_arena.push((self.module, value));
+            self.rt
+                .borrow_arena
+                .push((self.module, crate::runtime::BorrowSource::Owned(value)));
         }
         Ok(Val::reference(RefRegion::Borrow, 0, start))
     }
@@ -4770,4 +4805,38 @@ pub(crate) fn apply_val_to_prop(
     };
     apply_prop(world, entity, prop_id, dyn_val)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod borrowed_slice_tests {
+    use super::*;
+    use crate::format::{ModuleBuilder, verify_module_unchecked_slice};
+
+    #[test]
+    fn byte_slice_checks_bounds_owner_and_recycled_string_slots() {
+        let mut rt = VmRuntime::new();
+        let module = ModuleId(0);
+        let mut builder = ModuleBuilder::new();
+        let literal = builder.add_str("α");
+        let bytes = builder.encode();
+        let view = verify_module_unchecked_slice(&bytes);
+        let slot = rt.alloc_string_slot(module, "α").unwrap();
+        let dynamic = rt.borrow_bytes(module, slot).unwrap();
+        assert_eq!(rt.borrow_bytes(module, slot).unwrap(), dynamic);
+        assert_eq!(rt.borrow_arena.len(), 1);
+        for reference in [Val::reference(RefRegion::LiteralBytes, literal, 0), dynamic] {
+            assert_eq!(
+                ref_read(&rt, view, module, 0, reference, 1),
+                Some(Val::u32(0xb1))
+            );
+            assert_eq!(ref_read(&rt, view, module, 0, reference, 2), None);
+            assert!(!ref_write(&mut rt, module, 0, 0, reference, 0, Val::u32(1)));
+        }
+        assert_eq!(ref_read(&rt, view, ModuleId(1), 0, dynamic, 0), None);
+        rt.drop_value(module, Val::string_slot(slot));
+        assert_eq!(rt.alloc_string_slot(module, "new").unwrap(), slot);
+        assert_eq!(ref_read(&rt, view, module, 0, dynamic, 0), None);
+        rt.close_borrow_arena(0);
+        assert_eq!(rt.read_string_slot(slot), Some("new"));
+    }
 }

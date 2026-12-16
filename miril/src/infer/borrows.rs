@@ -309,6 +309,11 @@ impl Checker<'_, '_> {
     /// what the local it is reached through borrows.
     fn place_loans(&self, e: &Expr, mutable: bool, span: Span, st: &State) -> Loans {
         let Some((local, path)) = place_path(e) else {
+            // A reborrow through a temporary reference (e.g. String -> &str)
+            // carries the reference's loans, even when the pointee is unsized.
+            if let ExprKind::Deref(reference) = &e.kind {
+                return self.value_loans(reference, st);
+            }
             return self.value_loans(e, st);
         };
         let mut out = self.loans_of(local, st);
@@ -367,9 +372,10 @@ impl Checker<'_, '_> {
             | ExprKind::Array(xs)
             | ExprKind::VecLit(xs) => union(&mut xs.iter()),
             ExprKind::LangVariant { value, .. } => union(&mut value.as_deref().into_iter()),
-            ExprKind::Unsize(x) | ExprKind::Cast(x) | ExprKind::Repeat(x, _) => {
-                self.value_loans(x, st)
-            }
+            ExprKind::SubSlice { base: x, .. }
+            | ExprKind::Unsize(x)
+            | ExprKind::Cast(x)
+            | ExprKind::Repeat(x, _) => self.value_loans(x, st),
             _ => Loans::new(),
         }
     }

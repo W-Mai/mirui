@@ -93,6 +93,10 @@ pub enum RefRegion {
     Heap = 3,
     /// Scoped runtime borrow arena for native `&T` return values (read-only).
     Borrow = 4,
+    /// UTF-8 bytes of a module literal; the key is its string index.
+    LiteralBytes = 5,
+    /// Read-only slice backed by a scoped owner, indexed by the key.
+    Slice = 6,
 }
 
 impl RefRegion {
@@ -103,6 +107,8 @@ impl RefRegion {
             2 => Some(Self::Model),
             3 => Some(Self::Heap),
             4 => Some(Self::Borrow),
+            5 => Some(Self::LiteralBytes),
+            6 => Some(Self::Slice),
             _ => None,
         }
     }

@@ -581,6 +581,19 @@ impl<'a> LangCx<'a> {
 
 // ---------------------------------------------------------------- strings
 
+fn s_as_bytes(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let owner = cx.deref(at(a, 0)?)?;
+    let len = cx.str(owner)?.len();
+    let reference = if owner.tag == ValTag::ConstStr as u8 {
+        Val::reference(crate::val::RefRegion::LiteralBytes, owner.flags, 0)
+    } else {
+        let slot = owner.as_string_slot().map_err(|_| BAD)?;
+        cx.rt.borrow_bytes(cx.module, slot)?
+    };
+    put(o, 0, reference)?;
+    put_usize(o, 1, len)
+}
+
 fn s_len(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     put_usize(o, 0, cx.str(at(a, 0)?)?.len())
 }
@@ -2042,6 +2055,7 @@ const TABLE: &[(&str, Thunk)] = &[
     ("str::__next_char", s_next_char),
     ("str::__prev_char", s_prev_char),
     ("str::__slice", s_slice),
+    ("str::as_bytes", s_as_bytes),
     ("str::contains", s_contains),
     ("str::ends_with", s_ends_with),
     ("str::eq", s_eq),

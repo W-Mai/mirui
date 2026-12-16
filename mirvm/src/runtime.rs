@@ -530,6 +530,7 @@ const DEFAULT_STRING_SLOT_CAP: usize = 64;
 pub(crate) const HEAP_SCOPE_BIT: u32 = 1 << 31;
 
 pub(crate) struct DynamicStringSlot {
+    pub(crate) generation: u32,
     pub(crate) buf: String,
     pub(crate) owner_module: ModuleId,
 }
@@ -921,6 +922,13 @@ pub(crate) fn intern_static_slice<T: PartialEq + Send + Sync + 'static>(
     })
 }
 
+/// The owner of a scoped native result. A slice costs one descriptor regardless
+/// of its length; a dynamic string slot must still be the same allocation.
+pub(crate) enum BorrowSource {
+    Owned(Val),
+    Bytes { slot: u32, generation: u32 },
+}
+
 #[derive(Default)]
 struct ConstStatics {
     /// Sparse by declaration, shared across mounts, discarded on reload.
@@ -1008,6 +1016,7 @@ pub struct VmRuntime {
     pub(crate) placeholder_host: Rc<dyn mirui::core::model::ErasedModelHost>,
     /// The item slots a list operation dropped, reused between operations.
     pub(crate) dropped_items: Vec<ModelSlotId>,
+    string_generation: u32,
     pub(crate) string_slots: Vec<Option<DynamicStringSlot>>,
     free_string_slots: Vec<u32>,
     /// Buffers of freed string slots, reused by the next ones so that a
@@ -1054,7 +1063,7 @@ pub struct VmRuntime {
     pub(crate) heap: crate::heap::Heap,
     /// Scoped borrow arena for native `&T` return values (`RefRegion::Borrow`);
     /// truncated by call-frame watermarks while retaining capacity for zero-alloc reuse.
-    pub(crate) borrow_arena: Vec<(ModuleId, Val)>,
+    pub(crate) borrow_arena: Vec<(ModuleId, BorrowSource)>,
     pub(crate) last_trap: Option<crate::error::TrapInfo>,
     /// Reusable buffer for copying a string between slots.
     pub(crate) string_tmp: String,
@@ -1584,6 +1593,7 @@ impl VmRuntime {
             open_roots: Vec::new(),
             placeholder_host: Rc::new(crate::model::DynPublish::default()),
             dropped_items: Vec::new(),
+            string_generation: 0,
             string_slots: Vec::new(),
             free_string_slots: Vec::new(),
             string_bufs: Vec::new(),
@@ -2272,7 +2282,12 @@ impl VmRuntime {
         let mut buf = self.string_bufs.pop().unwrap_or_default();
         buf.reserve(initial.len().max(DEFAULT_STRING_SLOT_CAP));
         buf.push_str(initial);
-        let entry = DynamicStringSlot { buf, owner_module };
+        self.string_generation = self.string_generation.wrapping_add(1);
+        let entry = DynamicStringSlot {
+            buf,
+            owner_module,
+            generation: self.string_generation,
+        };
         if let Some(id) = self.free_string_slots.pop() {
             self.string_slots[id as usize] = Some(entry);
             if !self.static_string_slots.is_empty() {
@@ -2904,12 +2919,46 @@ impl VmRuntime {
         self.registry.natives().required_caps(link)
     }
 
-    /// A value moved out of its creating frame stops being released with it.
+    pub(crate) fn borrow_bytes(&mut self, owner: ModuleId, slot: u32) -> Result<Val, TrapCode> {
+        let generation = self
+            .string_slots
+            .get(slot as usize)
+            .and_then(Option::as_ref)
+            .filter(|s| s.owner_module == owner)
+            .ok_or(TrapCode::BadReference)?
+            .generation;
+        // Repeated indexing in a loop needs only one descriptor per live owner.
+        if let Some(key) = self.borrow_arena.iter().rposition(|(module, source)| {
+            *module == owner && matches!(source, BorrowSource::Bytes { slot: s, generation: g } if *s == slot && *g == generation)
+        }) {
+            return Ok(Val::reference(crate::val::RefRegion::Slice, key as u16, 0));
+        }
+        self.borrow_slice(owner, BorrowSource::Bytes { slot, generation })
+    }
+
+    pub(crate) fn borrow_slice(
+        &mut self,
+        owner: ModuleId,
+        source: BorrowSource,
+    ) -> Result<Val, TrapCode> {
+        let key = u16::try_from(self.borrow_arena.len()).map_err(|_| TrapCode::HeapBudget)?;
+        if (usize::from(key) + 1) * core::mem::size_of::<(ModuleId, BorrowSource)>()
+            > self.vm_limits.heap_bytes as usize
+        {
+            return Err(TrapCode::HeapBudget);
+        }
+        self.borrow_arena
+            .try_reserve(1)
+            .map_err(|_| TrapCode::HeapBudget)?;
+        self.borrow_arena.push((owner, source));
+        Ok(Val::reference(crate::val::RefRegion::Slice, key, 0))
+    }
+
     /// Release any owned handles/strings/vectors pushed into the borrow arena at
     /// or above `base`, preserving buffer capacity for zero-allocation reuse.
     pub(crate) fn close_borrow_arena(&mut self, base: usize) {
         while self.borrow_arena.len() > base {
-            if let Some((module, val)) = self.borrow_arena.pop()
+            if let Some((module, BorrowSource::Owned(val))) = self.borrow_arena.pop()
                 && Self::needs_drop(val)
             {
                 self.drop_value(module, val);

@@ -647,15 +647,14 @@ impl FnCx<'_, '_> {
                         span,
                     ))
                 }
-                "as_bytes" => {
-                    self.error(
-                        codes::NO_METHOD,
-                        span,
-                        "`str::as_bytes` is not supported in dynamic modules; iterate with \
-                         `.bytes()` or index a byte with `.bytes().nth(i)`",
-                    );
-                    Some(err_expr(span))
-                }
+                "as_bytes" if want(0, self) => Some(mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("str::as_bytes".into()),
+                        args: vec![self.as_str_ref(recv)],
+                    },
+                    Ty::Ref(false, Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::U8))))),
+                    span,
+                )),
                 _ => None,
             },
             Ty::Bool => match name {
