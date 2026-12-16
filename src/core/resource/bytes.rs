@@ -97,6 +97,13 @@ impl SharedBytes {
         })
     }
 
+    /// Retain a parsed payload only if its address range lies within this view.
+    /// Equal content in an unrelated allocation is not sufficient.
+    pub fn subslice(&self, payload: &[u8]) -> Option<Self> {
+        let start = payload.as_ptr().addr().checked_sub(self.as_ptr().addr())?;
+        self.slice(start..start.checked_add(payload.len())?)
+    }
+
     /// Payload bytes kept in RAM by the backing allocation, counted once
     /// per owner. Mapped and static bytes need no additional payload buffer.
     pub fn buffer_bytes(&self) -> usize {
@@ -244,6 +251,20 @@ mod tests {
             SharedBytes::from_mapped(Source(info, None)),
             Err(AssetError::Unsupported)
         );
+    }
+
+    #[test]
+    fn parsed_subslices_are_confined_to_the_parent_view() {
+        let owner = SharedBytes::from(vec![3, 4, 5, 6]);
+        let parent = owner.slice(1..3).unwrap();
+        assert!(parent.subslice(&owner[..2]).is_none());
+        assert!(parent.subslice(&owner[2..]).is_none());
+        assert!(parent.subslice(&[4, 5]).is_none());
+        assert_eq!(
+            parent.subslice(&owner[2..3]).unwrap().as_ptr(),
+            owner[2..].as_ptr()
+        );
+        assert!(parent.subslice(&owner[3..3]).unwrap().is_empty());
     }
 
     #[test]

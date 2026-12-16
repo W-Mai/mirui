@@ -306,12 +306,12 @@ impl<T: ApiValue> ApiValue for alloc::vec::Vec<T> {
 }
 
 /// Shared owned bytes: crosses the boundary as a `Vec<u8>`.
-impl ApiType for alloc::rc::Rc<[u8]> {
+impl ApiType for crate::core::resource::SharedBytes {
     const TY: TyRef = <alloc::vec::Vec<u8> as ApiType>::TY;
     const SLOTS: usize = 1;
 }
 
-impl ApiValue for alloc::rc::Rc<[u8]> {
+impl ApiValue for crate::core::resource::SharedBytes {
     fn read<A: NativeAbi>(
         cx: &mut A::Cx<'_>,
         slots: &[A::Slot],
@@ -320,7 +320,7 @@ impl ApiValue for alloc::rc::Rc<[u8]> {
         A::get_vec::<u8>(cx, slots[0], base).map(Self::from)
     }
     fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
-        out[0] = A::put_vec::<u8>(cx, self.to_vec())?;
+        out[0] = A::put_vec::<u8>(cx, self.try_into_vec().unwrap_or_else(|view| view.to_vec()))?;
         Ok(())
     }
 }

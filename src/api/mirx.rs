@@ -2703,7 +2703,7 @@ mod tests {
         .expect("Font::map_char");
         assert_eq!(glyph_opt[0], Slot::U32(1)); // Some
 
-        // Decode mirui::render::font::Font::from_mirx_owned via Vec<u8> -> Rc<[u8]>.
+        // Decode mirui::render::font::Font::from_mirx_owned via Vec<u8> -> SharedBytes.
         let vec_slot = TestAbi::put_vec::<u8>(&mut cx, EMBEDDED.to_vec()).unwrap();
         let mut owned_font_res = [Slot::Empty; 2];
         mirui_thunks[find_method(mirui_desc, "Font", "from_mirx_owned")](

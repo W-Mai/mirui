@@ -774,7 +774,7 @@ fn namespace_without_calls_retains_its_asset_decoder_and_no_slots() {
     struct IconSet;
     impl mirui::api::ModuleAsset for IconSet {
         const KIND: &'static str = "test-icons";
-        fn decode(_: std::rc::Rc<[u8]>) -> Result<Self, String> {
+        fn decode(_: mirui::core::resource::SharedBytes) -> Result<Self, String> {
             Ok(Self)
         }
         fn install(_: &mut World, _: u32, _: &str, _: Self) {}
@@ -792,7 +792,7 @@ fn namespace_without_calls_retains_its_asset_decoder_and_no_slots() {
     let mut registry = mirvm::ModuleRegistry::from_profile(profile);
     let decoder = registry.find_asset_vtable("test-icons").unwrap();
     assert!(
-        (decoder.decode)(std::rc::Rc::from([]))
+        (decoder.decode)(mirui::core::resource::SharedBytes::from_static(&[]))
             .unwrap()
             .is::<IconSet>()
     );

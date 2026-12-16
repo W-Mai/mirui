@@ -66,7 +66,7 @@ pub trait ModuleAsset: Sized + 'static {
     const KIND: &'static str;
 
     /// Decode and validate raw asset bytes during bundle preflight before mutating `World`.
-    fn decode(bytes: alloc::rc::Rc<[u8]>) -> Result<Self, alloc::string::String>;
+    fn decode(bytes: crate::core::resource::SharedBytes) -> Result<Self, alloc::string::String>;
 
     /// Install a preflight-decoded asset into `world` scoped to `module_id` and `name`.
     fn install(world: &mut crate::ecs::World, module_id: u32, name: &str, asset: Self);
@@ -80,7 +80,7 @@ pub type DecodedModuleAsset = alloc::boxed::Box<dyn core::any::Any>;
 
 /// Function pointer decoding a bundled extension asset during module preflight.
 pub type ModuleAssetDecodeFn =
-    fn(alloc::rc::Rc<[u8]>) -> Result<DecodedModuleAsset, alloc::string::String>;
+    fn(crate::core::resource::SharedBytes) -> Result<DecodedModuleAsset, alloc::string::String>;
 
 /// Type-erased registration entry for a [`ModuleAsset`] (zero heap allocation).
 #[derive(Clone, Copy)]
@@ -94,7 +94,7 @@ pub struct ModuleAssetVtable {
 /// Construct a static [`ModuleAssetVtable`] for `A`.
 pub const fn module_asset_vtable<A: ModuleAsset>() -> ModuleAssetVtable {
     fn decode<A: ModuleAsset>(
-        bytes: alloc::rc::Rc<[u8]>,
+        bytes: crate::core::resource::SharedBytes,
     ) -> Result<alloc::boxed::Box<dyn core::any::Any>, alloc::string::String> {
         A::decode(bytes)
             .map(|asset| alloc::boxed::Box::new(asset) as alloc::boxed::Box<dyn core::any::Any>)

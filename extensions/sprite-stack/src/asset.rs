@@ -8,25 +8,11 @@ use core::ops::Range;
 use crate::format::lod::{LodError, StackLods};
 use crate::format::{CHUNK_TYPE as STACK_CHUNK_TYPE, StackDescriptor, StackError};
 use mirui::core::cache::Handle;
+use mirui::core::resource::SharedBytes;
 use mirui::render::RenderError;
 use mirui::render::texture::{
     AlignedBytes, ColorFormat, MirxLoadError, MirxTextureOptions, Texture,
 };
-
-enum AssetBytes {
-    Static(&'static [u8]),
-    Owned(Rc<[u8]>),
-}
-
-impl AssetBytes {
-    #[inline]
-    fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Static(bytes) => bytes,
-            Self::Owned(bytes) => bytes,
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 struct LevelsMeta {
@@ -50,11 +36,11 @@ fn slice_range(base: &[u8], sub: &[u8]) -> Range<usize> {
 ///
 /// Static assets opened via [`Self::from_mirx`] borrow their RAW image samples
 /// and placement records with zero copies. Dynamic assets opened via
-/// [`Self::from_mirx_owned`] retain an owned `Rc<[u8]>` so hot-reloaded or
+/// [`Self::from_mirx_owned`] retain a `SharedBytes` view so hot-reloaded or
 /// unloaded modules release their memory cleanly without `unsafe`.
 #[mirui::native(opaque(ty_only))]
 pub struct SpriteStackAsset {
-    bytes: AssetBytes,
+    bytes: SharedBytes,
     atlas: Texture<'static>,
     atlas_extent: (u32, u32),
     descriptor_range: Range<usize>,
@@ -133,7 +119,7 @@ impl SpriteStackReaderExt for mirx::Reader<'static> {
         let atlas_extent = (image.surface().width(), image.surface().height());
         let atlas = Texture::from_mirx_image(image, options).map_err(SpriteStackError::Atlas)?;
         SpriteStackAsset::from_atlas(
-            AssetBytes::Static(source),
+            SharedBytes::from_static(source),
             atlas,
             atlas_extent,
             descriptor_range,
@@ -160,18 +146,18 @@ impl SpriteStackAsset {
 
     /// Opens a MIRX sprite from owned runtime bytes (used by self-contained dynamic `.mirx`
     /// modules so hot-reloading and unloading release memory cleanly).
-    pub fn from_mirx_owned(bytes: impl Into<Rc<[u8]>>) -> Result<Self, SpriteStackError> {
+    pub fn from_mirx_owned(bytes: impl Into<SharedBytes>) -> Result<Self, SpriteStackError> {
         Self::from_mirx_owned_with(bytes, MirxTextureOptions::new())
     }
 
     /// Opens a MIRX sprite from owned runtime bytes with explicit texture decoder limits.
     pub fn from_mirx_owned_with(
-        bytes: impl Into<Rc<[u8]>>,
+        bytes: impl Into<SharedBytes>,
         options: MirxTextureOptions,
     ) -> Result<Self, SpriteStackError> {
-        let rc: Rc<[u8]> = bytes.into();
+        let bytes: SharedBytes = bytes.into();
         let (atlas, atlas_extent, descriptor_range, levels_meta) = {
-            let source: &[u8] = &rc;
+            let source: &[u8] = &bytes;
             let reader = mirx::Reader::open(source)
                 .map_err(|err| SpriteStackError::Placement(StackError::Container(err)))?;
             let (descriptor, image) = StackDescriptor::from_reader_with_atlas(&reader)
@@ -202,17 +188,11 @@ impl SpriteStackAsset {
             let atlas = decode_owned_atlas(image, options).map_err(SpriteStackError::Atlas)?;
             (atlas, atlas_extent, descriptor_range, levels_meta)
         };
-        Self::from_atlas(
-            AssetBytes::Owned(rc),
-            atlas,
-            atlas_extent,
-            descriptor_range,
-            levels_meta,
-        )
+        Self::from_atlas(bytes, atlas, atlas_extent, descriptor_range, levels_meta)
     }
 
     fn from_atlas(
-        bytes: AssetBytes,
+        bytes: SharedBytes,
         atlas: Texture<'static>,
         atlas_extent: (u32, u32),
         descriptor_range: Range<usize>,
@@ -487,7 +467,7 @@ impl SpriteStackAssets {
 impl mirui::api::ModuleAsset for SpriteStackAsset {
     const KIND: &'static str = "sprite-stack";
 
-    fn decode(bytes: Rc<[u8]>) -> Result<Self, String> {
+    fn decode(bytes: SharedBytes) -> Result<Self, String> {
         Self::from_mirx_owned(bytes).map_err(|err| format!("{err}"))
     }
 

@@ -887,3 +887,41 @@ fn indexed_color_images_enforce_per_image_and_cumulative_rgba_budgets() {
         Err(VmError::AssetLoadFailed)
     ));
 }
+
+#[test]
+fn retained_font_pins_only_its_original_package_until_the_last_handle_drops() {
+    fn revision(size: u16) -> (Module, std::rc::Weak<[u8]>) {
+        let font = include_bytes!("../../src/render/font/assets/default.mirx");
+        let bytes: Rc<[u8]> = ModulePackage::new(minimal_mrvm("font_owner"))
+            .with_font("body", size, BundleFont::from_mirx(font).unwrap())
+            .encode_mirx()
+            .unwrap()
+            .into();
+        let weak = Rc::downgrade(&bytes);
+        (Module::from_mirx(bytes).unwrap(), weak)
+    }
+
+    let mut app = App::headless(120, 80);
+    let (first, old) = revision(10);
+    let id = VmRuntime::instantiate_module(&mut app.world, &first).unwrap();
+    drop(first);
+    let font = app.world.resource::<FontManager>().unwrap().resolve("body");
+    assert_eq!(font.size, 10);
+    let (second, current) = revision(16);
+    VmRuntime::reload_module(&mut app.world, id, &second).unwrap();
+    drop(second);
+    assert_eq!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resolve("body")
+            .size,
+        16
+    );
+    assert!(old.upgrade().is_some());
+    assert!(VmRuntime::unload(&mut app.world, id));
+    assert!(current.upgrade().is_none());
+    assert!(font.raster(font.map_char('A').unwrap(), 10).is_some());
+    drop(font);
+    assert!(old.upgrade().is_none());
+}

@@ -3821,7 +3821,7 @@ impl VmRuntime {
         let view = module.verified_view(&self.limits)?;
         // Pre-decode all bundle assets BEFORE mutating any runtime or world state.
         let decoded_assets = if module.is_container() {
-            decode_bundle_assets(view, module.raw_bytes(), &self.registry)?
+            decode_bundle_assets(view, &module, &self.registry)?
         } else {
             Vec::new()
         };
@@ -4090,7 +4090,7 @@ impl VmRuntime {
 
         // 3. Pre-decode all bundle assets BEFORE mutating any world manager or live UI.
         let decoded_assets = if new_module.is_container() {
-            decode_bundle_assets(new_view, new_module.raw_bytes(), &self.registry)?
+            decode_bundle_assets(new_view, &new_module, &self.registry)?
         } else {
             Vec::new()
         };
@@ -6738,14 +6738,14 @@ pub const MAX_BUNDLED_TOTAL_EXT_ASSET_BYTES: usize = 1024 * 1024;
 /// ensuring atomic failure without corrupting existing fonts, textures, or i18n layers.
 fn decode_bundle_assets(
     view: ModuleView<'_>,
-    container: &[u8],
+    module: &Module,
     registry: &ModuleRegistry,
 ) -> Result<Vec<DecodedBundleAsset>, VmError> {
     let count = view.bundle_asset_count();
     if count == 0 {
         return Ok(Vec::new());
     }
-    let reader = mirx::Reader::open(container).map_err(|_| VmError::Container)?;
+    let reader = mirx::Reader::open(module.raw_bytes()).map_err(|_| VmError::Container)?;
     let mut decoded = Vec::with_capacity(usize::from(count));
     let mut cumulative_image_bytes: usize = 0;
     let mut cumulative_ext_bytes: usize = 0;
@@ -6764,11 +6764,10 @@ fn decode_bundle_assets(
         match entry.kind {
             BundleAssetKind::Font => {
                 let size = entry.size_hint.max(8);
-                let payload_rc: Rc<[u8]> = Rc::from(chunk.payload());
                 let font = Font::from_mirx_payload_owned(
                     String::from(name),
                     size,
-                    payload_rc,
+                    module.payload(chunk.payload())?,
                     &mirx::reader::PayloadLimits::EMBEDDED,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
@@ -6862,8 +6861,8 @@ fn decode_bundle_assets(
                     MAX_BUNDLED_EXT_ASSET_BYTES,
                     MAX_BUNDLED_TOTAL_EXT_ASSET_BYTES,
                 )?;
-                let value =
-                    (vtable.decode)(Rc::from(payload)).map_err(|_| VmError::AssetLoadFailed)?;
+                let value = (vtable.decode)(module.payload(payload)?)
+                    .map_err(|_| VmError::AssetLoadFailed)?;
                 decoded.push(DecodedBundleAsset::Ext {
                     kind: String::from(ext_kind),
                     name: String::from(name),

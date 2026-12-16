@@ -339,6 +339,13 @@ impl Module {
         self.package.as_ref().map_or(&[], |p| p.bytes.as_slice())
     }
 
+    pub(crate) fn payload(&self, bytes: &[u8]) -> Result<SharedBytes, VmError> {
+        self.package
+            .as_ref()
+            .and_then(|p| p.bytes.subslice(bytes))
+            .ok_or(VmError::Container)
+    }
+
     pub fn mrvm_slice(&self) -> &[u8] {
         self.package
             .as_ref()

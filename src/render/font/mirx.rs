@@ -1,5 +1,6 @@
 //! One-face MIRX font provider with shared placement and representation-specific geometry.
 
+use crate::core::resource::SharedBytes;
 use alloc::{borrow::Cow, rc::Rc};
 use core::cell::Cell;
 
@@ -372,9 +373,7 @@ impl FontProvider for MirxFontProvider {
 #[derive(Clone, Debug)]
 pub struct OwnedMirxFontProvider {
     id: FontFaceId,
-    bytes: Rc<[u8]>,
-    payload_offset: usize,
-    payload_len: usize,
+    bytes: SharedBytes,
     index: mirx::font::FontViewIndex,
     selected: Cell<Option<(u16, usize)>>,
 }
@@ -384,11 +383,11 @@ impl OwnedMirxFontProvider {
     /// Opens exactly one raw FONT face from owned MIRX container bytes.
     #[native(no_panic = "chunk is pre-filtered to ChunkType::FONT")]
     pub fn from_mirx(
-        bytes: impl Into<Rc<[u8]>>,
+        bytes: impl Into<SharedBytes>,
         limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
-        let bytes: Rc<[u8]> = bytes.into();
-        let (payload_offset, payload_len, index) = {
+        let bytes: SharedBytes = bytes.into();
+        let (payload, index) = {
             let reader = mirx::Reader::open(&bytes).map_err(|_| MirxFontError::Container)?;
             let mut faces = reader
                 .chunks()
@@ -403,16 +402,15 @@ impl OwnedMirxFontProvider {
                 .expect("FONT filter");
             face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
             ensure_raw_glyphs(face)?;
-            let payload = chunk.payload();
-            let payload_offset = payload.as_ptr() as usize - bytes.as_ptr() as usize;
-            (payload_offset, payload.len(), face.index())
+            let payload = bytes
+                .subslice(chunk.payload())
+                .ok_or(MirxFontError::Container)?;
+            (payload, face.index())
         };
         let id = face_id(&bytes);
         Ok(Self {
             id,
-            bytes,
-            payload_offset,
-            payload_len,
+            bytes: payload,
             index,
             selected: Cell::new(None),
         })
@@ -420,10 +418,10 @@ impl OwnedMirxFontProvider {
 
     /// Opens one standalone raw FONT payload from owned bytes.
     pub fn from_payload(
-        payload: impl Into<Rc<[u8]>>,
+        payload: impl Into<SharedBytes>,
         limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
-        let bytes: Rc<[u8]> = payload.into();
+        let bytes: SharedBytes = payload.into();
         let index = {
             let face = FontView::open(&bytes, limits).map_err(MirxFontError::InvalidFace)?;
             face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
@@ -431,12 +429,9 @@ impl OwnedMirxFontProvider {
             face.index()
         };
         let id = face_id(&bytes);
-        let payload_len = bytes.len();
         Ok(Self {
             id,
             bytes,
-            payload_offset: 0,
-            payload_len,
             index,
             selected: Cell::new(None),
         })
@@ -444,9 +439,8 @@ impl OwnedMirxFontProvider {
 
     #[native(skip)]
     pub fn view(&self) -> FontView<'_> {
-        let payload = &self.bytes[self.payload_offset..self.payload_offset + self.payload_len];
         self.index
-            .reopen(payload)
+            .reopen(&self.bytes)
             .expect("owned MIRX font payload is validated on construction")
     }
 
@@ -521,7 +515,7 @@ impl FontProvider for OwnedMirxFontProvider {
     }
 
     fn memory_bytes(&self) -> usize {
-        self.bytes.len()
+        self.bytes.buffer_bytes()
     }
 }
 
@@ -751,7 +745,7 @@ impl Font {
     pub fn from_mirx_owned(
         family: impl Into<Cow<'static, str>>,
         size: u16,
-        bytes: impl Into<Rc<[u8]>>,
+        bytes: impl Into<SharedBytes>,
         limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         if size == 0 {
@@ -772,7 +766,7 @@ impl Font {
     pub fn from_mirx_payload_owned(
         family: impl Into<Cow<'static, str>>,
         size: u16,
-        payload: impl Into<Rc<[u8]>>,
+        payload: impl Into<SharedBytes>,
         limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         if size == 0 {
