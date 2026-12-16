@@ -777,8 +777,8 @@ fn namespace_without_calls_retains_its_asset_decoder_and_no_slots() {
         fn decode(_: mirui::core::resource::SharedBytes) -> Result<Self, String> {
             Ok(Self)
         }
-        fn install(_: &mut World, _: u32, _: &str, _: Self) {}
-        fn unload(_: &mut World, _: u32, _: &str) {}
+        fn install(_: &mut World, _: mirui::api::ModuleAssetId, _: &str, _: Self) {}
+        fn unload(_: &mut World, _: mirui::api::ModuleAssetId, _: &str) {}
     }
     mirui::native_manifest! {
         Icons;

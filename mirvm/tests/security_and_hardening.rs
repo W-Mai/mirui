@@ -1344,3 +1344,66 @@ fn verifier_checks_native_layout_props() {
         );
     }
 }
+
+#[test]
+fn failed_remount_restores_same_name_asset_and_releases_the_candidate() {
+    use mirui::render::font::FontManager;
+    use mirvm::BundleFont;
+    use std::rc::{Rc, Weak};
+    fn package(size: u16, trap: bool) -> (Module, Weak<[u8]>) {
+        let mut b = ModuleBuilder::new()
+            .with_module_name("layer")
+            .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::HOST_WRITE));
+        let text = mirui_spawn_fn(&mut b, "Text");
+        let bp = b.add_blueprint(vec![
+            BlueprintOp::SpawnNative { fn_idx: text },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]);
+        let body = if trap {
+            vec![Inst::new(Op::Trap, 0, 12)]
+        } else {
+            vec![
+                Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::MountBlueprint, 0, bp),
+                Inst::op(Op::ReturnVal),
+            ]
+        };
+        let entry = b.add_function("view", FunctionFlags::COMPOSE, 1, 1, 4, body);
+        b.add_export(ExportKind::Compose, "view", entry, 0);
+        let font = include_bytes!("../../src/render/font/assets/default.mirx");
+        let data: Rc<[u8]> = ModulePackage::new(b.encode())
+            .with_font("menu", size, BundleFont::from_mirx(font).unwrap())
+            .encode_mirx()
+            .unwrap()
+            .into();
+        let weak = Rc::downgrade(&data);
+        (Module::from_mirx(data).unwrap(), weak)
+    }
+
+    let mut app = App::headless(80, 80);
+    let root = app.spawn_root().id();
+    let (first, _) = package(10, false);
+    let id = VmRuntime::instantiate_module(&mut app.world, &first).unwrap();
+    VmRuntime::mount(&mut app.world, root, id, "view", &[]).unwrap();
+    let original = app.world.resource::<FontManager>().unwrap().resolve("menu");
+    assert_eq!(original.size, 10);
+    let (bad, weak) = package(18, true);
+    assert!(VmRuntime::reload_module(&mut app.world, id, &bad).is_err());
+    drop(bad);
+    assert!(
+        weak.upgrade().is_none(),
+        "a failed replacement retained its binary"
+    );
+    assert!(original.ptr_eq(&app.world.resource::<FontManager>().unwrap().resolve("menu")));
+    let (next, _) = package(12, false);
+    VmRuntime::reload_module(&mut app.world, id, &next).unwrap();
+    assert_eq!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resolve("menu")
+            .size,
+        12
+    );
+}

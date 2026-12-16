@@ -58,6 +58,14 @@ pub use route::{
     ApiEventHost, ApiEventOptions, ApiEventSource, ApiRoute, bind_event as __bind_event,
 };
 
+/// Identifies one installed extension asset. Versions of the same module can
+/// coexist during reload. Retiring one must leave every other version intact.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ModuleAssetId {
+    pub module_id: u32,
+    pub revision: u64,
+}
+
 /// Extension asset type that can be co-packaged inside a self-contained `.mirx`
 /// dynamic module (`BundleAssetKind::Ext`) and loaded/unloaded atomically by `mirvm`.
 pub trait ModuleAsset: Sized + 'static {
@@ -68,11 +76,11 @@ pub trait ModuleAsset: Sized + 'static {
     /// Decode and validate raw asset bytes during bundle preflight before mutating `World`.
     fn decode(bytes: crate::core::resource::SharedBytes) -> Result<Self, alloc::string::String>;
 
-    /// Install a preflight-decoded asset into `world` scoped to `module_id` and `name`.
-    fn install(world: &mut crate::ecs::World, module_id: u32, name: &str, asset: Self);
+    /// Install a preflight-decoded asset into `world` scoped to the exact installation.
+    fn install(world: &mut crate::ecs::World, id: ModuleAssetId, name: &str, asset: Self);
 
-    /// Unload a previously installed asset scoped to `module_id` and `name`.
-    fn unload(world: &mut crate::ecs::World, module_id: u32, name: &str);
+    /// Unload a previously installed asset by its installation identity.
+    fn unload(world: &mut crate::ecs::World, id: ModuleAssetId, name: &str);
 }
 
 /// Type-erased decoded [`ModuleAsset`] value passed from preflight to `install`.
@@ -87,8 +95,8 @@ pub type ModuleAssetDecodeFn =
 pub struct ModuleAssetVtable {
     pub kind: &'static str,
     pub decode: ModuleAssetDecodeFn,
-    pub install: fn(&mut crate::ecs::World, u32, &str, DecodedModuleAsset),
-    pub unload: fn(&mut crate::ecs::World, u32, &str),
+    pub install: fn(&mut crate::ecs::World, ModuleAssetId, &str, DecodedModuleAsset),
+    pub unload: fn(&mut crate::ecs::World, ModuleAssetId, &str),
 }
 
 /// Construct a static [`ModuleAssetVtable`] for `A`.
@@ -101,16 +109,16 @@ pub const fn module_asset_vtable<A: ModuleAsset>() -> ModuleAssetVtable {
     }
     fn install<A: ModuleAsset>(
         world: &mut crate::ecs::World,
-        module_id: u32,
+        id: ModuleAssetId,
         name: &str,
         asset: alloc::boxed::Box<dyn core::any::Any>,
     ) {
         if let Ok(asset) = asset.downcast::<A>() {
-            A::install(world, module_id, name, *asset);
+            A::install(world, id, name, *asset);
         }
     }
-    fn unload<A: ModuleAsset>(world: &mut crate::ecs::World, module_id: u32, name: &str) {
-        A::unload(world, module_id, name);
+    fn unload<A: ModuleAsset>(world: &mut crate::ecs::World, id: ModuleAssetId, name: &str) {
+        A::unload(world, id, name);
     }
     ModuleAssetVtable {
         kind: A::KIND,

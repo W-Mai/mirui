@@ -15,9 +15,9 @@ use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale, TranslationLayerId};
 use mirui::core::model::DynModel;
 use mirui::core::reactive::{BindingRole, effect_with_role, effect_with_widget, without_tracking};
-use mirui::core::resource::ResourceManager;
+use mirui::core::resource::{ResourceLayer, ResourceManager};
 use mirui::ecs::{Component, Entity, World};
-use mirui::render::font::{Font, FontManager, FontToken};
+use mirui::render::font::{Font, FontManager};
 use mirui::render::path::{Path, PathId, PathStore};
 use mirui::render::scene::SceneOp;
 use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
@@ -260,11 +260,15 @@ struct ActiveMount {
 struct ScopedAssets {
     module_id: u32,
     i18n_layers: Vec<TranslationLayerId>,
-    font_tokens: Vec<String>,
-    image_tokens: Vec<String>,
+    fonts: Vec<ResourceLayer<Font>>,
+    images: Vec<ResourceLayer<Texture<'static>>>,
     vector_assets: Vec<(String, Option<PathId>, Path)>,
-    frames: Vec<(String, BundledPlayback)>,
-    ext_assets: Vec<(String, String, mirui::api::ModuleAssetVtable)>,
+    frames: Vec<(ResourceLayer<Texture<'static>>, BundledPlayback)>,
+    ext_assets: Vec<(
+        mirui::api::ModuleAssetId,
+        String,
+        mirui::api::ModuleAssetVtable,
+    )>,
 }
 
 impl ScopedAssets {
@@ -272,8 +276,8 @@ impl ScopedAssets {
         Self {
             module_id: module_id.0,
             i18n_layers: Vec::new(),
-            font_tokens: Vec::new(),
-            image_tokens: Vec::new(),
+            fonts: Vec::new(),
+            images: Vec::new(),
             vector_assets: Vec::new(),
             frames: Vec::new(),
             ext_assets: Vec::new(),
@@ -281,10 +285,6 @@ impl ScopedAssets {
     }
 
     fn unload(&mut self, world: &mut World) {
-        self.unload_except(world, None);
-    }
-
-    fn unload_except(&mut self, world: &mut World, keep: Option<&ScopedAssets>) {
         if let Some(i18n) = world.resource_mut::<I18n>() {
             for layer in self.i18n_layers.drain(..) {
                 i18n.unregister_layer(layer);
@@ -292,41 +292,15 @@ impl ScopedAssets {
         } else {
             self.i18n_layers.clear();
         }
-        if let Some(fonts) = world.resource::<FontManager>() {
-            let mut removed_any = false;
-            for token in self.font_tokens.drain(..) {
-                let retained = keep.is_some_and(|k| k.font_tokens.iter().any(|t| t == &token));
-                if !retained {
-                    fonts.remove_token(&token);
-                    removed_any = true;
-                }
-            }
-            if removed_any {
-                invalidate_font_texts(world);
-            }
-        } else {
-            self.font_tokens.clear();
+        if !self.fonts.is_empty() {
+            self.fonts.clear();
+            invalidate_font_texts(world);
         }
-        if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() {
-            for token in self.image_tokens.drain(..) {
-                let retained = keep.is_some_and(|k| {
-                    k.image_tokens.iter().any(|t| t == &token)
-                        || k.frames.iter().any(|(t, _)| t == &token)
-                });
-                if !retained && images.resident(&token).is_none() {
-                    images.remove_token(&token);
-                }
-            }
-        } else {
-            self.image_tokens.clear();
+        for layer in self.images.drain(..) {
+            invalidate_image_token(world, layer.token());
         }
-        for (name, playback) in self.frames.drain(..) {
-            if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>()
-                && playback.is_registered(images, &name)
-            {
-                images.remove_token(&name);
-                invalidate_image_token(world, &name);
-            }
+        for (layer, _) in self.frames.drain(..) {
+            invalidate_image_token(world, layer.token());
         }
         if let Some(paths) = world.resource_mut::<PathStore>() {
             for (_, path_id, _) in self.vector_assets.drain(..) {
@@ -337,16 +311,8 @@ impl ScopedAssets {
         } else {
             self.vector_assets.clear();
         }
-        for (kind, name, vtable) in self.ext_assets.drain(..) {
-            let retained = keep.is_some_and(|k| {
-                k.module_id == self.module_id
-                    && k.ext_assets
-                        .iter()
-                        .any(|(ek, en, _)| ek == &kind && en == &name)
-            });
-            if !retained {
-                (vtable.unload)(world, self.module_id, &name);
-            }
+        for (id, name, vtable) in self.ext_assets.drain(..) {
+            (vtable.unload)(world, id, &name);
         }
     }
 }
@@ -3668,7 +3634,8 @@ impl VmRuntime {
         Self::with_runtime_checked(world, |rt, world| {
             let mut changed = false;
             for module in &mut rt.modules {
-                for (token, playback) in &mut module.assets.frames {
+                for (layer, playback) in &mut module.assets.frames {
+                    let token = layer.token();
                     let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() else {
                         continue;
                     };
@@ -4536,7 +4503,7 @@ impl VmRuntime {
                 }
             }
             restore_local_components(world, old_local_components_snapshot);
-            failed_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
+            failed_assets.unload(world);
             self.resync_module_timers(world, mod_pos);
             let mut restored_slots = self.modules[mod_pos].model_slots.clone();
             restored_slots.extend(self.item_slots_of(module_id));
@@ -4607,7 +4574,7 @@ impl VmRuntime {
         for id in snapshot_only_strings {
             self.free_string_slot(module_id, id);
         }
-        old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
+        old_assets.unload(world);
         #[cfg(feature = "persistence")]
         self.sync_persistence(world, module_id);
 
@@ -6712,7 +6679,6 @@ enum DecodedBundleAsset {
         path: Path,
     },
     Ext {
-        kind: String,
         name: String,
         vtable: mirui::api::ModuleAssetVtable,
         value: alloc::boxed::Box<dyn core::any::Any>,
@@ -6864,7 +6830,6 @@ fn decode_bundle_assets(
                 let value = (vtable.decode)(module.payload(payload)?)
                     .map_err(|_| VmError::AssetLoadFailed)?;
                 decoded.push(DecodedBundleAsset::Ext {
-                    kind: String::from(ext_kind),
                     name: String::from(name),
                     vtable,
                     value,
@@ -7093,9 +7058,7 @@ fn install_decoded_bundle_assets(
                     world.insert_resource(ResourceManager::new(MaxSize::Unbound, Font::default()));
                 }
                 if let Some(fonts) = world.resource::<FontManager>() {
-                    let token = FontToken::dynamic(name.clone());
-                    fonts.add_static(token, font);
-                    scoped.font_tokens.push(name);
+                    scoped.fonts.push(fonts.overlay(&name, font));
                     invalidate_font_texts(world);
                 }
             }
@@ -7109,18 +7072,19 @@ fn install_decoded_bundle_assets(
                 let rev = *next_asset_revision;
                 *next_asset_revision = next_asset_revision.wrapping_add(1).max(1);
                 let texture = texture.with_cache_revision(rev);
-                ensure_bundle_texture_manager(world).add_static(name.clone(), texture);
+                scoped
+                    .images
+                    .push(ensure_bundle_texture_manager(world).overlay(&name, texture));
                 invalidate_image_token(world, &name);
-                scoped.image_tokens.push(name);
             }
             DecodedBundleAsset::Frames {
                 name,
                 playback,
                 texture,
             } => {
-                ensure_bundle_texture_manager(world).add_resident(name.clone(), texture);
+                let layer = ensure_bundle_texture_manager(world).overlay(&name, texture);
+                scoped.frames.push((layer, *playback));
                 invalidate_image_token(world, &name);
-                scoped.frames.push((name, *playback));
             }
             DecodedBundleAsset::Vector { name, path } => {
                 let path_id = world
@@ -7129,13 +7093,17 @@ fn install_decoded_bundle_assets(
                 scoped.vector_assets.push((name, path_id, path));
             }
             DecodedBundleAsset::Ext {
-                kind,
                 name,
                 vtable,
                 value,
             } => {
-                (vtable.install)(world, scoped.module_id, &name, value);
-                scoped.ext_assets.push((kind, name, vtable));
+                let id = mirui::api::ModuleAssetId {
+                    module_id: scoped.module_id,
+                    revision: *next_asset_revision,
+                };
+                *next_asset_revision = next_asset_revision.wrapping_add(1).max(1);
+                (vtable.install)(world, id, &name, value);
+                scoped.ext_assets.push((id, name, vtable));
             }
         }
     }

@@ -7,6 +7,7 @@ use core::ops::Range;
 
 use crate::format::lod::{LodError, StackLods};
 use crate::format::{CHUNK_TYPE as STACK_CHUNK_TYPE, StackDescriptor, StackError};
+use mirui::api::ModuleAssetId;
 use mirui::core::cache::Handle;
 use mirui::core::resource::SharedBytes;
 use mirui::render::RenderError;
@@ -393,8 +394,8 @@ fn expand_indexed_to_rgba(
 
 #[derive(Default)]
 struct SpriteStackAssetStore {
-    /// Module-scoped assets `(module_id, name, handle)` installed by self-contained `.mirx` modules.
-    scoped: Vec<(u32, String, Handle<SpriteStackAsset>)>,
+    /// Module-scoped assets `(installation, name, handle)` installed by self-contained `.mirx` modules.
+    scoped: Vec<(ModuleAssetId, String, Handle<SpriteStackAsset>)>,
     /// App-level shared assets registered directly by the host.
     shared: Vec<(String, Handle<SpriteStackAsset>)>,
 }
@@ -424,27 +425,21 @@ impl SpriteStackAssets {
 
     pub(crate) fn insert_scoped(
         &self,
-        module_id: u32,
+        id: ModuleAssetId,
         name: &str,
         asset: Handle<SpriteStackAsset>,
     ) {
-        let mut store = self.inner.borrow_mut();
-        if let Some((_, _, slot)) = store
-            .scoped
-            .iter_mut()
-            .find(|(id, k, _)| *id == module_id && k == name)
-        {
-            *slot = asset;
-        } else {
-            store.scoped.push((module_id, String::from(name), asset));
-        }
-    }
-
-    pub(crate) fn remove_scoped(&self, module_id: u32, name: &str) {
         self.inner
             .borrow_mut()
             .scoped
-            .retain(|(id, k, _)| !(*id == module_id && k == name));
+            .push((id, String::from(name), asset));
+    }
+
+    pub(crate) fn remove_scoped(&self, id: ModuleAssetId) {
+        self.inner
+            .borrow_mut()
+            .scoped
+            .retain(|(key, _, _)| *key != id);
     }
 }
 
@@ -471,7 +466,7 @@ impl mirui::api::ModuleAsset for SpriteStackAsset {
         Self::from_mirx_owned(bytes).map_err(|err| format!("{err}"))
     }
 
-    fn install(world: &mut mirui::ecs::World, module_id: u32, name: &str, asset: Self) {
+    fn install(world: &mut mirui::ecs::World, id: ModuleAssetId, name: &str, asset: Self) {
         let store = if let Some(existing) = world.resource::<SpriteStackAssets>() {
             existing.clone()
         } else {
@@ -479,12 +474,12 @@ impl mirui::api::ModuleAsset for SpriteStackAsset {
             world.insert_resource(created.clone());
             created
         };
-        store.insert_scoped(module_id, name, Handle::new(asset));
+        store.insert_scoped(id, name, Handle::new(asset));
     }
 
-    fn unload(world: &mut mirui::ecs::World, module_id: u32, name: &str) {
+    fn unload(world: &mut mirui::ecs::World, id: ModuleAssetId, _: &str) {
         if let Some(store) = world.resource::<SpriteStackAssets>() {
-            store.remove_scoped(module_id, name);
+            store.remove_scoped(id);
         }
     }
 }

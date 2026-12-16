@@ -200,3 +200,28 @@ fn hidden_sprite_resumes_its_display_property_at_the_latest_angle() {
         Fixed::from_int(45)
     );
 }
+
+#[test]
+fn retiring_one_module_revision_does_not_remove_the_other_atlas() {
+    use mirui::api::{ModuleAsset, ModuleAssetId};
+    use mirui_sprite_stack::SpriteStackAssets;
+    let mut app = App::headless(4, 4);
+    let id = |revision| ModuleAssetId {
+        module_id: 3,
+        revision,
+    };
+    let original = asset([RED; 8]).try_unwrap().ok().unwrap();
+    SpriteStackAsset::install(&mut app.world, id(1), "jet", original);
+    let assets = app.world.resource::<SpriteStackAssets>().unwrap().clone();
+    let first = assets.get("jet").unwrap();
+    let candidate = || asset([BLUE; 8]).try_unwrap().ok().unwrap();
+    SpriteStackAsset::install(&mut app.world, id(2), "jet", candidate());
+    assert!(!first.ptr_eq(&assets.get("jet").unwrap()));
+    SpriteStackAsset::unload(&mut app.world, id(2), "jet");
+    assert!(first.ptr_eq(&assets.get("jet").unwrap()));
+    SpriteStackAsset::install(&mut app.world, id(3), "jet", candidate());
+    SpriteStackAsset::unload(&mut app.world, id(1), "jet");
+    assert!(!first.ptr_eq(&assets.get("jet").unwrap()));
+    SpriteStackAsset::unload(&mut app.world, id(3), "jet");
+    assert!(assets.get("jet").is_none());
+}
