@@ -76,7 +76,7 @@ pub enum Trap {
     Native(u16),
     /// No thunk is linked at this index.
     Unlinked,
-    /// The module's heap budget cannot hold a vector the call returns.
+    /// Host or module storage for the call could not be reserved.
     HeapBudget,
     /// The call runs a VM callable but no VM is attached to this call.
     NoVm,
@@ -618,6 +618,7 @@ impl From<NativeTrap> for Trap {
                 got: got.min(u16::MAX as usize) as u16,
             },
             NativeTrap::MissingResource => Self::MissingResource,
+            NativeTrap::HeapBudget => Self::HeapBudget,
             NativeTrap::DuplicateWidgetId => Self::DuplicateWidgetId,
             NativeTrap::MissingComponent => Self::MissingComponent,
             NativeTrap::InvalidHandle => Self::InvalidHandle,

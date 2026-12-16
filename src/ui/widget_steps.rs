@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 
-use crate::api::{ApiType, ApiValue, NativeAbi};
+use crate::api::{ApiType, ApiValue, NativeAbi, NativeTrap};
 use crate::ecs::{Entity, World};
 use crate::render::font::FontToken;
 use crate::render::path::{Path, PathCmd, PathId};
@@ -18,7 +18,7 @@ use crate::ui::layout::LayoutStyle;
 use crate::ui::theme::ThemedColor;
 
 use super::builder::WidgetBuilder;
-use super::construction::{ReservedWidget, id_is_free};
+use super::construction::{ReservedWidget, id_is_free, try_reserve_widget};
 
 // A dynamic widget is built across several native calls. Keep only the
 // nonempty rules until its last explicit insertion. Static recipes carry
@@ -108,8 +108,12 @@ impl ApiValue for NewWidget {
 
 /// `WidgetBuilder::new`: a new widget entity, not yet attached to a parent.
 #[mirui::native(path = "__macro_support::widget")]
-pub fn spawn(world: &mut World) -> NewWidget {
-    NewWidget(WidgetBuilder::new(world).id())
+pub fn spawn(world: &mut World) -> Result<NewWidget, NativeTrap> {
+    let id = world
+        .try_reserve_entity()
+        .map_err(|_| NativeTrap::HeapBudget)?;
+    try_reserve_widget(world, id).map_err(|_| NativeTrap::HeapBudget)?;
+    Ok(NewWidget(WidgetBuilder::new(world).id()))
 }
 
 /// `ReservedWidget::new`: an entity registered under `name` in the
@@ -122,14 +126,31 @@ pub fn spawn(world: &mut World) -> NewWidget {
     check = "world.resource::<IdMap>().is_some_and(|ids| ids.resolve(name.as_str()).is_none())",
     trap = DuplicateWidgetId
 )]
-pub fn reserve(world: &mut World, name: &str) -> NewWidget {
-    NewWidget(ReservedWidget::new(world, String::from(name)).entity())
+pub fn reserve(world: &mut World, name: &str) -> Result<NewWidget, NativeTrap> {
+    world
+        .try_reserve_entity()
+        .map_err(|_| NativeTrap::HeapBudget)?;
+    world
+        .resource_mut::<IdMap>()
+        .ok_or(NativeTrap::MissingResource)?
+        .try_reserve_name()
+        .map_err(|_| NativeTrap::HeapBudget)?;
+    let mut key = String::new();
+    key.try_reserve_exact(name.len())
+        .map_err(|_| NativeTrap::HeapBudget)?;
+    key.push_str(name);
+    Ok(NewWidget(ReservedWidget::new(world, key).entity()))
 }
 
 /// `ReservedWidget::build`: makes the reserved entity a widget.
 #[mirui::native(path = "__macro_support::widget")]
-pub fn build_reserved(world: &mut World, entity: Entity) {
+pub fn build_reserved(world: &mut World, entity: Entity) -> Result<(), NativeTrap> {
+    if !world.is_alive(entity) {
+        return Err(NativeTrap::InvalidHandle);
+    }
+    try_reserve_widget(world, entity.id).map_err(|_| NativeTrap::HeapBudget)?;
     ReservedWidget::from_entity(entity).build(world);
+    Ok(())
 }
 
 #[mirui::native(path = "__macro_support::widget")]
@@ -225,6 +246,40 @@ mod tests {
     use crate::ui::construction::CompleteComponent;
     use crate::ui::view::insert_component;
 
+    #[test]
+    fn rejected_widget_growth_keeps_the_tree_and_forward_references_reusable() {
+        use crate::test_support::failing_allocations_after;
+        use crate::ui::{Style, id::with_widget_batch};
+
+        let mut world = World::new();
+        world.insert_resource(IdMap::new());
+        let root = spawn(&mut world).unwrap().0;
+        for _ in 1..4 {
+            let child = spawn(&mut world).unwrap().0;
+            finish_widget_static(&mut world, root, child);
+        }
+        let count = world.live_entity_count();
+        // Reserve the next id so a failure can only come from the widget columns.
+        let next = world.try_reserve_entity().unwrap();
+        let failed = failing_allocations_after(0, || spawn(&mut world));
+        assert!(matches!(failed, Err(NativeTrap::HeapBudget)));
+        assert_eq!(world.live_entity_count(), count);
+        assert_eq!(world.try_reserve_entity().unwrap(), next);
+
+        let failed = with_widget_batch(&mut world, root, |world| {
+            let named = reserve(world, "card")?.0;
+            assert_eq!(named.id, next);
+            failing_allocations_after(0, || build_reserved(world, named))
+        });
+        assert_eq!(failed, Err(NativeTrap::HeapBudget));
+        assert_eq!(world.live_entity_count(), count);
+        assert_eq!(world.storage::<Style>().unwrap().len(), count);
+        assert_eq!(ReservedWidget::resolve(&world, "card"), None);
+        let retry = reserve(&mut world, "card").unwrap().0;
+        build_reserved(&mut world, retry).unwrap();
+        assert!(world.has::<Style>(retry));
+    }
+
     #[crate::component(requires(Companion))]
     struct Source;
 
@@ -235,10 +290,10 @@ mod tests {
     #[test]
     fn nested_mounts_finish_their_own_rules_and_discard_unfinished_ones() {
         let mut world = World::new();
-        let root = spawn(&mut world).0;
-        let outer = spawn(&mut world).0;
-        let inner = spawn(&mut world).0;
-        let failed = spawn(&mut world).0;
+        let root = spawn(&mut world).unwrap().0;
+        let outer = spawn(&mut world).unwrap().0;
+        let inner = spawn(&mut world).unwrap().0;
+        let failed = spawn(&mut world).unwrap().0;
         with_widget_requirements(&mut world, |world| {
             insert_component(world, outer, Source).__mirui_defer(world, outer);
             let rejected = with_widget_requirements(world, |world| {
@@ -269,8 +324,8 @@ mod tests {
     #[test]
     fn a_plain_widget_needs_no_buffer_and_cancelled_mounts_reuse_capacity() {
         let mut world = World::new();
-        let root = spawn(&mut world).0;
-        let node = spawn(&mut world).0;
+        let root = spawn(&mut world).unwrap().0;
+        let node = spawn(&mut world).unwrap().0;
         with_widget_requirements(&mut world, |world| {
             insert_component(world, node, Companion).__mirui_defer(world, node);
             finish_widget_static(world, root, node);

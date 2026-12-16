@@ -4211,6 +4211,38 @@ fn props_carry_the_effect_role_native_bindings_order_by() {
 }
 
 #[test]
+fn native_traps_do_not_consume_a_result_tag_or_a_return_slot() {
+    use mirui::api::{ApiValue, NativeTrap};
+    use mirvm::native::VmAbi;
+
+    let mut out = [Val::UNIT];
+    let failed: Result<u32, NativeTrap> = Err(NativeTrap::HeapBudget);
+    assert_eq!(
+        failed.write::<VmAbi>(&mut NativeCx::pure(), &mut out),
+        Err(Trap::HeapBudget)
+    );
+    assert_eq!(out, [Val::UNIT]);
+
+    let r = registry();
+    let build = r
+        .find_fn("mirui", "__macro_support::widget::build_reserved")
+        .unwrap();
+    let mut world = World::new();
+    let stale = world.spawn_empty();
+    assert!(world.despawn(stale));
+    let mut cx = NativeCx::new(&mut world, Caps::ALL);
+    assert_eq!(
+        r.call(
+            link(&r, "mirui", build.id.unwrap()),
+            &mut cx,
+            &[Val::from_entity(stale)],
+            &mut []
+        ),
+        Err(Trap::InvalidHandle)
+    );
+}
+
+#[test]
 fn widget_steps_build_like_the_native_builder() {
     use mirui::prelude::*;
     use mirui::ui::id::NamedId;

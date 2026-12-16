@@ -248,6 +248,27 @@ impl<T: ApiValue> ApiValue for Option<T> {
     }
 }
 
+// A trap ends the native call. Only a successful value crosses the ABI.
+// NativeTrap itself has no slot codec, so ordinary Result values keep their tag.
+impl<T: ApiType> ApiType for Result<T, NativeTrap> {
+    const TY: TyRef = T::TY;
+    const SLOTS: usize = T::SLOTS;
+}
+
+impl<T: ApiValue> ApiValue for Result<T, NativeTrap> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        T::read::<A>(cx, slots, base).map(Ok)
+    }
+
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        self.map_err(A::trap)?.write::<A>(cx, out)
+    }
+}
+
 impl<T: ApiType, E: ApiType> ApiType for Result<T, E> {
     const TY: TyRef = TyRef::Result(&T::TY, &E::TY);
     const SLOTS: usize = 1 + if T::SLOTS > E::SLOTS {

@@ -27,6 +27,19 @@ impl EntityAllocator {
         self.next_id as usize - self.free_ids.len()
     }
 
+    /// Reserve both allocation and eventual retirement, without consuming an id.
+    pub(crate) fn try_reserve_next(&mut self) -> Result<u32, alloc::collections::TryReserveError> {
+        if let Some(&id) = self.free_ids.last() {
+            return Ok(id);
+        }
+        self.generations.try_reserve(1)?;
+        if self.free_ids.capacity() <= self.generations.len() {
+            self.free_ids
+                .try_reserve_exact(self.generations.capacity() - self.free_ids.len())?;
+        }
+        Ok(self.next_id)
+    }
+
     pub fn allocate(&mut self) -> Entity {
         if let Some(id) = self.free_ids.pop() {
             Entity {
@@ -34,13 +47,9 @@ impl EntityAllocator {
                 generation: self.generations[id as usize],
             }
         } else {
-            let id = self.next_id;
+            let id = self.try_reserve_next().expect("entity allocation failed");
             self.next_id += 1;
             self.generations.push(0);
-            if self.free_ids.capacity() < self.generations.len() {
-                self.free_ids
-                    .reserve_exact(self.generations.capacity() - self.free_ids.len());
-            }
             Entity { id, generation: 0 }
         }
     }

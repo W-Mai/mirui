@@ -139,6 +139,33 @@ impl<T> SparseSet<T> {
         self.data.reserve(additional);
     }
 
+    /// Prepare a single insertion without publishing a sparse entry. Large
+    /// payloads grow by half to keep the old and new buffers in RAM together.
+    pub(crate) fn try_reserve_insert(
+        &mut self,
+        id: u32,
+    ) -> Result<(), alloc::collections::TryReserveError> {
+        let id = id as usize;
+        if self.sparse.get(id).is_some_and(Option::is_some) {
+            return Ok(());
+        }
+        if self.data.len() == self.data.capacity() {
+            if core::mem::size_of_val(self.data.as_slice()) >= 4096 {
+                let extra = self.data.len().div_ceil(2);
+                self.data
+                    .try_reserve_exact(extra)
+                    .or_else(|_| self.data.try_reserve_exact(1))?;
+            } else {
+                self.data.try_reserve(1)?;
+            }
+        }
+        self.dense.try_reserve(1)?;
+        if id >= self.sparse.len() {
+            self.sparse.try_reserve(id - self.sparse.len() + 1)?;
+        }
+        Ok(())
+    }
+
     pub fn insert(&mut self, entity: Entity, value: T) {
         let id = entity.id as usize;
         if id >= self.sparse.len() {
@@ -312,6 +339,32 @@ mod tests {
         fn drop(&mut self) {
             self.0.set(self.0.get() + 1);
         }
+    }
+
+    #[test]
+    fn preparing_a_large_insert_caps_growth_and_leaves_no_allocation_for_insert() {
+        let mut set = SparseSet::new();
+        for id in 0..8 {
+            set.insert(Entity { id, generation: 0 }, [id as u8; 512]);
+        }
+        let before = set.data.capacity();
+        let entity = Entity {
+            id: 64,
+            generation: 0,
+        };
+        let failed =
+            crate::test_support::failing_allocations_after(0, || set.try_reserve_insert(entity.id));
+        assert!(failed.is_err());
+        assert_eq!(set.len(), 8);
+        assert!(!set.contains(entity));
+        set.try_reserve_insert(entity.id).unwrap();
+        assert!(set.data.capacity() < 2 * before);
+        crate::test_support::failing_allocations_after(0, || {
+            set.insert(entity, [9; 512]);
+            set.try_reserve_insert(entity.id).unwrap();
+            set.insert(entity, [10; 512]);
+        });
+        assert_eq!(set.get(entity), Some(&[10; 512]));
     }
 
     #[test]

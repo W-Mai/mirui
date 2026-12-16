@@ -19,6 +19,8 @@ pub enum NativeTrap {
         got: usize,
     },
     MissingResource,
+    /// Host storage for the call could not be reserved.
+    HeapBudget,
     /// The widget id is already bound to another entity.
     DuplicateWidgetId,
     MissingComponent,

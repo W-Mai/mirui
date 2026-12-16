@@ -555,6 +555,19 @@ impl World {
         self.allocator.allocate()
     }
 
+    pub(crate) fn try_reserve_entity(
+        &mut self,
+    ) -> Result<u32, alloc::collections::TryReserveError> {
+        self.allocator.try_reserve_next()
+    }
+
+    pub(crate) fn try_reserve_component<T: 'static>(
+        &mut self,
+        id: u32,
+    ) -> Result<(), alloc::collections::TryReserveError> {
+        self.storage_mut::<T>().try_reserve_insert(id)
+    }
+
     /// Register the callback for retiring entities that carry `T`.
     /// The entity is already retired, but the callback can still read its components.
     #[doc(hidden)]

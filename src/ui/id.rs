@@ -79,6 +79,10 @@ impl IdMap {
         self.map.insert(id, entity);
     }
 
+    pub(super) fn try_reserve_name(&mut self) -> Result<(), alloc::collections::TryReserveError> {
+        self.reserved.try_reserve(1)
+    }
+
     pub(super) fn reserve(&mut self, name: Cow<'static, str>, entity: Entity) {
         self.reserved.push((name, entity));
     }

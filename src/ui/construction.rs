@@ -466,6 +466,17 @@ pub(crate) fn spawn_widget(world: &mut World) -> Entity {
     entity
 }
 
+/// Reserve the base columns before a dynamic widget takes an id or starts
+/// construction. The large style column needs the most contiguous space.
+pub(super) fn try_reserve_widget(
+    world: &mut World,
+    id: u32,
+) -> Result<(), alloc::collections::TryReserveError> {
+    world.try_reserve_component::<Style>(id)?;
+    world.try_reserve_component::<Widget>(id)?;
+    world.try_reserve_component::<Children>(id)
+}
+
 fn initialize_widget(world: &mut World, entity: Entity) {
     if let Some(ids) = world.resource_mut::<IdMap>() {
         ids.begin(entity);
