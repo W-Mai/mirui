@@ -162,8 +162,19 @@ impl RxTransfer {
         } else if !self.loaned
             && let Some(store) = self.staging.as_mut()
         {
-            self.buf = Vec::new();
-            store.open()?;
+            // A sequential writer cannot seek into an uncommitted value.
+            // Keep exactly one negotiated window to compare a retransmission.
+            let history = total_len.min(
+                usize::from(limits.window_size.max(1)) * usize::from(limits.max_chunk_bytes.max(1)),
+            );
+            if !room(history) || self.buf.try_reserve_exact(history).is_err() {
+                return Err(StatusCode::OutOfMemory);
+            }
+            self.buf.resize(history, 0);
+            if let Err(e) = store.open() {
+                self.buf = Vec::new();
+                return Err(e);
+            }
             self.mapped = true;
         } else {
             self.abort();
@@ -200,7 +211,21 @@ impl RxTransfer {
         // A lost ACK may cause a complete prefix to be sent again. Never
         // rewrite it or advance the idle watchdog for a duplicate.
         if end <= self.received {
-            return Ok(self.received);
+            let same = if self.mapped {
+                if offset < self.received.saturating_sub(self.buf.len()) {
+                    return Err(StatusCode::OutOfOrder);
+                }
+                let start = offset % self.buf.len();
+                let n = data.len().min(self.buf.len() - start);
+                self.buf[start..start + n] == data[..n] && self.buf[..data.len() - n] == data[n..]
+            } else {
+                self.buf[offset..end] == *data
+            };
+            return if same {
+                Ok(self.received)
+            } else {
+                Err(StatusCode::InvalidPayload)
+            };
         }
         if offset != self.received {
             return Err(StatusCode::OutOfOrder);
@@ -211,6 +236,13 @@ impl RxTransfer {
                 self.abort();
                 return Err(err);
             }
+            let size = self.buf.len();
+            let n = size.min(data.len());
+            let start = (end - n) % size;
+            let tail = &data[data.len() - n..];
+            let split = n.min(size - start);
+            self.buf[start..start + split].copy_from_slice(&tail[..split]);
+            self.buf[..n - split].copy_from_slice(&tail[split..]);
         } else {
             self.buf[offset..end].copy_from_slice(data);
         }
@@ -234,6 +266,7 @@ impl RxTransfer {
         self.active = false;
         let package = if self.mapped {
             self.mapped = false;
+            self.buf = Vec::new();
             let bytes = self
                 .staging
                 .as_mut()
@@ -263,7 +296,8 @@ mod tests {
             super::super::storage::MappedStorage::new(mirui::core::storage::MemoryStorage::new()),
             16,
         );
-        let available = Some(limits.min_free_heap_reserve);
+        let window = usize::from(limits.max_chunk_bytes) * usize::from(limits.window_size);
+        let available = Some(limits.min_free_heap_reserve + window);
         let mut first = None;
         for n in [65_535, 65_536, 65_537, 131_072] {
             let payload = alloc::vec![n as u8;n];
@@ -271,9 +305,13 @@ mod tests {
             rx.write_chunk(0, b"bad", 10).unwrap();
             rx.begin("a", n, crc32(&payload), &limits, available, 11)
                 .unwrap();
-            assert_eq!(rx.buf.capacity(), 0);
+            assert_eq!(rx.buf.len(), window);
             assert_eq!(rx.write_chunk(0, &payload[..127], 13), Ok(127));
-            assert_eq!(rx.write_chunk(0, &[12; 127], 5000), Ok(127));
+            assert_eq!(rx.write_chunk(0, &payload[..127], 5000), Ok(127));
+            assert_eq!(
+                rx.write_chunk(0, &[12; 127], 5000),
+                Err(StatusCode::InvalidPayload)
+            );
             assert!(rx.is_stalled(5000, 1000));
             assert_eq!(
                 rx.write_chunk(125, &payload[125..200], 5001),
@@ -286,6 +324,11 @@ mod tests {
             for chunk in payload[127..].chunks(224) {
                 rx.write_chunk(rx.received(), chunk, 5002).unwrap();
             }
+            assert_eq!(rx.write_chunk(n - 224, &payload[n - 224..], 7), Ok(n));
+            assert_eq!(
+                rx.write_chunk(0, &payload[..5], 7),
+                Err(StatusCode::OutOfOrder)
+            );
             let (_, bytes) = rx.verify_and_take().unwrap();
             assert_eq!(&*bytes, payload);
             assert_eq!(bytes.buffer_bytes(), 0);
@@ -310,8 +353,7 @@ mod tests {
         .unwrap();
         assert!(!rx.mapped);
         rx.abort();
-        rx.begin("a", 3, crc32(b"abc"), &limits, available, 0)
-            .unwrap();
+        rx.begin("a", 1024, 0, &limits, available, 0).unwrap();
         assert!(rx.mapped);
         rx.abort();
     }
