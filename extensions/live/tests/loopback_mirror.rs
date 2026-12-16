@@ -16,7 +16,7 @@ use mirui::app::App;
 use mirui::ecs::MonoClock;
 use mirui::types::Color;
 use mirui::ui::theme::ColorToken;
-use mirui_live::device::{LiveHost, LiveLimits, LiveXray};
+use mirui_live::device::{LiveHost, LiveLimits, LivePreview, LiveXray};
 use mirui_live::host::{HostClient, HostEvent, OwnedWireVal, TcpByteStream, TransportRegistry};
 use mirui_live::wire::{
     ByteStream, Caps, CobsLink, DEFAULT_MAX_ENCODED_FRAME, ModuleBegin, PointerEventKind, WireVal,
@@ -806,7 +806,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
     );
     let mut now = 0;
     let mut rebuilds = 0;
-    let mut rebuild = |host: &mut LiveHost<Link>, backend| {
+    let mut preview = LivePreview::new(app, |host: &mut LiveHost<Link>, backend| {
         rebuilds += 1;
         free.set(128 * 1024);
         let mut app = App::new(backend);
@@ -814,7 +814,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
         app.add_resource(MonoClock::manual(0));
         host.attach(&mut app);
         app
-    };
+    });
     for scenario in [
         "abort",
         "timeout",
@@ -839,8 +839,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
             token: "playground",
         };
         let seq = host.send(&begin).unwrap();
-        let report;
-        (app, report) = device.tick_with_rebuild(app, now, &mut rebuild);
+        let report = preview.tick(&mut device, now);
         assert!(report.transfer_active, "{scenario}");
         assert_eq!(
             host.wait_ack(seq, ModuleBegin::ID, Duration::from_secs(1))
@@ -871,7 +870,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
                         data,
                     })
                     .unwrap();
-                    assert!(device.poll(&mut app, now / 1_000_000).transfer_active);
+                    assert!(preview.tick(&mut device, now).transfer_active);
                 }
                 host.send(&ModuleCommit {
                     preview_idx: 0,
@@ -881,8 +880,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
                 .unwrap();
             }
         }
-        let report;
-        (app, report) = device.tick_with_rebuild(app, now, &mut rebuild);
+        let report = preview.tick(&mut device, now);
         assert!(
             !report.transfer_active && report.force_full_render,
             "{scenario}"
@@ -893,6 +891,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
             _ => 1,
         };
         assert_eq!(device.reloads(), reloads);
+        let app = preview.app_mut();
         let title = app.find_by_id("title").unwrap();
         assert_eq!(
             app.text_of(title).unwrap(),
@@ -905,9 +904,9 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
         );
         host.drain_events(&mut Vec::new()).unwrap();
     }
-    assert_eq!(rebuilds, 7);
     assert_eq!(
-        VmRuntime::read_model_field_named(&app.world, slot, "value").unwrap(),
+        VmRuntime::read_model_field_named(&preview.app_mut().world, slot, "value").unwrap(),
         Val::bool(false)
     );
+    assert_eq!(rebuilds, 7);
 }

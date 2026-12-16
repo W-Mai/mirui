@@ -15,7 +15,6 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::borrow::BorrowMut;
 use core::cell::RefCell;
 
 use mirui::app::{App, RendererFactory};
@@ -106,7 +105,88 @@ pub struct LivePollReport {
     pub step: Option<Result<mirui::app::StepOutcome, mirui::render::RenderError>>,
 }
 
-type Rebuild<'a, Host, A> = &'a mut dyn FnMut(&mut Host, A) -> A;
+/// A dedicated device preview whose World can be released during a large upload.
+///
+/// The last image stays on the display until the next frame. A failed upload
+/// remounts the previous package. Rebuilding preserves compatible scalar
+/// model fields, but resets UI-local state and other World resources.
+pub struct LivePreview<B: Surface, F, Build> {
+    app: Option<App<B, F>>,
+    build: Build,
+}
+
+impl<B: Surface, F: RendererFactory<B>, Build> LivePreview<B, F, Build> {
+    /// `build` attaches Live to a fresh app on the same surface without drawing a splash.
+    pub fn new(app: App<B, F>, build: Build) -> Self {
+        Self {
+            app: Some(app),
+            build,
+        }
+    }
+
+    /// Access the currently installed preview app between device frames.
+    pub fn app_mut(&mut self) -> &mut App<B, F> {
+        self.app
+            .as_mut()
+            .expect("preview is only vacant during rebuild")
+    }
+
+    /// Run a device frame, trying a normal hot reload before releasing the UI.
+    pub fn tick<L: LiveLink>(&mut self, host: &mut LiveHost<L>, now_ns: u64) -> LivePollReport
+    where
+        Build: FnMut(&mut LiveHost<L>, B) -> App<B, F>,
+    {
+        let report = host.poll_incoming::<B, F, NoopHandler>(self, now_ns / 1_000_000, &mut []);
+        host.finish_tick(self.app_mut(), now_ns, report)
+    }
+}
+
+trait Target<B: Surface, F, L> {
+    fn app_mut(&mut self) -> &mut App<B, F>;
+    fn reclaim(&mut self, _host: &mut LiveHost<L>) -> bool {
+        false
+    }
+}
+
+impl<B: Surface, F, L> Target<B, F, L> for App<B, F> {
+    fn app_mut(&mut self) -> &mut App<B, F> {
+        self
+    }
+}
+
+impl<B: Surface, F: RendererFactory<B>, L: LiveLink, Build> Target<B, F, L>
+    for LivePreview<B, F, Build>
+where
+    Build: FnMut(&mut LiveHost<L>, B) -> App<B, F>,
+{
+    fn app_mut(&mut self) -> &mut App<B, F> {
+        self.app_mut()
+    }
+
+    // Keep app construction off the stack during VM calls and rendering.
+    #[inline(never)]
+    fn reclaim(&mut self, host: &mut LiveHost<L>) -> bool {
+        if !host.transfer.suspend(&self.app_mut().world) {
+            return false;
+        }
+        let theme = self.app_mut().world.remove_resource::<Theme>();
+        let locale = self
+            .app_mut()
+            .world
+            .resource::<mirui::core::i18n::I18n>()
+            .map(|i| i.locale());
+        let backend = self.app.take().expect("mounted preview").backend;
+        let mut app = (self.build)(host, backend);
+        if let Some(theme) = theme {
+            app.with_theme(theme);
+        }
+        if let Some(locale) = locale {
+            app.set_locale(locale);
+        }
+        self.app = Some(app);
+        true
+    }
+}
 
 /// Device-side live hot-reload & bidirectional mirroring coordinator for `mirui::app::App`.
 pub struct LiveHost<L> {
@@ -262,7 +342,7 @@ impl<L: LiveLink> LiveHost<L> {
         F: RendererFactory<B>,
         H: DeviceHandler<B, F, L>,
     {
-        let (_, report) = self.poll_incoming(app, now_ms, custom, None);
+        let report = self.poll_incoming(app, now_ms, custom);
         if !report.transfer_active {
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             self.session.poll_logs(&mut tx, now_ms);
@@ -270,15 +350,13 @@ impl<L: LiveLink> LiveHost<L> {
         report
     }
 
-    fn poll_incoming<B, F, H, A>(
+    fn poll_incoming<B, F, H>(
         &mut self,
-        mut owner: A,
+        target: &mut impl Target<B, F, L>,
         now_ms: u64,
         custom: &mut [H],
-        mut rebuild: Option<Rebuild<'_, Self, A>>,
-    ) -> (A, LivePollReport)
+    ) -> LivePollReport
     where
-        A: BorrowMut<App<B, F>>,
         B: Surface,
         F: RendererFactory<B>,
         H: DeviceHandler<B, F, L>,
@@ -312,11 +390,7 @@ impl<L: LiveLink> LiveHost<L> {
                         self.session.free_heap_opt(),
                         now_ms,
                     );
-                    if status == StatusCode::OutOfMemory
-                        && let Some(reset) = &mut rebuild
-                        && self.transfer.suspend(&owner.borrow_mut().world)
-                    {
-                        owner = reset(self, owner);
+                    if status == StatusCode::OutOfMemory && target.reclaim(self) {
                         status = self.transfer.begin(
                             msg,
                             &self.limits,
@@ -329,7 +403,7 @@ impl<L: LiveLink> LiveHost<L> {
                 }
                 continue;
             }
-            let app = owner.borrow_mut();
+            let app = target.app_mut();
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             if hdr.msg_id == Hello::ID {
                 self.transfer.abort_upload();
@@ -374,7 +448,7 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         self.rx_buf = rx;
-        let app = owner.borrow_mut();
+        let app = target.app_mut();
         if self.transfer.needs_resume()
             && let Err(error) = self.transfer.resume(app, &mut self.mirror, &mut report)
         {
@@ -392,7 +466,7 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         report.transfer_active = self.transfer.is_active();
-        (owner, report)
+        report
     }
 
     /// All-in-one bare-metal / embedded main-loop step.
@@ -401,49 +475,8 @@ impl<L: LiveLink> LiveHost<L> {
         app: &mut App<B, F>,
         now_ns: u64,
     ) -> LivePollReport {
-        let (app, report) =
-            self.poll_incoming::<B, F, NoopHandler, _>(app, now_ns / 1_000_000, &mut [], None);
+        let report = self.poll_incoming::<B, F, NoopHandler>(app, now_ns / 1_000_000, &mut []);
         self.finish_tick(app, now_ns, report)
-    }
-
-    /// Tick a dedicated preview device that can rebuild its app under memory pressure.
-    ///
-    /// On admission failure, a preview with self-contained model values can
-    /// temporarily release its World. `build` must attach Live to a new app on
-    /// the same surface without rendering a splash. The previous package stays
-    /// available for rollback. This path preserves compatible model fields,
-    /// but resets UI-local state and other resources in the outgoing World.
-    pub fn tick_with_rebuild<B: Surface, F: RendererFactory<B>>(
-        &mut self,
-        app: App<B, F>,
-        now_ns: u64,
-        mut build: impl FnMut(&mut Self, B) -> App<B, F>,
-    ) -> (App<B, F>, LivePollReport) {
-        fn into_surface<B: Surface, F>(app: App<B, F>) -> B {
-            app.backend
-        }
-        let (mut app, report) = self.poll_incoming::<B, F, NoopHandler, _>(
-            app,
-            now_ns / 1_000_000,
-            &mut [],
-            Some(&mut |host, mut old| {
-                let theme = old.world.remove_resource::<Theme>();
-                let locale = old
-                    .world
-                    .resource::<mirui::core::i18n::I18n>()
-                    .map(|i| i.locale());
-                let mut app = build(host, into_surface(old));
-                if let Some(theme) = theme {
-                    app.with_theme(theme);
-                }
-                if let Some(locale) = locale {
-                    app.set_locale(locale);
-                }
-                app
-            }),
-        );
-        let report = self.finish_tick(&mut app, now_ns, report);
-        (app, report)
     }
 
     fn finish_tick<B: Surface, F: RendererFactory<B>>(
