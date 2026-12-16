@@ -158,6 +158,32 @@ pub struct Val {
 const _: () = assert!(core::mem::size_of::<Val>() == 8);
 
 impl Val {
+    pub(crate) fn literal_index(self) -> Option<u16> {
+        match self.tag_enum() {
+            Some(ValTag::ConstStr | ValTag::CustomColorToken) => Some(self.flags),
+            Some(ValTag::EnumPayload) if self.aux == ValTag::ConstStr as u8 => {
+                u16::try_from(self.data).ok()
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn remap_literal(
+        mut self,
+        old: crate::format::ModuleView<'_>,
+        new: crate::format::ModuleView<'_>,
+    ) -> Option<Self> {
+        if let Some(index) = self.literal_index() {
+            let next = new.string_index(old.get_str(index)?)?;
+            if self.tag == ValTag::EnumPayload as u8 {
+                self.data = u32::from(next);
+            } else {
+                self.flags = next;
+            }
+        }
+        Some(self)
+    }
+
     /// The slot as 64 raw bits, as native code holding an erased value
     /// keeps it.
     pub const fn to_bits(self) -> u64 {

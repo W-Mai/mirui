@@ -36,8 +36,7 @@ use crate::exec::{
 };
 use crate::format::{
     BlueprintIter, BlueprintOp, BundleAssetKind, ComponentView, EventCaptures,
-    MAX_BIND_STATE_SLOTS, MAX_LOCALS, ModelSchema, ModuleView, VerifyLimits, append_module_strings,
-    verify_module,
+    MAX_BIND_STATE_SLOTS, MAX_LOCALS, ModelSchema, ModuleView, VerifyLimits, verify_module,
 };
 use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
@@ -416,7 +415,7 @@ pub(crate) struct LoadedModule {
     pub(crate) id: ModuleId,
     pub(crate) namespace: String,
     pub(crate) module: Module,
-    pub(crate) live: Rc<RefCell<Option<Module>>>,
+    pub(crate) live: Rc<crate::scheduled::LiveModule>,
     pub(crate) installed_exports: Vec<crate::scheduled::InstalledExport>,
     pub(crate) installed_classes: Vec<(String, alloc::boxed::Box<str>)>,
     pub(crate) timer_bindings: Vec<alloc::rc::Weak<crate::scheduled::DynamicBinding>>,
@@ -438,7 +437,7 @@ pub(crate) struct LoadedModule {
 
 impl Drop for LoadedModule {
     fn drop(&mut self) {
-        self.live.replace(None);
+        self.live.clear();
     }
 }
 
@@ -2316,17 +2315,27 @@ impl VmRuntime {
         removed: usize,
         added: usize,
     ) -> Result<(), VmError> {
-        let used: usize = self
-            .string_slots
+        let retained = self
+            .get_module(owner_module)
+            .map_or(0, |loaded| loaded.module.retained_bytes());
+        let used = self
+            .dynamic_string_bytes(owner_module)
+            .saturating_sub(removed);
+        if used.saturating_add(added).saturating_add(retained)
+            > self.vm_limits.string_bytes as usize
+        {
+            return Err(VmError::ResourceLimitExceeded);
+        }
+        Ok(())
+    }
+
+    fn dynamic_string_bytes(&self, owner_module: ModuleId) -> usize {
+        self.string_slots
             .iter()
             .flatten()
             .filter(|slot| slot.owner_module == owner_module)
             .map(|slot| slot.buf.len())
-            .sum();
-        if used.saturating_sub(removed) + added > self.vm_limits.string_bytes as usize {
-            return Err(VmError::ResourceLimitExceeded);
-        }
-        Ok(())
+            .sum()
     }
 
     pub(crate) fn string_get(&self, owner_module: ModuleId, slot_id: u32) -> Result<&str, VmError> {
@@ -3882,7 +3891,7 @@ impl VmRuntime {
             revision: 1,
             id,
             namespace,
-            live: Rc::new(RefCell::new(Some(module.clone()))),
+            live: Rc::new(crate::scheduled::LiveModule::new(module.clone())),
             installed_exports: Vec::new(),
             installed_classes: Vec::new(),
             timer_bindings: Vec::new(),
@@ -4088,19 +4097,10 @@ impl VmRuntime {
 
         // Preserve string-backed values from live components, model fields, active mount args,
         // and scheduled bindings before changing any live state.
-        let retained_strings = self.collect_retained_reload_strings(
-            world,
-            module_id,
-            mod_pos,
-            self.modules[mod_pos].view(),
-            new_view,
-        );
-        let new_module = if retained_strings.is_empty() {
-            new_module
-        } else {
-            let bytes = append_module_strings(new_view, &retained_strings)?;
-            Module::from_mrvm_with(bytes, &self.limits)?
-        };
+        let retained =
+            self.collect_retained_reload_strings(world, &self.modules[mod_pos], new_view)?;
+        let mut new_module = new_module;
+        new_module.retained = (retained.bytes() != 0).then(|| Rc::new(retained));
         let new_view = new_module.view().expect("verified replacement module");
 
         // Snapshot prior module state so a failed remount rolls back atomically.
@@ -4125,7 +4125,7 @@ impl VmRuntime {
             &mut self.next_asset_revision,
         );
 
-        // 5. Two-pass ModelSlotId migration: match all surviving names first, then positional fallback.
+        // 5. Preserve slots by model name. Unrelated models can occupy the same position.
         let new_models: Vec<_> = new_view
             .iter_models()
             .map(|model_opt| model_opt.expect("verified model"))
@@ -4144,13 +4144,6 @@ impl VmRuntime {
                 matched_old[idx] = Some(pos);
             }
         }
-        for (idx, slot_match) in matched_old.iter_mut().enumerate() {
-            if slot_match.is_none() && idx < existing_slots.len() && !claimed[idx] {
-                claimed[idx] = true;
-                *slot_match = Some(idx);
-            }
-        }
-
         let mut updated_slots = Vec::with_capacity(new_models.len());
         let mut newly_allocated_slots = Vec::new();
         let mut created = Vec::new();
@@ -4330,7 +4323,10 @@ impl VmRuntime {
                 let old_args = mount.args.clone();
                 let new_args: Vec<Val> = old_args
                     .iter()
-                    .map(|&arg| remap_local_component_value(arg, old_view, new_view).unwrap_or(arg))
+                    .map(|&arg| {
+                        arg.remap_literal(old_view, new_view)
+                            .expect("preflight retained mount arguments")
+                    })
                     .collect();
                 mount.args = new_args.clone();
                 remounts.push(PendingRemount {
@@ -4374,7 +4370,7 @@ impl VmRuntime {
         }
         let mut old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].namespace = new_namespace;
-        self.modules[mod_pos].live.replace(Some(new_module.clone()));
+        self.modules[mod_pos].live.replace(&new_module);
         self.modules[mod_pos].commit_selectors = commit_selectors(new_view);
         let old_fast_mod = core::mem::replace(
             &mut self.modules[mod_pos].fast_mod,
@@ -4514,7 +4510,7 @@ impl VmRuntime {
             let mut failed_assets =
                 core::mem::replace(&mut self.modules[mod_pos].assets, old_assets);
             self.modules[mod_pos].namespace = old_namespace.clone();
-            self.modules[mod_pos].live.replace(Some(old_module.clone()));
+            self.modules[mod_pos].live.replace(&old_module);
             self.modules[mod_pos].commit_selectors =
                 commit_selectors(old_module.view().expect("verified module"));
             self.modules[mod_pos].fast_mod = old_fast_mod;
@@ -4866,7 +4862,7 @@ impl VmRuntime {
         }
         let mut loaded = self.modules.remove(pos);
         crate::resources::ModuleSyncState::forget_instance(world, module_id);
-        loaded.live.replace(None);
+        loaded.live.clear();
         crate::scheduled::cleanup_unloaded_module(world, &mut loaded);
         for slot_id in &loaded.model_slots {
             self.release_model_slot(*slot_id);
@@ -5873,118 +5869,95 @@ impl VmRuntime {
     }
 }
 
-fn component_value_string_index(value: Val) -> Option<u16> {
-    match value.tag_enum() {
-        Some(ValTag::ConstStr | ValTag::CustomColorToken) => Some(value.flags),
-        Some(ValTag::EnumPayload) if value.aux == ValTag::ConstStr as u8 => {
-            u16::try_from(value.data).ok()
-        }
-        _ => None,
-    }
-}
-
-fn local_component_strings<'a>(
-    world: &World,
-    module_id: ModuleId,
-    old: ModuleView<'a>,
-    new: ModuleView<'_>,
-) -> Vec<&'a str> {
-    let mut retained = Vec::new();
-    for (old_id, old_schema) in old.iter_components().enumerate() {
-        let entities = local_component_entities(world, module_id, old_id as u16);
-        let name = old.get_str(old_schema.name_str_idx);
-        let Some(new_schema) = new
-            .iter_components()
-            .find(|schema| new.get_str(schema.name_str_idx) == name)
-        else {
-            continue;
-        };
-        for old_idx in 0..old_schema.field_count {
-            let old_field = old_schema.get_field(old_idx).expect("verified field");
-            let name = old.get_str(old_field.name_str_idx);
-            if !(0..new_schema.field_count).any(|new_idx| {
-                new_schema.get_field(new_idx).is_some_and(|field| {
-                    field.ty_tag == old_field.ty_tag && new.get_str(field.name_str_idx) == name
-                })
-            }) {
-                continue;
+impl VmRuntime {
+    fn collect_retained_reload_strings(
+        &self,
+        world: &World,
+        loaded: &LoadedModule,
+        new: ModuleView<'_>,
+    ) -> Result<crate::format::RetainedStrings, VmError> {
+        let old = loaded.view();
+        let module_id = loaded.id;
+        let budget = (self.vm_limits.string_bytes as usize)
+            .checked_sub(self.dynamic_string_bytes(module_id))
+            .ok_or(VmError::ResourceLimitExceeded)?;
+        let mut retained = crate::format::RetainedStrings::default();
+        let mut retain = |value: Val| {
+            if let Some(index) = value.literal_index() {
+                let text = old.get_str(index).ok_or(VmError::TypeMismatch)?;
+                retained.retain(new, text, budget)?;
             }
-            for &entity in entities {
-                let value = local_component(world, entity, module_id, old_id as u16)
-                    .and_then(|instance| instance.fields.as_slice().get(usize::from(old_idx)))
-                    .copied();
-                if let Some(text) = value
-                    .and_then(component_value_string_index)
-                    .and_then(|idx| old.get_str(idx))
-                    && !retained.contains(&text)
-                    && !(0..new.string_count()).any(|idx| new.get_str(idx) == Some(text))
-                {
-                    retained.push(text);
+            Ok(())
+        };
+        for (old_id, old_schema) in old.iter_components().enumerate() {
+            let entities = local_component_entities(world, module_id, old_id as u16);
+            let name = old.get_str(old_schema.name_str_idx);
+            let Some(new_schema) = new
+                .iter_components()
+                .find(|schema| new.get_str(schema.name_str_idx) == name)
+            else {
+                continue;
+            };
+            for old_idx in 0..old_schema.field_count {
+                let old_field = old_schema.get_field(old_idx).expect("verified field");
+                let name = old.get_str(old_field.name_str_idx);
+                if !(0..new_schema.field_count).any(|new_idx| {
+                    new_schema.get_field(new_idx).is_some_and(|field| {
+                        field.ty_tag == old_field.ty_tag && new.get_str(field.name_str_idx) == name
+                    })
+                }) {
+                    continue;
+                }
+                for &entity in entities {
+                    if let Some(value) = local_component(world, entity, module_id, old_id as u16)
+                        .and_then(|instance| instance.fields.as_slice().get(usize::from(old_idx)))
+                    {
+                        retain(*value)?;
+                    }
                 }
             }
         }
-    }
-    retained
-}
-
-impl VmRuntime {
-    fn collect_retained_reload_strings<'a>(
-        &'a self,
-        world: &World,
-        module_id: ModuleId,
-        mod_pos: usize,
-        old: ModuleView<'a>,
-        new: ModuleView<'_>,
-    ) -> Vec<&'a str> {
-        let mut retained = local_component_strings(world, module_id, old, new);
-        let mut push_unique = |text: &'a str| {
-            if !retained.contains(&text)
-                && !(0..new.string_count()).any(|idx| new.get_str(idx) == Some(text))
-            {
-                retained.push(text);
-            }
-        };
-        for &sid in &self.modules[mod_pos].model_slots {
-            if let Some(slot) = self.model_slots.get(sid.0 as usize) {
-                for field in &slot.fields {
-                    if let Some(text) =
-                        component_value_string_index(field.value).and_then(|idx| old.get_str(idx))
-                    {
-                        push_unique(text);
-                    }
+        // This includes list, map and set items as well as named model slots.
+        for slot in self
+            .model_slots
+            .iter()
+            .filter(|slot| slot.owner_module == Some(module_id))
+        {
+            let Some(model) = new
+                .iter_models()
+                .flatten()
+                .find(|m| new.get_str(m.name_str_idx) == Some(slot.name.as_str()))
+            else {
+                continue;
+            };
+            for field in &slot.fields {
+                if field.value.literal_index().is_some()
+                    && (0..model.field_count).any(|i| {
+                        model.get_field(i).is_some_and(|next| {
+                            new.get_str(next.name_str_idx) == Some(field.name.as_str())
+                                && crate::model::is_migratable(
+                                    field.value,
+                                    field.schema_flags,
+                                    next.default_val,
+                                    next.flags,
+                                )
+                        })
+                    })
+                {
+                    retain(field.value)?;
                 }
             }
         }
         for mount in &self.mounts {
             if mount.module_id == module_id && world.is_alive(mount.parent) {
                 for &arg in &mount.args {
-                    if let Some(text) =
-                        component_value_string_index(arg).and_then(|idx| old.get_str(idx))
-                    {
-                        push_unique(text);
-                    }
+                    retain(arg)?;
                 }
             }
         }
-        retained
+        loaded.live.visit_captures(retain)?;
+        Ok(retained)
     }
-}
-
-fn remap_local_component_value(
-    mut value: Val,
-    old: ModuleView<'_>,
-    new: ModuleView<'_>,
-) -> Option<Val> {
-    if let Some(index) = component_value_string_index(value) {
-        let text = old.get_str(index)?;
-        let new_idx = (0..new.string_count()).find(|&idx| new.get_str(idx) == Some(text))?;
-        if value.tag == ValTag::EnumPayload as u8 {
-            value.data = u32::from(new_idx);
-        } else {
-            value.flags = new_idx;
-        }
-    }
-    Some(value)
 }
 
 fn slice_children_from(world: &World, parent: Entity, before: usize) -> Vec<Entity> {
@@ -7486,6 +7459,57 @@ mod local_component_tests {
     }
 
     #[test]
+    fn item_literals_follow_their_text_across_revisions_and_rejoin_the_pool() {
+        let make = |name: &str, text: &str, extra: bool| {
+            let mut builder = ModuleBuilder::new();
+            if extra {
+                builder.add_str("different index");
+            }
+            builder.add_str("default");
+            let literal = Val::const_str(builder.add_str(text));
+            builder.add_model(name, true, &[("label", 0, literal)]);
+            Module::from_mrvm(builder.encode()).unwrap()
+        };
+        let mut builder = ModuleBuilder::new();
+        let default = Val::const_str(builder.add_str("default"));
+        let original = Val::const_str(builder.add_str("桨"));
+        builder.add_model("Item", true, &[("label", 0, default)]);
+        let first = Module::from_mrvm(builder.encode()).unwrap();
+        let mut world = World::new();
+        let id = VmRuntime::instantiate_module(&mut world, &first).unwrap();
+        let mut slot = DynamicModelSlot::new(id, "Item", &[("label", original, 0)]);
+        slot.item = true;
+        let vm = world.resource_mut::<VmRuntime>().unwrap();
+        let item = vm.alloc_model_slot(slot);
+        let root = vm.find_model_slot(id, "Item").unwrap();
+        vm.vm_limits.string_bytes = 7;
+        for (text, extra, expected) in [
+            ("absent", false, 7),
+            ("still absent", true, 7),
+            ("桨", false, 0),
+        ] {
+            let next = make("Item", text, extra);
+            VmRuntime::reload_module(&mut world, id, &next).unwrap();
+            let vm = world.resource::<VmRuntime>().unwrap();
+            let module = vm.get_module(id).unwrap();
+            assert_eq!(module.module.retained_bytes(), expected);
+            for (sid, wanted) in [(root, "default"), (item, "桨")] {
+                let field = vm.get_model_slot(sid).unwrap().fields[0].value;
+                assert_eq!(module.view().get_str(field.flags), Some(wanted));
+            }
+            assert_eq!(vm.check_string_budget(id, 0, 1).is_ok(), expected == 0);
+        }
+        let new = make("Other", "unrelated", false);
+        VmRuntime::reload_module(&mut world, id, &new).unwrap();
+        let vm = world.resource::<VmRuntime>().unwrap();
+        let slot = vm.find_model_slot(id, "Other").unwrap();
+        let field = vm.get_model_slot(slot).unwrap().fields[0].value;
+        let loaded = vm.get_module(id).unwrap();
+        assert_eq!(loaded.view().get_str(field.flags), Some("unrelated"));
+        assert_eq!(loaded.module.retained_bytes(), 0);
+    }
+
+    #[test]
     fn reload_migrates_surviving_components_and_retains_referenced_handles() {
         let mut builder = ModuleBuilder::new();
         let literal = Val::const_str(builder.add_str("old literal"));
@@ -7546,10 +7570,30 @@ mod local_component_tests {
                 Inst::op(Op::ReturnVal),
             ],
         );
-        let second = Module::from_mrvm(builder.encode()).unwrap();
+        let bytes = crate::ModulePackage::new(builder.encode())
+            .encode_mirx()
+            .unwrap();
+        let second = Module::from_mirx(bytes).unwrap();
+        let vm = world.resource_mut::<VmRuntime>().unwrap();
+        let budget = vm.vm_limits.string_bytes;
+        vm.vm_limits.string_bytes =
+            vm.dynamic_string_bytes(id) as u32 + "old literal".len() as u32 + 3;
+        assert_eq!(
+            VmRuntime::reload_module(&mut world, id, &second),
+            Err(VmError::ResourceLimitExceeded)
+        );
+        let vm = world.resource_mut::<VmRuntime>().unwrap();
+        assert_eq!(vm.module_revision(id), Some(1));
+        assert_eq!(vm.read_string_slot(string), Some("retained"));
+        vm.vm_limits.string_bytes = budget;
         VmRuntime::reload_module(&mut world, id, &second).unwrap();
         let rt = world.resource::<VmRuntime>().unwrap();
         assert_eq!(rt.module_revision(id), Some(2));
+        let loaded = &rt.get_module(id).unwrap().module;
+        assert!(loaded.is_container());
+        assert_eq!(loaded.raw_bytes().as_ptr(), second.raw_bytes().as_ptr());
+        assert_eq!(loaded.raw_bytes(), second.raw_bytes());
+        assert_eq!(loaded.retained_bytes(), "old literal".len() + 4);
         assert_eq!(rt.read_string_slot(string), Some("retained"));
         assert_eq!(rt.read_string_slot(unused), None);
         assert!(!has_module_component(&world, discarded, id));

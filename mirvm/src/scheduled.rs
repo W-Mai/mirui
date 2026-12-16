@@ -37,7 +37,7 @@ use mirui_schema::ecs::BuiltinCompId;
 /// A bare module ID, handle, or resource token selects the `setup` export.
 #[derive(Clone, Debug)]
 pub struct InstallSpec {
-    mount: MountSpec,
+    mount: CapturedMount,
     owner: Option<WorldToken>,
 }
 
@@ -57,7 +57,10 @@ where
                 entry: Cow::Borrowed("setup"),
             };
         }
-        Self { mount, owner: None }
+        Self {
+            mount: CapturedMount::Inline(mount),
+            owner: None,
+        }
     }
 }
 
@@ -67,11 +70,91 @@ impl From<ModuleId> for InstallSpec {
     }
 }
 
+// A deferred mount or installer can outlive several revisions, even
+// before its first invocation. Track only argument lists with pool indices.
+type LiteralArgs = Cell<[Val; 8]>;
+
+pub(crate) struct LiveModule {
+    module: RefCell<Option<Module>>,
+    captures: RefCell<Vec<Weak<LiteralArgs>>>,
+}
+
+#[derive(Clone, Debug)]
+enum CapturedMount {
+    Inline(MountSpec),
+    Literals(ComposeTarget, Rc<LiteralArgs>, u8),
+}
+
+impl CapturedMount {
+    fn into_spec(self) -> MountSpec {
+        match self {
+            Self::Inline(spec) => spec,
+            Self::Literals(target, args, len) => {
+                MountSpec::from((target, &args.get()[..usize::from(len)]))
+            }
+        }
+    }
+}
+
+impl LiveModule {
+    pub(crate) fn new(module: Module) -> Self {
+        Self {
+            module: RefCell::new(Some(module)),
+            captures: RefCell::default(),
+        }
+    }
+
+    fn capture(&self, spec: MountSpec) -> CapturedMount {
+        if !spec.args().iter().any(|arg| arg.literal_index().is_some()) {
+            return CapturedMount::Inline(spec);
+        }
+        let (target, args, len) = spec.into_parts();
+        let args = Rc::new(Cell::new(args));
+        let mut captures = self.captures.borrow_mut();
+        captures.retain(|arg| arg.strong_count() > 0);
+        captures.push(Rc::downgrade(&args));
+        CapturedMount::Literals(target, args, len)
+    }
+
+    pub(crate) fn visit_captures(
+        &self,
+        mut visit: impl FnMut(Val) -> Result<(), VmError>,
+    ) -> Result<(), VmError> {
+        for args in self.captures.borrow().iter().filter_map(Weak::upgrade) {
+            for value in args.get() {
+                visit(value)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clear(&self) {
+        self.module.replace(None);
+        self.captures.borrow_mut().clear();
+    }
+
+    pub(crate) fn replace(&self, module: &Module) {
+        let current = self.module.borrow();
+        if let (Some(old), Some(new)) = (current.as_ref().and_then(Module::view), module.view()) {
+            let remap = |arg: Val| arg.remap_literal(old, new).unwrap_or(Val::UNIT);
+            self.captures.borrow_mut().retain(|weak| {
+                let Some(args) = weak.upgrade() else {
+                    return false;
+                };
+                args.set(args.get().map(remap));
+                true
+            });
+        }
+        drop(current);
+        self.module.replace(Some(module.clone()));
+    }
+}
+
 /// A live module instance owned by the application that loaded it.
 #[derive(Clone)]
 pub struct ModuleHandle {
     id: ModuleId,
-    live: Rc<RefCell<Option<Module>>>,
+    live: Rc<LiveModule>,
     owner: WorldToken,
 }
 
@@ -100,6 +183,7 @@ impl ModuleHandle {
     /// Return all `#[preview(...)]` descriptors exported by this loaded module.
     pub fn previews(&self) -> Vec<crate::resources::PreviewSummary> {
         self.live
+            .module
             .borrow()
             .as_ref()
             .and_then(|module| {
@@ -126,14 +210,14 @@ impl ModuleHandle {
     ) -> impl FnOnce(&mut UiScope<'_>) -> Entity + use<E> {
         let owner = self.owner;
         let spec = MountSpec::from((ComposeTarget::Instance(self.id, entry.into()), args));
-        let mount = crate::mount(spec);
+        let mount = self.live.capture(spec);
         move |scope: &mut UiScope<'_>| {
             assert_eq!(
                 owner,
                 WorldToken::from(&*scope.__mirui_world()),
                 "module belongs to another application"
             );
-            mount(scope)
+            crate::mount(mount.into_spec())(scope)
         }
     }
 
@@ -163,7 +247,7 @@ impl ModuleHandle {
         args: &[Val],
         kind: ExportKind,
     ) -> Result<Rc<DynamicBinding>, VmError> {
-        let live = self.live.borrow();
+        let live = self.live.module.borrow();
         let view = live
             .as_ref()
             .and_then(Module::view)
@@ -196,7 +280,7 @@ impl From<ModuleHandle> for ModuleId {
 impl From<&ModuleHandle> for InstallSpec {
     fn from(handle: &ModuleHandle) -> Self {
         Self {
-            mount: MountSpec::from(ComposeTarget::from(handle.id)),
+            mount: CapturedMount::Inline(MountSpec::from(ComposeTarget::from(handle.id))),
             owner: Some(handle.owner),
         }
     }
@@ -213,7 +297,7 @@ macro_rules! install_handle_tuple {
         impl<$($generic)*> From<(&ModuleHandle, $($ty),+)> for InstallSpec {
             fn from((handle, $($arg),+): (&ModuleHandle, $($ty),+)) -> Self {
                 Self {
-                    mount: MountSpec::from((handle.id, $($arg),+)),
+                    mount: handle.live.capture(MountSpec::from((handle.id, $($arg),+))),
                     owner: Some(handle.owner),
                 }
             }
@@ -1378,7 +1462,8 @@ pub(crate) fn install_module<B: Surface, F: RendererFactory<B>>(
     {
         return Err(VmError::ModuleNotFound);
     }
-    let (module_id, installer, registrations) = VmRuntime::prepare_install(world, spec.mount)?;
+    let (module_id, installer, registrations) =
+        VmRuntime::prepare_install(world, spec.mount.into_spec())?;
     app.install(|setup| apply_registrations(setup, module_id, &installer, registrations, false));
     Ok(())
 }
@@ -1412,5 +1497,50 @@ impl VmRuntime {
             flush_reactive(world);
         }
         result
+    }
+}
+#[cfg(test)]
+mod deferred_arguments {
+    use super::*;
+    use crate::format::ModuleBuilder;
+
+    #[test]
+    fn uninvoked_handle_arguments_follow_reloads_and_unpin_on_drop() {
+        let make = |text: &str| {
+            let mut b = ModuleBuilder::new();
+            let index = b.add_str(text);
+            (
+                Module::from_mrvm(b.encode()).unwrap(),
+                Val::const_str(index),
+            )
+        };
+        let (first, val) = make("warm");
+        let mut world = World::new();
+        let id = VmRuntime::instantiate_module(&mut world, &first).unwrap();
+        let handle = ModuleHandle::for_world(&world, id).unwrap();
+        let args = [val, Val::enum_payload(7, val).unwrap()];
+        let installer = InstallSpec::from((&handle, "setup", args.as_slice()));
+        let deferred = handle.mount_with("later", &args);
+        for text in ["cold", "cool", "warm", "hot"] {
+            let (next, _) = make(text);
+            VmRuntime::reload_module(&mut world, id, &next).unwrap();
+            let vm = world.resource::<VmRuntime>().unwrap();
+            let loaded = vm.get_module(id).unwrap();
+            let captured = installer.clone().mount.into_spec();
+            for value in captured.args() {
+                assert_eq!(
+                    loaded.view().get_str(value.literal_index().unwrap()),
+                    Some("warm")
+                );
+            }
+            assert_eq!(
+                loaded.module.retained_bytes(),
+                if text == "warm" { 0 } else { 8 }
+            );
+        }
+        drop((deferred, installer));
+        VmRuntime::reload_module(&mut world, id, &make("cold").0).unwrap();
+        let vm = world.resource::<VmRuntime>().unwrap();
+        assert_eq!(vm.get_module(id).unwrap().module.retained_bytes(), 0);
     }
 }

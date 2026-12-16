@@ -13,9 +13,7 @@ use alloc::vec::Vec;
 
 use mirui::ecs::{DynComponentId, Entity, World};
 
-use super::{
-    ModuleId, VmComponentInstance, VmFieldStorage, VmRuntime, remap_local_component_value,
-};
+use super::{ModuleId, VmComponentInstance, VmFieldStorage, VmRuntime};
 use crate::error::VmError;
 use crate::format::{ComponentView, ModuleView};
 use crate::val::{Val, ValTag};
@@ -349,7 +347,7 @@ fn migrated(
             continue;
         };
         let value = instance.fields.as_slice()[usize::from(old_idx)];
-        if let Some(mut value) = remap_local_component_value(value, old, new) {
+        if let Some(mut value) = value.remap_literal(old, new) {
             if value.tag == ValTag::Enum as u8 && new_field.default_val.tag == ValTag::Enum as u8 {
                 value.flags = new_field.default_val.flags;
             }

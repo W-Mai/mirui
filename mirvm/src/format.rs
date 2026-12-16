@@ -1551,6 +1551,59 @@ const BP_TAG_BIND_NATIVE_LAYOUT_PROP: u8 = 44;
 pub const MAX_BIND_STATE_SLOTS: u8 = 4;
 const BP_TAG_END: u8 = 255;
 
+/// Literals carried by live values that have no entry in the replacement
+/// package. Offsets follow the on-disk indices, but never alter the package.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct RetainedStrings {
+    text: String,
+    ends: Vec<u32>,
+}
+
+impl RetainedStrings {
+    pub(crate) fn bytes(&self) -> usize {
+        self.text.len() + self.ends.len() * core::mem::size_of::<u32>()
+    }
+
+    fn get(&self, index: usize) -> Option<&str> {
+        let end = *self.ends.get(index)? as usize;
+        let start = if index == 0 {
+            0
+        } else {
+            self.ends[index - 1] as usize
+        };
+        self.text.get(start..end)
+    }
+
+    /// Only missing, distinct strings consume the module's string budget.
+    pub(crate) fn retain(
+        &mut self,
+        view: ModuleView<'_>,
+        text: &str,
+        budget: usize,
+    ) -> Result<(), crate::VmError> {
+        if view.string_index(text).is_some()
+            || (0..self.ends.len()).any(|i| self.get(i) == Some(text))
+        {
+            return Ok(());
+        }
+        let extra = core::mem::size_of::<u32>().saturating_add(text.len());
+        if self.bytes().saturating_add(extra) > budget
+            || self.ends.len() + usize::from(view.string_count()) >= usize::from(u16::MAX)
+        {
+            return Err(crate::VmError::ResourceLimitExceeded);
+        }
+        self.text
+            .try_reserve_exact(text.len())
+            .map_err(|_| crate::VmError::ResourceLimitExceeded)?;
+        self.ends
+            .try_reserve_exact(1)
+            .map_err(|_| crate::VmError::ResourceLimitExceeded)?;
+        self.text.push_str(text);
+        self.ends.push(self.text.len() as u32);
+        Ok(())
+    }
+}
+
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
 #[derive(Clone, Copy, Debug)]
 pub struct ModuleView<'a> {
@@ -1560,6 +1613,7 @@ pub struct ModuleView<'a> {
     pub abi_fingerprint: u64,
     module_name_str_idx: u16,
     strings: &'a [u8],
+    pub(crate) retained: Option<&'a RetainedStrings>,
     const_pool: &'a [u8],
     const_blobs: &'a [u8],
     models: &'a [u8],
@@ -1792,17 +1846,22 @@ impl<'a> ModuleView<'a> {
         }
     }
 
-    pub fn string_count(&self) -> u16 {
-        if self.strings.len() < 2 {
-            return 0;
-        }
+    fn literal_count(&self) -> u16 {
         read_u16(self.strings, 0).unwrap_or(0)
     }
 
+    pub fn string_count(&self) -> u16 {
+        self.literal_count() + self.retained.map_or(0, |extra| extra.ends.len() as u16)
+    }
+
+    pub(crate) fn string_index(&self, text: &str) -> Option<u16> {
+        (0..self.string_count()).find(|&idx| self.get_str(idx) == Some(text))
+    }
+
     pub fn get_str(&self, index: u16) -> Option<&'a str> {
-        let count = self.string_count();
+        let count = self.literal_count();
         if index >= count {
-            return None;
+            return self.retained?.get(usize::from(index - count));
         }
         let table_entry = 2usize.checked_add(usize::from(index).checked_mul(6)?)?;
         let off = usize::try_from(read_u32(self.strings, table_entry)?).ok()?;
@@ -2665,6 +2724,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         abi_fingerprint,
         module_name_str_idx,
         strings,
+        retained: None,
         const_pool,
         const_blobs,
         models,
@@ -3794,6 +3854,7 @@ pub fn verify_module<'a>(
         abi_fingerprint,
         module_name_str_idx,
         strings,
+        retained: None,
         const_pool,
         const_blobs,
         models,
@@ -6026,24 +6087,6 @@ pub fn append_bundle_assets<'a>(
     let out = reencode_module_sections(view, &strings, &bundle_assets, view.views, capabilities)?;
     verify_module(&out, &limits)?;
     Ok(out)
-}
-
-/// Extend a verified executable's string pool while keeping all existing indices.
-pub(crate) fn append_module_strings(
-    view: ModuleView<'_>,
-    additions: &[&str],
-) -> Result<Vec<u8>, VerifyError> {
-    let mut strings: Vec<_> = (0..view.string_count())
-        .map(|idx| view.get_str(idx).expect("verified string"))
-        .collect();
-    strings.extend_from_slice(additions);
-    reencode_module_sections(
-        view,
-        &strings,
-        view.bundle_assets,
-        view.views,
-        view.capabilities,
-    )
 }
 
 /// Replace the views of a verified `MRVM` binary with `views`, keeping every

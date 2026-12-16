@@ -396,16 +396,6 @@ fn is_color_token_like(val: Val) -> bool {
     val.tag == ValTag::BuiltinColorToken as u8 || val.tag == ValTag::CustomColorToken as u8
 }
 
-fn value_string_index(val: Val) -> Option<u16> {
-    match val.tag_enum() {
-        Some(ValTag::ConstStr | ValTag::CustomColorToken) => Some(val.flags),
-        Some(ValTag::EnumPayload) if val.aux == ValTag::ConstStr as u8 => {
-            u16::try_from(val.data).ok()
-        }
-        _ => None,
-    }
-}
-
 fn remap_model_value(
     mut value: Val,
     new_default: Val,
@@ -415,20 +405,15 @@ fn remap_model_value(
     if value.tag == ValTag::Enum as u8 && new_default.tag == ValTag::Enum as u8 {
         value.flags = new_default.flags;
     }
-    if let Some(old_idx) = value_string_index(value) {
-        let text = old_view.get_str(old_idx)?;
-        let new_idx =
-            (0..new_view.string_count()).find(|&idx| new_view.get_str(idx) == Some(text))?;
-        if value.tag == ValTag::EnumPayload as u8 {
-            value.data = u32::from(new_idx);
-        } else {
-            value.flags = new_idx;
-        }
-    }
-    Some(value)
+    value.remap_literal(old_view, new_view)
 }
 
-fn is_migratable(old_val: Val, old_flags: u16, new_default: Val, new_flags: u16) -> bool {
+pub(crate) fn is_migratable(
+    old_val: Val,
+    old_flags: u16,
+    new_default: Val,
+    new_flags: u16,
+) -> bool {
     let old_tag = ModelFieldSchema::inner_tag_flags(old_flags);
     let new_tag = ModelFieldSchema::inner_tag_flags(new_flags);
     if let (Some(old_inner), Some(new_inner)) = (old_tag, new_tag) {

@@ -263,6 +263,7 @@ pub struct Module {
     mrvm_offset: usize,
     mrvm_len: usize,
     is_container: bool,
+    pub(crate) retained: Option<Rc<crate::format::RetainedStrings>>,
 }
 
 impl Module {
@@ -273,6 +274,7 @@ impl Module {
             mrvm_offset: 0,
             mrvm_len: 0,
             is_container: false,
+            retained: None,
         }
     }
 
@@ -296,6 +298,7 @@ impl Module {
             mrvm_offset: off,
             mrvm_len: len,
             is_container: true,
+            retained: None,
         })
     }
 
@@ -319,6 +322,7 @@ impl Module {
             mrvm_offset: 0,
             mrvm_len: len,
             is_container: false,
+            retained: None,
         })
     }
 
@@ -358,10 +362,14 @@ impl Module {
         if self.is_empty() {
             None
         } else {
-            Some(crate::format::verify_module_unchecked_slice(
-                self.mrvm_slice(),
-            ))
+            let mut view = crate::format::verify_module_unchecked_slice(self.mrvm_slice());
+            view.retained = self.retained.as_deref();
+            Some(view)
         }
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.retained.as_deref().map_or(0, |pool| pool.bytes())
     }
 
     pub fn meta(&self) -> ModuleMeta {
@@ -381,6 +389,7 @@ impl HasSize for Module {
             ModuleBytes::Buffer(bytes) => bytes.capacity(),
             other => other.as_slice().len(),
         }
+        .saturating_add(self.retained_bytes())
         .max(1)
     }
 }
