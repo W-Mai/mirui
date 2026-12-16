@@ -12,6 +12,9 @@ use crate::session::{Pace, Page};
 // Shorter screens need enough width to place both rows side by side.
 const METRICS_EDGE: i32 = 96;
 
+// Between 156 and 240 px, give half of each extra pixel to the waveform.
+const TRACE_HEIGHT: i32 = 42;
+
 fn pulse(offset: i32, easy: bool) -> i32 {
     let base = if easy { 107 } else { 136 };
     base + (offset * 7 % 19) / 2
@@ -36,6 +39,7 @@ struct Dial {
 struct Rhythm {
     phase: i32,
     painted: i32,
+    height: Fixed,
 }
 
 #[component]
@@ -136,11 +140,19 @@ pub(crate) fn sweep(
 pub(crate) fn heartbeat(
     p: model!(Pace),
     dt: res!(DeltaTimeMs),
-    traces: query!(mut Canvas, mut Rhythm; with ComputedRect; without Hidden;),
+    traces: query!(mut Canvas, ComputedRect, mut Rhythm; without Hidden;),
     hearts: query!(mut WidgetTransform; with Heart;),
 ) {
     let mut scale = Fixed::ZERO;
-    for (c, rhythm) in traces {
+    for (c, rect, rhythm) in traces {
+        let height = rect.0.h;
+        if height <= Fixed::ZERO {
+            if rhythm.height > Fixed::ZERO {
+                c.clear();
+                rhythm.height = Fixed::ZERO;
+            }
+            continue;
+        }
         // Integrate beats so a BPM change doesn't jump the trace.
         let moving = p.moving();
         if moving {
@@ -149,18 +161,20 @@ pub(crate) fn heartbeat(
         }
         let phase = rhythm.phase / 4000;
         let stamp = if moving { phase } else { -1 };
-        if rhythm.painted == stamp {
+        if rhythm.painted == stamp && rhythm.height == height {
             continue;
         }
         rhythm.painted = stamp;
+        rhythm.height = height;
+        c.clear();
         let beat = Fixed::cos_deg(Fixed::from_int(phase * 24));
         scale = if moving {
             Fixed::ONE + (beat + Fixed::ONE) / 8
         } else {
             Fixed::ONE
         };
-        c.clear();
-        let y = Fixed::from_int(23);
+        let y = height / 2;
+        let gain = height / TRACE_HEIGHT;
         for i in 0..21 {
             let x = Fixed::from_int(i * 5 + 5);
             let wave = Fixed::sin_deg(Fixed::from_int(i * 19 - phase * 12));
@@ -171,7 +185,8 @@ pub(crate) fn heartbeat(
             } else {
                 ColorToken::Primary
             };
-            c.line(x, y - h, x, y + h, 2, ink);
+            let half = h * gain;
+            c.line(x, y - half, x, y + half, 2, ink);
         }
     }
     if scale > Fixed::ZERO {
@@ -221,10 +236,17 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                 )
                 Canvas (
                     id: "trace",
-                    frame: (110, 42),
-                    visible: @(width, height) { width.min(height) >= 240 }
+                    width: 110,
+                    height: @(width, height) {
+                        ((width.min(height) - Fixed::from_int(156)) / 2)
+                            .clamp(Fixed::ZERO, TRACE_HEIGHT.into())
+                    }
                 ) [
-                    Rhythm { phase: 0, painted: -2 },
+                    Rhythm {
+                        phase: 0,
+                        painted: -2,
+                        height: Fixed::ZERO,
+                    },
                 ]
                 if compact {
                     View (

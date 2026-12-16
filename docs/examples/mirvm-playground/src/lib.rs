@@ -3786,6 +3786,53 @@ pub fn preview() -> Entity {
         }
 
         #[test]
+        fn board_and_round_watch_resize_without_displacing_the_clock_or_controls() {
+            use mirui::ui::ComputedRect;
+            let mut host = watch();
+            let mut previous = None::<[Fixed; 2]>;
+            let mut peak = Fixed::ZERO;
+            let mut middle = Fixed::ZERO;
+            for edge in (128..=240).chain((128..240).rev()) {
+                host.app.resize(edge, edge);
+                host.step_frame_ms(16);
+                let positions = ["elapsed", "action"].map(|id| {
+                    let entity = mounted(&host, id).unwrap();
+                    host.app.world.get::<ComputedRect>(entity).unwrap().0.y
+                });
+                if let Some(last) = previous {
+                    for (before, after) in last.into_iter().zip(positions) {
+                        assert!(
+                            (after - before).abs() <= Fixed::from_int(3),
+                            "{edge}px: {before:?} to {after:?}"
+                        );
+                    }
+                }
+                previous = Some(positions);
+
+                // Canvas systems see the completed layout on the following frame.
+                if matches!(edge, 128 | 200 | 240) {
+                    host.step_frame_ms(16);
+                    let amplitude = drawing(&host, "trace")
+                        .iter()
+                        .filter_map(|op| match op {
+                            CanvasOp::Line { y1, y2, .. } => Some(*y2 - *y1),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(Fixed::ZERO);
+                    match edge {
+                        128 => assert_eq!(amplitude, Fixed::ZERO),
+                        240 => peak = amplitude,
+                        _ if peak == Fixed::ZERO => middle = amplitude,
+                        _ => assert_eq!(amplitude, middle),
+                    }
+                }
+            }
+            assert!(Fixed::ZERO < middle && middle < peak);
+            visible(&host, "18:42");
+        }
+
+        #[test]
         fn compact_dial_tracks_the_available_space_even_when_paused() {
             let mut host = watch();
             show(&mut host, "lib.rs", "Pace Mini");
