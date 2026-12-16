@@ -4,7 +4,8 @@ use mirui::types::Transform;
 use mirui::ui::ComputedRect;
 use mirui::ui::widgets::{Canvas, TransformOrigin, WidgetTransform};
 
-use crate::controls::{CARD, CITRON, CORAL, FOG, PAGE, SKY, TRACK, WATCH_FACE, WHITE, run_control};
+use crate::controls::{CARD, CITRON, CORAL, FOG, SKY, TRACK, WHITE, run_control};
+use crate::page;
 use crate::session::{Pace, Page};
 
 fn pulse(offset: i32, easy: bool) -> i32 {
@@ -260,11 +261,7 @@ pub(crate) fn dashboard(p: model!(Pace)) -> Entity {
 #[preview(name = "Run", size = (348, 436), theme = "dark")]
 pub fn dashboard_preview(p: model!(Pace)) -> Entity {
     ui! {
-        Column (style: WATCH_FACE) {
-            Column (style: PAGE) {
-                dashboard (p)
-            }
-        }
+        page (p, Page::Run)
     }
 }
 

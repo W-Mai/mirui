@@ -3304,6 +3304,57 @@ pub fn preview() -> Entity {
         }
 
         #[test]
+        fn resizing_the_watch_keeps_the_run_and_its_controls() {
+            let mut host = watch();
+            let resize = |host: &mut Watch, w, h| {
+                host.app.resize(w, h);
+                for _ in 0..4 {
+                    host.step_frame_ms(16);
+                }
+            };
+            let check = |host: &Watch, id, w, h| {
+                let e = mounted(host, id).unwrap_or_else(|| panic!("missing {id}"));
+                let world = &host.app.world;
+                assert!(!mirui::ui::branch::is_hidden_in_tree(world, e), "{id}");
+                let bounds = world.get::<mirui::ui::ComputedRect>(e).unwrap().0;
+                assert!(bounds.x >= 0 && bounds.y >= 0 && bounds.w > 0 && bounds.h > 0);
+                assert!(
+                    bounds.x + bounds.w <= w && bounds.y + bounds.h <= h,
+                    "{id} {bounds:?}"
+                );
+            };
+            for (w, h) in [
+                (128, 128),
+                (64, 64),
+                (228, 72),
+                (240, 240),
+                (299, 436),
+                (348, 391),
+            ] {
+                resize(&mut host, w, h);
+                for id in ["elapsed", "action", "tune"] {
+                    check(&host, id, i32::from(w), i32::from(h));
+                }
+                resize(&mut host, 300, 392);
+                for id in ["elapsed", "action", "settings"] {
+                    check(&host, id, 300, 392);
+                }
+            }
+            resize(&mut host, 128, 128);
+            tap(&mut host, 36, 108);
+            resize(&mut host, 348, 436);
+            visible(&host, "Pause");
+            resize(&mut host, 64, 64);
+            tap(&mut host, 48, 46);
+            for _ in 0..20 {
+                host.step_frame_ms(16);
+            }
+            for id in ["minutes", "goal", "save"] {
+                check(&host, id, 64, 64);
+            }
+        }
+
+        #[test]
         fn each_page_previews_in_its_own_file_without_redirecting_the_watch() {
             let mut host = watch();
             assert!(mounted(&host, "watch").is_some());

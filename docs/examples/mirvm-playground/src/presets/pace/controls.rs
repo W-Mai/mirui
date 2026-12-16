@@ -16,15 +16,8 @@ pub(crate) const CORAL: Color = Color::rgb(255, 117, 98);
 pub(crate) const WATCH_FACE: StylePreset = style! {
     width: Dimension::FULL,
     height: Dimension::FULL,
-    padding: (4, 12),
     bg_color: ThemedColor::Raw(NIGHT),
     border_radius: 30,
-};
-
-pub(crate) const PAGE: StylePreset = style! {
-    width: Dimension::FULL,
-    height: Dimension::FULL,
-    padding: (12, 4),
 };
 
 pub(crate) fn slide(back: bool, duration_ms: u16) -> PageTransition {
@@ -59,6 +52,7 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
         Row (id: if mini { "play" } else { "start" }, grow: 1, height: height) {
             Row (
                 id: "action",
+                container: true,
                 width: Dimension::FULL,
                 height: height,
                 align: AlignItems::Center,
@@ -78,6 +72,7 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
                 if !mini {
                     Text (
                         "{}",
+                        visible: @width { width >= 108 },
                         font_size: 17,
                         text_color: NIGHT,
                         $action_label(p.moving(), p.seconds(), p.goal())
@@ -122,7 +117,7 @@ pub(crate) fn heading(p: model!(Pace), title: &'static str, parent: Page) -> Ent
 #[preview(name = "Run control", size = (228, 72), theme = "dark")]
 pub fn control_preview(p: model!(Pace)) -> Entity {
     ui! {
-        Row (style: WATCH_FACE, padding: 12) {
+        Row (style: WATCH_FACE, padding: 12, align: AlignItems::Center) {
             run_control (p, false)
         }
     }

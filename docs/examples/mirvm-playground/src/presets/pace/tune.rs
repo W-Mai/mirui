@@ -1,6 +1,7 @@
 use mirui::prelude::*;
 
-use crate::controls::{CARD, CITRON, FOG, NIGHT, PAGE, SKY, TRACK, WATCH_FACE, WHITE, heading};
+use crate::controls::{CARD, CITRON, FOG, NIGHT, SKY, TRACK, WHITE, heading};
+use crate::page;
 use crate::session::{Pace, Page};
 
 #[compose]
@@ -110,11 +111,7 @@ pub(crate) fn settings(p: model!(Pace)) -> Entity {
 #[preview(name = "Tune", size = (348, 436), theme = "dark")]
 pub fn tune_preview(p: model!(Pace)) -> Entity {
     ui! {
-        Column (style: WATCH_FACE) {
-            Column (style: PAGE) {
-                settings (p)
-            }
-        }
+        page (p, Page::Tune)
     }
 }
 

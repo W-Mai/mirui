@@ -5,15 +5,20 @@ mod dashboard;
 mod session;
 mod tune;
 
+use mirui::input::event::scroll::{ScrollAxis, ScrollConfig};
 use mirui::prelude::*;
 use mirui::ui::widgets::page_view::CreatePage;
 
 use activity::{activity, detail, reveal};
 use compact::face;
-use controls::{PAGE, WATCH_FACE, slide};
+use controls::{WATCH_FACE, slide};
 use dashboard::{dashboard, heartbeat, sweep};
 use session::{Pace, Page};
 use tune::settings;
+
+// Below this size the run and goal use the compact face.
+const WATCH_WIDTH: i32 = 300;
+const WATCH_HEIGHT: i32 = 392;
 
 #[timer(every = 1000, export)]
 fn second(p: model!(Pace)) {
@@ -30,21 +35,39 @@ fn setup(app: &mut Setup<'_>, p: model!(Pace)) {
 
 #[event]
 fn watch_page(ev: event!(CreatePage<Page>), p: model!(Pace)) -> Entity {
-    let route = *ev.route();
     ui! {
-        Column (style: PAGE) {
-            match route {
-                Page::Run => {
-                    dashboard (p)
-                }
-                Page::Activity => {
-                    activity (p)
-                }
-                Page::Tune => {
-                    settings (p)
-                }
-                Page::Session(index) => {
-                    detail (p, index)
+        page (p, *ev.route())
+    }
+}
+
+#[compose]
+pub(crate) fn page(p: model!(Pace), route: Page) -> Entity {
+    ui! {
+        Scroll (style: WATCH_FACE) [
+            ScrollConfig {
+                direction: ScrollAxis::Both,
+                ..Default::default()
+            },
+        ] {
+            Column (
+                frame: Dimension::FULL,
+                min_width: WATCH_WIDTH,
+                min_height: WATCH_HEIGHT,
+                padding: 16
+            ) {
+                match route {
+                    Page::Run => {
+                        dashboard (p)
+                    }
+                    Page::Activity => {
+                        activity (p)
+                    }
+                    Page::Tune => {
+                        settings (p)
+                    }
+                    Page::Session(index) => {
+                        detail (p, index)
+                    }
                 }
             }
         }
@@ -53,16 +76,29 @@ fn watch_page(ev: event!(CreatePage<Page>), p: model!(Pace)) -> Entity {
 
 #[compose(export)]
 pub fn watch(p: model!(Pace)) -> Entity {
+    // Wait for the first measurement so only one face is mounted.
+    let layout = Signal::new(None::<bool>);
+    let measured = layout.clone();
     ui! {
-        Column (id: "watch", style: WATCH_FACE) {
-            PageView (
-                id: "pages",
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                page: $p.page(),
-                transition: $slide(p.back(), 300)
-            ) on CreatePage(watch_page::callback(p))
-        }
+        Column (frame: Dimension::FULL) {
+            match ${ layout.get() } {
+                Some(compact) => {
+                    if compact {
+                        face (p)
+                    } else {
+                        PageView (
+                            id: "watch",
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            page: $p.page(),
+                            transition: $slide(p.back(), 300)
+                        ) on CreatePage(watch_page::callback(p))
+                    }
+                }
+                None => {
+                }
+            }
+        } on SizeChanged { measured.set(Some(event.new.width < WATCH_WIDTH || event.new.height < WATCH_HEIGHT)); }
     }
 }
 

@@ -40,7 +40,7 @@ fn mini_body(p: model!(Pace), route: Page) -> Entity {
                         Text (
                             "{} min",
                             id: "minutes",
-                            font_size: 20,
+                            font_size: @height { if height < 88 { 11_u16 } else { 20_u16 } },
                             text_color: WHITE,
                             ${ p.goal() }
                         )
@@ -56,7 +56,7 @@ fn mini_body(p: model!(Pace), route: Page) -> Entity {
                         track_color: TRACK,
                         fill_color: CITRON
                     ) on ValueChanged { p.set_goal(event.new.to_int()); }
-                    View (height: 10)
+                    View (height: @height { if height < 88 { 2 } else { 10 } })
                     Row (
                         id: "save",
                         width: Dimension::FULL,
@@ -81,7 +81,7 @@ fn mini_body(p: model!(Pace), route: Page) -> Entity {
                         Text (
                             "{:02}:{:02}",
                             id: "elapsed",
-                            font_size: 27,
+                            font_size: @(width, height) { (width.min(height).to_int() / 5).clamp(12, 42) as u16 },
                             capacity: 10,
                             text_color: WHITE,
                             ${ p.seconds() / 60 },
@@ -100,7 +100,11 @@ fn mini_body(p: model!(Pace), route: Page) -> Entity {
                             justify: JustifyContent::Center,
                             bg_color: TRACK
                         ) {
-                            Text ("Goal", font_size: 12, text_color: WHITE)
+                            Text (
+                                "Goal",
+                                font_size: @width { if width < 90 { 8_u16 } else { 12_u16 } },
+                                text_color: WHITE
+                            )
                         } on Tap { p.show(Page::Tune); }
                     }
                 }
@@ -109,19 +113,36 @@ fn mini_body(p: model!(Pace), route: Page) -> Entity {
     }
 }
 
+fn face_padding(edge: Fixed) -> Padding {
+    if edge < 88 {
+        Padding::hv(2, 1)
+    } else if edge <= 144 {
+        Padding::hv(6, 4)
+    } else {
+        Padding::all((edge * 3 / 20).min(48.into()))
+    }
+}
+
 #[compose(export)]
 pub fn face(p: model!(Pace)) -> Entity {
     ui! {
         Column (
             id: "pocket",
+            container: true,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            padding: (6, 4),
+            padding: @(id(pocket).width, id(pocket).height) { face_padding(pocket.width.min(pocket.height)) },
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween,
             bg_color: NIGHT
         ) {
-            Row (width: Dimension::FULL, height: 14, gap: 3, align: AlignItems::Center) {
+            Row (
+                visible: @(width, height) { width >= 88 && height >= 88 },
+                width: Dimension::FULL,
+                height: 14,
+                gap: 3,
+                align: AlignItems::Center
+            ) {
                 Icon (ICON_HEART, frame: 12, color: ${ if p.moving() { CORAL } else { CITRON } })
                 Text ("PACE", font_size: 10, text_color: WHITE)
                 Spacer ()

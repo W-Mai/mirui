@@ -4,7 +4,8 @@ use mirui::prelude::*;
 use mirui::ui::ComputedRect;
 use mirui::ui::widgets::Canvas;
 
-use crate::controls::{CARD, CITRON, FOG, NIGHT, PAGE, SKY, TRACK, WATCH_FACE, WHITE, heading};
+use crate::controls::{CARD, CITRON, FOG, NIGHT, SKY, TRACK, WHITE, heading};
+use crate::page;
 use crate::session::{Pace, Page, km, minutes};
 
 #[component]
@@ -193,22 +194,14 @@ pub(crate) fn detail(p: model!(Pace), index: i32) -> Entity {
 #[preview(name = "Activity", size = (348, 436), theme = "dark")]
 pub fn history_preview(p: model!(Pace)) -> Entity {
     ui! {
-        Column (style: WATCH_FACE) {
-            Column (style: PAGE) {
-                activity (p)
-            }
-        }
+        page (p, Page::Activity)
     }
 }
 
 #[preview(name = "Session", size = (348, 436), theme = "dark")]
 pub fn detail_preview(p: model!(Pace)) -> Entity {
     ui! {
-        Column (style: WATCH_FACE) {
-            Column (style: PAGE) {
-                detail (p, 1)
-            }
-        }
+        page (p, Page::Session(1))
     }
 }
 

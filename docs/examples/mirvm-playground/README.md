@@ -3,12 +3,14 @@
 ## Pace
 
 In `lib.rs`, switch between **Pace** (348 × 436) and **Pace Mini** (128 × 128)
-to follow the same run. The preview follows the selected file.
+to follow the same run. Resize **Pace** below 300 × 392 on either axis to
+switch to the compact controls. **Pace Mini** always shows the compact face.
+Only the selected face is mounted. The preview follows the selected file.
 In `activity.rs`, switch between the history and a single session. In
 `controls.rs`, press, drag away from and release the run button. Open
 `compact.rs` to edit and preview the compact face on its own.
 
-The page previews reuse the `WATCH_FACE` and `PAGE` styles. They compose
+The page previews reuse the watch’s `page` composition. They compose
 the selected page directly so inspecting a detail does not navigate the
 full watch. The clock and goal live in `session.rs`. The dashboard and
 compact display share that model.
