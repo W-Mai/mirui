@@ -70,18 +70,17 @@ impl RxTransfer {
             self.abort();
             return Err(StatusCode::TooLarge);
         }
-        // A retired buffer is already deducted from the heap probe. Return it
-        // before growing, or when a much smaller application takes its place.
-        let mut available = free_heap;
-        if !self.active && (total_len > self.buf.capacity() || self.buf.capacity() / 2 > total_len)
-        {
-            available = available.map(|n| n.saturating_add(self.buf.capacity()));
+        // The heap probe already excludes this allocation, whether it holds a
+        // partial upload or a retired module. Credit it only when releasing it.
+        let capacity = self.buf.capacity();
+        let (available, additional) = if total_len > capacity || capacity / 2 > total_len {
             self.buf = Vec::new();
-        }
-        let additional = if !self.active && total_len <= self.buf.capacity() {
-            0
+            (
+                free_heap.map(|free| free.saturating_add(capacity)),
+                total_len,
+            )
         } else {
-            total_len
+            (free_heap, 0)
         };
         if let Some(free) = available
             && additional.saturating_add(limits.min_free_heap_reserve) > free
@@ -208,6 +207,54 @@ mod tests {
     }
 
     #[test]
+    fn restarting_a_full_size_upload_reuses_the_active_buffer() {
+        let limits = LiveLimits::mcu_256k();
+        let size = limits.max_module_bytes;
+        let mut rx = RxTransfer::new();
+        rx.begin("old", size, 0, &limits, None, 0).unwrap();
+        rx.write_chunk(0, b"partial", 1).unwrap();
+        let start = rx.buf.as_ptr();
+        let payload = alloc::vec![0xa5; size];
+        let free = Some(limits.min_free_heap_reserve);
+        rx.begin("new", size, crc32(&payload), &limits, free, 10)
+            .unwrap();
+        assert_eq!(rx.buf.as_ptr(), start);
+        assert_eq!(rx.received(), 0);
+        assert!(!rx.is_stalled(10, 5));
+        assert_eq!(rx.write_chunk(7, b"old", 11), Err(StatusCode::OutOfOrder));
+        rx.write_chunk(0, &payload, 12).unwrap();
+        let (token, package) = rx.verify_and_take().unwrap();
+        assert_eq!(token, "new");
+        assert_eq!(package.as_slice(), payload);
+    }
+
+    #[test]
+    fn replacing_an_active_upload_can_release_a_large_buffer() {
+        let limits = LiveLimits::mcu_256k();
+        let mut rx = RxTransfer::new();
+        rx.begin("large", limits.max_module_bytes, 0, &limits, None, 0)
+            .unwrap();
+        rx.begin("small", 128, 0, &limits, Some(0), 1).unwrap();
+        assert_eq!(rx.buf.capacity(), 128);
+    }
+
+    #[test]
+    fn restarting_cannot_spend_the_heap_reserve() {
+        let limits = LiveLimits::mcu_256k();
+        let mut rx = RxTransfer::new();
+        for growth in [0, 1] {
+            rx.begin("old", 1024, 0, &limits, None, 0).unwrap();
+            let free = limits.min_free_heap_reserve + growth - 1;
+            assert_eq!(
+                rx.begin("new", 1024 + growth, 0, &limits, Some(free), 1),
+                Err(StatusCode::OutOfMemory)
+            );
+            assert!(!rx.is_active());
+            assert_eq!(rx.buf.capacity(), 0);
+        }
+    }
+
+    #[test]
     fn replacing_an_incomplete_transfer_reserves_the_entire_new_length() {
         let limits = LiveLimits::mcu_256k();
         let mut rx = RxTransfer::new();
@@ -215,7 +262,7 @@ mod tests {
         let new = old + 1;
         rx.begin("old", old, 0, &limits, None, 0).unwrap();
         rx.write_chunk(0, b"first", 1).unwrap();
-        let available = new + limits.min_free_heap_reserve;
+        let available = new - old + limits.min_free_heap_reserve;
         rx.begin("new", new, 0, &limits, Some(available), 2)
             .unwrap();
         assert_eq!(rx.received(), 0);
@@ -226,12 +273,6 @@ mod tests {
             rx.buf.capacity()
         );
         assert!(rx.buf.iter().all(|b| *b == 0));
-        assert_eq!(
-            rx.begin("oom", new, 0, &limits, Some(available - 1), 3),
-            Err(StatusCode::OutOfMemory)
-        );
-        assert!(!rx.is_active());
-        assert_eq!(rx.buf.capacity(), 0);
         assert_eq!(
             rx.begin("limit", limits.max_module_bytes + 1, 0, &limits, None, 4),
             Err(StatusCode::TooLarge)
