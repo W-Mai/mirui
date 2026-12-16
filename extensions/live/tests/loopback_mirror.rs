@@ -766,12 +766,19 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
 
     let (host_pipe, dev_pipe) = memory_pipe_pair();
     let free = Rc::new(Cell::new(128 * 1024));
+    struct PreviewHeap(Rc<Cell<usize>>);
+    impl Drop for PreviewHeap {
+        fn drop(&mut self) {
+            self.0.set(128 * 1024);
+        }
+    }
     let probe = Rc::clone(&free);
     let mut device = LiveHost::new(Link::new(dev_pipe)).with_free_heap_fn(move || probe.get());
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
     let mut app = App::headless(128, 128);
     app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
+    app.add_resource(PreviewHeap(free.clone()));
     device.attach(&mut app);
     app.spawn_root().id();
     transfer(
@@ -808,8 +815,8 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
     let mut rebuilds = 0;
     let mut preview = LivePreview::new(app, |host: &mut LiveHost<Link>, backend| {
         rebuilds += 1;
-        free.set(128 * 1024);
         let mut app = App::new(backend);
+        app.add_resource(PreviewHeap(free.clone()));
         app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         host.attach(&mut app);

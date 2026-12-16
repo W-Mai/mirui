@@ -143,8 +143,13 @@ impl<B: Surface, F: RendererFactory<B>, Build> LivePreview<B, F, Build> {
 
 trait Target<B: Surface, F, L> {
     fn app_mut(&mut self) -> &mut App<B, F>;
-    fn reclaim(&mut self, _host: &mut LiveHost<L>) -> bool {
-        false
+    fn retry_begin(
+        &mut self,
+        _host: &mut LiveHost<L>,
+        _msg: ModuleBegin<'_>,
+        _now_ms: u64,
+    ) -> StatusCode {
+        StatusCode::OutOfMemory
     }
 }
 
@@ -165,9 +170,14 @@ where
 
     // Keep app construction off the stack during VM calls and rendering.
     #[inline(never)]
-    fn reclaim(&mut self, host: &mut LiveHost<L>) -> bool {
+    fn retry_begin(
+        &mut self,
+        host: &mut LiveHost<L>,
+        msg: ModuleBegin<'_>,
+        now_ms: u64,
+    ) -> StatusCode {
         if !host.transfer.suspend(&self.app_mut().world) {
-            return false;
+            return StatusCode::OutOfMemory;
         }
         let theme = self.app_mut().world.remove_resource::<Theme>();
         let locale = self
@@ -176,6 +186,11 @@ where
             .resource::<mirui::core::i18n::I18n>()
             .map(|i| i.locale());
         let backend = self.app.take().expect("mounted preview").backend;
+        // Reserve the one large contiguous block before the new World's small
+        // allocations can split it. Recheck the headroom after setup as well.
+        let status = host
+            .transfer
+            .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
         let mut app = (self.build)(host, backend);
         if let Some(theme) = theme {
             app.with_theme(theme);
@@ -184,7 +199,16 @@ where
             app.set_locale(locale);
         }
         self.app = Some(app);
-        true
+        if status == StatusCode::Ok
+            && host
+                .session
+                .free_heap_opt()
+                .is_some_and(|free| free < host.limits.min_free_heap_reserve)
+        {
+            host.transfer.abort_upload();
+            return StatusCode::OutOfMemory;
+        }
+        status
     }
 }
 
@@ -390,13 +414,8 @@ impl<L: LiveLink> LiveHost<L> {
                         self.session.free_heap_opt(),
                         now_ms,
                     );
-                    if status == StatusCode::OutOfMemory && target.reclaim(self) {
-                        status = self.transfer.begin(
-                            msg,
-                            &self.limits,
-                            self.session.free_heap_opt(),
-                            now_ms,
-                        );
+                    if status == StatusCode::OutOfMemory {
+                        status = target.retry_begin(self, msg, now_ms);
                     }
                     let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
                     tx.ack(hdr.seq, ModuleBegin::ID, status, 0);
