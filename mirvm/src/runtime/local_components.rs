@@ -22,7 +22,8 @@ use crate::val::{Val, ValTag};
 #[derive(Default)]
 #[doc(hidden)]
 pub struct VmComponentKeys {
-    modules: Vec<Option<Box<[DynComponentId]>>>,
+    // Ids are never recycled. Keep only active modules with local types.
+    modules: Vec<(ModuleId, Box<[DynComponentId]>)>,
 }
 
 impl VmComponentKeys {
@@ -33,10 +34,11 @@ impl VmComponentKeys {
 
     /// The keys of `module_id`'s component types, by type index.
     pub fn module(&self, module_id: ModuleId) -> &[DynComponentId] {
-        self.modules
-            .get(module_id.0 as usize)
-            .and_then(Option::as_deref)
-            .unwrap_or_default()
+        self.position(module_id).map_or(&[], |i| &self.modules[i].1)
+    }
+
+    fn position(&self, id: ModuleId) -> Result<usize, usize> {
+        self.modules.binary_search_by_key(&id.0, |(id, _)| id.0)
     }
 
     fn replace(
@@ -44,18 +46,18 @@ impl VmComponentKeys {
         module_id: ModuleId,
         keys: Option<Box<[DynComponentId]>>,
     ) -> Option<Box<[DynComponentId]>> {
-        let slot = module_id.0 as usize;
-        if slot >= self.modules.len() {
-            self.modules.resize_with(slot + 1, || None);
+        match (
+            self.position(module_id),
+            keys.filter(|keys| !keys.is_empty()),
+        ) {
+            (Ok(i), Some(keys)) => Some(core::mem::replace(&mut self.modules[i].1, keys)),
+            (Ok(i), None) => Some(self.modules.remove(i).1),
+            (Err(i), Some(keys)) => {
+                self.modules.insert(i, (module_id, keys));
+                None
+            }
+            (Err(_), None) => None,
         }
-        let previous = core::mem::replace(&mut self.modules[slot], keys);
-        self.modules.truncate(
-            self.modules
-                .iter()
-                .rposition(Option::is_some)
-                .map_or(0, |i| i + 1),
-        );
-        previous
     }
 }
 
@@ -399,4 +401,29 @@ pub(super) fn restore_local_components(world: &mut World, migration: LocalMigrat
         .resource_mut::<VmComponentKeys>()
         .expect("installed component keys")
         .replace(module_id, Some(old_keys));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn component_keys_scale_with_active_modules_after_many_retirements() {
+        let mut keys = VmComponentKeys::default();
+        let mut world = World::new();
+        let first = register(&mut world);
+        let other = register(&mut world);
+        keys.replace(ModuleId(4096), Some(Box::new([first])));
+        keys.replace(ModuleId(17), Some(Box::new([other])));
+        keys.replace(ModuleId(8192), Some(Box::default()));
+        assert_eq!(keys.key(ModuleId(4096), 0), Some(first));
+        assert_eq!(keys.key(ModuleId(17), 0), Some(other));
+        assert_eq!(keys.modules.len(), 2);
+        assert!(keys.modules.capacity() <= 4);
+        assert_eq!(keys.replace(ModuleId(17), None).unwrap()[0], other);
+        assert!(keys.key(ModuleId(17), 0).is_none());
+        assert_eq!(keys.key(ModuleId(4096), 0), Some(first));
+        keys.replace(ModuleId(4096), None);
+        assert!(keys.modules.is_empty());
+    }
 }

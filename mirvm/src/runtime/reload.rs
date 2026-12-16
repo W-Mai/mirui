@@ -406,7 +406,7 @@ impl VmRuntime {
         let old_event_keys =
             core::mem::replace(&mut self.modules[mod_pos].event_keys, new_event_keys);
         self.modules[mod_pos].module = new_module;
-        self.forget_const_statics(module_id);
+        self.modules[mod_pos].const_statics = Default::default();
         let old_native_links = self.replace_native_links(module_id, new_native_links);
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
@@ -597,7 +597,7 @@ impl VmRuntime {
         self.modules[mod_pos].model_collections = old_model_collections;
         self.modules[mod_pos].event_keys = old_event_keys;
         self.modules[mod_pos].module = old_module;
-        self.forget_const_statics(module_id);
+        self.modules[mod_pos].const_statics = Default::default();
         self.replace_native_links(module_id, old_native_links);
         self.modules[mod_pos].revision = old_revision;
         self.modules[mod_pos].model_slots = existing_slots;

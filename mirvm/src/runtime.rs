@@ -394,6 +394,7 @@ pub(crate) struct LoadedModule {
     /// Registration ids of the module's views in the `ViewRegistry`.
     views: Vec<u64>,
     assets: ScopedAssets,
+    const_statics: ConstStatics,
 }
 
 impl Drop for LoadedModule {
@@ -896,22 +897,15 @@ pub(crate) enum BorrowSource {
     },
 }
 
+type StaticSlice = &'static (dyn core::any::Any + Send + Sync);
+
+/// Native representations cached by this revision. Both string indices and
+/// data offsets can be sparse. Only constants that cross the ABI need space.
 #[derive(Default)]
 struct ConstStatics {
-    /// Sparse by declaration, shared across mounts, discarded on reload.
     presets: Vec<(u16, Rc<dyn core::any::Any>)>,
-    /// By string index.
-    strs: Vec<Option<&'static str>>,
-    /// By constant data offset; each a `&'static [T]`.
-    slices: Vec<Option<&'static (dyn core::any::Any + Send + Sync)>>,
-}
-
-/// `table[at]`, growing `table` to hold it.
-fn grow_to<T: Default>(table: &mut Vec<T>, at: usize) -> &mut T {
-    if table.len() <= at {
-        table.resize_with(at + 1, T::default);
-    }
-    &mut table[at]
+    strs: Vec<(u16, &'static str)>,
+    slices: Vec<(u32, StaticSlice)>,
 }
 
 /// Most freed string buffers a runtime keeps for reuse.
@@ -992,8 +986,6 @@ pub struct VmRuntime {
     /// One kept native object per distinct constant it was built from
     /// alone, by key and type (`NativeAbi::put_kept_handle`).
     pub(crate) kept_objects: Vec<(crate::native::KeptKey, Rc<dyn core::any::Any>)>,
-    /// Per module, by [`ModuleId`], what each of its constants crossed as.
-    const_statics: Vec<ConstStatics>,
     /// The static strings native calls returned, by the string slot each
     /// became; at most one entry per slot.
     static_string_slots: alloc::collections::BTreeMap<u32, &'static str>,
@@ -1570,7 +1562,6 @@ impl VmRuntime {
             free_string_slots: Vec::new(),
             string_bufs: Vec::new(),
             kept_objects: Vec::new(),
-            const_statics: Vec::new(),
             static_string_slots: alloc::collections::BTreeMap::new(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
@@ -2083,23 +2074,20 @@ impl VmRuntime {
     /// String literal `index` of module `module`, whose text is `text`, as
     /// a `&'static str`: the copy made the first time a literal of that
     /// text crossed in this process, shared by every later crossing and
-    /// runtime instance. A literal that crossed in this runtime before is
-    /// found by its index alone in O(1).
+    /// runtime instance. The per-module cache avoids re-interning it.
     pub(crate) fn static_str(&mut self, module: ModuleId, index: u16, text: &str) -> &'static str {
-        let at = module.0 as usize;
-        if let Some(&Some(kept)) = self
-            .const_statics
-            .get(at)
-            .and_then(|statics| statics.strs.get(usize::from(index)))
-        {
-            return kept;
+        let Some(owner) = self.get_module_mut(module) else {
+            return intern_static_str(text);
+        };
+        let strs = &mut owner.const_statics.strs;
+        match strs.binary_search_by_key(&index, |&(id, _)| id) {
+            Ok(i) => strs[i].1,
+            Err(i) => {
+                let kept = intern_static_str(text);
+                strs.insert(i, (index, kept));
+                kept
+            }
         }
-        let kept = intern_static_str(text);
-        *grow_to(
-            &mut grow_to(&mut self.const_statics, at).strs,
-            usize::from(index),
-        ) = Some(kept);
-        kept
     }
 
     /// Whether `text` is currently present in the process-wide `&'static str`
@@ -2111,58 +2099,44 @@ impl VmRuntime {
 
     /// What the slice constant at `offset` of module `module` crossed as
     /// before, if it did.
-    pub(crate) fn const_slice(
-        &self,
-        module: ModuleId,
-        offset: u32,
-    ) -> Option<&'static (dyn core::any::Any + Send + Sync)> {
-        let statics = self.const_statics.get(module.0 as usize)?;
-        *statics.slices.get(usize::try_from(offset).ok()?)?
+    pub(crate) fn const_slice(&self, module: ModuleId, offset: u32) -> Option<StaticSlice> {
+        let slices = &self.get_module(module)?.const_statics.slices;
+        let i = slices.binary_search_by_key(&offset, |&(at, _)| at).ok()?;
+        Some(slices[i].1)
     }
 
-    /// The offset of module `module`'s slice constant whose kept copy
-    /// `matches` accepts, for a borrowed slice crossing back. A scan of the
-    /// module's crossed constants, made only when a native returns a
-    /// borrowed slice.
+    /// Find the original offset when a native returns a borrowed slice.
     pub(crate) fn const_slice_offset(
         &self,
         module: ModuleId,
-        matches: &dyn Fn(&'static (dyn core::any::Any + Send + Sync)) -> bool,
+        matches: &dyn Fn(StaticSlice) -> bool,
     ) -> Option<u32> {
-        let statics = self.const_statics.get(module.0 as usize)?;
-        let at = statics
+        self.get_module(module)?
+            .const_statics
             .slices
             .iter()
-            .position(|kept| kept.is_some_and(matches))?;
-        u32::try_from(at).ok()
+            .find_map(|&(offset, kept)| matches(kept).then_some(offset))
     }
 
-    /// Remember that the slice constant at `offset` of module `module`
-    /// crosses as `kept`.
-    pub(crate) fn keep_const_slice(
-        &mut self,
-        module: ModuleId,
-        offset: u32,
-        kept: &'static (dyn core::any::Any + Send + Sync),
-    ) {
-        let Ok(offset) = usize::try_from(offset) else {
+    pub(crate) fn keep_const_slice(&mut self, module: ModuleId, offset: u32, kept: StaticSlice) {
+        let Some(owner) = self.get_module_mut(module) else {
             return;
         };
-        let statics = grow_to(&mut self.const_statics, module.0 as usize);
-        *grow_to(&mut statics.slices, offset) = Some(kept);
+        let slices = &mut owner.const_statics.slices;
+        match slices.binary_search_by_key(&offset, |&(at, _)| at) {
+            Ok(i) => slices[i].1 = kept,
+            Err(i) => slices.insert(i, (offset, kept)),
+        }
     }
 
-    /// Forget what module `module`'s constants crossed as, for constants
-    /// that now sit elsewhere; the kept copies stay.
     pub(crate) fn load_preset(
         &mut self,
         owner: ModuleId,
         key: u16,
     ) -> Result<Option<Val>, VmError> {
         let Some((_, value)) = self
-            .const_statics
-            .get(owner.0 as usize)
-            .and_then(|pool| pool.presets.iter().find(|(k, _)| *k == key))
+            .get_module(owner)
+            .and_then(|module| module.const_statics.presets.iter().find(|(k, _)| *k == key))
         else {
             return Ok(None);
         };
@@ -2192,7 +2166,11 @@ impl VmRuntime {
         {
             return Err(VmError::TypeMismatch);
         }
-        let presets = &mut grow_to(&mut self.const_statics, owner.0 as usize).presets;
+        let presets = &mut self
+            .get_module_mut(owner)
+            .ok_or(VmError::ModuleNotFound)?
+            .const_statics
+            .presets;
         if presets.iter().any(|(k, _)| *k == key) {
             return Err(VmError::TypeMismatch);
         }
@@ -2201,12 +2179,6 @@ impl VmRuntime {
             .map_err(|_| VmError::ResourceLimitExceeded)?;
         presets.push((key, value));
         Ok(())
-    }
-
-    fn forget_const_statics(&mut self, module: ModuleId) {
-        if let Some(statics) = self.const_statics.get_mut(module.0 as usize) {
-            *statics = ConstStatics::default();
-        }
     }
 
     /// The kept `&'static str` with the text `text`: a module literal that
@@ -3800,7 +3772,10 @@ impl VmRuntime {
 
         let native_links = self.resolve_natives(view)?;
         let id = ModuleId(self.next_module_id);
-        self.next_module_id = self.next_module_id.saturating_add(1);
+        self.next_module_id = self
+            .next_module_id
+            .checked_add(1)
+            .ok_or(VmError::ResourceLimitExceeded)?;
         self.replace_native_links(id, native_links);
         let namespace = String::from(
             namespace_override
@@ -3860,6 +3835,7 @@ impl VmRuntime {
         ));
         local_components::register_module_components(world, id, view);
         self.modules.push(LoadedModule {
+            const_statics: ConstStatics::default(),
             activating: false,
             revision: 1,
             id,
@@ -4039,6 +4015,11 @@ impl VmRuntime {
         args: &[Val],
         next_sibling: Option<Entity>,
     ) -> Result<(MountId, Entity), VmError> {
+        let mount_id = MountId(self.next_mount_id);
+        self.next_mount_id = self
+            .next_mount_id
+            .checked_add(1)
+            .ok_or(VmError::ResourceLimitExceeded)?;
         let before = world.get::<Children>(parent).map_or(0, |c| c.0.len());
         let pending_before = self.pending_effects.len();
         let anchors_before = self.mount_anchors.len();
@@ -4061,8 +4042,6 @@ impl VmRuntime {
         reposition_spawned_before(world, parent, before, next_sibling);
         restore_written_position(world, &roots, position);
         let first_root = roots.first().copied().unwrap_or(parent);
-        let mount_id = MountId(self.next_mount_id);
-        self.next_mount_id = self.next_mount_id.saturating_add(1);
         self.mounts.push(ActiveMount {
             id: mount_id,
             module_id,
@@ -4269,7 +4248,6 @@ impl VmRuntime {
             return false;
         }
         self.replace_native_links(module_id, Vec::new());
-        self.forget_const_statics(module_id);
         let mount_ids: Vec<MountId> = self
             .mounts
             .iter()
@@ -6784,6 +6762,57 @@ mod local_component_tests {
             })
             .collect();
         builder.add_component(name, fields)
+    }
+
+    #[test]
+    fn exhausted_module_ids_never_alias_another_instance() {
+        let mut world = World::new();
+        let module = Module::from_mrvm(ModuleBuilder::new().encode()).unwrap();
+        let id = VmRuntime::instantiate_module(&mut world, &module).unwrap();
+        world.resource_mut::<VmRuntime>().unwrap().next_module_id = u32::MAX;
+        assert_eq!(
+            VmRuntime::instantiate_module(&mut world, &module),
+            Err(VmError::ResourceLimitExceeded)
+        );
+        let vm = world.resource::<VmRuntime>().unwrap();
+        assert_eq!(vm.modules.len(), 1);
+        assert!(vm.get_module(id).is_some());
+    }
+
+    #[test]
+    fn native_constants_follow_only_their_own_loaded_revision() {
+        let mut world = World::new();
+        let module = Module::from_mrvm(ModuleBuilder::new().encode()).unwrap();
+        let other = VmRuntime::instantiate_module(&mut world, &module).unwrap();
+        world.resource_mut::<VmRuntime>().unwrap().next_module_id = 8192;
+        let id = VmRuntime::instantiate_module(&mut world, &module).unwrap();
+        let vm = world.resource_mut::<VmRuntime>().unwrap();
+        assert_eq!(vm.static_str(id, 8191, "run"), "run");
+        assert_eq!(vm.static_str(other, 8191, "rest"), "rest");
+        vm.keep_const_slice(id, 60_000, &1234u32);
+        vm.keep_const_slice(id, 16, &12u32);
+        vm.keep_const_slice(id, 16, &13u32);
+        let pool = &vm.get_module(id).unwrap().const_statics;
+        assert_eq!(pool.strs.len(), 1);
+        assert_eq!(pool.slices.len(), 2);
+        assert_eq!(
+            vm.const_slice(id, 16).unwrap().downcast_ref::<u32>(),
+            Some(&13)
+        );
+        assert_eq!(
+            vm.const_slice_offset(id, &|x| x.downcast_ref::<u32>() == Some(&1234)),
+            Some(60_000)
+        );
+        assert!(vm.const_slice(other, 60_000).is_none());
+        VmRuntime::reload_module(&mut world, id, &module).unwrap();
+        let vm = world.resource_mut::<VmRuntime>().unwrap();
+        assert!(vm.const_slice(id, 60_000).is_none());
+        assert_eq!(vm.static_str(id, 8191, "bike"), "bike");
+        assert_eq!(vm.static_str(other, 8191, "rest"), "rest");
+        assert!(VmRuntime::unload(&mut world, id));
+        let vm = world.resource::<VmRuntime>().unwrap();
+        assert_eq!(vm.modules.len(), 1);
+        assert!(vm.get_module(id).is_none());
     }
 
     #[test]
