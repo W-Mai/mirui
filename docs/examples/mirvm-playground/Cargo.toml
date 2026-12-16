@@ -19,6 +19,9 @@ mircc = { path = "../../../mircc", default-features = false, features = ["audio"
 mirx = { path = "../../../mirx" }
 mirui-live = { path = "../../../extensions/live", default-features = false, features = ["preflight"] }
 
+[dev-dependencies]
+mirui-live = { path = "../../../extensions/live", default-features = false, features = ["device"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mirui = { path = "../../..", features = ["web-canvas", "web-audio"] }
 wasm-bindgen = "0.2.122"

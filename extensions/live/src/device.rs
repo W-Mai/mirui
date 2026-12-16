@@ -60,7 +60,7 @@ impl LiveLimits {
     /// Conservative limits tuned for 256 KB SRAM MCUs (e.g. ESP32-C3).
     pub const fn mcu_256k() -> Self {
         Self {
-            max_module_bytes: 48 * 1024,
+            max_module_bytes: 64 * 1024,
             min_free_heap_reserve: 24 * 1024,
             max_chunk_bytes: DEFAULT_MAX_CHUNK as u16,
             window_size: 4,

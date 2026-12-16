@@ -114,7 +114,7 @@ enabled by Cargo. Both attachment paths use the same wire format.
 Both methods return the app's VM. Set its execution budgets before the first
 transfer. The MCU preset allows a shared 4 KiB value stack and up to 8 KiB
 each of strings and vectors per module. The independent
-`LiveLimits::mcu_256k()` transport preset accepts modules up to 48 KiB.
+`LiveLimits::mcu_256k()` transport preset accepts modules up to 64 KiB.
 With a heap probe, it also checks for 24 KiB of headroom beyond the incoming
 payload at admission. The VM shares the verified receive buffer. After a
 successful reload the receiver can reuse one retired buffer if the VM has

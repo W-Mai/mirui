@@ -3462,7 +3462,11 @@ pub fn preview() -> Entity {
                 .collect();
             assert_eq!(entry, [("Pace", 348, 436), ("Pace Mini", 128, 128)]);
             let bytes = host.last_mirx_bytes().len();
-            assert!(bytes <= 48 * 1024, "Pace needs {bytes} bytes");
+            let limit = mirui_live::device::LiveLimits::mcu_256k().max_module_bytes;
+            assert!(
+                bytes <= limit,
+                "Pace needs {bytes} bytes, MCU limit is {limit}"
+            );
             host
         }
 

@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn largest_mcu_package_reuses_the_receive_allocation() {
         let limits = LiveLimits::mcu_256k();
-        let max = 48 * 1024;
+        let max = 64 * 1024;
         assert_eq!(limits.max_module_bytes, max);
         let mut rx = RxTransfer::new();
         let payload = alloc::vec![0x5a; max];
