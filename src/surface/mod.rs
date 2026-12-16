@@ -331,11 +331,11 @@ pub(crate) fn canvas_metrics(
 pub(crate) fn canvas_axis_coordinate(
     display_coordinate: Fixed,
     display_extent: Fixed,
-    logical_extent: Option<u16>,
+    logical_extent: u16,
 ) -> Fixed {
-    let Some(logical_extent) = logical_extent else {
+    if display_extent == Fixed::from(logical_extent) {
         return display_coordinate;
-    };
+    }
     (crate::types::Fixed64::from_fixed(display_coordinate)
         * crate::types::Fixed64::from_int(i64::from(logical_extent))
         / crate::types::Fixed64::from_fixed(display_extent.max(Fixed::ONE)))
@@ -453,14 +453,18 @@ mod tests {
     }
 
     #[test]
-    fn fixed_canvas_input_maps_back_to_logical_coordinates() {
+    fn canvas_input_tracks_scaled_and_unscaled_layouts() {
         assert_eq!(
-            canvas_axis_coordinate(Fixed::from_int(180), Fixed::from_int(360), Some(480),),
+            canvas_axis_coordinate(Fixed::from_int(180), Fixed::from_int(360), 480,),
             Fixed::from_int(240)
         );
         assert_eq!(
-            canvas_axis_coordinate(Fixed::from_int(180), Fixed::from_int(360), None),
+            canvas_axis_coordinate(Fixed::from_int(180), Fixed::from_int(360), 360),
             Fixed::from_int(180)
+        );
+        assert_eq!(
+            canvas_axis_coordinate(Fixed::from_int(192), Fixed::from_int(384), 128),
+            Fixed::from_int(64)
         );
     }
 

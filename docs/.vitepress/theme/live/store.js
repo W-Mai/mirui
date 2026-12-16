@@ -3,6 +3,7 @@
 // all come from the device's `Welcome` / `Telemetry` wire frames.
 
 import { ref, shallowRef } from 'vue';
+import { canvasPoint } from '../preview-frame.js';
 import { PROTOCOL_VERSION } from './wire.js';
 import { createModuleSync } from './module-sync.js';
 
@@ -382,17 +383,13 @@ export function createLiveLinkStore(providers, options = {}) {
 
   function sendPointer(kind, clientX, clientY, canvasEl, nodes = []) {
     if (!connected.value || !syncEnabled.value || !canvasEl || !activeSession) return;
-    const rect = canvasEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const canvasW = Number(canvasEl.style.width?.replace('px', '')) || rect.width;
-    const canvasH = Number(canvasEl.style.height?.replace('px', '')) || rect.height;
-    const localX = ((clientX - rect.left) / rect.width) * canvasW;
-    const localY = ((clientY - rect.top) / rect.height) * canvasH;
-    const tf = computeStageTransform(nodes, canvasW, canvasH);
+    const point = canvasPoint(canvasEl, clientX, clientY);
+    if (!point) return;
+    const tf = computeStageTransform(nodes, point.width, point.height);
     const devW = viewport.value.w || 128;
     const devH = viewport.value.h || 128;
-    const x = Math.max(0, Math.min(devW - 1, Math.round((localX - tf.ox) * tf.sx)));
-    const y = Math.max(0, Math.min(devH - 1, Math.round((localY - tf.oy) * tf.sy)));
+    const x = Math.max(0, Math.min(devW - 1, Math.round((point.x - tf.ox) * tf.sx)));
+    const y = Math.max(0, Math.min(devH - 1, Math.round((point.y - tf.oy) * tf.sy)));
     activeSession.sendPointer(kind, x, y);
   }
 

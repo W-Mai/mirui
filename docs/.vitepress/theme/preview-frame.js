@@ -1,3 +1,16 @@
+/** Convert a pointer in the scaled preview to the same layout units used by the VM. */
+export function canvasPoint(canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  return {
+    x: (clientX - rect.left) * width / rect.width,
+    y: (clientY - rect.top) * height / rect.height,
+    width, height,
+  };
+}
+
 /** Bind the same responsive viewport in an article and in the standalone host. */
 export function mountPreviewFrame(frame, zh = false, options = {}) {
   const { minWidth = 220, minHeight = 260, onResize } = options;

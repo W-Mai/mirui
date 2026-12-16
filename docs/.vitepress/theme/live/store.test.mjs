@@ -55,11 +55,14 @@ test('pointer and X-Ray use the full preview before a root is measured', async (
   s.setXray = (value) => { overlay = value; };
 
   const canvas = {
-    style: { width: '256px', height: '192px' },
+    clientWidth: 256, clientHeight: 192, style: {},
     getBoundingClientRect: () => ({ left: 20, top: 10, width: 512, height: 384 }),
   };
   store.sendPointer('down', 52, 58, canvas);
   assert.deepEqual(events, [['down', 8, 12]]);
+  const root = { depth: 2, x: 0, y: 0, w: 256, h: 192 };
+  store.sendPointer('move', 276, 202, canvas, [root]);
+  assert.deepEqual(events.at(-1), ['move', 64, 48]);
 
   const selected = { depth: 3, x: 16, y: 24, w: 160, h: 32 };
   store.syncXray({ enabled: true, selected, canvasW: 256, canvasH: 192 });

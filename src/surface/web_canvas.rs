@@ -253,6 +253,15 @@ impl Surface for WebCanvasSurface {
     }
 }
 
+// Layout dimensions stay in canvas units when a host scales the preview with CSS.
+// getBoundingClientRect() includes that transform, clientWidth/Height do not.
+fn canvas_layout_size(canvas: &HtmlCanvasElement) -> (u16, u16) {
+    (
+        crate::surface::saturating_u16(canvas.client_width().max(1)),
+        crate::surface::saturating_u16(canvas.client_height().max(1)),
+    )
+}
+
 /// `set_width` / `set_height` blank the backing store on every
 /// assignment, so the `if !=` guards skip same-size frames.
 /// Fractional DPR is preserved to match the rendered extent.
@@ -262,8 +271,7 @@ fn sync_canvas_size(
 ) -> (u16, u16, Fixed, bool) {
     let window = web_sys::window().expect("no global `window`");
     let dpr = window.device_pixel_ratio().max(1.0);
-    let display_width = crate::surface::saturating_u16(canvas.client_width().max(1));
-    let display_height = crate::surface::saturating_u16(canvas.client_height().max(1));
+    let (display_width, display_height) = canvas_layout_size(canvas);
     let metrics = crate::surface::canvas_metrics(
         display_width,
         display_height,
@@ -495,12 +503,11 @@ fn pointer_listener(
         // coordinate. Fixed logical canvases then map that CSS position back
         // into the demo's retained viewport.
         let rect = canvas_for_rect.get_bounding_client_rect();
-        let (x, y) = map_event_coordinates(
-            &rect,
-            evt.client_x() as f64,
-            evt.client_y() as f64,
-            logical_size.get(),
-        );
+        let size = logical_size
+            .get()
+            .unwrap_or_else(|| canvas_layout_size(&canvas_for_rect));
+        let (x, y) =
+            map_event_coordinates(&rect, evt.client_x() as f64, evt.client_y() as f64, size);
         let mut queue = q.borrow_mut();
         use super::web_input::PointerPhase;
         queue.push_back(match phase {
@@ -578,19 +585,18 @@ fn wheel_listener(
         let evt: WheelEvent = raw.unchecked_into();
         evt.prevent_default();
         let rect = canvas_for_rect.get_bounding_client_rect();
-        let (x, y) = map_event_coordinates(
-            &rect,
-            evt.client_x() as f64,
-            evt.client_y() as f64,
-            logical_size.get(),
-        );
+        let size = logical_size
+            .get()
+            .unwrap_or_else(|| canvas_layout_size(&canvas_for_rect));
+        let (x, y) =
+            map_event_coordinates(&rect, evt.client_x() as f64, evt.client_y() as f64, size);
         let mode = evt.delta_mode();
         let Some((dx, dy)) = super::web_input::wheel_delta(
             evt.delta_x(),
             evt.delta_y(),
             mode,
             (rect.width(), rect.height()),
-            logical_size.get(),
+            Some(size),
         ) else {
             return;
         };
@@ -603,10 +609,8 @@ fn map_event_coordinates(
     rect: &web_sys::DomRect,
     client_x: f64,
     client_y: f64,
-    logical_size: Option<(u16, u16)>,
+    (logical_width, logical_height): (u16, u16),
 ) -> (Fixed, Fixed) {
-    let (logical_width, logical_height) =
-        logical_size.map_or((None, None), |(width, height)| (Some(width), Some(height)));
     (
         crate::surface::canvas_axis_coordinate(
             Fixed::from_f32((client_x - rect.left()) as f32),
