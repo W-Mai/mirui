@@ -140,7 +140,10 @@ A successful `Hello` returns a nonzero session. Both clients use a fresh
 `TransferId` for each upload within that session. Low-level Rust senders can
 get one from `HostClient::next_transfer_id`. Include it in Begin, Chunk,
 Commit and Abort. An ACK confirms the contiguous prefix received, including
-bytes buffered by the storage driver. Only Commit publishes the stored bytes.
+bytes buffered by the storage driver. Within a window, a later ACK also
+confirms the earlier chunks. On silence, both clients replay only the
+unconfirmed suffix up to twice at 650 ms intervals, within the default
+2,500 ms idle timeout. Only Commit publishes the stored bytes.
 Retry a lost commit reply with the same transfer, entry and appearance.
 The board can repeat its last result without mounting again. Packet sequences
 still identify individual requests. Preview indices and counts are 16-bit

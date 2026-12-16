@@ -448,3 +448,61 @@ test('a receipt must match the active session, transfer and commit request', asy
   assert.deepEqual(events, [result]);
   await client.close();
 });
+
+test('a cumulative ACK, a missing chunk and a lost final ACK recover within one upload', async () => {
+  const decoder = new CobsStreamDecoder(2048);
+  const offsets = [];
+  const control = [];
+  const client = new LiveWireClient({
+    maxWindow: 3,
+    close: async () => {},
+    writeBytes: async bytes => {
+      decoder.feed(bytes, frame => {
+        const r = new WireReader(frame);
+        const id = r.u8(), seq = r.u16();
+        const session = r.u32(), transfer = r.u32();
+        if (id !== MSG.MODULE_CHUNK) control.push(id);
+        let status = STATUS.OK, next = 0;
+        if (id === MSG.MODULE_CHUNK) {
+          const start = r.u32();
+          offsets.push(start);
+          next = start + frame.length - r.pos;
+          // The first ACK is lost. Chunk 2 never gets to the device.
+          // A later NACK tells us exactly which bytes are missing.
+          if (start === 0 || (start === 64 && offsets.length === 3)) return;
+          if (start >= 96 && offsets.length <= 5) {
+            status = STATUS.OUT_OF_ORDER;
+            next = 64;
+          }
+          if (start === 128 && offsets.length === 8) return;
+        }
+        const commit = id === MSG.MODULE_COMMIT;
+        const response = encodeFrame(commit ? MSG.MODULE_STATUS : MSG.ACK, seq, w => {
+          w.u32(session);
+          w.u32(transfer);
+          if (commit) {
+            w.bool(true);
+            w.u16(12);
+            w.u32(65000);
+            w.u16(1);
+            w.strU8('preview', 200);
+          } else {
+            w.u16(seq);
+            w.u8(id);
+            w.u8(status);
+            w.u32(next);
+          }
+        });
+        setTimeout(() => client.feedBytes(encodeCobsCrc16(response)), 1);
+      });
+    },
+  }, () => {});
+  client.welcome = { session: 17, max_module_bytes: 1024 };
+  client.negotiatedChunk = 32;
+  client.ackTimeoutMs = 50;
+  assert.equal((await client.uploadModule(new Uint8Array(129)))?.ok, true);
+  assert.deepEqual(control, [MSG.MODULE_BEGIN, MSG.MODULE_COMMIT]);
+  assert.deepEqual(offsets, [0, 32, 64, 96, 128, 64, 96, 128, 128]);
+  assert.equal(client.ackWaiters.size, 0);
+  await client.close();
+});

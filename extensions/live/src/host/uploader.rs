@@ -96,6 +96,7 @@ fn upload_bytes<L: LiveLink>(
     let mut send_offset = 0usize;
     let mut in_flight = VecDeque::with_capacity(window);
     let mut last_rewind = None;
+    let mut replays = 0;
 
     while send_offset < bytes.len() || !in_flight.is_empty() {
         while send_offset < bytes.len() && in_flight.len() < window {
@@ -109,42 +110,64 @@ fn upload_bytes<L: LiveLink>(
             send_offset = end;
         }
 
-        if let Some((oldest_seq, chunk_start, chunk_end)) = in_flight.pop_front() {
-            let (st, expected_off) =
-                client.wait_ack(oldest_seq, ModuleChunk::ID, Duration::from_millis(2000))?;
-            match st {
-                StatusCode::Ok if (chunk_end..=send_offset).contains(&(expected_off as usize)) => {}
-                StatusCode::Ok => {
+        // A cumulative ACK may be the only surviving reply for a window.
+        // Replay just the unconfirmed suffix before the receiver times out.
+        let ack = match client.wait_for_ack(ModuleChunk::ID, Duration::from_millis(650), |seq| {
+            in_flight.iter().any(|p| p.0 == seq)
+        }) {
+            Err(HostError::Timeout(_)) if replays < 2 => {
+                replays += 1;
+                send_offset = in_flight[0].1;
+                in_flight.clear();
+                continue;
+            }
+            result => result?,
+        };
+        let expected = ack.arg as usize;
+        let &(_, start, end) = in_flight
+            .iter()
+            .find(|p| p.0 == ack.req_seq)
+            .expect("only outstanding requests can satisfy wait_for_ack");
+        match ack.status {
+            StatusCode::Ok => {
+                let Some(through) = in_flight
+                    .iter()
+                    .position(|p| p.2 == expected && expected >= end)
+                else {
                     return Err(HostError::Rejected {
                         status: StatusCode::InvalidPayload,
-                        msg: format!("invalid cumulative ACK {expected_off}"),
+                        msg: format!("invalid cumulative ACK {expected}"),
                     });
-                }
-                StatusCode::OutOfOrder => {
-                    // A missing byte cannot be ahead of the rejected chunk.
-                    // A second rewind must have made progress since the first.
-                    let expected = expected_off as usize;
-                    if expected > chunk_start || last_rewind.is_some_and(|last| expected <= last) {
-                        return Err(HostError::Rejected {
-                            status: st,
-                            msg: format!(
-                                "ModuleChunk rejected invalid or repeated offset {expected} at {chunk_start}"
-                            ),
-                        });
-                    }
-                    last_rewind = Some(expected);
-                    send_offset = expected;
-                    in_flight.clear();
-                    client.clear_acks();
-                }
-                other => {
+                };
+                in_flight.drain(..=through);
+            }
+            StatusCode::OutOfOrder => {
+                // Rewind only to the start of an outstanding chunk, and
+                // require progress between successive gaps.
+                if expected > start
+                    || last_rewind.is_some_and(|last| expected <= last)
+                    || !in_flight.iter().any(|p| p.1 == expected)
+                {
                     return Err(HostError::Rejected {
-                        status: other,
-                        msg: format!("ModuleChunk NACK at expected={expected_off}"),
+                        status: ack.status,
+                        msg: format!(
+                            "ModuleChunk rejected invalid or repeated offset {expected} at {start}"
+                        ),
                     });
                 }
+                last_rewind = Some(expected);
+                send_offset = expected;
+                in_flight.clear();
+                client.clear_acks();
+            }
+            other => {
+                return Err(HostError::Rejected {
+                    status: other,
+                    msg: format!("ModuleChunk NACK at expected={expected}"),
+                });
             }
         }
+        replays = 0;
     }
 
     Ok(())

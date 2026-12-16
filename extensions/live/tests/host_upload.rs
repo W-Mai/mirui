@@ -15,6 +15,7 @@ struct UploadLink {
     sent: Vec<u8>,
     offsets: Vec<u32>,
     fault: Option<u32>,
+    lossy: bool,
 }
 
 impl LiveLink for UploadLink {
@@ -58,7 +59,7 @@ impl LiveLink for UploadLink {
                     max_frame: 300,
                     max_chunk: DEFAULT_MAX_CHUNK as u16,
                     max_module_bytes: 65536,
-                    window_size: 1,
+                    window_size: if self.lossy { 3 } else { 1 },
                     caps: Caps::empty(),
                     free_heap: 0,
                     device_name: "test",
@@ -69,13 +70,22 @@ impl LiveLink for UploadLink {
             ModuleChunk::ID => {
                 let (_, chunk) = decode_message::<ModuleChunk>(frame).unwrap();
                 self.offsets.push(chunk.offset);
-                assert!(self.offsets.len() <= 4, "uploader stopped making progress");
-                // Request each piece once more, or keep returning an invalid offset.
-                if self.fault.is_some() || self.offsets.len() % 2 == 1 {
-                    ack.status = StatusCode::OutOfOrder;
-                    ack.arg = self.fault.unwrap_or(chunk.offset);
-                } else {
+                if self.lossy {
+                    // Only the most recent ACK survives. Drop the third chunk
+                    // and the ACK of its retry, which is the last fragment.
+                    if self.offsets.len() == 3 || self.offsets.len() == 4 {
+                        return Ok(());
+                    }
                     ack.arg = chunk.offset + chunk.data.len() as u32;
+                } else {
+                    assert!(self.offsets.len() <= 4, "uploader stopped making progress");
+                    // Request each piece once more, or keep returning an invalid offset.
+                    if self.fault.is_some() || self.offsets.len() % 2 == 1 {
+                        ack.status = StatusCode::OutOfOrder;
+                        ack.arg = self.fault.unwrap_or(chunk.offset);
+                    } else {
+                        ack.arg = chunk.offset + chunk.data.len() as u32;
+                    }
                 }
                 encode_message(h.seq, &ack, &mut response)
             }
@@ -134,4 +144,31 @@ fn stalled_or_forward_rewinds_abort_without_commit() {
         assert_eq!(link.sent.last(), Some(&ModuleAbort::ID));
         assert!(!link.sent.contains(&ModuleCommit::ID));
     }
+}
+
+#[test]
+fn a_lost_ack_and_a_dropped_tail_only_replay_unconfirmed_bytes() {
+    let mut client = HostClient::new(UploadLink {
+        lossy: true,
+        ..Default::default()
+    });
+    client.hello(std::time::Duration::from_secs(1)).unwrap();
+    client
+        .upload_module("ui", &[1; DEFAULT_MAX_CHUNK * 2 + 7], 0, true, "")
+        .unwrap();
+    let chunk = DEFAULT_MAX_CHUNK as u32;
+    assert_eq!(
+        client.link().offsets,
+        [0, chunk, 2 * chunk, 2 * chunk, 2 * chunk]
+    );
+    assert_eq!(
+        client
+            .link()
+            .sent
+            .iter()
+            .filter(|&&id| id == ModuleBegin::ID)
+            .count(),
+        1
+    );
+    assert_eq!(client.link().sent.last(), Some(&ModuleCommit::ID));
 }

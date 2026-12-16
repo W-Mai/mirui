@@ -17,6 +17,7 @@ import {
 let nextManifestToken = globalThis.crypto?.getRandomValues?.(new Uint32Array(1))[0] ?? Date.now();
 
 class ModuleRejected extends Error {}
+class AckTimeout extends Error {}
 
 function writeTransfer(w, upload) {
   w.u32(upload.session);
@@ -202,18 +203,28 @@ export class LiveWireClient {
   }
 
   _waitAck(reqSeq, reqType, timeoutMs) {
-    const key = `${reqSeq}:${reqType}`;
-    const cached = this.earlyAcks.get(key);
-    if (cached) {
-      this.earlyAcks.delete(key);
-      return Promise.resolve(cached);
+    return this._waitForAck([reqSeq], reqType, timeoutMs);
+  }
+
+  _waitForAck(sequences, reqType, timeoutMs) {
+    const keys = sequences.map(seq => `${seq}:${reqType}`);
+    for (const key of keys) {
+      const cached = this.earlyAcks.get(key);
+      if (cached) {
+        this.earlyAcks.delete(key);
+        return Promise.resolve(cached);
+      }
     }
     return new Promise((resolve, reject) => {
+      const clear = () => {
+        for (const key of keys) this.ackWaiters.delete(key);
+      };
       const timer = setTimeout(() => {
-        this.ackWaiters.delete(key);
-        reject(new Error(`ACK timeout (seq=${reqSeq}, type=0x${reqType.toString(16)})`));
+        clear();
+        reject(new AckTimeout(`ACK timeout (seq=${sequences[0]}, type=0x${reqType.toString(16)})`));
       }, timeoutMs);
-      this.ackWaiters.set(key, { resolve, reject, timer });
+      const waiter = { timer, reject, resolve: msg => { clear(); resolve(msg); } };
+      for (const key of keys) this.ackWaiters.set(key, waiter);
     });
   }
 
@@ -410,6 +421,7 @@ export class LiveWireClient {
     const windowSize = this.negotiatedWindow;
     let offset = 0;
     let lastRewind = -1;
+    let replays = 0;
     const inFlight = [];
 
     while (offset < bytes.length || inFlight.length > 0) {
@@ -433,24 +445,39 @@ export class LiveWireClient {
         offset = end;
       }
 
-      if (inFlight.length > 0) {
-        const { seq: oldestSeq, start, end } = inFlight.shift();
-        const ack = await this._waitAck(oldestSeq, MSG.MODULE_CHUNK, this.ackTimeoutMs);
-        if (ack.status === STATUS.OUT_OF_ORDER) {
-          // Only rewind to a missing byte, and require progress between rewinds.
-          if (ack.arg > start || ack.arg <= lastRewind) {
-            throw new ModuleRejected(`ModuleChunk rejected invalid or repeated offset ${ack.arg} at ${start}`);
-          }
-          lastRewind = ack.arg;
-          offset = ack.arg;
-          inFlight.length = 0;
-          this._clearPendingAcks();
-        } else if (ack.status !== STATUS.OK) {
-          throw new ModuleRejected(`ModuleChunk NACK (status=${ack.status})`);
-        } else if (ack.arg < end || ack.arg > offset) {
-          throw new ModuleRejected(`Invalid cumulative ACK ${ack.arg}`);
-        }
+      // A later ACK also confirms preceding chunks. Recover a silent
+      // window before the receiver's 2500 ms inactivity deadline.
+      let ack;
+      try {
+        ack = await this._waitForAck(
+          inFlight.map(part => part.seq), MSG.MODULE_CHUNK, Math.min(650, this.ackTimeoutMs),
+        );
+      } catch (err) {
+        if (!(err instanceof AckTimeout) || replays >= 2) throw err;
+        replays++;
+        offset = inFlight[0].start;
+        inFlight.length = 0;
+        continue;
       }
+      const { start, end } = inFlight.find(part => part.seq === ack.req_seq);
+      if (ack.status === STATUS.OUT_OF_ORDER) {
+        // Accept only a missing chunk boundary in this window. Each
+        // successive rewind must advance past the previous gap.
+        if (ack.arg > start || ack.arg <= lastRewind || !inFlight.some(p => p.start === ack.arg)) {
+          throw new ModuleRejected(`ModuleChunk rejected invalid or repeated offset ${ack.arg} at ${start}`);
+        }
+        lastRewind = ack.arg;
+        offset = ack.arg;
+        inFlight.length = 0;
+        this._clearPendingAcks();
+      } else if (ack.status !== STATUS.OK) {
+        throw new ModuleRejected(`ModuleChunk NACK (status=${ack.status})`);
+      } else {
+        const through = inFlight.findIndex(p => p.end === ack.arg);
+        if (ack.arg < end || through < 0) throw new ModuleRejected(`Invalid cumulative ACK ${ack.arg}`);
+        inFlight.splice(0, through + 1);
+      }
+      replays = 0;
     }
 
     if (!valid()) return null;

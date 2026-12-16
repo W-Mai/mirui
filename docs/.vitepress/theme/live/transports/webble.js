@@ -7,10 +7,10 @@ export const NUS_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 export const NUS_RX_CHAR_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // Host -> Device write
 export const NUS_TX_CHAR_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // Device -> Host notify
 
-// Negotiated ATT MTU on BLE 4.2+/5.0 peripherals is up to 247 (244B ATT payload),
-// so a single 240B write carries an entire COBS MODULE_CHUNK frame in one ATT packet.
+// A 224-byte chunk with transfer identity, offset, CRC and COBS consumes
+// 243 bytes. A 247-byte ATT MTU can carry it in one write.
 // Falls back automatically to 20B with ATT write-response on legacy 23B MTU links.
-const BLE_INITIAL_CHUNK = 240;
+const BLE_INITIAL_CHUNK = 244;
 const BLE_FALLBACK_CHUNK = 20;
 
 export const webBleTransport = {
@@ -89,9 +89,8 @@ export const webBleTransport = {
         const hasWithResp = Boolean(rxChar.properties?.write && rxChar.writeValueWithResponse);
         let chunkLimit = BLE_INITIAL_CHUNK;
 
-        // Fast path: 1 COBS frame fits inside a single 240B ATT Write Command (no round-trip wait),
-        // flow-controlled by `LiveWireClient`'s sliding-window ACK + OutOfOrder rewind.
-        // Fallback path (legacy 23B MTU): switch to 20B with ATT write-response to prevent queue loss.
+        // The Live window provides flow control for unfragmented writes.
+        // On smaller links wait for each fragment to leave the ATT queue.
         const writeSlice = async (slice) => {
           if (chunkLimit > BLE_FALLBACK_CHUNK && hasWithoutResp) {
             await rxChar.writeValueWithoutResponse(slice);

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use super::events::{DeviceInfo, EventInbox, HostEvent};
 use super::uploader;
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, FrameHeader, Hello, LinkError, LiveLink, Log,
+    Ack, DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, FrameHeader, Hello, LinkError, LiveLink, Log,
     ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, Ping, Pointer,
     PointerEventKind, QueryLayout, QueryModels, RenderStatus, ResetColorTokens, SelectPreview,
     SetColorToken, SetLocale, SetModelField, SetPlayback, SetTheme, SetXray, StatusCode,
@@ -231,6 +231,16 @@ impl<L: LiveLink> HostClient<L> {
         expected_type: u8,
         timeout: Duration,
     ) -> Result<(StatusCode, u32), HostError<L::Error>> {
+        let ack = self.wait_for_ack(expected_type, timeout, |seq| seq == expected_seq)?;
+        Ok((ack.status, ack.arg))
+    }
+
+    pub(super) fn wait_for_ack(
+        &mut self,
+        expected_type: u8,
+        timeout: Duration,
+        matches: impl Fn(u16) -> bool,
+    ) -> Result<Ack, HostError<L::Error>> {
         let deadline = Instant::now() + timeout;
         loop {
             let transfer = if matches!(
@@ -242,14 +252,14 @@ impl<L: LiveLink> HostClient<L> {
                 TransferId::default()
             };
             if let Some(pos) = self.inbox.acks.iter().position(|a| {
-                a.req_seq == expected_seq && a.req_type == expected_type && a.transfer == transfer
+                a.req_type == expected_type && a.transfer == transfer && matches(a.req_seq)
             }) {
                 let ack = self.inbox.acks.remove(pos).unwrap();
-                return Ok((ack.status, ack.arg));
+                return Ok(ack);
             }
             if Instant::now() >= deadline {
                 return Err(HostError::Timeout(format!(
-                    "waiting for ACK seq={expected_seq} type={expected_type:#x}"
+                    "waiting for ACK type={expected_type:#x}"
                 )));
             }
             self.poll()?;
