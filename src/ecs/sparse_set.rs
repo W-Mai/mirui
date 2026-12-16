@@ -1,15 +1,32 @@
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
+use core::num::NonZeroUsize;
 
 use super::entity::Entity;
+
+/// A one-based slot leaves zero for an absent component. This keeps each
+/// sparse entry to one machine word, including on 32-bit targets.
+#[derive(Clone, Copy)]
+struct DenseIndex(NonZeroUsize);
+
+impl DenseIndex {
+    fn new(index: usize) -> Self {
+        // A slot in Vec<Entity> always fits in isize.
+        Self(NonZeroUsize::new(index + 1).expect("dense index overflow"))
+    }
+
+    fn get(self) -> usize {
+        self.0.get() - 1
+    }
+}
 
 /// Pointer-only snapshot of one sparse set during a stable query World window.
 ///
 /// The snapshot never changes storage structure. Its caller must keep the originating World borrowed and prevent insert/remove/despawn until every snapshot and reference produced from it has been dropped. Shared World windows permit only shared value reads; exclusive windows validate every read/write access before capturing parts.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct SparseSetParts<'world, T> {
-    sparse: *const Option<u32>,
+    sparse: *const Option<DenseIndex>,
     sparse_len: usize,
     dense: *const Entity,
     dense_len: usize,
@@ -46,7 +63,7 @@ impl<'world, T> SparseSetParts<'world, T> {
             return None;
         }
         // SAFETY: sparse_index was checked against the captured slice length.
-        let dense_index = unsafe { self.sparse.add(sparse_index).read()? as usize };
+        let dense_index = unsafe { self.sparse.add(sparse_index).read()?.get() };
         if dense_index >= self.dense_len {
             return None;
         }
@@ -82,7 +99,7 @@ impl<'world, T> SparseSetParts<'world, T> {
 }
 
 pub struct SparseSet<T> {
-    sparse: Vec<Option<u32>>,
+    sparse: Vec<Option<DenseIndex>>,
     dense: Vec<Entity>,
     // Query snapshots are intentionally created through shared SparseSet
     // references: the driver, filters, and row data may all target the same
@@ -128,10 +145,10 @@ impl<T> SparseSet<T> {
             self.sparse.resize(id + 1, None);
         }
         if let Some(idx) = self.sparse[id] {
-            *self.data[idx as usize].get_mut() = value;
-            self.dense[idx as usize] = entity;
+            *self.data[idx.get()].get_mut() = value;
+            self.dense[idx.get()] = entity;
         } else {
-            self.sparse[id] = Some(self.dense.len() as u32);
+            self.sparse[id] = Some(DenseIndex::new(self.dense.len()));
             self.dense.push(entity);
             self.data.push(UnsafeCell::new(value));
         }
@@ -139,7 +156,7 @@ impl<T> SparseSet<T> {
 
     pub fn remove(&mut self, entity: Entity) -> Option<T> {
         let id = entity.id as usize;
-        let idx = *self.sparse.get(id)?.as_ref()? as usize;
+        let idx = self.sparse.get(id)?.as_ref()?.get();
         if self.dense[idx] != entity {
             return None;
         }
@@ -147,7 +164,7 @@ impl<T> SparseSet<T> {
         let last = self.dense.len() - 1;
         if idx != last {
             let moved_entity = self.dense[last];
-            self.sparse[moved_entity.id as usize] = Some(idx as u32);
+            self.sparse[moved_entity.id as usize] = Some(DenseIndex::new(idx));
             self.dense.swap(idx, last);
             self.data.swap(idx, last);
         }
@@ -156,7 +173,7 @@ impl<T> SparseSet<T> {
     }
 
     pub fn get(&self, entity: Entity) -> Option<&T> {
-        let idx = *self.sparse.get(entity.id as usize)?.as_ref()? as usize;
+        let idx = self.sparse.get(entity.id as usize)?.as_ref()?.get();
         if self.dense[idx] != entity {
             return None;
         }
@@ -167,7 +184,7 @@ impl<T> SparseSet<T> {
     }
 
     pub fn get_mut(&mut self, entity: Entity) -> Option<&mut T> {
-        let idx = *self.sparse.get(entity.id as usize)?.as_ref()? as usize;
+        let idx = self.sparse.get(entity.id as usize)?.as_ref()?.get();
         if self.dense[idx] != entity {
             return None;
         }
@@ -178,7 +195,7 @@ impl<T> SparseSet<T> {
         let Some(Some(index)) = self.sparse.get(entity.id as usize) else {
             return false;
         };
-        self.dense[*index as usize] == entity
+        self.dense[index.get()] == entity
     }
 
     pub fn len(&self) -> usize {
@@ -255,8 +272,12 @@ mod tests {
             };
             let probes = [first, second, replacement, absent];
             let verify = |storage: &SparseSet<T>| {
+                // SAFETY: verify only reads the set and the snapshot cannot escape.
+                let snapshot = unsafe { storage.parts() };
                 for entity in probes {
-                    assert_eq!(storage.contains(entity), storage.get(entity).is_some());
+                    let present = storage.get(entity).is_some();
+                    assert_eq!(storage.contains(entity), present);
+                    assert_eq!(snapshot.contains(entity), present);
                 }
             };
             verify(&storage);
