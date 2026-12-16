@@ -31,8 +31,8 @@ use session::SessionService;
 use transfer::TransferService;
 
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, LiveLink, ModuleBegin, PointerEventKind,
-    StatusCode, WireMessage, WireReader, XrayState, decode_header,
+    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, LiveLink, ModuleBegin, ModuleCommit,
+    PointerEventKind, StatusCode, WireMessage, WireReader, XrayState, decode_header,
 };
 
 /// ECS resource holding the latest X-Ray overlay state pushed by the host.
@@ -105,7 +105,12 @@ pub struct LivePollReport {
     pub step: Option<Result<mirui::app::StepOutcome, mirui::render::RenderError>>,
 }
 
-/// A dedicated device preview whose World can be released during a large upload.
+/// A dedicated preview that can release component pools and render caches.
+///
+/// Ordinary edits reuse the app. On a validated project or module change,
+/// Live rebuilds the app when it can checkpoint the active model. Fields
+/// tied to the VM keep their original World available for rollback. Under
+/// memory pressure Live can also reclaim the app during reception.
 ///
 /// The last image stays on the display until the next frame. A failed upload
 /// remounts the previous package. Rebuilding preserves compatible scalar
@@ -131,7 +136,38 @@ impl<B: Surface, F: RendererFactory<B>, Build> LivePreview<B, F, Build> {
             .expect("preview is only vacant during rebuild")
     }
 
-    /// Run a device frame, trying a normal hot reload before releasing the UI.
+    // Keep app construction off the stack during VM calls and rendering.
+    // A large receive allocation, when needed, must fit before the new
+    // World's smaller allocations can fragment the heap.
+    #[inline(never)]
+    fn rebuild<L: LiveLink, T>(
+        &mut self,
+        host: &mut LiveHost<L>,
+        between: impl FnOnce(&mut LiveHost<L>) -> T,
+    ) -> T
+    where
+        Build: FnMut(&mut LiveHost<L>, B) -> App<B, F>,
+    {
+        let theme = self.app_mut().world.remove_resource::<Theme>();
+        let locale = self
+            .app_mut()
+            .world
+            .resource::<mirui::core::i18n::I18n>()
+            .map(|i| i.locale());
+        let backend = self.app.take().expect("mounted preview").backend;
+        let result = between(host);
+        let mut app = (self.build)(host, backend);
+        if let Some(theme) = theme {
+            app.with_theme(theme);
+        }
+        if let Some(locale) = locale {
+            app.set_locale(locale);
+        }
+        self.app = Some(app);
+        result
+    }
+
+    /// Run a device frame, keeping the current app for ordinary edits.
     pub fn tick<L: LiveLink>(&mut self, host: &mut LiveHost<L>, now_ns: u64) -> LivePollReport
     where
         Build: FnMut(&mut LiveHost<L>, B) -> App<B, F>,
@@ -143,6 +179,10 @@ impl<B: Surface, F: RendererFactory<B>, Build> LivePreview<B, F, Build> {
 
 trait Target<B: Surface, F, L> {
     fn app_mut(&mut self) -> &mut App<B, F>;
+
+    // General-purpose hosts own resources beyond the Live preview.
+    fn release_project(&mut self, _host: &mut LiveHost<L>) {}
+
     fn retry_begin(
         &mut self,
         _host: &mut LiveHost<L>,
@@ -168,8 +208,14 @@ where
         self.app_mut()
     }
 
-    // Keep app construction off the stack during VM calls and rendering.
-    #[inline(never)]
+    fn release_project(&mut self, host: &mut LiveHost<L>) {
+        // Keep VM-owned values alive for an in-place handover when they
+        // cannot be restored from a checkpoint.
+        if host.transfer.needs_resume() || host.transfer.suspend(&self.app_mut().world) {
+            self.rebuild(host, |_| ());
+        }
+    }
+
     fn retry_begin(
         &mut self,
         host: &mut LiveHost<L>,
@@ -179,38 +225,24 @@ where
         if !host.transfer.suspend(&self.app_mut().world) {
             return StatusCode::OutOfMemory;
         }
-        let theme = self.app_mut().world.remove_resource::<Theme>();
-        let locale = self
-            .app_mut()
-            .world
-            .resource::<mirui::core::i18n::I18n>()
-            .map(|i| i.locale());
-        let backend = self.app.take().expect("mounted preview").backend;
-        // Reserve the one large contiguous block before the new World's small
-        // allocations can split it. Recheck the headroom after setup as well.
-        let mut status =
-            host.transfer
-                .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
-        if status == StatusCode::OutOfMemory
-            && host.transfer.park(
-                msg.total_len as usize,
-                host.session.free_heap_opt(),
-                &host.limits,
-            )
-        {
-            status = host
-                .transfer
-                .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
-        }
+        let status = self.rebuild(host, |host| {
+            let mut status =
+                host.transfer
+                    .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
+            if status == StatusCode::OutOfMemory
+                && host.transfer.park(
+                    msg.total_len as usize,
+                    host.session.free_heap_opt(),
+                    &host.limits,
+                )
+            {
+                status =
+                    host.transfer
+                        .begin(msg, &host.limits, host.session.free_heap_opt(), now_ms);
+            }
 
-        let mut app = (self.build)(host, backend);
-        if let Some(theme) = theme {
-            app.with_theme(theme);
-        }
-        if let Some(locale) = locale {
-            app.set_locale(locale);
-        }
-        self.app = Some(app);
+            status
+        });
         if status == StatusCode::Ok
             && host
                 .session
@@ -461,6 +493,13 @@ impl<L: LiveLink> LiveHost<L> {
                 tx.ack_transfer(hdr.seq, ModuleBegin::ID, msg.transfer, status, 0);
                 continue;
             }
+            if hdr.msg_id == ModuleCommit::ID {
+                self.handle_commit(target, hdr, &mut report);
+                if report.force_full_render {
+                    break;
+                }
+                continue;
+            }
             let app = target.app_mut();
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             let previous_session = self.session.session;
@@ -476,8 +515,7 @@ impl<L: LiveLink> LiveHost<L> {
                 &mut tx,
                 hdr,
                 now_ms,
-                &self.session,
-                &mut self.appearance,
+                &self.appearance,
                 &mut self.mirror,
                 &mut report,
             ) || self.appearance.handle(app, &mut tx, hdr, &mut report)

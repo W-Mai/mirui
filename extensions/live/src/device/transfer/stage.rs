@@ -193,6 +193,20 @@ impl Stage {
         self.module.view()?.module_name()
     }
 
+    /// Reload matches slots by model name. A complete replacement of those
+    /// slots can release the old app even if the editor kept the same token.
+    pub fn shares_models(&self, runtime: &VmRuntime, next: &ModuleView<'_>) -> bool {
+        if next.model_count() == 0 {
+            return runtime
+                .module_model_slots(self.id)
+                .is_some_and(<[_]>::is_empty);
+        }
+        next.iter_models().flatten().any(|model| {
+            next.get_str(model.name_str_idx)
+                .is_some_and(|name| runtime.find_model_slot(self.id, name).is_some())
+        })
+    }
+
     pub fn detach<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>) {
         if let Some(id) = self.mount.take() {
             VmRuntime::unmount(&mut app.world, id);

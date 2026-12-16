@@ -20,7 +20,7 @@ use self::stage::{Entry, Stage, probe_module};
 use super::appearance::{Appearance, AppearanceService};
 use super::channel::DeviceTx;
 use super::mirror::MirrorService;
-use super::{LiveLimits, LivePollReport};
+use super::{LiveHost, LiveLimits, LivePollReport, Target};
 use crate::wire::{
     FrameHeader, LiveLink, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus,
     SelectPreview, StatusCode, TransferId, WireMessage, WireReader,
@@ -67,7 +67,7 @@ impl Receipt {
 pub(crate) struct TransferService {
     default_token: String,
     rx: RxTransfer,
-    transfer: TransferId,
+    id: TransferId,
     chunk_limit: u16,
     receipt: Option<Receipt>,
     active_token: String,
@@ -84,7 +84,7 @@ impl TransferService {
         Self {
             default_token: String::from("playground"),
             rx: RxTransfer::new(),
-            transfer: TransferId::default(),
+            id: TransferId::default(),
             chunk_limit: 0,
             receipt: None,
             active_token: String::new(),
@@ -144,7 +144,7 @@ impl TransferService {
 
     pub(super) fn new_session(&mut self, session: u32, max_chunk: u16) {
         self.abort_upload();
-        self.transfer = TransferId { session, number: 0 };
+        self.id = TransferId { session, number: 0 };
         self.chunk_limit = max_chunk;
         self.receipt = None;
     }
@@ -155,16 +155,13 @@ impl TransferService {
         limits: &LiveLimits,
     ) -> Result<(), StatusCode> {
         let id = msg.transfer;
-        if id.session == 0
-            || id.session != self.transfer.session
-            || id.number <= self.transfer.number
-        {
+        if id.session == 0 || id.session != self.id.session || id.number <= self.id.number {
             return Err(StatusCode::OutOfOrder);
         }
         if msg.total_len == 0 || msg.total_len as usize > limits.max_module_bytes {
             return Err(StatusCode::TooLarge);
         }
-        self.transfer = id;
+        self.id = id;
         self.receipt = None;
         Ok(())
     }
@@ -315,8 +312,7 @@ impl TransferService {
         tx: &mut DeviceTx<'_, L>,
         hdr: FrameHeader<'_>,
         now_ms: u64,
-        session: &super::session::SessionService,
-        appearance: &mut AppearanceService,
+        appearance: &AppearanceService,
         mirror: &mut MirrorService,
         report: &mut LivePollReport,
     ) -> bool {
@@ -327,7 +323,7 @@ impl TransferService {
                     tx.ack(hdr.seq, ModuleChunk::ID, StatusCode::InvalidPayload, 0);
                     return true;
                 };
-                let (status, offset) = if msg.transfer != self.transfer || !self.rx.is_active() {
+                let (status, offset) = if msg.transfer != self.id || !self.rx.is_active() {
                     (StatusCode::NotFound, 0)
                 } else if msg.data.len() > usize::from(self.chunk_limit) {
                     (StatusCode::TooLarge, self.rx.received())
@@ -353,57 +349,13 @@ impl TransferService {
                     tx.ack(hdr.seq, ModuleAbort::ID, StatusCode::InvalidPayload, 0);
                     return true;
                 };
-                let status = if msg.transfer == self.transfer && self.rx.is_active() {
+                let status = if msg.transfer == self.id && self.rx.is_active() {
                     self.abort_upload();
                     StatusCode::Ok
                 } else {
                     StatusCode::NotFound
                 };
                 tx.ack_transfer(hdr.seq, ModuleAbort::ID, msg.transfer, status, 0);
-                true
-            }
-            ModuleCommit::ID => {
-                let free = session.free_heap_u32();
-                let Some(msg) =
-                    ModuleCommit::decode_body(&mut r).filter(|_| r.remaining().is_empty())
-                else {
-                    send_err(tx, hdr.seq, TransferId::default(), free, "invalid commit");
-                    return true;
-                };
-                let id = msg.transfer;
-                if id.session == 0 || id.number == 0 || id != self.transfer {
-                    send_err(tx, hdr.seq, id, free, "stale upload");
-                } else if let Some(receipt) = &self.receipt {
-                    if receipt.matches(msg) {
-                        receipt.send(tx, hdr.seq, id, free);
-                    } else {
-                        send_err(tx, hdr.seq, id, free, "conflicting commit");
-                    }
-                } else if self.rx.is_active() {
-                    let result =
-                        self.commit(app, msg, appearance, mirror, report)
-                            .map_err(|error| {
-                                self.abort_upload();
-                                if self.needs_resume()
-                                    && let Err(restore) = self.resume(app, mirror, report)
-                                {
-                                    return format!(
-                                        "recovery failed: {restore} (candidate: {error})"
-                                    );
-                                }
-                                error
-                            });
-                    let receipt = Receipt {
-                        preview: msg.preview_idx,
-                        dark: msg.dark,
-                        theme: String::from(msg.theme),
-                        result,
-                    };
-                    receipt.send(tx, hdr.seq, id, session.free_heap_u32());
-                    self.receipt = Some(receipt);
-                } else {
-                    send_err(tx, hdr.seq, id, free, "no active upload");
-                }
                 true
             }
             SelectPreview::ID => {
@@ -413,7 +365,7 @@ impl TransferService {
                     tx.ack(hdr.seq, SelectPreview::ID, StatusCode::InvalidPayload, 0);
                     return true;
                 };
-                let status = if msg.session == 0 || msg.session != self.transfer.session {
+                let status = if msg.session == 0 || msg.session != self.id.session {
                     StatusCode::OutOfOrder
                 } else if self.rx.is_active() {
                     StatusCode::Busy
@@ -529,24 +481,81 @@ impl TransferService {
         report.force_full_render = true;
         mirror.seed_model_cache(&app.world, self.active_module_id());
     }
+}
+
+impl<L: LiveLink> LiveHost<L> {
+    pub(super) fn handle_commit<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        preview: &mut impl Target<B, F, L>,
+        hdr: FrameHeader<'_>,
+        report: &mut LivePollReport,
+    ) {
+        let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+        let free = self.session.free_heap_u32();
+        let mut r = WireReader::new(hdr.body);
+        let Some(msg) = ModuleCommit::decode_body(&mut r).filter(|_| r.remaining().is_empty())
+        else {
+            send_err(
+                &mut tx,
+                hdr.seq,
+                TransferId::default(),
+                free,
+                "invalid commit",
+            );
+            return;
+        };
+        let id = msg.transfer;
+        if id.session == 0 || id.number == 0 || id != self.transfer.id {
+            send_err(&mut tx, hdr.seq, id, free, "stale upload");
+        } else if let Some(receipt) = &self.transfer.receipt {
+            if receipt.matches(msg) {
+                receipt.send(&mut tx, hdr.seq, id, free);
+            } else {
+                send_err(&mut tx, hdr.seq, id, free, "conflicting commit");
+            }
+        } else if !self.transfer.is_active() {
+            send_err(&mut tx, hdr.seq, id, free, "no active upload");
+        } else {
+            let result = self.commit(preview, msg, report).map_err(|error| {
+                self.transfer.abort_upload();
+                if self.transfer.needs_resume()
+                    && let Err(restore) =
+                        self.transfer
+                            .resume(preview.app_mut(), &mut self.mirror, report)
+                {
+                    return format!("recovery failed: {restore} (candidate: {error})");
+                }
+                error
+            });
+            let receipt = Receipt {
+                preview: msg.preview_idx,
+                dark: msg.dark,
+                theme: String::from(msg.theme),
+                result,
+            };
+            let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+            receipt.send(&mut tx, hdr.seq, id, self.session.free_heap_u32());
+            self.transfer.receipt = Some(receipt);
+        }
+    }
 
     fn commit<B: Surface, F: RendererFactory<B>>(
         &mut self,
-        app: &mut App<B, F>,
+        preview: &mut impl Target<B, F, L>,
         msg: ModuleCommit<'_>,
-        appearance: &mut AppearanceService,
-        mirror: &mut MirrorService,
         report: &mut LivePollReport,
     ) -> Result<(String, u16), String> {
         let (token, package) = self
+            .transfer
             .rx
             .verify_and_take()
             .map_err(|e| format!("transfer verify failed ({e:?})"))?;
-        if self.parked.is_some() {
+        if self.transfer.parked.is_some() {
             // This exclusive allocation is the loan used to reconstruct the
             // previous package if admission or presentation fails.
-            self.current_mirx = Some(package.clone());
+            self.transfer.current_mirx = Some(package.clone());
         }
+        let app = preview.app_mut();
         if app.is_suspended() {
             return Err(String::from("preview is suspended"));
         }
@@ -561,48 +570,67 @@ impl TransferService {
         let entry = Entry::get(&module, index).ok_or_else(|| format!("unknown preview {index}"))?;
         let target = format!("{token}::{}", entry.name);
 
+        // Never evict a live World for a malformed package or unknown
+        // entry. After validation a dedicated preview can shed the old
+        // project's peak component and layout capacities.
+        let same_token = self.transfer.active_token == token;
+        let name = view.module_name();
+        if let Some(stage) = &self.transfer.stage
+            && stage.id().is_some()
+            && (!same_token || stage.module_name() != name || !stage.shares_models(runtime, &view))
+        {
+            preview.release_project(self);
+        }
+        let app = preview.app_mut();
+        let transfer = &mut self.transfer;
+        let appearance = &mut self.appearance;
+        let mirror = &mut self.mirror;
         let prior = Appearance::capture(app);
-        Self::clear_trap(app);
+        TransferService::clear_trap(app);
         appearance.apply_theme(app, msg.dark, msg.theme);
         entry.apply(app, appearance);
-        let same_token = self.active_token == token;
-        let name = view.module_name();
-        let result = if let Some(stage) = self.stage.as_mut()
+        let result = if let Some(stage) = transfer.stage.as_mut()
             && same_token
             && stage.module_name() == name
         {
             stage.replace(app, module, index, report)
         } else {
-            if let Some(stage) = self.stage.as_mut() {
+            if let Some(stage) = transfer.stage.as_mut() {
                 stage.detach(app);
             }
-            let saved = self
+            let saved = transfer
                 .suspended
                 .as_ref()
                 .filter(|s| same_token && s.module_name() == name);
             Stage::start(app, &token, module, index, saved, report).map(|stage| {
-                if let Some(old) = self.stage.replace(stage) {
+                if let Some(old) = transfer.stage.replace(stage) {
                     old.retire(app);
                 }
             })
         };
         if let Err(err) = result {
-            return Err(self.recover(app, prior, err.0, mirror, report));
+            let error = transfer.recover(app, prior, err.0, mirror, report);
+            if transfer.needs_resume() {
+                // The failed mount can have filled the new World's pools.
+                // Restore the saved project with its original headroom.
+                preview.release_project(self);
+            }
+            return Err(error);
         }
 
         appearance.clear_overrides();
-        self.parked = None;
-        if let Some(old) = self.current_mirx.replace(package)
-            && self.suspended.is_none()
+        transfer.parked = None;
+        if let Some(old) = transfer.current_mirx.replace(package)
+            && transfer.suspended.is_none()
             && let Ok(bytes) = old.try_into_vec()
         {
-            self.rx.recycle(bytes);
+            transfer.rx.recycle(bytes);
         }
-        self.suspended = None;
-        self.active_token = token;
-        self.faulted = false;
-        self.reloads = self.reloads.saturating_add(1);
-        self.published(app, mirror, report);
+        transfer.suspended = None;
+        transfer.active_token = token;
+        transfer.faulted = false;
+        transfer.reloads = transfer.reloads.saturating_add(1);
+        transfer.published(app, mirror, report);
         Ok((target, count))
     }
 }

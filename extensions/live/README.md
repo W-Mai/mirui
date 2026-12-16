@@ -155,6 +155,22 @@ Choose a stable module token for each project. The host retains state only
 when the token and module name match, so independent projects can use the
 same exported symbols without sharing model values.
 
+Use `LivePreview` for a device dedicated to running uploaded projects.
+Its builder must recreate the same VM profile, fonts and services on the
+supplied surface. Once the package, imports and requested entry are valid,
+a project change can release the previous app's component pools and layout
+caches. This also applies when an edit replaces the entire set of model
+names. An ordinary edit keeps the app, including edits between two stateless
+modules. A failed launch remounts the previous project in a fresh app when
+a checkpoint was taken.
+
+A checkpoint carries model fields that can outlive their VM. Local UI
+state resets on rebuild. If the model holds VM-owned values such as a
+string, Live keeps that VM for rollback and switches in place. A device
+short of receive memory can also take a checkpoint before accepting the
+first chunk. Hosts that own additional app resources can call `LiveHost::tick`
+on their app directly to keep that app for its entire lifetime.
+
 ## Check the connected device
 
 After `HostClient::hello`, check `Caps::NATIVE_MANIFEST` in the reply and

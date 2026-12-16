@@ -16,7 +16,7 @@ use mirui::app::App;
 use mirui::ecs::MonoClock;
 use mirui::types::Color;
 use mirui::ui::theme::ColorToken;
-use mirui_live::device::{LiveHost, LiveLimits, LivePreview, LiveXray};
+use mirui_live::device::{LiveHost, LiveLimits, LivePollReport, LivePreview, LiveXray};
 use mirui_live::host::{HostClient, HostEvent, OwnedWireVal, TcpByteStream, TransportRegistry};
 use mirui_live::wire::{
     ByteStream, Caps, CobsLink, DEFAULT_MAX_ENCODED_FRAME, ModuleBegin, PointerEventKind, WireVal,
@@ -674,10 +674,23 @@ fn transfer_at(
     dark: bool,
     preview_idx: u16,
 ) -> Result<(), String> {
-    use mirui_live::wire::{ModuleChunk, ModuleCommit, crc32};
     if host.device_info().is_none() {
         connect(host, device, app);
     }
+    upload(host, token, bytes, dark, preview_idx, || {
+        device.poll(app, 0)
+    })
+}
+
+fn upload(
+    host: &mut HostClient<Link>,
+    token: &str,
+    bytes: &[u8],
+    dark: bool,
+    preview_idx: u16,
+    mut tick: impl FnMut() -> LivePollReport,
+) -> Result<(), String> {
+    use mirui_live::wire::{ModuleChunk, ModuleCommit, crc32};
     let transfer = host.next_transfer_id().unwrap();
     host.send(&ModuleBegin {
         transfer,
@@ -686,7 +699,7 @@ fn transfer_at(
         token,
     })
     .unwrap();
-    assert!(device.poll(app, 0).transfer_active);
+    assert!(tick().transfer_active);
     for (i, data) in bytes.chunks(224).enumerate() {
         host.send(&ModuleChunk {
             transfer,
@@ -694,7 +707,7 @@ fn transfer_at(
             data,
         })
         .unwrap();
-        device.poll(app, 0);
+        tick();
     }
     host.send(&ModuleCommit {
         transfer,
@@ -703,7 +716,7 @@ fn transfer_at(
         theme: "",
     })
     .unwrap();
-    let report = device.poll(app, 0);
+    let report = tick();
     assert!(!report.transfer_active);
     let mut events = Vec::new();
     host.drain_events(&mut events).unwrap();
@@ -912,6 +925,102 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
         app.text_of(app.find_by_id("out").unwrap()).as_deref(),
         Some("40")
     );
+}
+
+#[test]
+fn a_dedicated_preview_releases_project_caches_only_after_validation() {
+    use std::cell::Cell;
+
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut device = LiveHost::new(Link::new(dev_pipe))
+        .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    device.attach(&mut app);
+    app.spawn_root().id();
+    let bytes = compile_demo(SOURCE_V1);
+    transfer(&mut host, &mut device, &mut app, "playground", &bytes, true).unwrap();
+    let slot = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .find_model_slot(device.active_module_id().unwrap(), "Counter")
+        .unwrap();
+    VmRuntime::set_model_field(&mut app.world, slot, 0, Val::i32(73)).unwrap();
+
+    let builds = Cell::new(0);
+    let mut preview = LivePreview::new(app, |host: &mut LiveHost<Link>, backend| {
+        builds.set(builds.get() + 1);
+        let mut app = App::new(backend);
+        app.with_default_systems();
+        app.add_resource(MonoClock::manual(0));
+        host.attach(&mut app);
+        app
+    });
+    let broken = compile_demo(&SOURCE_V1.replace(
+        "ui! { counter_card(counter) }",
+        r#"let n = counter.value(); let v = 4 / (n - n); ui! { Text("{}", v) }"#,
+    ));
+    let text_field = compile_demo(
+        &SOURCE_V1
+            .replace(
+                "pub value: i32,",
+                "pub value: i32, #[observe] pub note: String,",
+            )
+            .replace(
+                "Self { value: 42 }",
+                r#"Self { value: 42, note: "keep".to_string() }"#,
+            ),
+    );
+    let another_model = compile_demo(&SOURCE_V1.replace("Counter", "Reading"));
+    let stateless = compile_demo(
+        r#"
+        use mirui::prelude::*;
+
+        #[preview(name = "Main", size = (128, 128))]
+        pub fn preview_main() -> Entity {
+            ui! { Text (id: "val", "idle") }
+        }
+        "#,
+    );
+    // Empty tokens resolve to the default project. Invalid candidates must
+    // leave its World intact. A failed first frame restores its model.
+    for (token, package, index, ok, expected_builds, value) in [
+        ("", bytes.as_slice(), 0, true, 0, "73"),
+        ("other", b"invalid", 0, false, 0, "73"),
+        ("other", &bytes, 99, false, 0, "73"),
+        // One fresh World for the candidate, another for rollback so
+        // even a failed launch cannot strand its peak allocations.
+        ("other", &broken, 0, false, 2, "73"),
+        ("other", &bytes, 0, true, 3, "42"),
+        ("other", &bytes, 0, true, 3, "42"),
+        ("notes", &text_field, 0, true, 4, "42"),
+        // The VM owns the string. Preserve the old module for rollback
+        // in the same World until another project starts successfully.
+        ("next", &broken, 0, false, 4, "42"),
+        ("next", &bytes, 0, true, 4, "42"),
+        // A user can replace all source while keeping the same project name.
+        ("next", &another_model, 0, true, 5, "42"),
+        ("next", &another_model, 0, true, 5, "42"),
+        ("next", &stateless, 0, true, 6, "idle"),
+        ("next", &stateless, 0, true, 6, "idle"),
+        ("next", &bytes, 0, true, 7, "42"),
+    ] {
+        let result = upload(&mut host, token, package, true, index, || {
+            preview.tick(&mut device, 20_000_000)
+        });
+        assert_eq!(result.is_ok(), ok, "{result:?}");
+        if package == broken.as_slice() {
+            assert!(result.as_ref().unwrap_err().contains("division"));
+        }
+        assert_eq!(builds.get(), expected_builds, "{token}: {result:?}");
+        let app = preview.app_mut();
+        let label = app.find_by_id("val").unwrap();
+        assert_eq!(app.text_of(label).as_deref(), Some(value));
+    }
+    assert_eq!(device.reloads(), 11);
 }
 
 #[test]
