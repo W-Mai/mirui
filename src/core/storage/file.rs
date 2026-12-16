@@ -12,17 +12,20 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 
-use super::{Storage, StorageError, WriteOutcome, decode_kv, encode_kv};
+use super::{Reader, Storage, StorageError, StreamingStorage, WriteOutcome, Writer};
 
+/// One file for all keys. Read cursors hold the original file open while a
+/// replacement is prepared in a sibling `.tmp` file. Writers to the same store
+/// are exclusive. An existing candidate, including one left by a crashed
+/// process, blocks publication until its owner or the operator removes it.
 pub struct FileStorage {
     path: PathBuf,
-    cache: BTreeMap<String, Vec<u8>>,
-    syncer: Option<Syncer>,
+    syncer: Arc<OnceLock<Syncer>>,
 }
 
 /// Background thread that syncs the renamed store to the device. Requests
@@ -79,46 +82,117 @@ fn sync_path(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-impl FileStorage {
-    /// Open `path`. Only a missing file starts empty; malformed data and IO failures return errors without modifying the file.
-    pub fn open(path: impl Into<PathBuf>) -> Result<Self, StorageError> {
-        let path = path.into();
-        let cache = match fs::read(&path) {
-            Ok(bytes) => decode_kv(&bytes).ok_or(StorageError::InvalidData)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(_) => return Err(StorageError::Io),
-        };
-        Ok(Self {
-            path,
-            cache,
-            syncer: None,
-        })
-    }
+// Index offsets only. A snapshot keeps its original descriptor across renames.
+struct Directory {
+    file: fs::File,
+    entries: BTreeMap<String, (u64, u32)>,
+}
 
-    fn flush(&mut self) -> Result<(), StorageError> {
-        let bytes = encode_kv(&self.cache)?;
-        write_atomic(&self.path, &bytes).map_err(|_| StorageError::Io)?;
-        if self.syncer.is_none() {
-            self.syncer = Syncer::spawn(self.path.clone());
-        }
-        // Without a worker thread, sync here as before.
-        if !self.syncer.as_ref().is_some_and(Syncer::request) {
-            sync_path(&self.path).map_err(|_| StorageError::Io)?;
-        }
-        Ok(())
+fn io_error(error: std::io::Error) -> StorageError {
+    match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => StorageError::InvalidData,
+        _ => StorageError::Io,
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
+impl Directory {
+    fn open(path: &Path) -> Result<Option<Self>, StorageError> {
+        let mut file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(StorageError::Io),
+        };
+        let len = file.metadata().map_err(io_error)?.len();
+        let mut entries = BTreeMap::new();
+        let mut word = [0; 4];
+        file.read_exact(&mut word).map_err(io_error)?;
+        for _ in 0..u32::from_le_bytes(word) {
+            let mut key_len = [0; 2];
+            file.read_exact(&mut key_len).map_err(io_error)?;
+            let mut key = alloc::vec![0; usize::from(u16::from_le_bytes(key_len))];
+            file.read_exact(&mut key).map_err(io_error)?;
+            let key = String::from_utf8(key).map_err(|_| StorageError::InvalidData)?;
+            file.read_exact(&mut word).map_err(io_error)?;
+            let size = u32::from_le_bytes(word);
+            let start = file.stream_position().map_err(io_error)?;
+            if u64::from(size) > len.saturating_sub(start)
+                || entries.insert(key, (start, size)).is_some()
+            {
+                return Err(StorageError::InvalidData);
+            }
+            file.seek(SeekFrom::Current(i64::from(size)))
+                .map_err(io_error)?;
         }
+        if file.stream_position().map_err(io_error)? != len {
+            return Err(StorageError::InvalidData);
+        }
+        Ok(Some(Self { file, entries }))
     }
-    let tmp = temporary_path(path);
-    fs::File::create(&tmp)?.write_all(bytes)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+}
+
+impl FileStorage {
+    /// Validate the index, leaving values on disk. Only a missing file starts empty.
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self, StorageError> {
+        let path = path.into();
+        Directory::open(&path)?;
+        Ok(Self {
+            path,
+            syncer: Arc::default(),
+        })
+    }
+
+    fn replace(&self, key: &str, remove: bool) -> Result<Option<FileWrite>, StorageError> {
+        let key_len = u16::try_from(key.len()).map_err(|_| StorageError::Capacity)?;
+        if let Some(parent) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(io_error)?;
+        }
+        // One private file covers the entire store. Never truncate another writer.
+        let tmp = temporary_path(&self.path);
+        let file = fs::File::create_new(&tmp).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AlreadyExists && tmp.is_file() {
+                StorageError::Unavailable
+            } else {
+                StorageError::Io
+            }
+        })?;
+        let mut pending = FileWrite {
+            file,
+            tmp,
+            path: self.path.clone(),
+            syncer: self.syncer.clone(),
+            value_len: 0,
+            published: false,
+        };
+        let mut source = Directory::open(&self.path)?;
+        let old = source.as_mut().and_then(|dir| dir.entries.remove(key));
+        if remove && old.is_none() {
+            return Ok(None);
+        }
+        let count = source.as_ref().map_or(0, |s| s.entries.len()) + usize::from(!remove);
+        let count = u32::try_from(count).map_err(|_| StorageError::Capacity)?;
+        let out = &mut pending.file;
+        out.write_all(&count.to_le_bytes()).map_err(io_error)?;
+        if let Some(dir) = source {
+            let mut src = dir.file;
+            let len = src.metadata().map_err(io_error)?.len();
+            let (before, after) = old.map_or((len, len), |(start, size)| {
+                (start - 6 - u64::from(key_len), start + u64::from(size))
+            });
+            for (start, end) in [(4, before), (after, len)] {
+                src.seek(SeekFrom::Start(start)).map_err(io_error)?;
+                let mut slice = Read::by_ref(&mut src).take(end - start);
+                if std::io::copy(&mut slice, out).map_err(io_error)? != end - start {
+                    return Err(StorageError::InvalidData);
+                }
+            }
+        }
+        if !remove {
+            out.write_all(&key_len.to_le_bytes()).map_err(io_error)?;
+            out.write_all(key.as_bytes()).map_err(io_error)?;
+            out.write_all(&[0; 4]).map_err(io_error)?;
+        }
+        Ok(Some(pending))
+    }
 }
 
 fn temporary_path(path: &Path) -> PathBuf {
@@ -127,32 +201,150 @@ fn temporary_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-impl Storage for FileStorage {
-    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
-        Ok(self.cache.get(key).cloned())
+/// Private candidate file. An unfinished replacement is removed on drop.
+pub struct FileWrite {
+    file: fs::File,
+    path: PathBuf,
+    tmp: PathBuf,
+    syncer: Arc<OnceLock<Syncer>>,
+    value_len: u32,
+    published: bool,
+}
+
+impl Drop for FileWrite {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = fs::remove_file(&self.tmp);
+        }
     }
-    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
-        if self.cache.get(key).is_some_and(|stored| stored == value) {
-            return Ok(WriteOutcome::Unchanged);
-        }
-        let previous = self.cache.insert(String::from(key), Vec::from(value));
-        if let Err(error) = self.flush() {
-            if let Some(previous) = previous {
-                *self.cache.get_mut(key).expect("inserted storage key") = previous;
-            } else {
-                self.cache.remove(key);
+}
+
+impl FileWrite {
+    fn publish(mut self) -> Result<(), StorageError> {
+        self.file.flush().map_err(io_error)?;
+        // A failed sync must not turn a completed rename into a reported failure.
+        if self.syncer.get().is_none() {
+            if let Some(worker) = Syncer::spawn(self.path.clone()) {
+                let _ = self.syncer.set(worker);
             }
-            return Err(error);
         }
+        fs::rename(&self.tmp, &self.path).map_err(io_error)?;
+        self.published = true;
+        if !self.syncer.get().is_some_and(Syncer::request) {
+            let _ = sync_path(&self.path);
+        }
+        Ok(())
+    }
+}
+
+impl StreamingStorage for FileStorage {
+    type Snapshot = std::io::Take<fs::File>;
+    type Pending = FileWrite;
+
+    fn reader(&self, key: &str) -> Result<Option<Reader<Self>>, StorageError> {
+        let Some(mut source) = Directory::open(&self.path)? else {
+            return Ok(None);
+        };
+        let Some(&(start, size)) = source.entries.get(key) else {
+            return Ok(None);
+        };
+        source.file.seek(SeekFrom::Start(start)).map_err(io_error)?;
+        Ok(Some(Reader::new(source.file.take(u64::from(size)))))
+    }
+
+    fn writer(&mut self, key: &str) -> Result<Writer<Self>, StorageError> {
+        self.replace(key, false)?
+            .map(Writer::new)
+            .ok_or(StorageError::Io)
+    }
+
+    fn read_chunk(snapshot: &mut Self::Snapshot, dst: &mut [u8]) -> Result<usize, StorageError> {
+        let n = snapshot.read(dst).map_err(io_error)?;
+        if n == 0 && snapshot.limit() != 0 {
+            return Err(StorageError::UnexpectedEof);
+        }
+        Ok(n)
+    }
+
+    fn write_chunk(pending: &mut Self::Pending, src: &[u8]) -> Result<usize, StorageError> {
+        let len = u32::try_from(src.len()).map_err(|_| StorageError::Capacity)?;
+        pending
+            .value_len
+            .checked_add(len)
+            .ok_or(StorageError::Capacity)?;
+        let n = pending.file.write(src).map_err(io_error)?;
+        pending.value_len += n as u32;
+        Ok(n)
+    }
+
+    fn flush(pending: &mut Self::Pending) -> Result<(), StorageError> {
+        pending.file.flush().map_err(io_error)
+    }
+
+    fn commit(mut pending: Self::Pending) -> Result<WriteOutcome, StorageError> {
+        pending
+            .file
+            .seek(SeekFrom::End(-4 - i64::from(pending.value_len)))
+            .map_err(io_error)?;
+        pending
+            .file
+            .write_all(&pending.value_len.to_le_bytes())
+            .map_err(io_error)?;
+        pending.publish()?;
         Ok(WriteOutcome::Written)
     }
-    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        let Some((key, value)) = self.cache.remove_entry(key) else {
-            return Ok(());
+}
+
+impl Storage for FileStorage {
+    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+        let Some(mut reader) = self.reader(key)? else {
+            return Ok(None);
         };
-        if let Err(error) = self.flush() {
-            self.cache.insert(key, value);
-            return Err(error);
+        let mut buf = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let n = reader.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            buf.try_reserve(n).map_err(|_| StorageError::Capacity)?;
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        Ok(Some(buf))
+    }
+
+    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
+        if temporary_path(&self.path).is_file() {
+            return Err(StorageError::Unavailable);
+        }
+        if let Some(mut reader) = self.reader(key)? {
+            let mut chunk = [0; 4096];
+            let mut remaining = value;
+            loop {
+                let n = reader.read(&mut chunk)?;
+                if n == 0 {
+                    if remaining.is_empty() {
+                        return Ok(WriteOutcome::Unchanged);
+                    }
+                    break;
+                }
+                let Some(rest) = remaining.strip_prefix(&chunk[..n]) else {
+                    break;
+                };
+                remaining = rest;
+            }
+        }
+        let mut writer = self.writer(key)?;
+        writer.write_all(value)?;
+        writer.commit()
+    }
+
+    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+        if !self.path.try_exists().map_err(io_error)? && !temporary_path(&self.path).is_file() {
+            return Ok(());
+        }
+        if let Some(pending) = self.replace(key, true)? {
+            pending.publish()?;
         }
         Ok(())
     }
@@ -216,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_writes_and_removals_leave_confirmed_cache_retryable() {
+    fn failed_writes_and_removals_leave_confirmed_value_retryable() {
         let path = tmp_path("retry");
         let mut storage = FileStorage::open(&path).unwrap();
         assert_eq!(storage.write("k", b"old"), Ok(WriteOutcome::Written));
@@ -250,12 +442,93 @@ mod tests {
                 Some(alloc::vec![round])
             );
         }
-        assert!(storage.syncer.is_some(), "one worker serves every write");
+        assert!(
+            storage.syncer.get().is_some(),
+            "one worker serves every write"
+        );
         drop(storage);
         assert_eq!(
             FileStorage::open(&path).unwrap().read("k").unwrap(),
             Some(alloc::vec![19])
         );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn streamed_payloads_do_not_allocate_per_chunk_or_replace_a_live_snapshot() {
+        let path = tmp_path("snapshots");
+        let mut store = FileStorage::open(&path).unwrap();
+        store.write("a", b"before").unwrap();
+        let payload: Vec<_> = (0..131_073).map(|n| (n % 251) as u8).collect();
+        let mut writer = store.writer("blob").unwrap();
+        let count = crate::test_support::tracked_allocations(|| {
+            for chunk in payload.chunks(223) {
+                writer.write_all(chunk).unwrap();
+            }
+            writer.flush().unwrap();
+        });
+        assert_eq!(count, 0);
+        assert!(store.reader("blob").unwrap().is_none());
+        assert_eq!(writer.commit(), Ok(WriteOutcome::Written));
+        store.write("z", b"after").unwrap();
+        let mut reader = store.reader("blob").unwrap().unwrap();
+        let mut result = alloc::vec![0; payload.len()];
+        reader.read_exact(&mut result[..1]).unwrap();
+        store.write("blob", b"short").unwrap();
+        assert_eq!(store.read("blob").unwrap().unwrap(), b"short");
+        store.remove("blob").unwrap();
+        let count = crate::test_support::tracked_allocations(|| {
+            for chunk in result[1..].chunks_mut(4097) {
+                reader.read_exact(chunk).unwrap();
+            }
+            assert_eq!(reader.read(&mut [0u8]), Ok(0));
+        });
+        assert_eq!(count, 0);
+        assert_eq!(result, payload);
+        let values = super::super::decode_kv(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!(values["a"], b"before");
+        assert_eq!(values["z"], b"after");
+        drop(store);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn dropping_a_candidate_releases_the_store_for_another_handle() {
+        let path = tmp_path("abandon");
+        let mut store = FileStorage::open(&path).unwrap();
+        store.write("k", b"old").unwrap();
+        let mut second = FileStorage::open(&path).unwrap();
+        let mut writer = store.writer("k").unwrap();
+        writer.write_all(b"unfinished").unwrap();
+        writer.flush().unwrap();
+        assert_eq!(second.read("k").unwrap().unwrap(), b"old");
+        assert!(matches!(second.writer("k"), Err(StorageError::Unavailable)));
+        assert_eq!(store.write("k", b"old"), Err(StorageError::Unavailable));
+        assert_eq!(second.remove("k"), Err(StorageError::Unavailable));
+        drop(writer);
+        assert!(!temporary_path(&path).exists());
+        second.writer("k").unwrap().commit().unwrap();
+        assert_eq!(store.read("k"), Ok(Some(Vec::new())));
+        drop((store, second));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn invalid_directory_never_replaces_the_original_or_leaks_a_candidate() {
+        let path = tmp_path("invalid_directory");
+        let mut store = FileStorage::open(&path).unwrap();
+        for bytes in [
+            &b"\x01\0\0\0\x01\0a\xff\xff\xff\xff"[..],
+            b"\x02\0\0\0\x01\0a\0\0\0\0\x01\0a\0\0\0\0",
+            b"\0\0\0\0trailing",
+            b"\x01\0\0\0\x01\0\xff\0\0\0\0",
+        ] {
+            fs::write(&path, bytes).unwrap();
+            assert!(matches!(store.writer("k"), Err(StorageError::InvalidData)));
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert!(!temporary_path(&path).exists());
+        }
         fs::remove_file(path).unwrap();
     }
 
