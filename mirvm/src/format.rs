@@ -262,6 +262,8 @@ pub enum Op {
     RefOffset = 162,     // imm: slot offset; pops ref -> ref `imm` slots further on
     CmdEmit = 163,       // imm: module event index, aux: payload slots; pops payload, entity
     LoadEventSlot = 164, // imm: payload slot of the module event being handled -> Val
+    LoadPreset = 165,    // imm: declaration key -> scoped handle (or unit), found
+    KeepPreset = 166,    // imm: declaration key; keep the top preset for this module revision
 }
 
 impl Op {
@@ -362,6 +364,8 @@ impl Op {
             162 => Some(Self::RefOffset),
             163 => Some(Self::CmdEmit),
             164 => Some(Self::LoadEventSlot),
+            165 => Some(Self::LoadPreset),
+            166 => Some(Self::KeepPreset),
             _ => None,
         }
     }
@@ -3244,7 +3248,7 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
         Op::CallIndirect => true,
         // aux 1: a message string is on the stack.
         Op::Trap => inst.aux <= 1,
-        Op::RefOffset => inst.aux == 0,
+        Op::RefOffset | Op::LoadPreset | Op::KeepPreset => inst.aux == 0,
         Op::Ret => inst.aux == 0 && inst.imm == 0,
         Op::ReturnVal => hdr.ret_slots == 1,
         Op::NativeCall => {
@@ -3353,6 +3357,8 @@ pub(crate) const fn op_access(inst: Inst) -> crate::Access {
         | Op::RefStore
         | Op::ConstLoad
         | Op::ConstRef
+        | Op::LoadPreset
+        | Op::KeepPreset
         | Op::IndexRef
         | Op::IndexRefDyn
         | Op::Arith
@@ -3418,7 +3424,8 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
         Op::Switch => (1, 0),
         Op::CaseTarget => (0, 0),
         Op::Trap => (count, 0),
-        Op::RefOffset => (1, 1),
+        Op::LoadPreset => (0, 2),
+        Op::RefOffset | Op::KeepPreset => (1, 1),
         Op::CallN => view
             .get_function(inst.imm)
             .map_or((0, 0), |callee| (callee.param_slots, callee.ret_slots)),

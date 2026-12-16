@@ -923,6 +923,8 @@ pub(crate) fn intern_static_slice<T: PartialEq + Send + Sync + 'static>(
 
 #[derive(Default)]
 struct ConstStatics {
+    /// Sparse by declaration, shared across mounts, discarded on reload.
+    presets: Vec<(u16, Rc<dyn core::any::Any>)>,
     /// By string index.
     strs: Vec<Option<&'static str>>,
     /// By constant data offset; each a `&'static [T]`.
@@ -2170,6 +2172,55 @@ impl VmRuntime {
 
     /// Forget what module `module`'s constants crossed as, for constants
     /// that now sit elsewhere; the kept copies stay.
+    pub(crate) fn load_preset(
+        &mut self,
+        owner: ModuleId,
+        key: u16,
+    ) -> Result<Option<Val>, VmError> {
+        let Some((_, value)) = self
+            .const_statics
+            .get(owner.0 as usize)
+            .and_then(|pool| pool.presets.iter().find(|(k, _)| *k == key))
+        else {
+            return Ok(None);
+        };
+        self.native_handles
+            .lend(owner, value.clone())
+            .map(Some)
+            .map_err(|_| VmError::ResourceLimitExceeded)
+    }
+
+    pub(crate) fn keep_preset(
+        &mut self,
+        owner: ModuleId,
+        key: u16,
+        slot: Val,
+    ) -> Result<(), VmError> {
+        use mirui::ui::{
+            style::StylePreset,
+            widgets::{Button, Text},
+        };
+        let value = self
+            .native_handles
+            .value_of(owner, slot)
+            .ok_or(VmError::TypeMismatch)?;
+        if !(value.is::<StylePreset>()
+            || value.is::<StylePreset<Text>>()
+            || value.is::<StylePreset<Button>>())
+        {
+            return Err(VmError::TypeMismatch);
+        }
+        let presets = &mut grow_to(&mut self.const_statics, owner.0 as usize).presets;
+        if presets.iter().any(|(k, _)| *k == key) {
+            return Err(VmError::TypeMismatch);
+        }
+        presets
+            .try_reserve(1)
+            .map_err(|_| VmError::ResourceLimitExceeded)?;
+        presets.push((key, value));
+        Ok(())
+    }
+
     fn forget_const_statics(&mut self, module: ModuleId) {
         if let Some(statics) = self.const_statics.get_mut(module.0 as usize) {
             *statics = ConstStatics::default();

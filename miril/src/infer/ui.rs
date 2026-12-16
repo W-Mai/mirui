@@ -3629,7 +3629,9 @@ impl FnCx<'_, '_> {
         let initial = self.new_local("__mirui_style_initial", Ty::Bool, false, span);
         let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
         let preset_expr = self.reactive_expr(preset.value);
+        let outer = std::mem::replace(&mut self.in_style_binding, true);
         let (value, kind) = self.preset_kind(&preset_expr, w);
+        self.in_style_binding = outer;
         let apply = self.native_step(
             &format!("ui::style::apply_style_binding_{kind}"),
             vec![

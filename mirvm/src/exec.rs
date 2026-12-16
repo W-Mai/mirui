@@ -2115,6 +2115,8 @@ fn exec_cold(
         | Op::LocalRef
         | Op::ConstLoad
         | Op::ConstRef
+        | Op::LoadPreset
+        | Op::KeepPreset
         | Op::DupSlots
         | Op::PopSlots
         | Op::PushFn
@@ -2285,6 +2287,18 @@ fn exec_stack(
                 rt.vstack[dest + i] = val;
             }
         }
+        Op::LoadPreset => {
+            let value = rt.load_preset(at.module_id, inst.imm)?;
+            if at.scoped
+                && let Some(slot) = value
+            {
+                rt.string_scope
+                    .push(crate::handles::HANDLE_SCOPE_BIT | slot.data);
+            }
+            push!(value.unwrap_or(Val::UNIT))?;
+            push!(Val::bool(value.is_some()))?;
+        }
+        Op::KeepPreset => rt.keep_preset(at.module_id, inst.imm, frame.peek(&rt.vstack)?)?,
         Op::ConstRef => push!(Val::reference(RefRegion::Const, 0, u32::from(inst.imm)))?,
         Op::DupSlots => {
             let count = usize::from(inst.aux);

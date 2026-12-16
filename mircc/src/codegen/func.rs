@@ -1983,6 +1983,22 @@ impl FnCx<'_, '_> {
     }
 
     fn call(&mut self, callee: &Callee, args: &[Expr], ret: &Ty) -> R {
+        if let Callee::Intrinsic(name) = callee
+            && let Some(key) = name.strip_prefix("style::constant::")
+            && let [initializer] = args
+        {
+            // Never evaluate the initializer on the other arm of an if or match.
+            // Both edges of the join leave one ordinary scoped native handle.
+            let Ok(key) = key.parse::<u16>() else {
+                return self.expr_n(initializer, 1);
+            };
+            self.emit(Inst::new(Op::LoadPreset, 0, key), 0, 2)?;
+            let hit = self.jump(Op::JumpIfTrue)?;
+            self.pop_slots(1)?;
+            self.expr_n(initializer, 1)?;
+            self.emit(Inst::new(Op::KeepPreset, 0, key), 1, 1)?;
+            return self.patch_here(&[hit]);
+        }
         // A module model as a typed installer passes it to a registration:
         // its model-slot handle.
         if let Callee::Intrinsic(name) = callee

@@ -47,12 +47,12 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn styled(m: model!(Meter), k: i32) -> Entity {
         ui! {
-            Column {
+            Column () {
                 View (style: CARD)
                 View (style: CARD, height: 5, class: "hero")
                 Row (class: "hero card", width: k)
-                View (height: 4, class: $ if m.n() > 2 { "hero" } else { "card" })
-                Stack (style: CARD, class: $ if m.n() > 4 { "card" } else { "hero card" })
+                View (height: 4, class: $if m.n() > 2 { "hero" } else { "card" })
+                Stack (style: CARD, class: $if m.n() > 4 { "card" } else { "hero card" })
                 Button (style: TALL, "go")
                 Text (style: CARD, "label")
                 View (class: ["card", "hero"])
@@ -62,10 +62,19 @@ crate::dual_module!(module {
     }
 
     #[compose(export)]
+    pub fn alternating(m: model!(Meter), k: i32) -> Entity {
+        ui! {
+            Column () {
+                View (width: k, style: $if m.n() % 4 == 1 { WIDE } else { TALL })
+            }
+        }
+    }
+
+    #[compose(export)]
     pub fn classy(m: model!(Meter), k: i32) -> Entity {
         ui! {
-            Column {
-                View (width: k, class: $ if m.n() % 4 == 1 { "hero" } else { "card" })
+            Column () {
+                View (width: k, class: $if m.n() % 4 == 1 { "hero" } else { "card" })
             }
         }
     }
@@ -77,17 +86,17 @@ crate::dual_module!(module {
     #[compose(export)]
     pub fn restyled(m: model!(Meter), k: i32) -> Entity {
         ui! {
-            Column {
-                View (style: $ if m.n() > 2 { WIDE } else { TALL })
-                View (width: k, style: $ if m.n() > 4 { TALL } else { WIDE }, class: "card")
+            Column () {
+                View (style: $if m.n() > 2 { WIDE } else { TALL })
+                View (width: k, style: $if m.n() > 4 { TALL } else { WIDE }, class: "card")
                 Row (
-                    style: $ if m.n() % 4 == 1 { CARD } else { TALL },
-                    class: $ if m.n() > 2 { "hero" } else { "card" },
+                    style: $if m.n() % 4 == 1 { CARD } else { TALL },
+                    class: $if m.n() > 2 { "hero" } else { "card" }
                 )
-                Row (style: $ if m.n() % 4 == 1 { CARD } else { TALL }, class: "hero")
-                Row (style: TALL, class: $ if m.n() > 2 { "hero" } else { "card" })
-                Button (style: $ if m.n() > 2 { WIDE } else { TALL }, "go")
-                Text (style: $ if m.n() > 4 { TALL } else { CARD }, "label")
+                Row (style: $if m.n() % 4 == 1 { CARD } else { TALL }, class: "hero")
+                Row (style: TALL, class: $if m.n() > 2 { "hero" } else { "card" })
+                Button (style: $if m.n() > 2 { WIDE } else { TALL }, "go")
+                Text (style: $if m.n() > 4 { TALL } else { CARD }, "label")
             }
         }
     }
@@ -220,20 +229,35 @@ fn allocations(f: impl FnOnce()) -> usize {
 /// allocating more than the native binding: both borrow the names.
 #[test]
 fn class_binding_changes_allocate_like_native() {
+    compare_allocations("classy", module::classy);
+}
+
+#[test]
+fn changing_between_style_constants_allocates_like_native_after_warmup() {
+    runs_like_native("alternating", module::alternating);
+    compare_allocations("alternating", module::alternating);
+}
+
+fn compare_allocations<F, R>(
+    name: &str,
+    compose: impl Fn(<module::Meter as mirui::core::model::Model>::Handle, i32) -> F,
+) where
+    F: FnOnce(&mut mirui::ui::UiScope<'_>) -> R,
+{
     let module = typed_module();
     let mut native: Headless = App::headless(80, 40);
     native.with_default_systems();
     native.world.insert_resource(sheet());
     let native_root = native.spawn_root().id();
     let meter = native.add_model(module::Meter::new()).finish();
-    native.compose(native_root, module::classy(meter.clone(), 3));
+    native.compose(native_root, compose(meter.clone(), 3));
 
     let mut vm: Headless = App::headless(80, 40);
     vm.with_default_systems();
     vm.world.insert_resource(sheet());
     let vm_root = vm.spawn_root().id();
     let id = vm.load_module(&module).unwrap().id();
-    VmRuntime::mount(&mut vm.world, vm_root, id, "classy", &[Val::i32(3)]).unwrap();
+    VmRuntime::mount(&mut vm.world, vm_root, id, name, &[Val::i32(3)]).unwrap();
     let slot = vm.module_model_slot(id, "Meter").unwrap();
 
     let mut bump_native = || {
@@ -253,6 +277,29 @@ fn class_binding_changes_allocate_like_native() {
     let vm = allocations(|| (0..CHANGES).for_each(|_| bump_vm()));
     assert!(
         vm <= native,
-        "{CHANGES} class changes allocate {vm} times under the VM, {native} natively"
+        "{CHANGES} changes to {name} allocate {vm} times under the VM, {native} natively"
     );
+}
+
+#[test]
+fn reloading_rebuilds_the_selected_style_constant() {
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_systems();
+    let root = vm.spawn_root().id();
+    let id = vm.load_module(&typed_module()).unwrap().id();
+    VmRuntime::mount(&mut vm.world, root, id, "alternating", &[Val::i32(3)]).unwrap();
+    vm.step();
+    let before = styles(&vm.world, root);
+    let changed = compile_with(
+        &Compiler::new(),
+        &module::SOURCE
+            .replace("height: 8", "height: 18")
+            .replace("height : 8", "height : 18"),
+    )
+    .unwrap();
+    VmRuntime::reload_module(&mut vm.world, id, &changed).unwrap();
+    vm.step();
+    let after = styles(&vm.world, root);
+    assert_eq!(before.len(), after.len());
+    assert_ne!(before, after);
 }

@@ -40,6 +40,8 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Lowering the builder calls a `style!` expansion makes: in a
     /// constant they stand for the `'static` lists native `style!` builds.
     pub style_builders: bool,
+    /// Named presets in a reactive style expression are immutable module values.
+    pub in_style_binding: bool,
     /// The first argument of the native call being lowered, typed before
     /// its instantiation was chosen ([`FnCx::instantiated_call`]).
     pub pending_arg: Option<Expr>,
@@ -459,6 +461,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             tmp: 0,
             in_const: false,
             style_builders: false,
+            in_style_binding: false,
             pending_arg: None,
             update_receiver: None,
             niche_frames: Vec::new(),
@@ -589,12 +592,26 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     /// The value of a substituted `const` body, its locals appended to
     /// this body's.
-    fn inline_body(&mut self, body: crate::thir::Body) -> Expr {
+    fn inline_body(&mut self, id: DefId, body: crate::thir::Body) -> Expr {
         let mut value = body.value;
         if !body.locals.is_empty() {
             let base = self.locals.len() as u32;
             self.locals.extend(body.locals);
             super::mono::shift_locals(&mut value, base);
+        }
+        if self.in_style_binding
+            && matches!(&value.ty, Ty::Extern(t) if t.namespace == "mirui" && t.desc.name == "StylePreset")
+        {
+            let ty = value.ty.clone();
+            let span = value.span;
+            return mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic(format!("style::constant::{}", id.0)),
+                    args: vec![value],
+                },
+                ty,
+                span,
+            );
         }
         value
     }
@@ -4700,14 +4717,14 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     DefKind::Const => match self.cx.const_value(id) {
                         Some((ty, _)) => mk(ExprKind::Const(id), ty, span),
                         None => match self.cx.const_inline(id) {
-                            Some(body) => self.inline_body(body),
+                            Some(body) => self.inline_body(id, body),
                             None => err_expr(span),
                         },
                     },
                     DefKind::Static => match self.cx.const_value(id) {
                         Some((ty, _)) => mk(ExprKind::Static(id), ty, span),
                         None => match self.cx.const_inline(id) {
-                            Some(body) => self.inline_body(body),
+                            Some(body) => self.inline_body(id, body),
                             None => err_expr(span),
                         },
                     },
@@ -4770,7 +4787,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     DefKind::Const => match self.cx.const_value(item) {
                         Some((ty, _)) => mk(ExprKind::Const(item), ty, span),
                         None => match self.cx.const_inline(item) {
-                            Some(body) => self.inline_body(body),
+                            Some(body) => self.inline_body(item, body),
                             None => err_expr(span),
                         },
                     },
