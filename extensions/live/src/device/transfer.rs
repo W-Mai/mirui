@@ -6,23 +6,18 @@ mod stage;
 mod storage;
 
 use alloc::format;
-use alloc::rc::Rc;
 use alloc::string::String;
-use alloc::vec::Vec;
-use core::cell::RefCell;
 use mirui::core::resource::SharedBytes;
 
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
-use mirui::core::resource::ResourceManager;
 use mirui::surface::Surface;
-use mirui::ui::despawn_subtree;
-use mirvm::{MirvmAppExt, Module, ModuleId, ModuleResourcesPlugin, VmRuntime};
+use mirvm::{ModuleId, ModuleResourcesPlugin, VmRuntime};
 
 use self::checkpoint::{Checkpoint, ParkedPackage};
 use self::rx::RxTransfer;
-use self::stage::{mount_stage_shell, probe_module, scheduled_installs};
-use super::appearance::AppearanceService;
+use self::stage::{Entry, Stage, probe_module};
+use super::appearance::{Appearance, AppearanceService};
 use super::channel::DeviceTx;
 use super::mirror::MirrorService;
 use super::{LiveLimits, LivePollReport};
@@ -71,16 +66,13 @@ impl Receipt {
 
 pub(crate) struct TransferService {
     default_token: String,
-    pending_token: Rc<RefCell<String>>,
-    pending_mirx: Rc<RefCell<Option<SharedBytes>>>,
-    sync_outcome: Rc<RefCell<Option<Result<ModuleId, String>>>>,
     rx: RxTransfer,
     transfer: TransferId,
     chunk_limit: u16,
     receipt: Option<Receipt>,
     active_token: String,
-    active_module_id: Option<ModuleId>,
-    active_target: Option<String>,
+    stage: Option<Stage>,
+    faulted: bool,
     suspended: Option<Checkpoint>,
     parked: Option<ParkedPackage>,
     current_mirx: Option<SharedBytes>,
@@ -91,16 +83,13 @@ impl TransferService {
     pub(crate) fn new() -> Self {
         Self {
             default_token: String::from("playground"),
-            pending_token: Rc::new(RefCell::new(String::from("playground"))),
-            pending_mirx: Rc::new(RefCell::new(None)),
-            sync_outcome: Rc::new(RefCell::new(None)),
             rx: RxTransfer::new(),
             transfer: TransferId::default(),
             chunk_limit: 0,
             receipt: None,
-            active_token: String::from("playground"),
-            active_module_id: None,
-            active_target: None,
+            active_token: String::new(),
+            stage: None,
+            faulted: false,
             suspended: None,
             parked: None,
             current_mirx: None,
@@ -118,8 +107,6 @@ impl TransferService {
     }
 
     pub(crate) fn set_default_token(&mut self, token: String) {
-        *self.pending_token.borrow_mut() = token.clone();
-        self.active_token = token.clone();
         self.default_token = token;
     }
 
@@ -128,7 +115,7 @@ impl TransferService {
     }
 
     pub(crate) fn active_module_id(&self) -> Option<ModuleId> {
-        self.active_module_id
+        self.stage.as_ref().and_then(Stage::id)
     }
 
     pub(crate) fn reloads(&self) -> u16 {
@@ -147,33 +134,11 @@ impl TransferService {
         max_bytes: usize,
         profile: mirvm::NativeProfile,
     ) {
-        let token_cell = Rc::clone(&self.pending_token);
-        let loader_buf = Rc::clone(&self.pending_mirx);
-        let observed_token = Rc::clone(&self.pending_token);
-        let observed_sync = Rc::clone(&self.sync_outcome);
-
         app.add_plugin(
             ModuleResourcesPlugin::from_profile(profile)
                 .with_values_budget(MaxSize::Count(1))
                 .with_probes_budget(MaxSize::Count(4))
-                .with_max_source_bytes(max_bytes)
-                .with_byte_loader(move |token| {
-                    if token != token_cell.borrow().as_str() {
-                        return None;
-                    }
-                    Some(Ok::<_, String>(loader_buf.borrow().as_ref()?.clone()))
-                })
-                .on_sync(move |event| {
-                    if event.token == observed_token.borrow().as_str() {
-                        let outcome = match &event.error {
-                            Some(err) => Err(err.clone()),
-                            None => event
-                                .module_id
-                                .ok_or_else(|| String::from("Missing module_id")),
-                        };
-                        *observed_sync.borrow_mut() = Some(outcome);
-                    }
-                }),
+                .with_max_source_bytes(max_bytes),
         );
     }
 
@@ -230,14 +195,16 @@ impl TransferService {
     }
 
     pub(super) fn suspend(&mut self, world: &mirui::ecs::World) -> bool {
-        let Some(mid) = self.active_module_id else {
+        let Some(stage) = &self.stage else {
             return false;
         };
-        let Some(snapshot) = Checkpoint::capture(world, mid) else {
+        let Some(id) = stage.id() else { return false };
+        let Some(snapshot) = Checkpoint::capture(world, id, stage.module_name(), stage.index())
+        else {
             return false;
         };
         self.suspended = Some(snapshot);
-        self.active_module_id = None;
+        self.stage = None;
         true
     }
 
@@ -272,7 +239,7 @@ impl TransferService {
     }
 
     pub(super) fn needs_resume(&self) -> bool {
-        self.suspended.is_some() && !self.rx.is_active()
+        !self.faulted && self.suspended.is_some() && !self.rx.is_active()
     }
 
     fn unpark(&mut self) -> Result<(), String> {
@@ -296,23 +263,32 @@ impl TransferService {
         mirror: &mut MirrorService,
         report: &mut LivePollReport,
     ) -> Result<(), String> {
+        self.faulted = true;
         self.unpark()?;
-        let token = self.active_token.clone();
-        let target = self
-            .active_target
-            .clone()
-            .ok_or("missing suspended preview")?;
-        *self.pending_token.borrow_mut() = token.clone();
-        *self.pending_mirx.borrow_mut() = self.current_mirx.clone();
-        self.sync_outcome.borrow_mut().take();
-        let mid = self
-            .mount_or_reload(app, &token, &target, true)
-            .inspect_err(|_| {
-                // A failed restore must not block the next upload or spin the watchdog.
-                self.suspended = None;
-            })?;
-        self.active_module_id = Some(mid);
-        self.finish_mount(app, &token, mid, mirror, report);
+        Self::clear_trap(app);
+        let package = self
+            .current_mirx
+            .as_ref()
+            .ok_or("missing suspended package")?;
+        let rt = app
+            .world
+            .resource::<VmRuntime>()
+            .ok_or("VM runtime is unavailable")?;
+        let module = probe_module(rt, package)?;
+        let checkpoint = self.suspended.as_ref().ok_or("missing suspended state")?;
+        let stage = Stage::start(
+            app,
+            &self.active_token,
+            module,
+            checkpoint.preview,
+            Some(checkpoint),
+            report,
+        )
+        .map_err(|e| e.0)?;
+        self.stage = Some(stage);
+        self.suspended = None;
+        self.faulted = false;
+        self.published(app, mirror, report);
         Ok(())
     }
 
@@ -339,7 +315,7 @@ impl TransferService {
         tx: &mut DeviceTx<'_, L>,
         hdr: FrameHeader<'_>,
         now_ms: u64,
-        free_heap: Option<usize>,
+        session: &super::session::SessionService,
         appearance: &mut AppearanceService,
         mirror: &mut MirrorService,
         report: &mut LivePollReport,
@@ -387,7 +363,7 @@ impl TransferService {
                 true
             }
             ModuleCommit::ID => {
-                let free = free_heap.unwrap_or(0) as u32;
+                let free = session.free_heap_u32();
                 let Some(msg) =
                     ModuleCommit::decode_body(&mut r).filter(|_| r.remaining().is_empty())
                 else {
@@ -404,17 +380,26 @@ impl TransferService {
                         send_err(tx, hdr.seq, id, free, "conflicting commit");
                     }
                 } else if self.rx.is_active() {
-                    let result = self.commit(app, msg, appearance, mirror, report);
-                    if result.is_err() {
-                        self.abort_upload();
-                    }
+                    let result =
+                        self.commit(app, msg, appearance, mirror, report)
+                            .map_err(|error| {
+                                self.abort_upload();
+                                if self.needs_resume()
+                                    && let Err(restore) = self.resume(app, mirror, report)
+                                {
+                                    return format!(
+                                        "recovery failed: {restore} (candidate: {error})"
+                                    );
+                                }
+                                error
+                            });
                     let receipt = Receipt {
                         preview: msg.preview_idx,
                         dark: msg.dark,
                         theme: String::from(msg.theme),
                         result,
                     };
-                    receipt.send(tx, hdr.seq, id, free);
+                    receipt.send(tx, hdr.seq, id, session.free_heap_u32());
                     self.receipt = Some(receipt);
                 } else {
                     send_err(tx, hdr.seq, id, free, "no active upload");
@@ -432,10 +417,8 @@ impl TransferService {
                     StatusCode::OutOfOrder
                 } else if self.rx.is_active() {
                     StatusCode::Busy
-                } else if self.select_preview(app, usize::from(msg.index), appearance, report) {
-                    StatusCode::Ok
                 } else {
-                    StatusCode::NotFound
+                    self.select_preview(app, msg.index, appearance, mirror, report)
                 };
                 tx.ack(hdr.seq, SelectPreview::ID, status, u32::from(msg.index));
                 true
@@ -447,30 +430,95 @@ impl TransferService {
     fn select_preview<B: Surface, F: RendererFactory<B>>(
         &mut self,
         app: &mut App<B, F>,
-        index: usize,
+        index: u16,
         appearance: &AppearanceService,
+        mirror: &mut MirrorService,
         report: &mut LivePollReport,
-    ) -> bool {
-        let Some(mid) = self.active_module_id else {
-            return false;
-        };
-        let Some(pv) = app
-            .world
-            .resource::<VmRuntime>()
-            .and_then(|rt| rt.module_previews(mid).into_iter().nth(index))
-        else {
-            return false;
-        };
-        appearance.apply_preview_metadata(app, pv.theme.as_deref(), pv.locale.as_deref());
-        let target = format!("{}::{}", self.active_token, pv.fn_name);
-        if self.active_target.as_deref() != Some(target.as_str()) {
-            mount_stage_shell(app, target.clone());
-            self.active_target = Some(target);
+    ) -> StatusCode {
+        if app.is_suspended() {
+            return StatusCode::Busy;
         }
-        let _ = app.prepare_text_layout();
-        app.update_tick();
+        if self.faulted {
+            let restored = if self.suspended.is_some() {
+                self.resume(app, mirror, report)
+            } else if let Some(stage) = self.stage.as_mut() {
+                Self::clear_trap(app);
+                stage.recover(app, report).map_err(|e| e.0)
+            } else {
+                return StatusCode::NotFound;
+            };
+            if let Err(e) = restored {
+                mirui::error!(target: "live", "recovery failed: {}", e);
+                return StatusCode::VmError;
+            }
+            self.faulted = false;
+            self.published(app, mirror, report);
+            if self.stage.as_ref().is_some_and(|s| s.index() == index) {
+                return StatusCode::Ok;
+            }
+        }
+        let Some(stage) = self.stage.as_mut() else {
+            return StatusCode::NotFound;
+        };
+        let Some(entry) = stage.entry(index) else {
+            return StatusCode::NotFound;
+        };
+        let prior = Appearance::capture(app);
+        Self::clear_trap(app);
+        entry.apply(app, appearance);
+        match stage.select(app, index, report) {
+            Ok(()) => {
+                self.faulted = false;
+                self.published(app, mirror, report);
+                StatusCode::Ok
+            }
+            Err(err) => {
+                let error = self.recover(app, prior, err.0, mirror, report);
+                mirui::error!(target: "live", "preview failed: {}", error);
+                StatusCode::VmError
+            }
+        }
+    }
+
+    fn clear_trap<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
+        if let Some(rt) = app.world.resource_mut::<VmRuntime>() {
+            rt.take_last_trap();
+        }
+    }
+
+    fn recover<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        appearance: Appearance,
+        err: String,
+        mirror: &mut MirrorService,
+        report: &mut LivePollReport,
+    ) -> String {
+        appearance.restore(app);
+        Self::clear_trap(app);
+        if let Some(stage) = self.stage.as_mut() {
+            if let Err(restore) = stage.recover(app, report) {
+                self.faulted = true;
+                mirror.seed_model_cache(&app.world, None);
+                return format!("recovery failed: {} (candidate: {err})", restore.0);
+            }
+            self.faulted = false;
+            mirror.seed_model_cache(&app.world, self.active_module_id());
+        } else if app.root.is_some() {
+            app.request_redraw();
+            report.step = Some(app.try_step());
+        }
+        err
+    }
+
+    fn published<B: Surface, F: RendererFactory<B>>(
+        &self,
+        app: &App<B, F>,
+        mirror: &mut MirrorService,
+        report: &mut LivePollReport,
+    ) {
         report.force_full_render = true;
-        true
+        mirror.seed_model_cache(&app.world, self.active_module_id());
     }
 
     fn commit<B: Surface, F: RendererFactory<B>>(
@@ -486,123 +534,67 @@ impl TransferService {
             .verify_and_take()
             .map_err(|e| format!("transfer verify failed ({e:?})"))?;
         if self.parked.is_some() {
-            // Retain the slot for rollback if the probe or initial mount rejects it.
+            // This exclusive allocation is the loan used to reconstruct the
+            // previous package if admission or presentation fails.
             self.current_mirx = Some(package.clone());
+        }
+        if app.is_suspended() {
+            return Err(String::from("preview is suspended"));
         }
         let runtime = app
             .world
             .resource::<VmRuntime>()
             .ok_or("VM runtime is unavailable")?;
-        let probed = probe_module(runtime, &token, &package, usize::from(msg.preview_idx))?;
-        appearance.clear_overrides();
+        let module = probe_module(runtime, &package)?;
+        let view = module.view().ok_or("missing module")?;
+        let count = view.preview_count();
+        let index = msg.preview_idx;
+        let entry = Entry::get(&module, index).ok_or_else(|| format!("unknown preview {index}"))?;
+        let target = format!("{token}::{}", entry.name);
+
+        let prior = Appearance::capture(app);
+        Self::clear_trap(app);
         appearance.apply_theme(app, msg.dark, msg.theme);
-        appearance.apply_preview_metadata(app, probed.theme.as_deref(), probed.locale.as_deref());
-
-        let first_mount = self.active_module_id.is_none() || self.active_token != token;
-        *self.pending_token.borrow_mut() = token.clone();
-        self.sync_outcome.borrow_mut().take();
-        *self.pending_mirx.borrow_mut() = Some(package.clone());
-
-        let load_res = self.mount_or_reload(app, &token, &probed.target, first_mount);
-        match load_res {
-            Ok(mid) => {
-                self.parked = None;
-                // A suspended preview has no live tree to reuse. Release its
-                // package as soon as the candidate mounts, before drawing it.
-                if let Some(old) = self.current_mirx.replace(package)
-                    && self.suspended.is_none()
-                    && let Ok(bytes) = old.try_into_vec()
-                {
-                    self.rx.recycle(bytes);
-                }
-                self.active_module_id = Some(mid);
-                self.active_target = Some(probed.target.clone());
-                self.reloads = self.reloads.saturating_add(1);
-                self.finish_mount(app, &token, mid, mirror, report);
-                self.active_token = token;
-
-                Ok((probed.target, probed.preview_count))
-            }
-            Err(err) => Err(err),
-        }
-    }
-
-    fn finish_mount<B: Surface, F: RendererFactory<B>>(
-        &mut self,
-        app: &mut App<B, F>,
-        token: &str,
-        mid: ModuleId,
-        mirror: &mut MirrorService,
-        report: &mut LivePollReport,
-    ) {
-        if let Some(saved) = self.suspended.take()
-            && self.active_token == token
+        entry.apply(app, appearance);
+        let same_token = self.active_token == token;
+        let name = view.module_name();
+        let result = if let Some(stage) = self.stage.as_mut()
+            && same_token
+            && stage.module_name() == name
         {
-            saved.restore(&mut app.world, mid);
-        }
-        let installs: Vec<String> = app
-            .world
-            .resource::<ResourceManager<Module>>()
-            .and_then(|rm| rm.resolve(token).view().map(scheduled_installs))
-            .unwrap_or_default();
-        for name in installs {
-            let _ = app.install_module((mid, name));
-        }
-        let _ = VmRuntime::install_scheduler_exports(app, mid);
-        let _ = app.prepare_text_layout();
-        app.update_tick();
-        report.force_full_render = true;
-        mirror.seed_model_cache(&app.world, Some(mid));
-    }
-
-    fn mount_or_reload<B: Surface, F: RendererFactory<B>>(
-        &mut self,
-        app: &mut App<B, F>,
-        token: &str,
-        target: &str,
-        first_mount: bool,
-    ) -> Result<ModuleId, String> {
-        if first_mount {
-            mount_stage_shell(app, String::from(target));
-            app.update_tick();
-            self.pending_mirx.borrow_mut().take();
-            return self
-                .sync_outcome
-                .borrow_mut()
-                .take()
-                .unwrap_or_else(|| Err(String::from("initial mount did not sync")));
-        }
-
-        let target_changed = self.active_target.as_deref() != Some(target);
-        if target_changed {
-            let prev_root = app.root;
-            let placeholder = app.spawn_root().id();
-            if let Some(old_root) = prev_root
-                && old_root != placeholder
-            {
-                despawn_subtree(&mut app.world, old_root);
+            stage.replace(app, module, index, report)
+        } else {
+            if let Some(stage) = self.stage.as_mut() {
+                stage.detach(app);
             }
-            self.active_target = None;
-        }
-        let res = match app.reload_module_token(token) {
-            Ok(()) => {
-                app.update_tick();
-                self.pending_mirx.borrow_mut().take();
-                self.sync_outcome
-                    .borrow_mut()
-                    .take()
-                    .unwrap_or_else(|| Err(String::from("reload did not sync")))
-            }
-            Err(err) => {
-                self.pending_mirx.borrow_mut().take();
-                Err(format!("reload token: {err:?}"))
-            }
+            let saved = self
+                .suspended
+                .as_ref()
+                .filter(|s| same_token && s.module_name() == name);
+            Stage::start(app, &token, module, index, saved, report).map(|stage| {
+                if let Some(old) = self.stage.replace(stage) {
+                    old.retire(app);
+                }
+            })
         };
-        if res.is_ok() && target_changed {
-            mount_stage_shell(app, String::from(target));
-            app.update_tick();
+        if let Err(err) = result {
+            return Err(self.recover(app, prior, err.0, mirror, report));
         }
-        res
+
+        appearance.clear_overrides();
+        self.parked = None;
+        if let Some(old) = self.current_mirx.replace(package)
+            && self.suspended.is_none()
+            && let Ok(bytes) = old.try_into_vec()
+        {
+            self.rx.recycle(bytes);
+        }
+        self.suspended = None;
+        self.active_token = token;
+        self.faulted = false;
+        self.reloads = self.reloads.saturating_add(1);
+        self.published(app, mirror, report);
+        Ok((target, count))
     }
 }
 
@@ -630,6 +622,7 @@ fn send_err<L: LiveLink>(
 mod tests {
     use super::*;
     use crate::wire::crc32;
+    use alloc::vec::Vec;
 
     #[test]
     fn fragmented_heap_can_rollback_in_the_original_allocation() {

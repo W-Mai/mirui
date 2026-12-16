@@ -662,6 +662,18 @@ fn transfer(
     bytes: &[u8],
     dark: bool,
 ) -> Result<(), String> {
+    transfer_at(host, device, app, token, bytes, dark, 0)
+}
+
+fn transfer_at(
+    host: &mut HostClient<Link>,
+    device: &mut LiveHost<Link>,
+    app: &mut App<mirui::surface::framebuf::FramebufSurface<mirui::app::HeadlessFlush>>,
+    token: &str,
+    bytes: &[u8],
+    dark: bool,
+    preview_idx: u16,
+) -> Result<(), String> {
     use mirui_live::wire::{ModuleChunk, ModuleCommit, crc32};
     if host.device_info().is_none() {
         connect(host, device, app);
@@ -686,7 +698,7 @@ fn transfer(
     }
     host.send(&ModuleCommit {
         transfer,
-        preview_idx: 0,
+        preview_idx,
         dark,
         theme: "",
     })
@@ -702,7 +714,10 @@ fn transfer(
             _ => None,
         })
         .expect("module status");
-    assert_eq!(report.force_full_render, outcome.is_ok());
+    if outcome.is_ok() {
+        assert!(report.force_full_render);
+        assert_eq!(report.step, Some(Ok(mirui::app::StepOutcome::Presented)));
+    }
     outcome
 }
 
@@ -1065,4 +1080,253 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
         Val::bool(false)
     );
     assert_eq!(rebuilds, 7);
+}
+
+#[test]
+fn commit_and_selection_require_the_requested_preview_to_present() {
+    use mirui_live::wire::{SelectPreview, StatusCode, WireMessage};
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    let mut device = LiveHost::new(Link::new(dev_pipe))
+        .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
+    device.attach(&mut app);
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+    let splash = app.spawn_root().id();
+    app.with_theme(mirui::ui::theme::Theme::light());
+    let light = app.theme().resolve(ColorToken::Surface);
+    let broken = compile_demo(&SOURCE_V1.replace(
+        "ui! { counter_card(counter) }",
+        r#"let n = counter.value(); let v = 4 / (n - n); ui! { Text("{}", v) }"#,
+    ));
+    let err = transfer(&mut host, &mut device, &mut app, "run", &broken, true).unwrap_err();
+    assert!(err.to_lowercase().contains("division"), "{err}");
+    assert_eq!(app.root, Some(splash));
+    assert_eq!(app.theme().resolve(ColorToken::Surface), light);
+    assert_eq!(device.active_module_id(), None);
+    assert_eq!(device.reloads(), 0);
+    let good = compile_demo(&format!(
+        r#"{SOURCE_V1}
+        #[preview(name = "Bug", size = (128, 128), theme = "light")]
+        pub fn broken(counter: model!(Counter)) -> Entity {{
+            let n = counter.value(); let v = 4 / (n - n); ui! {{ Text("{{}}", v) }}
+        }}"#
+    ));
+    transfer(&mut host, &mut device, &mut app, "run", &good, true).unwrap();
+    let active = device.active_module_id().unwrap();
+    let slot = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .find_model_slot(active, "Counter")
+        .unwrap();
+    VmRuntime::set_model_field(&mut app.world, slot, 0, Val::i32(86)).unwrap();
+    let dark = app.theme().resolve(ColorToken::Surface);
+    for (index, expected) in [(1, StatusCode::VmError), (65535, StatusCode::NotFound)] {
+        let seq = host.select_preview(index).unwrap();
+        device.poll(&mut app, 0);
+        assert_eq!(
+            host.wait_ack(seq, SelectPreview::ID, Duration::from_millis(10))
+                .unwrap()
+                .0,
+            expected
+        );
+        assert_eq!(app.theme().resolve(ColorToken::Surface), dark);
+        assert!(app.find_by_id("title").is_some());
+    }
+    for token in ["run", "different"] {
+        transfer(&mut host, &mut device, &mut app, token, &broken, false).unwrap_err();
+        assert_eq!(device.reloads(), 1);
+        assert_eq!(app.theme().resolve(ColorToken::Surface), dark);
+        assert_eq!(
+            app.text_of(app.find_by_id("title").unwrap()).as_deref(),
+            Some("RPM")
+        );
+        assert_eq!(
+            VmRuntime::read_model_field_named(&app.world, slot, "value").unwrap(),
+            Val::i32(86)
+        );
+    }
+    transfer_at(&mut host, &mut device, &mut app, "run", &good, true, 2).unwrap_err();
+    let failed_system = compile_demo(&format!(
+        r#"{SOURCE_V2}
+        #[system(order = Animation, export)]
+        fn check(counter: model!(Counter)) {{
+            let n=counter.value();
+            assert!(n==0);
+        }}"#
+    ));
+    let error = transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "run",
+        &failed_system,
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("assert") || error.contains("trap"),
+        "{error}"
+    );
+    assert_eq!(device.reloads(), 1);
+    assert_eq!(
+        app.text_of(app.find_by_id("title").unwrap()).as_deref(),
+        Some("RPM")
+    );
+    // A module that verifies, links and mounts can still fail during drawing.
+    let projected = compile_demo(&SOURCE_V2
+        .replace("use mirui::info;", "use mirui::info; use mirui::types::Transform3D; use mirui::ui::widgets::WidgetTransform3D;")
+        .replace("ui! { counter_card(counter) }",r#"ui! {
+            Column (width: Dimension::FULL, height: Dimension::FULL)
+                [WidgetTransform3D(Transform3D::rotate_y_perspective(12.into(), 160.into()))] {
+                    counter_card(counter)
+                }
+        }"#));
+    app.factory = mirui::app::SwRendererFactory::affine();
+    for _ in 0..3 {
+        let error =
+            transfer(&mut host, &mut device, &mut app, "run", &projected, true).unwrap_err();
+        assert!(error.contains("render:"), "{error}");
+        assert_eq!(
+            app.text_of(app.find_by_id("title").unwrap()).as_deref(),
+            Some("RPM")
+        );
+        assert_eq!(device.reloads(), 1);
+        assert_eq!(device.active_module_id(), Some(active));
+        assert_eq!(
+            app.world
+                .resource::<VmRuntime>()
+                .unwrap()
+                .active_mount_count(),
+            1
+        );
+    }
+    app.suspend();
+    transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "run",
+        &compile_demo(SOURCE_V2),
+        true,
+    )
+    .unwrap_err();
+    app.resume();
+    assert_eq!(device.reloads(), 1);
+    assert_eq!(
+        app.text_of(app.find_by_id("title").unwrap()).as_deref(),
+        Some("RPM")
+    );
+    transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "run",
+        &compile_demo(SOURCE_V2),
+        true,
+    )
+    .unwrap();
+    assert_eq!(device.reloads(), 2);
+    assert_eq!(
+        app.text_of(app.find_by_id("title").unwrap()).as_deref(),
+        Some("RPM2")
+    );
+    assert_eq!(
+        VmRuntime::read_model_field_named(&app.world, slot, "value").unwrap(),
+        Val::i32(86)
+    );
+    transfer(&mut host, &mut device, &mut app, "other", &good, true).unwrap();
+    let runtime = app.world.resource::<VmRuntime>().unwrap();
+    let fresh = runtime
+        .find_model_slot(device.active_module_id().unwrap(), "Counter")
+        .unwrap();
+    assert_eq!(runtime.active_mount_count(), 1);
+    assert_eq!(
+        VmRuntime::read_model_field_named(&app.world, fresh, "value").unwrap(),
+        Val::i32(42)
+    );
+    // If even the original cannot be re-presented, keep its snapshot
+    // accessible for a retry without claiming a working preview.
+    app.factory = mirui::app::SwRendererFactory::new();
+    transfer(&mut host, &mut device, &mut app, "run", &projected, true).unwrap();
+    let revision = device.reloads();
+    let previous = device.active_module_id();
+    app.factory = mirui::app::SwRendererFactory::affine();
+    let error = transfer(&mut host, &mut device, &mut app, "run", &broken, true).unwrap_err();
+    assert!(error.contains("recovery failed"), "{error}");
+    assert!(device.active_module_id().is_none());
+    assert!(device.poll(&mut app, 800).step.is_none());
+    app.factory = mirui::app::SwRendererFactory::new();
+    let seq = host.select_preview(0).unwrap();
+    let report = device.poll(&mut app, 850);
+    assert_eq!(report.step, Some(Ok(mirui::app::StepOutcome::Presented)));
+    assert_eq!(
+        host.wait_ack(seq, SelectPreview::ID, Duration::from_millis(50))
+            .unwrap()
+            .0,
+        StatusCode::Ok
+    );
+    assert_eq!(device.active_module_id(), previous);
+    assert_eq!(device.reloads(), revision);
+}
+
+#[test]
+fn repeated_edits_keep_only_one_mounted_entry_and_distinguish_same_function_previews() {
+    use mirui_live::wire::{SelectPreview, StatusCode, WireMessage};
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    let mut device = LiveHost::new(Link::new(dev_pipe))
+        .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
+    device.attach(&mut app);
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+    let pair =
+        [SOURCE_V1, SOURCE_V2].map(|source| {
+            compile_demo(&source.replace("pub fn preview_main",
+        "#[preview(name = \"Day\", size = (136, 136), theme = \"light\")]\npub fn preview_main"))
+        });
+    transfer(&mut host, &mut device, &mut app, "test", &pair[0], true).unwrap();
+    let initial = app.theme().resolve(ColorToken::Surface);
+    let id = device.active_module_id().unwrap();
+    let slot = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .find_model_slot(id, "Counter")
+        .unwrap();
+    VmRuntime::set_model_field(&mut app.world, slot, 0, Val::i32(97)).unwrap();
+    for n in 1..=100 {
+        let index = n % 2;
+        let bytes = &pair[usize::from(index)];
+        transfer_at(&mut host, &mut device, &mut app, "test", bytes, true, index).unwrap();
+        assert_eq!(
+            app.theme().resolve(ColorToken::Surface) == initial,
+            index == 0
+        );
+        let seq = host.select_preview(1 - index).unwrap();
+        let report = device.tick(&mut app, u64::from(n) * 20_000_000);
+        assert_eq!(report.step, Some(Ok(mirui::app::StepOutcome::Presented)));
+        assert_eq!(
+            host.wait_ack(seq, SelectPreview::ID, Duration::from_millis(50))
+                .unwrap()
+                .0,
+            StatusCode::Ok
+        );
+        assert_eq!(
+            app.theme().resolve(ColorToken::Surface) == initial,
+            index != 0
+        );
+        assert_eq!(device.active_module_id(), Some(id));
+        assert_eq!(device.reloads(), n + 1);
+        assert_eq!(
+            VmRuntime::read_model_field_named(&app.world, slot, "value").unwrap(),
+            Val::i32(97)
+        );
+        let vm = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(vm.active_mount_count(), 1);
+        assert_eq!(vm.module_revision(id), Some(u64::from(n) + 1));
+    }
 }

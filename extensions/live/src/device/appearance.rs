@@ -21,6 +21,32 @@ use crate::wire::{
 
 pub(crate) type ThemeResolver = Box<dyn Fn(bool) -> Theme>;
 
+pub(super) struct Appearance {
+    theme: Theme,
+    locale: Option<Locale>,
+}
+
+impl Appearance {
+    pub(super) fn capture<B: Surface, F: RendererFactory<B>>(app: &App<B, F>) -> Self {
+        Self {
+            theme: app.theme().clone(),
+            locale: app
+                .world
+                .resource::<mirui::core::i18n::I18n>()
+                .map(|i| i.locale()),
+        }
+    }
+
+    pub(super) fn restore<B: Surface, F: RendererFactory<B>>(self, app: &mut App<B, F>) {
+        app.with_theme(self.theme);
+        if let Some(locale) = self.locale {
+            app.set_locale(locale);
+        } else {
+            app.world.remove_resource::<mirui::core::i18n::I18n>();
+        }
+    }
+}
+
 pub(crate) struct AppearanceService {
     theme_resolver: Option<ThemeResolver>,
     base_theme: Option<Theme>,

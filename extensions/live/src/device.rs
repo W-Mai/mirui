@@ -101,7 +101,7 @@ pub struct LivePollReport {
     pub force_full_render: bool,
     pub transfer_active: bool,
     pub model_deltas_sent: u16,
-    /// The outcome when `tick` advanced the app. Transfers and pacing can skip a step.
+    /// The last step of this poll, including a forced activation or recovery frame.
     pub step: Option<Result<mirui::app::StepOutcome, mirui::render::RenderError>>,
 }
 
@@ -476,7 +476,7 @@ impl<L: LiveLink> LiveHost<L> {
                 &mut tx,
                 hdr,
                 now_ms,
-                self.session.free_heap_opt(),
+                &self.session,
                 &mut self.appearance,
                 &mut self.mirror,
                 &mut report,
@@ -526,6 +526,11 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         report.transfer_active = self.transfer.is_active();
+        if let Some(step) = report.step {
+            self.session.record_step(step);
+            self.session
+                .advance_sim_clock(now_ms.saturating_mul(1_000_000));
+        }
         report
     }
 
@@ -547,6 +552,7 @@ impl<L: LiveLink> LiveHost<L> {
     ) -> LivePollReport {
         let now_ms = now_ns / 1_000_000;
         if !report.transfer_active
+            && report.step.is_none()
             && self
                 .session
                 .should_step(now_ns, report.force_full_render, &self.limits)

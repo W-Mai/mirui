@@ -5,11 +5,13 @@ use alloc::vec::Vec;
 use mirui::core::resource::SharedBytes;
 
 use mirui::ecs::World;
-use mirvm::{ModuleId, Val, VmRuntime, val::ValTag};
+use mirvm::{ModuleId, Val, VmError, VmRuntime, format::ModelFieldSchema, val::ValTag};
 
 pub(super) struct Checkpoint {
     fields: Vec<Field>,
     names: String,
+    module: Option<usize>,
+    pub(super) preview: u16,
 }
 
 struct Field {
@@ -41,13 +43,21 @@ fn portable(value: Val) -> bool {
 }
 
 impl Checkpoint {
-    pub(super) fn capture(world: &World, mid: ModuleId) -> Option<Self> {
+    pub(super) fn capture(
+        world: &World,
+        mid: ModuleId,
+        module: Option<&str>,
+        preview: u16,
+    ) -> Option<Self> {
         let rt = world.resource::<VmRuntime>()?;
         let slots = rt.module_model_slots(mid)?;
         let mut count = 0;
-        let mut bytes = 0;
+        let mut bytes = module.map_or(0, str::len);
         for &id in slots {
             let slot = rt.get_model_slot(id)?;
+            if rt.find_model_slot(mid, &slot.name) != Some(id) {
+                return None;
+            }
             count += slot.fields.len();
             bytes += slot.name.len();
             for field in &slot.fields {
@@ -62,6 +72,9 @@ impl Checkpoint {
         let mut fields = Vec::new();
         names.try_reserve_exact(bytes).ok()?;
         fields.try_reserve_exact(count).ok()?;
+        if let Some(module) = module {
+            names.push_str(module);
+        }
         for &id in slots {
             let slot = rt.get_model_slot(id)?;
             let start = names.len();
@@ -78,33 +91,48 @@ impl Checkpoint {
                 });
             }
         }
-        Some(Self { fields, names })
+        Some(Self {
+            fields,
+            names,
+            module: module.map(str::len),
+            preview,
+        })
     }
 
-    pub(super) fn restore(self, world: &mut World, mid: ModuleId) {
-        for saved in self.fields {
-            let Some(rt) = world.resource::<VmRuntime>() else {
-                return;
-            };
-            let Some(id) = rt.find_model_slot(mid, &self.names[saved.model]) else {
+    pub(super) fn module_name(&self) -> Option<&str> {
+        self.module.map(|len| &self.names[..len])
+    }
+
+    pub(super) fn restore(&self, world: &mut World, mid: ModuleId) -> Result<(), VmError> {
+        for saved in &self.fields {
+            let rt = world
+                .resource::<VmRuntime>()
+                .ok_or(VmError::ModuleNotFound)?;
+            let Some(id) = rt.find_model_slot(mid, &self.names[saved.model.clone()]) else {
                 continue;
             };
-            let Some(slot) = rt.get_model_slot(id) else {
-                continue;
-            };
-            let Some(index) = slot.field_index(&self.names[saved.name]) else {
+            let slot = rt.get_model_slot(id).ok_or(VmError::ModelSlotNotFound)?;
+            let Some(index) = slot.field_index(&self.names[saved.name.clone()]) else {
                 continue;
             };
             let field = &slot.fields[usize::from(index)];
-            if field.schema_flags != saved.flags || field.value.tag != saved.value.tag {
+            // The schema carries optional and enum identity even when the
+            // current value is None or a different variant has a payload.
+            if field.schema_flags != saved.flags
+                || (field.value.tag != saved.value.tag
+                    && ModelFieldSchema::inner_tag_flags(saved.flags).is_none())
+            {
                 continue;
             }
             let mut value = saved.value;
-            if value.tag_enum() == Some(ValTag::Enum) {
+            if value.tag_enum() == Some(ValTag::Enum)
+                && field.value.tag_enum() == Some(ValTag::Enum)
+            {
                 value.flags = field.value.flags;
             }
-            let _ = VmRuntime::set_model_field(world, id, index, value);
+            VmRuntime::set_model_field(world, id, index, value)?;
         }
+        Ok(())
     }
 }
 
