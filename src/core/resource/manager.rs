@@ -1,7 +1,7 @@
 use crate::core::cache::Handle;
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
-use alloc::rc::Rc;
+use alloc::rc::{Rc, Weak};
 use core::any::Any;
 use core::cell::RefCell;
 use core::task::{Context, Poll};
@@ -26,6 +26,33 @@ struct ProbeSidecar<T: HasProbe + 'static> {
     fallback_meta: T::Meta,
     failed_probes: HashSet<Cow<'static, str>>,
     revision: u64,
+}
+
+/// A temporary resident override. Dropping it reveals the next most recent
+/// layer or the underlying resource, even when layers retire out of order.
+#[must_use = "dropping the layer removes the override"]
+pub struct ResourceLayer<T: HasSize + 'static> {
+    manager: Weak<RefCell<ManagerInner<T>>>,
+    key: Rc<str>,
+}
+
+impl<T: HasSize + 'static> ResourceLayer<T> {
+    pub fn token(&self) -> &str {
+        &self.key
+    }
+}
+
+impl<T: HasSize + 'static> Drop for ResourceLayer<T> {
+    fn drop(&mut self) {
+        let Some(manager) = self.manager.upgrade() else {
+            return;
+        };
+        // Release the RefCell borrow before callbacks or the payload's destructor.
+        let removed = manager.borrow_mut().remove_layer(&self.key);
+        if let Some((_value, true)) = removed {
+            manager_inner::notify(&manager, &self.key);
+        }
+    }
 }
 
 /// Token-indexed resources shared through reference-counted values. Resource values do not need to implement `Clone`.
@@ -91,6 +118,21 @@ impl<T: HasSize + 'static> ResourceManager<T> {
             .insert_entry(token.clone(), Entry::Resident(Handle::new(value)));
         manager_inner::invalidate_calls(&self.inner, &token);
         manager_inner::notify(&self.inner, &token);
+    }
+
+    /// Temporarily override a token without consuming its underlying registration or
+    /// cached value. Base replacements and removals take effect when all layers retire.
+    pub fn overlay(&self, token: &str, value: T) -> ResourceLayer<T> {
+        // The fresh token allocation identifies this exact registration, including
+        // when two scopes supply the same token and identical values.
+        let key: Rc<str> = Rc::from(token);
+        let layer = ResourceLayer {
+            manager: Rc::downgrade(&self.inner),
+            key: key.clone(),
+        };
+        self.inner.borrow_mut().add_layer(key, Handle::new(value));
+        manager_inner::notify(&self.inner, token);
+        layer
     }
 
     /// Returns an explicitly resident registration without resolving loaders.

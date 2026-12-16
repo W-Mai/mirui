@@ -63,6 +63,7 @@ pub struct ManagerInner<T: HasSize + 'static> {
     by_token: HashMap<Cow<'static, str>, Entry<T>, FxBuildHasher>,
     loaders: Vec<Rc<dyn InstalledLoader<T>>>,
     fallback: Handle<T>,
+    layers: Vec<(Rc<str>, Handle<T>)>,
     failed_values: HashSet<Cow<'static, str>, FxBuildHasher>,
     signals: HashMap<Cow<'static, str>, Rc<Signal<()>>, FxBuildHasher>,
     refcounts: HashMap<Cow<'static, str>, u32, FxBuildHasher>,
@@ -96,6 +97,7 @@ impl<T: HasSize + 'static> ManagerInner<T> {
             by_token: HashMap::default(),
             loaders: Vec::new(),
             fallback: Handle::new(fallback),
+            layers: Vec::new(),
             failed_values: HashSet::default(),
             signals: HashMap::default(),
             refcounts: HashMap::default(),
@@ -131,6 +133,9 @@ impl<T: HasSize + 'static> ManagerInner<T> {
 
     pub(super) fn visit_resident(&self, mut visit: impl FnMut(&T)) {
         visit(&self.fallback);
+        for (_, value) in &self.layers {
+            visit(value);
+        }
         for entry in self.by_token.values() {
             if let Entry::Resident(value) = entry {
                 visit(value);
@@ -228,12 +233,38 @@ impl<T: HasSize + 'static> ManagerInner<T> {
     }
 
     pub(crate) fn is_failed(&self, token: &str) -> bool {
-        self.failed_values.contains(token)
+        self.failed_values.contains(token) && self.resident(token).is_none()
     }
 
     // ---- value cache helpers ----
 
+    pub(super) fn add_layer(&mut self, name: Rc<str>, value: Handle<T>) {
+        self.layers.push((name, value));
+        self.advance_revision();
+    }
+
+    pub(super) fn remove_layer(&mut self, key: &Rc<str>) -> Option<(Handle<T>, bool)> {
+        let index = self
+            .layers
+            .iter()
+            .position(|(name, _)| Rc::ptr_eq(name, key))?;
+        let visible = !self.layers[index + 1..].iter().any(|(name, _)| name == key);
+        let (_, value) = self.layers.remove(index);
+        if visible {
+            self.advance_revision();
+        }
+        Some((value, visible))
+    }
+
     pub(super) fn resident(&self, token: &str) -> Option<Handle<T>> {
+        if let Some((_, value)) = self
+            .layers
+            .iter()
+            .rev()
+            .find(|(key, _)| key.as_ref() == token)
+        {
+            return Some(value.clone());
+        }
         match self.by_token.get(token) {
             Some(Entry::Resident(value)) => Some(value.clone()),
             _ => None,

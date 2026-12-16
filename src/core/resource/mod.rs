@@ -29,7 +29,7 @@ pub use handle::ResourceHandle;
 pub(crate) use load_context::LoadBudget;
 pub use load_context::LoadContext;
 pub use loader::{FormatMatch, LoadError, LoadInput, Loader, ProbeLoader};
-pub use manager::ResourceManager;
+pub use manager::{ResourceLayer, ResourceManager};
 pub use probe::HasProbe;
 pub use source::{
     AssetBuffer, AssetError, AssetProvider, AssetReader, ReadComplete, ReadPosition, ReadProgress,
@@ -102,6 +102,58 @@ mod tests {
 
     fn fb_meta() -> ImgMeta {
         ImgMeta { w: 16, h: 16 }
+    }
+
+    #[test]
+    fn overlays_can_retire_in_any_order_without_consuming_the_base() {
+        let manager = ResourceManager::new(MaxSize::Count(1), fb_note());
+        manager.add_static("body", Note("base".into()));
+        let handle = manager.load("body");
+        let base = handle.get();
+        let first = manager.overlay("body", Note("first".into()));
+        let second = manager.overlay("body", Note("second".into()));
+        assert_eq!(handle.get().0, "second");
+        let other = manager.overlay("title", Note("title".into()));
+        drop(first);
+        assert_eq!(handle.get().0, "second");
+        assert_eq!(manager.resolve("title").0, "title");
+        drop(second);
+        assert!(handle.get().ptr_eq(&base));
+        let third = manager.overlay("body", Note("third".into()));
+        manager.remove_token("body");
+        assert_eq!(handle.get().0, "third");
+        drop(third);
+        assert_eq!(handle.get().0, "FALLBACK");
+        assert!(manager.is_failed("body"));
+        let fourth = manager.overlay("body", Note("fourth".into()));
+        assert!(!manager.is_failed("body"));
+        assert_eq!(handle.get().0, "fourth");
+        drop(manager);
+        drop((fourth, other));
+    }
+
+    #[test]
+    fn probes_follow_visible_layers_and_recover_after_rollback() {
+        let manager = ResourceManager::new(MaxSize::Count(2), fb_img())
+            .with_probes(MaxSize::Count(2), fb_meta());
+        let layer = |w| {
+            manager.overlay(
+                "badge",
+                Img {
+                    bytes: "i".into(),
+                    w,
+                    h: 1,
+                },
+            )
+        };
+        let a = layer(4);
+        assert_eq!(manager.probe("badge").unwrap().w, 4);
+        let b = layer(8);
+        assert_eq!(manager.probe("badge").unwrap().w, 8);
+        drop(b);
+        assert_eq!(manager.probe("badge").unwrap().w, 4);
+        drop(a);
+        assert!(manager.probe("badge").is_none());
     }
 
     #[test]
