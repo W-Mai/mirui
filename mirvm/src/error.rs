@@ -32,6 +32,7 @@ pub enum VerifyError {
     JumpOutOfBounds { fn_index: u16, pc: u32, target: u16 },
     StackOverflow { fn_index: u16, depth: u16 },
     StackUnderflow { fn_index: u16, pc: u32 },
+    StackMismatch { fn_index: u16, pc: u32 },
     LocalOutOfBounds { fn_index: u16, local: u16 },
     ConstOutOfBounds { fn_index: u16, index: u16 },
     FunctionOutOfBounds { fn_index: u16, target: u16 },
@@ -121,6 +122,9 @@ impl fmt::Display for VerifyError {
             }
             Self::StackUnderflow { fn_index, pc } => {
                 write!(f, "stack underflow at fn {fn_index} pc {pc}")
+            }
+            Self::StackMismatch { fn_index, pc } => {
+                write!(f, "inconsistent stack height at fn {fn_index} pc {pc}")
             }
             Self::LocalOutOfBounds { fn_index, local } => {
                 write!(

@@ -180,51 +180,45 @@ pub(crate) struct FastModule {
 
 impl FastModule {
     pub(crate) fn new(view: ModuleView<'_>, limit: u32) -> Self {
+        Self::try_decode(view, limit).unwrap_or_default()
+    }
+
+    // Predecoding is optional. A tight or fragmented heap must still be
+    // able to execute the verified module directly from its backing bytes.
+    fn try_decode(view: ModuleView<'_>, limit: u32) -> Option<Self> {
+        fn buffer<T>(capacity: usize) -> Option<Vec<T>> {
+            let mut result = Vec::new();
+            result.try_reserve_exact(capacity).ok()?;
+            Some(result)
+        }
         if limit == 0 {
-            return Self::default();
+            return None;
         }
         let fn_count = usize::from(view.function_count());
         let mut total_insts = 0usize;
-        for idx in 0..fn_count {
-            if let Some(hdr) = view.get_function(idx as u16)
-                && let Some(raw) = view.function_code(hdr)
-            {
-                total_insts += raw.len() / 4;
-                if total_insts > limit as usize {
-                    return Self::default();
-                }
+        let mut largest = 0usize;
+        for idx in 0..view.function_count() {
+            let words = view.get_function(idx)?.code_len as usize / 4;
+            largest = largest.max(words);
+            total_insts = total_insts.checked_add(words)?;
+            if total_insts > limit as usize {
+                return None;
             }
         }
-
-        let mut fns = Vec::with_capacity(fn_count);
-        let mut all_code = Vec::with_capacity(total_insts);
-        let mut all_orig_pc = Vec::with_capacity(total_insts + fn_count);
+        let mut fns = buffer(fn_count)?;
+        let mut all_code = buffer(total_insts)?;
+        let mut all_orig_pc = buffer(total_insts.checked_add(fn_count)?)?;
         let mut all_switch_targets = Vec::new();
 
-        // Reusable per-function scratch buffers (allocated once for the whole module).
-        let mut insts: Vec<Option<Inst>> = Vec::new();
-        let mut is_target: Vec<bool> = Vec::new();
-        let mut orig_to_fast: Vec<u16> = Vec::new();
+        let mut insts: Vec<Option<Inst>> = buffer(largest)?;
+        let mut is_target: Vec<bool> = buffer(largest)?;
+        let mut orig_to_fast: Vec<u16> = buffer(largest + 1)?;
 
-        for idx in 0..fn_count {
-            let fn_idx = idx as u16;
+        for fn_idx in 0..view.function_count() {
             let code_start = all_code.len() as u32;
             let orig_start = all_orig_pc.len() as u32;
-            let Some(hdr) = view.get_function(fn_idx) else {
-                all_orig_pc.push(0);
-                fns.push(FastFnMeta {
-                    code_start,
-                    code_len: 0,
-                    orig_start,
-                    local_slots: 0,
-                    max_stack: 0,
-                    param_slots: 0,
-                    ret_slots: 0,
-                    scoped: false,
-                });
-                continue;
-            };
-            let raw_code = view.function_code(hdr).unwrap_or(&[]);
+            let hdr = view.get_function(fn_idx)?;
+            let raw_code = view.function_code(hdr)?;
             let inst_count = raw_code.len() / 4;
             let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
             let local_slots = hdr.local_slots;
@@ -295,6 +289,7 @@ impl FastModule {
                 if inst.op == Op::Switch {
                     let table_len = usize::from(inst.imm) + 1;
                     let table_off = all_switch_targets.len() as u32;
+                    all_switch_targets.try_reserve(table_len).ok()?;
                     // Verification guarantees exactly one CaseTarget per case plus the default.
                     for k in 0..table_len {
                         let target = insts[i + 1 + k].expect("verified CaseTarget").imm;
@@ -358,12 +353,12 @@ impl FastModule {
             });
         }
 
-        Self {
+        Some(Self {
             fns,
             code: all_code,
             orig_pc: all_orig_pc,
             switch_targets: all_switch_targets,
-        }
+        })
     }
 
     #[inline]

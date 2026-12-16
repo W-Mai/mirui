@@ -58,6 +58,13 @@ pub struct VerifyLimits {
     pub allowed_capabilities: CapabilityMask,
     pub max_stack: u16,
     pub max_functions: u16,
+    /// Maximum number of instruction words in one function. This bounds the
+    /// reusable flow analysis buffers to six bytes per word.
+    pub max_function_instructions: u16,
+    /// Maximum number of words scanned, counting a shared body per function.
+    pub max_instructions: u32,
+    /// Maximum number of blueprint roots in the dependency graph.
+    pub max_blueprints: u16,
     pub max_models: u16,
     /// Maximum module-local component declarations per module.
     pub max_components: u16,
@@ -80,6 +87,9 @@ impl Default for VerifyLimits {
             allowed_capabilities: CapabilityMask::ALL,
             max_stack: MAX_STACK_DEPTH as u16,
             max_functions: 1024,
+            max_function_instructions: u16::MAX,
+            max_instructions: 1 << 20,
+            max_blueprints: 2048,
             max_models: 64,
             max_components: 64,
             max_component_fields: 255,
@@ -2695,7 +2705,7 @@ fn verify_module_events(view: &ModuleView<'_>) -> Result<(), VerifyError> {
         if names.contains(&name) || usize::from(ModuleEventSchema::BIND_BASE) + index >= 0x8000 {
             return Err(invalid);
         }
-        names.push(name);
+        verifier_push(&mut names, name)?;
     }
     Ok(())
 }
@@ -2803,7 +2813,7 @@ fn verify_views(view: &ModuleView<'_>) -> Result<(), VerifyError> {
                 }
             }
         }
-        names.push(name);
+        verifier_push(&mut names, name)?;
     }
     if cursor != view.views.len() {
         return Err(VerifyError::InvalidView { index: count });
@@ -2849,7 +2859,7 @@ fn verify_model_watch(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(),
         {
             return Err(invalid);
         }
-        listed.push(entry.model);
+        verifier_push(&mut listed, entry.model)?;
     }
     Ok(())
 }
@@ -2862,8 +2872,10 @@ fn verify_model_watch(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(),
 /// `ModelSet` child must also have a valid key schema in `ModelCollections`.
 fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
     let count = usize::from(view.model_count());
-    let models: Vec<_> = view.iter_models().flatten().collect();
-    let mut owned = alloc::vec![false; count];
+    let mut models = verifier_buffer(count)?;
+    models.extend(view.iter_models().flatten());
+    let mut owned = verifier_buffer(count)?;
+    owned.resize(count, false);
     let mut expected_collections: Vec<(u16, u16)> = Vec::new();
     for (model_idx, model) in models.iter().enumerate() {
         let model_index = model_idx as u16;
@@ -2887,13 +2899,13 @@ fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
                     if usize::from(payload) >= count {
                         return Err(VerifyError::InvalidModelChild { model_index });
                     }
-                    expected_collections.push((model_index, child_idx));
+                    verifier_push(&mut expected_collections, (model_index, child_idx))?;
                 }
                 ModelChildKind::Set => {
                     if payload != 0 {
                         return Err(VerifyError::InvalidModelChild { model_index });
                     }
-                    expected_collections.push((model_index, child_idx));
+                    verifier_push(&mut expected_collections, (model_index, child_idx))?;
                 }
             }
         }
@@ -2952,7 +2964,8 @@ fn verify_model_children(view: &ModuleView<'_>) -> Result<(), VerifyError> {
     }
     // The longest chain below each model, relaxed until it settles; one
     // that still grows after `count` rounds runs through a cycle.
-    let mut below = alloc::vec![0usize; count];
+    let mut below = verifier_buffer(count)?;
+    below.resize(count, 0usize);
     for round in 0..=count {
         let mut changed = false;
         for (model_idx, model) in models.iter().enumerate() {
@@ -2999,7 +3012,7 @@ fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(
         {
             return Err(invalid);
         }
-        listed.push(entry.model);
+        verifier_push(&mut listed, entry.model)?;
         let mut previous: Option<&str> = None;
         for field in entry.fields() {
             let field = field.ok_or(invalid)?;
@@ -3149,8 +3162,81 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
     }
 }
 
-fn inst_count_of(hdr: FunctionHeader) -> usize {
-    usize::try_from(hdr.code_len / 4).unwrap_or(0)
+#[derive(Clone, Copy)]
+enum FlowState {
+    Unseen,
+    Reached(u16, u8),
+}
+
+/// Validate all code ranges before allocating any per-instruction scratch.
+/// Count shared bodies for each signature that will be verified against them.
+fn check_code_ranges(view: ModuleView<'_>, limits: &VerifyLimits) -> Result<usize, VerifyError> {
+    let count = view.function_count();
+    if count > limits.max_functions {
+        return Err(VerifyError::FunctionOutOfBounds {
+            fn_index: count,
+            target: limits.max_functions,
+        });
+    }
+    let mut largest = 0;
+    let mut total = 0u32;
+    let mut high_water = 0;
+    let mut ordered = true;
+    for fn_index in 0..count {
+        let hdr = view.get_function(fn_index).ok_or(VerifyError::Truncated)?;
+        let invalid = VerifyError::UnalignedCode { fn_index };
+        if hdr.code_offset % 4 != 0 || hdr.code_len % 4 != 0 || hdr.code_len == 0 {
+            return Err(invalid);
+        }
+        let end = hdr.code_offset.checked_add(hdr.code_len).ok_or(invalid)?;
+        if end as usize > view.code.len() {
+            return Err(invalid);
+        }
+        ordered &= hdr.code_offset >= high_water;
+        high_water = end;
+        let instructions = hdr.code_len / 4;
+        if instructions > u32::from(limits.max_function_instructions) {
+            return Err(VerifyError::LimitExceeded("function code length"));
+        }
+        largest = largest.max(instructions);
+        total = total
+            .checked_add(instructions)
+            .filter(|n| *n <= limits.max_instructions)
+            .ok_or(VerifyError::LimitExceeded("module instruction count"))?;
+    }
+    // The encoder normally emits ordered bodies. A shared body may coincide
+    // exactly, but cannot reinterpret a suffix or enter another switch table.
+    if !ordered {
+        let mut ranges = verifier_buffer(usize::from(count))?;
+        for index in 0..count {
+            let hdr = view.get_function(index).ok_or(VerifyError::Truncated)?;
+            ranges.push((hdr.code_offset, hdr.code_offset + hdr.code_len));
+        }
+        ranges.sort_unstable();
+        if ranges
+            .windows(2)
+            .any(|pair| pair[0] != pair[1] && pair[0].1 > pair[1].0)
+        {
+            return Err(VerifyError::InvalidSectionTable);
+        }
+    }
+    Ok(largest as usize)
+}
+
+fn verifier_buffer<T>(count: usize) -> Result<Vec<T>, VerifyError> {
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(count)
+        .map_err(|_| VerifyError::LimitExceeded("verifier memory"))?;
+    Ok(buffer)
+}
+
+fn verifier_push<T>(buffer: &mut Vec<T>, item: T) -> Result<(), VerifyError> {
+    buffer
+        .try_reserve(1)
+        .map_err(|_| VerifyError::LimitExceeded("verifier memory"))?;
+    buffer.push(item);
+    Ok(())
 }
 
 /// Largest element of a heap vector, in slots.
@@ -3163,7 +3249,7 @@ struct SlotOpCtx<'v, 'a> {
     pc: usize,
     inst: Inst,
     code: &'a [u8],
-    switch_table: &'v mut Vec<bool>,
+    case_end: &'v mut usize,
 }
 
 /// Operand checks for the slot-model instructions.
@@ -3176,7 +3262,7 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
         pc,
         inst,
         code,
-        switch_table,
+        case_end,
     } = cx;
     let invalid = VerifyError::InvalidOpcode {
         fn_index: fn_idx,
@@ -3236,18 +3322,20 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
                 if code[at] != Op::CaseTarget as u8 || code[at + 1] != 0 {
                     return Err(invalid);
                 }
-                if usize::from(target) >= inst_count {
+                if usize::from(target) >= inst_count
+                    || code[usize::from(target) * 4] == Op::CaseTarget as u8
+                {
                     return Err(VerifyError::JumpOutOfBounds {
                         fn_index: fn_idx,
                         pc: (pc + entry) as u32,
                         target,
                     });
                 }
-                switch_table[pc + entry] = true;
             }
+            *case_end = pc + 1 + entries;
             true
         }
-        Op::CaseTarget => switch_table.get(pc).copied().unwrap_or(false),
+        Op::CaseTarget => pc < *case_end,
         Op::CallN | Op::PushFn => {
             if inst.imm >= view.function_count() {
                 return Err(VerifyError::FunctionOutOfBounds {
@@ -3729,6 +3817,7 @@ pub fn verify_module<'a>(
         previews,
     };
 
+    let largest_function = check_code_ranges(view, limits)?;
     let mut required_caps = CapabilityMask::NONE;
 
     // 1. Validate UTF-8 string pool and optional module name index.
@@ -3767,7 +3856,7 @@ pub fn verify_module<'a>(
     if component_count > limits.max_components {
         return Err(VerifyError::LimitExceeded("components"));
     }
-    let mut component_schemas = Vec::with_capacity(usize::from(component_count));
+    let mut component_schemas = verifier_buffer(usize::from(component_count))?;
     if !components.is_empty() {
         let mut bytes = components
             .get(2..)
@@ -3880,7 +3969,7 @@ pub fn verify_module<'a>(
     if model_count > 0 {
         required_caps = required_caps.union(CapabilityMask::MODELS);
     }
-    let mut model_field_counts: Vec<u16> = Vec::with_capacity(usize::from(model_count));
+    let mut model_field_counts: Vec<u16> = verifier_buffer(usize::from(model_count))?;
     for (model_idx, model_opt) in view.iter_models().enumerate() {
         let Some(model) = model_opt else {
             return Err(VerifyError::InvalidModelField {
@@ -4022,17 +4111,15 @@ pub fn verify_module<'a>(
 
     // 7. Validate Functions & bytecode instructions (alignment, bounds, opcodes, stack height).
     let fn_count = view.function_count();
-    if fn_count > limits.max_functions {
-        return Err(VerifyError::FunctionOutOfBounds {
-            fn_index: fn_count,
-            target: limits.max_functions,
-        });
-    }
     let bp_count = view.blueprint_count();
+    if bp_count > limits.max_blueprints {
+        return Err(VerifyError::LimitExceeded("blueprint count"));
+    }
     if bp_count > 0 {
         required_caps = required_caps.union(CapabilityMask::UI_TREE);
     }
-    let mut installers = alloc::vec![false; usize::from(fn_count)];
+    let mut installers = verifier_buffer(usize::from(fn_count))?;
+    installers.resize(usize::from(fn_count), false);
 
     for i in 0..view.system_count() {
         use mirui_schema::ecs::BuiltinCompId;
@@ -4150,10 +4237,9 @@ pub fn verify_module<'a>(
         required_caps = required_caps.union(CapabilityMask::UI_TREE);
     }
 
-    let mut stack_heights: Vec<Option<u16>> = Vec::new();
-    let mut switch_table: Vec<bool> = Vec::new();
-    let mut cursor_masks: Vec<Option<u8>> = Vec::new();
-    let mut worklist: Vec<(usize, u16)> = Vec::new();
+    // Each instruction has a single entry state and is enqueued at most once.
+    let mut flow: Vec<FlowState> = verifier_buffer(largest_function)?;
+    let mut worklist: Vec<u16> = verifier_buffer(largest_function)?;
 
     for fn_idx in 0..fn_count {
         let hdr = view.get_function(fn_idx).ok_or(VerifyError::Truncated)?;
@@ -4174,18 +4260,11 @@ pub fn verify_module<'a>(
                 local: hdr.local_slots.max(hdr.param_slots),
             });
         }
-        switch_table.clear();
-        switch_table.resize(inst_count_of(hdr), false);
-        if hdr.code_offset % 4 != 0 || hdr.code_len % 4 != 0 {
-            return Err(VerifyError::UnalignedCode { fn_index: fn_idx });
-        }
         let fn_code = view
             .function_code(hdr)
             .ok_or(VerifyError::UnalignedCode { fn_index: fn_idx })?;
         let inst_count = fn_code.len() / 4;
-        if inst_count > usize::from(u16::MAX) {
-            return Err(VerifyError::LimitExceeded("function code length"));
-        }
+        let mut case_end = 0;
 
         let mut active_descriptor = None;
         // First pass: decode and verify every instruction's operands & capabilities.
@@ -4324,7 +4403,9 @@ pub fn verify_module<'a>(
                     }
                 }
                 Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue => {
-                    if usize::from(inst.imm) >= inst_count {
+                    if usize::from(inst.imm) >= inst_count
+                        || fn_code[usize::from(inst.imm) * 4] == Op::CaseTarget as u8
+                    {
                         return Err(VerifyError::JumpOutOfBounds {
                             fn_index: fn_idx,
                             pc: pc as u32,
@@ -4440,125 +4521,121 @@ pub fn verify_module<'a>(
                     pc,
                     inst,
                     code: fn_code,
-                    switch_table: &mut switch_table,
+                    case_end: &mut case_end,
                 })?,
             }
         }
 
         // Second pass: static control-flow stack-depth verification (no underflow or overflow).
-        if inst_count > 0 {
-            let max_allowed = hdr.max_stack.min(limits.max_stack);
-            stack_heights.clear();
-            stack_heights.resize(inst_count, None);
-            cursor_masks.clear();
-            cursor_masks.resize(inst_count, None);
-            cursor_masks[0] = Some(0);
-            worklist.clear();
-            stack_heights[0] = Some(0);
-            worklist.push((0, 0));
+        let max_allowed = hdr.max_stack.min(limits.max_stack);
+        flow.clear();
+        flow.resize(inst_count, FlowState::Unseen);
+        flow[0] = FlowState::Reached(0, 0);
+        worklist.push(0);
 
-            while let Some((pc, depth)) = worklist.pop() {
-                let off = pc * 4;
-                let inst = Inst::from_bytes([
-                    fn_code[off],
-                    fn_code[off + 1],
-                    fn_code[off + 2],
-                    fn_code[off + 3],
-                ])
-                .expect("decoded in first pass");
-                if inst.op == Op::CaseTarget {
-                    return Err(VerifyError::InvalidOpcode {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                        opcode: inst.op as u8,
-                    });
-                }
-                let (pops, pushes) = op_stack_effect(inst, view, hdr);
-                if depth < pops {
-                    return Err(VerifyError::StackUnderflow {
-                        fn_index: fn_idx,
-                        pc: pc as u32,
-                    });
-                }
-                let next_depth = (depth - pops).saturating_add(pushes);
-                if next_depth > max_allowed {
-                    return Err(VerifyError::StackOverflow {
-                        fn_index: fn_idx,
-                        depth: next_depth,
-                    });
-                }
-                let invalid_cursor = || VerifyError::InvalidOpcode {
+        while let Some(pc) = worklist.pop() {
+            let pc = usize::from(pc);
+            let FlowState::Reached(depth, mask) = flow[pc] else {
+                unreachable!("queued instruction")
+            };
+            let off = pc * 4;
+            let inst = Inst::from_bytes([
+                fn_code[off],
+                fn_code[off + 1],
+                fn_code[off + 2],
+                fn_code[off + 3],
+            ])
+            .expect("decoded in first pass");
+            if inst.op == Op::CaseTarget {
+                return Err(VerifyError::InvalidOpcode {
                     fn_index: fn_idx,
                     pc: pc as u32,
                     opcode: inst.op as u8,
-                };
-                let mask = cursor_masks[pc].expect("reachable instruction");
-                let bit = 1u8.checked_shl(u32::from(inst.aux)).unwrap_or(0);
-                let next_mask = match inst.op {
-                    Op::QueryOpen if mask & bit == 0 => mask | bit,
-                    Op::QueryClose if mask & bit != 0 => mask & !bit,
-                    Op::QueryNext | Op::QueryWith | Op::QueryWithout if mask & bit != 0 => mask,
-                    Op::QueryOpen
-                    | Op::QueryClose
-                    | Op::QueryNext
-                    | Op::QueryWith
-                    | Op::QueryWithout => return Err(invalid_cursor()),
-                    Op::Return | Op::ReturnVal | Op::Ret if mask != 0 => {
+                });
+            }
+            let (pops, pushes) = op_stack_effect(inst, view, hdr);
+            if depth < pops {
+                return Err(VerifyError::StackUnderflow {
+                    fn_index: fn_idx,
+                    pc: pc as u32,
+                });
+            }
+            let next_depth = (depth - pops).saturating_add(pushes);
+            if next_depth > max_allowed {
+                return Err(VerifyError::StackOverflow {
+                    fn_index: fn_idx,
+                    depth: next_depth,
+                });
+            }
+            let invalid_cursor = || VerifyError::InvalidOpcode {
+                fn_index: fn_idx,
+                pc: pc as u32,
+                opcode: inst.op as u8,
+            };
+            let bit = 1u8.checked_shl(u32::from(inst.aux)).unwrap_or(0);
+            let next_mask = match inst.op {
+                Op::QueryOpen if mask & bit == 0 => mask | bit,
+                Op::QueryClose if mask & bit != 0 => mask & !bit,
+                Op::QueryNext | Op::QueryWith | Op::QueryWithout if mask & bit != 0 => mask,
+                Op::QueryOpen
+                | Op::QueryClose
+                | Op::QueryNext
+                | Op::QueryWith
+                | Op::QueryWithout => return Err(invalid_cursor()),
+                Op::Return | Op::ReturnVal | Op::Ret if mask != 0 => {
+                    return Err(invalid_cursor());
+                }
+                _ => mask,
+            };
+            let mut push_succ = |target: usize, d: u16| -> Result<(), VerifyError> {
+                if target >= inst_count {
+                    return if next_mask == 0 {
+                        Ok(())
+                    } else {
+                        Err(invalid_cursor())
+                    };
+                }
+                match flow[target] {
+                    FlowState::Reached(_, mask) if mask != next_mask => {
                         return Err(invalid_cursor());
                     }
-                    _ => mask,
-                };
-                let mut push_succ = |target: usize, d: u16| -> Result<(), VerifyError> {
-                    if target >= inst_count {
-                        return if next_mask == 0 {
-                            Ok(())
-                        } else {
-                            Err(invalid_cursor())
-                        };
+                    FlowState::Reached(height, _) if height != d => {
+                        return Err(VerifyError::StackMismatch {
+                            fn_index: fn_idx,
+                            pc: target as u32,
+                        });
                     }
-                    match cursor_masks[target] {
-                        Some(mask) if mask != next_mask => return Err(invalid_cursor()),
-                        None => cursor_masks[target] = Some(next_mask),
-                        _ => {}
+                    FlowState::Unseen => {
+                        flow[target] = FlowState::Reached(d, next_mask);
+                        worklist.push(target as u16);
                     }
-                    match stack_heights[target] {
-                        None => {
-                            stack_heights[target] = Some(d);
-                            worklist.push((target, d));
-                        }
-                        Some(prev) if d > prev => {
-                            // Propagate maximum reachable height so stack-leaking loops
-                            // exceed max_allowed and are rejected statically.
-                            stack_heights[target] = Some(d);
-                            worklist.push((target, d));
-                        }
-                        Some(_) => {}
+                    FlowState::Reached(..) => {}
+                }
+                Ok(())
+            };
+            match inst.op {
+                Op::Return | Op::ReturnVal | Op::Ret | Op::Trap => {}
+                Op::Switch => {
+                    for entry in 0..=usize::from(inst.imm) {
+                        let at = (pc + 1 + entry) * 4;
+                        let target = u16::from_le_bytes([fn_code[at + 2], fn_code[at + 3]]);
+                        push_succ(usize::from(target), next_depth)?;
                     }
-                    Ok(())
-                };
-                match inst.op {
-                    Op::Return | Op::ReturnVal | Op::Ret | Op::Trap => {}
-                    Op::Switch => {
-                        for entry in 0..=usize::from(inst.imm) {
-                            let at = (pc + 1 + entry) * 4;
-                            let target = u16::from_le_bytes([fn_code[at + 2], fn_code[at + 3]]);
-                            push_succ(usize::from(target), next_depth)?;
-                        }
-                    }
-                    Op::Jump => {
-                        push_succ(usize::from(inst.imm), next_depth)?;
-                    }
-                    Op::JumpIfFalse | Op::JumpIfTrue => {
-                        push_succ(usize::from(inst.imm), next_depth)?;
-                        push_succ(pc + 1, next_depth)?;
-                    }
-                    _ => {
-                        push_succ(pc + 1, next_depth)?;
-                    }
+                }
+                Op::Jump => {
+                    push_succ(usize::from(inst.imm), next_depth)?;
+                }
+                Op::JumpIfFalse | Op::JumpIfTrue => {
+                    push_succ(usize::from(inst.imm), next_depth)?;
+                    push_succ(pc + 1, next_depth)?;
+                }
+                _ => {
+                    push_succ(pc + 1, next_depth)?;
                 }
             }
         }
     }
+    drop((flow, worklist, installers));
 
     // 8. Validate Blueprints (syntax, bounds, root protection, op limits, and walk DAG cycles).
     if !blueprints.is_empty() {
@@ -4569,19 +4646,19 @@ pub fn verify_module<'a>(
             return Err(VerifyError::InvalidSectionTable);
         }
     }
-    let mut walk_edges: Vec<Vec<u16>> = Vec::with_capacity(usize::from(bp_count));
+    let mut walk_edges: Vec<Vec<u16>> = verifier_buffer(usize::from(bp_count))?;
     for bp_idx in 0..bp_count {
         let mut iter = view
             .blueprint_stream(bp_idx)
             .ok_or(VerifyError::InvalidBlueprint)?;
         let mut depth: usize = 0;
-        let mut op_count: u16 = 0;
+        let mut op_count: usize = 0;
         let mut edges = Vec::new();
         let mut ended = false;
         while let Some(item) = iter.next() {
             let op = item?;
             op_count = op_count.saturating_add(1);
-            if op_count > limits.max_blueprint_ops {
+            if op_count > usize::from(limits.max_blueprint_ops) {
                 return Err(VerifyError::LimitExceeded("blueprint ops"));
             }
             match op {
@@ -4655,7 +4732,7 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::InvalidBlueprint);
                     }
                     for bp in first_bp..first_bp + u16::from(count) {
-                        edges.push(bp);
+                        verifier_push(&mut edges, bp)?;
                     }
                 }
                 BlueprintOp::MountLocalCompose {
@@ -4684,8 +4761,8 @@ pub fn verify_module<'a>(
                     }
                     if let Some(fn_idx) = target_fn {
                         let fn_count = view.function_count();
-                        let mut worklist = Vec::new();
-                        let mut visited = Vec::new();
+                        let mut worklist = verifier_buffer(usize::from(fn_count))?;
+                        let mut visited = verifier_buffer(usize::from(fn_count))?;
                         worklist.push(fn_idx);
                         visited.push(fn_idx);
                         while let Some(cur_fn) = worklist.pop() {
@@ -4702,7 +4779,7 @@ pub fn verify_module<'a>(
                                         && inst.imm < bp_count
                                         && !edges.contains(&inst.imm)
                                     {
-                                        edges.push(inst.imm);
+                                        verifier_push(&mut edges, inst.imm)?;
                                     } else if inst.op == Op::Call
                                         && inst.imm < fn_count
                                         && !visited.contains(&inst.imm)
@@ -4828,7 +4905,7 @@ pub fn verify_module<'a>(
                     if count_fn_idx >= fn_count || item_bp_idx >= bp_count || var_arg_idx >= 8 {
                         return Err(VerifyError::InvalidBlueprint);
                     }
-                    edges.push(item_bp_idx);
+                    verifier_push(&mut edges, item_bp_idx)?;
                 }
                 BlueprintOp::BindListWalk {
                     owner_fn_idx,
@@ -4843,7 +4920,7 @@ pub fn verify_module<'a>(
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
-                    edges.push(item_bp_idx);
+                    verifier_push(&mut edges, item_bp_idx)?;
                 }
                 BlueprintOp::AttachLocalComponent {
                     type_id,
@@ -4877,8 +4954,9 @@ pub fn verify_module<'a>(
     // 9. Reject cyclic reactive walks across blueprints (3-color iterative DFS).
     if !walk_edges.is_empty() {
         // 0 = unvisited, 1 = visiting (on stack), 2 = finished
-        let mut color: Vec<u8> = alloc::vec![0; walk_edges.len()];
-        let mut stack: Vec<(usize, usize)> = Vec::new();
+        let mut color = verifier_buffer(walk_edges.len())?;
+        color.resize(walk_edges.len(), 0u8);
+        let mut stack: Vec<(usize, usize)> = verifier_buffer(walk_edges.len())?;
         for start in 0..walk_edges.len() {
             if color[start] != 0 {
                 continue;
@@ -6622,6 +6700,118 @@ mod local_component_format_tests {
         let end = bytes.len() - 4;
         let crc = crc32_ieee(&bytes[..end]);
         bytes[end..].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    #[test]
+    fn code_limits_are_checked_before_sizing_flow_analysis() {
+        let mut builder = ModuleBuilder::new();
+        for name in ["first", "second"] {
+            builder.add_function(
+                name,
+                FunctionFlags::NONE,
+                0,
+                0,
+                1,
+                vec![Inst::op(Op::PushUnit), Inst::op(Op::ReturnVal)],
+            );
+        }
+        let bytes = builder.encode();
+        let limits = VerifyLimits {
+            max_function_instructions: 2,
+            max_instructions: 4,
+            ..Default::default()
+        };
+        let view = verify_module(&bytes, &limits).unwrap();
+        let offset =
+            view.functions.as_ptr() as usize - bytes.as_ptr() as usize + FUNCTION_HEADER_LEN;
+        let patch = |start: u32, len: u32| {
+            let mut copy = bytes.clone();
+            copy[offset + 12..offset + 16].copy_from_slice(&start.to_le_bytes());
+            copy[offset + 16..offset + 20].copy_from_slice(&len.to_le_bytes());
+            fix_crc(&mut copy);
+            copy
+        };
+        for (start, len) in [
+            (8, 0),
+            (8, 3),
+            (1, 4),
+            (8, 12),
+            (8, u32::MAX - 3),
+            (u32::MAX - 3, 8),
+        ] {
+            assert_eq!(
+                verify_module(&patch(start, len), &limits).err(),
+                Some(VerifyError::UnalignedCode { fn_index: 1 })
+            );
+        }
+        assert_eq!(
+            verify_module(&patch(4, 8), &limits).err(),
+            Some(VerifyError::InvalidSectionTable)
+        );
+        let shared = patch(0, 8);
+        verify_module(&shared, &limits).unwrap();
+        for sample in [&shared, &bytes] {
+            assert_eq!(
+                verify_module(
+                    sample,
+                    &VerifyLimits {
+                        max_instructions: 3,
+                        ..limits
+                    }
+                )
+                .err(),
+                Some(VerifyError::LimitExceeded("module instruction count"))
+            );
+            assert_eq!(
+                verify_module(
+                    sample,
+                    &VerifyLimits {
+                        max_function_instructions: 1,
+                        ..limits
+                    }
+                )
+                .err(),
+                Some(VerifyError::LimitExceeded("function code length"))
+            );
+        }
+        assert_eq!(
+            core::mem::size_of::<FlowState>() + core::mem::size_of::<u16>(),
+            6
+        );
+    }
+
+    #[test]
+    fn control_flow_requires_equal_stack_heights_and_executable_targets() {
+        let verify = |code| {
+            let mut builder = ModuleBuilder::new();
+            builder.add_function("branch", FunctionFlags::NONE, 0, 0, 2, code);
+            verify_module(&builder.encode(), &VerifyLimits::default()).err()
+        };
+        let push = Inst::op(Op::PushUnit);
+        let ret = Inst::op(Op::Return);
+        assert_eq!(
+            verify(vec![push, Inst::new(Op::JumpIfTrue, 0, 3), push, ret]),
+            Some(VerifyError::StackMismatch { fn_index: 0, pc: 3 })
+        );
+        assert_eq!(
+            verify(vec![push, Inst::new(Op::Jump, 0, 0)]),
+            Some(VerifyError::StackMismatch { fn_index: 0, pc: 0 })
+        );
+        let switch = Inst::op(Op::Switch);
+        let arm = Inst::new(Op::CaseTarget, 0, 3);
+        assert_eq!(verify(vec![push, switch, arm, ret]), None);
+        assert!(matches!(
+            verify(vec![push, switch, Inst::new(Op::CaseTarget, 0, 2), ret]),
+            Some(VerifyError::JumpOutOfBounds { target: 2, .. })
+        ));
+        assert!(matches!(
+            verify(vec![push, switch, arm, ret, Inst::new(Op::Jump, 0, 2)]),
+            Some(VerifyError::JumpOutOfBounds { target: 2, .. })
+        ));
+        assert!(matches!(
+            verify(vec![push, switch, arm, ret, arm]),
+            Some(VerifyError::InvalidOpcode { pc: 4, .. })
+        ));
     }
 
     #[test]
