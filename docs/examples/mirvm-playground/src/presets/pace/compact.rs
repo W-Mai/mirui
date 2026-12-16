@@ -3,6 +3,12 @@ use mirui::prelude::*;
 use crate::session::Pace;
 use crate::tune::{done, goal_slider};
 
+// Leave room for the curved edge of a round display.
+pub(crate) fn panel_inset(width: Fixed, height: Fixed) -> Padding {
+    let inset = ((width.min(height).to_int() - 104) / 4).clamp(2, 40);
+    Padding::hv(inset, if width > height { inset / 2 } else { inset })
+}
+
 #[compose]
 pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
     ui! {
@@ -11,7 +17,7 @@ pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
             enter: SNAPPY.slide_px(0, 10).fade(),
             align: AlignItems::Center,
             row_gap: @height { (height / 18).clamp(3.into(), 16.into()) },
-            padding: @(width, height) { Padding::all(((width.min(height).to_int() - 64) / 7).clamp(2, 42)) }
+            padding: @(width, height) { panel_inset(width, height) }
         ) {
             Text (
                 "TIME GOAL",

@@ -221,14 +221,14 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                 frame: Dimension::FULL,
                 justify: JustifyContent::Center,
                 align: AlignItems::Center,
-                font_size: @(width, height) { (width.min(height).to_int() / 17).clamp(9, 16) as u16 }
+                font_size: @(width, height) { (width.min(height).to_int() / 17).clamp(9, 12) as u16 }
             ) {
                 if face == Face::Compact {
                     // Keep the navigation target inside the top arc of the dial.
                     View (height: 14)
                     Row (
                         id: "history",
-                        height: @height { (height / 9).clamp(11.into(), 26.into()) },
+                        height: @height { (height / 9).clamp(11.into(), 18.into()) },
                         align: AlignItems::Center,
                         gap: 2
                     ) {
@@ -245,7 +245,10 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                 Text (
                     "{:02}:{:02}",
                     id: "elapsed",
-                    font_size: @(width, height) { (width.min(height).to_int() * 2 / 9).clamp(12, 76) as u16 },
+                    font_size: @(width, height) {
+                        let edge = width.min(height).to_int();
+                        (edge * 2 / 9).min((edge + 40) / 6).clamp(12, 76) as u16
+                    },
                     capacity: 12,
                     ${ p.seconds() / 60 },
                     ${ p.seconds() % 60 }
@@ -254,7 +257,7 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                     id: "trace",
                     width: 110,
                     height: @(width, height) {
-                        ((width.min(height) - Fixed::from_int(128)) * 3 / 8)
+                        ((width.min(height) - Fixed::from_int(128)) / 5)
                             .clamp(Fixed::ZERO, TRACE_HEIGHT.into())
                     }
                 ) [
@@ -291,7 +294,11 @@ pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
                         }
                         Row (
                             width: @(width, height) {
-                                let span = if height < METRICS_EDGE { width / 2 } else { width.min(height) * 2 / 3 };
+                                let span = if height < METRICS_EDGE {
+                                    width / 2
+                                } else {
+                                    width.min(height) / 2 + Fixed::from_int(20)
+                                };
                                 span.clamp(60.into(), 184.into())
                             },
                             height: @height { (height / 5).clamp(20.into(), 30.into()) },

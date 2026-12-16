@@ -3965,6 +3965,40 @@ pub fn preview() -> Entity {
         }
 
         #[test]
+        fn round_watch_keeps_controls_inside_the_bezel() {
+            let mut host = watch();
+            host.app.resize(240, 240);
+            settle(&mut host);
+            let check = |host: &Watch, id: &str, radius| {
+                let entity = mounted(host, id).unwrap();
+                let rect = host
+                    .app
+                    .world
+                    .get::<mirui::ui::ComputedRect>(entity)
+                    .unwrap()
+                    .0;
+                // The farthest point of a rounded corner is one radius
+                // farther from the screen centre than the corner centre.
+                let r = Fixed::from_int(radius);
+                let edge = Fixed::from_int(120);
+                let x = (rect.x + rect.w / 2 - edge).abs() + rect.w / 2 - r;
+                let y = (rect.y + rect.h / 2 - edge).abs() + rect.h / 2 - r;
+                assert!(x * x + y * y <= (edge - r) * (edge - r), "{id} {rect:?}");
+            };
+            for moving in [false, true] {
+                check(&host, "action", if moving { 9 } else { 15 });
+                check(&host, "tune", 15);
+                tap_control(&mut host, "action");
+            }
+            tap_control(&mut host, "history");
+            tap_control(&mut host, "session-1");
+            check(&host, "use", 18);
+            tap_control(&mut host, "use");
+            tap_control(&mut host, "tune");
+            check(&host, "save", 13);
+        }
+
+        #[test]
         fn board_and_round_watch_resize_without_displacing_the_clock_or_controls() {
             use mirui::ui::ComputedRect;
             let mut host = watch();

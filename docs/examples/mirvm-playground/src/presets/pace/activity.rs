@@ -4,6 +4,7 @@ use mirui::prelude::*;
 use mirui::ui::ComputedRect;
 use mirui::ui::widgets::Canvas;
 
+use crate::compact::panel_inset;
 use crate::controls::heading;
 use crate::page;
 use crate::session::{Pace, Page, km, minutes};
@@ -117,12 +118,6 @@ fn record(p: model!(Pace), i: i32) -> Entity {
     }
 }
 
-// Leave room for the curved edge of a round display.
-fn compact_inset(width: Fixed, height: Fixed) -> Padding {
-    let inset = ((width.min(height).to_int() - 96) / 5).clamp(2, 40);
-    Padding::hv(inset, if width > height { inset / 2 } else { inset })
-}
-
 #[compose]
 fn lap(p: model!(Pace), index: i32, split: bool) -> Entity {
     let ink = if index % 2 == 0 {
@@ -186,7 +181,7 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween,
             enter: SNAPPY.slide_px(0, 10).fade(),
-            padding: @(width, height) { compact_inset(width, height) }
+            padding: @(width, height) { panel_inset(width, height) }
         ) {
             back (p, course(index), Page::Activity)
             Text (
@@ -242,7 +237,7 @@ pub(crate) fn history(p: model!(Pace), split: bool) -> Entity {
         Column (
             frame: Dimension::FULL,
             enter: SNAPPY.slide_px(0, 10).fade(),
-            padding: @(width, height) { compact_inset(width, height) },
+            padding: @(width, height) { panel_inset(width, height) },
             gap: 3
         ) {
             if split {
