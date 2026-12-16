@@ -51,8 +51,8 @@ impl TextureKey {
             }
             super::TexBuf::Indexed(bytes, _) => (bytes.as_ptr() as usize, bytes.len(), None),
             super::TexBuf::IndexedAligned(source) => (
-                source.0.as_slice().as_ptr() as usize,
-                source.0.as_slice().len(),
+                source.storage.as_slice().as_ptr() as usize,
+                source.storage.as_slice().len(),
                 None,
             ),
             _ => {

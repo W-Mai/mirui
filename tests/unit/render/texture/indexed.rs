@@ -97,3 +97,35 @@ fn raw_file_and_caller_reconstruction_keep_indices_and_palette() {
         pixels.indexed_color_table().unwrap().as_bytes().as_ptr()
     );
 }
+
+#[test]
+fn owned_indexed_decode_checks_storage_before_copy_and_keeps_the_table() {
+    use crate::render::texture::{MirxLoadError, MirxTextureOptions, open_mirx_image};
+    let colors = [1, 2, 4, 129, 255, 0, 0, 255];
+    let samples = [0b1011_1000, 0b0011_0000];
+    let owned = {
+        let desc = SurfaceDescriptor::new(5, 2, SampleLayout::I1, ColorDescription::SRGB).unwrap();
+        let mut document = mirx::Document::new();
+        let id = document
+            .push_image(&RawImageAsset::new(desc, &[&samples]).with_color_table(&colors))
+            .unwrap();
+        document.set_primary(id).unwrap();
+        let mut bytes = document
+            .encode(&mirx::document::EncodeOptions::new())
+            .unwrap();
+        let image = open_mirx_image(&bytes).unwrap();
+        let options = MirxTextureOptions::new().with_memory_limit(samples.len() + colors.len() - 1);
+        assert!(matches!(
+            Texture::from_mirx_image_owned(image, options),
+            Err(MirxLoadError::MemoryLimit)
+        ));
+        let texture = Texture::from_mirx_image_owned(image, MirxTextureOptions::new()).unwrap();
+        bytes.fill(0);
+        texture
+    };
+    assert_eq!(owned.sample_format(), SampleFormat::I1);
+    assert_eq!(owned.indexed_color_table().unwrap().as_bytes(), colors);
+    let pixels = owned.read_pixels().unwrap();
+    assert_eq!(pixels.bytes(), samples);
+    assert_eq!(pixels.get_pixel(1, 0), Color::rgba(1, 2, 4, 129));
+}

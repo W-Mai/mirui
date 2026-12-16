@@ -11,9 +11,7 @@ use mirui::api::ModuleAssetId;
 use mirui::core::cache::Handle;
 use mirui::core::resource::SharedBytes;
 use mirui::render::RenderError;
-use mirui::render::texture::{
-    AlignedBytes, ColorFormat, MirxLoadError, MirxTextureOptions, Texture,
-};
+use mirui::render::texture::{ColorFormat, MirxLoadError, MirxTextureOptions, Texture};
 
 #[derive(Clone, Debug)]
 struct LevelsMeta {
@@ -186,7 +184,8 @@ impl SpriteStackAsset {
                     }
                 });
             let atlas_extent = (image.surface().width(), image.surface().height());
-            let atlas = decode_owned_atlas(image, options).map_err(SpriteStackError::Atlas)?;
+            let atlas =
+                Texture::from_mirx_image_owned(image, options).map_err(SpriteStackError::Atlas)?;
             (atlas, atlas_extent, descriptor_range, levels_meta)
         };
         Self::from_atlas(bytes, atlas, atlas_extent, descriptor_range, levels_meta)
@@ -259,137 +258,6 @@ impl SpriteStackAsset {
     pub(crate) fn layer_revision(&self, index: usize) -> u64 {
         core::ptr::from_ref(&self.bytes.as_slice()[index]) as usize as u64
     }
-}
-
-fn decode_owned_atlas(
-    image: mirx::image::ImageRef<'_>,
-    options: MirxTextureOptions,
-) -> Result<Texture<'static>, MirxLoadError> {
-    let descriptor = image.surface();
-    let Some(depth) = descriptor
-        .sample_layout()
-        .color_format()
-        .and_then(|fmt| fmt.indexed_bit_depth())
-    else {
-        return Texture::from_mirx_image_owned(image, options);
-    };
-    if descriptor.plane_count() != 1 || !matches!(depth, 1 | 2 | 4 | 8) {
-        return Err(MirxLoadError::UnsupportedLayout(descriptor.sample_layout()));
-    }
-    let width = u16::try_from(descriptor.width())
-        .map_err(|_| MirxLoadError::Texture(RenderError::InvalidTexture))?;
-    let height = u16::try_from(descriptor.height())
-        .map_err(|_| MirxLoadError::Texture(RenderError::InvalidTexture))?;
-    if width == 0 || height == 0 {
-        return Err(MirxLoadError::Texture(RenderError::InvalidTexture));
-    }
-    let palette = image
-        .color_table()
-        .ok_or(MirxLoadError::Texture(RenderError::InvalidTexture))?;
-    if palette.len() != (1usize << depth) {
-        return Err(MirxLoadError::Texture(RenderError::InvalidTexture));
-    }
-    let rgba = match image {
-        mirx::image::ImageRef::Raw(surface) => {
-            let plane = surface
-                .plane(0)
-                .ok_or(MirxLoadError::Texture(RenderError::InvalidTexture))?;
-            if plane.memory().flags().bits() != 0 {
-                return Err(MirxLoadError::Texture(RenderError::InvalidTexture));
-            }
-            expand_indexed_to_rgba(
-                plane.bytes(),
-                plane.memory().stride() as usize,
-                width,
-                height,
-                depth,
-                palette.as_bytes(),
-            )?
-        }
-        mirx::image::ImageRef::Encoded(encoded) => {
-            let request = options.decode_request();
-            let memory = descriptor.memory_plan(request.requirements())?;
-            let mut group_slots = alloc::vec![None; encoded.group_count()];
-            let mut budget = mirx::image::CoverageBudget::new(options.limits().max_raster_work());
-            let groups = encoded.groups_into(&mut group_slots, &mut budget)?;
-            let plan = groups.decode_plan_for(request, &options.limits())?;
-            let out_align = usize::try_from(memory.buffer_requirements().base_alignment().get())
-                .map_err(|_| MirxLoadError::AllocationSizeOverflow)?;
-            let ws_align = usize::try_from(plan.workspace_requirements().base_alignment().get())
-                .map_err(|_| MirxLoadError::AllocationSizeOverflow)?;
-            let mut output =
-                AlignedBytes::zeroed(memory.buffer_requirements().byte_len(), out_align)
-                    .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-            let mut workspace =
-                AlignedBytes::zeroed(plan.workspace_requirements().byte_len(), ws_align)
-                    .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-            let surface = plan.decode_into(output.as_mut_slice(), workspace.as_mut_slice())?;
-            let plane = surface
-                .plane(0)
-                .ok_or(MirxLoadError::Texture(RenderError::InvalidTexture))?;
-            if plane.memory().flags().bits() != 0 {
-                return Err(MirxLoadError::Texture(RenderError::InvalidTexture));
-            }
-            expand_indexed_to_rgba(
-                plane.bytes(),
-                plane.memory().stride() as usize,
-                width,
-                height,
-                depth,
-                palette.as_bytes(),
-            )?
-        }
-    };
-    Texture::from_vec(rgba, width, height, ColorFormat::RGBA8888).map_err(MirxLoadError::Texture)
-}
-
-fn expand_indexed_to_rgba(
-    bytes: &[u8],
-    stride: usize,
-    width: u16,
-    height: u16,
-    depth: u8,
-    palette_rgba: &[u8],
-) -> Result<Vec<u8>, MirxLoadError> {
-    let w = usize::from(width);
-    let h = usize::from(height);
-    let depth_usize = usize::from(depth);
-    let min_row = w
-        .checked_mul(depth_usize)
-        .map(|bits| bits.div_ceil(8))
-        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-    if stride < min_row {
-        return Err(MirxLoadError::Texture(RenderError::InvalidTexture));
-    }
-    let required = stride
-        .checked_mul(h - 1)
-        .and_then(|prefix| prefix.checked_add(min_row))
-        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-    if bytes.len() < required {
-        return Err(MirxLoadError::Texture(RenderError::InvalidTexture));
-    }
-    let out_len = w
-        .checked_mul(h)
-        .and_then(|px| px.checked_mul(4))
-        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(out_len)
-        .map_err(|_| MirxLoadError::AllocationSizeOverflow)?;
-    let mask = u8::MAX >> (8 - depth);
-    for y in 0..h {
-        let row = &bytes[y * stride..y * stride + min_row];
-        for x in 0..w {
-            let bit_pos = x * depth_usize;
-            let byte = row[bit_pos / 8];
-            let shift = 8 - depth - (bit_pos % 8) as u8;
-            let idx = usize::from((byte >> shift) & mask);
-            let rgba = palette_rgba
-                .get(idx * 4..idx * 4 + 4)
-                .ok_or(MirxLoadError::Texture(RenderError::InvalidTexture))?;
-            out.extend_from_slice(rgba);
-        }
-    }
-    Ok(out)
 }
 
 #[derive(Default)]

@@ -14,6 +14,31 @@ pub(super) struct IndexPlane<'a> {
     pub palette: ColorTableView<'a>,
 }
 
+/// Packed samples and their palette. Dynamic palettes occupy the tail of
+/// the same allocation. Static assets keep their original color table.
+pub(super) struct AlignedIndex {
+    pub storage: super::AlignedBytes,
+    pub layout: IndexLayout,
+    pub palette: Option<ColorTableView<'static>>,
+    pub plane_len: usize,
+}
+
+impl AlignedIndex {
+    pub fn plane(&self) -> (&[u8], IndexPlane<'_>) {
+        let (bytes, tail) = self.storage.as_slice().split_at(self.plane_len);
+        let palette = self.palette.unwrap_or_else(|| {
+            ColorTableView::from_rgba_bytes(tail).expect("validated complete RGBA entries")
+        });
+        (
+            bytes,
+            IndexPlane {
+                layout: self.layout,
+                palette,
+            },
+        )
+    }
+}
+
 impl<'a> IndexPlane<'a> {
     pub fn new(
         format: SampleFormat,
@@ -99,7 +124,7 @@ impl<'a> Texture<'a> {
     pub(super) fn indexed_plane(&self) -> Option<(&[u8], IndexPlane<'_>)> {
         match &self.buf {
             TexBuf::Indexed(bytes, index) => Some((bytes, *index)),
-            TexBuf::IndexedAligned(source) => Some((source.0.as_slice(), source.1)),
+            TexBuf::IndexedAligned(source) => Some(source.plane()),
             _ => None,
         }
     }

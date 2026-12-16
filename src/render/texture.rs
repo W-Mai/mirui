@@ -221,7 +221,7 @@ impl ColorFormat {
 enum TexBuf<'a> {
     Ref(&'a [u8]),
     Indexed(&'a [u8], indexed::IndexPlane<'a>),
-    IndexedAligned(alloc::boxed::Box<(AlignedBytes, indexed::IndexPlane<'a>)>),
+    IndexedAligned(alloc::boxed::Box<indexed::AlignedIndex>),
     Mut(&'a mut [u8]),
     Owned(Vec<u8>),
     BudgetedOwned {
@@ -332,8 +332,8 @@ impl HasSize for Texture<'_> {
             TexBuf::Ref(bytes) => bytes.len(),
             TexBuf::Indexed(bytes, plane) => bytes.len() + plane.palette.as_bytes().len(),
             TexBuf::IndexedAligned(source) => {
-                source.0.storage.capacity()
-                    + source.1.palette.as_bytes().len()
+                source.storage.storage.capacity()
+                    + source.palette.map_or(0, |table| table.as_bytes().len())
                     + core::mem::size_of_val(&**source)
             }
             TexBuf::Mut(bytes) => bytes.len(),
@@ -545,7 +545,7 @@ pub enum MirxLoadError {
     Request(mirx::image::DecodeRequestError),
     Decode(mirx::image::DecodeError),
     Copy(mirx::image::SurfaceCopyError),
-    /// Format mirx writes but mirui can't render (indexed, alpha-only, luma, RGB565A8).
+    /// Format mirx writes but mirui can't render (alpha-only, luma, RGB565A8).
     UnsupportedFormat(mirx::image::ColorFormat),
     /// The decoded surface requires more than one physical plane.
     UnsupportedLayout(mirx::image::SampleLayout),
@@ -555,6 +555,8 @@ pub enum MirxLoadError {
     DimensionOverflow,
     /// The aligned output or workspace allocation size overflowed `usize`.
     AllocationSizeOverflow,
+    /// The decode buffers would exceed the configured memory limit.
+    MemoryLimit,
     /// The requested output or workspace must be supplied by the caller.
     ExternalMemoryRequired,
 }
@@ -632,6 +634,7 @@ pub(super) fn map_mirx_format(fmt: mirx::image::ColorFormat) -> Result<ColorForm
 #[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MirxTextureOptions {
+    memory_limit: usize,
     request: mirx::image::DecodeRequest,
     limits: mirx::reader::PayloadLimits,
 }
@@ -640,9 +643,18 @@ pub struct MirxTextureOptions {
 impl MirxTextureOptions {
     pub const fn new() -> Self {
         Self {
+            memory_limit: usize::MAX,
             request: mirx::image::DecodeRequest::new(mirx::image::SurfaceRequirements::new()),
             limits: mirx::reader::PayloadLimits::EMBEDDED,
         }
+    }
+
+    /// Bound the heap buffers used together by an owned decode, including
+    /// alignment, group slots, workspace and any retained color table.
+    #[native(skip)]
+    pub const fn with_memory_limit(mut self, bytes: usize) -> Self {
+        self.memory_limit = bytes;
+        self
     }
 
     #[native(skip)]
@@ -980,24 +992,17 @@ impl Texture<'static> {
         Self::load_image(options, || Ok(image))
     }
 
-    /// Decodes a non-indexed MIRX image from any borrowed lifetime into owned `'static` storage.
-    ///
-    /// Indexed color layouts (`I1`/`I2`/`I4`/`I8`) are rejected upfront with
-    /// [`MirxLoadError::UnsupportedLayout`] before allocating decode buffers.
+    /// Reconstructs an image with an independent lifetime. Indexed samples
+    /// retain their bit depth, stride and palette without expanding to RGBA.
     pub fn from_mirx_image_owned(
         image: mirx::image::ImageRef<'_>,
         options: MirxTextureOptions,
     ) -> Result<Self, MirxLoadError> {
-        if image
-            .surface()
-            .sample_layout()
-            .color_format()
-            .is_some_and(|fmt| fmt.indexed_bit_depth().is_some())
-        {
-            return Err(MirxLoadError::UnsupportedLayout(
-                image.surface().sample_layout(),
-            ));
-        }
+        Self::check_owned_request(options)?;
+        Self::decode_image(image, options, None)
+    }
+
+    fn check_owned_request(options: MirxTextureOptions) -> Result<(), MirxLoadError> {
         let request = options.decode_request();
         request.validate_reconstruction()?;
         if request.output() != mirx::image::MemoryPlacement::Cpu
@@ -1005,81 +1010,90 @@ impl Texture<'static> {
         {
             return Err(MirxLoadError::ExternalMemoryRequired);
         }
-        let group_count = image.encoded().map_or(0, |img| img.group_count());
-        let mut group_slots = alloc::vec![None; group_count];
-        let plan = Self::plan_image(image, options, &mut group_slots)?;
-        let output_len = plan.output_len();
-        let output_alignment = plan.output_alignment();
-        let workspace_len = plan.workspace_len();
-        let workspace_alignment = plan.workspace_alignment();
-        let mut output = AlignedBytes::zeroed(
-            output_len,
-            usize::try_from(output_alignment.get()).expect("u32 fits usize"),
-        )
-        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-        let mut workspace = AlignedBytes::zeroed(
-            workspace_len,
-            usize::try_from(workspace_alignment.get()).expect("u32 fits usize"),
-        )
-        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-        let decoded = plan.decode_into(output.as_mut_slice(), workspace.as_mut_slice())?;
-        let layout = decoded.pixel_layout().map_err(MirxLoadError::Texture)?;
-        if let TexBuf::Indexed(_, _) = decoded.buf {
-            return Err(MirxLoadError::UnsupportedLayout(
-                image.surface().sample_layout(),
-            ));
-        }
-        Ok(Self::from_layout(TexBuf::Aligned(output), layout, false))
+        Ok(())
     }
 
     fn load_image(
         options: MirxTextureOptions,
         image: impl FnOnce() -> Result<mirx::image::ImageRef<'static>, MirxLoadError>,
     ) -> Result<Self, MirxLoadError> {
-        let request = options.decode_request();
-        request.validate_reconstruction()?;
-        if request.output() != mirx::image::MemoryPlacement::Cpu
-            || request.workspace() != mirx::image::MemoryPlacement::Cpu
-        {
-            return Err(MirxLoadError::ExternalMemoryRequired);
-        }
+        Self::check_owned_request(options)?;
         let image = image()?;
-        if request == mirx::image::DecodeRequest::default() {
-            if let mirx::image::ImageRef::Raw(surface) = image {
-                return texture_from_surface(surface).map(|texture| texture.with_transient(false));
-            }
+        if options.decode_request() == mirx::image::DecodeRequest::default()
+            && let mirx::image::ImageRef::Raw(surface) = image
+        {
+            return texture_from_surface(surface).map(|texture| texture.with_transient(false));
         }
+        Self::decode_image(image, options, image.color_table())
+    }
+
+    fn decode_image(
+        image: mirx::image::ImageRef<'_>,
+        options: MirxTextureOptions,
+        palette: Option<mirx::palette::ColorTableView<'static>>,
+    ) -> Result<Self, MirxLoadError> {
         let group_count = image.encoded().map_or(0, |image| image.group_count());
-        let mut group_slots = alloc::vec![None; group_count];
+        let group_bytes = group_count
+            .checked_mul(size_of::<Option<mirx::image::UnitGroup<'_>>>())
+            .ok_or(MirxLoadError::AllocationSizeOverflow)?;
+        let mut remaining = options.memory_limit;
+        let mut charge = |bytes| {
+            remaining = remaining
+                .checked_sub(bytes)
+                .ok_or(MirxLoadError::MemoryLimit)?;
+            Ok::<_, MirxLoadError>(())
+        };
+        charge(group_bytes)?;
+        if group_count > options.limits().max_raster_groups() as usize {
+            return Err(MirxLoadError::MemoryLimit);
+        }
+        let mut group_slots = Vec::new();
+        group_slots
+            .try_reserve_exact(group_count)
+            .map_err(|_| MirxLoadError::AllocationSizeOverflow)?;
+        group_slots.resize(group_count, None);
         let plan = Self::plan_image(image, options, &mut group_slots)?;
         let output_len = plan.output_len();
         let output_alignment = plan.output_alignment();
         let workspace_len = plan.workspace_len();
         let workspace_alignment = plan.workspace_alignment();
         let memory = plan.memory_plan();
-        let mut output = AlignedBytes::zeroed(
-            output_len,
-            usize::try_from(output_alignment.get()).expect("u32 fits usize"),
-        )
-        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-        let mut workspace = AlignedBytes::zeroed(
-            workspace_len,
-            usize::try_from(workspace_alignment.get()).expect("u32 fits usize"),
-        )
-        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
-        let decoded = plan.decode_into(output.as_mut_slice(), workspace.as_mut_slice())?;
+        let mut len = output_len;
+        if let Some(table) = image.color_table() {
+            charge(size_of::<indexed::AlignedIndex>())?;
+            if palette.is_none() {
+                len = len
+                    .checked_add(table.as_bytes().len())
+                    .ok_or(MirxLoadError::AllocationSizeOverflow)?;
+            }
+        }
+        charge(len)?;
+        charge(output_alignment.get() as usize - 1)?;
+        charge(workspace_len)?;
+        charge(workspace_alignment.get() as usize - 1)?;
+        let mut output = AlignedBytes::zeroed(len, output_alignment.get() as usize)
+            .ok_or(MirxLoadError::AllocationSizeOverflow)?;
+        let mut workspace = AlignedBytes::zeroed(workspace_len, workspace_alignment.get() as usize)
+            .ok_or(MirxLoadError::AllocationSizeOverflow)?;
+        let (pixels, tail) = output.as_mut_slice().split_at_mut(output_len);
+        let decoded = plan.decode_into(pixels, workspace.as_mut_slice())?;
         let layout = decoded.pixel_layout().map_err(MirxLoadError::Texture)?;
         let index = if let TexBuf::Indexed(_, index) = decoded.buf {
-            Some(indexed::IndexPlane {
-                layout: index.layout,
-                palette: image.color_table().expect("validated indexed palette"),
-            })
+            if palette.is_none() {
+                tail.copy_from_slice(index.palette.as_bytes());
+            }
+            Some(index.layout)
         } else {
             None
         };
         debug_assert_eq!(memory.plane(0).map(|plane| plane.data_offset()), Some(0));
         let storage = match index {
-            Some(index) => TexBuf::IndexedAligned(alloc::boxed::Box::new((output, index))),
+            Some(layout) => TexBuf::IndexedAligned(alloc::boxed::Box::new(indexed::AlignedIndex {
+                storage: output,
+                layout,
+                palette,
+                plane_len: output_len,
+            })),
             None => TexBuf::Aligned(output),
         };
         Ok(Self::from_layout(storage, layout, false))
@@ -1129,6 +1143,7 @@ impl From<MirxLoadError> for crate::core::resource::LoadError {
             MirxLoadError::NoImageChunk => "mirx file has no IMAGE chunk",
             MirxLoadError::DimensionOverflow => "mirx image dimensions exceed u16",
             MirxLoadError::AllocationSizeOverflow => "mirx decode allocation size overflow",
+            MirxLoadError::MemoryLimit => "mirx decode exceeds the memory limit",
             MirxLoadError::ExternalMemoryRequired => {
                 "mirx output or workspace requires caller-owned memory"
             }

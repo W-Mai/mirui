@@ -437,6 +437,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
         let h1 = imgs.load("pal_i1");
         let t1 = h1.get();
         let g1 = t1.read_pixels().unwrap();
+        assert_eq!(t1.sample_format(), ColorFormat::I1);
         assert_eq!((t1.width(), t1.height()), (2, 2));
         assert_eq!(g1.get_pixel(0, 0), Color::rgba(240, 120, 40, 255));
         assert_eq!(g1.get_pixel(1, 0), Color::rgba(10, 20, 30, 255));
@@ -446,6 +447,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
         let h4 = imgs.load("pal_i4");
         let t4 = h4.get();
         let g4 = t4.read_pixels().unwrap();
+        assert_eq!(t4.sample_format(), ColorFormat::I4);
         assert_eq!((t4.width(), t4.height()), (2, 1));
         assert_eq!(g4.get_pixel(0, 0), Color::rgba(50, 180, 90, 255));
         assert_eq!(g4.get_pixel(1, 0), Color::rgba(200, 30, 210, 255));
@@ -453,6 +455,7 @@ fn indexed_color_images_package_and_decode_pixel_accurately() {
         let h8 = imgs.load("pal_i8");
         let t8 = h8.get();
         let g8 = t8.read_pixels().unwrap();
+        assert_eq!(t8.sample_format(), ColorFormat::I8);
         assert_eq!((t8.width(), t8.height()), (4, 1));
         assert_eq!(g8.get_pixel(0, 0), Color::rgba(1, 2, 3, 255));
         assert_eq!(g8.get_pixel(1, 0), Color::rgba(40, 50, 60, 255));
