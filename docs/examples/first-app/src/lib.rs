@@ -4,7 +4,7 @@ use mirui::core::persistence::PersistencePlugin;
 use mirui::core::storage::StorageHandle;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager};
-use mirui::ui::widgets::{Text, TextDocument};
+use mirui::ui::widgets::TextDocument;
 
 mod interface;
 pub mod model;

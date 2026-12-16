@@ -6,8 +6,7 @@ use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
 use mirui::prelude::*;
 use mirui::ui::icons::ICON_CHECK;
 use mirui::ui::widgets::{
-    Button, FollowBounds, Icon, ParagraphStyle, Placeholder, Text, TextDocument, TextEditing,
-    TextInput,
+    Button, FollowBounds, ParagraphStyle, Placeholder, TextDocument, TextEditing,
 };
 
 #[derive(Clone, Copy)]

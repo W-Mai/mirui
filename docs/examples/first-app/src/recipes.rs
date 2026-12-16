@@ -30,13 +30,12 @@ use mirui::types::{Transform, Transform3D};
 use mirui::ui::clipboard::ClipboardFinished;
 use mirui::ui::widgets::image::ImageSource;
 use mirui::ui::widgets::navigation::{
-    CreatePage as StackCreatePage, NavigationPath, NavigationStack, PageTransition,
+    CreatePage as StackCreatePage, NavigationPath, PageTransition,
 };
-use mirui::ui::widgets::page_view::{CreatePage as ViewCreatePage, PageView};
+use mirui::ui::widgets::page_view::CreatePage as ViewCreatePage;
 use mirui::ui::widgets::{
-    BackgroundBlur, Button, Checkbox, DropShadow, FollowBounds, Icon, Image, ParagraphStyle,
-    Placeholder, ProgressBar, Slider, Switch, Text, TextAlign, TextDocument, TextEditing,
-    TextInput, TextOverflow, TextWrap, WidgetTransform3D,
+    BackgroundBlur, Button, DropShadow, FollowBounds, ParagraphStyle, Placeholder, Text, TextAlign,
+    TextDocument, TextEditing, TextInput, TextOverflow, TextWrap, WidgetTransform3D,
 };
 use mirui::ui::{Outputs, WidgetTexture};
 use std::sync::Arc;
@@ -1096,7 +1095,9 @@ const ACCENTS: [Color; 3] = [
 #[component]
 #[derive(Clone, Copy)]
 pub struct VectorGlyph {
+    #[property]
     pub accent: i32,
+    #[property]
     pub stroke: i32,
 }
 
@@ -1933,6 +1934,7 @@ impl SearchForm {
 #[component]
 #[derive(Default)]
 struct SearchEditor {
+    #[property]
     document: model!(optional TextDocument),
 }
 
@@ -2379,9 +2381,7 @@ fn state_at_scene() {
         ) {
             Text (
                 "Drag the bottom-right grip to cross 320 px",
-                font_size: @width {
-                    if width < 320 { 13_u16 } else { 18_u16 }
-                },
+                font_size: @width { if width < 320 { 13_u16 } else { 18_u16 } },
                 text_color: ColorToken::Primary
             )
             View (
@@ -2645,10 +2645,12 @@ fn events_playground_scene(lab: model!(GestureLab)) {
                     normal_color: ColorToken::Primary,
                     pressed_color: ColorToken::Secondary,
                     text_color: ColorToken::OnPrimary
-                ) on Tap {
-                    lab.on_single();
-                    !lab.allow_bubble()
-                } on Tap(2) { lab.on_double(); }
+                )
+                    on Tap {
+                        lab.on_single();
+                        !lab.allow_bubble()
+                    }
+                    on Tap(2) { lab.on_double(); }
                 View (
                     grow: 1,
                     height: 52,
