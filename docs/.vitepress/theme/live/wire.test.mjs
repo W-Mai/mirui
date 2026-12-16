@@ -506,3 +506,41 @@ test('a cumulative ACK, a missing chunk and a lost final ACK recover within one 
   assert.equal(client.ackWaiters.size, 0);
   await client.close();
 });
+
+test('a preview needs the current session, index and a successful ACK', async () => {
+  const events = [];
+  const decoder = new CobsStreamDecoder(512);
+  const client = new LiveWireClient({
+    close: async () => {},
+    writeBytes: async bytes => decoder.feed(bytes, frame => {
+      const r = new WireReader(frame);
+      assert.equal(r.u8(), MSG.SELECT_PREVIEW);
+      const seq = r.u16();
+      assert.equal(r.u32(), 41);
+      const index = r.u16();
+      assert.equal(index, 301 + events.length);
+      for (const [session, transfer, status] of [
+        [40, 0, STATUS.OK], [41, 9, STATUS.OK],
+        [41, 0, index === 301 ? STATUS.NOT_FOUND : STATUS.OK],
+      ]) {
+        client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.ACK, seq, w => {
+          w.u32(session);
+          w.u32(transfer);
+          w.u16(seq);
+          w.u8(MSG.SELECT_PREVIEW);
+          w.u8(status);
+          w.u32(index === 302 ? 1 : index);
+        })));
+      }
+    }),
+  }, event => events.push(event));
+  client.welcome = { session: 41 };
+  client.transfer = 9;
+  await client.selectPreview(300, () => false);
+  for (const index of [301, 302, 303]) await client.selectPreview(index);
+  assert.deepEqual(events.map(e => [e.type, e.preview_idx, e.ok]), [
+    ['preview_status', 301, false], ['preview_status', 302, false], ['preview_status', 303, true],
+  ]);
+  assert.match(events[0].msg, /301/);
+  await client.close();
+});

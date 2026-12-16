@@ -100,9 +100,7 @@ export function createModuleSync(getSession, enabled) {
         ...opts, theme: opts.themeId, beforeBegin, valid, currentOptions: () => opts, session: device.session,
       });
       opts.force = false;
-      transfer?.then?.((reply) => {
-        if (valid() && reply?.ok) loaded = current;
-      }).catch((err) => {
+      transfer?.catch?.((err) => {
         if (valid()) result.value = { status: 'unknown', error: String(err?.message || err) };
       });
     }, current.opts.force || manual ? 10 : 60);
@@ -145,7 +143,7 @@ export function createModuleSync(getSession, enabled) {
     result.value = evaluate();
   }
 
-  function submit(bytes, { previewIdx = 0, dark = true, themeId = '', force = false, checkDevice, drawingSince } = {}) {
+  function submit(bytes, { token = 'playground', previewIdx = 0, dark = true, themeId = '', force = false, checkDevice, drawingSince } = {}) {
     invalidate();
     if (!bytes?.length) return;
     artifact = {
@@ -154,7 +152,7 @@ export function createModuleSync(getSession, enabled) {
       revision: 0,
       features: [],
       drawingSince,
-      opts: { previewIdx, dark: Boolean(dark), themeId: themeId || 'studio', force: Boolean(force) },
+      opts: { token, previewIdx, dark: Boolean(dark), themeId: themeId || 'studio', force: Boolean(force) },
     };
     schedule();
   }
@@ -176,8 +174,20 @@ export function createModuleSync(getSession, enabled) {
     updateDrawing();
     const { status } = result.value;
     if (enabled() && loaded === artifact && connection && (status === 'ready' || status === 'unsupported')) {
-      getSession()?.selectPreview(index);
+      const current = artifact;
+      const device = connection;
+      getSession()?.selectPreview(index, () => current === artifact && device === connection
+        && current.opts.previewIdx === index && enabled()
+        && ['ready', 'unsupported'].includes(result.value.status));
     }
+  }
+
+  // The user may have changed tabs between ModuleCommit and its receipt.
+  function installed(index) {
+    loaded = sent;
+    if (!loaded || loaded !== artifact || index == null || index === loaded.opts.previewIdx) return false;
+    preview(loaded.opts.previewIdx);
+    return true;
   }
 
   function theme(dark, themeId) {
@@ -186,7 +196,7 @@ export function createModuleSync(getSession, enabled) {
 
   return {
     result, reset, welcome, invalidate, submit, preview, theme, updateDrawing,
-    installed: () => { loaded = sent; },
+    installed,
     retry: () => connection ? welcome(connection.info) : getSession()?.reconnect(),
     resume: () => schedule(),
     tryUnverified: () => {

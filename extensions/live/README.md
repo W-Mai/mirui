@@ -147,7 +147,13 @@ unconfirmed suffix up to twice at 650 ms intervals, within the default
 Retry a lost commit reply with the same transfer, entry and appearance.
 The board can repeat its last result without mounting again. Packet sequences
 still identify individual requests. Preview indices and counts are 16-bit
-values. A missing index is an error.
+values. A missing index is an error. Preview selection uses the current
+session and a transfer number of zero in the ACK. Wait for the matching
+sequence, index and successful status before refreshing the displayed layout.
+
+Choose a stable module token for each project. The host retains state only
+when the token and module name match, so independent projects can use the
+same exported symbols without sharing model values.
 
 ## Check the connected device
 

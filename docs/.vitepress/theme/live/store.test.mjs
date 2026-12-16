@@ -438,3 +438,31 @@ test('a write error ends the capability check and a new handshake can recover', 
   assert.equal(store.preflight.value.status, 'querying');
   await store.disconnect();
 });
+
+test('switching preview during activation selects the last requested entry after the receipt', async () => {
+  const { store, sessions, submit } = fixture();
+  await store.connect();
+  const [s] = sessions;
+  s.emit(handshake);
+  s.queries[0].resolve(Uint8Array.of(1));
+  submit(1, { token: 'preset:pace' });
+  await wait(30);
+  const first = s.transfers[0].opts;
+  assert.equal(first.token, 'preset:pace');
+  store.selectPreview(1);
+  store.selectPreview(2);
+  assert.deepEqual(s.selections, []);
+  s.emit({ type: 'module_status', ok: true, preview_idx: 0 });
+  assert.deepEqual(s.selections, [2]);
+  s.emit({ type: 'preview_status', ok: false, msg: 'Preview 2 failed' });
+  assert.equal(store.error.value, 'Preview 2 failed');
+  s.emit({ type: 'preview_status', ok: true, preview_idx: 1 });
+  assert.equal(store.error.value, '');
+  submit(1, { token: 'project:training' });
+  assert.equal(first.valid(), false);
+  await wait(30);
+  assert.equal(s.transfers[1].opts.token, 'project:training');
+  s.emit({ type: 'module_status', ok: true, preview_idx: 0 });
+  assert.deepEqual(s.selections, [2]);
+  await store.disconnect();
+});

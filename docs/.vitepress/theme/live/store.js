@@ -213,13 +213,15 @@ export function createLiveLinkStore(providers, options = {}) {
       fps.value = Number(msg.fps || 0);
       heapKb.value = Math.round(Number(msg.free_heap || 0) / 1024);
       reloads.value = Number(msg.reloads || 0);
-    } else if (msg.type === 'module_status') {
-      lastMs.value = Number(msg.load_ms || 0);
-      if (msg.free_heap) heapKb.value = Math.round(Number(msg.free_heap) / 1024);
+    } else if (msg.type === 'module_status' || msg.type === 'preview_status') {
+      if (msg.type === 'module_status') {
+        lastMs.value = Number(msg.load_ms || 0);
+        if (msg.free_heap) heapKb.value = Math.round(Number(msg.free_heap) / 1024);
+      }
       if (msg.ok) {
-        modules.installed();
         error.value = '';
         resetDeviceLayout();
+        if (msg.type === 'module_status' && modules.installed(msg.preview_idx)) return;
         activeSession?.queryLayout();
         if (lastXrayArgs) syncXray(lastXrayArgs, true);
       } else {

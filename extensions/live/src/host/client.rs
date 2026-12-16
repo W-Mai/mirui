@@ -242,15 +242,15 @@ impl<L: LiveLink> HostClient<L> {
         matches: impl Fn(u16) -> bool,
     ) -> Result<Ack, HostError<L::Error>> {
         let deadline = Instant::now() + timeout;
+        let transfer = match expected_type {
+            ModuleBegin::ID | ModuleChunk::ID | ModuleAbort::ID => self.transfer,
+            SelectPreview::ID => TransferId {
+                session: self.transfer.session,
+                number: 0,
+            },
+            _ => TransferId::default(),
+        };
         loop {
-            let transfer = if matches!(
-                expected_type,
-                ModuleBegin::ID | ModuleChunk::ID | ModuleAbort::ID
-            ) {
-                self.transfer
-            } else {
-                TransferId::default()
-            };
             if let Some(pos) = self.inbox.acks.iter().position(|a| {
                 a.req_type == expected_type && a.transfer == transfer && matches(a.req_seq)
             }) {

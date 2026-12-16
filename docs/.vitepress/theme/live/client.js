@@ -88,7 +88,8 @@ export class LiveWireClient {
     }
 
     if (msg.type === 'ack') {
-      if (msg.session !== this.welcome?.session || msg.transfer !== this.transfer) return;
+      const number = msg.req_type === MSG.SELECT_PREVIEW ? 0 : this.transfer;
+      if (msg.session !== this.welcome?.session || msg.transfer !== number) return;
       const key = `${msg.req_seq}:${msg.req_type}`;
       const waiter = this.ackWaiters.get(key);
       if (waiter) {
@@ -127,16 +128,14 @@ export class LiveWireClient {
     }
 
     if (msg.type === 'module_status') {
-      if (this.statusWaiter?.seq !== msg._seq || msg.session !== this.welcome?.session ||
-          msg.transfer !== this.transfer) return;
+      const w = this.statusWaiter;
+      if (w?.seq !== msg._seq || msg.session !== this.welcome?.session || msg.transfer !== this.transfer) return;
+      this.statusWaiter = null;
+      clearTimeout(w.timer);
       if (msg.ok) this._cancelLayout();
-      if (this.statusWaiter) {
-        const w = this.statusWaiter;
-        this.statusWaiter = null;
-        clearTimeout(w.timer);
-        w.resolve(msg);
-      }
-      this.onEvent(msg);
+      msg.preview_idx = w.index;
+      w.resolve(msg);
+      if (w.valid()) this.onEvent(msg);
       return;
     }
 
@@ -504,7 +503,7 @@ export class LiveWireClient {
           this.statusWaiter = null;
           resolve(undefined);
         }, 4000);
-        this.statusWaiter = { seq, resolve, timer };
+        this.statusWaiter = { seq, index, valid, resolve, timer };
       });
       this._writeRaw(frame, valid).then(sent => {
         if (sent === false && this.statusWaiter?.seq === seq) {
@@ -521,14 +520,33 @@ export class LiveWireClient {
     throw new ModuleRejected('Timeout waiting for ModuleStatus');
   }
 
-  selectPreview(index) {
+  selectPreview(index, valid = () => true) {
     const hello = this.welcome;
-    if (!hello?.session) return Promise.resolve(null);
-    return this.sendMessage(MSG.SELECT_PREVIEW, w => {
-      w.u32(hello.session);
-      w.u16(previewIndex(index));
-    }, 12, () => hello === this.welcome);
+    const current = () => !this.closed && hello?.session && hello === this.welcome && valid();
+    this.uploadChain = this.uploadChain.catch(() => {}).then(async () => {
+      if (!current()) return null;
+      const result = { type: 'preview_status', preview_idx: index, ok: false };
+      try {
+        const seq = await this.sendMessage(MSG.SELECT_PREVIEW, w => {
+          w.u32(hello.session);
+          w.u16(previewIndex(index));
+        }, 12, current);
+        if (seq === null) return null;
+        const ack = await this._waitAck(seq, MSG.SELECT_PREVIEW, 4000);
+        if (ack.status !== STATUS.OK || ack.arg !== index) {
+          throw new Error(`status=${ack.status}, index=${ack.arg}`);
+        }
+        this._cancelLayout();
+        result.ok = true;
+      } catch (err) {
+        result.msg = `Preview ${index} failed: ${err.message}`;
+      }
+      if (current()) this.onEvent(result);
+      return result;
+    });
+    return this.uploadChain;
   }
+
   setTheme(dark, theme) {
     return this.sendMessage(MSG.SET_THEME, (w) => {
       w.bool(dark);

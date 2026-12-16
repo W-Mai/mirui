@@ -420,7 +420,16 @@ impl TransferService {
                 } else {
                     self.select_preview(app, msg.index, appearance, mirror, report)
                 };
-                tx.ack(hdr.seq, SelectPreview::ID, status, u32::from(msg.index));
+                tx.ack_transfer(
+                    hdr.seq,
+                    SelectPreview::ID,
+                    TransferId {
+                        session: msg.session,
+                        number: 0,
+                    },
+                    status,
+                    u32::from(msg.index),
+                );
                 true
             }
             _ => false,

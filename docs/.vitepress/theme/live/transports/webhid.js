@@ -135,7 +135,7 @@ export const webHidTransport = {
       reconnect: () => connect({ interactive: true }),
       disconnect: () => cleanup(true, ''),
       uploadMirx: (bytes, opts = {}) => client?.uploadModule(bytes, opts),
-      selectPreview: (index) => client?.selectPreview(index),
+      selectPreview: (index, valid) => client?.selectPreview(index, valid),
       setTheme: (dark, theme) => client?.setTheme(dark, theme),
       setColorToken: (name, r, g, b, a = 255) => client?.setColorToken(name, r, g, b, a),
       resetColorTokens: () => client?.resetColorTokens(),

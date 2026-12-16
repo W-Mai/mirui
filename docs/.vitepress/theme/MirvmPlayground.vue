@@ -567,6 +567,8 @@ const activeLine = ref(1);
 // Studio multi-project workspace state
 const studioProjects = ref([]);
 const activeProjectId = ref(null);
+const liveModuleToken = computed(() => activeProjectId.value
+  ? `project:${activeProjectId.value}` : `preset:${activePreset.value}`);
 const presetDrafts = ref({});
 const saveIndicator = ref('');
 const sharedBanner = ref(false);
@@ -1980,6 +1982,7 @@ async function boot() {
     }
     if (isStudio.value && useInitial && playground && report.value.ok) {
       liveLink.value.pushMirx(playground.download_mirx(), {
+        token: liveModuleToken.value,
         checkDevice: wasmModule.MirvmPlayground.check_device_json,
         drawingSince: revision => playground.drawing_features_since(revision),
         previewIdx: activePreviewIdx.value,
@@ -2054,6 +2057,7 @@ function compileNow(forceDevice = false, restart = false) {
   pollRuntimeTelemetry();
   if (isStudio.value && !restart && next.ok && playground) {
     liveLink.value.pushMirx(playground.download_mirx(), {
+      token: liveModuleToken.value,
       checkDevice: wasmModule.MirvmPlayground.check_device_json,
       drawingSince: revision => playground.drawing_features_since(revision),
       previewIdx: activePreviewIdx.value,
