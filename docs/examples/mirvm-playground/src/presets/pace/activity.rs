@@ -8,6 +8,8 @@ use crate::controls::heading;
 use crate::page;
 use crate::session::{Pace, Page, km, minutes};
 
+const SESSION_COUNT: i32 = 6;
+
 #[component]
 struct Profile {
     index: i32,
@@ -117,11 +119,12 @@ fn record(p: model!(Pace), i: i32) -> Entity {
 
 // Leave room for the curved edge of a round display.
 fn compact_inset(width: Fixed, height: Fixed) -> Padding {
-    Padding::all(((width.min(height).to_int() - 96) / 5).clamp(2, 40))
+    let inset = ((width.min(height).to_int() - 96) / 5).clamp(2, 40);
+    Padding::hv(inset, if width > height { inset / 2 } else { inset })
 }
 
 #[compose]
-fn lap(p: model!(Pace), index: i32) -> Entity {
+fn lap(p: model!(Pace), index: i32, split: bool) -> Entity {
     let ink = if index % 2 == 0 {
         ColorToken::Success
     } else {
@@ -131,7 +134,7 @@ fn lap(p: model!(Pace), index: i32) -> Entity {
         Row (
             id: format!("session-{}", index),
             width: Dimension::FULL,
-            height: @height { (height / 4).clamp(22.into(), 42.into()) },
+            height: @height { (height / 4).clamp(22.into(), (height / 8).clamp(42.into(), 64.into())) },
             shrink: 0,
             padding: @width { Padding::hv(if width < 100 { 3 } else { 8 }, 0) },
             border_radius: 11,
@@ -140,7 +143,18 @@ fn lap(p: model!(Pace), index: i32) -> Entity {
             justify: JustifyContent::SpaceBetween,
             font_size: @width { (width.to_int() / 12).clamp(9, 15) as u16 }
         ) {
-            Text (course(index))
+            Text (course(index), grow: 1)
+            if split {
+                Text (
+                    "{}.{:02} km",
+                    visible: @width { width >= 228 },
+                    width: 70,
+                    font_size: 12,
+                    text_color: ColorToken::OnSurfaceVariant,
+                    ${ km(index) / 100 },
+                    ${ km(index) % 100 }
+                )
+            }
             Text ("{}m", visible: @width { width >= 100 }, text_color: ink, ${ minutes(index) })
         } on Tap { p.show(Page::Session(index)); }
     }
@@ -184,7 +198,7 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
             Text (
                 "DEC {}   /   {}:00 /km",
                 visible: @(width, height) { width.min(height) >= 98 },
-                font_size: @width { (width.to_int() / 14).clamp(9, 14) as u16 },
+                font_size: @(width, height) { (width.min(height).to_int() / 14).clamp(9, 14) as u16 },
                 text_color: ColorToken::OnSurfaceVariant,
                 ${ 14 - index },
                 ${ 5 + index % 3 }
@@ -192,7 +206,7 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
             Canvas (
                 id: "chart",
                 width: Dimension::FULL,
-                height: @height { (height / 7).min(54.into()) },
+                height: @height { (height / 8).min(54.into()) },
                 visible: @(width, height) { width.min(height) >= 98 }
             ) [
                 Profile {
@@ -223,7 +237,7 @@ pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
 }
 
 #[compose]
-pub(crate) fn history(p: model!(Pace)) -> Entity {
+pub(crate) fn history(p: model!(Pace), split: bool) -> Entity {
     ui! {
         Column (
             frame: Dimension::FULL,
@@ -231,7 +245,27 @@ pub(crate) fn history(p: model!(Pace)) -> Entity {
             padding: @(width, height) { compact_inset(width, height) },
             gap: 3
         ) {
-            back (p, "Activity", Page::Run)
+            if split {
+                Row (
+                    width: Dimension::FULL,
+                    height: @height { (height / 5).clamp(16.into(), 32.into()) },
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween
+                ) {
+                    Text (
+                        "Activity",
+                        font_size: @width { (width.to_int() / 10).clamp(11, 18) as u16 }
+                    )
+                    Text (
+                        "{} RUNS",
+                        font_size: 10,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        ${ SESSION_COUNT }
+                    )
+                }
+            } else {
+                back (p, "Activity", Page::Run)
+            }
             Scroll (
                 id: "sessions",
                 width: Dimension::FULL,
@@ -244,8 +278,8 @@ pub(crate) fn history(p: model!(Pace)) -> Entity {
                     ..Default::default()
                 },
             ] {
-                walk 0..6 with i {
-                    lap (p, i)
+                walk 0..SESSION_COUNT with i {
+                    lap (p, i, split)
                 }
             }
         }
@@ -269,7 +303,7 @@ pub(crate) fn activity(p: model!(Pace)) -> Entity {
                     ..Default::default()
                 },
             ] {
-                walk 0..6 with i {
+                walk 0..SESSION_COUNT with i {
                     record (p, i)
                 }
             }

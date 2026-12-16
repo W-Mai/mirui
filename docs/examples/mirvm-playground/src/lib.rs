@@ -3594,29 +3594,41 @@ pub fn preview() -> Entity {
             let mut host = watch();
             for name in ["Pace", "Pace Mini"] {
                 show(&mut host, "lib.rs", name);
-                for (w, h) in [
-                    (128, 128),
-                    (240, 240),
-                    (320, 240),
-                    (480, 160),
-                    (228, 72),
-                    (64, 64),
+                for (w, h, split) in [
+                    (128, 128, false),
+                    (240, 240, false),
+                    (320, 240, true),
+                    (480, 160, true),
+                    (800, 480, true),
+                    (228, 72, true),
+                    (64, 64, false),
                 ] {
                     host.app.resize(w, h);
                     settle(&mut host);
-                    tap_control(&mut host, "history");
+                    if !split {
+                        tap_control(&mut host, "history");
+                    }
                     for i in 0..6 {
                         assert!(
                             mounted(&host, &format!("session-{i}")).is_some(),
                             "{name} {w}×{h}"
                         );
                     }
+                    let dial = mounted(&host, "dial");
                     tap_control(&mut host, "session-0");
+                    if split {
+                        assert!(dial.is_some());
+                        assert_eq!(mounted(&host, "dial"), dial);
+                    }
                     visible(&host, "Riverside");
                     tap_control(&mut host, "session-back");
-                    tap_control(&mut host, "history-back");
+                    if !split {
+                        tap_control(&mut host, "history-back");
+                    }
                     visible(&host, "18:42");
-                    tap_control(&mut host, "history");
+                    if !split {
+                        tap_control(&mut host, "history");
+                    }
                     tap_control(&mut host, "session-0");
                     tap_control(&mut host, "use");
                     visible(&host, "28m");
@@ -3645,6 +3657,94 @@ pub fn preview() -> Entity {
             tap_control(&mut host, "use");
             visible(&host, "41m");
             visible(&host, "18:42");
+        }
+
+        #[test]
+        fn activity_scrolls_to_the_last_session_on_small_and_split_screens() {
+            use mirui::input::event::scroll::{ScrollBounds, ScrollOffset};
+            let mut host = watch();
+            for (w, h) in [(128, 128), (64, 64), (228, 72), (320, 240), (480, 160)] {
+                host.app.resize(w, h);
+                settle(&mut host);
+                if mounted(&host, "history").is_some() {
+                    tap_control(&mut host, "history");
+                }
+                let list = mounted(&host, "sessions").unwrap();
+                let rect = host
+                    .app
+                    .world
+                    .get::<mirui::ui::ComputedRect>(list)
+                    .unwrap()
+                    .0;
+                for _ in 0..6 {
+                    host.app.send_input(InputEvent::Wheel {
+                        dx: Fixed::ZERO,
+                        dy: Fixed::from_int(-40),
+                        x: rect.x + rect.w / 2,
+                        y: rect.y + rect.h / 2,
+                    });
+                    host.step_frame_ms(16);
+                }
+                // Let the elastic scroll settle before tapping the last row.
+                for _ in 0..90 {
+                    host.step_frame_ms(16);
+                }
+                let offset = host.app.world.get::<ScrollOffset>(list).unwrap().y;
+                let last = mounted(&host, "session-5").unwrap();
+                let row = host
+                    .app
+                    .world
+                    .get::<mirui::ui::ComputedRect>(last)
+                    .unwrap()
+                    .0;
+                let bounds = host.app.world.get::<ScrollBounds>(list).unwrap();
+                assert_eq!(bounds.content_height, row.y + row.h - rect.y, "{w}×{h}");
+                let y = row.y - offset + row.h / 2;
+                assert!(y >= rect.y && y < rect.y + rect.h, "{w}×{h}");
+                tap(&mut host, (row.x + row.w / 2).to_int(), y.to_int());
+                settle(&mut host);
+                visible(&host, "Hill repeats");
+                tap_control(&mut host, "use");
+                visible(&host, "29m");
+            }
+        }
+
+        #[test]
+        fn landscape_keeps_the_live_dial_beside_the_active_panel() {
+            let mut host = watch();
+            for (width, height) in [(320, 240), (480, 160), (228, 72), (800, 480)] {
+                host.app.resize(width, height);
+                settle(&mut host);
+                let dial = mounted(&host, "dial").unwrap();
+                let rect = |host: &Watch, id| {
+                    let node = mounted(host, id).unwrap();
+                    host.app
+                        .world
+                        .get::<mirui::ui::ComputedRect>(node)
+                        .unwrap()
+                        .0
+                };
+                let left = rect(&host, "dial");
+                let list = rect(&host, "sessions");
+                assert!(left.x + left.w <= list.x);
+                assert!(left.w >= i32::from(width) * 2 / 5);
+                assert!(list.w >= i32::from(width) / 3);
+                tap_control(&mut host, "action");
+                tap_control(&mut host, "session-0");
+                assert!(rect(&host, "use").x >= left.x + left.w);
+                let elapsed = mounted(&host, "elapsed").unwrap();
+                let before = collect_texts(&host.app.world, elapsed);
+                for _ in 0..30 {
+                    host.step_frame_ms(50);
+                }
+                assert_ne!(collect_texts(&host.app.world, elapsed), before);
+                tap_control(&mut host, "action");
+                tap_control(&mut host, "tune");
+                assert!(rect(&host, "goal").x >= left.x + left.w);
+                tap_control(&mut host, "save");
+                assert_eq!(mounted(&host, "dial"), Some(dial));
+                assert!(mounted(&host, "sessions").is_some());
+            }
         }
 
         #[test]

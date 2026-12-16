@@ -9,9 +9,16 @@ pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
         Column (
             frame: Dimension::FULL,
             enter: SNAPPY.slide_px(0, 10).fade(),
-            gap: 4,
+            align: AlignItems::Center,
+            row_gap: @height { (height / 18).clamp(3.into(), 16.into()) },
             padding: @(width, height) { Padding::all(((width.min(height).to_int() - 64) / 7).clamp(2, 42)) }
         ) {
+            Text (
+                "TIME GOAL",
+                visible: @height { height >= 142 },
+                text_color: ColorToken::OnSurfaceVariant,
+                font_size: 11
+            )
             Row (
                 grow: 1,
                 width: Dimension::FULL,
@@ -21,11 +28,21 @@ pub(crate) fn edit_goal(p: model!(Pace)) -> Entity {
                 Text (
                     "{} min",
                     id: "minutes",
-                    font_size: @height { if height < 88 { 11_u16 } else { 20_u16 } },
+                    font_size: @(width, height) { (width.min(height).to_int() / 6).clamp(11, 38) as u16 },
                     ${ p.goal() }
                 )
             }
             goal_slider (p, true)
+            Row (
+                visible: @height { height >= 190 },
+                width: Dimension::FULL,
+                justify: JustifyContent::SpaceBetween,
+                font_size: 10,
+                text_color: ColorToken::OnSurfaceVariant
+            ) {
+                Text ("20 MIN")
+                Text ("60 MIN")
+            }
             done (p, true)
         }
     }

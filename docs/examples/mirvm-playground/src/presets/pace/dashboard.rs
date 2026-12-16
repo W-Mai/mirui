@@ -5,8 +5,8 @@ use mirui::ui::widgets::{Canvas, TransformOrigin, WidgetTransform};
 use mirui::ui::{ComputedRect, Hidden};
 
 use crate::controls::run_control;
-use crate::page;
 use crate::session::{Pace, Page};
+use crate::{Face, page};
 
 // A square this size fits the metrics between the clock and controls.
 // Shorter screens need enough width to place both rows side by side.
@@ -197,8 +197,9 @@ pub(crate) fn heartbeat(
 }
 
 #[compose]
-pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
-    let arrival = if compact && p.back() {
+pub(crate) fn dial(p: model!(Pace), face: Face) -> Entity {
+    let compact = face != Face::Watch;
+    let arrival = if face == Face::Compact && p.back() {
         SNAPPY.slide_px(0, -10).fade()
     } else {
         Presence::new(SNAPPY)
@@ -220,9 +221,9 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                 frame: Dimension::FULL,
                 justify: JustifyContent::Center,
                 align: AlignItems::Center,
-                font_size: @width { (width.to_int() / 17).clamp(9, 12) as u16 }
+                font_size: @(width, height) { (width.min(height).to_int() / 17).clamp(9, 16) as u16 }
             ) {
-                if compact {
+                if face == Face::Compact {
                     // Keep the navigation target inside the top arc of the dial.
                     View (height: 14)
                     Row (
@@ -244,7 +245,7 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                 Text (
                     "{:02}:{:02}",
                     id: "elapsed",
-                    font_size: @(width, height) { (width.min(height).to_int() * 2 / 9).clamp(12, 52) as u16 },
+                    font_size: @(width, height) { (width.min(height).to_int() * 2 / 9).clamp(12, 76) as u16 },
                     capacity: 12,
                     ${ p.seconds() / 60 },
                     ${ p.seconds() % 60 }
@@ -253,7 +254,7 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                     id: "trace",
                     width: 110,
                     height: @(width, height) {
-                        ((width.min(height) - Fixed::from_int(156)) * 3 / 8)
+                        ((width.min(height) - Fixed::from_int(128)) * 3 / 8)
                             .clamp(Fixed::ZERO, TRACE_HEIGHT.into())
                     }
                 ) [
@@ -291,7 +292,7 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                         Row (
                             width: @(width, height) {
                                 let span = if height < METRICS_EDGE { width / 2 } else { width.min(height) * 2 / 3 };
-                                span.clamp(60.into(), 140.into())
+                                span.clamp(60.into(), 184.into())
                             },
                             height: @height { (height / 5).clamp(20.into(), 30.into()) },
                             gap: 4
@@ -358,7 +359,7 @@ pub(crate) fn dashboard(p: model!(Pace)) -> Entity {
                     Icon (ICON_CHEVRON_RIGHT, frame: 15, color: ColorToken::OnSurfaceVariant)
                 } on Tap { p.show(Page::Activity); }
             }
-            dial (p, false)
+            dial (p, Face::Watch)
             Row (
                 width: Dimension::FULL,
                 height: 44,

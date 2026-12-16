@@ -16,9 +16,35 @@ use dashboard::{dashboard, dial, heartbeat, sweep};
 use session::{Pace, Page};
 use tune::settings;
 
-// Smaller displays keep just the active page in memory.
+// The full watch needs room for its page header, instrument and controls.
 const WATCH_WIDTH: i32 = 300;
 const WATCH_HEIGHT: i32 = 392;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Face {
+    Watch,
+    Compact,
+    Split,
+}
+
+fn face_for(width: i32, height: i32) -> Face {
+    // Allow both columns at least 104 px and keep square faces single-pane.
+    if width >= 208 && width * 4 >= height * 5 {
+        Face::Split
+    } else if width >= WATCH_WIDTH && height >= WATCH_HEIGHT {
+        Face::Watch
+    } else {
+        Face::Compact
+    }
+}
+
+fn panel(face: Face, page: Page) -> Page {
+    if face == Face::Split && page == Page::Run {
+        Page::Activity
+    } else {
+        page
+    }
+}
 
 #[timer(every = 1000, export)]
 fn second(p: model!(Pace)) {
@@ -78,31 +104,37 @@ pub(crate) fn page(p: model!(Pace), route: Page) -> Entity {
 #[preview(name = "Pace Mini", size = (128, 128))]
 pub fn watch(p: model!(Pace)) -> Entity {
     // Wait for the first measurement so only one face is mounted.
-    let layout = Signal::new(None::<bool>);
+    let layout = Signal::new(None::<Face>);
     let measured = layout.clone();
     ui! {
         Column (frame: Dimension::FULL) {
             match ${ layout.get() } {
-                Some(compact) => {
-                    if compact {
-                        Column (
-                            id: "pocket",
-                            frame: Dimension::FULL,
-                            container: true,
-                            bg_color: ColorToken::Surface
-                        ) {
-                            match ${ p.page() } {
-                                Page::Run => {
-                                    dial (p, true)
+                Some(face) => {
+                    if face != Face::Watch {
+                        Row (id: "pocket", frame: Dimension::FULL, bg_color: ColorToken::Surface) {
+                            if face == Face::Split {
+                                Column (
+                                    width: Dimension::percent(50),
+                                    height: Dimension::FULL,
+                                    container: true
+                                ) {
+                                    dial (p, face)
                                 }
-                                Page::Activity => {
-                                    history (p)
-                                }
-                                Page::Session(index) => {
-                                    summary (p, index)
-                                }
-                                Page::Tune => {
-                                    edit_goal (p)
+                            }
+                            Column (grow: 1, height: Dimension::FULL, container: true) {
+                                match ${ panel(face, p.page()) } {
+                                    Page::Run => {
+                                        dial (p, face)
+                                    }
+                                    Page::Activity => {
+                                        history (p, face == Face::Split)
+                                    }
+                                    Page::Session(index) => {
+                                        summary (p, index)
+                                    }
+                                    Page::Tune => {
+                                        edit_goal (p)
+                                    }
                                 }
                             }
                         }
@@ -118,9 +150,9 @@ pub fn watch(p: model!(Pace)) -> Entity {
                 }
             }
         } on SizeChanged {
-            let compact = event.new.width < WATCH_WIDTH || event.new.height < WATCH_HEIGHT;
-            if measured.get() != Some(compact) {
-                measured.set(Some(compact));
+            let face = face_for(event.new.width.to_int(), event.new.height.to_int());
+            if measured.get() != Some(face) {
+                measured.set(Some(face));
             }
         }
     }
