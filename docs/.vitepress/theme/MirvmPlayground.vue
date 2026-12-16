@@ -19,6 +19,7 @@ import PACE_TUNE from '../../examples/mirvm-playground/src/presets/pace/tune.rs?
 import PACE_COMPACT from '../../examples/mirvm-playground/src/presets/pace/compact.rs?raw';
 import ORBIT_CONSOLE from '../../examples/mirvm-playground/src/presets/orbit_console.rs?raw';
 import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_widgets.rs?raw';
+import CHIMES from '../../examples/mirvm-playground/src/presets/chimes.rs?raw';
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
 import THREE_BODY from '../../examples/mirvm-playground/src/presets/three_body.rs?raw';
 import FLIGHT_PID_TOML from '../../examples/mirvm-playground/src/presets/flight_pid/mirvm.toml?raw';
@@ -117,6 +118,7 @@ const sourceByName = Object.fromEntries(
     NEARBY,
     ORBIT_CONSOLE,
     TABBAR_WIDGETS,
+    CHIMES,
     GLASS_THEME,
     THREE_BODY,
   }).map(([name, code]) => [name, code.trimEnd()]),
@@ -366,6 +368,20 @@ const PRESETS = [
     challengeEn: 'Preview in Watch 240×240 circular frame.',
     challengeZh: '切换到「表盘」圆形画框观察构图。',
     code: sourceByName.ORBIT_CONSOLE,
+  },
+  {
+    id: 'chimes',
+    category: 'motion-ecs',
+    theme: 'minimal',
+    en: 'Chimes',
+    zh: '三音琴',
+    descEn: 'Play two overlapping tones from a single tap.',
+    descZh: '点按琴键，让两个音色错开响起。',
+    tipEn: 'Tap C, E or G to start audio. Hardware playback needs an audio output.',
+    tipZh: '点按 C、E 或 G 开始试听。实机播放需要音频输出。',
+    challengeEn: 'Change the octave interval or the delay of the second tone.',
+    challengeZh: '试着调整第二个音的音程或延迟。',
+    code: sourceByName.CHIMES,
   },
   {
     id: 'glass',
@@ -2294,6 +2310,7 @@ watch(
 let livePointerDown = false;
 let livePostClickSyncTimer = 0;
 function onCanvasLivePointerDown(ev) {
+  if (ev.isTrusted && ev.pointerType === 'mouse') playground?.notify_host_interaction();
   canvas.value?.focus();
   if (!isStudio.value || xrayEnabled.value || !canvas.value) return;
   livePointerDown = true;
@@ -2304,6 +2321,7 @@ function onCanvasLivePointerMove(ev) {
   liveLink.value.sendPointer('move', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
 }
 function onCanvasLivePointerUp(ev) {
+  if (ev.isTrusted && ev.type === 'pointerup' && ev.pointerType !== 'mouse') playground?.notify_host_interaction();
   if (!livePointerDown || !canvas.value) return;
   livePointerDown = false;
   liveLink.value.sendPointer('up', ev.clientX, ev.clientY, canvas.value, xrayNodes.value);
@@ -2716,6 +2734,7 @@ async function copyThemeOverridesRust() {
 }
 
 function onCanvasKeydown(e) {
+  if (e.isTrusted && !e.repeat) playground?.notify_host_interaction();
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', ' '].includes(e.key) || e.code === 'Space') {
     e.preventDefault();
   }

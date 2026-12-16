@@ -294,6 +294,11 @@ impl MirvmPlayground {
         let _ = self.host.app.prepare_text_layout();
     }
 
+    /// Called synchronously while the browser still has user activation.
+    pub fn notify_host_interaction(&mut self) {
+        self.host.app.notify_host_interaction();
+    }
+
     pub fn tick(&mut self) -> bool {
         let now = now_ms();
         let dt = self

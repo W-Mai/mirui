@@ -20,6 +20,11 @@ use mirvm::{
     ModuleResourcesPlugin, Val, VmRuntime, mount,
 };
 
+use mirui::app::plugins::AudioPlugin;
+use mirui::audio::{AudioBank, SilentAudioSink};
+
+static TONE_BANK: AudioBank = AudioBank::new(&[]);
+
 mod palette;
 mod preflight;
 pub use preflight::check_device_json;
@@ -922,6 +927,19 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     pub fn new(surface: B, factory: F, dark: bool) -> Result<Self, String> {
+        #[cfg(target_arch = "wasm32")]
+        let sink = mirui::audio::WebAudioSink::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let sink = SilentAudioSink::default();
+        Self::with_audio(surface, factory, dark, sink)
+    }
+
+    fn with_audio(
+        surface: B,
+        factory: F,
+        dark: bool,
+        sink: impl mirui::audio::AudioSink + 'static,
+    ) -> Result<Self, String> {
         let limits = &mirx::reader::PayloadLimits::HOST;
         let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits)
             .map_err(|err| format!("decode studio font: {err:?}"))?;
@@ -941,6 +959,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         app.add_plugin(SpriteStackPlugin);
+
+        app.add_plugin(AudioPlugin::new(sink, &TONE_BANK));
 
         let initial_out = playground_compiler()
             .with_native_uses(true)
@@ -1249,6 +1269,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         }
         // Only retire a live instance after the replacement has compiled,
         // packaged and reached the loader. A syntax error keeps the stage alive.
+        self.stop_audio();
         if restart && let Some(id) = self.active_module_id.take() {
             self.app.unload_module(id);
         }
@@ -1357,6 +1378,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             self.active_target = target.clone();
             self.last_report.active_target = target.clone();
             self.showing_fault = false;
+            self.stop_audio();
             self.remount_stage(&target);
         }
         self.app.request_redraw();
@@ -1870,6 +1892,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     }
 
     pub fn show_fault_demo(&mut self, missing_target: &str) {
+        self.stop_audio();
         self.remount_stage(missing_target);
         self.showing_fault = true;
         self.app.step();
@@ -2065,6 +2088,12 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
     pub fn tick(&mut self) -> bool {
         self.tick_with_dt(16.0, self.last_frame_us)
+    }
+
+    fn stop_audio(&self) {
+        if let Some(audio) = self.app.audio() {
+            audio.stop_all();
+        }
     }
 
     fn remount_stage(&mut self, target: &str) {
@@ -2322,6 +2351,7 @@ pub fn render_preview_variant_rgba(
     app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     app.add_plugin(SpriteStackPlugin);
+    app.add_plugin(AudioPlugin::new(SilentAudioSink::default(), &TONE_BANK));
     let vm_runtime = VmRuntime::new()
         .with_native_api::<SpriteStackApi>()
         .map_err(|e| format!("{e:?}"))?;
@@ -3100,6 +3130,7 @@ mod tests {
             ("beacon", presets::ECS_LAB, BundleTheme::EcsLab),
             ("telemetry", presets::TELEMETRY_HUD, BundleTheme::Telemetry),
             ("track", presets::TRACK_HUD, BundleTheme::TrackHud),
+            ("chimes", presets::CHIMES, BundleTheme::Minimal),
             ("glass", presets::GLASS_THEME, BundleTheme::Minimal),
             ("widgets", presets::TABBAR_WIDGETS, BundleTheme::Minimal),
             ("scope", presets::THREE_BODY, BundleTheme::Minimal),
@@ -3168,6 +3199,7 @@ mod tests {
                 presets::TABBAR_WIDGETS,
                 BundleTheme::Minimal,
             ),
+            ("chimes", presets::CHIMES, BundleTheme::Minimal),
             ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
             ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
         ] {
@@ -3267,6 +3299,67 @@ pub fn preview() -> Entity {
     ui! { lab(&state) }
 }
 "#;
+
+    #[test]
+    fn chimes_reaches_the_installed_audio_resource() {
+        use mirui::audio::{AudioCommand, AudioSink, AudioTone, Waveform};
+        use mirui::input::event::input::{InputEvent, PointerKind};
+
+        #[derive(Clone, Default)]
+        struct Output(Rc<RefCell<Vec<AudioCommand>>>);
+        impl AudioSink for Output {
+            type Error = core::convert::Infallible;
+
+            fn start(&mut self, _: &'static AudioBank) -> Result<(), Self::Error> {
+                Ok(())
+            }
+
+            fn submit(&mut self, command: AudioCommand) -> Result<(), Self::Error> {
+                self.0.borrow_mut().push(command);
+                Ok(())
+            }
+        }
+
+        let output = Output::default();
+        let mut host = PlaygroundHost::with_audio(
+            FramebufSurface::headless(208, 104),
+            mirui::app::SwRendererFactory::new(),
+            false,
+            output.clone(),
+        )
+        .unwrap();
+        let report = host.compile_and_reload(presets::CHIMES, BundleTheme::Minimal, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        output.0.borrow_mut().clear();
+        let y = Fixed::from_int(50);
+        let kind = PointerKind::Touch;
+        for (x, pitch) in [(36, 60), (104, 64), (172, 67)] {
+            let x = Fixed::from_int(x);
+            host.app
+                .send_input(InputEvent::PointerDown { kind, id: 0, x, y });
+            host.step_frame_ms(50);
+            host.app
+                .send_input(InputEvent::PointerUp { kind, id: 0, x, y });
+            host.step_frame_ms(16);
+            assert_eq!(
+                output.0.take(),
+                [
+                    AudioCommand::Tone(AudioTone::new(pitch, Waveform::Sine, 240, 128)),
+                    AudioCommand::Tone(
+                        AudioTone::new(pitch + 12, Waveform::Triangle, 180, 60).with_delay_ms(80)
+                    ),
+                ]
+            );
+        }
+        let bad = host.compile_and_reload("not rust", BundleTheme::Minimal, 0.0);
+        assert!(!bad.ok);
+        host.step_frame_ms(16);
+        assert!(output.0.borrow().is_empty());
+        let good = host.compile_and_reload(presets::CHIMES, BundleTheme::Minimal, 0.0);
+        assert!(good.ok);
+        host.step_frame_ms(16);
+        assert_eq!(output.0.take(), [AudioCommand::StopAll]);
+    }
 
     mod pace {
         use super::*;

@@ -44,6 +44,7 @@ sources! {
         nearby,
         orbit_console,
         tabbar_widgets,
+        chimes,
         glass_theme,
         three_body,
     ],
