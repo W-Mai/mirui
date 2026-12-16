@@ -116,7 +116,11 @@ transfer. The MCU preset allows a shared 4 KiB value stack and up to 8 KiB
 each of strings and vectors per module. The independent
 `LiveLimits::mcu_256k()` transport preset accepts modules up to 64 KiB.
 With a heap probe, it also checks for 24 KiB of headroom beyond the incoming
-payload at admission. The VM shares the verified receive buffer. After a
+payload at admission. For packages at least half the limit, a fresh buffer
+can reserve the full limit when the probe confirms there is room. If that
+allocation fails, the receiver tries the exact size. This leaves space for a
+larger edit when the running UI would otherwise fragment the heap.
+The VM shares the verified receive buffer. After a
 successful reload the receiver can reuse one retired buffer if the VM has
 released it. The free heap already excludes that buffer, so a fitting edit
 only needs the additional headroom. Aborting a transfer or opening a new

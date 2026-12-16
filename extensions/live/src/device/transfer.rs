@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn fragmented_heap_can_rollback_in_the_original_allocation() {
         let limits = LiveLimits::mcu_256k();
-        let len = limits.max_module_bytes - 44;
+        let len = 48 * 1024 - 24;
         let free = Some(limits.max_module_bytes + limits.min_free_heap_reserve);
         let mut service = TransferService::new();
         let source = (0..len).map(|i| (i % 251) as u8).collect::<Vec<_>>();

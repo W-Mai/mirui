@@ -73,6 +73,12 @@ impl RxTransfer {
         core::mem::take(&mut self.buf)
     }
 
+    // Keep a slot while at least half of it is useful. Apply the same bound
+    // when deciding whether a fresh slot can cover future larger edits.
+    fn fits_slot(len: usize, capacity: usize) -> bool {
+        len <= capacity && len >= capacity.div_ceil(2)
+    }
+
     pub(super) fn begin(
         &mut self,
         token: &str,
@@ -93,16 +99,15 @@ impl RxTransfer {
             self.abort();
             return Err(StatusCode::OutOfMemory);
         }
-        let (available, additional) =
-            if !self.loaned && (total_len > capacity || capacity / 2 > total_len) {
-                self.buf = Vec::new();
-                (
-                    free_heap.map(|free| free.saturating_add(capacity)),
-                    total_len,
-                )
-            } else {
-                (free_heap, 0)
-            };
+        let (available, additional) = if !self.loaned && !Self::fits_slot(total_len, capacity) {
+            self.buf = Vec::new();
+            (
+                free_heap.map(|free| free.saturating_add(capacity)),
+                total_len,
+            )
+        } else {
+            (free_heap, 0)
+        };
         if let Some(free) = available
             && additional.saturating_add(limits.min_free_heap_reserve) > free
         {
@@ -113,11 +118,11 @@ impl RxTransfer {
         self.token.clear();
         // Reservations are relative to length, which is now zero. Geometric
         // growth on a restarted transfer can exceed the negotiated heap budget.
-        // At the upper limit leave room for one last, partial wire chunk.
-        // This lets a slightly larger edit reuse the same contiguous slot.
-        // If only the exact length fits, still accept the original upload.
+        // After the UI mounts this can be the only contiguous slot available.
+        // A suspended preview can lend it to the next edit, but cannot grow
+        // it in place. Fall back to the exact length under heap pressure.
         if self.buf.capacity() == 0
-            && limits.max_module_bytes - total_len < usize::from(limits.max_chunk_bytes)
+            && Self::fits_slot(total_len, limits.max_module_bytes)
             && available.is_some_and(|free| {
                 free >= limits
                     .max_module_bytes
@@ -213,6 +218,24 @@ mod tests {
         rx.begin("clock", 128, 0, &limits, Some(reserve), 3)
             .unwrap();
         assert_eq!(rx.buf.capacity(), 128);
+    }
+
+    #[test]
+    fn growth_room_respects_the_live_heap_budget_and_small_payloads() {
+        let limits = LiveLimits::mcu_256k();
+        let max = limits.max_module_bytes;
+        let free = max + limits.min_free_heap_reserve;
+        for (len, available, expected) in [
+            (max / 4, Some(free), max / 4),
+            (max / 2, Some(free), max),
+            (max / 2, Some(free - 1), max / 2),
+            (max / 2, None, max / 2),
+        ] {
+            let mut rx = RxTransfer::new();
+            rx.begin("watch", len, 0, &limits, available, 0).unwrap();
+            assert_eq!(rx.buf.len(), len);
+            assert_eq!(rx.buf.capacity(), expected);
+        }
     }
 
     #[test]
