@@ -63,8 +63,9 @@ fn paint_wave(
         let h = rect.0.h;
         let margin: Fixed = 8.into();
         let cy = h / 2;
-        let amp = (h / 3).max(16.into());
+        let amp = h / 3;
         let step_x = w / (count + 1);
+        let dot = (step_x / 3).clamp(1.into(), 5.into());
 
         canvas.clear();
         canvas.fill_rounded_rect(0, 0, w, h, 8, surface);
@@ -82,8 +83,8 @@ fn paint_wave(
                 canvas.line(prev_x, prev_y, x, y1, 2, primary);
             }
             canvas.line(x, cy, x, y2, 1, outline);
-            canvas.fill_circle(x, y1, 5, primary);
-            canvas.fill_circle(x, y2, 3, secondary);
+            canvas.fill_circle(x, y1, dot, primary);
+            canvas.fill_circle(x, y2, dot.min(3.into()), secondary);
             prev_x = x;
             prev_y = y1;
         }
@@ -100,20 +101,27 @@ fn setup(app: &mut Setup<'_>, state: model!(WaveState)) {
 pub fn panel(state: model!(WaveState)) -> Entity {
     ui! {
         Column (
-            width: Dimension::FULL,
-            grow: 1,
-            padding: 14,
-            gap: 10,
+            id: "console",
+            container: true,
+            frame: Dimension::FULL,
+            padding: @(id(console).width, id(console).height) { Padding::all((console.width.min(console.height) / 18).clamp(3.into(), 14.into())) },
+            row_gap: @(id(console).height) { (console.height / 22).clamp(2.into(), 10.into()) },
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) {
             Row (
+                visible: @(width, height) { width >= 112 && height >= 100 },
                 width: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
-                Text (font_size: 13, text_color: ColorToken::OnSurface, "SIGNAL SCOPE")
+                Text (
+                    visible: @width { width >= 218 },
+                    font_size: 13,
+                    text_color: ColorToken::OnSurface,
+                    "SIGNAL SCOPE"
+                )
                 Text (
                     capacity: 20,
                     font_size: 11,
@@ -121,18 +129,22 @@ pub fn panel(state: model!(WaveState)) -> Entity {
                     ${ format_args!("{} nodes · {} deg", state.count(), state.phase()) }
                 )
             }
-            Canvas (width: Dimension::FULL, grow: 1, min_height: 140) [
+            Canvas (width: Dimension::FULL, grow: 1) [
                 WaveField,
             ]
-            Row (width: Dimension::FULL, gap: 8) {
+            Row (
+                width: Dimension::FULL,
+                gap: 4,
+                font_size: @width { if width < 96 { 8_u16 } else { 11_u16 } }
+            ) {
                 Button (
                     grow: 1,
                     height: 28,
                     border_radius: 6,
-                    font_size: 11,
-                    ${ if state.running() { "Pause" } else { "Resume" } }
+                    padding: 0,
+                    ${ if state.running() { "Pause" } else { "Run" } }
                 ) on Tap { state.toggle(); }
-                Button (grow: 1, height: 28, border_radius: 6, font_size: 11, "Nodes +2") on Tap { state.cycle_count(); }
+                Button (grow: 1, height: 28, border_radius: 6, padding: 0, "Nodes") on Tap { state.cycle_count(); }
             }
         }
     }

@@ -1,4 +1,5 @@
 use mirui::ecs::DeltaTimeMs;
+use mirui::input::event::scroll::{ScrollAxis, ScrollConfig};
 use mirui::prelude::*;
 use mirui::t;
 use mirui::types::Transform3D;
@@ -92,64 +93,86 @@ pub fn setup(app: &mut Setup<'_>, pace: model!(Pace)) {
 #[compose(export)]
 pub fn panel() -> Entity {
     ui! {
-        Column (
-            id: "beacon-card",
-            class: "beacon-shell",
-            width: Dimension::FULL,
-            padding: 14,
-            gap: 12
-        ) {
-            Row (
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                width: Dimension::FULL
+        Scroll (frame: Dimension::FULL) [
+            ScrollConfig {
+                direction: ScrollAxis::Both,
+                ..Default::default()
+            },
+        ] {
+            Column (
+                min_width: 112,
+                min_height: 128,
+                id: "beacon-card",
+                class: "beacon-shell",
+                container: true,
+                frame: Dimension::FULL,
+                justify: JustifyContent::Center,
+                padding: 8,
+                gap: 6
             ) {
-                Text (font_size: 17, text_color: ColorToken::OnSurface, t!("ecs.title"))
-                Row (gap: 6, align: AlignItems::Center) [
-                    IgnoreHitTest,
-                ] {
-                    Stack (frame: (32, 6)) {
-                        View (
-                            id: "beat",
-                            frame: (8, 6),
-                            border_radius: 3,
-                            bg_color: ColorToken::Success
-                        ) [
-                            Beat { count: 0 },
-                        ]
+                Row (
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    width: Dimension::FULL
+                ) {
+                    Text (
+                        font_size: @width { if width < 200 { 12_u16 } else { 17_u16 } },
+                        text_color: ColorToken::OnSurface,
+                        t!("ecs.title")
+                    )
+                    Row (visible: @width { width >= 204 }, gap: 6, align: AlignItems::Center) [
+                        IgnoreHitTest,
+                    ] {
+                        Stack (frame: (32, 6)) {
+                            View (
+                                id: "beat",
+                                frame: (8, 6),
+                                border_radius: 3,
+                                bg_color: ColorToken::Success
+                            ) [
+                                Beat { count: 0 },
+                            ]
+                        }
+                        Text (
+                            font_size: 10,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            t!("ecs.beat")
+                        )
                     }
-                    Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, t!("ecs.beat"))
                 }
+                Stack (
+                    width: Dimension::FULL,
+                    height: @(width, height) { if width < 200 || height < 180 { 52 } else { 78 } },
+                    border_radius: 10,
+                    bg_color: ColorToken::SurfaceVariant,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    View () [
+                        DropShadow::new(id("beacon")).with_offset(0, 4).with_blur_radius(4).with_opacity(110),
+                        IgnoreHitTest,
+                    ]
+                    View (
+                        id: "beacon",
+                        max_width: @width { width - Fixed::from_int(32) },
+                        frame: 32,
+                        border_radius: 9,
+                        bg_color: ColorToken::Primary
+                    ) [
+                        Beacon { elapsed: 1600, pulses: 0 },
+                        TransformOrigin::CENTRE,
+                        WidgetTransform3D(Transform3D::rotate_y_perspective(12.into(), 160.into())),
+                        HitTarget,
+                    ] on Tap(trigger_pulse::callback(1600))
+                }
+                Text (
+                    visible: @(width, height) { width >= 210 && height >= 190 },
+                    font_size: 12,
+                    text_color: ColorToken::OnSurfaceVariant,
+                    t!("ecs.caption")
+                )
+                Button (frame: (Dimension::FULL, 32), t!("ecs.pulse")) on Tap(trigger_pulse::callback(1600))
             }
-            Stack (
-                frame: (Dimension::FULL, 78),
-                border_radius: 10,
-                bg_color: ColorToken::SurfaceVariant,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) {
-                View () [
-                    DropShadow::new(id("beacon")).with_offset(0, 4).with_blur_radius(4).with_opacity(110),
-                    IgnoreHitTest,
-                ]
-                View (
-                    id: "beacon",
-                    frame: 32,
-                    border_radius: 9,
-                    bg_color: ColorToken::Primary
-                ) [
-                    Beacon { elapsed: 1600, pulses: 0 },
-                    TransformOrigin::CENTRE,
-                    WidgetTransform3D(Transform3D::rotate_y_perspective(12.into(), 160.into())),
-                    HitTarget,
-                ] on Tap(trigger_pulse::callback(1600))
-            }
-            Text (
-                font_size: 12,
-                text_color: ColorToken::OnSurfaceVariant,
-                t!("ecs.caption")
-            )
-            Button (frame: (Dimension::FULL, 32), t!("ecs.pulse")) on Tap(trigger_pulse::callback(1600))
         }
     }
 }

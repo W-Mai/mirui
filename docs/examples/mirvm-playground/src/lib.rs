@@ -3090,6 +3090,66 @@ mod tests {
     }
 
     #[test]
+    fn resizing_presets_keeps_controls_on_screen() {
+        use mirui::ui::widgets::{Button, Canvas, Checkbox, Slider, Switch, TabBar};
+        use mirui::ui::{ComputedRect, branch::is_hidden_in_tree};
+
+        for (name, source, theme) in [
+            ("nearby", presets::NEARBY, BundleTheme::Nearby),
+            ("motion", presets::MOTION_LAB, BundleTheme::MotionLab),
+            ("beacon", presets::ECS_LAB, BundleTheme::EcsLab),
+            ("telemetry", presets::TELEMETRY_HUD, BundleTheme::Telemetry),
+            ("track", presets::TRACK_HUD, BundleTheme::TrackHud),
+            ("glass", presets::GLASS_THEME, BundleTheme::Minimal),
+            ("widgets", presets::TABBAR_WIDGETS, BundleTheme::Minimal),
+            ("scope", presets::THREE_BODY, BundleTheme::Minimal),
+            ("orbit", presets::ORBIT_CONSOLE, BundleTheme::Minimal),
+        ] {
+            let mut host = headless_host(320, 240, true).unwrap();
+            let report = host.compile_and_reload(source, theme, 0.0);
+            assert!(report.ok, "{name}: {:?}", report.error);
+            for (w, h) in [(320, 240), (128, 128), (480, 160), (240, 240), (128, 128)] {
+                host.app.resize(w, h);
+                for _ in 0..3 {
+                    host.step_frame_ms(16);
+                }
+                let world = &host.app.world;
+                let mut controls = 0;
+                for (entity, rect) in world.query::<ComputedRect>().iter() {
+                    if is_hidden_in_tree(world, entity) {
+                        continue;
+                    }
+                    let bounds = rect.0;
+                    if let Some(canvas) = world.get::<Canvas>(entity) {
+                        assert!(
+                            !canvas.ops.is_empty(),
+                            "empty canvas in {name} at {w}x{h}: {bounds:?}"
+                        );
+                    }
+                    if world.has::<Button>(entity)
+                        || world.has::<Slider>(entity)
+                        || world.has::<Switch>(entity)
+                        || world.has::<Checkbox>(entity)
+                        || world.has::<TabBar>(entity)
+                    {
+                        controls += 1;
+                        assert!(
+                            bounds.x >= 0
+                                && bounds.y >= 0
+                                && bounds.w > 0
+                                && bounds.h > 0
+                                && bounds.x + bounds.w <= i32::from(w)
+                                && bounds.y + bounds.h <= i32::from(h),
+                            "{name} at {w}x{h}: {bounds:?}"
+                        );
+                    }
+                }
+                assert!(controls > 0, "no controls in {name} at {w}x{h}");
+            }
+        }
+    }
+
+    #[test]
     fn all_gallery_and_nearby_presets_compile_mount_and_render_cleanly() {
         use mirui::ui::widgets::{BackgroundBlur, Canvas, TabBar, WidgetTransform3D};
 

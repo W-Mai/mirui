@@ -63,8 +63,8 @@ fn paint_orbit(
         let h = rect.0.h;
         let cx = w / 2;
         let cy = h / 2;
-        let r1: Fixed = 38.into();
-        let r2: Fixed = 62.into();
+        let r2 = (w.min(h) / 2 - Fixed::from_int(6)).max(Fixed::ZERO);
+        let r1 = r2 * 3 / 5;
         let x1 = cx + Fixed::cos_deg(a) * r1;
         let y1 = cy + Fixed::sin_deg(a) * r1;
         let x2 = cx + Fixed::cos_deg(b) * r2;
@@ -77,7 +77,7 @@ fn paint_orbit(
         canvas.arc(cx, cy, r2, a, a + Fixed::from(75), 3, primary);
         canvas.line(cx, cy, x1, y1, 1, outline);
         canvas.line(x1, y1, x2, y2, 2, secondary);
-        canvas.fill_circle(cx, cy, 8, primary);
+        canvas.fill_circle(cx, cy, (r2 / 4).min(8.into()), primary);
         canvas.fill_circle(x1, y1, 5, secondary);
         canvas.fill_circle(x2, y2, 4, ColorToken::OnSurface);
     }
@@ -93,20 +93,27 @@ fn setup(app: &mut Setup<'_>, state: model!(OrbitState)) {
 pub fn panel(state: model!(OrbitState)) -> Entity {
     ui! {
         Column (
-            width: Dimension::FULL,
-            grow: 1,
-            padding: 14,
-            gap: 10,
+            id: "console",
+            container: true,
+            frame: Dimension::FULL,
+            padding: @(id(console).width, id(console).height) { Padding::all((console.width.min(console.height) / 18).clamp(3.into(), 14.into())) },
+            row_gap: @(id(console).height) { (console.height / 22).clamp(2.into(), 10.into()) },
             bg_color: ColorToken::Surface,
             border: (ColorToken::Outline, 1),
             border_radius: 10
         ) {
             Row (
+                visible: @(width, height) { width >= 112 && height >= 100 },
                 width: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
-                Text (font_size: 13, text_color: ColorToken::OnSurface, "ORBIT CONSOLE")
+                Text (
+                    visible: @width { width >= 218 },
+                    font_size: 13,
+                    text_color: ColorToken::OnSurface,
+                    "ORBIT CONSOLE"
+                )
                 Text (
                     capacity: 16,
                     font_size: 11,
@@ -114,11 +121,16 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
                     ${ format_args!("PHASE {:03} deg", state.angle()) }
                 )
             }
-            Canvas (width: Dimension::FULL, grow: 1, min_height: 140) [
+            Canvas (width: Dimension::FULL, grow: 1) [
                 OrbitScope,
             ]
-            Row (width: Dimension::FULL, gap: 10, align: AlignItems::Center) {
-                Text (font_size: 11, text_color: ColorToken::OnSurfaceVariant, "Speed")
+            Row (width: Dimension::FULL, gap: 5, align: AlignItems::Center) {
+                Text (
+                    visible: @width { width >= 180 },
+                    font_size: 11,
+                    text_color: ColorToken::OnSurfaceVariant,
+                    "Speed"
+                )
                 Slider (
                     grow: 1,
                     height: 20,
@@ -127,7 +139,8 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
                     value: ${ state.speed() }
                 ) on ValueChanged { state.set_speed(event.new); }
                 Switch (
-                    frame: (42, 22),
+                    width: @width { if width < 100 { 26 } else { 42 } },
+                    height: 22,
                     off_color: ColorToken::Outline,
                     on: ${ !state.paused() }
                 ) on Toggled { state.set_paused(!event.now); }

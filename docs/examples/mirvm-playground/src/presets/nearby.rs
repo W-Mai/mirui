@@ -1,3 +1,4 @@
+use mirui::input::event::scroll::{ScrollAxis, ScrollConfig};
 use mirui::prelude::*;
 use mirui::ui::ComputedRect;
 use mirui::ui::icons::ICON_STAR;
@@ -6,23 +7,20 @@ use mirui::ui::widgets::{
 };
 
 const HANDHELD_SHELL: StylePreset = style! {
-    padding: 12,
-    gap: 8,
     bg_color: ColorToken::Surface,
     border: (ColorToken::Outline, 1),
     border_radius: 12,
 };
 
 const SCREEN_BEZEL: StylePreset = style! {
-    padding: 6,
-    gap: 6,
+    padding: 4,
+    gap: 4,
     bg_color: ColorToken::SurfaceVariant,
     border: (ColorToken::Outline, 1),
     border_radius: 8,
 };
 
 const TAB_LABEL: StylePreset<Text> = style! {
-    font_size: 11,
     text_color: ColorToken::OnSurface,
     grow: 1,
     height: Dimension::FULL,
@@ -224,18 +222,23 @@ fn paint_nearby(
     let fg = theme.resolve(ColorToken::OnSurface);
 
     for (canvas, rect) in rows {
-        let w = rect.0.w.to_int().max(160);
-        let h = rect.0.h.to_int().max(96);
+        let w = rect.0.w.to_int();
+        let h = rect.0.h.to_int();
         canvas.clear();
+        if w < 48 || h < 30 {
+            continue;
+        }
 
         // Pixel sky + ground horizon
         canvas.fill_rect(0, 0, w, h, surface);
-        canvas.fill_rect(0, h - 24, w, 24, outline);
+        let ground = (h / 4).min(24);
+        let horizon = h - ground;
+        canvas.fill_rect(0, horizon, w, ground, outline);
 
         // Twinkling pixel stars
         let mut sx = 18;
         while sx < w - 12 {
-            let sy = 10 + ((sx * 7 + t) % 28);
+            let sy = 3 + ((sx * 7 + t) % (horizon - 6).min(28));
             let sz = if (sx + t / 4) % 2 == 0 { 3 } else { 2 };
             canvas.fill_rect(sx, sy, sz, sz, secondary);
             sx += 34;
@@ -243,30 +246,32 @@ fn paint_nearby(
 
         // Radar signal pulse rings bounded inside the handheld bezel
         let cx = w / 2;
-        let cy = h - 40;
+        let cy = h / 2;
         if scanning {
-            let r1 = 8 + (t * 2) % 30;
-            let r2 = 8 + (t * 2 + 15) % 30;
+            let reach = (cy.min(cx) - 2).min(38);
+            let r1 = 8 + (t * 2) % (reach - 8);
+            let r2 = 8 + (t * 2 + (reach - 8) / 2) % (reach - 8);
             canvas.stroke_circle(cx, cy, r1, 2, primary);
             canvas.stroke_circle(cx, cy, r2, 1, secondary);
         }
 
         // Pixel hills
-        canvas.fill_rounded_rect(12, h - 36, 68, 22, 6, outline);
-        canvas.fill_rounded_rect(w - 86, h - 42, 74, 28, 8, outline);
+        let hill = (w / 3).min(68);
+        canvas.fill_rounded_rect(8, horizon - 12, hill, 14, 6, outline);
+        canvas.fill_rounded_rect(w - hill - 8, horizon - 18, hill, 20, 8, outline);
 
         // Walking pixel explorer sprite (bobbing feet)
         let wx = 24 + ((t * 3) % (w - 48).max(1));
         let bob = if (t / 3) % 2 == 0 { 0 } else { 2 };
-        canvas.fill_rect(wx, h - 38 - bob, 10, 10, primary);
-        canvas.fill_rect(wx + 2, h - 36 - bob, 2, 2, surface);
-        canvas.fill_rect(wx + 6, h - 36 - bob, 2, 2, surface);
-        canvas.fill_rect(wx + 1, h - 28, 3, 4 + bob, fg);
-        canvas.fill_rect(wx + 6, h - 28, 3, 6 - bob, fg);
+        canvas.fill_rect(wx, horizon - 14 - bob, 10, 10, primary);
+        canvas.fill_rect(wx + 2, horizon - 12 - bob, 2, 2, surface);
+        canvas.fill_rect(wx + 6, horizon - 12 - bob, 2, 2, surface);
+        canvas.fill_rect(wx + 1, horizon - 4, 3, 4 + bob, fg);
+        canvas.fill_rect(wx + 6, horizon - 4, 3, 6 - bob, fg);
 
         // Selected cartridge pixel badge on right
         let bx = w - 42;
-        let by = 12;
+        let by = ((h - 26) / 2).min(12);
         canvas.fill_rounded_rect(bx, by, 30, 26, 4, outline);
         let accent = if sel % 2 == 0 { primary } else { secondary };
         canvas.fill_rect(bx + 5, by + 5, 20, 10, accent);
@@ -284,167 +289,197 @@ fn setup(app: &mut Setup<'_>, state: model!(NearbyState)) {
 #[compose(export)]
 pub fn panel(state: model!(NearbyState)) -> Entity {
     ui! {
-        Column (
-            id: "nearby_root",
-            style: HANDHELD_SHELL,
-            width: Dimension::FULL,
-            grow: 1
-        ) {
-            Row (
+        Scroll (frame: Dimension::FULL) [
+            ScrollConfig {
+                direction: ScrollAxis::Both,
+                ..Default::default()
+            },
+        ] {
+            Column (
+                min_width: 128,
+                min_height: 128,
+                id: "nearby_root",
+                container: true,
+                style: HANDHELD_SHELL,
+                padding: @(id(nearby_root).width, id(nearby_root).height) {
+                    if nearby_root.width < 180 || nearby_root.height < 190 {
+                        Padding::all(3)
+                    } else {
+                        Padding::all(8)
+                    }
+                },
+                gap: 4,
                 width: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween
+                grow: 1
             ) {
-                Row (gap: 6, align: AlignItems::Center) {
-                    Icon (path: ICON_STAR, color: ColorToken::Primary, frame: 14)
-                    Text (
-                        font: FontToken::custom("nearby_pixel"),
-                        font_size: 13,
-                        text_color: ColorToken::OnSurface,
-                        "NEARBY"
-                    )
-                }
-                Button (
-                    height: 24,
-                    padding: (8, 2),
-                    border_radius: 6,
-                    font_size: 10,
-                    normal_color: ColorToken::SurfaceVariant,
-                    pressed_color: ColorToken::Primary,
-                    text_color: ColorToken::OnSurface,
-                    capacity: 12,
-                    ${
-                        match state.launcher().palette() {
-                            PaletteKind::Forest => "Forest [T]",
-                            PaletteKind::Sunset => "Sunset [T]",
-                            PaletteKind::Night => "Night [T]",
-                        }
-                    }
-                ) on Tap { state.next_palette(); }
-            }
-            Column (style: SCREEN_BEZEL, width: Dimension::FULL, grow: 1) {
-                Canvas (frame: (Dimension::FULL, 104)) [
-                    SceneTag,
-                ]
-                TabBar (
-                    id: "nearby_tabs",
-                    frame: (Dimension::FULL, 26),
-                    count: 3,
-                    selected: ${ state.tab() },
-                    indicator_color: ColorToken::Primary,
-                    indicator_height: 2
+                Row (
+                    visible: @height { height >= 182 },
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween
                 ) {
-                    Text ("Shelf", style: TAB_LABEL)
-                    Text ("Radar", style: TAB_LABEL)
-                    Text ("System", style: TAB_LABEL)
-                } on SelectionChanged { state.set_tab(event.new); }
-                Stack (width: Dimension::FULL, grow: 1) {
-                    Column (gap: 6, padding: 6) [
-                        TabContent {
-                            tab_bar: id("nearby_tabs"),
-                            index: 0,
-                        },
-                    ] {
+                    Row (gap: 6, align: AlignItems::Center) {
+                        Icon (path: ICON_STAR, color: ColorToken::Primary, frame: 14)
                         Text (
-                            capacity: 32,
-                            font_size: 12,
-                            text_color: ColorToken::Primary,
-                            ${
-                                match state.launcher().selected() {
-                                    0 => "01 · PIXEL FLIGHT",
-                                    1 => "02 · MOSS STUDY",
-                                    2 => "03 · ECHO WALKER",
-                                    _ => "04 · TIDAL ATLAS",
-                                }
-                            }
-                        )
-                        Row (width: Dimension::FULL, gap: 6) {
-                            Button (
-                                grow: 1,
-                                height: 26,
-                                border_radius: 6,
-                                font_size: 10,
-                                "< Prev"
-                            ) on Tap { state.prev_game(); }
-                            Button (
-                                grow: 1,
-                                height: 26,
-                                border_radius: 6,
-                                font_size: 10,
-                                "Next >"
-                            ) on Tap { state.next_game(); }
-                        }
-                    }
-                    Column (gap: 6, padding: 6) [
-                        TabContent {
-                            tab_bar: id("nearby_tabs"),
-                            index: 1,
-                        },
-                    ] {
-                        Text (
-                            capacity: 32,
-                            font_size: 12,
+                            visible: @width { width >= 168 },
+                            font: FontToken::custom("nearby_pixel"),
+                            font_size: 13,
                             text_color: ColorToken::OnSurface,
-                            ${
-                                format_args!(
-                                    "Peers nearby: {} ({})", state.room().peers(), if state.room().scanning() {
-                                    "SCAN" } else { "IDLE" }
-                                )
-                            }
+                            "NEARBY"
                         )
-                        Button (
-                            frame: (Dimension::FULL, 26),
-                            border_radius: 6,
-                            font_size: 10,
-                            ${ if state.room().scanning() { "Pause Radar [Space]" } else { "Resume Radar [Space]" } }
-                        ) on Tap { state.room().toggle_scan(); }
                     }
-                    Column (gap: 6, padding: 6) [
-                        TabContent {
-                            tab_bar: id("nearby_tabs"),
-                            index: 2,
-                        },
-                    ] {
-                        Row (
-                            width: Dimension::FULL,
-                            align: AlignItems::Center,
-                            justify: JustifyContent::SpaceBetween
-                        ) {
-                            Text (font_size: 11, text_color: ColorToken::OnSurface, "Sound FX")
-                            Switch (
-                                frame: (40, 22),
-                                off_color: ColorToken::Outline,
-                                on: ${ state.launcher().sound() }
-                            ) on Toggled { state.launcher().set_sound(event.now); }
+                    Button (
+                        height: 24,
+                        padding: (8, 2),
+                        border_radius: 6,
+                        font_size: 10,
+                        normal_color: ColorToken::SurfaceVariant,
+                        pressed_color: ColorToken::Primary,
+                        text_color: ColorToken::OnSurface,
+                        capacity: 12,
+                        ${
+                            match state.launcher().palette() {
+                                PaletteKind::Forest => "Forest [T]",
+                                PaletteKind::Sunset => "Sunset [T]",
+                                PaletteKind::Night => "Night [T]",
+                            }
                         }
-                        Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
+                    ) on Tap { state.next_palette(); }
+                }
+                Column (style: SCREEN_BEZEL, width: Dimension::FULL, grow: 1) {
+                    Canvas (width: Dimension::FULL, grow: 1) [
+                        SceneTag,
+                    ]
+                    TabBar (
+                        id: "nearby_tabs",
+                        width: Dimension::FULL,
+                        height: @height { if height < 182 { 18 } else { 26 } },
+                        font_size: @width { if width < 170 { 9_u16 } else { 11_u16 } },
+                        count: 3,
+                        selected: ${ state.tab() },
+                        indicator_color: ColorToken::Primary,
+                        indicator_height: 2
+                    ) {
+                        Text ("Shelf", style: TAB_LABEL)
+                        Text ("Radar", style: TAB_LABEL)
+                        Text ("System", style: TAB_LABEL)
+                    } on SelectionChanged { state.set_tab(event.new); }
+                    Stack (
+                        width: Dimension::FULL,
+                        height: @height { if height < 182 { 50 } else { 64 } }
+                    ) {
+                        Column (gap: 3, padding: 2, justify: JustifyContent::Center) [
+                            TabContent {
+                                tab_bar: id("nearby_tabs"),
+                                index: 0,
+                            },
+                        ] {
                             Text (
-                                capacity: 12,
-                                font_size: 10,
-                                text_color: ColorToken::OnSurfaceVariant,
-                                ${ format_args!("Vol {:02}", state.launcher().volume().to_int()) }
+                                capacity: 32,
+                                font_size: @width { if width < 200 { 9_u16 } else { 12_u16 } },
+                                text_color: ColorToken::Primary,
+                                ${
+                                    match state.launcher().selected() {
+                                        0 => "01 · PIXEL FLIGHT",
+                                        1 => "02 · MOSS STUDY",
+                                        2 => "03 · ECHO WALKER",
+                                        _ => "04 · TIDAL ATLAS",
+                                    }
+                                }
                             )
-                            Slider (
-                                grow: 1,
-                                height: 18,
-                                min: 0,
-                                max: 100,
-                                value: ${ state.launcher().volume() }
-                            ) on ValueChanged { state.launcher().set_volume(event.new); }
+                            Row (width: Dimension::FULL, gap: 6) {
+                                Button (
+                                    grow: 1,
+                                    height: 24,
+                                    border_radius: 6,
+                                    font_size: 10,
+                                    "< Prev"
+                                ) on Tap { state.prev_game(); }
+                                Button (
+                                    grow: 1,
+                                    height: 24,
+                                    border_radius: 6,
+                                    font_size: 10,
+                                    "Next >"
+                                ) on Tap { state.next_game(); }
+                            }
+                        }
+                        Column (gap: 3, padding: 2, justify: JustifyContent::Center) [
+                            TabContent {
+                                tab_bar: id("nearby_tabs"),
+                                index: 1,
+                            },
+                        ] {
+                            Text (
+                                capacity: 32,
+                                font_size: @width { if width < 200 { 9_u16 } else { 12_u16 } },
+                                text_color: ColorToken::OnSurface,
+                                ${
+                                    format_args!(
+                                        "Peers nearby: {} ({})", state.room().peers(), if state.room().scanning() {
+                                        "SCAN" } else { "IDLE" }
+                                    )
+                                }
+                            )
+                            Button (
+                                frame: (Dimension::FULL, 24),
+                                padding: 0,
+                                border_radius: 6,
+                                font_size: 10,
+                                ${ if state.room().scanning() { "Pause Radar [Space]" } else { "Resume Radar [Space]" } }
+                            ) on Tap { state.room().toggle_scan(); }
+                        }
+                        Column (gap: 3, padding: 2, justify: JustifyContent::Center) [
+                            TabContent {
+                                tab_bar: id("nearby_tabs"),
+                                index: 2,
+                            },
+                        ] {
+                            Row (
+                                width: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::SpaceBetween
+                            ) {
+                                Text (
+                                    font_size: 11,
+                                    text_color: ColorToken::OnSurface,
+                                    "Sound FX"
+                                )
+                                Switch (
+                                    frame: (40, 22),
+                                    off_color: ColorToken::Outline,
+                                    on: ${ state.launcher().sound() }
+                                ) on Toggled { state.launcher().set_sound(event.now); }
+                            }
+                            Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
+                                Text (
+                                    capacity: 12,
+                                    font_size: 10,
+                                    text_color: ColorToken::OnSurfaceVariant,
+                                    ${ format_args!("Vol {:02}", state.launcher().volume().to_int()) }
+                                )
+                                Slider (
+                                    grow: 1,
+                                    height: 18,
+                                    min: 0,
+                                    max: 100,
+                                    value: ${ state.launcher().volume() }
+                                ) on ValueChanged { state.launcher().set_volume(event.new); }
+                            }
                         }
                     }
                 }
-            }
-        } on Key {
-            if event.pressed {
-                match event.physical {
-                    Some(PhysicalKey::ArrowRight | PhysicalKey::KeyD) => state.next_game(),
-                    Some(PhysicalKey::ArrowLeft | PhysicalKey::KeyA) => state.prev_game(),
-                    Some(PhysicalKey::KeyT) => state.next_palette(),
-                    Some(PhysicalKey::Space | PhysicalKey::Enter) => {
-                        state.room().toggle_scan();
+            } on Key {
+                if event.pressed {
+                    match event.physical {
+                        Some(PhysicalKey::ArrowRight | PhysicalKey::KeyD) => state.next_game(),
+                        Some(PhysicalKey::ArrowLeft | PhysicalKey::KeyA) => state.prev_game(),
+                        Some(PhysicalKey::KeyT) => state.next_palette(),
+                        Some(PhysicalKey::Space | PhysicalKey::Enter) => {
+                            state.room().toggle_scan();
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
         }
