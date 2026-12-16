@@ -910,6 +910,32 @@ fn retained_font_pins_only_its_original_package_until_the_last_handle_drops() {
     drop(first);
     let font = app.world.resource::<FontManager>().unwrap().resolve("body");
     assert_eq!(font.size, 10);
+    for _ in 0..4 {
+        let (bad, rejected) = revision(32);
+        let error = VmRuntime::activate_reload(&mut app, id, &bad, |app| {
+            assert_eq!(
+                app.world
+                    .resource::<FontManager>()
+                    .unwrap()
+                    .resolve("body")
+                    .size,
+                32
+            );
+            Err::<(), _>(mirvm::VmError::DivisionByZero)
+        })
+        .unwrap_err();
+        assert_eq!(error, mirvm::VmError::DivisionByZero);
+        drop(bad);
+        assert!(rejected.upgrade().is_none());
+        assert_eq!(
+            app.world
+                .resource::<FontManager>()
+                .unwrap()
+                .resolve("body")
+                .size,
+            10
+        );
+    }
     let (second, current) = revision(16);
     VmRuntime::reload_module(&mut app.world, id, &second).unwrap();
     drop(second);

@@ -249,3 +249,50 @@ fn hot_reload_initialises_the_fields_it_adds() {
         "from the initialiser"
     );
 }
+
+#[test]
+fn activation_can_reject_a_valid_reload_after_inspecting_the_new_revision() {
+    let mut app = App::headless(64, 64);
+    let id = VmRuntime::instantiate_module_with_namespace(
+        &mut app.world,
+        &module(false),
+        Some("counter"),
+    )
+    .unwrap();
+    VmRuntime::call(&mut app.world, id, FnId(0), &[]).unwrap();
+    let before = slots(&app.world, id);
+    for _ in 0..8 {
+        let err = VmRuntime::activate_reload(&mut app, id, &module(true), |app| {
+            assert_eq!(slots(&app.world, id).len(), 3);
+            assert_eq!(
+                app.world
+                    .resource::<VmRuntime>()
+                    .unwrap()
+                    .module_revision(id),
+                Some(2)
+            );
+            VmRuntime::call(&mut app.world, id, FnId(0), &[])?;
+            assert_eq!(
+                VmRuntime::reload_module(&mut app.world, id, &module(false)),
+                Err(VmError::Reentrancy)
+            );
+            assert!(!VmRuntime::unload(&mut app.world, id));
+            Err::<(), _>(VmError::DivisionByZero)
+        })
+        .unwrap_err();
+        assert_eq!(err, VmError::DivisionByZero);
+        assert_eq!(before, slots(&app.world, id));
+        assert_eq!(field(&app.world, before[0]).0, Val::i32(8));
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(rt.module_revision(id), Some(1));
+        assert_eq!(rt.module_namespace(id), Some("counter"));
+    }
+    let answer =
+        VmRuntime::activate_reload(&mut app, id, &module(true), |_| Ok::<_, VmError>(42)).unwrap();
+    assert_eq!(answer, 42);
+    assert_eq!(slots(&app.world, id).len(), 3);
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    assert_eq!(rt.module_revision(id), Some(2));
+    assert_eq!(rt.module_namespace(id), Some("counter"));
+    assert!(VmRuntime::unload(&mut app.world, id));
+}

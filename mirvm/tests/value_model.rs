@@ -262,7 +262,10 @@ fn division_by_zero_traps_with_location() {
     assert_eq!(info.code, TrapCode::DivideByZero);
     assert_eq!((info.module, info.function, info.pc), (module.0, f, 1));
     let rt = app.world.resource::<VmRuntime>().unwrap();
-    assert_eq!(rt.last_trap(), Some(*info));
+    assert_eq!(rt.last_trap().as_ref(), Some(info.as_ref()));
+    let rt = app.world.resource_mut::<VmRuntime>().unwrap();
+    assert_eq!(rt.take_last_trap(), Some(*info));
+    assert_eq!(rt.last_trap(), None);
     let error = call(
         &mut app.world,
         module,
