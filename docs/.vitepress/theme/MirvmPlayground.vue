@@ -13,7 +13,7 @@ import PACE_CONTROLS from '../../examples/mirvm-playground/src/presets/pace/cont
 import PACE_DASHBOARD from '../../examples/mirvm-playground/src/presets/pace/dashboard.rs?raw';
 import PACE_ACTIVITY from '../../examples/mirvm-playground/src/presets/pace/activity.rs?raw';
 import PACE_TUNE from '../../examples/mirvm-playground/src/presets/pace/tune.rs?raw';
-import PACE_MINI from '../../examples/mirvm-playground/src/presets/pace/mini.rs?raw';
+import PACE_COMPACT from '../../examples/mirvm-playground/src/presets/pace/compact.rs?raw';
 import ORBIT_CONSOLE from '../../examples/mirvm-playground/src/presets/orbit_console.rs?raw';
 import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_widgets.rs?raw';
 import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
@@ -126,7 +126,7 @@ const PACE_FILES = {
   'dashboard.rs': PACE_DASHBOARD.trimEnd(),
   'activity.rs': PACE_ACTIVITY.trimEnd(),
   'tune.rs': PACE_TUNE.trimEnd(),
-  'mini.rs': PACE_MINI.trimEnd(),
+  'compact.rs': PACE_COMPACT.trimEnd(),
 };
 
 const FLIGHT_PID_FILES = {
@@ -343,8 +343,8 @@ const PRESETS = [
     zh: 'Pace 运动手表',
     descEn: 'Track a simulated run, browse sessions and set a new goal.',
     descZh: '模拟跑步计时，翻看训练记录，用历史成绩设定新目标。',
-    tipEn: 'Open lib.rs for the full watch. In activity.rs, switch between the list and a session. Try the same run on mini.rs.',
-    tipZh: '在 lib.rs 操作完整手表。打开 activity.rs 切换列表和详情，再到 mini.rs 看同一场跑步。',
+    tipEn: 'Switch between Pace and Pace Mini in lib.rs without losing the run. Open activity.rs to explore the history and session views.',
+    tipZh: '在 lib.rs 切换 Pace 和 Pace Mini，体验同一场跑步。打开 activity.rs 查看历史列表和单次记录。',
     challengeEn: 'Change the goal limits in session.rs. Check the dial in dashboard.rs and update the tests in tune.rs.',
     challengeZh: '试着在 session.rs 调整目标范围，观察 dashboard.rs 的表盘，再更新 tune.rs 里的单测。',
     code: PACE_FILES['lib.rs'],

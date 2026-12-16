@@ -1,7 +1,7 @@
 mod activity;
+mod compact;
 mod controls;
 mod dashboard;
-mod mini;
 mod session;
 mod tune;
 
@@ -9,6 +9,7 @@ use mirui::prelude::*;
 use mirui::ui::widgets::page_view::CreatePage;
 
 use activity::{activity, detail, reveal};
+use compact::face;
 use controls::{PAGE, WATCH_FACE, slide};
 use dashboard::{dashboard, heartbeat, sweep};
 use session::{Pace, Page};
@@ -69,5 +70,12 @@ pub fn watch(p: model!(Pace)) -> Entity {
 pub fn preview(p: model!(Pace)) -> Entity {
     ui! {
         watch (p)
+    }
+}
+
+#[preview(name = "Pace Mini", size = (128, 128), theme = "dark")]
+pub fn mini(p: model!(Pace)) -> Entity {
+    ui! {
+        face (p)
     }
 }

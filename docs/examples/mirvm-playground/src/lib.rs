@@ -3258,7 +3258,14 @@ pub fn preview() -> Entity {
                 .collect();
             let report = host.compile_and_reload_project(&files, BundleTheme::Minimal, 0.0);
             assert!(report.ok, "{:?}", report.error);
-            assert_eq!(report.previews.len(), 7);
+            assert_eq!(report.previews.len(), 8);
+            let entry: Vec<_> = report
+                .previews
+                .iter()
+                .filter(|preview| preview.source_file == "lib.rs")
+                .map(|preview| (preview.name.as_str(), preview.width, preview.height))
+                .collect();
+            assert_eq!(entry, [("Pace", 348, 436), ("Pace Mini", 128, 128)]);
             assert!(host.last_mirx_bytes().len() <= 48 * 1024);
             host
         }
@@ -3290,7 +3297,7 @@ pub fn preview() -> Entity {
             };
             show(&mut host, "controls.rs", "Run control");
             assert_eq!(bounds(&host, "action"), [12, 12, 204, 48]);
-            show(&mut host, "mini.rs", "Pace Mini");
+            show(&mut host, "lib.rs", "Pace Mini");
             assert_eq!(bounds(&host, "pocket"), [0, 0, 128, 128]);
             show(&mut host, "lib.rs", "Pace");
             assert_eq!(bounds(&host, "watch"), [0, 0, 348, 436]);
@@ -3316,7 +3323,7 @@ pub fn preview() -> Entity {
             visible(&host, "Set 41 min goal");
             show(&mut host, "tune.rs", "Tune");
             visible(&host, "25 min");
-            show(&mut host, "mini.rs", "Pace Mini");
+            show(&mut host, "compact.rs", "Mini face");
             visible(&host, "25m");
             show(&mut host, "lib.rs", "Pace");
             visible(&host, "OUTDOOR RUN");
@@ -3480,7 +3487,7 @@ pub fn preview() -> Entity {
             visible(&host, "8:20 /km");
             navigate(&mut host, 145, 380, "duration", "run", true);
             visible(&host, "RECOVERY");
-            show(&mut host, "mini.rs", "Pace Mini");
+            show(&mut host, "lib.rs", "Pace Mini");
             visible(&host, "46m");
             visible(&host, "Goal");
             assert!(mounted(&host, "goal").is_none());

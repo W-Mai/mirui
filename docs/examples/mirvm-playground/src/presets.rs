@@ -10,7 +10,7 @@ pub const PACE_FILES: &[(&str, &str)] = &[
     ("dashboard.rs", include_str!("presets/pace/dashboard.rs")),
     ("activity.rs", include_str!("presets/pace/activity.rs")),
     ("tune.rs", include_str!("presets/pace/tune.rs")),
-    ("mini.rs", include_str!("presets/pace/mini.rs")),
+    ("compact.rs", include_str!("presets/pace/compact.rs")),
 ];
 pub const ORBIT_CONSOLE: &str = include_str!("presets/orbit_console.rs");
 pub const TABBAR_WIDGETS: &str = include_str!("presets/tabbar_widgets.rs");

@@ -138,8 +138,8 @@ pub fn face(p: model!(Pace)) -> Entity {
     }
 }
 
-#[preview(name = "Pace Mini", size = (128, 128), theme = "dark")]
-pub fn mini(p: model!(Pace)) -> Entity {
+#[preview(name = "Mini face", size = (128, 128), theme = "dark")]
+pub fn face_preview(p: model!(Pace)) -> Entity {
     ui! {
         face (p)
     }
