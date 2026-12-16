@@ -37,19 +37,19 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
     let press = held.clone();
     let release = held.clone();
     let cancel = held.clone();
-    let height = if mini { 30 } else { 48 };
+    let radius = if mini { 15 } else { 24 };
     let pause_radius = if mini { 9 } else { 14 };
     ui! {
-        Row (id: if mini { "play" } else { "start" }, grow: 1, height: height) {
+        Row (id: if mini { "play" } else { "start" }, grow: 1, height: Dimension::FULL) {
             Row (
                 id: "action",
                 container: true,
                 width: Dimension::FULL,
-                height: height,
+                height: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 gap: if mini { 0 } else { 6 },
-                border_radius: ${ if p.moving() { pause_radius } else { height / 2 } },
+                border_radius: ${ if p.moving() { pause_radius } else { radius } },
                 bg_color: ${ if p.moving() { ColorToken::Error } else { ColorToken::Primary } },
                 origin: TransformOrigin::CENTRE,
                 scale: ${ if held.get() { 0.88 } else { 1.0 } },

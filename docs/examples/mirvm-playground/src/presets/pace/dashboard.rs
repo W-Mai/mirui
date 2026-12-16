@@ -12,7 +12,7 @@ use crate::session::{Pace, Page};
 // Shorter screens need enough width to place both rows side by side.
 const METRICS_EDGE: i32 = 96;
 
-// Between 156 and 240 px, give half of each extra pixel to the waveform.
+// Grow the waveform with the dial, leaving room for navigation and controls.
 const TRACE_HEIGHT: i32 = 42;
 
 fn pulse(offset: i32, easy: bool) -> i32 {
@@ -198,8 +198,13 @@ pub(crate) fn heartbeat(
 
 #[compose]
 pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
+    let arrival = if compact && p.back() {
+        SNAPPY.slide_px(0, -10).fade()
+    } else {
+        Presence::new(SNAPPY)
+    };
     ui! {
-        Stack (frame: if compact { Dimension::FULL } else { Dimension::px(216) }) {
+        Stack (frame: if compact { Dimension::FULL } else { Dimension::px(216) }, enter: arrival) {
             Canvas (id: "dial", frame: Dimension::FULL) [
                 Dial {
                     compact,
@@ -218,7 +223,17 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                 font_size: @width { (width.to_int() / 17).clamp(9, 12) as u16 }
             ) {
                 if compact {
-                    View (height: 10)
+                    // Keep the navigation target inside the top arc of the dial.
+                    View (height: 14)
+                    Row (
+                        id: "history",
+                        height: @height { (height / 9).clamp(11.into(), 26.into()) },
+                        align: AlignItems::Center,
+                        gap: 2
+                    ) {
+                        Text ("Activity", text_color: ColorToken::Primary)
+                        Icon (ICON_CHEVRON_RIGHT, frame: 10, color: ColorToken::Primary)
+                    } on Tap { p.show(Page::Activity); }
                 }
                 Text (
                     "{}",
@@ -229,7 +244,7 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                 Text (
                     "{:02}:{:02}",
                     id: "elapsed",
-                    font_size: @(width, height) { (width.min(height).to_int() / 4).clamp(12, 52) as u16 },
+                    font_size: @(width, height) { (width.min(height).to_int() * 2 / 9).clamp(12, 52) as u16 },
                     capacity: 12,
                     ${ p.seconds() / 60 },
                     ${ p.seconds() % 60 }
@@ -238,7 +253,7 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                     id: "trace",
                     width: 110,
                     height: @(width, height) {
-                        ((width.min(height) - Fixed::from_int(156)) / 2)
+                        ((width.min(height) - Fixed::from_int(156)) * 3 / 8)
                             .clamp(Fixed::ZERO, TRACE_HEIGHT.into())
                     }
                 ) [
@@ -256,7 +271,7 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                     ) {
                         Row (
                             visible: @(width, height) { if height < METRICS_EDGE { width >= 160 } else { width >= METRICS_EDGE } },
-                            height: @(width, height) { (width.min(height) / 7).min(44.into()) },
+                            height: @(width, height) { (width.min(height) / 8).min(40.into()) },
                             gap: 5,
                             align: AlignItems::Center,
                             font_size: @(width, height) { (width.min(height).to_int() / 11).clamp(9, 18) as u16 }
@@ -276,9 +291,9 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                         Row (
                             width: @(width, height) {
                                 let span = if height < METRICS_EDGE { width / 2 } else { width.min(height) * 2 / 3 };
-                                span.clamp(60.into(), 180.into())
+                                span.clamp(60.into(), 140.into())
                             },
-                            height: 30,
+                            height: @height { (height / 5).clamp(20.into(), 30.into()) },
                             gap: 4
                         ) {
                             run_control (p, true)
@@ -286,7 +301,7 @@ pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
                                 id: "tune",
                                 width: ${ if p.moving() { Dimension::percent(54) } else { Dimension::percent(40) } },
                                 animate: (width = SNAPPY),
-                                height: 30,
+                                height: Dimension::FULL,
                                 border_radius: 15,
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center,

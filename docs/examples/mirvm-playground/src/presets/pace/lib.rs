@@ -9,14 +9,14 @@ use mirui::input::event::scroll::{ScrollAxis, ScrollConfig};
 use mirui::prelude::*;
 use mirui::ui::widgets::page_view::CreatePage;
 
-use activity::{activity, detail, reveal};
-use compact::face;
+use activity::{activity, detail, history, reveal, summary};
+use compact::edit_goal;
 use controls::{WATCH_FACE, slide};
-use dashboard::{dashboard, heartbeat, sweep};
+use dashboard::{dashboard, dial, heartbeat, sweep};
 use session::{Pace, Page};
 use tune::settings;
 
-// Below this size the run and goal use the compact face.
+// Smaller displays keep just the active page in memory.
 const WATCH_WIDTH: i32 = 300;
 const WATCH_HEIGHT: i32 = 392;
 
@@ -74,7 +74,8 @@ pub(crate) fn page(p: model!(Pace), route: Page) -> Entity {
     }
 }
 
-#[compose(export)]
+#[preview(name = "Pace", size = (348, 436))]
+#[preview(name = "Pace Mini", size = (128, 128))]
 pub fn watch(p: model!(Pace)) -> Entity {
     // Wait for the first measurement so only one face is mounted.
     let layout = Signal::new(None::<bool>);
@@ -84,7 +85,27 @@ pub fn watch(p: model!(Pace)) -> Entity {
             match ${ layout.get() } {
                 Some(compact) => {
                     if compact {
-                        face (p)
+                        Column (
+                            id: "pocket",
+                            frame: Dimension::FULL,
+                            container: true,
+                            bg_color: ColorToken::Surface
+                        ) {
+                            match ${ p.page() } {
+                                Page::Run => {
+                                    dial (p, true)
+                                }
+                                Page::Activity => {
+                                    history (p)
+                                }
+                                Page::Session(index) => {
+                                    summary (p, index)
+                                }
+                                Page::Tune => {
+                                    edit_goal (p)
+                                }
+                            }
+                        }
                     } else {
                         PageView (
                             id: "watch",
@@ -102,19 +123,5 @@ pub fn watch(p: model!(Pace)) -> Entity {
                 measured.set(Some(compact));
             }
         }
-    }
-}
-
-#[preview(name = "Pace", size = (348, 436))]
-pub fn preview(p: model!(Pace)) -> Entity {
-    ui! {
-        watch (p)
-    }
-}
-
-#[preview(name = "Pace Mini", size = (128, 128))]
-pub fn mini(p: model!(Pace)) -> Entity {
-    ui! {
-        face (p)
     }
 }

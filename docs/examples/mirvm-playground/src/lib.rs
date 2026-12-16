@@ -3572,6 +3572,81 @@ pub fn preview() -> Entity {
             assert_eq!(bounds(&host, "watch"), [0, 0, 348, 436]);
         }
 
+        fn settle(host: &mut Watch) {
+            for _ in 0..9 {
+                host.step_frame_ms(40);
+            }
+        }
+
+        fn tap_control(host: &mut Watch, id: &str) {
+            let entity = mounted(host, id).unwrap_or_else(|| panic!("missing {id}"));
+            let world = &host.app.world;
+            assert!(!mirui::ui::branch::is_hidden_in_tree(world, entity), "{id}");
+            let rect = world.get::<mirui::ui::ComputedRect>(entity).unwrap().0;
+            let x = (rect.x + rect.w / 2).to_int();
+            let y = (rect.y + rect.h / 2).to_int();
+            tap(host, x, y);
+            settle(host);
+        }
+
+        #[test]
+        fn activity_is_reachable_on_every_device_and_in_both_watch_previews() {
+            let mut host = watch();
+            for name in ["Pace", "Pace Mini"] {
+                show(&mut host, "lib.rs", name);
+                for (w, h) in [
+                    (128, 128),
+                    (240, 240),
+                    (320, 240),
+                    (480, 160),
+                    (228, 72),
+                    (64, 64),
+                ] {
+                    host.app.resize(w, h);
+                    settle(&mut host);
+                    tap_control(&mut host, "history");
+                    for i in 0..6 {
+                        assert!(
+                            mounted(&host, &format!("session-{i}")).is_some(),
+                            "{name} {w}×{h}"
+                        );
+                    }
+                    tap_control(&mut host, "session-0");
+                    visible(&host, "Riverside");
+                    tap_control(&mut host, "session-back");
+                    tap_control(&mut host, "history-back");
+                    visible(&host, "18:42");
+                    tap_control(&mut host, "history");
+                    tap_control(&mut host, "session-0");
+                    tap_control(&mut host, "use");
+                    visible(&host, "28m");
+                }
+            }
+        }
+
+        #[test]
+        fn activity_keeps_the_selected_session_when_changing_watch_layout() {
+            let mut host = watch();
+            tap_control(&mut host, "history");
+            host.app.resize(128, 128);
+            settle(&mut host);
+            tap_control(&mut host, "session-1");
+            visible(&host, "Hill repeats");
+            for (width, height) in [(240, 240), (348, 436), (320, 240), (128, 128)] {
+                host.app.resize(width, height);
+                settle(&mut host);
+                assert!(mounted(&host, "use").is_some(), "{width}×{height}");
+                assert!(
+                    collect_texts(&host.app.world, host.root)
+                        .iter()
+                        .any(|s| s.contains("41"))
+                );
+            }
+            tap_control(&mut host, "use");
+            visible(&host, "41m");
+            visible(&host, "18:42");
+        }
+
         #[test]
         fn resizing_the_watch_keeps_the_run_and_its_controls() {
             let mut host = watch();
@@ -3746,8 +3821,8 @@ pub fn preview() -> Entity {
             visible(&host, "Set 41 min goal");
             show(&mut host, "tune.rs", "Tune");
             visible(&host, "25 min");
-            show(&mut host, "compact.rs", "Mini face");
-            visible(&host, "25m");
+            show(&mut host, "compact.rs", "Goal");
+            visible(&host, "25 min");
             show(&mut host, "lib.rs", "Pace");
             visible(&host, "OUTDOOR RUN");
             assert!(mounted(&host, "watch").is_some());
@@ -3956,28 +4031,28 @@ pub fn preview() -> Entity {
             (width, scale)
         }
 
-        fn page_offset(host: &Watch, id: &str) -> Fixed {
+        fn page_offset(host: &Watch, id: &str) -> (Fixed, Fixed) {
             use mirui::ui::Parent;
             let world = &host.app.world;
             let mut node = mounted(host, id).unwrap_or_else(|| panic!("missing {id}"));
+            let mut offset = (Fixed::ZERO, Fixed::ZERO);
             loop {
-                if let Some(pose) = world.get::<WidgetTransform>(node)
-                    && pose.0.tx != Fixed::ZERO
-                {
-                    return pose.0.tx;
+                if let Some(pose) = world.get::<WidgetTransform>(node) {
+                    offset.0 += pose.0.tx;
+                    offset.1 += pose.0.ty;
                 }
-                node = world
-                    .get::<Parent>(node)
-                    .unwrap_or_else(|| panic!("stationary {id}"))
-                    .0;
+                let Some(parent) = world.get::<Parent>(node) else {
+                    return offset;
+                };
+                node = parent.0;
             }
         }
 
         fn navigate(host: &mut Watch, x: i32, y: i32, from: &str, to: &str, back: bool) {
             tap(host, x, y);
             host.step_frame_ms(48);
-            let outgoing = page_offset(host, from);
-            let incoming = page_offset(host, to);
+            let (outgoing, _) = page_offset(host, from);
+            let (incoming, _) = page_offset(host, to);
             assert_eq!(outgoing > Fixed::ZERO, back, "{from} -> {to}");
             assert_eq!(incoming < Fixed::ZERO, back, "{from} -> {to}");
             for _ in 0..16 {
@@ -3988,6 +4063,25 @@ pub fn preview() -> Entity {
                 "old page {from} was retained"
             );
             assert!(mounted(host, to).is_some());
+        }
+
+        fn compact_change(host: &mut Watch, x: i32, from: &str, to: &str, back: bool) {
+            tap(host, x, 108);
+            assert!(
+                mounted(host, from).is_none(),
+                "old page {from} was retained"
+            );
+            let (_, dy) = page_offset(host, to);
+            assert!(
+                if back {
+                    dy < Fixed::ZERO
+                } else {
+                    dy > Fixed::ZERO
+                },
+                "{to} {dy:?}"
+            );
+            settle(host);
+            assert_eq!(page_offset(host, to).1, Fixed::ZERO);
         }
 
         #[test]
@@ -4054,9 +4148,9 @@ pub fn preview() -> Entity {
             }
             let (narrow, _) = action_size(&host);
             assert!(narrow < intermediate && intermediate < wide);
-            navigate(&mut host, 96, 108, "play", "goal", false);
+            compact_change(&mut host, 96, "play", "goal", false);
             visible(&host, "46 min");
-            navigate(&mut host, 64, 108, "goal", "play", true);
+            compact_change(&mut host, 64, "goal", "play", true);
         }
     }
 

@@ -13,6 +13,7 @@ struct Profile {
     index: i32,
     elapsed: i32,
     width: Fixed,
+    height: Fixed,
 }
 
 #[system(order = Animation, export)]
@@ -23,17 +24,19 @@ pub(crate) fn reveal(dt: res!(DeltaTimeMs), rows: query!(mut Canvas, ComputedRec
         }
         let before = chart.elapsed / 20;
         chart.elapsed = (chart.elapsed + dt.0 as i32).min(700);
-        if chart.elapsed / 20 == before && rect.0.w == chart.width {
+        if chart.elapsed / 20 == before && rect.0.w == chart.width && rect.0.h == chart.height {
             continue;
         }
         chart.width = rect.0.w;
+        chart.height = rect.0.h;
         c.clear();
         let step = rect.0.w / 30;
         let cy = rect.0.h / 2;
         for i in 0..30 {
             let a: Fixed = ((i * 18 + chart.index * 30) % 360).into();
             let b: Fixed = ((i * 53 + 100) % 360).into();
-            let peak = cy + Fixed::sin_deg(a) * 19 + Fixed::cos_deg(b) * 12;
+            let wave = Fixed::sin_deg(a) * 19 + Fixed::cos_deg(b) * 12;
+            let peak = cy + wave * cy / 37;
             let remaining = (410 + i * 10 - chart.elapsed).clamp(0, 300);
             let left = Fixed::from_ratio(remaining, 300);
             let h = peak * (Fixed::ONE - left * left);
@@ -42,7 +45,7 @@ pub(crate) fn reveal(dt: res!(DeltaTimeMs), rows: query!(mut Canvas, ComputedRec
             } else {
                 ColorToken::Primary
             };
-            c.fill_rounded_rect(step * i, rect.0.h - h, step - Fixed::from_int(3), h, 2, ink);
+            c.fill_rounded_rect(step * i, rect.0.h - h, step * 2 / 3, h, 2, ink);
         }
     }
 }
@@ -109,6 +112,143 @@ fn record(p: model!(Pace), i: i32) -> Entity {
             )
             Icon (ICON_CHEVRON_RIGHT, frame: 13, color: ColorToken::OnSurfaceVariant)
         } on Tap { p.show(Page::Session(i)); }
+    }
+}
+
+// Leave room for the curved edge of a round display.
+fn compact_inset(width: Fixed, height: Fixed) -> Padding {
+    Padding::all(((width.min(height).to_int() - 96) / 5).clamp(2, 40))
+}
+
+#[compose]
+fn lap(p: model!(Pace), index: i32) -> Entity {
+    let ink = if index % 2 == 0 {
+        ColorToken::Success
+    } else {
+        ColorToken::Primary
+    };
+    ui! {
+        Row (
+            id: format!("session-{}", index),
+            width: Dimension::FULL,
+            height: @height { (height / 4).clamp(22.into(), 42.into()) },
+            shrink: 0,
+            padding: @width { Padding::hv(if width < 100 { 3 } else { 8 }, 0) },
+            border_radius: 11,
+            bg_color: ColorToken::SurfaceVariant,
+            align: AlignItems::Center,
+            justify: JustifyContent::SpaceBetween,
+            font_size: @width { (width.to_int() / 12).clamp(9, 15) as u16 }
+        ) {
+            Text (course(index))
+            Text ("{}m", visible: @width { width >= 100 }, text_color: ink, ${ minutes(index) })
+        } on Tap { p.show(Page::Session(index)); }
+    }
+}
+
+#[compose]
+fn back(p: model!(Pace), title: &'static str, parent: Page) -> Entity {
+    ui! {
+        Row (
+            id: if parent == Page::Run { "history-back" } else { "session-back" },
+            width: Dimension::FULL,
+            height: @height { (height / 5).clamp(16.into(), 32.into()) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            gap: 2
+        ) {
+            Icon (ICON_CHEVRON_LEFT, frame: 12, color: ColorToken::Primary)
+            Text (title, font_size: @width { (width.to_int() / 10).clamp(8, 17) as u16 })
+        } on Tap { p.show(parent); }
+    }
+}
+
+#[compose]
+pub(crate) fn summary(p: model!(Pace), index: i32) -> Entity {
+    let distance = km(index);
+    ui! {
+        Column (
+            frame: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::SpaceBetween,
+            enter: SNAPPY.slide_px(0, 10).fade(),
+            padding: @(width, height) { compact_inset(width, height) }
+        ) {
+            back (p, course(index), Page::Activity)
+            Text (
+                "{}.{:02} km",
+                font_size: @(width, height) { (width.min(height).to_int() / 6).clamp(10, 34) as u16 },
+                ${ distance / 100 },
+                ${ distance % 100 }
+            )
+            Text (
+                "DEC {}   /   {}:00 /km",
+                visible: @(width, height) { width.min(height) >= 98 },
+                font_size: @width { (width.to_int() / 14).clamp(9, 14) as u16 },
+                text_color: ColorToken::OnSurfaceVariant,
+                ${ 14 - index },
+                ${ 5 + index % 3 }
+            )
+            Canvas (
+                id: "chart",
+                width: Dimension::FULL,
+                height: @height { (height / 7).min(54.into()) },
+                visible: @(width, height) { width.min(height) >= 98 }
+            ) [
+                Profile {
+                    index,
+                    elapsed: 0,
+                    width: Fixed::ZERO,
+                    height: Fixed::ZERO,
+                },
+            ]
+            Row (
+                id: "use",
+                width: Dimension::FULL,
+                height: @height { (height / 5).clamp(20.into(), 36.into()) },
+                bg_color: ColorToken::Primary,
+                border_radius: 18,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) {
+                Text (
+                    "Use {}m",
+                    font_size: @width { (width.to_int() / 11).clamp(10, 15) as u16 },
+                    text_color: ColorToken::OnPrimary,
+                    ${ minutes(index) }
+                )
+            } on Tap { p.use_goal(index); }
+        }
+    }
+}
+
+#[compose]
+pub(crate) fn history(p: model!(Pace)) -> Entity {
+    ui! {
+        Column (
+            frame: Dimension::FULL,
+            enter: SNAPPY.slide_px(0, 10).fade(),
+            padding: @(width, height) { compact_inset(width, height) },
+            gap: 3
+        ) {
+            back (p, "Activity", Page::Run)
+            Scroll (
+                id: "sessions",
+                width: Dimension::FULL,
+                grow: 1,
+                gap: 4,
+                bg_color: ColorToken::Surface
+            ) [
+                ScrollConfig {
+                    elastic: true,
+                    ..Default::default()
+                },
+            ] {
+                walk 0..6 with i {
+                    lap (p, i)
+                }
+            }
+        }
     }
 }
 
@@ -188,6 +328,7 @@ pub(crate) fn detail(p: model!(Pace), index: i32) -> Entity {
                         index,
                         elapsed: 0,
                         width: Fixed::ZERO,
+                        height: Fixed::ZERO,
                     },
                 ]
             }
