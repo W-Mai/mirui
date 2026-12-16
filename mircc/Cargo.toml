@@ -12,6 +12,7 @@ publish = true
 
 [features]
 default = ["pack"]
+audio = ["mirvm/audio"]
 pack = ["dep:mirx", "dep:same-file", "dep:serde", "dep:toml", "dep:serde_json"]
 
 [dependencies]

@@ -35,6 +35,26 @@ struct NativeCounter {
 #[mirui::model]
 impl NativeCounter {}
 
+#[cfg(feature = "audio")]
+#[test]
+fn audio_constants_and_runtime_calls_share_the_standard_catalog() {
+    let app = support::mount(
+        r#"
+        use mirui::audio::{AudioTone, Waveform};
+        use mirui::prelude::*;
+
+        const NOTE: AudioTone = AudioTone::new(60, Waveform::Square, 120, 200).with_delay_ms(30);
+
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            let tone = NOTE.with_delay_ms(NOTE.delay_ms + 12);
+            ui! { Text(id: "tone", format!("{}:{}", tone.pitch, tone.delay_ms)) }
+        }
+        "#,
+    );
+    assert_eq!(support::text(&app.world, "tone"), "60:42");
+}
+
 #[test]
 fn model_codec_encode_prepare_apply_parity() {
     struct NativeArchive;

@@ -65,6 +65,10 @@ only executes bytecode can select these features on its `mirvm` dependency.
 | --- | --- |
 | Built-ins and the `mirui` script API | `["builtins"]` |
 | Also expose the `mirx` script API | `["builtins", "mirx-api"]` |
+| Also expose the `mirui::audio` script API | `["builtins", "audio"]` |
+
+The `audio` feature registers `mirui_audio` in the default profile.
+For playback, install `AudioPlugin` with the host's audio sink.
 
 Calling `NativeApi::description()` directly still retains the corresponding
 description. `register_parts` validates a supplied description and builds its

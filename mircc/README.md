@@ -101,8 +101,14 @@ calls and the same dependency identities can still load. Regenerate and rebuild
 the firmware when adding new calls or changing the native ABI.
 
 The compiler checks the `mirui`, `mirx` and `lang` dependencies before
-writing the file. The VM supplies `lang` directly. For each additional
-namespace, pass a path to the corresponding Rust manifest in the firmware,
+writing the file. The VM supplies `lang` directly.
+
+Build `mircc` with `--features audio` to use `mirui::audio` in scripts,
+including constant expressions such as `AudioTone::new(...)`.
+`native-profile` then checks `mirui_audio` and selects `MiruiAudio`
+automatically. Enable the `audio` feature on the host's `mirvm` dependency too.
+
+For each external namespace, pass a path to the Rust manifest in the firmware,
 for example `--api mirui_sprite_stack=::mirui_sprite_stack::SpriteStackApi`.
 The Rust build checks each manifest against the recorded version, fingerprint
 and local IDs. Dependencies with no imports retain their asset decoders.

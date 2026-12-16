@@ -859,6 +859,27 @@ fn mirui_description_is_sealed_and_fully_linked() {
 }
 
 #[test]
+fn standard_profile_installs_enabled_feature_namespaces_once() {
+    let modules = mirvm::ModuleRegistry::from_profile(mirvm::NativeProfile::default());
+    for desc in [
+        mirui::api::MiruiAudio::description(),
+        mirui::api::MiruiPersistence::description(),
+    ] {
+        let mut matches = modules
+            .natives()
+            .installed()
+            .filter(|api| api.dependency().namespace == desc.namespace);
+        let api = matches.next().expect(desc.namespace);
+        assert_eq!(api.dependency().fingerprint, desc.fingerprint);
+        assert_eq!(
+            api.calls(),
+            mirvm::native::NativeCalls::Dense(desc.callable_count() as u32)
+        );
+        assert!(matches.next().is_none());
+    }
+}
+
+#[test]
 fn wrapper_commands_and_feature_namespaces_link() {
     let desc = mirui::api::Mirui::description();
     for name in [

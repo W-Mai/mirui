@@ -18,6 +18,7 @@ native-catalog = []
 mirx-api = []
 builtins = []
 std = ["mirui/std"]
+audio = ["mirui/audio"]
 persistence = ["mirui/persistence"]
 
 [dependencies]

@@ -155,6 +155,8 @@ pub fn visit_feature_apis<V: FeatureApiVisitor>(visitor: &mut V) {
     }
     #[cfg(feature = "persistence")]
     visitor.visit::<MiruiPersistence>();
+    #[cfg(feature = "audio")]
+    visitor.visit::<MiruiAudio>();
 }
 
 /// The description file (`mircc --extension <file>`) of a crate's API.

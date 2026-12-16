@@ -25,6 +25,11 @@ fn builtin(name: &str) -> Option<(&'static str, &'static ApiDescription)> {
     match name {
         "mirui" => Some(("::mirui::api::Mirui", Mirui::description())),
         "mirx" => Some(("::mirui::api::Mirx", Mirx::description())),
+        #[cfg(feature = "audio")]
+        "mirui_audio" => Some((
+            "::mirui::api::MiruiAudio",
+            mirui::api::MiruiAudio::description(),
+        )),
         _ => None,
     }
 }
@@ -209,6 +214,17 @@ mod tests {
             builder.add_native_import(dep, id, 0, 0);
         }
         builder.encode()
+    }
+
+    #[cfg(feature = "audio")]
+    #[test]
+    fn audio_imports_select_the_builtin_manifest() {
+        let api = mirui::api::MiruiAudio::description();
+        let mut imports = Imports::new();
+        let bytes = module(api.namespace, api.version, api.fingerprint, &[0]);
+        collect(&mut imports, bytes).unwrap();
+        let output = render(imports, BTreeMap::new()).unwrap();
+        assert!(output.contains(r#"::mirui::api::MiruiAudio => ("mirui_audio","#));
     }
 
     #[test]

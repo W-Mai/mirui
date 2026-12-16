@@ -844,11 +844,9 @@ fn input<'a>(root: &'a Path, text: Option<&'a str>) -> Input<'a> {
     }
 }
 
-/// Descriptions beyond `mirui`'s own: the audio and persistence namespaces,
-/// the sprite-stack extension (written by its `native_api` example) and the
-/// given description files.
+/// The compiler already includes the enabled mirui namespaces. Load the
+/// sprite-stack extension and any additional description files here.
 fn extension_apis(root: &Path, files: &[PathBuf]) -> Result<Vec<&'static ApiDescription>> {
-    use mirui::api::NativeApi;
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target"));
@@ -865,10 +863,7 @@ fn extension_apis(root: &Path, files: &[PathBuf]) -> Result<Vec<&'static ApiDesc
         "--",
         out,
     ])?;
-    let mut apis = vec![
-        mirui::api::MiruiAudio::description(),
-        mirui::api::MiruiPersistence::description(),
-    ];
+    let mut apis = Vec::with_capacity(1 + files.len());
     for path in std::iter::once(&sprite_stack).chain(files) {
         let bytes =
             std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
