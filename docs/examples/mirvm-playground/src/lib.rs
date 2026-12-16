@@ -891,7 +891,6 @@ fn stage_shell(target: String) -> Entity {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            padding: 14,
             align: AlignItems::Stretch,
             justify: JustifyContent::Center,
             bg_color: ColorToken::SurfaceVariant
@@ -2832,14 +2831,8 @@ mod tests {
             .w
             .to_int();
 
-        assert!(
-            (210..=240).contains(&narrow_w),
-            "narrow_w={narrow_w} should fill 260px viewport minus padding"
-        );
-        assert!(
-            (490..=520).contains(&wide_w),
-            "wide_w={wide_w} should fill 540px viewport minus padding"
-        );
+        assert_eq!(narrow_w, 260);
+        assert_eq!(wide_w, 540);
 
         let find_rpm_font = |world: &mirui::ecs::World, root: Entity| -> Option<FontSize> {
             let i18n = world.resource::<I18n>();
@@ -3277,8 +3270,30 @@ pub fn preview() -> Entity {
                 .iter()
                 .position(|preview| preview.source_file == source && preview.name == name)
                 .unwrap_or_else(|| panic!("missing {source} preview {name}"));
+            let preview = &host.initial_report().previews[index];
+            host.app.resize(preview.width, preview.height);
             assert!(host.select_preview(index), "{source} / {name}");
             host.step_frame_ms(16);
+        }
+
+        #[test]
+        fn preview_viewport_only_insets_content_by_the_authored_padding() {
+            let mut host = watch();
+            let bounds = |host: &Watch, id| {
+                let rect = host
+                    .app
+                    .world
+                    .get::<mirui::ui::ComputedRect>(mounted(host, id).unwrap())
+                    .unwrap()
+                    .0;
+                [rect.x, rect.y, rect.w, rect.h].map(Fixed::to_int)
+            };
+            show(&mut host, "controls.rs", "Run control");
+            assert_eq!(bounds(&host, "action"), [12, 12, 204, 48]);
+            show(&mut host, "mini.rs", "Pace Mini");
+            assert_eq!(bounds(&host, "pocket"), [0, 0, 128, 128]);
+            show(&mut host, "lib.rs", "Pace");
+            assert_eq!(bounds(&host, "watch"), [0, 0, 348, 436]);
         }
 
         #[test]
@@ -3470,16 +3485,16 @@ pub fn preview() -> Entity {
             visible(&host, "Goal");
             assert!(mounted(&host, "goal").is_none());
             let (wide, _) = action_size(&host);
-            tap(&mut host, 80, 400);
+            tap(&mut host, 36, 108);
             let (intermediate, _) = action_size(&host);
             for _ in 0..25 {
                 host.step_frame_ms(16);
             }
             let (narrow, _) = action_size(&host);
             assert!(narrow < intermediate && intermediate < wide);
-            navigate(&mut host, 240, 400, "play", "goal", false);
+            navigate(&mut host, 96, 108, "play", "goal", false);
             visible(&host, "46 min");
-            navigate(&mut host, 120, 400, "goal", "play", true);
+            navigate(&mut host, 64, 108, "goal", "play", true);
         }
     }
 
