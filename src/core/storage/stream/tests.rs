@@ -2,6 +2,21 @@ use super::*;
 use crate::core::storage::{MemoryStorage, Storage};
 
 #[test]
+fn a_mapped_cursor_pins_the_whole_opened_version_after_unlink() {
+    use crate::core::resource::{AssetReader, SharedBytes};
+    let mut store = MemoryStorage::new();
+    store.write("incoming", b"first").unwrap();
+    let mut cursor = store.reader("incoming").unwrap().unwrap();
+    cursor.read_exact(&mut [0; 2]).unwrap();
+    let address = cursor.mapped().unwrap().as_ptr();
+    store.remove("incoming").unwrap();
+    store.write("incoming", b"second").unwrap();
+    let bytes = SharedBytes::from_mapped(cursor).unwrap();
+    assert_eq!(&*bytes, b"first");
+    assert_eq!(bytes.as_ptr(), address);
+}
+
+#[test]
 fn opening_memory_snapshots_and_draining_chunks_allocates_nothing() {
     let mut storage = MemoryStorage::new();
     storage.write("value", &[42; 1024]).unwrap();

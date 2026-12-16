@@ -13,6 +13,9 @@ use super::{StorageError, WriteOutcome};
 /// may invalidate a snapshot still in use.
 pub trait StreamingStorage: Sized {
     /// A fixed version and its independent read position.
+    /// If the snapshot implements `AsRef<[u8]>` it must expose the full
+    /// immutable version at a stable address, independent of the cursor.
+    /// Such readers can also be opened by the resource system.
     type Snapshot;
     /// A private replacement holding the write right for its key.
     type Pending;
@@ -43,6 +46,15 @@ pub trait StreamingStorage: Sized {
 ///
 /// The cursor remains on that version across replacement or removal.
 pub struct Reader<S: StreamingStorage>(S::Snapshot);
+
+impl<S: StreamingStorage> AsRef<[u8]> for Reader<S>
+where
+    S::Snapshot: AsRef<[u8]>,
+{
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_ref()
+    }
+}
 
 impl<S: StreamingStorage> Reader<S> {
     /// Wrap the state opened by a [`StreamingStorage`] implementation.

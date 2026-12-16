@@ -1,3 +1,4 @@
+use crate::core::threading::Shared;
 use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
 use core::cell::RefCell;
 
@@ -5,7 +6,7 @@ use super::{Reader, Storage, StorageError, StreamingStorage, WriteOutcome, Write
 
 #[derive(Default)]
 struct Entry {
-    value: Option<Rc<Vec<u8>>>,
+    value: Option<Shared<Vec<u8>>>,
     writing: bool,
 }
 
@@ -22,7 +23,7 @@ impl MemoryStorage {
         Self::default()
     }
 
-    fn snapshot(&self, key: &str) -> Option<Rc<Vec<u8>>> {
+    fn snapshot(&self, key: &str) -> Option<Shared<Vec<u8>>> {
         self.entries.borrow().get(key)?.value.clone()
     }
 }
@@ -82,12 +83,25 @@ impl Drop for MemoryWrite {
     }
 }
 
+pub struct MemorySnapshot {
+    bytes: Shared<Vec<u8>>,
+    position: usize,
+}
+
+impl AsRef<[u8]> for MemorySnapshot {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 impl StreamingStorage for MemoryStorage {
-    type Snapshot = (Rc<Vec<u8>>, usize);
+    type Snapshot = MemorySnapshot;
     type Pending = MemoryWrite;
 
     fn reader(&self, key: &str) -> Result<Option<Reader<Self>>, StorageError> {
-        Ok(self.snapshot(key).map(|value| Reader::new((value, 0))))
+        Ok(self
+            .snapshot(key)
+            .map(|bytes| Reader::new(MemorySnapshot { bytes, position: 0 })))
     }
 
     fn writer(&mut self, key: &str) -> Result<Writer<Self>, StorageError> {
@@ -107,14 +121,14 @@ impl StreamingStorage for MemoryStorage {
         }))
     }
 
-    fn read_chunk(
-        (value, offset): &mut Self::Snapshot,
-        dst: &mut [u8],
-    ) -> Result<usize, StorageError> {
-        let remaining = value.get(*offset..).ok_or(StorageError::InvalidData)?;
+    fn read_chunk(snapshot: &mut Self::Snapshot, dst: &mut [u8]) -> Result<usize, StorageError> {
+        let remaining = snapshot
+            .bytes
+            .get(snapshot.position..)
+            .ok_or(StorageError::InvalidData)?;
         let n = remaining.len().min(dst.len());
         dst[..n].copy_from_slice(&remaining[..n]);
-        *offset += n;
+        snapshot.position += n;
         Ok(n)
     }
 
@@ -139,7 +153,7 @@ impl StreamingStorage for MemoryStorage {
         {
             return Ok(WriteOutcome::Unchanged);
         }
-        entry.value = Some(Rc::new(core::mem::take(&mut pending.bytes)));
+        entry.value = Some(Shared::new(core::mem::take(&mut pending.bytes)));
         Ok(WriteOutcome::Written)
     }
 }

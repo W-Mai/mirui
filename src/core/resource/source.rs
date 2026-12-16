@@ -150,36 +150,68 @@ where
     }
 }
 
+fn mapped_info(bytes: &[u8]) -> SourceInfo {
+    SourceInfo {
+        len: Some(bytes.len() as u64),
+        access: SourceAccess::Random,
+        consistency: SourceConsistency::Stable,
+    }
+}
+
+fn read_mapped(
+    bytes: &[u8],
+    position: ReadPosition,
+    mut buffer: AssetBuffer,
+) -> Ready<ReadComplete> {
+    let result = (|| {
+        let ReadPosition::At(offset) = position else {
+            return Err(AssetError::Unsupported);
+        };
+        let offset = usize::try_from(offset).map_err(|_| AssetError::OutOfBounds)?;
+        let remaining = bytes.get(offset..).ok_or(AssetError::OutOfBounds)?;
+        let filled = remaining.len().min(buffer.len());
+        buffer.as_mut_slice()[..filled].copy_from_slice(&remaining[..filled]);
+        Ok(ReadProgress {
+            filled,
+            eof: filled == remaining.len(),
+        })
+    })();
+    ready(ReadComplete { buffer, result })
+}
+
 impl AssetReader for &'static [u8] {
     type Read = Ready<ReadComplete>;
 
     fn info(&self) -> SourceInfo {
-        SourceInfo {
-            len: Some(self.len() as u64),
-            access: SourceAccess::Random,
-            consistency: SourceConsistency::Stable,
-        }
+        mapped_info(self)
     }
 
     fn mapped(&self) -> Option<&[u8]> {
         Some(self)
     }
 
-    fn read(&self, position: ReadPosition, mut buffer: AssetBuffer) -> Self::Read {
-        let result = (|| {
-            let ReadPosition::At(offset) = position else {
-                return Err(AssetError::Unsupported);
-            };
-            let offset = usize::try_from(offset).map_err(|_| AssetError::OutOfBounds)?;
-            let remaining = self.get(offset..).ok_or(AssetError::OutOfBounds)?;
-            let filled = remaining.len().min(buffer.len());
-            buffer.as_mut_slice()[..filled].copy_from_slice(&remaining[..filled]);
-            Ok(ReadProgress {
-                filled,
-                eof: filled == remaining.len(),
-            })
-        })();
-        ready(ReadComplete { buffer, result })
+    fn read(&self, position: ReadPosition, buffer: AssetBuffer) -> Self::Read {
+        read_mapped(self, position, buffer)
+    }
+}
+
+impl<S> AssetReader for crate::core::storage::Reader<S>
+where
+    S: crate::core::storage::StreamingStorage + 'static,
+    S::Snapshot: AsRef<[u8]> + Share,
+{
+    type Read = Ready<ReadComplete>;
+
+    fn info(&self) -> SourceInfo {
+        mapped_info(self.as_ref())
+    }
+
+    fn mapped(&self) -> Option<&[u8]> {
+        Some(self.as_ref())
+    }
+
+    fn read(&self, position: ReadPosition, buffer: AssetBuffer) -> Self::Read {
+        read_mapped(self.as_ref(), position, buffer)
     }
 }
 
