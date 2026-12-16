@@ -3446,6 +3446,21 @@ pub fn preview() -> Entity {
         }
 
         #[test]
+        fn resizing_within_a_watch_layout_preserves_the_page_and_its_controls() {
+            let mut host = watch();
+            for (width, height, control) in [(348, 436, "settings"), (240, 240, "tune")] {
+                host.app.resize(width, height);
+                host.step_frame_ms(16);
+                let initial = mounted(&host, control).unwrap();
+                for delta in 1..8 {
+                    host.app.resize(width + delta, height - delta);
+                    host.step_frame_ms(16);
+                    assert_eq!(mounted(&host, control), Some(initial), "{control}");
+                }
+            }
+        }
+
+        #[test]
         fn each_page_previews_in_its_own_file_without_redirecting_the_watch() {
             let mut host = watch();
             assert!(mounted(&host, "watch").is_some());

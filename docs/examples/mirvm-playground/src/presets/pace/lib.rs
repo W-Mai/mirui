@@ -98,7 +98,12 @@ pub fn watch(p: model!(Pace)) -> Entity {
                 None => {
                 }
             }
-        } on SizeChanged { measured.set(Some(event.new.width < WATCH_WIDTH || event.new.height < WATCH_HEIGHT)); }
+        } on SizeChanged {
+            let compact = event.new.width < WATCH_WIDTH || event.new.height < WATCH_HEIGHT;
+            if measured.get() != Some(compact) {
+                measured.set(Some(compact));
+            }
+        }
     }
 }
 
