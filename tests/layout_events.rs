@@ -89,6 +89,36 @@ fn size_delivery_can_mount_another_observed_node_in_the_same_layout_settle() {
 }
 
 #[test]
+fn newly_mounted_bindings_publish_their_final_size_before_the_first_paint() {
+    let mut app = App::headless(100, 100);
+    let root = app.spawn_root().id();
+    let measured = Signal::new(false);
+    let mount = measured.clone();
+    let sizes = app
+        .add_model(Sizes {
+            width: Fixed::ZERO,
+            calls: [0; 5],
+            initial: [0; 5],
+        })
+        .finish();
+    let report = sizes.clone();
+    app.compose(root, |cx| {
+        ui! {
+            Column (frame: Dimension::FULL) {
+                walk ${ 0..usize::from(measured.get()) } with _index {
+                    Column (container: true, width: 80, height: 40) {
+                        View (width: @width { width / 2 }, height: 20) on SizeChanged(record_size::callback(report.clone(), 0_usize))
+                    }
+                }
+            } on SizeChanged { mount.set(true); }
+        }
+    });
+    let viewport = Viewport::new(100, 100, Fixed::ONE);
+    mirui::ui::render_system::try_update_layout(&mut app.world, root, &viewport).unwrap();
+    assert_eq!(sizes.width(), Fixed::from_int(40));
+}
+
+#[test]
 fn all_callback_forms_settle_model_properties_without_business_capacity_or_hit_targets() {
     let mut app = App::builder(FramebufSurface::headless(240, 300))
         .with_config(AppConfig::default().with_event_capacity(EventCapacity::new()))

@@ -878,6 +878,22 @@ pub(super) fn reset_paint_preparation(world: &World) {
     }
 }
 
+const MAX_LAYOUT_BINDING_UPDATES: usize = 32;
+
+fn layout_update_budget(world: &World) -> usize {
+    if ViewRegistry::has_layout_updates(world) {
+        return MAX_LAYOUT_BINDING_UPDATES;
+    }
+    let binding_count = world
+        .storage::<ui::layout_binding::LayoutBinding>()
+        .map_or(0, |storage| storage.len())
+        + crate::input::event::runtime::size_observer_count(world)
+        + ui::view::ViewRegistry::prepared_layout_count(world);
+    binding_count
+        .saturating_add(1)
+        .min(MAX_LAYOUT_BINDING_UPDATES)
+}
+
 pub(super) fn reconcile_layout_snapshot(
     world: &mut World,
     root: Entity,
@@ -885,23 +901,10 @@ pub(super) fn reconcile_layout_snapshot(
     logical_h: u16,
     reuse_visual_layout: bool,
 ) -> Result<Option<Box<LayoutSnapshot>>, TextLayoutFailure> {
-    const MAX_LAYOUT_BINDING_UPDATES: usize = 32;
-    let binding_count = world
-        .storage::<ui::layout_binding::LayoutBinding>()
-        .map_or(0, |storage| storage.len())
-        + crate::input::event::runtime::size_observer_count(world)
-        + ui::view::ViewRegistry::prepared_layout_count(world);
-    let update_budget = if ViewRegistry::has_layout_updates(world) {
-        MAX_LAYOUT_BINDING_UPDATES
-    } else {
-        binding_count
-            .saturating_add(1)
-            .min(MAX_LAYOUT_BINDING_UPDATES)
-    };
-    let pass_count = update_budget.saturating_add(1);
+    let mut update_budget = layout_update_budget(world);
     let mut prepared_revision = None;
 
-    for pass in 0..pass_count {
+    for pass in 0..=MAX_LAYOUT_BINDING_UPDATES {
         let layout_unchanged = if pass == 0 {
             reuse_visual_layout && !crate::input::event::hit_test::geometry_changes(world).0
         } else {
@@ -946,6 +949,11 @@ pub(super) fn reconcile_layout_snapshot(
         );
         if participated == ui::property::PropertyChange::Layout {
             prepared_revision = None;
+        }
+        // A size callback can mount a subtree with its own layout bindings.
+        // Recount only at the old limit. The cap applies to the whole frame.
+        if pass == update_budget && pass < MAX_LAYOUT_BINDING_UPDATES {
+            update_budget = layout_update_budget(world);
         }
         let invoke = pass < update_budget;
         let sizes =
