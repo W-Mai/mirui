@@ -62,9 +62,21 @@ impl<'a, L: LiveLink + ?Sized> DeviceTx<'a, L> {
     }
 
     pub fn ack(&mut self, req_seq: u16, req_type: u8, status: StatusCode, arg: u32) {
+        self.ack_transfer(req_seq, req_type, Default::default(), status, arg)
+    }
+
+    pub(super) fn ack_transfer(
+        &mut self,
+        req_seq: u16,
+        req_type: u8,
+        transfer: crate::wire::TransferId,
+        status: StatusCode,
+        arg: u32,
+    ) {
         self.send(
             req_seq,
             &Ack {
+                transfer,
                 req_seq,
                 req_type,
                 status,

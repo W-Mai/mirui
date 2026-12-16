@@ -136,6 +136,16 @@ removes its temporary name and verifies the mapped bytes. Running modules
 and borrowed assets keep their own mappings until their last use. The
 device's boot selection stays unchanged.
 
+A successful `Hello` returns a nonzero session. Both clients use a fresh
+`TransferId` for each upload within that session. Low-level Rust senders can
+get one from `HostClient::next_transfer_id`. Include it in Begin, Chunk,
+Commit and Abort. An ACK confirms the contiguous prefix received, including
+bytes buffered by the storage driver. Only Commit publishes the stored bytes.
+Retry a lost commit reply with the same transfer, entry and appearance.
+The board can repeat its last result without mounting again. Packet sequences
+still identify individual requests. Preview indices and counts are 16-bit
+values. A missing index is an error.
+
 ## Check the connected device
 
 After `HostClient::hello`, check `Caps::NATIVE_MANIFEST` in the reply and

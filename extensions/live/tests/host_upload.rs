@@ -3,9 +3,9 @@
 use mirui_live::{
     host::{HostClient, HostError},
     wire::{
-        Ack, DEFAULT_MAX_CHUNK, LinkError, LiveLink, ModuleAbort, ModuleBegin, ModuleChunk,
-        ModuleCommit, ModuleStatus, StatusCode, WireMessage, decode_header, decode_message,
-        encode_message,
+        Ack, Caps, DEFAULT_MAX_CHUNK, Hello, LinkError, LiveLink, ModuleAbort, ModuleBegin,
+        ModuleChunk, ModuleCommit, ModuleStatus, PROTOCOL_VERSION, StatusCode, TransferId, Welcome,
+        WireMessage, decode_header, decode_message, encode_message,
     },
 };
 
@@ -36,13 +36,35 @@ impl LiveLink for UploadLink {
         let h = decode_header(frame).unwrap();
         self.sent.push(h.msg_id);
         let mut response = vec![0; 64];
+        let transfer = TransferId {
+            session: 17,
+            number: 1,
+        };
         let mut ack = Ack {
+            transfer,
             req_seq: h.seq,
             req_type: h.msg_id,
             status: StatusCode::Ok,
             arg: 0,
         };
         let len = match h.msg_id {
+            Hello::ID => encode_message(
+                h.seq,
+                &Welcome {
+                    session: 17,
+                    proto_version: PROTOCOL_VERSION,
+                    viewport_w: 128,
+                    viewport_h: 128,
+                    max_frame: 300,
+                    max_chunk: DEFAULT_MAX_CHUNK as u16,
+                    max_module_bytes: 65536,
+                    window_size: 1,
+                    caps: Caps::empty(),
+                    free_heap: 0,
+                    device_name: "test",
+                },
+                &mut response,
+            ),
             ModuleBegin::ID => encode_message(h.seq, &ack, &mut response),
             ModuleChunk::ID => {
                 let (_, chunk) = decode_message::<ModuleChunk>(frame).unwrap();
@@ -61,6 +83,7 @@ impl LiveLink for UploadLink {
             ModuleCommit::ID => encode_message(
                 h.seq,
                 &ModuleStatus {
+                    transfer,
                     ok: true,
                     load_ms: 0,
                     free_heap: 0,
@@ -81,6 +104,7 @@ impl LiveLink for UploadLink {
 #[test]
 fn a_later_chunk_can_be_requested_again_after_progress() {
     let mut client = HostClient::new(UploadLink::default());
+    client.hello(std::time::Duration::from_secs(1)).unwrap();
     client
         .upload_module("ui", &[0; DEFAULT_MAX_CHUNK + 1], 0, true, "")
         .unwrap();
@@ -96,6 +120,7 @@ fn stalled_or_forward_rewinds_abort_without_commit() {
             fault: Some(offset),
             ..Default::default()
         });
+        client.hello(std::time::Duration::from_secs(1)).unwrap();
         let result = client.upload_module("ui", &[0; 32], 0, true, "");
         assert!(matches!(
             result,

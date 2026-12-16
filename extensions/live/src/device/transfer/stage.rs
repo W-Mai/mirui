@@ -13,7 +13,7 @@ use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView};
 use mirvm::{Module, VmError, VmRuntime, mount};
 
 pub(super) struct ProbedPreview {
-    pub(super) preview_count: u8,
+    pub(super) preview_count: u16,
     pub(super) target: String,
     pub(super) theme: Option<String>,
     pub(super) locale: Option<String>,
@@ -25,8 +25,7 @@ pub(super) fn probe_module(
     bytes: &SharedBytes,
     preview_idx: usize,
 ) -> Result<ProbedPreview, String> {
-    let module = Module::from_mirx(bytes.clone())
-        .or_else(|_| Module::from_mrvm(bytes.clone()))
+    let module = Module::from_mirx_with(bytes.clone(), &runtime.limits)
         .map_err(|e| format!("invalid mirx: {e}"))?;
     runtime.check_native_imports(&module).map_err(|err| {
         // Leave space for four-byte characters in the 200-byte status message.
@@ -51,18 +50,16 @@ pub(super) fn probe_module(
         format!("{err}")
     })?;
     let meta = module.meta();
-    let preview_count = meta.previews.len() as u8;
-    if let Some(pv) = meta
-        .previews
-        .get(preview_idx)
-        .or_else(|| meta.previews.first())
-    {
+    let preview_count = u16::try_from(meta.previews.len()).map_err(|_| "too many previews")?;
+    if let Some(pv) = meta.previews.get(preview_idx) {
         Ok(ProbedPreview {
             preview_count,
             target: format!("{token}::{}", pv.fn_name),
             theme: pv.theme.clone(),
             locale: pv.locale.clone(),
         })
+    } else if preview_idx != 0 || preview_count != 0 {
+        Err(format!("unknown preview {preview_idx}"))
     } else if let Some(c) = meta.composes.first() {
         Ok(ProbedPreview {
             preview_count: 0,

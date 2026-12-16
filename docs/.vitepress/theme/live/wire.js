@@ -232,9 +232,10 @@ function readDiagnostic(r, maxLength) {
 
 const DEVICE_DECODERS = {
   [MSG.WELCOME]: (r) => {
-    if (!r.has(23)) return null;
+    if (!r.has(27)) return null;
     const msg = {
       type: 'welcome',
+      session: r.u32(),
       proto_version: r.u8(),
       w: r.u16(),
       h: r.u16(),
@@ -246,7 +247,7 @@ const DEVICE_DECODERS = {
       free_heap: r.u32(),
       device_name: r.strU8(),
     };
-    if (msg.device_name === null) return null;
+    if (msg.device_name === null || r.pos !== r.bytes.length) return null;
     msg.device_name ||= 'mirui-device';
     return msg;
   },
@@ -270,21 +271,32 @@ const DEVICE_DECODERS = {
     reloads: r.u16(),
     xray_on: Boolean(r.bool()),
   }),
-  [MSG.ACK]: (r) => ({
-    type: 'ack',
-    req_seq: r.u16(),
-    req_type: r.u8(),
-    status: r.u8(),
-    arg: r.u32(),
-  }),
-  [MSG.MODULE_STATUS]: (r) => ({
-    type: 'module_status',
-    ok: Boolean(r.bool()),
-    load_ms: r.u16(),
-    free_heap: r.u32(),
-    preview_count: r.u8(),
-    msg: r.strU8() || '',
-  }),
+  [MSG.ACK]: (r, seq) => {
+    if (r.bytes.length - r.pos !== 16) return null;
+    const ack = {
+      type: 'ack',
+      session: r.u32(),
+      transfer: r.u32(),
+      req_seq: r.u16(),
+      req_type: r.u8(),
+      status: r.u8(),
+      arg: r.u32(),
+    };
+    return ack.req_seq === seq ? ack : null;
+  },
+  [MSG.MODULE_STATUS]: (r) => {
+    if (!r.has(18)) return null;
+    const session = r.u32();
+    const transfer = r.u32();
+    const ok = r.u8();
+    if (ok > 1) return null;
+    const load_ms = r.u16();
+    const free_heap = r.u32();
+    const preview_count = r.u16();
+    const msg = readDiagnostic(r, 200);
+    if (msg === null) return null;
+    return { type: 'module_status', session, transfer, ok: !!ok, load_ms, free_heap, preview_count, msg };
+  },
   [MSG.RENDER_STATUS]: (r) => {
     const error = readDiagnostic(r, 255);
     return error === null ? null : { type: 'render_status', error: error || null };

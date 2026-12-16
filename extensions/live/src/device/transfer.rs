@@ -28,8 +28,46 @@ use super::mirror::MirrorService;
 use super::{LiveLimits, LivePollReport};
 use crate::wire::{
     FrameHeader, LiveLink, ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus,
-    SelectPreview, StatusCode, WireMessage, WireReader,
+    SelectPreview, StatusCode, TransferId, WireMessage, WireReader,
 };
+
+/// Only the last request and its small answer are retained. Replaying a
+/// commit can never re-run application code, even if its reply was lost.
+struct Receipt {
+    preview: u16,
+    dark: bool,
+    theme: String,
+    result: Result<(String, u16), String>,
+}
+
+impl Receipt {
+    fn matches(&self, msg: ModuleCommit<'_>) -> bool {
+        self.preview == msg.preview_idx && self.dark == msg.dark && self.theme == msg.theme
+    }
+
+    fn send<L: LiveLink>(
+        &self,
+        tx: &mut DeviceTx<'_, L>,
+        seq: u16,
+        transfer: TransferId,
+        free_heap: u32,
+    ) {
+        match &self.result {
+            Ok((target, count)) => tx.send(
+                seq,
+                &ModuleStatus {
+                    transfer,
+                    ok: true,
+                    load_ms: 0,
+                    free_heap,
+                    preview_count: *count,
+                    msg: target,
+                },
+            ),
+            Err(err) => send_err(tx, seq, transfer, free_heap, err),
+        }
+    }
+}
 
 pub(crate) struct TransferService {
     default_token: String,
@@ -37,6 +75,9 @@ pub(crate) struct TransferService {
     pending_mirx: Rc<RefCell<Option<SharedBytes>>>,
     sync_outcome: Rc<RefCell<Option<Result<ModuleId, String>>>>,
     rx: RxTransfer,
+    transfer: TransferId,
+    chunk_limit: u16,
+    receipt: Option<Receipt>,
     active_token: String,
     active_module_id: Option<ModuleId>,
     active_target: Option<String>,
@@ -54,6 +95,9 @@ impl TransferService {
             pending_mirx: Rc::new(RefCell::new(None)),
             sync_outcome: Rc::new(RefCell::new(None)),
             rx: RxTransfer::new(),
+            transfer: TransferId::default(),
+            chunk_limit: 0,
+            receipt: None,
             active_token: String::from("playground"),
             active_module_id: None,
             active_target: None,
@@ -131,6 +175,33 @@ impl TransferService {
                     }
                 }),
         );
+    }
+
+    pub(super) fn new_session(&mut self, session: u32, max_chunk: u16) {
+        self.abort_upload();
+        self.transfer = TransferId { session, number: 0 };
+        self.chunk_limit = max_chunk;
+        self.receipt = None;
+    }
+
+    pub(super) fn admit(
+        &mut self,
+        msg: ModuleBegin<'_>,
+        limits: &LiveLimits,
+    ) -> Result<(), StatusCode> {
+        let id = msg.transfer;
+        if id.session == 0
+            || id.session != self.transfer.session
+            || id.number <= self.transfer.number
+        {
+            return Err(StatusCode::OutOfOrder);
+        }
+        if msg.total_len == 0 || msg.total_len as usize > limits.max_module_bytes {
+            return Err(StatusCode::TooLarge);
+        }
+        self.transfer = id;
+        self.receipt = None;
+        Ok(())
     }
 
     pub(super) fn begin(
@@ -276,48 +347,97 @@ impl TransferService {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
             ModuleChunk::ID => {
-                if let Some(msg) = ModuleChunk::decode_body(&mut r) {
-                    let (status, arg) =
-                        match self.rx.write_chunk(msg.offset as usize, msg.data, now_ms) {
-                            Ok(received) => (StatusCode::Ok, received as u32),
-                            Err(code) => (code, self.rx.received() as u32),
-                        };
-                    tx.ack(hdr.seq, ModuleChunk::ID, status, arg);
-                }
+                let Some(msg) = ModuleChunk::decode_body(&mut r) else {
+                    tx.ack(hdr.seq, ModuleChunk::ID, StatusCode::InvalidPayload, 0);
+                    return true;
+                };
+                let (status, offset) = if msg.transfer != self.transfer || !self.rx.is_active() {
+                    (StatusCode::NotFound, 0)
+                } else if msg.data.len() > usize::from(self.chunk_limit) {
+                    (StatusCode::TooLarge, self.rx.received())
+                } else {
+                    match self.rx.write_chunk(msg.offset as usize, msg.data, now_ms) {
+                        Ok(n) => (StatusCode::Ok, n),
+                        Err(e) => (e, self.rx.received()),
+                    }
+                };
+                tx.ack_transfer(
+                    hdr.seq,
+                    ModuleChunk::ID,
+                    msg.transfer,
+                    status,
+                    offset as u32,
+                );
                 true
             }
             ModuleAbort::ID => {
-                self.abort_upload();
-                tx.ack(hdr.seq, ModuleAbort::ID, StatusCode::Ok, 0);
+                let Some(msg) =
+                    ModuleAbort::decode_body(&mut r).filter(|_| r.remaining().is_empty())
+                else {
+                    tx.ack(hdr.seq, ModuleAbort::ID, StatusCode::InvalidPayload, 0);
+                    return true;
+                };
+                let status = if msg.transfer == self.transfer && self.rx.is_active() {
+                    self.abort_upload();
+                    StatusCode::Ok
+                } else {
+                    StatusCode::NotFound
+                };
+                tx.ack_transfer(hdr.seq, ModuleAbort::ID, msg.transfer, status, 0);
                 true
             }
             ModuleCommit::ID => {
-                if let Some(msg) = ModuleCommit::decode_body(&mut r) {
-                    self.commit(
-                        app,
-                        tx,
-                        hdr.seq,
-                        msg.preview_idx as usize,
-                        msg.dark,
-                        msg.theme,
-                        free_heap.unwrap_or(0) as u32,
-                        appearance,
-                        mirror,
-                        report,
-                    );
+                let free = free_heap.unwrap_or(0) as u32;
+                let Some(msg) =
+                    ModuleCommit::decode_body(&mut r).filter(|_| r.remaining().is_empty())
+                else {
+                    send_err(tx, hdr.seq, TransferId::default(), free, "invalid commit");
+                    return true;
+                };
+                let id = msg.transfer;
+                if id.session == 0 || id.number == 0 || id != self.transfer {
+                    send_err(tx, hdr.seq, id, free, "stale upload");
+                } else if let Some(receipt) = &self.receipt {
+                    if receipt.matches(msg) {
+                        receipt.send(tx, hdr.seq, id, free);
+                    } else {
+                        send_err(tx, hdr.seq, id, free, "conflicting commit");
+                    }
+                } else if self.rx.is_active() {
+                    let result = self.commit(app, msg, appearance, mirror, report);
+                    if result.is_err() {
+                        self.abort_upload();
+                    }
+                    let receipt = Receipt {
+                        preview: msg.preview_idx,
+                        dark: msg.dark,
+                        theme: String::from(msg.theme),
+                        result,
+                    };
+                    receipt.send(tx, hdr.seq, id, free);
+                    self.receipt = Some(receipt);
+                } else {
+                    send_err(tx, hdr.seq, id, free, "no active upload");
                 }
                 true
             }
             SelectPreview::ID => {
-                if let Some(msg) = SelectPreview::decode_body(&mut r) {
-                    let ok = self.select_preview(app, usize::from(msg.index), appearance, report);
-                    let st = if ok {
-                        StatusCode::Ok
-                    } else {
-                        StatusCode::NotFound
-                    };
-                    tx.ack(hdr.seq, SelectPreview::ID, st, u32::from(msg.index));
-                }
+                let Some(msg) =
+                    SelectPreview::decode_body(&mut r).filter(|_| r.remaining().is_empty())
+                else {
+                    tx.ack(hdr.seq, SelectPreview::ID, StatusCode::InvalidPayload, 0);
+                    return true;
+                };
+                let status = if msg.session == 0 || msg.session != self.transfer.session {
+                    StatusCode::OutOfOrder
+                } else if self.rx.is_active() {
+                    StatusCode::Busy
+                } else if self.select_preview(app, usize::from(msg.index), appearance, report) {
+                    StatusCode::Ok
+                } else {
+                    StatusCode::NotFound
+                };
+                tx.ack(hdr.seq, SelectPreview::ID, status, u32::from(msg.index));
                 true
             }
             _ => false,
@@ -353,45 +473,29 @@ impl TransferService {
         true
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn commit<B: Surface, F: RendererFactory<B>, L: LiveLink>(
+    fn commit<B: Surface, F: RendererFactory<B>>(
         &mut self,
         app: &mut App<B, F>,
-        tx: &mut DeviceTx<'_, L>,
-        seq: u16,
-        preview_idx: usize,
-        dark: bool,
-        theme_name: &str,
-        free_heap: u32,
+        msg: ModuleCommit<'_>,
         appearance: &mut AppearanceService,
         mirror: &mut MirrorService,
         report: &mut LivePollReport,
-    ) {
-        let (token, package) = match self.rx.verify_and_take() {
-            Ok(v) => v,
-            Err(code) => {
-                return send_err(
-                    tx,
-                    seq,
-                    free_heap,
-                    &format!("transfer verify failed ({code:?})"),
-                );
-            }
-        };
-
+    ) -> Result<(String, u16), String> {
+        let (token, package) = self
+            .rx
+            .verify_and_take()
+            .map_err(|e| format!("transfer verify failed ({e:?})"))?;
         if self.parked.is_some() {
             // Retain the slot for rollback if the probe or initial mount rejects it.
             self.current_mirx = Some(package.clone());
         }
-        let Some(runtime) = app.world.resource::<VmRuntime>() else {
-            return send_err(tx, seq, free_heap, "VM runtime is unavailable");
-        };
-        let probed = match probe_module(runtime, &token, &package, preview_idx) {
-            Ok(p) => p,
-            Err(msg) => return send_err(tx, seq, free_heap, &msg),
-        };
+        let runtime = app
+            .world
+            .resource::<VmRuntime>()
+            .ok_or("VM runtime is unavailable")?;
+        let probed = probe_module(runtime, &token, &package, usize::from(msg.preview_idx))?;
         appearance.clear_overrides();
-        appearance.apply_theme(app, dark, theme_name);
+        appearance.apply_theme(app, msg.dark, msg.theme);
         appearance.apply_preview_metadata(app, probed.theme.as_deref(), probed.locale.as_deref());
 
         let first_mount = self.active_module_id.is_none() || self.active_token != token;
@@ -417,18 +521,9 @@ impl TransferService {
                 self.finish_mount(app, &token, mid, mirror, report);
                 self.active_token = token;
 
-                tx.send(
-                    seq,
-                    &ModuleStatus {
-                        ok: true,
-                        load_ms: 0,
-                        free_heap,
-                        preview_count: probed.preview_count,
-                        msg: &probed.target,
-                    },
-                );
+                Ok((probed.target, probed.preview_count))
             }
-            Err(err) => send_err(tx, seq, free_heap, &err),
+            Err(err) => Err(err),
         }
     }
 
@@ -511,10 +606,17 @@ impl TransferService {
     }
 }
 
-fn send_err<L: LiveLink>(tx: &mut DeviceTx<'_, L>, seq: u16, free_heap: u32, msg: &str) {
+fn send_err<L: LiveLink>(
+    tx: &mut DeviceTx<'_, L>,
+    seq: u16,
+    transfer: TransferId,
+    free_heap: u32,
+    msg: &str,
+) {
     tx.send(
         seq,
         &ModuleStatus {
+            transfer,
             ok: false,
             load_ms: 0,
             free_heap,
@@ -537,6 +639,10 @@ mod tests {
         let mut service = TransferService::new();
         let source = (0..len).map(|i| (i % 251) as u8).collect::<Vec<_>>();
         let msg = ModuleBegin {
+            transfer: TransferId {
+                session: 1,
+                number: 1,
+            },
             total_len: len as u32,
             crc32: crc32(&source),
             token: "watch",

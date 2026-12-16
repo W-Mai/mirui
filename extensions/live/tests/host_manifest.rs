@@ -110,6 +110,7 @@ impl LiveLink for Link {
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), LinkError<()>> {
         if let Some((seq, _)) = decode_message::<Hello>(frame) {
             let welcome = Welcome {
+                session: 1,
                 proto_version: PROTOCOL_VERSION,
                 viewport_w: 32,
                 viewport_h: 32,
@@ -146,6 +147,7 @@ impl LiveLink for Link {
                 self.emit(
                     seq,
                     Ack {
+                        transfer: Default::default(),
                         req_seq: seq,
                         req_type: QueryCaps::ID,
                         status: StatusCode::Busy,

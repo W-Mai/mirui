@@ -1,5 +1,6 @@
 //! Session, handshake, acknowledgment, playback, telemetry, and log messages.
 
+use super::TransferId;
 use super::io::{WireMessage, WireReader, WireWriter};
 use super::types::{Caps, StatusCode};
 
@@ -27,6 +28,24 @@ impl WireMessage<'_> for Hello {
             max_frame: r.u16()?,
             window_size: r.u8()?,
         })
+    }
+}
+
+impl Hello {
+    /// Decode only a complete, compatible handshake before switching ports.
+    pub fn accepts(frame: &[u8]) -> bool {
+        let Some(hdr) = super::io::decode_header(frame).filter(|h| h.msg_id == Self::ID) else {
+            return false;
+        };
+        let mut r = WireReader::new(hdr.body);
+        Self::decode_body(&mut r)
+            .is_some_and(|hello| r.remaining().is_empty() && hello.compatible())
+    }
+
+    pub(crate) fn compatible(self) -> bool {
+        self.proto_version == super::PROTOCOL_VERSION
+            && self.max_frame >= 64
+            && self.window_size != 0
     }
 }
 
@@ -73,6 +92,7 @@ impl WireMessage<'_> for SetPlayback {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Welcome<'a> {
+    pub session: u32,
     pub proto_version: u8,
     pub viewport_w: u16,
     pub viewport_h: u16,
@@ -89,6 +109,7 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
     const ID: u8 = 0x81;
 
     fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        w.u32(self.session)?;
         w.u8(self.proto_version)?;
         w.u16(self.viewport_w)?;
         w.u16(self.viewport_h)?;
@@ -103,6 +124,7 @@ impl<'a> WireMessage<'a> for Welcome<'a> {
 
     fn decode_body(r: &mut WireReader<'a>) -> Option<Self> {
         Some(Self {
+            session: r.u32()?,
             proto_version: r.u8()?,
             viewport_w: r.u16()?,
             viewport_h: r.u16()?,
@@ -156,6 +178,8 @@ impl WireMessage<'_> for Pong {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ack {
+    /// The addressed transfer, or zero for a non-upload command.
+    pub transfer: TransferId,
     pub req_seq: u16,
     pub req_type: u8,
     pub status: StatusCode,
@@ -166,6 +190,7 @@ impl WireMessage<'_> for Ack {
     const ID: u8 = 0x83;
 
     fn encode_body(&self, w: &mut WireWriter<'_>) -> Option<()> {
+        self.transfer.encode(w)?;
         w.u16(self.req_seq)?;
         w.u8(self.req_type)?;
         w.u8(self.status as u8)?;
@@ -174,6 +199,7 @@ impl WireMessage<'_> for Ack {
 
     fn decode_body(r: &mut WireReader<'_>) -> Option<Self> {
         Some(Self {
+            transfer: TransferId::decode(r)?,
             req_seq: r.u16()?,
             req_type: r.u8()?,
             status: StatusCode::from_u8(r.u8()?),

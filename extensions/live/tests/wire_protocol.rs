@@ -105,6 +105,10 @@ fn all_domain_wire_messages_roundtrip() {
     assert_roundtrip(
         3,
         ModuleBegin {
+            transfer: mirui_live::wire::TransferId {
+                session: 15,
+                number: 2,
+            },
             total_len: 4096,
             crc32: 0xDEAD_BEEF,
             token: "playground",
@@ -114,6 +118,10 @@ fn all_domain_wire_messages_roundtrip() {
     assert_roundtrip(
         4,
         ModuleChunk {
+            transfer: mirui_live::wire::TransferId {
+                session: 15,
+                number: 2,
+            },
             offset: 224,
             data: &[1, 2, 3, 4],
         },
@@ -122,14 +130,34 @@ fn all_domain_wire_messages_roundtrip() {
     assert_roundtrip(
         5,
         ModuleCommit {
+            transfer: mirui_live::wire::TransferId {
+                session: 15,
+                number: 2,
+            },
             preview_idx: 2,
             dark: true,
             theme: "studio",
         },
         &mut buf,
     );
-    assert_roundtrip(6, ModuleAbort, &mut buf);
-    assert_roundtrip(7, SelectPreview { index: 1 }, &mut buf);
+    assert_roundtrip(
+        6,
+        ModuleAbort {
+            transfer: mirui_live::wire::TransferId {
+                session: 15,
+                number: 2,
+            },
+        },
+        &mut buf,
+    );
+    assert_roundtrip(
+        7,
+        SelectPreview {
+            session: 15,
+            index: 300,
+        },
+        &mut buf,
+    );
     assert_roundtrip(
         8,
         SetTheme {
@@ -202,6 +230,7 @@ fn all_domain_wire_messages_roundtrip() {
     assert_roundtrip(
         18,
         Welcome {
+            session: 15,
             proto_version: PROTOCOL_VERSION,
             viewport_w: 128,
             viewport_h: 128,
@@ -233,6 +262,7 @@ fn all_domain_wire_messages_roundtrip() {
     assert_roundtrip(
         20,
         Ack {
+            transfer: Default::default(),
             req_seq: 7,
             req_type: ModuleChunk::ID,
             status: StatusCode::Ok,
@@ -243,6 +273,10 @@ fn all_domain_wire_messages_roundtrip() {
     assert_roundtrip(
         21,
         ModuleStatus {
+            transfer: mirui_live::wire::TransferId {
+                session: 15,
+                number: 2,
+            },
             ok: true,
             load_ms: 14,
             free_heap: 64_000,
@@ -725,13 +759,28 @@ fn rejected_queries_and_successful_reloads_retire_pending_layouts() {
             mtu: 244,
         }));
         let seq = host.query_layout().unwrap();
+        let commit_seq = host
+            .send(&ModuleCommit {
+                transfer: mirui_live::wire::TransferId {
+                    session: 15,
+                    number: 2,
+                },
+                preview_idx: 0,
+                dark: false,
+                theme: "",
+            })
+            .unwrap();
         let link = host.link_mut();
         link.inner_mut().queue.clear();
         let mut buf = [0; 64];
         let n = if reload {
             encode_message(
-                22,
+                commit_seq,
                 &ModuleStatus {
+                    transfer: mirui_live::wire::TransferId {
+                        session: 15,
+                        number: 2,
+                    },
                     ok: true,
                     load_ms: 0,
                     free_heap: 0,
@@ -744,6 +793,7 @@ fn rejected_queries_and_successful_reloads_retire_pending_layouts() {
             encode_message(
                 seq,
                 &Ack {
+                    transfer: Default::default(),
                     req_seq: seq,
                     req_type: QueryLayout::ID,
                     status: StatusCode::Busy,

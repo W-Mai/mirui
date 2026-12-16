@@ -26,6 +26,7 @@ function device(fault = '') {
         client.feedBytes(encodeCobsCrc16(encodeFrame(type, seq, fn)));
       }
       const welcome = (seq, name) => emit(MSG.WELCOME, seq, (w) => {
+        w.u32(17);
         w.u8(PROTOCOL_VERSION);
         w.u16(240);
         w.u16(240);
@@ -52,6 +53,8 @@ function device(fault = '') {
       if (fault === 'silent' || (fault === 'lost' && requests.length === 1)) return;
       if (fault === 'unsupported' || (fault === 'busy' && requests.length === 1)) {
         emit(MSG.ACK, seq, (w) => {
+          w.u32(0);
+          w.u32(0);
           w.u16(seq);
           w.u8(MSG.QUERY_CAPS);
           w.u8(fault === 'busy' ? STATUS.BUSY : STATUS.UNSUPPORTED);

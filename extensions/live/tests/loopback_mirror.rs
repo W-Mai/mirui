@@ -420,12 +420,16 @@ fn a_new_hello_discards_only_the_incomplete_upload() {
     device.attach(&mut app);
     let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
 
+    connect(&mut host, &mut device, &mut app);
+    let transfer = host.next_transfer_id().unwrap();
     let begin = ModuleBegin {
+        transfer,
         total_len: 8,
         crc32: 0,
         token: "playground",
     };
     let chunk = ModuleChunk {
+        transfer,
         offset: 0,
         data: &[1, 2, 3, 4],
     };
@@ -446,12 +450,14 @@ fn a_new_hello_discards_only_the_incomplete_upload() {
     .unwrap();
     let stale = host.send(&ModuleChunk { offset: 4, ..chunk }).unwrap();
     assert!(!device.poll(&mut app, 11).transfer_active);
-    assert_eq!(
-        host.wait_ack(stale, ModuleChunk::ID, timeout).unwrap(),
-        (StatusCode::NotFound, 0)
+    host.poll().unwrap();
+    assert!(
+        host.wait_ack(stale, ModuleChunk::ID, Duration::ZERO)
+            .is_err()
     );
-    host.send(&begin).unwrap();
-    let retry = host.send(&chunk).unwrap();
+    let transfer = host.next_transfer_id().unwrap();
+    host.send(&ModuleBegin { transfer, ..begin }).unwrap();
+    let retry = host.send(&ModuleChunk { transfer, ..chunk }).unwrap();
     assert!(device.poll(&mut app, 12).transfer_active);
     assert_eq!(
         host.wait_ack(retry, ModuleChunk::ID, timeout).unwrap(),
@@ -479,8 +485,10 @@ fn transfer_watchdog_aborts_stalled_upload_and_recovers() {
     ))
     .with_poll_sleep(Duration::ZERO);
 
+    connect(&mut host, &mut device, &mut app);
     // Send a ModuleBegin via generic `HostClient::send()` with no chunks following.
     host.send(&ModuleBegin {
+        transfer: host.next_transfer_id().unwrap(),
         total_len: 1024,
         crc32: 0x1234_5678,
         token: "playground",
@@ -517,6 +525,135 @@ fn omitted_call_preserves_splash_and_running_preview_until_retry() {
 
 type Link = CobsLink<PipeEnd, DEFAULT_MAX_ENCODED_FRAME>;
 
+fn connect(
+    host: &mut HostClient<Link>,
+    device: &mut LiveHost<Link>,
+    app: &mut App<mirui::surface::framebuf::FramebufSurface<mirui::app::HeadlessFlush>>,
+) {
+    host.send(&mirui_live::wire::Hello {
+        proto_version: mirui_live::wire::PROTOCOL_VERSION,
+        max_frame: 300,
+        window_size: 4,
+    })
+    .unwrap();
+    device.poll(app, 0);
+    host.poll().unwrap();
+    assert!(host.device_info().is_some());
+}
+
+#[test]
+fn stale_frames_and_replayed_receipts_never_replace_the_live_generation() {
+    use mirui_live::wire::{
+        Hello, ModuleAbort, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, StatusCode, TransferId,
+        WireMessage,
+    };
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    let mut device = LiveHost::new(Link::new(dev_pipe))
+        .with_module_storage(mirui::core::storage::MemoryStorage::new(), 0);
+    device.attach(&mut app);
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+    let bytes = compile_demo(SOURCE_V1);
+    connect(&mut host, &mut device, &mut app);
+    let first = host.next_transfer_id().unwrap();
+    transfer(&mut host, &mut device, &mut app, "counter", &bytes, false).unwrap();
+    let installed = device.active_module_id();
+    let commit = ModuleCommit {
+        transfer: first,
+        preview_idx: 0,
+        dark: false,
+        theme: "",
+    };
+    for (msg, ok) in [
+        (commit, true),
+        (
+            ModuleCommit {
+                preview_idx: 256,
+                ..commit
+            },
+            false,
+        ),
+        (commit, true),
+    ] {
+        host.send(&msg).unwrap();
+        device.poll(&mut app, 1);
+        let mut events = Vec::new();
+        host.drain_events(&mut events).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e,HostEvent::ModuleStatus{ok:answer,..} if *answer==ok))
+        );
+        assert_eq!(device.active_module_id(), installed);
+        assert_eq!(device.reloads(), 1);
+    }
+    connect(&mut host, &mut device, &mut app);
+    let current = host.next_transfer_id().unwrap();
+    let begin = ModuleBegin {
+        transfer: current,
+        total_len: 64,
+        crc32: 0,
+        token: "counter",
+    };
+    host.send(&begin).unwrap();
+    assert!(device.poll(&mut app, 2).transfer_active);
+    host.send(&ModuleAbort { transfer: first }).unwrap();
+    host.send(&ModuleChunk {
+        transfer: first,
+        offset: 0,
+        data: b"stale",
+    })
+    .unwrap();
+    host.send(&ModuleBegin {
+        transfer: TransferId {
+            number: 999,
+            ..first
+        },
+        ..begin
+    })
+    .unwrap();
+    host.send(&Hello {
+        proto_version: PROTOCOL_VERSION.wrapping_add(1),
+        max_frame: 300,
+        window_size: 1,
+    })
+    .unwrap();
+    assert!(device.poll(&mut app, 3).transfer_active);
+    host.send(&ModuleChunk {
+        transfer: current,
+        offset: 0,
+        data: b"current",
+    })
+    .unwrap();
+    assert!(device.poll(&mut app, 4).transfer_active);
+    host.send(&ModuleAbort { transfer: current }).unwrap();
+    assert!(!device.poll(&mut app, 5).transfer_active);
+    connect(&mut host, &mut device, &mut app);
+    let current = host.next_transfer_id().unwrap();
+    host.send(&ModuleBegin {
+        transfer: current,
+        ..begin
+    })
+    .unwrap();
+    let seq = host
+        .send(&ModuleChunk {
+            transfer: current,
+            offset: 0,
+            data: b"new",
+        })
+        .unwrap();
+    device.poll(&mut app, 6);
+    assert_eq!(
+        host.wait_ack(seq, ModuleChunk::ID, Duration::from_secs(1))
+            .unwrap(),
+        (StatusCode::Ok, 3)
+    );
+    assert_eq!(device.active_module_id(), installed);
+    assert_eq!(device.reloads(), 1);
+}
+
 fn transfer(
     host: &mut HostClient<Link>,
     device: &mut LiveHost<Link>,
@@ -526,22 +663,29 @@ fn transfer(
     dark: bool,
 ) -> Result<(), String> {
     use mirui_live::wire::{ModuleChunk, ModuleCommit, crc32};
+    if host.device_info().is_none() {
+        connect(host, device, app);
+    }
+    let transfer = host.next_transfer_id().unwrap();
     host.send(&ModuleBegin {
+        transfer,
         total_len: bytes.len() as u32,
         crc32: crc32(bytes),
         token,
     })
     .unwrap();
     assert!(device.poll(app, 0).transfer_active);
-    for (i, data) in bytes.chunks(256).enumerate() {
+    for (i, data) in bytes.chunks(224).enumerate() {
         host.send(&ModuleChunk {
-            offset: (i * 256) as u32,
+            transfer,
+            offset: (i * 224) as u32,
             data,
         })
         .unwrap();
         device.poll(app, 0);
     }
     host.send(&ModuleCommit {
+        transfer,
         preview_idx: 0,
         dark,
         theme: "",
@@ -840,7 +984,10 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
         };
         free.set(LiveLimits::mcu_256k().min_free_heap_reserve);
         now += 20_000_000;
+        host.poll().unwrap();
+        let transfer = host.next_transfer_id().unwrap();
         let begin = ModuleBegin {
+            transfer,
             total_len: bytes.len() as u32,
             crc32: crc32(bytes) ^ u32::from(scenario == "crc"),
             token: "playground",
@@ -857,7 +1004,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
         assert!(device.active_module_id().is_none());
         match scenario {
             "abort" => {
-                host.send(&ModuleAbort).unwrap();
+                host.send(&ModuleAbort { transfer }).unwrap();
             }
             "timeout" => {
                 now += 3_000_000_000;
@@ -873,6 +1020,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
             _ => {
                 for (i, data) in bytes.chunks(224).enumerate() {
                     host.send(&ModuleChunk {
+                        transfer,
                         offset: (i * 224) as u32,
                         data,
                     })
@@ -880,6 +1028,7 @@ fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
                     assert!(preview.tick(&mut device, now).transfer_active);
                 }
                 host.send(&ModuleCommit {
+                    transfer,
                     preview_idx: 0,
                     dark: false,
                     theme: "",

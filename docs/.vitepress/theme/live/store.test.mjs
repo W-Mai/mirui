@@ -183,7 +183,8 @@ test('the write queue checks the current session before ModuleBegin and every ch
       const msg = frame[0];
       sent.push(msg);
       if (msg === MSG.MODULE_BEGIN) {
-        client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.ACK, 0, (w) => {
+        client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.ACK, frame[1] | frame[2] << 8, (w) => {
+          w.bytes(frame.subarray(3, 11));
           w.u16(frame[1] | frame[2] << 8);
           w.u8(msg);
           w.u8(0);
@@ -193,6 +194,7 @@ test('the write queue checks the current session before ModuleBegin and every ch
       }
     }),
   }, () => {});
+  client.welcome = { session: 1, max_module_bytes: 2048 };
   const opts = { valid: () => allow };
   const blocked = client.uploadModule(Uint8Array.of(1), { ...opts, beforeBegin: () => false });
   const first = client.uploadModule(Uint8Array.of(2), opts);

@@ -11,10 +11,10 @@ use super::events::{DeviceInfo, EventInbox, HostEvent};
 use super::uploader;
 use crate::wire::{
     DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, FrameHeader, Hello, LinkError, LiveLink, Log,
-    ModuleAbort, PROTOCOL_VERSION, Ping, Pointer, PointerEventKind, QueryLayout, QueryModels,
-    RenderStatus, ResetColorTokens, SelectPreview, SetColorToken, SetLocale, SetModelField,
-    SetPlayback, SetTheme, SetXray, StatusCode, Welcome, WireMessage, WireVal, XrayFrame,
-    XrayState, decode_header, encode_message,
+    ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, Ping, Pointer,
+    PointerEventKind, QueryLayout, QueryModels, RenderStatus, ResetColorTokens, SelectPreview,
+    SetColorToken, SetLocale, SetModelField, SetPlayback, SetTheme, SetXray, StatusCode,
+    TransferId, Welcome, WireMessage, WireVal, XrayFrame, XrayState, decode_header, encode_message,
 };
 
 /// Error returned by [`HostClient`] operations.
@@ -55,6 +55,7 @@ impl<E> From<LinkError<E>> for HostError<E> {
 pub struct HostClient<L> {
     link: L,
     next_seq: u16,
+    transfer: TransferId,
     negotiated_chunk: usize,
     negotiated_window: usize,
     device_info: Option<DeviceInfo>,
@@ -71,6 +72,7 @@ impl<L: LiveLink> HostClient<L> {
         Self {
             link,
             next_seq: 1,
+            transfer: TransferId::default(),
             negotiated_chunk: DEFAULT_MAX_CHUNK,
             negotiated_window: 1,
             device_info: None,
@@ -139,10 +141,24 @@ impl<L: LiveLink> HostClient<L> {
             self.negotiated_chunk = DEFAULT_MAX_CHUNK;
             self.negotiated_window = 1;
             self.inbox = EventInbox::new();
+            self.transfer = TransferId::default();
         }
         self.link.send_frame(&self.tx_buf[..n])?;
         if M::ID == Hello::ID {
             self.hello_seq = Some(seq);
+        } else if M::ID == ModuleBegin::ID
+            && let Some((_, begin)) = crate::wire::decode_message::<ModuleBegin>(&self.tx_buf[..n])
+        {
+            self.transfer = begin.transfer;
+            self.inbox.pending_commit = None;
+        } else if M::ID == ModuleCommit::ID
+            && let Some((_, commit)) =
+                crate::wire::decode_message::<ModuleCommit>(&self.tx_buf[..n])
+        {
+            self.inbox.pending_commit = Some((commit.transfer, seq));
+            self.inbox
+                .events
+                .retain(|e| !matches!(e, HostEvent::ModuleStatus { .. }));
         } else if M::ID == QueryLayout::ID {
             self.inbox.begin_layout(seq);
         }
@@ -183,6 +199,10 @@ impl<L: LiveLink> HostClient<L> {
                         self.negotiated_chunk =
                             usize::from(info.max_chunk).clamp(32, DEFAULT_MAX_CHUNK);
                         self.negotiated_window = usize::from(info.window_size).clamp(1, 16);
+                        self.transfer = TransferId {
+                            session: info.session,
+                            number: 0,
+                        };
                         self.device_info = Some(info);
                     }
                 }
@@ -213,10 +233,19 @@ impl<L: LiveLink> HostClient<L> {
     ) -> Result<(StatusCode, u32), HostError<L::Error>> {
         let deadline = Instant::now() + timeout;
         loop {
-            while let Some((rseq, rtype, status, arg)) = self.inbox.acks.pop_front() {
-                if rseq == expected_seq && rtype == expected_type {
-                    return Ok((status, arg));
-                }
+            let transfer = if matches!(
+                expected_type,
+                ModuleBegin::ID | ModuleChunk::ID | ModuleAbort::ID
+            ) {
+                self.transfer
+            } else {
+                TransferId::default()
+            };
+            if let Some(pos) = self.inbox.acks.iter().position(|a| {
+                a.req_seq == expected_seq && a.req_type == expected_type && a.transfer == transfer
+            }) {
+                let ack = self.inbox.acks.remove(pos).unwrap();
+                return Ok((ack.status, ack.arg));
             }
             if Instant::now() >= deadline {
                 return Err(HostError::Timeout(format!(
@@ -224,7 +253,7 @@ impl<L: LiveLink> HostClient<L> {
                 )));
             }
             self.poll()?;
-            if self.inbox.acks.is_empty() && !self.poll_sleep.is_zero() {
+            if !self.poll_sleep.is_zero() {
                 std::thread::sleep(self.poll_sleep);
             }
         }
@@ -247,6 +276,14 @@ impl<L: LiveLink> HostClient<L> {
             if let Some(HostEvent::Welcome(info)) =
                 self.take_event(|e| matches!(e, HostEvent::Welcome(_)))
             {
+                if info.session == 0 || info.proto_version != PROTOCOL_VERSION {
+                    self.device_info = None;
+                    self.hello_seq = None;
+                    return Err(HostError::Rejected {
+                        status: StatusCode::Unsupported,
+                        msg: "incompatible handshake".into(),
+                    });
+                }
                 return Ok(info);
             }
             if Instant::now() >= deadline {
@@ -259,11 +296,20 @@ impl<L: LiveLink> HostClient<L> {
         }
     }
 
+    /// Identity for the next manually streamed upload. Sending a Begin
+    /// advances the number. A new Hello starts a separate session.
+    pub fn next_transfer_id(&self) -> Option<TransferId> {
+        Some(TransferId {
+            session: self.device_info.as_ref()?.session,
+            number: self.transfer.number.checked_add(1)?,
+        })
+    }
+
     pub fn upload_module(
         &mut self,
         token: &str,
         bytes: &[u8],
-        preview_idx: u8,
+        preview_idx: u16,
         dark: bool,
         theme: &str,
     ) -> Result<HostEvent, HostError<L::Error>> {
@@ -275,11 +321,16 @@ impl<L: LiveLink> HostClient<L> {
     }
 
     pub fn abort_module(&mut self) -> Result<u16, HostError<L::Error>> {
-        self.send(&ModuleAbort)
+        self.send(&ModuleAbort {
+            transfer: self.transfer,
+        })
     }
 
-    pub fn select_preview(&mut self, index: u8) -> Result<u16, HostError<L::Error>> {
-        self.send(&SelectPreview { index })
+    pub fn select_preview(&mut self, index: u16) -> Result<u16, HostError<L::Error>> {
+        self.send(&SelectPreview {
+            session: self.transfer.session,
+            index,
+        })
     }
 
     pub fn set_theme(&mut self, dark: bool, theme: &str) -> Result<u16, HostError<L::Error>> {

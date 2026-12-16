@@ -65,8 +65,13 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
             queueMicrotask(() => client.feedBytes(out));
           };
 
+          if ([MSG.MODULE_BEGIN, MSG.MODULE_CHUNK, MSG.MODULE_COMMIT].includes(id)) {
+            assert.equal(r.u32(), 17);
+            assert.equal(r.u32(), 1);
+          }
           if (id === MSG.HELLO) {
             reply(MSG.WELCOME, seq, (w) => {
+              w.u32(17);
               w.u8(PROTOCOL_VERSION);
               w.u16(128);
               w.u16(128);
@@ -85,6 +90,8 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
             rxBuf = new Uint8Array(rxTotal);
             rxExpected = 0;
             reply(MSG.ACK, seq, (w) => {
+              w.u32(17);
+              w.u32(1);
               w.u16(seq);
               w.u8(MSG.MODULE_BEGIN);
               w.u8(STATUS.OK);
@@ -92,11 +99,13 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
             });
           } else if (id === MSG.MODULE_CHUNK) {
             const off = r.u32();
-            const chunk = frame.subarray(7);
+            const chunk = frame.subarray(r.pos);
             if (!injectedDropOnce && off === 64) {
               // Simulate a lost packet causing an OutOfOrder rewind at offset 64
               injectedDropOnce = true;
               reply(MSG.ACK, seq, (w) => {
+                w.u32(17);
+                w.u32(1);
                 w.u16(seq);
                 w.u8(MSG.MODULE_CHUNK);
                 w.u8(STATUS.OUT_OF_ORDER);
@@ -106,6 +115,8 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
             }
             if (off > rxExpected) {
               reply(MSG.ACK, seq, (w) => {
+                w.u32(17);
+                w.u32(1);
                 w.u16(seq);
                 w.u8(MSG.MODULE_CHUNK);
                 w.u8(STATUS.OUT_OF_ORDER);
@@ -116,6 +127,8 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
             rxBuf.set(chunk, off);
             if (off + chunk.length > rxExpected) rxExpected = off + chunk.length;
             reply(MSG.ACK, seq, (w) => {
+              w.u32(17);
+              w.u32(1);
               w.u16(seq);
               w.u8(MSG.MODULE_CHUNK);
               w.u8(STATUS.OK);
@@ -123,10 +136,12 @@ test('LiveWireClient performs Hello, sliding-window upload, layout reassembly, a
             });
           } else if (id === MSG.MODULE_COMMIT) {
             reply(MSG.MODULE_STATUS, seq, (w) => {
+              w.u32(17);
+              w.u32(1);
               w.bool(rxExpected === rxTotal);
               w.u16(12);
               w.u32(72000);
-              w.u8(1);
+              w.u16(1);
               w.strU8('playground::main', 200);
             });
           } else if (id === MSG.QUERY_LAYOUT) {
@@ -209,6 +224,8 @@ test('invalid or stalled chunk offsets abort without skipping bytes or committin
           if (id === MSG.MODULE_ABORT) return;
           if (id === MSG.MODULE_COMMIT || sent.length > 4) throw new Error('unexpected request');
           const response = encodeFrame(MSG.ACK, seq, w => {
+            w.u32(17);
+            w.u32(1);
             w.u16(seq);
             w.u8(id);
             w.u8(id === MSG.MODULE_BEGIN ? STATUS.OK : STATUS.OUT_OF_ORDER);
@@ -219,6 +236,7 @@ test('invalid or stalled chunk offsets abort without skipping bytes or committin
       },
     }, event => events.push(event));
 
+    client.welcome = { session: 17, max_module_bytes: 64 };
     assert.equal(await client.uploadModule(new Uint8Array(32)), null);
     assert.deepEqual(sent, [
       MSG.MODULE_BEGIN, MSG.MODULE_CHUNK, ...(offset === 0 ? [MSG.MODULE_CHUNK] : []), MSG.MODULE_ABORT,
@@ -324,20 +342,22 @@ test('layout timeouts stop after one retry and session changes cancel pending wo
   assert.equal(events.length, 1);
 });
 
-test('installing a module cancels the previous layout even before the next query', async () => {
+test('a stale success cannot retire a newer layout request', async () => {
   const { client, sent, events, page } = layoutFixture();
   const seq = await client.queryLayout();
   page(seq, 0, 2, [10]);
   client.feedBytes(encodeCobsCrc16(encodeFrame(MSG.MODULE_STATUS, 7, (w) => {
+    w.u32(17);
+    w.u32(1);
     w.bool(true);
     w.u16(1);
     w.u32(16384);
-    w.u8(1);
+    w.u16(1);
     w.strU8('ready');
   })));
   page(seq, 1, 2, [11]);
   await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.deepEqual(events.map((e) => e.type), ['module_status']);
+  assert.deepEqual(events.map((e) => e.type), ['layout_snapshot']);
   assert.equal(sent.length, 1);
   await client.close();
 });
@@ -358,6 +378,8 @@ test('a refusal to begin reports memory and size failures separately without a s
         const seq = reader.u16();
         sent.push(id);
         const response = encodeFrame(MSG.ACK, seq, w => {
+          w.u32(17);
+          w.u32(1);
           w.u16(seq);
           w.u8(id);
           w.u8(status);
@@ -366,10 +388,63 @@ test('a refusal to begin reports memory and size failures separately without a s
         queueMicrotask(() => client.feedBytes(encodeCobsCrc16(response)));
       }),
     }, event => events.push(event));
-    client.welcome = { max_module_bytes: status === STATUS.TOO_LARGE ? 16 : 64 };
+    client.welcome = { session: 17, max_module_bytes: status === STATUS.TOO_LARGE ? 16 : 64 };
     assert.equal(await client.uploadModule(new Uint8Array(32)), null);
-    assert.deepEqual(sent, [MSG.MODULE_BEGIN]);
+    assert.deepEqual(sent, status === STATUS.TOO_LARGE ? [] : [MSG.MODULE_BEGIN]);
     assert.match(events.at(-1).msg, reason);
     await client.close();
   }
+});
+
+test('a receipt must match the active session, transfer and commit request', async () => {
+  const sent = [];
+  const events = [];
+  const decoder = new CobsStreamDecoder(2048);
+  const client = new LiveWireClient({
+    close: async () => {},
+    writeBytes: async bytes => decoder.feed(bytes, frame => {
+      const r = new WireReader(frame);
+      const id = r.u8();
+      const seq = r.u16();
+      sent.push(id);
+      const reply = (kind, packet, body) =>
+        client.feedBytes(encodeCobsCrc16(encodeFrame(kind, packet, body)));
+      assert.equal(r.u32(), 17);
+      assert.equal(r.u32(), 1);
+      if (id === MSG.MODULE_COMMIT) {
+        assert.equal(r.u16(), 300);
+        for (const [session, number, packet, ok] of [
+          [16, 1, seq, false], [17, 2, seq, false], [17, 1, seq - 1, false], [17, 1, seq, true],
+        ]) {
+          reply(MSG.MODULE_STATUS, packet, w => {
+            w.u32(session);
+            w.u32(number);
+            w.bool(ok);
+            w.u16(5);
+            w.u32(7000);
+            w.u16(420);
+            w.strU8('watch');
+          });
+        }
+        return;
+      }
+      for (const [session, number, status] of [[16, 1, STATUS.BUSY], [17, 2, STATUS.BUSY], [17, 1, STATUS.OK]]) {
+        reply(MSG.ACK, seq, w => {
+          w.u32(session);
+          w.u32(number);
+          w.u16(seq);
+          w.u8(id);
+          w.u8(status);
+          w.u32(id === MSG.MODULE_CHUNK ? 2 : 0);
+        });
+      }
+    }),
+  }, e => events.push(e));
+  client.welcome = { session: 17, max_module_bytes: 2048 };
+  const result = await client.uploadModule(Uint8Array.of(1, 2), { previewIdx: 300 });
+  assert.equal(result.ok, true);
+  assert.equal(result.preview_count, 420);
+  assert.deepEqual(sent, [MSG.MODULE_BEGIN, MSG.MODULE_CHUNK, MSG.MODULE_COMMIT]);
+  assert.deepEqual(events, [result]);
+  await client.close();
 });

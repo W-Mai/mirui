@@ -31,8 +31,8 @@ use session::SessionService;
 use transfer::TransferService;
 
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, Hello, LiveLink, ModuleBegin,
-    PointerEventKind, StatusCode, WireMessage, WireReader, XrayState, decode_header,
+    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, LiveLink, ModuleBegin, PointerEventKind,
+    StatusCode, WireMessage, WireReader, XrayState, decode_header,
 };
 
 /// ECS resource holding the latest X-Ray overlay state pushed by the host.
@@ -433,26 +433,37 @@ impl<L: LiveLink> LiveHost<L> {
                 continue;
             };
             if hdr.msg_id == ModuleBegin::ID {
-                if let Some(msg) = ModuleBegin::decode_body(&mut WireReader::new(hdr.body)) {
-                    let mut status = self.transfer.begin(
-                        msg,
-                        &self.limits,
-                        self.session.free_heap_opt(),
-                        now_ms,
-                    );
-                    if status == StatusCode::OutOfMemory {
-                        status = target.retry_begin(self, msg, now_ms);
-                    }
+                let mut r = WireReader::new(hdr.body);
+                let Some(msg) =
+                    ModuleBegin::decode_body(&mut r).filter(|_| r.remaining().is_empty())
+                else {
                     let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
-                    tx.ack(hdr.seq, ModuleBegin::ID, status, 0);
-                }
+                    tx.ack(hdr.seq, ModuleBegin::ID, StatusCode::InvalidPayload, 0);
+                    continue;
+                };
+                let status = match self.transfer.admit(msg, &self.limits) {
+                    Err(e) => e,
+                    Ok(()) => {
+                        let status = self.transfer.begin(
+                            msg,
+                            &self.limits,
+                            self.session.free_heap_opt(),
+                            now_ms,
+                        );
+                        if status == StatusCode::OutOfMemory {
+                            target.retry_begin(self, msg, now_ms)
+                        } else {
+                            status
+                        }
+                    }
+                };
+                let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+                tx.ack_transfer(hdr.seq, ModuleBegin::ID, msg.transfer, status, 0);
                 continue;
             }
             let app = target.app_mut();
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
-            if hdr.msg_id == Hello::ID {
-                self.transfer.abort_upload();
-            }
+            let previous_session = self.session.session;
             let handled = self.session.handle(
                 app,
                 &mut tx,
@@ -478,6 +489,10 @@ impl<L: LiveLink> LiveHost<L> {
                     &mut report,
                 );
 
+            if self.session.session != previous_session {
+                self.transfer
+                    .new_session(self.session.session, self.session.max_chunk);
+            }
             if !handled {
                 for h in custom.iter_mut() {
                     if h.handle(app, &mut tx, hdr, &mut report) {

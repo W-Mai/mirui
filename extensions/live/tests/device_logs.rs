@@ -291,6 +291,10 @@ fn active_upload_defers_logs_until_the_control_transaction_is_finished() {
     let n = encode_message(
         2,
         &ModuleBegin {
+            transfer: mirui_live::wire::TransferId {
+                session: 1,
+                number: 1,
+            },
             total_len: 32,
             crc32: 0,
             token: "test",
@@ -304,7 +308,17 @@ fn active_upload_defers_logs_until_the_control_transaction_is_finished() {
     assert_eq!(live.link().writes, 0);
     let link = live.link_mut();
     link.request.resize(300, 0);
-    let n = encode_message(3, &ModuleAbort, &mut link.request).unwrap();
+    let n = encode_message(
+        3,
+        &ModuleAbort {
+            transfer: mirui_live::wire::TransferId {
+                session: 1,
+                number: 1,
+            },
+        },
+        &mut link.request,
+    )
+    .unwrap();
     link.request.truncate(n);
     assert!(!live.poll(&mut app, 3).transfer_active);
     let (_, result) = decode_message::<Log>(&live.link().frame).unwrap();

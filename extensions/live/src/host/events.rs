@@ -13,6 +13,7 @@ use crate::wire::{
 /// Negotiated device capabilities returned by `Hello` / `Welcome`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceInfo {
+    pub session: u32,
     pub proto_version: u8,
     pub viewport_w: u16,
     pub viewport_h: u16,
@@ -79,7 +80,7 @@ pub enum HostEvent {
         ok: bool,
         load_ms: u16,
         free_heap: u32,
-        preview_count: u8,
+        preview_count: u16,
         msg: String,
     },
     Telemetry {
@@ -127,7 +128,8 @@ struct PendingLayout {
 
 pub(crate) struct EventInbox {
     pub(crate) events: VecDeque<HostEvent>,
-    pub(crate) acks: VecDeque<(u16, u8, StatusCode, u32)>,
+    pub(crate) acks: VecDeque<Ack>,
+    pub(super) pending_commit: Option<(crate::wire::TransferId, u16)>,
     pending_layout: Option<PendingLayout>,
 }
 
@@ -136,6 +138,7 @@ impl EventInbox {
         Self {
             events: VecDeque::new(),
             acks: VecDeque::new(),
+            pending_commit: None,
             pending_layout: None,
         }
     }
@@ -144,8 +147,9 @@ impl EventInbox {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
             Welcome::ID => {
-                let m = Welcome::decode_body(&mut r)?;
+                let m = Welcome::decode_body(&mut r).filter(|_| r.remaining().is_empty())?;
                 let info = DeviceInfo {
+                    session: m.session,
                     proto_version: m.proto_version,
                     viewport_w: m.viewport_w,
                     viewport_h: m.viewport_h,
@@ -174,7 +178,8 @@ impl EventInbox {
                 None
             }
             Ack::ID => {
-                let m = Ack::decode_body(&mut r)?;
+                let m = Ack::decode_body(&mut r)
+                    .filter(|ack| ack.req_seq == hdr.seq && r.remaining().is_empty())?;
                 if m.req_type == QueryLayout::ID
                     && m.status != StatusCode::Ok
                     && self
@@ -184,12 +189,18 @@ impl EventInbox {
                 {
                     self.pending_layout = None;
                 }
-                self.acks
-                    .push_back((m.req_seq, m.req_type, m.status, m.arg));
+                if self.acks.len() >= 64 {
+                    self.acks.pop_front();
+                }
+                self.acks.push_back(m);
                 None
             }
             ModuleStatus::ID => {
                 let m = ModuleStatus::decode_body(&mut r)?;
+                if !r.remaining().is_empty() || self.pending_commit != Some((m.transfer, hdr.seq)) {
+                    return None;
+                }
+                self.pending_commit = None;
                 if m.ok {
                     self.pending_layout = None;
                 }

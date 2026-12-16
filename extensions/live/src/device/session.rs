@@ -25,6 +25,8 @@ pub(crate) type FreeHeapFn = Box<dyn Fn() -> usize>;
 
 pub(crate) struct SessionService {
     pub(super) hello_seq: Option<u16>,
+    pub(super) session: u32,
+    pub(super) max_chunk: u16,
     logs: Option<LogRelay>,
     render_error: Option<RenderError>,
     render_status_pending: bool,
@@ -46,6 +48,8 @@ impl SessionService {
     pub(crate) fn new() -> Self {
         Self {
             hello_seq: None,
+            session: 0,
+            max_chunk: 0,
             logs: None,
             render_error: None,
             render_status_pending: false,
@@ -188,7 +192,9 @@ impl SessionService {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
             Hello::ID => {
-                self.hello_seq = None;
+                if LOGS_ENABLED && let Some(logs) = &mut self.logs {
+                    logs.reset(false);
+                }
                 if let Some(msg) = Hello::decode_body(&mut r).filter(|_| r.remaining().is_empty()) {
                     let (viewport_w, viewport_h) = app.viewport().logical_size();
                     let link_max = tx.max_frame_bytes().min(usize::from(u16::MAX)) as u16;
@@ -198,10 +204,11 @@ impl SessionService {
                         .min(max_frame.saturating_sub(16).max(32));
                     let window_size = limits.window_size.min(msg.window_size.max(1)).max(1);
                     let mut caps = supported_caps();
-                    self.page_limit = max_frame.min(msg.max_frame);
-                    let compatible = msg.proto_version == PROTOCOL_VERSION;
+                    let page_limit = max_frame.min(msg.max_frame);
+                    let compatible = msg.compatible();
+                    let session = self.session.wrapping_add(1).max(1);
                     if compatible
-                        && usize::from(self.page_limit) > CapsManifest::HEADER
+                        && usize::from(page_limit) > CapsManifest::HEADER
                         && app.world.resource::<mirvm::VmRuntime>().is_some()
                     {
                         caps = caps.union(Caps::NATIVE_MANIFEST);
@@ -209,6 +216,7 @@ impl SessionService {
                     let sent = tx.try_send(
                         hdr.seq,
                         &Welcome {
+                            session: if compatible { session } else { 0 },
                             proto_version: PROTOCOL_VERSION,
                             viewport_w,
                             viewport_h,
@@ -222,12 +230,15 @@ impl SessionService {
                         },
                     );
                     if compatible && sent {
+                        self.session = session;
+                        self.max_chunk = max_chunk;
+                        self.page_limit = page_limit;
                         self.hello_seq = Some(hdr.seq);
+                        if LOGS_ENABLED && let Some(logs) = &mut self.logs {
+                            logs.reset(true);
+                        }
                         self.render_status_pending = self.render_error.is_some();
                     }
-                }
-                if LOGS_ENABLED && let Some(logs) = &mut self.logs {
-                    logs.reset(self.hello_seq.is_some());
                 }
                 true
             }

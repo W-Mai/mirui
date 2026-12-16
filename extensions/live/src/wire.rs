@@ -31,7 +31,7 @@ pub use mirror::{
     SetXray, encode_layout_snapshot,
 };
 pub use module::{
-    ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus, SelectPreview,
+    ModuleAbort, ModuleBegin, ModuleChunk, ModuleCommit, ModuleStatus, SelectPreview, TransferId,
 };
 pub use session::{Ack, Hello, Log, Ping, Pong, RenderStatus, SetPlayback, Telemetry, Welcome};
 pub use types::{

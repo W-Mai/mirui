@@ -163,7 +163,11 @@ impl<'a> WireReader<'a> {
     }
 
     pub fn bool(&mut self) -> Option<bool> {
-        Some(self.u8()? != 0)
+        match self.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
     }
 
     pub fn u16(&mut self) -> Option<u16> {

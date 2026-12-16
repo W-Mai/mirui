@@ -18,6 +18,18 @@ let nextManifestToken = globalThis.crypto?.getRandomValues?.(new Uint32Array(1))
 
 class ModuleRejected extends Error {}
 
+function writeTransfer(w, upload) {
+  w.u32(upload.session);
+  w.u32(upload.number);
+}
+
+function previewIndex(index) {
+  if (!Number.isInteger(index) || index < 0 || index > 0xffff) {
+    throw new ModuleRejected(`Invalid preview index ${index}`);
+  }
+  return index;
+}
+
 export class LiveWireClient {
   /**
    * @param {object} link
@@ -31,6 +43,7 @@ export class LiveWireClient {
     this.onEvent = onEvent;
     this.decoder = new CobsStreamDecoder(2048);
     this.nextSeq = 1;
+    this.transfer = 0;
     this.negotiatedChunk = DEFAULT_MAX_CHUNK;
     this.negotiatedWindow = Math.max(1, Math.min(8, link.maxWindow || 4));
     this.ackTimeoutMs = Math.max(1000, link.ackTimeoutMs || 2000);
@@ -74,6 +87,7 @@ export class LiveWireClient {
     }
 
     if (msg.type === 'ack') {
+      if (msg.session !== this.welcome?.session || msg.transfer !== this.transfer) return;
       const key = `${msg.req_seq}:${msg.req_type}`;
       const waiter = this.ackWaiters.get(key);
       if (waiter) {
@@ -92,8 +106,13 @@ export class LiveWireClient {
 
     if (msg.type === 'welcome') {
       if (this.welcomeWaiter?.seq !== msg._seq) return;
+      if (!msg.session || msg.proto_version !== PROTOCOL_VERSION || msg.max_chunk < 1 || !msg.window_size) {
+        this._cancelHandshake('Incompatible device handshake');
+        return;
+      }
+      this.transfer = 0;
       this.welcome = msg;
-      this.negotiatedChunk = Math.max(32, Math.min(DEFAULT_MAX_CHUNK, msg.max_chunk || DEFAULT_MAX_CHUNK));
+      this.negotiatedChunk = Math.min(DEFAULT_MAX_CHUNK, msg.max_chunk);
       const maxWin = this.link.maxWindow || 8;
       this.negotiatedWindow = Math.max(1, Math.min(maxWin, msg.window_size || 4));
       if (this.welcomeWaiter) {
@@ -107,6 +126,8 @@ export class LiveWireClient {
     }
 
     if (msg.type === 'module_status') {
+      if (this.statusWaiter?.seq !== msg._seq || msg.session !== this.welcome?.session ||
+          msg.transfer !== this.transfer) return;
       if (msg.ok) this._cancelLayout();
       if (this.statusWaiter) {
         const w = this.statusWaiter;
@@ -207,6 +228,13 @@ export class LiveWireClient {
   _cancelHandshake(reason) {
     this._cancelLayout();
     this.welcome = null;
+    for (const w of this.ackWaiters.values()) w.reject(new Error(reason));
+    this._clearPendingAcks();
+    if (this.statusWaiter) {
+      clearTimeout(this.statusWaiter.timer);
+      this.statusWaiter.resolve(null);
+      this.statusWaiter = null;
+    }
     for (const w of [this.welcomeWaiter, this.pageWaiter]) {
       if (!w) continue;
       clearTimeout(w.timer);
@@ -222,7 +250,7 @@ export class LiveWireClient {
     const frame = encodeFrame(MSG.HELLO, seq, (w) => {
       w.u8(PROTOCOL_VERSION);
       w.u16(this.link.maxFrameBytes || 300);
-      w.u8(4);
+      w.u8(Math.max(1, Math.min(8, this.link.maxWindow || 4)));
     });
     const reply = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -308,8 +336,8 @@ export class LiveWireClient {
       .catch(() => {})
       .then(async () => {
         const response = await this._uploadWithRetry(bytes, opts);
-        if (!response && opts.started && !this.closed && this.welcome === hello) {
-          await this.sendMessage(MSG.MODULE_ABORT, null, 8, () => this.welcome === hello);
+        if (!response && opts.started && !opts.committing && !this.closed && this.welcome === hello) {
+          await this.sendMessage(MSG.MODULE_ABORT, w => writeTransfer(w, opts), 12, () => this.welcome === hello);
         }
         return response;
       });
@@ -321,14 +349,14 @@ export class LiveWireClient {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!opts.valid()) return null;
       if (attempt > 0) {
-        await this.sendMessage(MSG.MODULE_ABORT, null, 8).catch(() => {});
+        await this.sendMessage(MSG.MODULE_ABORT, w => writeTransfer(w, opts), 12, opts.valid).catch(() => {});
         await new Promise((r) => setTimeout(r, 40));
       }
       try {
         return await this._uploadOnce(bytes, opts);
       } catch (err) {
         lastErr = err;
-        if (err instanceof ModuleRejected) break;
+        if (opts.committing || err instanceof ModuleRejected) break;
       }
     }
     if (!opts.valid()) return null;
@@ -345,12 +373,21 @@ export class LiveWireClient {
 
   async _uploadOnce(bytes, transfer) {
     const { token, previewIdx, dark, theme, valid, beforeBegin, currentOptions } = transfer;
+    if (!this.welcome?.session) throw new ModuleRejected('Hello required before uploading');
+    if (!bytes.length || bytes.length > this.welcome.max_module_bytes) {
+      throw new ModuleRejected(`Module size ${bytes.length} B exceeds the device limit of ${this.welcome.max_module_bytes} B`);
+    }
+    if (this.transfer === 0xffffffff) throw new ModuleRejected('Reconnect to start a new session');
+    if (new TextEncoder().encode(token).length > 64) throw new ModuleRejected('Module token exceeds 64 bytes');
+    transfer.session = this.welcome.session;
+    transfer.number = ++this.transfer;
     const t0 = performance.now();
     this._clearPendingAcks();
     await this._writeRaw(new Uint8Array([0x00]));
 
     const sum = crc32(bytes);
     const beginSeq = await this.sendMessage(MSG.MODULE_BEGIN, (w) => {
+      writeTransfer(w, transfer);
       w.u32(bytes.length);
       w.u32(sum);
       w.strU8(token, 64);
@@ -384,6 +421,7 @@ export class LiveWireClient {
         const seq = await this.sendMessage(
           MSG.MODULE_CHUNK,
           (w) => {
+            writeTransfer(w, transfer);
             w.u32(offNow);
             w.bytes(slice);
           },
@@ -391,12 +429,12 @@ export class LiveWireClient {
           valid,
         );
         if (seq === null) return null;
-        inFlight.push({ seq, start: offNow });
+        inFlight.push({ seq, start: offNow, end });
         offset = end;
       }
 
       if (inFlight.length > 0) {
-        const { seq: oldestSeq, start } = inFlight.shift();
+        const { seq: oldestSeq, start, end } = inFlight.shift();
         const ack = await this._waitAck(oldestSeq, MSG.MODULE_CHUNK, this.ackTimeoutMs);
         if (ack.status === STATUS.OUT_OF_ORDER) {
           // Only rewind to a missing byte, and require progress between rewinds.
@@ -408,41 +446,61 @@ export class LiveWireClient {
           inFlight.length = 0;
           this._clearPendingAcks();
         } else if (ack.status !== STATUS.OK) {
-          throw new Error(`ModuleChunk NACK (status=${ack.status})`);
+          throw new ModuleRejected(`ModuleChunk NACK (status=${ack.status})`);
+        } else if (ack.arg < end || ack.arg > offset) {
+          throw new ModuleRejected(`Invalid cumulative ACK ${ack.arg}`);
         }
       }
     }
 
     if (!valid()) return null;
-    const statusPromise = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.statusWaiter = null;
-        reject(new Error('timeout waiting for ModuleStatus'));
-      }, 4000);
-      this.statusWaiter = { resolve, reject, timer };
-    });
-
     const opts = currentOptions?.();
-    const commit = this.sendMessage(MSG.MODULE_COMMIT, (w) => {
-      w.u8(opts?.previewIdx ?? previewIdx);
-      w.bool(opts?.dark ?? dark);
-      w.strU8(opts?.themeId ?? theme, 64);
-    }, 320, valid);
-    commit.then(seq => {
-      if (seq === null && this.statusWaiter) {
-        clearTimeout(this.statusWaiter.timer);
-        this.statusWaiter.resolve(null);
-        this.statusWaiter = null;
-      }
-    });
-
-    const st = await statusPromise;
-    if (st && !st.load_ms) st.load_ms = Math.round(performance.now() - t0);
-    return st;
+    const index = previewIndex(opts?.previewIdx ?? previewIdx);
+    const palette = opts?.themeId ?? theme;
+    const selectedDark = opts?.dark ?? dark;
+    if (new TextEncoder().encode(palette).length > 64) throw new ModuleRejected('Theme name exceeds 64 bytes');
+    const writeCommit = w => {
+      writeTransfer(w, transfer);
+      w.u16(index);
+      w.bool(selectedDark);
+      w.strU8(palette, 64);
+    };
+    // On a lost receipt retry the identical commit, never the application.
+    transfer.committing = true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!valid()) return null;
+      const seq = this.allocSeq();
+      const frame = encodeCobsCrc16(encodeFrame(MSG.MODULE_COMMIT, seq, writeCommit));
+      // A loopback response can arrive inside writeBytes.
+      const status = new Promise(resolve => {
+        const timer = setTimeout(() => {
+          this.statusWaiter = null;
+          resolve(undefined);
+        }, 4000);
+        this.statusWaiter = { seq, resolve, timer };
+      });
+      this._writeRaw(frame, valid).then(sent => {
+        if (sent === false && this.statusWaiter?.seq === seq) {
+          clearTimeout(this.statusWaiter.timer);
+          this.statusWaiter.resolve(null);
+          this.statusWaiter = null;
+        }
+      });
+      const result = await status;
+      if (result === undefined) continue;
+      if (result && !result.load_ms) result.load_ms = Math.round(performance.now() - t0);
+      return result;
+    }
+    throw new ModuleRejected('Timeout waiting for ModuleStatus');
   }
 
   selectPreview(index) {
-    return this.sendMessage(MSG.SELECT_PREVIEW, (w) => w.u8(index));
+    const hello = this.welcome;
+    if (!hello?.session) return Promise.resolve(null);
+    return this.sendMessage(MSG.SELECT_PREVIEW, w => {
+      w.u32(hello.session);
+      w.u16(previewIndex(index));
+    }, 12, () => hello === this.welcome);
   }
   setTheme(dark, theme) {
     return this.sendMessage(MSG.SET_THEME, (w) => {
@@ -521,7 +579,7 @@ export class LiveWireClient {
     this.ackWaiters.clear();
     if (this.statusWaiter) {
       clearTimeout(this.statusWaiter.timer);
-      this.statusWaiter.reject(new Error('closed'));
+      this.statusWaiter.resolve(null);
       this.statusWaiter = null;
     }
     this._cancelHandshake('closed');
