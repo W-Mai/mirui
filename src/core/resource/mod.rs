@@ -8,6 +8,7 @@ mod assets;
 #[cfg(test)]
 mod async_tests;
 mod blocks;
+mod bytes;
 mod future;
 mod handle;
 mod invocation;
@@ -23,6 +24,7 @@ pub(crate) mod wake;
 
 pub(crate) use assets::AssetSources;
 pub use assets::{AssetCacheConfig, AssetSource};
+pub use bytes::SharedBytes;
 pub use handle::ResourceHandle;
 pub(crate) use load_context::LoadBudget;
 pub use load_context::LoadContext;

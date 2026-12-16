@@ -50,6 +50,12 @@ impl<S: StreamingStorage> Reader<S> {
         Self(snapshot)
     }
 
+    /// Transfer the opened version and cursor, for example to a mapped
+    /// resource that must keep this exact snapshot alive.
+    pub fn into_inner(self) -> S::Snapshot {
+        self.0
+    }
+
     /// Read into the start of `dst`. An empty destination does not advance.
     pub fn read(&mut self, dst: &mut [u8]) -> Result<usize, StorageError> {
         if dst.is_empty() {

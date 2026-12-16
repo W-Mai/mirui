@@ -1,9 +1,12 @@
 use super::source_read::SourceRead;
-use super::{AssetError, AssetReader, AssetSource, LoadError, SourceInfo};
+use super::{AssetError, AssetReader, AssetSource, LoadError, SharedBytes, SourceInfo};
 use core::task::{Context, Poll, Waker};
 
 pub(super) trait ReadStream: 'static {
     fn info(&self) -> Option<SourceInfo>;
+    fn has_mapping(&self) -> Result<bool, AssetError> {
+        Ok(false)
+    }
     fn take_source(&mut self) -> Result<AssetSource, AssetError> {
         Err(AssetError::Unsupported)
     }
@@ -86,6 +89,17 @@ impl<'a> LoadContext<'a> {
     }
     pub fn source_info(&self) -> Option<SourceInfo> {
         self.source.as_ref().and_then(|source| source.info())
+    }
+
+    /// Move the complete stable mapping into this resource. If no mapping
+    /// is available the source stays open for sequential or random reads.
+    pub fn take_mapping(&mut self) -> Result<Option<SharedBytes>, LoadError> {
+        if let Some(source) = self.source.as_ref()
+            && source.has_mapping()?
+        {
+            return Ok(Some(self.take_source()?.try_into()?));
+        }
+        Ok(None)
     }
 
     pub(crate) fn using_source<'b>(&'b mut self, source: &'b mut AssetSource) -> LoadContext<'b> {

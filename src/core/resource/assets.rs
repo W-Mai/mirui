@@ -415,6 +415,9 @@ impl AssetSource {
     }
 }
 impl ReadStream for AssetSource {
+    fn has_mapping(&self) -> Result<bool, AssetError> {
+        Ok(self.mapped()?.is_some())
+    }
     fn info(&self) -> Option<SourceInfo> {
         self.info()
     }
@@ -649,6 +652,43 @@ mod tests {
         );
         let mut source = sources.open("files", "b".into()).unwrap();
         assert_eq!(source.poll_open(&mut cx), Poll::Ready(Ok(())));
+    }
+
+    #[test]
+    fn nested_binary_ranges_hold_the_original_provider_until_the_last_drop() {
+        use crate::core::resource::SharedBytes;
+        let mut sources = AssetSources::new(config()).unwrap();
+        sources
+            .register("rom", |_| core::future::ready(Ok(b"abcdef".as_slice())))
+            .unwrap();
+        let mut source = sources.open("rom", "v1".into()).unwrap();
+        assert_eq!(
+            source.poll_open(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Ok(()))
+        );
+        let address = source.mapped().unwrap().unwrap()[2..].as_ptr();
+        let mapping = SharedBytes::try_from(source).unwrap();
+        assert_eq!(mapping.buffer_bytes(), 0);
+        let nested = mapping.slice(1..5).unwrap().slice(1..3).unwrap();
+        drop(mapping);
+        assert_eq!(nested.as_ptr(), address);
+        assert_eq!(nested.as_slice(), b"cd");
+        assert!(nested.slice(0..usize::MAX).is_none());
+        assert!(nested.slice(1..3).is_none());
+        assert_eq!(
+            crate::test_support::tracked_allocations(|| {
+                for _ in 0..64 {
+                    assert_eq!(nested.slice(0..1).unwrap().as_slice(), b"c");
+                }
+            }),
+            0
+        );
+        assert!(matches!(
+            sources.open("rom", "v2".into()),
+            Err(AssetError::Capacity)
+        ));
+        drop(nested);
+        assert!(sources.open("rom", "v2".into()).is_ok());
     }
 
     #[test]
