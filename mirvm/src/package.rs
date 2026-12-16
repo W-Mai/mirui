@@ -35,7 +35,7 @@ use mirx::{ChunkType, Reader};
 
 use crate::error::VerifyError;
 use crate::format::{
-    BundleAssetKind, CapabilityMask, VerifyLimits, append_bundle_assets, verify_module,
+    BundleAssetKind, CapabilityMask, SectionKind, VerifyLimits, append_bundle_assets, verify_module,
 };
 
 /// Errors produced while packaging or inspecting a `.mirx` module bundle.
@@ -112,6 +112,12 @@ impl From<EncodeError> for PackageError {
 /// Summary report produced by inspecting an `MRVM` binary or `.mirx` module package.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InspectReport {
+    /// Complete executable size including the directory and checksum.
+    pub module_bytes: usize,
+    /// Nonempty known sections in file order, excluding padding.
+    pub section_bytes: Vec<(SectionKind, usize)>,
+    /// Instruction words stored in the code section.
+    pub instruction_count: usize,
     pub module_name: Option<String>,
     pub format_major: u16,
     pub format_minor: u16,
@@ -144,6 +150,9 @@ pub fn inspect_mrvm(mrvm_bytes: &[u8]) -> Result<InspectReport, PackageError> {
         }
     }
     Ok(InspectReport {
+        module_bytes: view.bytes().len(),
+        section_bytes: view.section_sizes().collect(),
+        instruction_count: view.code_bytes().len() / 4,
         module_name: view.module_name().map(str::to_string),
         format_major: mirx::module::MODULE_FORMAT_MAJOR,
         format_minor: view.format_minor(),

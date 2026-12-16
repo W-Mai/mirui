@@ -1035,6 +1035,13 @@ fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
 
     // 1. Inspect raw MRVM directly
     let raw_report = inspect_mrvm(&raw_mrvm).expect("inspect raw mrvm");
+    assert_eq!(raw_report.module_bytes, raw_mrvm.len());
+    assert_eq!(raw_report.instruction_count, 2);
+    assert!(
+        raw_report
+            .section_bytes
+            .contains(&(mirvm::format::SectionKind::Code, 8))
+    );
     assert_eq!(raw_report.module_name.as_deref(), Some("pkg_standalone"));
     assert_eq!(raw_report.bundle_asset_count, 0);
 
@@ -1062,6 +1069,12 @@ fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
         .expect("package bundled mirx");
 
     let bundled_report = inspect_mirx(&bundled_mirx).expect("inspect bundled mirx");
+    assert!(bundled_report.module_bytes > raw_report.module_bytes);
+    assert!(bundled_report.module_bytes < bundled_mirx.len());
+    assert_eq!(
+        bundled_report.instruction_count,
+        raw_report.instruction_count
+    );
     assert_eq!(
         bundled_report.module_name.as_deref(),
         Some("pkg_standalone")

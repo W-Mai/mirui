@@ -1758,6 +1758,18 @@ impl<'a> ModuleView<'a> {
         self.bytes
     }
 
+    pub(crate) fn section_sizes(&self) -> impl Iterator<Item = (SectionKind, usize)> + '_ {
+        let count = usize::from(read_u16(self.bytes, 20).expect("verified header"));
+        self.bytes[MRVM_HEADER_LEN..]
+            .chunks_exact(SECTION_ENTRY_LEN)
+            .take(count)
+            .filter_map(|entry| {
+                let kind = SectionKind::from_u16(read_u16(entry, 0)?)?;
+                let len = read_u32(entry, 8)? as usize;
+                (len != 0).then_some((kind, len))
+            })
+    }
+
     pub const fn format_minor(&self) -> u16 {
         self.format_minor
     }

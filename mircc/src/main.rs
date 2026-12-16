@@ -614,6 +614,21 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
         println!("Module          : {name}");
     }
     println!("MRVM v{}.{}", report.format_major, report.format_minor);
+    println!(
+        "Size            : {} B file, {} B MRVM, {} instructions",
+        bytes.len(),
+        report.module_bytes,
+        report.instruction_count
+    );
+    println!(
+        "Sections (B)    : {}",
+        report
+            .section_bytes
+            .iter()
+            .map(|(kind, len)| format!("{kind:?}={len}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     println!("ABI fingerprint : 0x{:016x}", report.abi_fingerprint);
     println!(
         "Capabilities    : {}",

@@ -37,6 +37,11 @@ mircc fmt --check panel.rs controls.rs
 mircc inspect panel.mirx
 ```
 
+For a module, `mircc inspect` reports the full file size, the size of the
+embedded MRVM executable, its instruction count and the byte length of each
+nonempty section. The executable includes the asset directory. Bundled images
+and fonts contribute to the file size separately.
+
 `mircc fmt` formats braced `ui!` blocks in place. Use `--check` to report
 differences without writing files. For the surrounding Rust, run `rustfmt`
 first. Editors can call `mircc::format_ui_macros(source)` directly. Line and
