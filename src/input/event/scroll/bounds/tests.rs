@@ -169,6 +169,36 @@ fn a_fitting_axis_clears_only_its_previous_scroll_position() {
 }
 
 #[test]
+fn hidden_children_cannot_extend_the_range_with_retained_geometry() {
+    let (mut app, root, list) = setup();
+    let viewport = Viewport::new(160, 160, Fixed::ONE);
+    try_update_layout(&mut app.world, root, &viewport).unwrap();
+    let item = app.world.get::<Children>(list).unwrap().0[0];
+    let before = *app.world.get::<ScrollBounds>(list).unwrap();
+    assert_eq!((before.max_x, before.max_y), (40.into(), 90.into()));
+
+    app.world.insert(
+        list,
+        ScrollOffset {
+            x: before.max_x,
+            y: before.max_y,
+        },
+    );
+    app.world.insert(item, crate::ui::Hidden);
+    try_update_layout(&mut app.world, root, &viewport).unwrap();
+    let empty = app.world.get::<ScrollBounds>(list).unwrap();
+    assert_eq!((empty.max_x, empty.max_y), (Fixed::ZERO, Fixed::ZERO));
+    assert_eq!(
+        app.world.get::<ScrollOffset>(list),
+        Some(&ScrollOffset::default())
+    );
+
+    app.world.remove::<crate::ui::Hidden>(item);
+    try_update_layout(&mut app.world, root, &viewport).unwrap();
+    assert_eq!(app.world.get::<ScrollBounds>(list), Some(&before));
+}
+
+#[test]
 fn failed_layout_keeps_last_published_scroll_geometry() {
     use crate::ui::widgets::text_input::Placeholder;
     let (mut app, root, list) = setup();

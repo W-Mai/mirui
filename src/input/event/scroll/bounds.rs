@@ -3,7 +3,10 @@ use crate::ecs::{Entity, World};
 use crate::types::Fixed;
 
 fn descendant_extent(world: &World, entity: Entity) -> Option<(Fixed, Fixed)> {
-    if crate::anim::is_exiting(world, entity) {
+    // Layout retains the last rect of a hidden subtree for reuse when it returns.
+    if crate::ui::branch::is_authored_hidden(world, entity)
+        || crate::anim::is_exiting(world, entity)
+    {
         return None;
     }
     let rect = world.get::<crate::ui::ComputedRect>(entity)?.0;
