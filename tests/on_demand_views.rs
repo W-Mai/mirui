@@ -206,6 +206,26 @@ fn an_editor_first_used_in_a_dynamic_branch_attaches_before_the_first_paint() {
 }
 
 #[test]
+fn repeated_default_setup_preserves_the_schedule_before_and_after_scrolling() {
+    use mirui::input::event::scroll::ScrollOffset;
+
+    let mut app = App::headless(64, 40);
+    let root = app.spawn_root().id();
+    app.with_default_systems();
+    for scrolling in [false, true] {
+        if scrolling {
+            app.compose(root, |cx| cx.spawn(ScrollOffset::default()));
+            app.step();
+        }
+        let before: Vec<_> = app.systems.iter().map(|s| s.name).collect();
+        assert!(!before.is_empty());
+        app.with_default_systems();
+        let after: Vec<_> = app.systems.iter().map(|s| s.name).collect();
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
 fn scrolling_installs_on_first_use_in_either_order_with_defaults() {
     use mirui::input::event::scroll::{
         ScrollDragState, ScrollMotion, ScrollOffset, scroll_inertia_system,

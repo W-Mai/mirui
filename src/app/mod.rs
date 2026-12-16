@@ -779,19 +779,22 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         }
     }
 
+    /// Enable the default systems once per app. Scroll inertia joins the
+    /// schedule when both the defaults and a scrolling view are installed.
     pub fn with_default_systems(&mut self) -> &mut Self {
-        if !self.defaults.enabled {
-            if self
-                .world
-                .resource::<crate::anim::PropertyAnimationPool>()
-                .is_none()
-            {
-                self.world
-                    .insert_resource(crate::anim::PropertyAnimationPool::default());
-            }
-            self.add_system(crate::anim::PropertyAnimationPool::system());
-            self.defaults.enabled = true;
+        if self.defaults.enabled {
+            return self;
         }
+        if self
+            .world
+            .resource::<crate::anim::PropertyAnimationPool>()
+            .is_none()
+        {
+            self.world
+                .insert_resource(crate::anim::PropertyAnimationPool::default());
+        }
+        self.add_system(crate::anim::PropertyAnimationPool::system());
+        self.defaults.enabled = true;
         self.add_system(crate::anim::sync_delta_time_ms::system());
         self.add_system(crate::core::timer::timer_system::system());
         self.add_system(crate::core::i18n::i18n_dirty_system::system());
