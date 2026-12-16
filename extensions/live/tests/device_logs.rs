@@ -195,7 +195,7 @@ fn burst_overflow_mtu_changes_and_failed_writes_are_bounded_and_allocation_free(
         live.poll(&mut app, 3);
         assert_eq!(live.link().writes, 3);
         for i in 0..32 {
-            mirui::info!(target: "burst", "{}", i);
+            mirui::info!(target: "burst", "{i:02} {long}");
         }
         live.poll(&mut app, 100);
         assert_eq!(live.link().writes, 3);
@@ -205,40 +205,51 @@ fn burst_overflow_mtu_changes_and_failed_writes_are_bounded_and_allocation_free(
             assert_eq!(live.link().writes, 4 + i as usize);
         }
         let (_, record) = decode_message::<Log>(&live.link().frame).unwrap();
-        assert_eq!(record.msg, "[burst] 31");
+        assert!(record.msg.starts_with("[burst] 31 "));
+        live.link_mut().busy = true;
         live.poll(&mut app, 1004);
+        live.link_mut().busy = false;
+        live.poll(&mut app, 1254);
         let (_, warning) = decode_message::<Log>(&live.link().frame).unwrap();
         assert_eq!(warning.level, Level::Warn as u8);
         assert!(warning.msg.contains("29"));
-        live.poll(&mut app, 1005);
-        assert_eq!(live.link().writes, 8);
+        live.poll(&mut app, 1255);
+        assert_eq!(live.link().writes, 9);
     });
     assert_eq!(requests, 0);
 }
 
 #[test]
-fn a_busy_link_preserves_the_loss_count_until_the_summary_gets_through() {
+fn short_bursts_survive_a_busy_link_in_order_without_allocating() {
     let _lock = TEST.lock().unwrap_or_else(|e| e.into_inner());
     let (mut live, mut app) = setup();
     hello(&mut live, &mut app, 19, PROTOCOL_VERSION, 300);
     let requests = tracking_allocator::tracked_allocations(|| {
         live.link_mut().busy = true;
-        mirui::info!("first");
-        mirui::info!("second");
-        live.poll(&mut app, 0);
-        live.poll(&mut app, 250);
-        live.poll(&mut app, 500); // The summary itself cannot get through.
+        for i in 0..9 {
+            mirui::info!(target: "burst", "record {i}");
+        }
+        for ms in [0, 250, 500] {
+            live.poll(&mut app, ms);
+        }
         live.link_mut().busy = false;
         live.poll(&mut app, 749);
         assert_eq!(live.link().writes, 3);
-        live.poll(&mut app, 750);
-        assert_eq!(live.link().writes, 4);
-        let (seq, warning) = decode_message::<Log>(&live.link().frame).unwrap();
-        assert_eq!(seq, 19);
-        assert_eq!(warning.level, Level::Warn as u8);
-        assert_eq!(warning.msg, "[live] dropped 2 log records");
+        for i in 0..9 {
+            live.poll(&mut app, 750 + i);
+            let (seq, line) = decode_message::<Log>(&live.link().frame).unwrap();
+            assert_eq!(seq, 19);
+            assert_eq!(line.level, Level::Info as u8);
+            assert_eq!(
+                line.msg
+                    .strip_prefix("[burst] record ")
+                    .unwrap()
+                    .parse::<u64>(),
+                Ok(i)
+            );
+        }
         live.poll(&mut app, 1000);
-        assert_eq!(live.link().writes, 4);
+        assert_eq!(live.link().writes, 12);
     });
     assert_eq!(requests, 0);
 }

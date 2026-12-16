@@ -82,7 +82,7 @@ mirui::info!(target: "board", "sensor = {}", 42);
 
 Keep calling `live.tick` or `live.poll`. Connect the device in Studio and expand **Device logs** below the editor to see `INFO [board] sensor = 42`. Modules compiled with mircc use the same macros and level filters. Every connected client that completes the handshake can receive process-wide events. Connect only trusted clients and remove sensitive data before logging.
 
-The device forwards events after the handshake. It truncates each line at a UTF-8 character boundary to fit the link, up to 180 bytes including the target prefix. Each host queues four lines and gives module transfers priority. A full queue keeps the newest lines and reports losses once traffic subsides. Studio keeps the latest 200 records in memory, using local receive times. Filter, clear, or scroll back to review them. Choose **Latest** to resume following new lines. Disconnecting or starting a new session clears the list.
+The device forwards events after the handshake. It truncates each line at a UTF-8 character boundary to fit the link, up to 180 bytes including the target prefix. Each host reserves 728 bytes, enough for four full lines or a larger burst of short messages. A busy link retries the oldest buffered line after 250 ms. Module transfers take priority. A full queue keeps the newest lines and reports losses once traffic subsides. Studio keeps the latest 200 records in memory, using local receive times. Filter, clear, or scroll back to review them. Choose **Latest** to resume following new lines. Disconnecting or starting a new session clears the list.
 
 ## Cargo feature matrix and memory footprint {#feature-matrix}
 

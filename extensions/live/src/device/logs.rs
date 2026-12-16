@@ -11,7 +11,10 @@ use mirui::core::log::{self, Event, Level, Sink, Subscription};
 use super::DeviceTx;
 use crate::wire::{LiveLink, Log};
 
-const CAPACITY: usize = 4;
+// Two bytes of framing (length and level) plus UTF-8. Reserve the same
+// storage as four full lines, so short bursts can share the available room.
+const HEADER: usize = 2;
+const QUEUE_BYTES: usize = 4 * (HEADER + Log::MAX_BYTES);
 const BUSY_DELAY_MS: u64 = 250;
 
 pub(super) fn prefix(s: &str, limit: usize) -> &str {
@@ -23,7 +26,7 @@ pub(super) fn prefix(s: &str, limit: usize) -> &str {
 }
 
 struct Record {
-    level: Level,
+    level: u8,
     len: u8,
     bytes: [u8; Log::MAX_BYTES],
 }
@@ -31,7 +34,7 @@ struct Record {
 impl Record {
     fn new(level: Level) -> Self {
         Self {
-            level,
+            level: level as u8,
             len: 0,
             bytes: [0; Log::MAX_BYTES],
         }
@@ -61,8 +64,44 @@ impl Write for Record {
 struct Queue {
     generation: u32,
     active: bool,
-    records: VecDeque<Record>,
+    records: VecDeque<u8>,
+    head: u32,
     dropped: u32,
+}
+
+impl Queue {
+    fn discard_front(&mut self) {
+        let size = HEADER + usize::from(self.records[0]);
+        self.records.drain(..size);
+        self.head = self.head.wrapping_add(1);
+    }
+
+    fn enqueue(&mut self, line: &Record) {
+        let len = usize::from(line.len);
+        while self.records.len() + HEADER + len > QUEUE_BYTES {
+            self.discard_front();
+            self.dropped = self.dropped.saturating_add(1);
+        }
+        self.records.extend([line.len, line.level]);
+        self.records.extend(&line.bytes[..len]);
+    }
+
+    fn front(&self) -> Option<Record> {
+        let len = *self.records.front()?;
+        let mut line = Record {
+            level: self.records[1],
+            len,
+            bytes: [0; Log::MAX_BYTES],
+        };
+        for (to, from) in line
+            .bytes
+            .iter_mut()
+            .zip(self.records.range(HEADER..HEADER + usize::from(len)))
+        {
+            *to = *from;
+        }
+        Some(line)
+    }
 }
 
 // The registry requires Send + Sync, including on targets without atomic
@@ -90,7 +129,8 @@ impl Lease {
         let queue = Queue {
             generation: 0,
             active: false,
-            records: VecDeque::with_capacity(CAPACITY),
+            records: VecDeque::with_capacity(QUEUE_BYTES),
+            head: 0,
             dropped: 0,
         };
         critical_section::with(|cs| {
@@ -131,11 +171,7 @@ impl Sink for Listener {
             if generation != q.generation {
                 return;
             }
-            if q.records.len() == CAPACITY {
-                q.records.pop_front();
-                q.dropped = q.dropped.saturating_add(1);
-            }
-            q.records.push_back(line);
+            q.enqueue(&line);
         });
     }
 }
@@ -164,6 +200,7 @@ impl LogRelay {
             q.active = active;
             q.dropped = 0;
             q.records.clear();
+            q.head = q.head.wrapping_add(1);
         });
     }
 
@@ -172,30 +209,34 @@ impl LogRelay {
             return;
         }
         // Prefer fresh records. Report losses once the burst has subsided.
-        let next = self.queue.listener.with(|q| {
-            q.records
-                .pop_front()
-                .ok_or_else(|| core::mem::take(&mut q.dropped))
-        });
-        let (line, lost_on_failure) = match next {
-            Ok(line) => (line, 1),
-            Err(0) => return,
-            Err(count) => {
-                let mut line = Record::new(Level::Warn);
-                let _ = write!(line, "[live] dropped {count} log record");
-                if count != 1 {
-                    let _ = line.write_str("s");
+        let (head, record, dropped) = self.queue.listener.with(|q| (q.head, q.front(), q.dropped));
+        let reporting_drops = record.is_none();
+        let line = match record {
+            Some(line) => line,
+            None if dropped == 0 => return,
+            None => {
+                let mut summary = Record::new(Level::Warn);
+                let _ = write!(summary, "[live] dropped {dropped} log record");
+                if dropped != 1 {
+                    let _ = summary.write_str("s");
                 }
-                (line, count)
+                summary
             }
         };
-        if tx.try_log(line.level as u8, line.text()).is_err() {
+        if tx.try_log(line.level, line.text()).is_err() {
             self.retry_at = now_ms.saturating_add(BUSY_DELAY_MS);
-            // A failed summary represents the same losses, plus any new ones
-            // recorded by the sink while this frame was in flight.
-            self.queue
-                .listener
-                .with(|q| q.dropped = q.dropped.saturating_add(lost_on_failure));
+            return;
         }
+        // I/O runs outside the critical section. Logging from the transport
+        // can evict the old head while its frame is being sent.
+        self.queue.listener.with(|q| {
+            if reporting_drops {
+                q.dropped = q.dropped.saturating_sub(dropped);
+            } else if q.head == head {
+                q.discard_front();
+            } else {
+                q.dropped = q.dropped.saturating_sub(1);
+            }
+        });
     }
 }
