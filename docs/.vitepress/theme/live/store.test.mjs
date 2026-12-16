@@ -44,6 +44,30 @@ function fixture() {
   return { store, sessions, submit };
 }
 
+test('pointer and X-Ray use the full preview before a root is measured', async () => {
+  const { store, sessions } = fixture();
+  await store.connect();
+  const [s] = sessions;
+  s.emit({ ...handshake, w: 128, h: 96 });
+  const events = [];
+  s.sendPointer = (...args) => events.push(args);
+  let overlay;
+  s.setXray = (value) => { overlay = value; };
+
+  const canvas = {
+    style: { width: '256px', height: '192px' },
+    getBoundingClientRect: () => ({ left: 20, top: 10, width: 512, height: 384 }),
+  };
+  store.sendPointer('down', 52, 58, canvas);
+  assert.deepEqual(events, [['down', 8, 12]]);
+
+  const selected = { depth: 3, x: 16, y: 24, w: 160, h: 32 };
+  store.syncXray({ enabled: true, selected, canvasW: 256, canvasH: 192 });
+  assert.deepEqual(overlay.selected, { x: 8, y: 12, w: 80, h: 16 });
+  store.syncXray({ enabled: true, selected });
+  assert.deepEqual(overlay.selected, { x: 16, y: 24, w: 160, h: 32 });
+});
+
 test('opening the port, waiting, an unsupported device and retrying never bypass preflight', async () => {
   const { store, sessions, submit } = fixture();
   submit(1);

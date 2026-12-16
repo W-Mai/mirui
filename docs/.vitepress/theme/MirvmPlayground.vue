@@ -2285,8 +2285,8 @@ function pushLiveXrayState(force = false) {
       nodes: xrayNodes.value,
       hovered: xrayHovered.value,
       selected: xraySelectedNode.value,
-      canvasW: canvas.value?.clientWidth || stageCanvasSize.value.w || 156,
-      canvasH: canvas.value?.clientHeight || stageCanvasSize.value.h || 156,
+      canvasW: canvas.value?.clientWidth || stageCanvasSize.value.w,
+      canvasH: canvas.value?.clientHeight || stageCanvasSize.value.h,
     },
     force,
   );

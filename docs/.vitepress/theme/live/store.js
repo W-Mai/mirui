@@ -6,7 +6,6 @@ import { ref, shallowRef } from 'vue';
 import { PROTOCOL_VERSION } from './wire.js';
 import { createModuleSync } from './module-sync.js';
 
-const STAGE_PAD = 14;
 const LOG_LIMIT = 200;
 const LAYOUT_TIMEOUT = 'Device layout query timed out';
 
@@ -108,9 +107,7 @@ export function createLiveLinkStore(providers, options = {}) {
     if (rootNode && rootNode.w > 0 && rootNode.h > 0) {
       return { ox: rootNode.x, oy: rootNode.y, sx: devW / rootNode.w, sy: devH / rootNode.h };
     }
-    const innerW = Math.max(1, (canvasW || devW) - STAGE_PAD * 2);
-    const innerH = Math.max(1, (canvasH || devH) - STAGE_PAD * 2);
-    return { ox: STAGE_PAD, oy: STAGE_PAD, sx: devW / innerW, sy: devH / innerH };
+    return { ox: 0, oy: 0, sx: devW / (canvasW || devW), sy: devH / (canvasH || devH) };
   }
 
   function mapRect(node, tf) {
@@ -127,7 +124,7 @@ export function createLiveLinkStore(providers, options = {}) {
     lastXrayArgs = args;
     if (!connected.value || !syncEnabled.value || !activeSession) return;
 
-    const { enabled, nodes = [], hovered = null, selected = null, canvasW = 156, canvasH = 156 } = args || {};
+    const { enabled, nodes = [], hovered = null, selected = null, canvasW, canvasH } = args || {};
     const tf = computeStageTransform(nodes, canvasW, canvasH);
     const innerNodes = Array.isArray(nodes) ? nodes.filter((n) => n.depth >= 2 && n.w > 0 && n.h > 0) : [];
     const selNode = selected && selected.depth >= 2 ? selected : null;
