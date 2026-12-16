@@ -1,5 +1,6 @@
 /** Bind the same responsive viewport in an article and in the standalone host. */
-export function mountPreviewFrame(frame, zh = false) {
+export function mountPreviewFrame(frame, zh = false, options = {}) {
+  const { minWidth = 220, minHeight = 260, onResize } = options;
   const grip = document.createElement('button');
   grip.type = 'button';
   grip.className = 'device-grip';
@@ -24,11 +25,13 @@ export function mountPreviewFrame(frame, zh = false) {
   const scope = frame.closest('.lesson-workspace') || bounds;
   let drag;
   function resize(w, h) {
-    const width = Math.min(bounds.clientWidth, Math.max(220, w));
+    const width = Math.min(bounds.clientWidth, Math.max(minWidth, w));
+    onResize?.(true);
     scope.style.setProperty('--preview-width', Math.round(width) + 'px');
-    scope.style.setProperty('--preview-height', Math.round(Math.max(260, Math.min(900, h))) + 'px');
+    scope.style.setProperty('--preview-height', Math.round(Math.max(minHeight, Math.min(900, h))) + 'px');
   }
   function restore() {
+    onResize?.(false);
     frame.classList.add('restoring');
     scope.style.removeProperty('--preview-width');
     scope.style.removeProperty('--preview-height');

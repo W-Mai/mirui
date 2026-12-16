@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRefs, us
 import { useData, withBase } from 'vitepress';
 import { loadTutorial, workspaceSettings } from './tutorial-runtime';
 import { buildSourceBundle } from './tutorial-sources';
-import { mountPreviewFrame } from '../../examples/first-app/preview-frame.js';
+import { mountPreviewFrame } from './preview-frame.js';
 
 const props = defineProps({
   chapter: { type: Number, default: 0 },

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useData, withBase } from 'vitepress';
-import { mountPreviewFrame } from '../../examples/first-app/preview-frame.js';
+import { mountPreviewFrame } from './preview-frame.js';
 import TELEMETRY_HUD from '../../examples/mirvm-playground/src/presets/telemetry_hud.rs?raw';
 import TRACK_HUD from '../../examples/mirvm-playground/src/presets/track_hud.rs?raw';
 import MOTION_LAB from '../../examples/mirvm-playground/src/presets/motion_lab.rs?raw';
@@ -1006,13 +1006,6 @@ function syncStageCanvasSize() {
   const rect = el.getBoundingClientRect();
   if (rect.width > 40 && rect.height > 40) {
     stageCanvasSize.value = { w: Math.round(rect.width), h: Math.round(rect.height) };
-  }
-}
-
-function onPreviewFramePointerDown(event) {
-  if (event.target?.closest?.('.device-grip') || event.target?.closest?.('.frame-dimensions')) {
-    userResized.value = true;
-    deviceFrame.value = 'free';
   }
 }
 
@@ -3114,7 +3107,14 @@ onMounted(() => {
   }
 
   if (previewFrame.value) {
-    detachFrame = mountPreviewFrame(previewFrame.value, zh.value);
+    detachFrame = mountPreviewFrame(previewFrame.value, zh.value, {
+      minWidth: 64,
+      minHeight: 64,
+      onResize(custom) {
+        userResized.value = custom;
+        deviceFrame.value = 'free';
+      },
+    });
   }
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('keydown', onGlobalKeydown);
@@ -4075,7 +4075,6 @@ onBeforeUnmount(() => {
               <div
                 ref="previewFrame"
                 class="preview-frame mv-canvas-shell"
-                @pointerdown="onPreviewFramePointerDown"
               >
                 <div class="mv-canvas-clip" :class="{ round: isRoundViewport }">
                   <canvas
