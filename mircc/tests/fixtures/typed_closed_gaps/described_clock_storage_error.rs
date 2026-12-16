@@ -10,6 +10,7 @@ fn code(e: StorageError) -> i32 {
         StorageError::Io => 2,
         StorageError::InvalidData => 3,
         StorageError::Capacity => 4,
+        StorageError::UnexpectedEof => 5,
     }
 }
 

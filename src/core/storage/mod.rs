@@ -1,10 +1,23 @@
-//! Byte-level key/value storage trait shared by every persistence backend.
+//! Byte storage independent of serialization and model binding.
 //!
-//! `Storage` is intentionally `&str` → `&[u8]`: no serialization, no
-//! transactions, no async. Backends are free to be in-process maps,
-//! files, browser localStorage, or vendor flash drivers. Typed
-//! convenience layers (e.g. `core::persistence::PersistencePlugin`) live in
-//! their own modules and just feed encoded bytes through this trait.
+//! [`Storage`] reads and writes whole values. [`StreamingStorage`] opens
+//! snapshots and private replacements for bounded, sequential I/O.
+//!
+//! ```
+//! use mirui::core::storage::{MemoryStorage, StreamingStorage, StorageError};
+//!
+//! let mut store = MemoryStorage::new();
+//! let mut writer = store.writer("binary")?;
+//! writer.write_all(&[0x00, 0xfe])?;
+//! writer.write_all(&[0xff])?;
+//! writer.commit()?;
+//!
+//! let mut reader = store.reader("binary")?.unwrap();
+//! let mut header = [0; 3];
+//! reader.read_exact(&mut header)?;
+//! assert_eq!(header, [0, 0xfe, 0xff]);
+//! # Ok::<(), StorageError>(())
+//! ```
 
 extern crate alloc;
 
@@ -14,6 +27,12 @@ use alloc::vec::Vec;
 
 #[cfg(feature = "std")]
 mod file;
+
+mod memory;
+mod stream;
+
+pub use memory::MemoryStorage;
+pub use stream::{Reader, StreamingStorage, Writer};
 
 #[cfg(all(feature = "web-canvas", target_arch = "wasm32"))]
 mod local;
@@ -36,6 +55,8 @@ pub enum StorageError {
     InvalidData,
     /// A length, allocation, or backend quota was exceeded.
     Capacity,
+    /// A snapshot ended before the requested bytes could be read.
+    UnexpectedEof,
 }
 
 impl core::fmt::Display for StorageError {
@@ -44,6 +65,7 @@ impl core::fmt::Display for StorageError {
             Self::Unavailable => "storage unavailable",
             Self::Io => "storage IO failed",
             Self::InvalidData => "invalid stored data",
+            Self::UnexpectedEof => "unexpected end of stored value",
             Self::Capacity => "storage capacity exceeded",
         })
     }
@@ -91,34 +113,6 @@ impl Storage for StorageHandle {
     }
     fn remove(&mut self, key: &str) -> Result<(), StorageError> {
         (**self).remove(key)
-    }
-}
-
-#[derive(Default)]
-pub struct MemoryStorage {
-    data: BTreeMap<String, Vec<u8>>,
-}
-
-impl MemoryStorage {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl Storage for MemoryStorage {
-    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
-        Ok(self.data.get(key).cloned())
-    }
-    fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
-        if self.data.get(key).is_some_and(|stored| stored == value) {
-            return Ok(WriteOutcome::Unchanged);
-        }
-        self.data.insert(String::from(key), Vec::from(value));
-        Ok(WriteOutcome::Written)
-    }
-    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        self.data.remove(key);
-        Ok(())
     }
 }
 

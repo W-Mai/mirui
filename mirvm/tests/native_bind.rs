@@ -5031,6 +5031,7 @@ fn clock_and_storage_errors_through_thunks() {
         StorageError::Io,
         StorageError::InvalidData,
         StorageError::Capacity,
+        StorageError::UnexpectedEof,
     ] {
         let mut slots = vec![Val::UNIT; <StorageError as ApiType>::SLOTS];
         ApiValue::write::<VmAbi>(e, &mut cx, &mut slots).unwrap();
