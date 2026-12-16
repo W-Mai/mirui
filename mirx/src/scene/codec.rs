@@ -18,6 +18,7 @@ mod preflight;
 
 pub use encoder::VectorEncodeError;
 pub use preflight::VectorReadError;
+pub(super) use preflight::decoded_bytes;
 
 const TAG_EOF: u8 = 0x00;
 const TAG_GROUP_BEGIN: u8 = 0x01;

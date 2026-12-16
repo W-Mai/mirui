@@ -58,7 +58,7 @@ impl Scene {
     /// structure, UTF-8 strings, exact payload end, and every configured
     /// aggregate resource budget.
     pub fn preflight(payload: &[u8], limits: &PayloadLimits) -> Result<(), VectorReadError> {
-        validate_payload(payload, limits)
+        decoded_bytes(payload, limits).map(|_| ())
     }
 
     /// Validates and decodes one complete VECTOR payload with bounded allocation.
@@ -106,14 +106,15 @@ impl Scene {
     }
 }
 
-pub(super) fn validate_payload(
+pub(in crate::scene) fn decoded_bytes(
     payload: &[u8],
     limits: &PayloadLimits,
-) -> Result<(), VectorReadError> {
-    validate_payload_layout(payload, limits).map(|_| ())
+) -> Result<usize, VectorReadError> {
+    validate_payload_layout(payload, limits).map(|layout| layout.decoded_bytes)
 }
 
 struct ValidatedVectorPayload<'a> {
+    decoded_bytes: usize,
     body: &'a [u8],
     decoded_ops: usize,
 }
@@ -153,7 +154,11 @@ fn validate_payload_layout<'a>(
     let budget = Scanner::new(body, *limits).scan(payload.len())?;
     let decoded_ops =
         usize::try_from(budget.decoded_ops).map_err(|_| VectorReadError::SizeOverflow)?;
-    Ok(ValidatedVectorPayload { body, decoded_ops })
+    Ok(ValidatedVectorPayload {
+        body,
+        decoded_ops,
+        decoded_bytes: budget.decoded_bytes,
+    })
 }
 
 fn decode_payload(payload: &[u8], limits: &PayloadLimits) -> Result<Scene, VectorReadError> {

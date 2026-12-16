@@ -928,3 +928,85 @@ fn retained_font_pins_only_its_original_package_until_the_last_handle_drops() {
     drop(font);
     assert!(old.upgrade().is_none());
 }
+
+#[test]
+fn aggregate_asset_budget_rejects_a_second_decode_before_publishing_anything() {
+    use mirvm::{VmError, VmLimits};
+    let pixels = vec![0x1fu8; 64 * 48 * 2];
+    let image = ImageAsset::new(64, 48, ColorFormat::RGB565, 128, Cow::Borrowed(&pixels));
+    let encoded = Document::new_flat(image)
+        .unwrap()
+        .encode(&EncodeOptions::default())
+        .unwrap();
+    let package = |both| {
+        let mut pkg = ModulePackage::new(minimal_mrvm("bounded"))
+            .with_image("visible", BundleImage::from_mirx(&encoded).unwrap());
+        if both {
+            pkg = pkg.with_image("extra", BundleImage::from_mirx(&encoded).unwrap());
+        }
+        Module::from_mirx(pkg.encode_mirx().unwrap()).unwrap()
+    };
+    let mut app = App::headless(16, 16);
+    app.world
+        .insert_resource(VmRuntime::new().with_vm_limits(VmLimits {
+            asset_bytes: 8192,
+            ..VmLimits::mcu_standard()
+        }));
+    let first = package(false);
+    let id = VmRuntime::instantiate_module(&mut app.world, &first).unwrap();
+    let current = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap()
+        .resolve("visible");
+    assert_eq!(current.width(), 64);
+    let oversized = package(true);
+    assert!(matches!(
+        VmRuntime::reload_module(&mut app.world, id, &oversized),
+        Err(VmError::ResourceLimitExceeded)
+    ));
+    let manager = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap();
+    assert!(manager.resident("extra").is_none());
+    assert!(manager.resolve("visible").ptr_eq(&current));
+    VmRuntime::reload_module(&mut app.world, id, &first).unwrap();
+}
+
+#[test]
+fn zero_asset_budget_accepts_code_and_denies_asset_tables_without_installing_them() {
+    use mirvm::{VmError, VmLimits};
+    let mut app = App::headless(16, 16);
+    app.world
+        .insert_resource(VmRuntime::new().with_vm_limits(VmLimits {
+            asset_bytes: 0,
+            ..VmLimits::mcu_standard()
+        }));
+    let plain = Module::from_mirx(
+        ModulePackage::new(minimal_mrvm("plain"))
+            .encode_mirx()
+            .unwrap(),
+    )
+    .unwrap();
+    let id = VmRuntime::instantiate_module(&mut app.world, &plain).unwrap();
+    let font = include_bytes!("../../src/render/font/assets/default.mirx");
+    let with_font = Module::from_mirx(
+        ModulePackage::new(minimal_mrvm("plain"))
+            .with_font("body", 20, BundleFont::from_mirx(font).unwrap())
+            .encode_mirx()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        VmRuntime::reload_module(&mut app.world, id, &with_font),
+        Err(VmError::ResourceLimitExceeded)
+    ));
+    assert!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .resident("body")
+            .is_none()
+    );
+}

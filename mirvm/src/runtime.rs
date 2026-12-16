@@ -10,16 +10,16 @@ use core::cell::RefCell;
 
 use mirui::__macro_support::{LayoutBinding, with_world, with_world_scope};
 use mirui::anim::{AnimatedValue, Transition, mount_projection};
+use mirui::api::AssetBudget;
 use mirui::app::{App, RendererFactory};
-use mirui::core::cache::MaxSize;
+use mirui::core::cache::{HasSize, MaxSize};
 use mirui::core::i18n::{I18n, Locale, TranslationLayerId};
 use mirui::core::model::DynModel;
 use mirui::core::reactive::{BindingRole, effect_with_role, effect_with_widget, without_tracking};
 use mirui::core::resource::{ResourceLayer, ResourceManager};
 use mirui::ecs::{Component, Entity, World};
 use mirui::render::font::{Font, FontManager};
-use mirui::render::path::{Path, PathId, PathStore};
-use mirui::render::scene::SceneOp;
+use mirui::render::path::{Path, PathCmd};
 use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
 use mirui::surface::Surface;
 use mirui::types::{Color, Dimension, Fixed};
@@ -28,6 +28,7 @@ use mirui::ui::widgets::{Icon, Image, ImageSource};
 use mirui::ui::{Children, LayoutAxis, LayoutDependency, Parent, despawn_subtree};
 use mirui_schema::api::PropMode;
 use mirui_schema::prop::PropId;
+use mirx::scene::SceneOp;
 
 use crate::error::{TrapCode, VmError};
 use crate::exec::{
@@ -262,7 +263,7 @@ struct ScopedAssets {
     i18n_layers: Vec<TranslationLayerId>,
     fonts: Vec<ResourceLayer<Font>>,
     images: Vec<ResourceLayer<Texture<'static>>>,
-    vector_assets: Vec<(String, Option<PathId>, Path)>,
+    vector_assets: Vec<(String, Path)>,
     frames: Vec<(ResourceLayer<Texture<'static>>, BundledPlayback)>,
     ext_assets: Vec<(
         mirui::api::ModuleAssetId,
@@ -302,15 +303,7 @@ impl ScopedAssets {
         for (layer, _) in self.frames.drain(..) {
             invalidate_image_token(world, layer.token());
         }
-        if let Some(paths) = world.resource_mut::<PathStore>() {
-            for (_, path_id, _) in self.vector_assets.drain(..) {
-                if let Some(id) = path_id {
-                    let _ = paths.remove(id);
-                }
-            }
-        } else {
-            self.vector_assets.clear();
-        }
+        self.vector_assets.clear();
         for (id, name, vtable) in self.ext_assets.drain(..) {
             (vtable.unload)(world, id, &name);
         }
@@ -1076,6 +1069,9 @@ pub struct VmLimits {
     pub value_stack_slots: u32,
     /// Bytes all string slots of one module may hold together.
     pub string_bytes: u32,
+    /// Combined decoded asset buffers for a single package. Includes temporary
+    /// decode storage but excludes the shared input, UI tree and allocator overhead.
+    pub asset_bytes: u32,
     /// Bytes of each module's heap vectors (`Vec<T>`).
     pub heap_bytes: u32,
     /// Live model instances of every module together: one per model
@@ -1100,6 +1096,7 @@ impl VmLimits {
             value_stack_slots: 512,
             string_bytes: 8 * 1024,
             heap_bytes: 8 * 1024,
+            asset_bytes: 64 * 1024,
             ..Self::desktop()
         }
     }
@@ -1116,6 +1113,7 @@ impl VmLimits {
             // 128 string slots of the former 256-byte cap.
             string_bytes: 128 * 256,
             heap_bytes: 16 * 1024,
+            asset_bytes: 2 * 1024 * 1024,
             model_slots: crate::model::MAX_MODEL_SLOTS,
             item_generations: u32::MAX,
         }
@@ -2522,11 +2520,7 @@ impl VmRuntime {
     ) -> Option<&Path> {
         if let Some(mid) = preferred_module
             && let Some(module) = self.get_module(mid)
-            && let Some((_, _, path)) = module
-                .assets
-                .vector_assets
-                .iter()
-                .find(|(n, _, _)| n == name)
+            && let Some((_, path)) = module.assets.vector_assets.iter().find(|(n, _)| n == name)
         {
             return Some(path);
         }
@@ -2534,12 +2528,7 @@ impl VmRuntime {
             if Some(module.id) == preferred_module {
                 continue;
             }
-            if let Some((_, _, path)) = module
-                .assets
-                .vector_assets
-                .iter()
-                .find(|(n, _, _)| n == name)
-            {
+            if let Some((_, path)) = module.assets.vector_assets.iter().find(|(n, _)| n == name) {
                 return Some(path);
             }
         }
@@ -3788,7 +3777,7 @@ impl VmRuntime {
         let view = module.verified_view(&self.limits)?;
         // Pre-decode all bundle assets BEFORE mutating any runtime or world state.
         let decoded_assets = if module.is_container() {
-            decode_bundle_assets(view, &module, &self.registry)?
+            decode_bundle_assets(view, &module, &self.registry, self.vm_limits.asset_bytes)?
         } else {
             Vec::new()
         };
@@ -4057,7 +4046,12 @@ impl VmRuntime {
 
         // 3. Pre-decode all bundle assets BEFORE mutating any world manager or live UI.
         let decoded_assets = if new_module.is_container() {
-            decode_bundle_assets(new_view, &new_module, &self.registry)?
+            decode_bundle_assets(
+                new_view,
+                &new_module,
+                &self.registry,
+                self.vm_limits.asset_bytes,
+            )?
         } else {
             Vec::new()
         };
@@ -6700,19 +6694,49 @@ pub const MAX_BUNDLED_EXT_ASSET_BYTES: usize = 512 * 1024;
 /// Maximum cumulative raw byte length across all extension assets in one bundle.
 pub const MAX_BUNDLED_TOTAL_EXT_ASSET_BYTES: usize = 1024 * 1024;
 
+pub(crate) fn charge_asset<T>(budget: &mut AssetBudget, count: usize) -> Result<(), VmError> {
+    let bytes = count
+        .checked_mul(size_of::<T>())
+        .ok_or(VmError::ResourceLimitExceeded)?;
+    budget
+        .charge(bytes)
+        .map_err(|_| VmError::ResourceLimitExceeded)
+}
+
+fn asset_items<T>(budget: &mut AssetBudget, count: usize) -> Result<Vec<T>, VmError> {
+    charge_asset::<T>(budget, count)?;
+    let mut items = Vec::new();
+    items
+        .try_reserve_exact(count)
+        .map_err(|_| VmError::ResourceLimitExceeded)?;
+    Ok(items)
+}
+
+fn asset_string(budget: &mut AssetBudget, text: &str) -> Result<String, VmError> {
+    charge_asset::<u8>(budget, text.len())?;
+    let mut value = String::new();
+    value
+        .try_reserve_exact(text.len())
+        .map_err(|_| VmError::ResourceLimitExceeded)?;
+    value.push_str(text);
+    Ok(value)
+}
+
 /// Pre-decode all co-packaged bundle assets before touching any `World` resource,
 /// ensuring atomic failure without corrupting existing fonts, textures, or i18n layers.
 fn decode_bundle_assets(
     view: ModuleView<'_>,
     module: &Module,
     registry: &ModuleRegistry,
+    max_bytes: u32,
 ) -> Result<Vec<DecodedBundleAsset>, VmError> {
     let count = view.bundle_asset_count();
     if count == 0 {
         return Ok(Vec::new());
     }
     let reader = mirx::Reader::open(module.raw_bytes()).map_err(|_| VmError::Container)?;
-    let mut decoded = Vec::with_capacity(usize::from(count));
+    let mut budget = AssetBudget::new(max_bytes as usize);
+    let mut decoded = asset_items(&mut budget, usize::from(count))?;
     let mut cumulative_image_bytes: usize = 0;
     let mut cumulative_ext_bytes: usize = 0;
 
@@ -6729,16 +6753,17 @@ fn decode_bundle_assets(
             .ok_or(VmError::AssetLoadFailed)?;
         match entry.kind {
             BundleAssetKind::Font => {
+                charge_asset::<mirui::render::font::mirx::OwnedMirxFontProvider>(&mut budget, 1)?;
                 let size = entry.size_hint.max(8);
                 let font = Font::from_mirx_payload_owned(
-                    String::from(name),
+                    asset_string(&mut budget, name)?,
                     size,
                     module.payload(chunk.payload())?,
                     &mirx::reader::PayloadLimits::EMBEDDED,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
                 decoded.push(DecodedBundleAsset::Font {
-                    name: String::from(name),
+                    name: asset_string(&mut budget, name)?,
                     font,
                 });
             }
@@ -6748,7 +6773,14 @@ fn decode_bundle_assets(
                     &mirx::reader::PayloadLimits::EMBEDDED,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
-                let mut entries = Vec::new();
+                let count = meta_view
+                    .entries()
+                    .filter(|entry| {
+                        matches!(entry.value, mirx::meta::MetaValueRef::Text(_))
+                            && entry.key.contains(':')
+                    })
+                    .count();
+                let mut entries = asset_items(&mut budget, count)?;
                 for entry in meta_view.entries() {
                     if let mirx::meta::MetaValueRef::Text(val) = entry.value
                         && let Some((loc_tag, key)) = entry.key.split_once(':')
@@ -6756,8 +6788,8 @@ fn decode_bundle_assets(
                         let locale = Locale::from_tag(loc_tag).unwrap_or(Locale::EnUs);
                         entries.push((
                             locale,
-                            Cow::Owned(String::from(key)),
-                            Cow::Owned(String::from(val)),
+                            Cow::Owned(asset_string(&mut budget, key)?),
+                            Cow::Owned(asset_string(&mut budget, val)?),
                         ));
                     }
                 }
@@ -6770,12 +6802,13 @@ fn decode_bundle_assets(
                     .ok_or(VmError::AssetLoadFailed)?;
                 let texture = decode_bundled_mirx_image(
                     image,
+                    &mut budget,
                     &mut cumulative_image_bytes,
                     MAX_BUNDLED_IMAGE_DECODED_BYTES,
                     MAX_BUNDLED_TOTAL_IMAGE_DECODED_BYTES,
                 )?;
                 decoded.push(DecodedBundleAsset::Image {
-                    name: String::from(name),
+                    name: asset_string(&mut budget, name)?,
                     texture,
                 });
             }
@@ -6785,32 +6818,47 @@ fn decode_bundle_assets(
                     .map_err(|_| VmError::AssetLoadFailed)?
                     .ok_or(VmError::AssetLoadFailed)?;
                 let (playback, texture) =
-                    BundledPlayback::load(frames, module.payload(chunk.payload())?)?;
+                    BundledPlayback::load(frames, module.payload(chunk.payload())?, &mut budget)?;
                 decoded.push(DecodedBundleAsset::Frames {
-                    name: String::from(name),
+                    name: asset_string(&mut budget, name)?,
                     playback: alloc::boxed::Box::new(playback),
                     texture,
                 });
             }
             BundleAssetKind::Vector => {
                 let limits = mirx::reader::PayloadLimits::EMBEDDED;
-                let scene = chunk
+                let vector = chunk
                     .vector(&limits)
                     .map_err(|_| VmError::AssetLoadFailed)?
-                    .ok_or(VmError::AssetLoadFailed)?
+                    .ok_or(VmError::AssetLoadFailed)?;
+                if vector.decoded_bytes() > budget.remaining() {
+                    return Err(VmError::ResourceLimitExceeded);
+                }
+                let scene = vector
                     .decode(&limits)
                     .map_err(|_| VmError::AssetLoadFailed)?;
-                let mut cmds = Vec::new();
-                for op in scene.ops {
-                    match SceneOp::from(op) {
+                // Only paths are consumed. Reserve once while the decoded scene is live.
+                let count = scene
+                    .ops
+                    .iter()
+                    .try_fold(0usize, |count, op| match op {
                         SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } => {
-                            cmds.extend_from_slice(path.commands());
+                            count.checked_add(path.cmds.len())
                         }
-                        _ => {}
+                        _ => Some(count),
+                    })
+                    .ok_or(VmError::ResourceLimitExceeded)?;
+                if count > (budget.remaining() - vector.decoded_bytes()) / size_of::<PathCmd>() {
+                    return Err(VmError::ResourceLimitExceeded);
+                }
+                let mut cmds = asset_items::<PathCmd>(&mut budget, count)?;
+                for op in scene.ops {
+                    if let SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } = op {
+                        cmds.extend(path.cmds.into_iter().map(PathCmd::from));
                     }
                 }
                 decoded.push(DecodedBundleAsset::Vector {
-                    name: String::from(name),
+                    name: asset_string(&mut budget, name)?,
                     path: Path::from_owned(cmds),
                 });
             }
@@ -6828,10 +6876,10 @@ fn decode_bundle_assets(
                     MAX_BUNDLED_EXT_ASSET_BYTES,
                     MAX_BUNDLED_TOTAL_EXT_ASSET_BYTES,
                 )?;
-                let value = (vtable.decode)(module.payload(payload)?)
+                let value = (vtable.decode)(module.payload(payload)?, &mut budget)
                     .map_err(|_| VmError::AssetLoadFailed)?;
                 decoded.push(DecodedBundleAsset::Ext {
-                    name: String::from(name),
+                    name: asset_string(&mut budget, name)?,
                     vtable,
                     value,
                 });
@@ -6862,11 +6910,12 @@ fn charge_bundled_image_bytes(
 
 fn decode_bundled_mirx_image(
     image: mirx::image::ImageRef<'_>,
+    budget: &mut AssetBudget,
     cumulative_bytes: &mut usize,
     per_image_budget: usize,
     cumulative_budget: usize,
 ) -> Result<Texture<'static>, VmError> {
-    let options = MirxTextureOptions::new();
+    let options = MirxTextureOptions::new().with_memory_limit(budget.remaining());
     let descriptor = image.surface();
     // Limit logical work independently of the storage representation.
     let bytes = if descriptor
@@ -6886,7 +6935,12 @@ fn decode_bundled_mirx_image(
             .byte_len()
     };
     charge_bundled_image_bytes(bytes, cumulative_bytes, per_image_budget, cumulative_budget)?;
-    Texture::from_mirx_image_owned(image, options).map_err(|_| VmError::AssetLoadFailed)
+    let texture = Texture::from_mirx_image_owned(image, options).map_err(|err| match err {
+        mirui::render::texture::MirxLoadError::MemoryLimit => VmError::ResourceLimitExceeded,
+        _ => VmError::AssetLoadFailed,
+    })?;
+    charge_asset::<u8>(budget, texture.cache_size())?;
+    Ok(texture)
 }
 
 fn install_decoded_bundle_assets(
@@ -6931,10 +6985,7 @@ fn install_decoded_bundle_assets(
                 invalidate_image_token(world, &name);
             }
             DecodedBundleAsset::Vector { name, path } => {
-                let path_id = world
-                    .resource_mut::<PathStore>()
-                    .and_then(|store| store.insert(path.clone()).ok());
-                scoped.vector_assets.push((name, path_id, path));
+                scoped.vector_assets.push((name, path));
             }
             DecodedBundleAsset::Ext {
                 name,

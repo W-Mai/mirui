@@ -705,6 +705,7 @@ fn execution_presets_bound_shared_and_per_module_memory() {
             value_stack_slots: 512,
             string_bytes: 8192,
             heap_bytes: 8192,
+            asset_bytes: 64 * 1024,
             ..HOST
         }
     );

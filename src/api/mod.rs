@@ -58,6 +58,29 @@ pub use route::{
     ApiEventHost, ApiEventOptions, ApiEventSource, ApiRoute, bind_event as __bind_event,
 };
 
+/// Per-package allowance for decoded asset buffers. Check scratch space
+/// against `remaining` before allocating it, and charge retained bytes once.
+/// Immutable input slices borrowed from the package do not consume it.
+pub struct AssetBudget {
+    remaining: usize,
+}
+
+impl AssetBudget {
+    pub const fn new(bytes: usize) -> Self {
+        Self { remaining: bytes }
+    }
+    pub const fn remaining(&self) -> usize {
+        self.remaining
+    }
+    pub fn charge(&mut self, bytes: usize) -> Result<(), crate::core::resource::AssetError> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or(crate::core::resource::AssetError::Capacity)?;
+        Ok(())
+    }
+}
+
 /// Identifies one installed extension asset. Versions of the same module can
 /// coexist during reload. Retiring one must leave every other version intact.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -74,7 +97,10 @@ pub trait ModuleAsset: Sized + 'static {
     const KIND: &'static str;
 
     /// Decode and validate raw asset bytes during bundle preflight before mutating `World`.
-    fn decode(bytes: crate::core::resource::SharedBytes) -> Result<Self, alloc::string::String>;
+    fn decode(
+        bytes: crate::core::resource::SharedBytes,
+        budget: &mut AssetBudget,
+    ) -> Result<Self, alloc::string::String>;
 
     /// Install a preflight-decoded asset into `world` scoped to the exact installation.
     fn install(world: &mut crate::ecs::World, id: ModuleAssetId, name: &str, asset: Self);
@@ -87,8 +113,10 @@ pub trait ModuleAsset: Sized + 'static {
 pub type DecodedModuleAsset = alloc::boxed::Box<dyn core::any::Any>;
 
 /// Function pointer decoding a bundled extension asset during module preflight.
-pub type ModuleAssetDecodeFn =
-    fn(crate::core::resource::SharedBytes) -> Result<DecodedModuleAsset, alloc::string::String>;
+pub type ModuleAssetDecodeFn = fn(
+    crate::core::resource::SharedBytes,
+    &mut AssetBudget,
+) -> Result<DecodedModuleAsset, alloc::string::String>;
 
 /// Type-erased registration entry for a [`ModuleAsset`] (zero heap allocation).
 #[derive(Clone, Copy)]
@@ -103,8 +131,12 @@ pub struct ModuleAssetVtable {
 pub const fn module_asset_vtable<A: ModuleAsset>() -> ModuleAssetVtable {
     fn decode<A: ModuleAsset>(
         bytes: crate::core::resource::SharedBytes,
+        budget: &mut AssetBudget,
     ) -> Result<alloc::boxed::Box<dyn core::any::Any>, alloc::string::String> {
-        A::decode(bytes)
+        budget
+            .charge(size_of::<A>())
+            .map_err(|_| alloc::string::String::from("module asset exceeds budget"))?;
+        A::decode(bytes, budget)
             .map(|asset| alloc::boxed::Box::new(asset) as alloc::boxed::Box<dyn core::any::Any>)
     }
     fn install<A: ModuleAsset>(

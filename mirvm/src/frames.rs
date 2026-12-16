@@ -9,6 +9,8 @@ use mirx::frames::{FrameCursor, FrameGroupSlot, FramesView, OwnedFramesPlaybackP
 use mirx::image::BufferRequirements;
 
 use crate::error::VmError;
+use crate::runtime::charge_asset;
+use mirui::api::AssetBudget;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
@@ -43,13 +45,35 @@ impl BundledPlayback {
     pub(crate) fn load(
         frames: FramesView<'_>,
         payload: SharedBytes,
+        budget: &mut AssetBudget,
     ) -> Result<(Self, Texture<'static>), VmError> {
         validate_layout(frames)?;
-        let mut groups = slots(frames.group_workspace_len())?;
+        charge_asset::<Self>(budget, 1)?;
+        let count = frames.group_workspace_len();
+        let planning = count
+            .checked_mul(size_of::<Option<mirx::image::UnitGroup<'_>>>())
+            .ok_or(VmError::ResourceLimitExceeded)?;
+        if planning > budget.remaining() {
+            return Err(VmError::ResourceLimitExceeded);
+        }
+        let mut groups = slots(count)?;
         let plan = MirxFramesPlan::from_frames_view(frames, MirxTextureOptions::new(), &mut groups)
             .map_err(|_| VmError::AssetLoadFailed)?;
         let meta = plan.meta();
         let timeline = plan.timeline();
+        for requirements in [
+            plan.canvas_requirements(),
+            plan.workspace_requirements(),
+            plan.backup_requirements(),
+        ] {
+            charge_asset::<u8>(budget, requirements.byte_len())?;
+            charge_asset::<u8>(budget, requirements.base_alignment().get() as usize - 1)?;
+        }
+        // Reusable playback records replace the planning slots after frame zero.
+        if planning > budget.remaining() {
+            return Err(VmError::ResourceLimitExceeded);
+        }
+        charge_asset::<FrameGroupSlot>(budget, plan.group_workspace_len())?;
         let mut canvas = allocate(plan.canvas_requirements())?;
         let mut workspace = allocate(plan.workspace_requirements())?;
         let mut backup = allocate(plan.backup_requirements())?;

@@ -6,14 +6,23 @@ use super::{Scene, VectorReadError};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VectorView<'a> {
     payload: &'a [u8],
+    decoded_bytes: usize,
 }
 
 impl<'a> VectorView<'a> {
     /// Validates the `VECTOR` chunk header, CRC32, and bounded syntax without
     /// allocating an owned [`Scene`].
     pub fn open(payload: &'a [u8], limits: &PayloadLimits) -> Result<Self, VectorReadError> {
-        Scene::preflight(payload, limits)?;
-        Ok(Self { payload })
+        let decoded_bytes = super::codec::decoded_bytes(payload, limits)?;
+        Ok(Self {
+            payload,
+            decoded_bytes,
+        })
+    }
+
+    /// Heap payload of the owned scene as measured by the validating scan.
+    pub const fn decoded_bytes(self) -> usize {
+        self.decoded_bytes
     }
 
     /// Returns the raw validated `VECTOR` chunk payload bytes.

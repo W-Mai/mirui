@@ -7,8 +7,8 @@ use core::ops::Range;
 
 use crate::format::lod::{LodError, StackLods};
 use crate::format::{CHUNK_TYPE as STACK_CHUNK_TYPE, StackDescriptor, StackError};
-use mirui::api::ModuleAssetId;
-use mirui::core::cache::Handle;
+use mirui::api::{AssetBudget, ModuleAssetId};
+use mirui::core::cache::{Handle, HasSize};
 use mirui::core::resource::SharedBytes;
 use mirui::render::RenderError;
 use mirui::render::texture::{ColorFormat, MirxLoadError, MirxTextureOptions, Texture};
@@ -330,8 +330,13 @@ impl SpriteStackAssets {
 impl mirui::api::ModuleAsset for SpriteStackAsset {
     const KIND: &'static str = "sprite-stack";
 
-    fn decode(bytes: SharedBytes) -> Result<Self, String> {
-        Self::from_mirx_owned(bytes).map_err(|err| format!("{err}"))
+    fn decode(bytes: SharedBytes, budget: &mut AssetBudget) -> Result<Self, String> {
+        let options = MirxTextureOptions::new().with_memory_limit(budget.remaining());
+        let asset = Self::from_mirx_owned_with(bytes, options).map_err(|err| format!("{err}"))?;
+        budget
+            .charge(asset.atlas.cache_size())
+            .map_err(|_| String::from("sprite atlas exceeds budget"))?;
+        Ok(asset)
     }
 
     fn install(world: &mut mirui::ecs::World, id: ModuleAssetId, name: &str, asset: Self) {
