@@ -2,6 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use mirui::core::resource::SharedBytes;
 
 use super::super::LiveLimits;
 use crate::wire::{StatusCode, crc32};
@@ -171,7 +172,7 @@ impl RxTransfer {
         Ok(self.received)
     }
 
-    pub(super) fn verify_and_take(&mut self) -> Result<(String, mirvm::ModuleBytes), StatusCode> {
+    pub(super) fn verify_and_take(&mut self) -> Result<(String, SharedBytes), StatusCode> {
         if !self.active {
             return Err(StatusCode::NotFound);
         }
@@ -184,7 +185,7 @@ impl RxTransfer {
         }
         self.active = false;
         // Keep the receive allocation when sharing the package with the VM.
-        let package = mirvm::ModuleBytes::from(self.return_loan());
+        let package = SharedBytes::from(self.return_loan());
         Ok((core::mem::take(&mut self.token), package))
     }
 }

@@ -2,6 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use mirui::core::resource::SharedBytes;
 
 use mirui::ecs::World;
 use mirvm::{ModuleId, Val, VmRuntime, val::ValTag};
@@ -130,7 +131,7 @@ impl ParkedPackage {
         Some(Self { blocks })
     }
 
-    pub(super) fn restore(self, mut buffer: Vec<u8>) -> Option<mirvm::ModuleBytes> {
+    pub(super) fn restore(self, mut buffer: Vec<u8>) -> Option<SharedBytes> {
         buffer.clear();
         buffer
             .try_reserve_exact(self.blocks.iter().map(Vec::len).sum())

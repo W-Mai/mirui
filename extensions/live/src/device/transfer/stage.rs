@@ -3,6 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use mirui::core::resource::SharedBytes;
 
 use mirui::app::{App, RendererFactory};
 use mirui::ecs::Entity;
@@ -21,7 +22,7 @@ pub(super) struct ProbedPreview {
 pub(super) fn probe_module(
     runtime: &VmRuntime,
     token: &str,
-    bytes: &mirvm::ModuleBytes,
+    bytes: &SharedBytes,
     preview_idx: usize,
 ) -> Result<ProbedPreview, String> {
     let module = Module::from_mirx(bytes.clone())

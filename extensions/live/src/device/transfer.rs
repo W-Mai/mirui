@@ -9,6 +9,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use mirui::core::resource::SharedBytes;
 
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
@@ -32,7 +33,7 @@ use crate::wire::{
 pub(crate) struct TransferService {
     default_token: String,
     pending_token: Rc<RefCell<String>>,
-    pending_mirx: Rc<RefCell<Option<mirvm::ModuleBytes>>>,
+    pending_mirx: Rc<RefCell<Option<SharedBytes>>>,
     sync_outcome: Rc<RefCell<Option<Result<ModuleId, String>>>>,
     rx: RxTransfer,
     active_token: String,
@@ -40,7 +41,7 @@ pub(crate) struct TransferService {
     active_target: Option<String>,
     suspended: Option<Checkpoint>,
     parked: Option<ParkedPackage>,
-    current_mirx: Option<mirvm::ModuleBytes>,
+    current_mirx: Option<SharedBytes>,
     reloads: u16,
 }
 
@@ -162,22 +163,29 @@ impl TransferService {
     /// After dropping the preview, the heap can have ample free space but
     /// no second module-sized hole. Only borrow an exclusively owned slot.
     pub(super) fn park(&mut self, len: usize, free: Option<usize>, limits: &LiveLimits) -> bool {
-        let Some(mirvm::ModuleBytes::Buffer(bytes)) = self.current_mirx.as_mut() else {
+        let Some(package) = self.current_mirx.as_ref() else {
             return false;
         };
-        let Some(buffer) = Rc::get_mut(bytes) else {
-            return false;
-        };
-        if buffer.capacity() < len
-            || free.is_some_and(|n| n < buffer.len().saturating_add(limits.min_free_heap_reserve))
+        if package.buffer_bytes() < len
+            || free.is_some_and(|n| n < package.len().saturating_add(limits.min_free_heap_reserve))
         {
             return false;
         }
-        let Some(parked) = ParkedPackage::save(buffer) else {
+        let Some(parked) = ParkedPackage::save(package) else {
             return false;
         };
-        self.rx.lend(core::mem::take(buffer));
-        self.current_mirx = None;
+        match self
+            .current_mirx
+            .take()
+            .expect("active package")
+            .try_into_vec()
+        {
+            Ok(buffer) => self.rx.lend(buffer),
+            Err(package) => {
+                self.current_mirx = Some(package);
+                return false;
+            }
+        }
         self.parked = Some(parked);
         true
     }
@@ -189,9 +197,7 @@ impl TransferService {
     fn unpark(&mut self) -> Result<(), String> {
         if let Some(parked) = self.parked.take() {
             let buffer = match self.current_mirx.take() {
-                Some(mirvm::ModuleBytes::Buffer(bytes)) => {
-                    Rc::try_unwrap(bytes).unwrap_or_default()
-                }
+                Some(bytes) => bytes.try_into_vec().unwrap_or_default(),
                 _ => self.rx.return_loan(),
             };
             self.current_mirx = parked.restore(buffer);
@@ -389,9 +395,9 @@ impl TransferService {
                 self.parked = None;
                 // A suspended preview has no live tree to reuse. Release its
                 // package as soon as the candidate mounts, before drawing it.
-                if let Some(mirvm::ModuleBytes::Buffer(old)) = self.current_mirx.replace(package)
+                if let Some(old) = self.current_mirx.replace(package)
                     && self.suspended.is_none()
-                    && let Ok(bytes) = Rc::try_unwrap(old)
+                    && let Ok(bytes) = old.try_into_vec()
                 {
                     self.rx.recycle(bytes);
                 }

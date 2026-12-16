@@ -51,50 +51,13 @@ use crate::format::{CapabilityMask, ExportKind, ModuleView, VerifyLimits, verify
 use crate::linker::{ModuleRegistry, spawn_widget_entity};
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{IntoVal, Val};
+use mirui::core::resource::SharedBytes;
 
 const DEFAULT_VALUES_BUDGET: MaxSize = MaxSize::Bytes(256 * 1024);
 const DEFAULT_PROBES_BUDGET: MaxSize = MaxSize::Count(256);
 const DEFAULT_MAX_SOURCE_BYTES: usize = 512 * 1024;
 const MIRX_MAGIC: [u8; 4] = *b"MIRX";
 
-/// Backing byte storage for a validated [`Module`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ModuleBytes {
-    Static(&'static [u8]),
-    Owned(Rc<[u8]>),
-    /// Keep the allocation of a received or loaded vector across probes and mounts.
-    Buffer(Rc<Vec<u8>>),
-}
-
-impl ModuleBytes {
-    pub fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Static(b) => b,
-            Self::Owned(rc) => rc,
-            Self::Buffer(bytes) => bytes.as_slice(),
-        }
-    }
-}
-
-impl From<&'static [u8]> for ModuleBytes {
-    fn from(bytes: &'static [u8]) -> Self {
-        Self::Static(bytes)
-    }
-}
-
-impl From<Vec<u8>> for ModuleBytes {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self::Buffer(Rc::new(bytes))
-    }
-}
-
-impl From<Rc<[u8]>> for ModuleBytes {
-    fn from(bytes: Rc<[u8]>) -> Self {
-        Self::Owned(bytes)
-    }
-}
-
-/// Lightweight metadata probed from a `.mirx` `ChunkType::MODULE` payload
 /// Decoded summary of one `#[preview(...)]` variant in a loaded module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewSummary {
@@ -136,7 +99,7 @@ impl PreviewSummary {
     }
 }
 
-/// without instantiating any runtime state or assuming UI exports.
+/// Metadata probed from `ChunkType::MODULE` without instantiating any runtime state or assuming UI exports.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleMeta {
     pub module_name: Option<String>,
@@ -247,8 +210,38 @@ impl ModuleMeta {
 
 impl HasSize for ModuleMeta {
     fn cache_size(&self) -> usize {
-        1
+        let mut size = size_of::<Self>() + self.module_name.as_ref().map_or(0, String::capacity);
+        for names in [
+            &self.composes,
+            &self.installs,
+            &self.systems,
+            &self.timers,
+            &self.models,
+        ] {
+            size += names.capacity() * size_of::<String>();
+            size += names.iter().map(String::capacity).sum::<usize>();
+        }
+        size += self.previews.capacity() * size_of::<PreviewSummary>();
+        for preview in &self.previews {
+            size += preview.name.capacity() + preview.fn_name.capacity();
+            for name in [&preview.theme, &preview.locale, &preview.install]
+                .into_iter()
+                .flatten()
+            {
+                size += name.capacity();
+            }
+        }
+        size
     }
+}
+
+// Immutable verification proof for this exact byte owner and policy. A
+// stricter consumer must verify again before using a prebuilt resource.
+#[derive(Debug, PartialEq, Eq)]
+struct Package {
+    bytes: SharedBytes,
+    code: core::ops::Range<usize>,
+    limits: VerifyLimits,
 }
 
 /// Validated `mirvm` module resource value, aligned with `Texture::from_mirx`
@@ -259,10 +252,7 @@ impl HasSize for ModuleMeta {
 /// zero-copy throughout load and execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Module {
-    bytes: ModuleBytes,
-    mrvm_offset: usize,
-    mrvm_len: usize,
-    is_container: bool,
+    package: Option<Rc<Package>>,
     pub(crate) retained: Option<Rc<crate::format::RetainedStrings>>,
 }
 
@@ -270,58 +260,57 @@ impl Module {
     /// Empty sentinel value used as the fallback entry in `ResourceManager<Module>`.
     pub const fn empty() -> Self {
         Self {
-            bytes: ModuleBytes::Static(&[]),
-            mrvm_offset: 0,
-            mrvm_len: 0,
-            is_container: false,
+            package: None,
             retained: None,
         }
     }
 
     /// Validate a `.mirx` container (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`) using
     /// default [`VerifyLimits`].
-    pub fn from_mirx(bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {
+    pub fn from_mirx(bytes: impl Into<SharedBytes>) -> Result<Self, VmError> {
         Self::from_mirx_with(bytes, &VerifyLimits::default())
     }
 
     /// Validate a `.mirx` container (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`) using
     /// explicit [`VerifyLimits`].
     pub fn from_mirx_with(
-        bytes: impl Into<ModuleBytes>,
+        bytes: impl Into<SharedBytes>,
         limits: &VerifyLimits,
     ) -> Result<Self, VmError> {
         let bytes = bytes.into();
         let (off, len) = locate_mrvm_in_mirx(bytes.as_slice())?;
         let _ = verify_module(&bytes.as_slice()[off..off + len], limits)?;
         Ok(Self {
-            bytes,
-            mrvm_offset: off,
-            mrvm_len: len,
-            is_container: true,
+            package: Some(Rc::new(Package {
+                bytes,
+                code: off..off + len,
+                limits: *limits,
+            })),
             retained: None,
         })
     }
 
     /// Validate a standalone `MRVM` bytecode buffer (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`)
     /// using default [`VerifyLimits`].
-    pub fn from_mrvm(bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {
+    pub fn from_mrvm(bytes: impl Into<SharedBytes>) -> Result<Self, VmError> {
         Self::from_mrvm_with(bytes, &VerifyLimits::default())
     }
 
     /// Validate a standalone `MRVM` bytecode buffer (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`)
     /// using explicit [`VerifyLimits`].
     pub fn from_mrvm_with(
-        bytes: impl Into<ModuleBytes>,
+        bytes: impl Into<SharedBytes>,
         limits: &VerifyLimits,
     ) -> Result<Self, VmError> {
         let bytes = bytes.into();
         let _ = verify_module(bytes.as_slice(), limits)?;
         let len = bytes.as_slice().len();
         Ok(Self {
-            bytes,
-            mrvm_offset: 0,
-            mrvm_len: len,
-            is_container: false,
+            package: Some(Rc::new(Package {
+                bytes,
+                code: 0..len,
+                limits: *limits,
+            })),
             retained: None,
         })
     }
@@ -339,33 +328,38 @@ impl Module {
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.mrvm_len == 0
+        self.package.is_none()
     }
 
-    pub const fn is_container(&self) -> bool {
-        self.is_container
+    pub fn is_container(&self) -> bool {
+        self.package.as_ref().is_some_and(|p| p.code.start != 0)
     }
 
     pub fn raw_bytes(&self) -> &[u8] {
-        self.bytes.as_slice()
+        self.package.as_ref().map_or(&[], |p| p.bytes.as_slice())
     }
 
     pub fn mrvm_slice(&self) -> &[u8] {
-        if self.mrvm_len == 0 {
-            &[]
-        } else {
-            &self.bytes.as_slice()[self.mrvm_offset..self.mrvm_offset + self.mrvm_len]
-        }
+        self.package
+            .as_ref()
+            .map_or(&[], |p| &p.bytes[p.code.clone()])
     }
 
     pub fn view(&self) -> Option<ModuleView<'_>> {
-        if self.is_empty() {
-            None
-        } else {
-            let mut view = crate::format::verify_module_unchecked_slice(self.mrvm_slice());
-            view.retained = self.retained.as_deref();
-            Some(view)
+        let package = self.package.as_ref()?;
+        let mut view =
+            crate::format::verify_module_unchecked_slice(&package.bytes[package.code.clone()]);
+        view.retained = self.retained.as_deref();
+        Some(view)
+    }
+
+    pub(crate) fn verified_view(&self, limits: &VerifyLimits) -> Result<ModuleView<'_>, VmError> {
+        if let Some(package) = &self.package
+            && package.limits == *limits
+        {
+            return self.view().ok_or(VmError::ModuleNotFound);
         }
+        Ok(verify_module(self.mrvm_slice(), limits)?)
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -385,12 +379,15 @@ impl Module {
 
 impl HasSize for Module {
     fn cache_size(&self) -> usize {
-        match &self.bytes {
-            ModuleBytes::Buffer(bytes) => bytes.capacity(),
-            other => other.as_slice().len(),
-        }
-        .saturating_add(self.retained_bytes())
-        .max(1)
+        self.package
+            .as_ref()
+            .map_or(0, |p| {
+                p.bytes
+                    .buffer_bytes()
+                    .saturating_add(core::mem::size_of::<Package>())
+            })
+            .saturating_add(self.retained_bytes())
+            .max(1)
     }
 }
 
@@ -436,18 +433,26 @@ fn locate_mrvm_in_mirx(mirx_bytes: &[u8]) -> Result<(usize, usize), VmError> {
 pub struct ModuleLoader<F> {
     fetch: F,
     limits: VerifyLimits,
+    max_bytes: usize,
 }
 
 impl<F, B> ModuleLoader<F>
 where
     F: Fn(&str) -> Option<B> + 'static,
-    B: Into<ModuleBytes>,
+    B: Into<SharedBytes>,
 {
     pub fn new(fetch: F) -> Self {
         Self {
             fetch,
             limits: VerifyLimits::default(),
+            max_bytes: DEFAULT_MAX_SOURCE_BYTES,
         }
+    }
+
+    /// Reject an oversized source before parsing the container or allocating verifier buffers.
+    pub const fn with_max_source_bytes(mut self, bytes: usize) -> Self {
+        self.max_bytes = bytes;
+        self
     }
 
     pub const fn with_limits(mut self, limits: VerifyLimits) -> Self {
@@ -459,9 +464,9 @@ where
 impl<F, B> Loader<Module> for ModuleLoader<F>
 where
     F: Fn(&str) -> Option<B> + 'static,
-    B: Into<ModuleBytes>,
+    B: Into<SharedBytes>,
 {
-    type State = ();
+    type State = Option<Module>;
 
     fn recognize(&self, input: LoadInput<'_>) -> FormatMatch {
         match input {
@@ -470,11 +475,18 @@ where
         }
     }
 
-    fn poll_load(&self, _: &mut (), cx: &mut LoadContext<'_>) -> Poll<Result<Module, LoadError>> {
+    fn poll_load(
+        &self,
+        state: &mut Self::State,
+        cx: &mut LoadContext<'_>,
+    ) -> Poll<Result<Module, LoadError>> {
+        if let Some(module) = state.take() {
+            return Poll::Ready(Ok(module));
+        }
         let Some(bytes) = (self.fetch)(cx.token()) else {
             return Poll::Ready(Err(LoadError::NotMine));
         };
-        let res = Module::from_mirx_with(bytes, &self.limits)
+        let res = load_package(bytes, &self.limits, self.max_bytes)
             .map_err(|_| LoadError::Failed("invalid mirx module"));
         Poll::Ready(res)
     }
@@ -483,21 +495,36 @@ where
 impl<F, B> ProbeLoader<Module> for ModuleLoader<F>
 where
     F: Fn(&str) -> Option<B> + 'static,
-    B: Into<ModuleBytes>,
+    B: Into<SharedBytes>,
 {
     fn poll_probe(
         &self,
-        _: &mut (),
+        state: &mut Self::State,
         cx: &mut LoadContext<'_>,
     ) -> Poll<Result<ModuleMeta, LoadError>> {
-        let Some(bytes) = (self.fetch)(cx.token()) else {
-            return Poll::Ready(Err(LoadError::NotMine));
-        };
-        let b: ModuleBytes = bytes.into();
-        let res = Module::probe_mirx_with(b.as_slice(), &self.limits)
-            .map_err(|_| LoadError::Failed("invalid mirx module"));
-        Poll::Ready(res)
+        let module = core::task::ready!(self.poll_load(state, cx))?;
+        keep_probe(state, module)
     }
+}
+
+fn load_package(
+    bytes: impl Into<SharedBytes>,
+    limits: &VerifyLimits,
+    max_bytes: usize,
+) -> Result<Module, VmError> {
+    let bytes = bytes.into();
+    if bytes.len() > max_bytes {
+        return Err(VmError::ResourceLimitExceeded);
+    }
+    Module::from_mirx_with(bytes, limits)
+}
+
+// A request can be promoted to a value while its probe is being polled.
+// Its state is reset on completion, cancellation or a generation change.
+fn keep_probe(state: &mut Option<Module>, module: Module) -> Poll<Result<ModuleMeta, LoadError>> {
+    let meta = module.meta();
+    *state = Some(module);
+    Poll::Ready(Ok(meta))
 }
 
 /// Fallible token loader used by [`ModuleResourcesPlugin::with_byte_loader`]
@@ -506,6 +533,7 @@ where
 struct FallibleModuleLoader<F> {
     fetch: F,
     limits: VerifyLimits,
+    max_bytes: usize,
     errors: Rc<RefCell<Vec<(String, String, u64)>>>,
 }
 
@@ -516,11 +544,11 @@ fn elapsed_us_since(start_ns: u64) -> u64 {
 
 impl<F, B, E> Loader<Module> for FallibleModuleLoader<F>
 where
-    F: Fn(&str) -> Option<Result<B, E>> + 'static,
-    B: Into<ModuleBytes>,
+    F: Fn(&str, usize) -> Option<Result<B, E>> + 'static,
+    B: Into<SharedBytes>,
     E: Display,
 {
-    type State = ();
+    type State = Option<Module>;
 
     fn recognize(&self, input: LoadInput<'_>) -> FormatMatch {
         match input {
@@ -529,14 +557,21 @@ where
         }
     }
 
-    fn poll_load(&self, _: &mut (), cx: &mut LoadContext<'_>) -> Poll<Result<Module, LoadError>> {
+    fn poll_load(
+        &self,
+        state: &mut Self::State,
+        cx: &mut LoadContext<'_>,
+    ) -> Poll<Result<Module, LoadError>> {
+        if let Some(module) = state.take() {
+            return Poll::Ready(Ok(module));
+        }
         let start_ns = clock_now_ns();
-        let Some(outcome) = (self.fetch)(cx.token()) else {
+        let Some(outcome) = (self.fetch)(cx.token(), self.max_bytes) else {
             return Poll::Ready(Err(LoadError::NotMine));
         };
         let elapsed_us = elapsed_us_since(start_ns);
         match outcome {
-            Ok(bytes) => match Module::from_mirx_with(bytes, &self.limits) {
+            Ok(bytes) => match load_package(bytes, &self.limits, self.max_bytes) {
                 Ok(module) => Poll::Ready(Ok(module)),
                 Err(err) => {
                     self.errors.borrow_mut().push((
@@ -561,28 +596,22 @@ where
 
 impl<F, B, E> ProbeLoader<Module> for FallibleModuleLoader<F>
 where
-    F: Fn(&str) -> Option<Result<B, E>> + 'static,
-    B: Into<ModuleBytes>,
+    F: Fn(&str, usize) -> Option<Result<B, E>> + 'static,
+    B: Into<SharedBytes>,
     E: Display,
 {
     fn poll_probe(
         &self,
-        _: &mut (),
+        state: &mut Self::State,
         cx: &mut LoadContext<'_>,
     ) -> Poll<Result<ModuleMeta, LoadError>> {
-        let Some(outcome) = (self.fetch)(cx.token()) else {
+        let Some(outcome) = (self.fetch)(cx.token(), self.max_bytes) else {
             return Poll::Ready(Err(LoadError::NotMine));
         };
-        match outcome {
-            Ok(bytes) => {
-                let b: ModuleBytes = bytes.into();
-                Poll::Ready(
-                    Module::probe_mirx_with(b.as_slice(), &self.limits)
-                        .map_err(|_| LoadError::Failed("invalid mirx module")),
-                )
-            }
-            Err(_) => Poll::Ready(Err(LoadError::Failed("module compile failed"))),
-        }
+        let bytes = outcome.map_err(|_| LoadError::Failed("module compile failed"))?;
+        let module = load_package(bytes, &self.limits, self.max_bytes)
+            .map_err(|_| LoadError::Failed("invalid mirx module"))?;
+        keep_probe(state, module)
     }
 }
 
@@ -601,7 +630,7 @@ impl SourceModuleLoader {
 #[derive(Default)]
 pub struct SourceMirxReadState {
     buf: Vec<u8>,
-    ready_len: Option<usize>,
+    probed: Option<Module>,
 }
 
 impl Loader<Module> for SourceModuleLoader {
@@ -627,39 +656,44 @@ impl Loader<Module> for SourceModuleLoader {
         state: &mut Self::State,
         cx: &mut LoadContext<'_>,
     ) -> Poll<Result<Module, LoadError>> {
-        let len = match state.ready_len {
-            Some(l) => l,
-            None => {
-                let Some(raw_len) = cx.source_info().and_then(|info| info.len) else {
-                    return Poll::Ready(Err(LoadError::Failed("missing source length")));
-                };
-                let Ok(len) = usize::try_from(raw_len) else {
-                    return Poll::Ready(Err(LoadError::Failed("module length overflow")));
-                };
-                if len == 0 || len > self.max_bytes {
-                    return Poll::Ready(Err(LoadError::Failed("module exceeds max_bytes budget")));
-                }
-                state.buf.resize(len, 0);
-                state.ready_len = Some(len);
-                len
-            }
-        };
-        match cx.poll_read_exact(0, &mut state.buf[..len]) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-            Poll::Ready(Ok(())) => {
-                let bytes = core::mem::take(&mut state.buf);
-                state.ready_len = None;
-                let res = Module::from_mirx_with(bytes, &self.limits)
-                    .map_err(|_| LoadError::Failed("invalid mirx module"));
-                Poll::Ready(res)
-            }
+        if let Some(module) = state.probed.take() {
+            return Poll::Ready(Ok(module));
         }
-    }
-
-    fn reset(&self, state: &mut Self::State) {
-        state.buf.clear();
-        state.ready_len = None;
+        if state.buf.is_empty() {
+            let info = cx
+                .source_info()
+                .ok_or(LoadError::Failed("missing source metadata"))?;
+            if info.consistency != mirui::core::resource::SourceConsistency::Stable {
+                return Poll::Ready(Err(LoadError::Failed("unstable module source")));
+            }
+            let len = info
+                .len
+                .and_then(|len| usize::try_from(len).ok())
+                .ok_or(LoadError::Failed("missing or invalid module length"))?;
+            if len == 0 || len > self.max_bytes {
+                return Poll::Ready(Err(LoadError::Failed("module exceeds max_bytes budget")));
+            }
+            if let Some(mapping) = cx.take_mapping()? {
+                return Poll::Ready(
+                    load_package(mapping, &self.limits, self.max_bytes)
+                        .map_err(|_| LoadError::Failed("invalid mirx module")),
+                );
+            }
+            state
+                .buf
+                .try_reserve_exact(len)
+                .map_err(|_| LoadError::Failed("module buffer allocation failed"))?;
+            state.buf.resize(len, 0);
+        }
+        core::task::ready!(cx.poll_read_exact(0, &mut state.buf))?;
+        Poll::Ready(
+            load_package(
+                core::mem::take(&mut state.buf),
+                &self.limits,
+                self.max_bytes,
+            )
+            .map_err(|_| LoadError::Failed("invalid mirx module")),
+        )
     }
 }
 
@@ -669,11 +703,8 @@ impl ProbeLoader<Module> for SourceModuleLoader {
         state: &mut Self::State,
         cx: &mut LoadContext<'_>,
     ) -> Poll<Result<ModuleMeta, LoadError>> {
-        match self.poll_load(state, cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(Ok(module)) => Poll::Ready(Ok(module.meta())),
-            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-        }
+        let module = core::task::ready!(self.poll_load(state, cx))?;
+        keep_probe(&mut state.probed, module)
     }
 }
 
@@ -866,6 +897,7 @@ mod file_watcher {
 /// Per-`World` synchronization bridge connecting `ResourceManager<Module>`
 /// to [`VmRuntime`].
 pub(crate) struct ModuleSyncState {
+    max_source_bytes: usize,
     managed: Vec<ManagedToken>,
     pending_mounts: Vec<PendingMount>,
     pending_modules: Vec<PendingRequest>,
@@ -875,8 +907,12 @@ pub(crate) struct ModuleSyncState {
 }
 
 impl ModuleSyncState {
-    fn new(loader_errors: Rc<RefCell<Vec<(String, String, u64)>>>) -> Self {
+    fn new(
+        loader_errors: Rc<RefCell<Vec<(String, String, u64)>>>,
+        max_source_bytes: usize,
+    ) -> Self {
         Self {
+            max_source_bytes,
             managed: Vec::new(),
             pending_mounts: Vec::new(),
             pending_modules: Vec::new(),
@@ -919,14 +955,40 @@ impl ModuleSyncState {
     }
 }
 
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+fn read_module_file(path: &std::path::Path, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind, Read};
+    let mut file = std::fs::File::open(path)?;
+    let len = usize::try_from(file.metadata()?.len())
+        .ok()
+        .filter(|len| *len <= max_bytes)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "module exceeds source budget"))?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| ErrorKind::OutOfMemory)?;
+    data.resize(len, 0);
+    file.read_exact(&mut data)?;
+    if file.read(&mut [0])? != 0 {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "module length changed during read",
+        ));
+    }
+    Ok(data)
+}
+
 type ModuleLoaderConfig = Box<
-    dyn FnOnce(&ResourceManager<Module>, VerifyLimits, Rc<RefCell<Vec<(String, String, u64)>>>)
-        + 'static,
+    dyn FnOnce(
+            &ResourceManager<Module>,
+            VerifyLimits,
+            usize,
+            Rc<RefCell<Vec<(String, String, u64)>>>,
+        ) + 'static,
 >;
 type RegistryConfig = Box<dyn FnOnce(&mut ModuleRegistry) + 'static>;
 
 enum SeedEntry {
-    Bytes(Cow<'static, str>, ModuleBytes),
+    Bytes(Cow<'static, str>, SharedBytes),
     Prebuilt(Cow<'static, str>, Module),
 }
 
@@ -943,7 +1005,7 @@ pub struct ModuleResourcesPlugin {
     profile: crate::NativeProfile,
     values_budget: MaxSize,
     probes_budget: MaxSize,
-    limits: VerifyLimits,
+    limits: Option<VerifyLimits>,
     max_source_bytes: usize,
     seeds: Vec<SeedEntry>,
     loaders: Vec<ModuleLoaderConfig>,
@@ -977,7 +1039,7 @@ impl ModuleResourcesPlugin {
             profile,
             values_budget: DEFAULT_VALUES_BUDGET,
             probes_budget: DEFAULT_PROBES_BUDGET,
-            limits: VerifyLimits::default(),
+            limits: None,
             max_source_bytes: DEFAULT_MAX_SOURCE_BYTES,
             seeds: Vec::new(),
             loaders: Vec::new(),
@@ -1000,10 +1062,12 @@ impl ModuleResourcesPlugin {
     }
 
     pub fn with_verify_limits(mut self, limits: VerifyLimits) -> Self {
-        self.limits = limits;
+        self.limits = Some(limits);
         self
     }
 
+    /// Bound built-in sources before reading and every managed module before activation.
+    /// Custom loaders control their own temporary buffers.
     pub fn with_max_source_bytes(mut self, bytes: usize) -> Self {
         self.max_source_bytes = bytes;
         self
@@ -1013,7 +1077,7 @@ impl ModuleResourcesPlugin {
     pub fn with_mirx(
         mut self,
         token: impl Into<Cow<'static, str>>,
-        bytes: impl Into<ModuleBytes>,
+        bytes: impl Into<SharedBytes>,
     ) -> Self {
         self.seeds
             .push(SeedEntry::Bytes(token.into(), bytes.into()));
@@ -1042,7 +1106,7 @@ impl ModuleResourcesPlugin {
         L: FnOnce(&ResourceManager<Module>) + 'static,
     {
         self.loaders
-            .push(Box::new(move |manager, _, _| configure(manager)));
+            .push(Box::new(move |manager, _, _, _| configure(manager)));
         self
     }
 
@@ -1052,19 +1116,30 @@ impl ModuleResourcesPlugin {
     ///
     /// Uses the final [`Self::with_verify_limits`] configured on this plugin regardless
     /// of builder call order.
-    pub fn with_byte_loader<F, B, E>(mut self, fetch: F) -> Self
+    pub fn with_byte_loader<F, B, E>(self, fetch: F) -> Self
     where
         F: Fn(&str) -> Option<Result<B, E>> + 'static,
-        B: Into<ModuleBytes>,
+        B: Into<SharedBytes>,
         E: Display + 'static,
     {
-        self.loaders.push(Box::new(move |manager, limits, errors| {
-            manager.add_probed_loader(FallibleModuleLoader {
-                fetch,
-                limits,
-                errors,
-            });
-        }));
+        self.byte_loader(move |token, _| fetch(token))
+    }
+
+    fn byte_loader<F, B, E>(mut self, fetch: F) -> Self
+    where
+        F: Fn(&str, usize) -> Option<Result<B, E>> + 'static,
+        B: Into<SharedBytes>,
+        E: Display + 'static,
+    {
+        self.loaders
+            .push(Box::new(move |manager, limits, max_bytes, errors| {
+                manager.add_probed_loader(FallibleModuleLoader {
+                    fetch,
+                    limits,
+                    max_bytes,
+                    errors,
+                });
+            }));
         self
     }
 
@@ -1119,10 +1194,10 @@ impl ModuleResourcesPlugin {
         let path = path.into();
         let loader_token = token_owned.clone();
         let loader_path = path.clone();
-        self.with_byte_loader(move |requested| {
+        self.byte_loader(move |requested, max_bytes| {
             if requested == loader_token {
                 Some(
-                    std::fs::read(&loader_path).map_err(|err| {
+                    read_module_file(&loader_path, max_bytes).map_err(|err| {
                         format!("failed to read `{}`: {err}", loader_path.display())
                     }),
                 )
@@ -1141,7 +1216,7 @@ impl ModuleResourcesPlugin {
         self,
         token: impl Into<Cow<'static, str>>,
         path: impl Into<std::path::PathBuf>,
-        fallback: impl Into<ModuleBytes>,
+        fallback: impl Into<SharedBytes>,
     ) -> Self {
         let token_cow = token.into();
         let token_owned = token_cow.into_owned();
@@ -1149,10 +1224,10 @@ impl ModuleResourcesPlugin {
         let fallback = fallback.into();
         let loader_token = token_owned.clone();
         let loader_path = path.clone();
-        self.with_byte_loader(move |requested| {
+        self.byte_loader(move |requested, max_bytes| {
             if requested == loader_token {
-                match std::fs::read(&loader_path) {
-                    Ok(bytes) => Some(Ok(ModuleBytes::from(bytes))),
+                match read_module_file(&loader_path, max_bytes) {
+                    Ok(bytes) => Some(Ok(SharedBytes::from(bytes))),
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                         Some(Ok(fallback.clone()))
                     }
@@ -1190,8 +1265,15 @@ where
 {
     fn build(&mut self, app: &mut App<B, F>) {
         VmRuntime::ensure_installed_with(&mut app.world, self.profile);
+        let limits = self.limits.unwrap_or_else(|| {
+            app.world
+                .resource::<VmRuntime>()
+                .map(|rt| rt.limits)
+                .unwrap_or_default()
+        });
+        self.limits = Some(limits);
         if let Some(rt) = app.world.resource_mut::<VmRuntime>() {
-            rt.limits = self.limits;
+            rt.limits = limits;
             for configure in self.registry_configs.drain(..) {
                 configure(&mut rt.registry);
             }
@@ -1205,23 +1287,34 @@ where
         for entry in self.seeds.drain(..) {
             let (token, module) = match entry {
                 SeedEntry::Bytes(token, bytes) => {
-                    let module =
-                        Module::from_mirx_with(bytes, &self.limits).unwrap_or_else(|err| {
+                    let module = load_package(bytes, &limits, self.max_source_bytes)
+                        .unwrap_or_else(|err| {
                             panic!("ModuleResourcesPlugin: bad mirx for {token:?}: {err}")
                         });
                     (token, module)
                 }
-                SeedEntry::Prebuilt(token, module) => (token, module),
+                SeedEntry::Prebuilt(token, module) => {
+                    assert!(
+                        module.raw_bytes().len() <= self.max_source_bytes,
+                        "module exceeds source budget"
+                    );
+                    (token, module)
+                }
             };
             let token_owned = token.into_owned();
             manager.add_static(token_owned.clone(), module);
             seeded_tokens.push(token_owned);
         }
         for configure in self.loaders.drain(..) {
-            configure(&manager, self.limits, Rc::clone(&loader_errors));
+            configure(
+                &manager,
+                limits,
+                self.max_source_bytes,
+                Rc::clone(&loader_errors),
+            );
         }
 
-        let mut sync = ModuleSyncState::new(loader_errors);
+        let mut sync = ModuleSyncState::new(loader_errors, self.max_source_bytes);
         sync.on_sync.append(&mut self.on_sync);
         for token in &seeded_tokens {
             sync.ensure_watched(&manager, token);
@@ -1250,7 +1343,10 @@ where
         if !self.sources.is_empty()
             && let Some(manager) = world.resource::<ResourceManager<Module>>()
         {
-            manager.add_probed_loader(SourceModuleLoader::new(self.limits, self.max_source_bytes));
+            manager.add_probed_loader(SourceModuleLoader::new(
+                self.limits.unwrap_or_default(),
+                self.max_source_bytes,
+            ));
         }
         ResourcePlugin::bind_manager_sources::<Module>(world, core::mem::take(&mut self.sources))
             .expect("unknown module byte source");
@@ -1429,7 +1525,7 @@ fn sync_all_managed_tokens(world: &mut World) {
 
     // Read each watched entry before calling resolve, which can invoke a loader.
     // Managed entries are append-only, so their indices stay stable.
-    let changes = {
+    let (changes, max_source_bytes) = {
         let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
             return;
         };
@@ -1442,6 +1538,7 @@ fn sync_all_managed_tokens(world: &mut World) {
         sync.pending_mounts
             .retain(|p| world.is_alive(p.parent) && world.is_alive(p.placeholder));
         let count = sync.managed.len();
+        let max_source_bytes = sync.max_source_bytes;
         drop(sync);
 
         let mut changes = Vec::new();
@@ -1464,7 +1561,7 @@ fn sync_all_managed_tokens(world: &mut World) {
                 changes.push((token, current, module_id));
             }
         }
-        changes
+        (changes, max_source_bytes)
     };
 
     for (token, handle, existing_id) in changes {
@@ -1472,6 +1569,7 @@ fn sync_all_managed_tokens(world: &mut World) {
         let mirx_len = handle.raw_bytes().len();
         let is_reload = existing_id.is_some();
         let outcome: Result<ModuleId, VmError> = match existing_id {
+            _ if mirx_len > max_source_bytes => Err(VmError::ResourceLimitExceeded),
             None => VmRuntime::instantiate_installed(world, &handle, Some(&token)),
             Some(mod_id) => {
                 VmRuntime::reload_module_with_namespace(world, mod_id, &handle, Some(&token))

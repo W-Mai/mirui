@@ -55,7 +55,7 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out, "use mirvm::model::ModelSlotId;");
     let _ = writeln!(
         out,
-        "use mirvm::resources::{{ComposeTarget, Module as MirvmModule, ModuleBytes}};"
+        "use mirvm::resources::{{ComposeTarget, Module as MirvmModule}};"
     );
     let _ = writeln!(out, "use mirvm::runtime::{{MirvmAppExt, ModuleId}};");
     let _ = writeln!(out, "use mirvm::ModuleHandle;");
@@ -90,7 +90,7 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out, "impl Module {{");
     let _ = writeln!(
         out,
-        "    pub fn from_mirx<B: Surface, F: RendererFactory<B>>(__mirvm_app: &mut App<B, F>, bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {{"
+        "    pub fn from_mirx<B: Surface, F: RendererFactory<B>>(__mirvm_app: &mut App<B, F>, bytes: impl Into<mirui::core::resource::SharedBytes>) -> Result<Self, VmError> {{"
     );
     let _ = writeln!(out, "        let module = MirvmModule::from_mirx(bytes)?;");
     let _ = writeln!(out, "        Self::from_module(__mirvm_app, &module)");
@@ -137,7 +137,7 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn reload_mirx<B: Surface, F: RendererFactory<B>>(&mut self, __mirvm_app: &mut App<B, F>, new_bytes: impl Into<ModuleBytes>) -> Result<(), VmError> {{"
+        "    pub fn reload_mirx<B: Surface, F: RendererFactory<B>>(&mut self, __mirvm_app: &mut App<B, F>, new_bytes: impl Into<mirui::core::resource::SharedBytes>) -> Result<(), VmError> {{"
     );
     let _ = writeln!(
         out,

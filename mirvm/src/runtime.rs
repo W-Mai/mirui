@@ -36,7 +36,7 @@ use crate::exec::{
 };
 use crate::format::{
     BlueprintIter, BlueprintOp, BundleAssetKind, ComponentView, EventCaptures,
-    MAX_BIND_STATE_SLOTS, MAX_LOCALS, ModelSchema, ModuleView, VerifyLimits, verify_module,
+    MAX_BIND_STATE_SLOTS, MAX_LOCALS, ModelSchema, ModuleView, VerifyLimits,
 };
 use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
@@ -3818,7 +3818,7 @@ impl VmRuntime {
         module: Module,
         namespace_override: Option<&str>,
     ) -> Result<ModuleId, VmError> {
-        let view = verify_module(module.mrvm_slice(), &self.limits)?;
+        let view = module.verified_view(&self.limits)?;
         // Pre-decode all bundle assets BEFORE mutating any runtime or world state.
         let decoded_assets = if module.is_container() {
             decode_bundle_assets(view, module.raw_bytes(), &self.registry)?
@@ -4065,7 +4065,7 @@ impl VmRuntime {
         namespace_override: Option<&str>,
     ) -> Result<(), VmError> {
         // 1. Atomic pre-verification BEFORE touching any live state or UI.
-        let new_view = verify_module(new_module.mrvm_slice(), &self.limits)?;
+        let new_view = new_module.verified_view(&self.limits)?;
         let new_native_links = self.resolve_natives(new_view)?;
 
         let mod_pos = self

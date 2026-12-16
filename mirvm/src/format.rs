@@ -53,7 +53,7 @@ impl CapabilityMask {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifyLimits {
     pub allowed_capabilities: CapabilityMask,
     pub max_stack: u16,

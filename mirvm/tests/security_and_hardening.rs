@@ -20,7 +20,7 @@ use mirvm::format::{
 use mirvm::num::{ArithOp, NumKind, UnaryOp};
 use mirvm::runtime::{FnId, MirvmAppExt, VmRuntime};
 use mirvm::val::{HandleKind, Val};
-use mirvm::{Module, ModuleBytes, ModulePackage, ModuleResourcesPlugin, mount, try_mount};
+use mirvm::{Module, ModulePackage, ModuleResourcesPlugin, mount, try_mount};
 
 fn dummy_spawn_fn(b: &mut ModuleBuilder) -> u16 {
     b.add_function(
@@ -1000,7 +1000,7 @@ fn zero_copy_static_mirx_module_borrows_original_slice_directly() {
     );
     let raw: &'static [u8] = Box::leak(pack_mirx(b.encode()).into_boxed_slice());
 
-    let module = Module::from_mirx(ModuleBytes::Static(raw)).expect("zero-copy static load");
+    let module = Module::from_mirx(raw).expect("zero-copy static load");
     let raw_start = raw.as_ptr() as usize;
     let raw_end = raw_start + raw.len();
     let mrvm_ptr = module.raw_bytes().as_ptr() as usize;

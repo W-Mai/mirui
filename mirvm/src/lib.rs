@@ -47,8 +47,8 @@ pub use package::{
 };
 pub use paint::{MAX_PAINT_ARGS, PaintVm, VmPaintHost};
 pub use resources::{
-    ComposeTarget, Module, ModuleBytes, ModuleLoader, ModuleMeta, ModuleResourcesPlugin,
-    ModuleSyncEvent, MountSpec, PreviewSummary, SourceModuleLoader, mount, try_mount,
+    ComposeTarget, Module, ModuleLoader, ModuleMeta, ModuleResourcesPlugin, ModuleSyncEvent,
+    MountSpec, PreviewSummary, SourceModuleLoader, mount, try_mount,
 };
 pub use runtime::{
     FnId, MirvmAppExt, ModelFieldSnapshot, ModelSlotSnapshot, ModuleId, MountId,
