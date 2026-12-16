@@ -88,8 +88,6 @@ pub fn watch(p: model!(Pace)) -> Entity {
                     } else {
                         PageView (
                             id: "watch",
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
                             page: $p.page(),
                             transition: $slide(p.back(), 300)
                         ) on CreatePage(watch_page::callback(p))

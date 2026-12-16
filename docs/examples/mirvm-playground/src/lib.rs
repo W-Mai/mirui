@@ -3326,7 +3326,8 @@ pub fn preview() -> Entity {
                 .map(|preview| (preview.name.as_str(), preview.width, preview.height))
                 .collect();
             assert_eq!(entry, [("Pace", 348, 436), ("Pace Mini", 128, 128)]);
-            assert!(host.last_mirx_bytes().len() <= 48 * 1024);
+            let bytes = host.last_mirx_bytes().len();
+            assert!(bytes <= 48 * 1024, "Pace needs {bytes} bytes");
             host
         }
 
@@ -3544,17 +3545,100 @@ pub fn preview() -> Entity {
             assert!(mounted(&host, "watch").is_some());
         }
 
+        fn drawing<'a>(host: &'a Watch, id: &str) -> &'a [CanvasOp] {
+            &host
+                .app
+                .world
+                .get::<Canvas>(mounted(host, id).unwrap())
+                .unwrap()
+                .ops
+        }
+
         #[test]
-        fn instruments_follow_the_run_and_settle() {
-            fn drawing<'a>(host: &'a Watch, id: &str) -> &'a [CanvasOp] {
-                &host
+        fn compact_run_shows_the_live_metrics_and_moves_the_marker_with_the_goal() {
+            let mut host = watch();
+            show(&mut host, "lib.rs", "Pace Mini");
+            for _ in 0..14 {
+                host.step_frame_ms(50);
+            }
+            for text in ["OUTDOOR RUN", "18:42", "3.36 km", "139", "25m"] {
+                visible(&host, text);
+            }
+            assert!(
+                drawing(&host, "trace").is_empty(),
+                "hidden waveform was drawn"
+            );
+            let marker = drawing(&host, "dial").last().cloned().unwrap();
+            assert!(host.set_model_field(0, 3, "54"));
+            host.step_frame_ms(16);
+            visible(&host, "54m");
+            assert_ne!(drawing(&host, "dial").last(), Some(&marker));
+
+            host.app.resize(296, 404);
+            for _ in 0..3 {
+                host.step_frame_ms(16);
+            }
+            assert!(!drawing(&host, "trace").is_empty());
+        }
+
+        #[test]
+        fn compact_dial_tracks_the_available_space_even_when_paused() {
+            let mut host = watch();
+            show(&mut host, "lib.rs", "Pace Mini");
+            for (w, h) in [
+                (128, 128),
+                (296, 404),
+                (240, 240),
+                (120, 120),
+                (96, 96),
+                (228, 72),
+                (64, 64),
+                (128, 128),
+            ] {
+                host.app.resize(w, h);
+                for _ in 0..15 {
+                    host.step_frame_ms(50);
+                }
+                let dial = mounted(&host, "dial").expect("compact run needs its dial");
+                let rect = host
                     .app
                     .world
-                    .get::<Canvas>(mounted(host, id).unwrap())
+                    .get::<mirui::ui::ComputedRect>(dial)
                     .unwrap()
-                    .ops
+                    .0;
+                let (cx, cy) = (rect.w / 2, rect.h / 2);
+                let radius = cx.min(cy);
+                let ops = drawing(&host, "dial");
+                let Some(CanvasOp::FillCircle {
+                    cx: x, cy: y, r, ..
+                }) = ops.last()
+                else {
+                    panic!("missing goal marker at {w} × {h}");
+                };
+                assert!(*r > 0 && *x >= *r && *x + *r <= rect.w && *y >= *r && *y + *r <= rect.h);
+                let mut ticks = 0;
+                for op in ops {
+                    if let CanvasOp::Line { x2, y2, .. } = op {
+                        let dx = *x2 - cx;
+                        let dy = *y2 - cy;
+                        if h < 96 {
+                            assert!(dy <= 0, "tick enters the controls at {w} × {h}");
+                        }
+                        let distance_squared = dx * dx + dy * dy;
+                        assert!(
+                            distance_squared <= radius * radius
+                                && distance_squared >= radius * radius * 3 / 4,
+                            "stale dial at {w} × {h}: {rect:?} {op:?}"
+                        );
+                        ticks += 1;
+                    }
+                }
+                assert_eq!(ticks, 36);
             }
+        }
 
+        #[test]
+        fn instruments_follow_the_run_and_settle() {
             fn beat(host: &Watch) -> Fixed {
                 host.app
                     .world
@@ -3703,7 +3787,9 @@ pub fn preview() -> Entity {
             visible(&host, "RECOVERY");
             show(&mut host, "lib.rs", "Pace Mini");
             visible(&host, "46m");
-            visible(&host, "Goal");
+            visible(&host, "RECOVERY");
+            visible(&host, "3.36 km");
+            assert!(mounted(&host, "tune").is_some());
             assert!(mounted(&host, "goal").is_none());
             let (wide, _) = action_size(&host);
             tap(&mut host, 36, 108);

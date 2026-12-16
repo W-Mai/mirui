@@ -5,6 +5,43 @@ use crate::page;
 use crate::session::{Pace, Page};
 
 #[compose]
+pub(crate) fn goal_slider(p: model!(Pace), compact: bool) -> Entity {
+    ui! {
+        Slider (
+            id: if compact { "goal" } else { "duration" },
+            width: Dimension::FULL,
+            height: if compact { 14 } else { 26 },
+            min: 20,
+            max: 60,
+            value: ${ Fixed::from_int(p.goal()) },
+            track_color: TRACK,
+            fill_color: CITRON,
+            thumb_color: WHITE
+        ) on ValueChanged { p.set_goal(event.new.to_int()); }
+    }
+}
+
+#[compose]
+pub(crate) fn done(p: model!(Pace), compact: bool) -> Entity {
+    let height = if compact { 27 } else { 48 };
+    ui! {
+        Row (
+            id: if compact { "save" } else { "done" },
+            height: height,
+            width: Dimension::FULL,
+            bg_color: CITRON,
+            gap: 6,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            border_radius: height / 2
+        ) {
+            Icon (ICON_CHECK, frame: if compact { 14 } else { 18 }, color: NIGHT)
+            Text ("Done", font_size: if compact { 12 } else { 17 }, text_color: NIGHT)
+        } on Tap { p.show(Page::Run); }
+    }
+}
+
+#[compose]
 pub(crate) fn settings(p: model!(Pace)) -> Entity {
     ui! {
         Column (
@@ -48,17 +85,7 @@ pub(crate) fn settings(p: model!(Pace)) -> Entity {
                         Icon (ICON_PLUS, frame: 18, color: WHITE)
                     } on Tap { p.set_goal(p.goal() + 5); }
                 }
-                Slider (
-                    id: "duration",
-                    width: Dimension::FULL,
-                    height: 26,
-                    min: 20,
-                    max: 60,
-                    value: ${ Fixed::from_int(p.goal()) },
-                    track_color: TRACK,
-                    fill_color: CITRON,
-                    thumb_color: WHITE
-                ) on ValueChanged { p.set_goal(event.new.to_int()); }
+                goal_slider (p, false)
                 Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
                     Text ("20 MIN", font_size: 10, text_color: FOG)
                     Text ("60 MIN", font_size: 10, text_color: FOG)
@@ -91,19 +118,7 @@ pub(crate) fn settings(p: model!(Pace)) -> Entity {
                     on: ${ p.easy() }
                 ) on Toggled { p.recovery(event.now); }
             }
-            Row (
-                id: "done",
-                height: 48,
-                width: Dimension::FULL,
-                bg_color: CITRON,
-                gap: 6,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                border_radius: 24
-            ) {
-                Icon (ICON_CHECK, frame: 18, color: NIGHT)
-                Text ("Done", font_size: 17, text_color: NIGHT)
-            } on Tap { p.show(Page::Run); }
+            done (p, false)
         }
     }
 }

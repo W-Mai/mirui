@@ -1,12 +1,16 @@
 use mirui::ecs::DeltaTimeMs;
 use mirui::prelude::*;
 use mirui::types::Transform;
-use mirui::ui::ComputedRect;
 use mirui::ui::widgets::{Canvas, TransformOrigin, WidgetTransform};
+use mirui::ui::{ComputedRect, Hidden};
 
 use crate::controls::{CARD, CITRON, CORAL, FOG, SKY, TRACK, WHITE, run_control};
 use crate::page;
 use crate::session::{Pace, Page};
+
+// A square this size fits the metrics between the clock and controls.
+// Shorter screens need enough width to place both rows side by side.
+const METRICS_EDGE: i32 = 96;
 
 fn pulse(offset: i32, easy: bool) -> i32 {
     let base = if easy { 107 } else { 136 };
@@ -19,6 +23,9 @@ fn completed_ticks(seconds: i32, goal_minutes: i32) -> i32 {
 
 #[component]
 struct Dial {
+    compact: bool,
+    cx: Fixed,
+    cy: Fixed,
     elapsed: i32,
     ticks: i32,
     head: i32,
@@ -41,50 +48,81 @@ pub(crate) fn sweep(
     rows: query!(mut Canvas, ComputedRect, mut Dial),
 ) {
     for (c, rect, dial) in rows {
-        if rect.0.w == Fixed::ZERO {
+        let cx = rect.0.w / 2;
+        let cy = rect.0.h / 2;
+        let radius = cx.min(cy);
+        if radius <= Fixed::ZERO {
             continue;
         }
         dial.elapsed = (dial.elapsed + dt.0 as i32).min(580);
         let left = Fixed::from_ratio(580 - dial.elapsed, 580);
+        let easy = p.easy();
         let done = completed_ticks(p.seconds(), p.goal());
         // The finish marker always shows actual progress, even in a still preview.
         let head = ((Fixed::ONE - left * left) * done).to_int();
-        if dial.ticks == done && dial.head == head && dial.easy == p.easy() {
+        if dial.ticks == done
+            && dial.head == head
+            && dial.easy == easy
+            && dial.cx == cx
+            && dial.cy == cy
+        {
             continue;
         }
+        dial.cx = cx;
+        dial.cy = cy;
         dial.ticks = done;
         dial.head = head;
-        dial.easy = p.easy();
-        let cx = rect.0.w / 2;
-        let cy = rect.0.h / 2;
+        dial.easy = easy;
+        // Scale the 216 px artwork uniformly and keep thin marks legible.
+        let scale = radius / 108;
+        let rim = scale * 104;
+        let stroke = Fixed::ONE + scale * 3;
         c.clear();
-        let accent = if p.easy() { SKY } else { CITRON };
+        let accent = if easy { SKY } else { CITRON };
+        // Leave an opening for the actions along the bottom of the watch.
+        let step = if !dial.compact {
+            8
+        } else if radius < 60 {
+            5
+        } else {
+            7
+        };
+        let start = if dial.compact { 270 - 18 * step } else { 130 };
         for i in 0..36 {
-            let angle: Fixed = (130 + i * 8).into();
+            let angle: Fixed = (start + i * step).into();
             let x = Fixed::cos_deg(angle);
             let y = Fixed::sin_deg(angle);
-            let r = if i % 3 == 0 { 91 } else { 96 };
-            let ink = if i < done { accent } else { TRACK };
-            c.line(cx + x * r, cy + y * r, cx + x * 104, cy + y * 104, 4, ink);
-        }
-        if head > 0 && head < done {
-            let angle: Fixed = (130 + head * 8).into();
-            let x = Fixed::cos_deg(angle);
-            let y = Fixed::sin_deg(angle);
+            let sweeping = i == head && head > 0 && head < done;
+            let inner = if sweeping {
+                85
+            } else if i % 3 == 0 {
+                91
+            } else {
+                96
+            };
+            let ink = if sweeping {
+                WHITE
+            } else if i < done {
+                accent
+            } else {
+                TRACK
+            };
+            let r = scale * inner;
             c.line(
-                cx + x * 85,
-                cy + y * 85,
-                cx + x * 104,
-                cy + y * 104,
-                4,
-                WHITE,
+                cx + x * r,
+                cy + y * r,
+                cx + x * rim,
+                cy + y * rim,
+                stroke,
+                ink,
             );
         }
-        let angle: Fixed = (130 + done * 8).into();
+        let angle: Fixed = (start + done * step).into();
+        let marker = rim - stroke;
         c.fill_circle(
-            cx + Fixed::cos_deg(angle) * 100,
-            cy + Fixed::sin_deg(angle) * 100,
-            5,
+            cx + Fixed::cos_deg(angle) * marker,
+            cy + Fixed::sin_deg(angle) * marker,
+            stroke + scale,
             WHITE,
         );
     }
@@ -94,7 +132,7 @@ pub(crate) fn sweep(
 pub(crate) fn heartbeat(
     p: model!(Pace),
     dt: res!(DeltaTimeMs),
-    traces: query!(mut Canvas, mut Rhythm),
+    traces: query!(mut Canvas, mut Rhythm; with ComputedRect; without Hidden;),
     hearts: query!(mut WidgetTransform; with Heart;),
 ) {
     let mut scale = Fixed::ZERO;
@@ -136,12 +174,115 @@ pub(crate) fn heartbeat(
 }
 
 #[compose]
+pub(crate) fn dial(p: model!(Pace), compact: bool) -> Entity {
+    ui! {
+        Stack (frame: if compact { Dimension::FULL } else { Dimension::px(216) }) {
+            Canvas (id: "dial", frame: Dimension::FULL) [
+                Dial {
+                    compact,
+                    cx: Fixed::ZERO,
+                    cy: Fixed::ZERO,
+                    elapsed: 0,
+                    ticks: -1,
+                    head: 0,
+                    easy: false,
+                },
+            ]
+            Column (
+                frame: Dimension::FULL,
+                justify: JustifyContent::Center,
+                align: AlignItems::Center,
+                font_size: @width { (width.to_int() / 17).clamp(9, 12) as u16 }
+            ) {
+                if compact {
+                    View (height: 10)
+                }
+                Text (
+                    "{}",
+                    visible: @(width, height) { width.min(height) >= 128 },
+                    text_color: ${ if p.easy() { SKY } else { CITRON } },
+                    ${ if p.easy() { "RECOVERY" } else { "OUTDOOR RUN" } }
+                )
+                Text (
+                    "{:02}:{:02}",
+                    id: "elapsed",
+                    font_size: @(width, height) { (width.min(height).to_int() / 4).clamp(12, 52) as u16 },
+                    text_color: WHITE,
+                    capacity: 12,
+                    ${ p.seconds() / 60 },
+                    ${ p.seconds() % 60 }
+                )
+                Canvas (
+                    id: "trace",
+                    frame: (110, 42),
+                    visible: @(width, height) { width.min(height) >= 240 }
+                ) [
+                    Rhythm { phase: 0, painted: -2 },
+                ]
+                if compact {
+                    View (
+                        direction: @height { if height < METRICS_EDGE { FlexDirection::Row } else { FlexDirection::Column } },
+                        align: AlignItems::Center,
+                        gap: 5
+                    ) {
+                        Row (
+                            visible: @(width, height) { if height < METRICS_EDGE { width >= 160 } else { width >= METRICS_EDGE } },
+                            height: @(width, height) { (width.min(height) / 7).min(44.into()) },
+                            gap: 5,
+                            align: AlignItems::Center,
+                            font_size: @(width, height) { (width.min(height).to_int() / 11).clamp(9, 18) as u16 }
+                        ) {
+                            Text (
+                                "{}.{:02} km",
+                                text_color: SKY,
+                                ${ p.meters() / 1000 },
+                                ${ p.meters() / 10 % 100 }
+                            )
+                            Icon (ICON_HEART, frame: 13, color: CORAL)
+                            Text ("{}", text_color: WHITE, ${ pulse(p.seconds(), p.easy()) })
+                        }
+                        Row (
+                            width: @(width, height) {
+                                let span = if height < METRICS_EDGE { width / 2 } else { width.min(height) * 2 / 3 };
+                                span.clamp(60.into(), 180.into())
+                            },
+                            height: 30,
+                            gap: 4
+                        ) {
+                            run_control (p, true)
+                            Row (
+                                id: "tune",
+                                width: ${ if p.moving() { Dimension::percent(54) } else { Dimension::percent(40) } },
+                                animate: (width = SNAPPY),
+                                height: 30,
+                                border_radius: 15,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                bg_color: TRACK
+                            ) {
+                                Text (
+                                    "{}m",
+                                    text_color: WHITE,
+                                    ${ p.goal() }
+                                )
+                            } on Tap { p.show(Page::Tune); }
+                        }
+                    }
+                } else {
+                    Text ("{} MIN GOAL", font_size: 10, text_color: FOG, ${ p.goal() })
+                }
+            }
+        }
+    }
+}
+
+#[compose]
 pub(crate) fn dashboard(p: model!(Pace)) -> Entity {
     ui! {
         Column (
             id: "run",
-            width: Dimension::FULL,
-            height: Dimension::FULL,
+            container: true,
+            frame: Dimension::FULL,
             justify: JustifyContent::SpaceBetween,
             align: AlignItems::Center
         ) {
@@ -166,37 +307,7 @@ pub(crate) fn dashboard(p: model!(Pace)) -> Entity {
                     Icon (ICON_CHEVRON_RIGHT, frame: 15, color: FOG)
                 } on Tap { p.show(Page::Activity); }
             }
-            Stack (frame: 216) {
-                Canvas (id: "dial", frame: 216) [
-                    Dial {
-                        elapsed: 0,
-                        ticks: -1,
-                        head: 0,
-                        easy: false,
-                    },
-                ]
-                Column (frame: 216, justify: JustifyContent::Center, align: AlignItems::Center) {
-                    Text (
-                        "{}",
-                        font_size: 12,
-                        text_color: ${ if p.easy() { SKY } else { CITRON } },
-                        ${ if p.easy() { "RECOVERY" } else { "OUTDOOR RUN" } }
-                    )
-                    Text (
-                        "{:02}:{:02}",
-                        id: "elapsed",
-                        font_size: 52,
-                        text_color: WHITE,
-                        capacity: 12,
-                        ${ p.seconds() / 60 },
-                        ${ p.seconds() % 60 }
-                    )
-                    Canvas (id: "trace", frame: (110, 42)) [
-                        Rhythm { phase: 0, painted: -2 },
-                    ]
-                    Text ("{} MIN GOAL", font_size: 10, text_color: FOG, ${ p.goal() })
-                }
-            }
+            dial (p, false)
             Row (
                 width: Dimension::FULL,
                 height: 44,

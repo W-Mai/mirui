@@ -1,8 +1,10 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::page_view::CreatePage;
 
-use crate::controls::{CITRON, CORAL, NIGHT, TRACK, WHITE, run_control, slide};
+use crate::controls::{NIGHT, WHITE, slide};
+use crate::dashboard::dial;
 use crate::session::{Pace, Page};
+use crate::tune::{done, goal_slider};
 
 // The compact watch has two screens. A history selection belongs to the full watch.
 fn mini_route(page: Page) -> Page {
@@ -14,148 +16,54 @@ fn mini_route(page: Page) -> Page {
 
 #[event]
 fn mini_page(ev: event!(CreatePage<Page>), p: model!(Pace)) -> Entity {
-    ui! {
-        mini_body (p, *ev.route())
+    match *ev.route() {
+        Page::Tune => ui! {
+            edit_goal (p)
+        },
+        _ => ui! {
+            dial (p, true)
+        },
     }
 }
 
 #[compose]
-fn mini_body(p: model!(Pace), route: Page) -> Entity {
+fn edit_goal(p: model!(Pace)) -> Entity {
     ui! {
         Column (
-            width: Dimension::FULL,
-            height: Dimension::FULL,
-            padding: (0, 2),
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween
+            frame: Dimension::FULL,
+            gap: 4,
+            padding: @(width, height) { Padding::all(((width.min(height).to_int() - 64) / 7).clamp(2, 42)) }
         ) {
-            match route {
-                Page::Tune => {
-                    Row (
-                        grow: 1,
-                        width: Dimension::FULL,
-                        justify: JustifyContent::Center,
-                        align: AlignItems::Center
-                    ) {
-                        Text (
-                            "{} min",
-                            id: "minutes",
-                            font_size: @height { if height < 88 { 11_u16 } else { 20_u16 } },
-                            text_color: WHITE,
-                            ${ p.goal() }
-                        )
-                    }
-                    Slider (
-                        id: "goal",
-                        width: Dimension::FULL,
-                        height: 14,
-                        min: 20,
-                        max: 60,
-                        value: ${ Fixed::from_int(p.goal()) },
-                        thumb_color: WHITE,
-                        track_color: TRACK,
-                        fill_color: CITRON
-                    ) on ValueChanged { p.set_goal(event.new.to_int()); }
-                    View (height: @height { if height < 88 { 2 } else { 10 } })
-                    Row (
-                        id: "save",
-                        width: Dimension::FULL,
-                        height: 27,
-                        gap: 4,
-                        border_radius: 13,
-                        justify: JustifyContent::Center,
-                        align: AlignItems::Center,
-                        bg_color: CITRON
-                    ) {
-                        Icon (ICON_CHECK, color: NIGHT, frame: 14)
-                        Text ("Done", font_size: 12, text_color: NIGHT)
-                    } on Tap { p.show(Page::Run); }
-                }
-                _ => {
-                    Row (
-                        grow: 1,
-                        width: Dimension::FULL,
-                        justify: JustifyContent::Center,
-                        align: AlignItems::Center
-                    ) {
-                        Text (
-                            "{:02}:{:02}",
-                            id: "elapsed",
-                            font_size: @(width, height) { (width.min(height).to_int() / 5).clamp(12, 42) as u16 },
-                            capacity: 10,
-                            text_color: WHITE,
-                            ${ p.seconds() / 60 },
-                            ${ p.seconds() % 60 }
-                        )
-                    }
-                    Row (width: Dimension::FULL, height: 30, gap: 5) {
-                        run_control (p, true)
-                        Row (
-                            id: "tune",
-                            width: ${ if p.moving() { Dimension::percent(54) } else { Dimension::percent(40) } },
-                            animate: (width = SNAPPY),
-                            height: 30,
-                            border_radius: 15,
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center,
-                            bg_color: TRACK
-                        ) {
-                            Text (
-                                "Goal",
-                                font_size: @width { if width < 90 { 8_u16 } else { 12_u16 } },
-                                text_color: WHITE
-                            )
-                        } on Tap { p.show(Page::Tune); }
-                    }
-                }
+            Row (
+                grow: 1,
+                width: Dimension::FULL,
+                justify: JustifyContent::Center,
+                align: AlignItems::Center
+            ) {
+                Text (
+                    "{} min",
+                    id: "minutes",
+                    font_size: @height { if height < 88 { 11_u16 } else { 20_u16 } },
+                    text_color: WHITE,
+                    ${ p.goal() }
+                )
             }
+            goal_slider (p, true)
+            done (p, true)
         }
-    }
-}
-
-fn face_padding(edge: Fixed) -> Padding {
-    if edge < 88 {
-        Padding::hv(2, 1)
-    } else if edge <= 144 {
-        Padding::hv(6, 4)
-    } else {
-        Padding::all((edge * 3 / 20).min(48.into()))
     }
 }
 
 #[compose(export)]
 pub fn face(p: model!(Pace)) -> Entity {
     ui! {
-        Column (
+        PageView (
             id: "pocket",
             container: true,
-            width: Dimension::FULL,
-            height: Dimension::FULL,
-            padding: @(id(pocket).width, id(pocket).height) { face_padding(pocket.width.min(pocket.height)) },
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween,
-            bg_color: NIGHT
-        ) {
-            Row (
-                visible: @(width, height) { width >= 88 && height >= 88 },
-                width: Dimension::FULL,
-                height: 14,
-                gap: 3,
-                align: AlignItems::Center
-            ) {
-                Icon (ICON_HEART, frame: 12, color: ${ if p.moving() { CORAL } else { CITRON } })
-                Text ("PACE", font_size: 10, text_color: WHITE)
-                Spacer ()
-                Text ("{}m", font_size: 10, text_color: CITRON, ${ p.goal() })
-            }
-            PageView (
-                id: "mini_pages",
-                grow: 1,
-                width: Dimension::FULL,
-                page: $mini_route(p.page()),
-                transition: $slide(p.back(), 210)
-            ) on CreatePage(mini_page::callback(p))
-        }
+            bg_color: NIGHT,
+            page: $mini_route(p.page()),
+            transition: $slide(p.back(), 210)
+        ) on CreatePage(mini_page::callback(p))
     }
 }
 
