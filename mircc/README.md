@@ -39,8 +39,9 @@ mircc inspect panel.mirx
 
 `mircc fmt` formats braced `ui!` blocks in place. Use `--check` to report
 differences without writing files. For the surrounding Rust, run `rustfmt`
-first. Editors can call `mircc::format_ui_macros(source)` directly. Blocks
-containing comments, multiline literals or incomplete syntax are preserved.
+first. Editors can call `mircc::format_ui_macros(source)` directly. Line and
+block comments stay with their widgets, attributes and event handlers.
+Blocks with multiline literals or incomplete syntax keep their original text.
 
 `mircc pack` compiles module source, grafts pre-encoded `.mirx` chunks without re-encoding, merges i18n tables, and optionally invokes external `icu` CLI (`icu_tool`) with content-hash caching when raw media sources (PNG, SVG, TTF, GIF, APNG, or animated WebP) are declared in `mirvm.toml`.
 

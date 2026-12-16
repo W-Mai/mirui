@@ -15,7 +15,7 @@ default = ["pack"]
 pack = ["dep:mirx", "dep:same-file", "dep:serde", "dep:toml", "dep:serde_json"]
 
 [dependencies]
-xrune-fmt = "1.11"
+xrune-fmt = "1.11.1"
 mirui-schema = { version = "0.61.2", path = "../mirui-schema", features = ["alloc"] }
 miril = { version = "0.61.2", path = "../miril" }
 mirvm = { version = "0.61.2", path = "../mirvm", features = ["std"] }

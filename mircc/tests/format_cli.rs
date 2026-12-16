@@ -9,7 +9,8 @@ fn check_is_read_only_and_format_matches_the_library() {
     fs::create_dir_all(&root).unwrap();
     let files = ["lib.rs", "controls.rs"];
     let sources = [
-        r#"fn panel() {ui!{View(width:@width {width/2})}}"#,
+        r#"fn panel() {ui!{View(width:@width {width/2}) // half width
+}}"#,
         r#"fn page() {ui!{View() on Tap {let page = ui!{Icon(icons::PLAY)};}}}"#,
     ];
     for (file, src) in files.into_iter().zip(sources) {
@@ -40,4 +41,30 @@ fn check_is_read_only_and_format_matches_the_library() {
         fs::remove_file(root.join(file)).unwrap();
     }
     fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn formatting_commented_widgets_preserves_the_compiled_module() {
+    let source = r#"use mirui::prelude::*;
+
+#[compose(export)]
+pub fn panel() -> Entity {
+    ui!{Column(){// Title
+    Text("Hello") // first
+    // Text("hidden")
+    Text("World",font_size:14 /* px */)}}
+}
+"#;
+    let formatted = mircc::format_ui_macros(source);
+    assert!(formatted.contains(
+        r#"        Column () {
+            // Title
+            Text ("Hello") // first
+            // Text("hidden")
+            Text ("World", font_size: 14 /* px */)
+        }"#
+    ));
+    assert_eq!(formatted, mircc::format_ui_macros(&formatted));
+    let compile = |src| mircc::Compiler::new().compile_str(src).unwrap().mrvm_bytes;
+    assert_eq!(compile(source), compile(&formatted));
 }

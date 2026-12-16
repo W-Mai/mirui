@@ -27,8 +27,9 @@ with the MCU runtime limits.
 
 Use **Format ui!** in the editor status bar to format the active Rust file.
 Press **Control + Shift + F** on macOS or **Alt + Shift + F** elsewhere.
-One undo restores the previous text. Blocks containing comments, multiline
-literals or unfinished syntax are preserved.
+One undo restores the previous text. Comments stay with the code they describe,
+even when all the children of a widget are commented out. Blocks with multiline
+literals or unfinished syntax keep their original text.
 
 For files on disk, run Rust formatting first, followed by DSL formatting.
 
