@@ -16,6 +16,8 @@ import {
 
 let nextManifestToken = globalThis.crypto?.getRandomValues?.(new Uint32Array(1))[0] ?? Date.now();
 
+class ModuleRejected extends Error {}
+
 export class LiveWireClient {
   /**
    * @param {object} link
@@ -326,7 +328,7 @@ export class LiveWireClient {
         return await this._uploadOnce(bytes, opts);
       } catch (err) {
         lastErr = err;
-        if (String(err?.message || '').includes('rejected')) break;
+        if (err instanceof ModuleRejected) break;
       }
     }
     if (!opts.valid()) return null;
@@ -358,7 +360,13 @@ export class LiveWireClient {
     const beginAck = await this._waitAck(beginSeq, MSG.MODULE_BEGIN, Math.max(2500, this.ackTimeoutMs));
     if (beginAck.status !== STATUS.OK) {
       transfer.started = false;
-      throw new Error(`ModuleBegin rejected (status=${beginAck.status}, ${bytes.length}B)`);
+      if (beginAck.status === STATUS.OUT_OF_MEMORY) {
+        throw new ModuleRejected(`Device has insufficient memory to receive the ${bytes.length} B module`);
+      }
+      if (beginAck.status === STATUS.TOO_LARGE && this.welcome?.max_module_bytes) {
+        throw new ModuleRejected(`Module size ${bytes.length} B exceeds the device limit of ${this.welcome.max_module_bytes} B`);
+      }
+      throw new ModuleRejected(`ModuleBegin rejected (status=${beginAck.status}, ${bytes.length}B)`);
     }
 
     const chunkSize = this.negotiatedChunk;
@@ -393,7 +401,7 @@ export class LiveWireClient {
         if (ack.status === STATUS.OUT_OF_ORDER) {
           // Only rewind to a missing byte, and require progress between rewinds.
           if (ack.arg > start || ack.arg <= lastRewind) {
-            throw new Error(`ModuleChunk rejected invalid or repeated offset ${ack.arg} at ${start}`);
+            throw new ModuleRejected(`ModuleChunk rejected invalid or repeated offset ${ack.arg} at ${start}`);
           }
           lastRewind = ack.arg;
           offset = ack.arg;

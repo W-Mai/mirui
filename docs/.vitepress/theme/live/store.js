@@ -61,7 +61,7 @@ export function createLiveLinkStore(providers, options = {}) {
 
   const connected = ref(false);
   const port = ref('');
-  const deviceName = ref('Live Device');
+  const deviceName = ref('');
   const viewport = ref({ w: 128, h: 128 });
   const deviceLayout = ref({ w: 128, h: 128, nodes: [] });
   const fps = ref(0);
@@ -171,6 +171,7 @@ export function createLiveLinkStore(providers, options = {}) {
       connected.value = Boolean(msg.connected);
       if (!msg.connected || !wasConnected) {
         resetLogs();
+        deviceName.value = '';
         renderError.value = '';
         modules.reset(connected.value);
         resetDeviceLayout();
@@ -179,12 +180,11 @@ export function createLiveLinkStore(providers, options = {}) {
       error.value = msg.error || '';
       const provider = getProvider(transportId.value);
       if (!msg.connected) {
-        deviceName.value = 'Live Device';
         fps.value = 0;
         heapKb.value = 0;
       }
       statusText.value = msg.connected
-        ? `${deviceName.value} · ${(msg.port || provider?.shortLabel || '').replace('/dev/', '')}`
+        ? `${deviceName.value || 'Device'} · ${(msg.port || provider?.shortLabel || '').replace('/dev/', '')}`
         : msg.offlineLabel || `${provider?.shortLabel || 'Link'} Offline`;
 
       const isVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
@@ -198,15 +198,16 @@ export function createLiveLinkStore(providers, options = {}) {
       }
     } else if (msg.type === 'welcome') {
       connected.value = true;
+      error.value = '';
       renderError.value = '';
       resetLogs(msg);
       modules.welcome(msg);
-      if (msg.device_name) deviceName.value = msg.device_name;
+      deviceName.value = msg.device_name?.trim() || '';
       if (msg.w && msg.h) viewport.value = { w: Number(msg.w), h: Number(msg.h) };
       resetDeviceLayout();
       if (msg.free_heap) heapKb.value = Math.round(Number(msg.free_heap) / 1024);
       const provider = getProvider(transportId.value);
-      statusText.value = `${deviceName.value} · ${(port.value || provider?.shortLabel || '').replace('/dev/', '')}`;
+      statusText.value = `${deviceName.value || 'Device'} · ${(port.value || provider?.shortLabel || '').replace('/dev/', '')}`;
     } else if (msg.type === 'pong') {
       connected.value = true;
       fps.value = Number(msg.fps || 0);
@@ -250,7 +251,7 @@ export function createLiveLinkStore(providers, options = {}) {
         }
       }
     } else if (msg.type === 'transport_error') {
-      modules.reset(connected.value);
+      modules.reset();
       error.value = msg.error || 'Transport error';
     }
   }
@@ -259,6 +260,7 @@ export function createLiveLinkStore(providers, options = {}) {
     const current = ++generation;
     modules.reset();
     connected.value = false;
+    deviceName.value = '';
     resetLogs();
     renderError.value = '';
     resetDeviceLayout();
@@ -325,6 +327,7 @@ export function createLiveLinkStore(providers, options = {}) {
   }
 
   function reconnect() {
+    deviceName.value = '';
     resetLogs();
     modules.reset(connected.value);
     resetDeviceLayout();

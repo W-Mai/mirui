@@ -341,3 +341,35 @@ test('installing a module cancels the previous layout even before the next query
   assert.equal(sent.length, 1);
   await client.close();
 });
+
+test('a refusal to begin reports memory and size failures separately without a second upload', async () => {
+  for (const [status, reason] of [
+    [STATUS.OUT_OF_MEMORY, /insufficient memory.*32 B/],
+    [STATUS.TOO_LARGE, /32 B.*limit.*16 B/],
+  ]) {
+    const decoder = new CobsStreamDecoder(2048);
+    const sent = [];
+    const events = [];
+    const client = new LiveWireClient({
+      close: async () => {},
+      writeBytes: async bytes => decoder.feed(bytes, frame => {
+        const reader = new WireReader(frame);
+        const id = reader.u8();
+        const seq = reader.u16();
+        sent.push(id);
+        const response = encodeFrame(MSG.ACK, seq, w => {
+          w.u16(seq);
+          w.u8(id);
+          w.u8(status);
+          w.u32(0);
+        });
+        queueMicrotask(() => client.feedBytes(encodeCobsCrc16(response)));
+      }),
+    }, event => events.push(event));
+    client.welcome = { max_module_bytes: status === STATUS.TOO_LARGE ? 16 : 64 };
+    assert.equal(await client.uploadModule(new Uint8Array(32)), null);
+    assert.deepEqual(sent, [MSG.MODULE_BEGIN]);
+    assert.match(events.at(-1).msg, reason);
+    await client.close();
+  }
+});

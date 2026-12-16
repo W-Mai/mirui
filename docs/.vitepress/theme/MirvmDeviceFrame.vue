@@ -3,7 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { DEVICE_FRAMES, fitDevice } from './device-frames.js';
 import { mountPreviewFrame } from './preview-frame.js';
 
-const props = defineProps({ device: { type: String, required: true }, zh: Boolean });
+const props = defineProps({
+  device: { type: String, required: true },
+  deviceName: { type: String, default: '' },
+  zh: Boolean,
+});
 const emit = defineEmits(['resize']);
 const space = ref(null);
 const screen = ref(null);
@@ -49,7 +53,7 @@ onBeforeUnmount(() => {
           <div class="parts board">
             <i v-for="n in 4" :key="n" class="via"></i>
             <i class="contacts left"></i><i class="contacts right"></i>
-            <span class="chip">ESP32-C3</span><i class="led"></i>
+            <span class="chip" dir="auto">{{ deviceName || 'MCU' }}</span><i class="led"></i>
             <i class="switch left"></i><i class="switch right"></i><i class="usb"></i>
           </div>
           <div class="parts watch">
@@ -93,6 +97,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .mv-device-wrap {
   --morph: 540ms cubic-bezier(.42, 0, .18, 1);
+  --housing: #dbe2eb;
+  --frame-lip: #929ca9;
+  --housing-edge: #687383;
+  --frame-shadow: #15253138;
+  --pcb: #e1e9eb;
+  --contact: #af7933;
   --metal-edge: inset 0 1px 0 #ffffff45, inset 0 -1px 0 #0009, 0 1px 2px #0009;
   display: flex;
   flex: 1 1 0;
@@ -100,6 +110,14 @@ onBeforeUnmount(() => {
   padding: 20px 20px 62px;
   overflow: hidden;
   transition: opacity 220ms ease, transform 240ms ease;
+}
+:root[data-theme="dark"] .mv-device-wrap {
+  --housing: #343c49;
+  --frame-lip: #111317;
+  --housing-edge: #080a0e;
+  --frame-shadow: #0007;
+  --pcb: #101820;
+  --contact: #c8a265;
 }
 .mv-device-wrap.mv-stage-hidden { opacity: 0; transform: scale(.96); pointer-events: none; }
 .device-space {
@@ -126,9 +144,9 @@ onBeforeUnmount(() => {
   inset: var(--surround);
   pointer-events: none;
   border-radius: var(--curve);
-  background: #292d36;
+  background: var(--housing);
   box-shadow: inset 0 1px 1px #fff5, inset 0 -2px 2px #050609b0,
-    0 0 0 1px #080a0e, 0 5px 0 -1px #111317, 0 18px 32px -10px #0007;
+    0 0 0 1px var(--housing-edge), 0 5px 0 -1px var(--frame-lip), 0 18px 32px -10px var(--frame-shadow);
   transition: inset var(--morph), border-radius var(--morph),
     background-color var(--morph), box-shadow var(--morph);
 }
@@ -187,8 +205,8 @@ onBeforeUnmount(() => {
 .mv-canvas-shell :deep(.frame-dimensions) { white-space: nowrap; }
 
 /* LCD module and development board */
-[data-device="esp32"] .chassis { background-color: #101820; }
-.board { color: #c8a265; }
+[data-device="esp32"] .chassis { background-color: var(--pcb); }
+.board { color: var(--contact); }
 .via {
   width: 8px; height: 8px; border-radius: 50%;
   background: #080a0c; box-shadow: inset 0 0 0 1.5px currentColor, 0 0 0 1px #0007;
@@ -205,7 +223,13 @@ onBeforeUnmount(() => {
 .contacts.right { right: 3px; }
 .chip {
   bottom: 13px; left: 15px;
-  padding: 12px 12px 10px 7px;
+  box-sizing: border-box;
+  width: calc(100% - 92px);
+  padding: 12px 3px 10px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 3px;
   background: linear-gradient(140deg, #dae0e5, #9ca6af 60%, #bfc7cc);
   box-shadow: var(--metal-edge);
@@ -273,7 +297,6 @@ onBeforeUnmount(() => {
 }
 
 /* Handheld controls are trim, never hit targets. */
-[data-device="handheld"] .chassis { background-color: #414958; }
 .shoulder, .rocker, .power {
   background: linear-gradient(#404753, #14171f);
   box-shadow: var(--metal-edge);
@@ -328,9 +351,9 @@ onBeforeUnmount(() => {
 
 /* Wide instrument display */
 [data-device="bar"] .chassis {
-  background-color: #191c21;
-  box-shadow: inset 0 0 0 2px #888f9b, inset 0 0 0 4px #3a4048,
-    0 0 0 1px #090b0e, 0 5px 0 -1px #101215, 0 18px 32px -10px #0007;
+  background-color: var(--case-2);
+  box-shadow: inset 0 0 0 2px #888f9b, inset 0 0 0 4px var(--case-1),
+    0 0 0 1px var(--housing-edge), 0 5px 0 -1px var(--frame-lip), 0 18px 32px -10px var(--frame-shadow);
 }
 .rocker, .power { top: -4px; height: 5px; }
 .rocker { right: 83px; width: 49px; }

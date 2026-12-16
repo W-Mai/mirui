@@ -401,3 +401,38 @@ test('device logs follow the active session independently of module sync and dra
   second.emit(info);
   assert.deepEqual(store.logs.value, []);
 });
+
+test('only the current Welcome names the device, even after switching or reconnecting', async () => {
+  const { store, sessions } = fixture();
+  await store.connect();
+  const [a] = sessions;
+  assert.equal(store.deviceName.value, '');
+  a.emit({ ...handshake, device_name: ' 跑表 01 ' });
+  assert.equal(store.deviceName.value, '跑表 01');
+  await store.selectTransport('mock');
+  assert.equal(store.deviceName.value, '');
+  a.emit({ ...handshake, device_name: 'Late' });
+  assert.equal(store.deviceName.value, '');
+  const b = sessions[1];
+  b.emit({ ...handshake, device_name: 'Workshop' });
+  assert.equal(store.deviceName.value, 'Workshop');
+  b.emit(handshake);
+  assert.equal(store.deviceName.value, '');
+  b.emit({ ...handshake, device_name: 'Another' });
+  await store.disconnect();
+  assert.equal(store.deviceName.value, '');
+});
+
+test('a write error ends the capability check and a new handshake can recover', async () => {
+  const { store, sessions } = fixture();
+  await store.connect();
+  const [s] = sessions;
+  s.emit(handshake);
+  s.emit({ type: 'transport_error', error: 'write failed' });
+  assert.equal(store.error.value, 'write failed');
+  assert.notEqual(store.preflight.value.status, 'connecting');
+  s.emit(handshake);
+  assert.equal(store.error.value, '');
+  assert.equal(store.preflight.value.status, 'querying');
+  await store.disconnect();
+});

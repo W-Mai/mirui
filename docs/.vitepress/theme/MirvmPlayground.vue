@@ -4050,6 +4050,7 @@ onBeforeUnmount(() => {
 
             <MirvmDeviceFrame
               :device="deviceFrame"
+              :device-name="liveLink.deviceName.value"
               :zh="zh"
               :class="{ 'mv-stage-hidden': matrixMode || inspect3d }"
               @resize="onPreviewResize"

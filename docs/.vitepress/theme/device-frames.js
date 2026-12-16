@@ -6,7 +6,7 @@ export const DEVICE_FRAMES = {
     inset: [0, 0, 0, 0], radius: 12, screen: 12, ring: 0,
   },
   esp32: {
-    en: 'ESP32-C3 · ST7735', zh: 'ESP32-C3 · ST7735',
+    en: 'Development board', zh: '开发板',
     w: 128, h: 128, inset: [16, 14, 54, 14], radius: 9, screen: 1, ring: 4,
     clearance: [0, 6], maxScale: 1.75,
   },

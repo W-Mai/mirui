@@ -21,10 +21,12 @@ const checkLabel = computed(() => deviceSummary(check.value, props.zh));
 const blocked = computed(() => ['blocked', 'too_large', 'invalid_module'].includes(check.value.status));
 const badge = computed(() => {
   if (store.value.renderError.value) return props.zh ? '绘制失败' : 'Draw failed';
+  if (store.value.error.value) return props.zh ? '出错' : 'Error';
   if (blocked.value) return props.zh ? '已拦截' : 'Blocked';
   if (check.value.status === 'ready') return props.zh ? '已核对' : 'Checked';
   if (check.value.status === 'pending') return props.zh ? '待编译' : 'Edited';
-  if (['querying', 'connecting'].includes(check.value.status)) return props.zh ? '检查中' : 'Checking';
+  if (check.value.status === 'connecting') return props.zh ? '连接中' : 'Connecting';
+  if (check.value.status === 'querying') return props.zh ? '检查中' : 'Checking';
   return props.zh ? '未确认' : 'Unverified';
 });
 
@@ -113,7 +115,7 @@ onBeforeUnmount(() => {
       >
         <span class="mv-live-led"></span>
         <span class="mv-live-badge">{{ activeProvider?.shortLabel }}</span>
-        <span>{{ store.connected.value ? store.deviceName.value : (zh ? '连接设备' : 'Device') }}</span>
+        <span class="mv-live-name" dir="auto">{{ store.deviceName.value || (zh ? (store.connected.value ? '设备' : '连接设备') : 'Device') }}</span>
         <span v-if="store.connected.value" class="mv-live-meta" role="status">{{ badge }}</span>
       </button>
 
@@ -270,6 +272,12 @@ onBeforeUnmount(() => {
 .mv-live-pill.pending .mv-live-led,
 .mv-live-pill.paused .mv-live-led { background: #f59e0b; opacity: 1; }
 .mv-live-pill.err .mv-live-led { background: #d9534f; opacity: 1; }
+.mv-live-name {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .mv-live-meta {
   font-size: 10px;
   opacity: 0.78;
