@@ -15,6 +15,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::borrow::BorrowMut;
 use core::cell::RefCell;
 
 use mirui::app::{App, RendererFactory};
@@ -31,8 +32,8 @@ use session::SessionService;
 use transfer::TransferService;
 
 use crate::wire::{
-    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, Hello, LiveLink, PointerEventKind,
-    WireMessage, XrayState, decode_header,
+    DEFAULT_MAX_CHUNK, DEFAULT_MAX_FRAME, DevicePointer, Hello, LiveLink, ModuleBegin,
+    PointerEventKind, StatusCode, WireMessage, WireReader, XrayState, decode_header,
 };
 
 /// ECS resource holding the latest X-Ray overlay state pushed by the host.
@@ -104,6 +105,8 @@ pub struct LivePollReport {
     /// The outcome when `tick` advanced the app. Transfers and pacing can skip a step.
     pub step: Option<Result<mirui::app::StepOutcome, mirui::render::RenderError>>,
 }
+
+type Rebuild<'a, Host, A> = &'a mut dyn FnMut(&mut Host, A) -> A;
 
 /// Device-side live hot-reload & bidirectional mirroring coordinator for `mirui::app::App`.
 pub struct LiveHost<L> {
@@ -259,7 +262,7 @@ impl<L: LiveLink> LiveHost<L> {
         F: RendererFactory<B>,
         H: DeviceHandler<B, F, L>,
     {
-        let report = self.poll_incoming(app, now_ms, custom);
+        let (_, report) = self.poll_incoming(app, now_ms, custom, None);
         if !report.transfer_active {
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             self.session.poll_logs(&mut tx, now_ms);
@@ -267,13 +270,15 @@ impl<L: LiveLink> LiveHost<L> {
         report
     }
 
-    fn poll_incoming<B, F, H>(
+    fn poll_incoming<B, F, H, A>(
         &mut self,
-        app: &mut App<B, F>,
+        mut owner: A,
         now_ms: u64,
         custom: &mut [H],
-    ) -> LivePollReport
+        mut rebuild: Option<Rebuild<'_, Self, A>>,
+    ) -> (A, LivePollReport)
     where
+        A: BorrowMut<App<B, F>>,
         B: Surface,
         F: RendererFactory<B>,
         H: DeviceHandler<B, F, L>,
@@ -285,16 +290,46 @@ impl<L: LiveLink> LiveHost<L> {
             self.transfer.check_watchdog(&mut tx, now_ms, &self.limits);
         }
 
-        while report.frames_handled < self.limits.max_frames_per_poll {
-            let frame_len = match self.link.poll_frame(&mut self.rx_buf) {
+        // The board can rebuild the app without invalidating the current wire frame.
+        let mut rx = core::mem::take(&mut self.rx_buf);
+        while !self.transfer.needs_resume()
+            && report.frames_handled < self.limits.max_frames_per_poll
+        {
+            let frame_len = match self.link.poll_frame(&mut rx) {
                 Ok(Some(frame)) => frame.len(),
                 Ok(None) | Err(_) => break,
             };
             report.frames_handled += 1;
 
-            let Some(hdr) = decode_header(&self.rx_buf[..frame_len]) else {
+            let Some(hdr) = decode_header(&rx[..frame_len]) else {
                 continue;
             };
+            if hdr.msg_id == ModuleBegin::ID {
+                if let Some(msg) = ModuleBegin::decode_body(&mut WireReader::new(hdr.body)) {
+                    let mut status = self.transfer.begin(
+                        msg,
+                        &self.limits,
+                        self.session.free_heap_opt(),
+                        now_ms,
+                    );
+                    if status == StatusCode::OutOfMemory
+                        && let Some(reset) = &mut rebuild
+                        && self.transfer.suspend(&owner.borrow_mut().world)
+                    {
+                        owner = reset(self, owner);
+                        status = self.transfer.begin(
+                            msg,
+                            &self.limits,
+                            self.session.free_heap_opt(),
+                            now_ms,
+                        );
+                    }
+                    let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
+                    tx.ack(hdr.seq, ModuleBegin::ID, status, 0);
+                }
+                continue;
+            }
+            let app = owner.borrow_mut();
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             if hdr.msg_id == Hello::ID {
                 self.transfer.abort_upload();
@@ -311,7 +346,6 @@ impl<L: LiveLink> LiveHost<L> {
                 &mut tx,
                 hdr,
                 now_ms,
-                &self.limits,
                 self.session.free_heap_opt(),
                 &mut self.appearance,
                 &mut self.mirror,
@@ -339,6 +373,13 @@ impl<L: LiveLink> LiveHost<L> {
             }
         }
 
+        self.rx_buf = rx;
+        let app = owner.borrow_mut();
+        if self.transfer.needs_resume()
+            && let Err(error) = self.transfer.resume(app, &mut self.mirror, &mut report)
+        {
+            self.send_log(3, &error);
+        }
         if !self.transfer.is_active() {
             let mut tx = DeviceTx::new(&mut self.link, &mut self.tx_buf, &self.session);
             report.model_deltas_sent = self.mirror.maybe_sync_models(
@@ -351,7 +392,7 @@ impl<L: LiveLink> LiveHost<L> {
         }
 
         report.transfer_active = self.transfer.is_active();
-        report
+        (owner, report)
     }
 
     /// All-in-one bare-metal / embedded main-loop step.
@@ -360,9 +401,58 @@ impl<L: LiveLink> LiveHost<L> {
         app: &mut App<B, F>,
         now_ns: u64,
     ) -> LivePollReport {
-        let now_ms = now_ns / 1_000_000;
-        let mut report = self.poll_incoming::<B, F, NoopHandler>(app, now_ms, &mut []);
+        let (app, report) =
+            self.poll_incoming::<B, F, NoopHandler, _>(app, now_ns / 1_000_000, &mut [], None);
+        self.finish_tick(app, now_ns, report)
+    }
 
+    /// Tick a dedicated preview device that can rebuild its app under memory pressure.
+    ///
+    /// On admission failure, a preview with self-contained model values can
+    /// temporarily release its World. `build` must attach Live to a new app on
+    /// the same surface without rendering a splash. The previous package stays
+    /// available for rollback. This path preserves compatible model fields,
+    /// but resets UI-local state and other resources in the outgoing World.
+    pub fn tick_with_rebuild<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: App<B, F>,
+        now_ns: u64,
+        mut build: impl FnMut(&mut Self, B) -> App<B, F>,
+    ) -> (App<B, F>, LivePollReport) {
+        fn into_surface<B: Surface, F>(app: App<B, F>) -> B {
+            app.backend
+        }
+        let (mut app, report) = self.poll_incoming::<B, F, NoopHandler, _>(
+            app,
+            now_ns / 1_000_000,
+            &mut [],
+            Some(&mut |host, mut old| {
+                let theme = old.world.remove_resource::<Theme>();
+                let locale = old
+                    .world
+                    .resource::<mirui::core::i18n::I18n>()
+                    .map(|i| i.locale());
+                let mut app = build(host, into_surface(old));
+                if let Some(theme) = theme {
+                    app.with_theme(theme);
+                }
+                if let Some(locale) = locale {
+                    app.set_locale(locale);
+                }
+                app
+            }),
+        );
+        let report = self.finish_tick(&mut app, now_ns, report);
+        (app, report)
+    }
+
+    fn finish_tick<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        now_ns: u64,
+        mut report: LivePollReport,
+    ) -> LivePollReport {
+        let now_ms = now_ns / 1_000_000;
         if !report.transfer_active
             && self
                 .session

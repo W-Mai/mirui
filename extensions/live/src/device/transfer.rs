@@ -1,5 +1,6 @@
 //! Module streaming, watchdog abort, hot-reload, and preview switching service.
 
+mod checkpoint;
 mod rx;
 mod stage;
 
@@ -16,6 +17,7 @@ use mirui::surface::Surface;
 use mirui::ui::despawn_subtree;
 use mirvm::{MirvmAppExt, Module, ModuleId, ModuleResourcesPlugin, VmRuntime};
 
+use self::checkpoint::Checkpoint;
 use self::rx::RxTransfer;
 use self::stage::{mount_stage_shell, probe_module, scheduled_installs};
 use super::appearance::AppearanceService;
@@ -36,6 +38,7 @@ pub(crate) struct TransferService {
     active_token: String,
     active_module_id: Option<ModuleId>,
     active_target: Option<String>,
+    suspended: Option<Checkpoint>,
     current_mirx: Option<mirvm::ModuleBytes>,
     reloads: u16,
 }
@@ -51,6 +54,7 @@ impl TransferService {
             active_token: String::from("playground"),
             active_module_id: None,
             active_target: None,
+            suspended: None,
             current_mirx: None,
             reloads: 0,
         }
@@ -116,6 +120,72 @@ impl TransferService {
         );
     }
 
+    pub(super) fn begin(
+        &mut self,
+        msg: ModuleBegin<'_>,
+        limits: &LiveLimits,
+        free: Option<usize>,
+        now_ms: u64,
+    ) -> StatusCode {
+        let token = if msg.token.is_empty() {
+            &self.default_token
+        } else {
+            msg.token
+        };
+        self.rx
+            .begin(
+                token,
+                msg.total_len as usize,
+                msg.crc32,
+                limits,
+                free,
+                now_ms,
+            )
+            .err()
+            .unwrap_or(StatusCode::Ok)
+    }
+
+    pub(super) fn suspend(&mut self, world: &mirui::ecs::World) -> bool {
+        let Some(mid) = self.active_module_id else {
+            return false;
+        };
+        let Some(snapshot) = Checkpoint::capture(world, mid) else {
+            return false;
+        };
+        self.suspended = Some(snapshot);
+        self.active_module_id = None;
+        true
+    }
+
+    pub(super) fn needs_resume(&self) -> bool {
+        self.suspended.is_some() && !self.rx.is_active()
+    }
+
+    pub(super) fn resume<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        mirror: &mut MirrorService,
+        report: &mut LivePollReport,
+    ) -> Result<(), String> {
+        let token = self.active_token.clone();
+        let target = self
+            .active_target
+            .clone()
+            .ok_or("missing suspended preview")?;
+        *self.pending_token.borrow_mut() = token.clone();
+        *self.pending_mirx.borrow_mut() = self.current_mirx.clone();
+        self.sync_outcome.borrow_mut().take();
+        let mid = self
+            .mount_or_reload(app, &token, &target, true)
+            .inspect_err(|_| {
+                // A failed restore must not block the next upload or spin the watchdog.
+                self.suspended = None;
+            })?;
+        self.active_module_id = Some(mid);
+        self.finish_mount(app, &token, mid, mirror, report);
+        Ok(())
+    }
+
     pub(super) fn abort_upload(&mut self) {
         self.rx.abort();
     }
@@ -139,7 +209,6 @@ impl TransferService {
         tx: &mut DeviceTx<'_, L>,
         hdr: FrameHeader<'_>,
         now_ms: u64,
-        limits: &LiveLimits,
         free_heap: Option<usize>,
         appearance: &mut AppearanceService,
         mirror: &mut MirrorService,
@@ -147,29 +216,6 @@ impl TransferService {
     ) -> bool {
         let mut r = WireReader::new(hdr.body);
         match hdr.msg_id {
-            ModuleBegin::ID => {
-                if let Some(msg) = ModuleBegin::decode_body(&mut r) {
-                    let tok = if msg.token.is_empty() {
-                        self.default_token.as_str()
-                    } else {
-                        msg.token
-                    };
-                    let status = self
-                        .rx
-                        .begin(
-                            tok,
-                            msg.total_len as usize,
-                            msg.crc32,
-                            limits,
-                            free_heap,
-                            now_ms,
-                        )
-                        .err()
-                        .unwrap_or(StatusCode::Ok);
-                    tx.ack(hdr.seq, ModuleBegin::ID, status, 0);
-                }
-                true
-            }
             ModuleChunk::ID => {
                 if let Some(msg) = ModuleChunk::decode_body(&mut r) {
                     let (status, arg) =
@@ -293,32 +339,19 @@ impl TransferService {
         let load_res = self.mount_or_reload(app, &token, &probed.target, first_mount);
         match load_res {
             Ok(mid) => {
-                self.active_token = token.clone();
-                self.active_module_id = Some(mid);
-                self.active_target = Some(probed.target.clone());
-                self.reloads = self.reloads.saturating_add(1);
-
-                let installs: Vec<String> = app
-                    .world
-                    .resource::<ResourceManager<Module>>()
-                    .and_then(|rm| rm.resolve(&token).view().map(scheduled_installs))
-                    .unwrap_or_default();
-                for name in installs {
-                    let _ = app.install_module((mid, name));
-                }
-                let _ = VmRuntime::install_scheduler_exports(app, mid);
-                let _ = app.prepare_text_layout();
-                app.update_tick();
-                report.force_full_render = true;
-                mirror.seed_model_cache(&app.world, Some(mid));
-
-                // Keep the previous allocation out of the general heap until the new
-                // tree has finished mounting. Only the sole owner may recycle it.
+                // A suspended preview has no live tree to reuse. Release its
+                // package as soon as the candidate mounts, before drawing it.
                 if let Some(mirvm::ModuleBytes::Buffer(old)) = self.current_mirx.replace(package)
+                    && self.suspended.is_none()
                     && let Ok(bytes) = Rc::try_unwrap(old)
                 {
                     self.rx.recycle(bytes);
                 }
+                self.active_module_id = Some(mid);
+                self.active_target = Some(probed.target.clone());
+                self.reloads = self.reloads.saturating_add(1);
+                self.finish_mount(app, &token, mid, mirror, report);
+                self.active_token = token;
 
                 tx.send(
                     seq,
@@ -333,6 +366,34 @@ impl TransferService {
             }
             Err(err) => send_err(tx, seq, free_heap, &err),
         }
+    }
+
+    fn finish_mount<B: Surface, F: RendererFactory<B>>(
+        &mut self,
+        app: &mut App<B, F>,
+        token: &str,
+        mid: ModuleId,
+        mirror: &mut MirrorService,
+        report: &mut LivePollReport,
+    ) {
+        if let Some(saved) = self.suspended.take()
+            && self.active_token == token
+        {
+            saved.restore(&mut app.world, mid);
+        }
+        let installs: Vec<String> = app
+            .world
+            .resource::<ResourceManager<Module>>()
+            .and_then(|rm| rm.resolve(token).view().map(scheduled_installs))
+            .unwrap_or_default();
+        for name in installs {
+            let _ = app.install_module((mid, name));
+        }
+        let _ = VmRuntime::install_scheduler_exports(app, mid);
+        let _ = app.prepare_text_layout();
+        app.update_tick();
+        report.force_full_render = true;
+        mirror.seed_model_cache(&app.world, Some(mid));
     }
 
     fn mount_or_reload<B: Surface, F: RendererFactory<B>>(

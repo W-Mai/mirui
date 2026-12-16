@@ -57,7 +57,7 @@ pub fn counter_card(counter: model!(Counter)) -> Entity {
             gap: 4
         ) {
             Text (id: "title", "RPM")
-            Text (id: "val", "${ counter.value() }")
+            Text (id: "val", "{}", ${ counter.value() })
             Button (id: "inc", height: 24, "+10") on Tap {
                 counter.inc();
             }
@@ -102,7 +102,7 @@ pub fn counter_card(counter: model!(Counter)) -> Entity {
             gap: 4
         ) {
             Text (id: "title", "RPM2")
-            Text (id: "val", "${ counter.value() }")
+            Text (id: "val", "{}", ${ counter.value() })
             Button (id: "inc", height: 24, "+10") on Tap {
                 counter.inc();
             }
@@ -752,5 +752,162 @@ fn check_native_rejection(profile: mirvm::NativeProfile, partial: bool) {
     assert_eq!(
         app.text_of(app.find_by_id("out").unwrap()).as_deref(),
         Some("40")
+    );
+}
+
+#[test]
+fn a_dedicated_preview_can_reclaim_its_world_and_recover_an_interrupted_edit() {
+    use mirui_live::wire::{
+        Hello, ModuleAbort, ModuleChunk, ModuleCommit, PROTOCOL_VERSION, StatusCode, WireMessage,
+        crc32,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let (host_pipe, dev_pipe) = memory_pipe_pair();
+    let free = Rc::new(Cell::new(128 * 1024));
+    let probe = Rc::clone(&free);
+    let mut device = LiveHost::new(Link::new(dev_pipe)).with_free_heap_fn(move || probe.get());
+    let mut host = HostClient::new(Link::new(host_pipe)).with_poll_sleep(Duration::ZERO);
+    let mut app = App::headless(128, 128);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    device.attach(&mut app);
+    app.spawn_root().id();
+    transfer(
+        &mut host,
+        &mut device,
+        &mut app,
+        "playground",
+        &compile_demo(SOURCE_V1),
+        false,
+    )
+    .unwrap();
+    let slot = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .find_model_slot(device.active_module_id().unwrap(), "Counter")
+        .unwrap();
+    VmRuntime::set_model_field(&mut app.world, slot, 0, Val::i32(73)).unwrap();
+    let edited = compile_demo(SOURCE_V2);
+    let changed = compile_demo(
+        &SOURCE_V2
+            .replace(
+                "pub value: i32,",
+                "pub count: i32, #[observe] pub value: bool,",
+            )
+            .replace("value: 42", "count: 21, value: false")
+            .replace(
+                "self.value = self.value + 10",
+                "self.count = self.count + 10",
+            )
+            .replace("counter.value()", "counter.count()"),
+    );
+    let mut now = 0;
+    let mut rebuilds = 0;
+    let mut rebuild = |host: &mut LiveHost<Link>, backend| {
+        rebuilds += 1;
+        free.set(128 * 1024);
+        let mut app = App::new(backend);
+        app.with_default_systems();
+        app.add_resource(MonoClock::manual(0));
+        host.attach(&mut app);
+        app
+    };
+    for scenario in [
+        "abort",
+        "timeout",
+        "reconnect",
+        "crc",
+        "invalid",
+        "edit",
+        "schema",
+    ] {
+        let bytes = if scenario == "invalid" {
+            &b"not a module"[..]
+        } else if scenario == "schema" {
+            &changed[..]
+        } else {
+            &edited[..]
+        };
+        free.set(LiveLimits::mcu_256k().min_free_heap_reserve);
+        now += 20_000_000;
+        let begin = ModuleBegin {
+            total_len: bytes.len() as u32,
+            crc32: crc32(bytes) ^ u32::from(scenario == "crc"),
+            token: "playground",
+        };
+        let seq = host.send(&begin).unwrap();
+        let report;
+        (app, report) = device.tick_with_rebuild(app, now, &mut rebuild);
+        assert!(report.transfer_active, "{scenario}");
+        assert_eq!(
+            host.wait_ack(seq, ModuleBegin::ID, Duration::from_secs(1))
+                .unwrap()
+                .0,
+            StatusCode::Ok
+        );
+        assert!(device.active_module_id().is_none());
+        match scenario {
+            "abort" => {
+                host.send(&ModuleAbort).unwrap();
+            }
+            "timeout" => {
+                now += 3_000_000_000;
+            }
+            "reconnect" => {
+                host.send(&Hello {
+                    proto_version: PROTOCOL_VERSION,
+                    max_frame: 300,
+                    window_size: 4,
+                })
+                .unwrap();
+            }
+            _ => {
+                for (i, data) in bytes.chunks(224).enumerate() {
+                    host.send(&ModuleChunk {
+                        offset: (i * 224) as u32,
+                        data,
+                    })
+                    .unwrap();
+                    assert!(device.poll(&mut app, now / 1_000_000).transfer_active);
+                }
+                host.send(&ModuleCommit {
+                    preview_idx: 0,
+                    dark: false,
+                    theme: "",
+                })
+                .unwrap();
+            }
+        }
+        let report;
+        (app, report) = device.tick_with_rebuild(app, now, &mut rebuild);
+        assert!(
+            !report.transfer_active && report.force_full_render,
+            "{scenario}"
+        );
+        let reloads = match scenario {
+            "edit" => 2,
+            "schema" => 3,
+            _ => 1,
+        };
+        assert_eq!(device.reloads(), reloads);
+        let title = app.find_by_id("title").unwrap();
+        assert_eq!(
+            app.text_of(title).unwrap(),
+            if reloads > 1 { "RPM2" } else { "RPM" }
+        );
+        assert_eq!(
+            app.text_of(app.find_by_id("val").unwrap()).unwrap(),
+            if scenario == "schema" { "21" } else { "73" },
+            "{scenario}"
+        );
+        host.drain_events(&mut Vec::new()).unwrap();
+    }
+    assert_eq!(rebuilds, 7);
+    assert_eq!(
+        VmRuntime::read_model_field_named(&app.world, slot, "value").unwrap(),
+        Val::bool(false)
     );
 }
