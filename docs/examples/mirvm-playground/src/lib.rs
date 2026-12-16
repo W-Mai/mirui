@@ -3437,6 +3437,75 @@ pub fn preview() -> Entity {
             host.step_frame_ms(16);
         }
 
+        fn pixels_with(host: &mut Watch, color: Color) -> usize {
+            let snap = host.app.snapshot().unwrap().unwrap();
+            let view = snap.pixels().unwrap().unwrap();
+            view.bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| **pixel == [color.r, color.g, color.b, color.a])
+                .count()
+        }
+
+        #[test]
+        fn pace_previews_inherit_the_selected_theme_and_repaint_while_paused() {
+            let mut host = watch();
+            for i in 0..host.initial_report().previews.len() {
+                let preview = host.initial_report().previews[i].clone();
+                let name = &preview.name;
+                host.set_dark(false);
+                show(&mut host, &preview.source_file, name);
+                for _ in 0..16 {
+                    host.step_frame_ms(50);
+                }
+                let model = host.model_state_json();
+                let root = host.root;
+                let min_area = usize::from(preview.width) * usize::from(preview.height) / 10;
+                assert_eq!(host.app.theme().id().as_str(), "light", "{name}");
+                for dark in [true, false] {
+                    host.set_dark(dark);
+                    let surface = palette::studio(dark).resolve(ColorToken::Surface);
+                    assert!(
+                        pixels_with(&mut host, surface) > min_area,
+                        "{name}: dark={dark}"
+                    );
+                    assert_eq!(root, host.root);
+                    assert_eq!(model, host.model_state_json(), "{name}");
+                }
+            }
+        }
+
+        #[test]
+        fn paused_pace_artwork_recolors_without_rebuilding_the_canvas() {
+            let mut host = watch();
+            let highlight = Color::rgb(223, 96, 37);
+            for (file, name, canvas, token) in [
+                ("lib.rs", "Pace", "dial", "Success"),
+                ("lib.rs", "Pace Mini", "dial", "Success"),
+                ("dashboard.rs", "Run", "trace", "Primary"),
+                ("activity.rs", "Session", "chart", "Success"),
+            ] {
+                show(&mut host, file, name);
+                for _ in 0..18 {
+                    host.step_frame_ms(50);
+                }
+                let before = drawing(&host, canvas).to_vec();
+                assert!(!before.is_empty());
+                assert!(host.set_theme_token(
+                    token,
+                    highlight.r,
+                    highlight.g,
+                    highlight.b,
+                    highlight.a
+                ));
+                assert!(pixels_with(&mut host, highlight) > 0, "{name}");
+                assert_eq!(drawing(&host, canvas), before);
+                host.reset_theme_tokens();
+                assert_eq!(pixels_with(&mut host, highlight), 0);
+            }
+        }
+
         #[test]
         fn preview_viewport_only_insets_content_by_the_authored_padding() {
             let mut host = watch();

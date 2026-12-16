@@ -1,7 +1,7 @@
 use mirui::prelude::*;
 use mirui::ui::widgets::page_view::CreatePage;
 
-use crate::controls::{NIGHT, WHITE, slide};
+use crate::controls::slide;
 use crate::dashboard::dial;
 use crate::session::{Pace, Page};
 use crate::tune::{done, goal_slider};
@@ -44,7 +44,6 @@ fn edit_goal(p: model!(Pace)) -> Entity {
                     "{} min",
                     id: "minutes",
                     font_size: @height { if height < 88 { 11_u16 } else { 20_u16 } },
-                    text_color: WHITE,
                     ${ p.goal() }
                 )
             }
@@ -60,14 +59,14 @@ pub fn face(p: model!(Pace)) -> Entity {
         PageView (
             id: "pocket",
             container: true,
-            bg_color: NIGHT,
+            bg_color: ColorToken::Surface,
             page: $mini_route(p.page()),
             transition: $slide(p.back(), 210)
         ) on CreatePage(mini_page::callback(p))
     }
 }
 
-#[preview(name = "Mini face", size = (128, 128), theme = "dark")]
+#[preview(name = "Mini face", size = (128, 128))]
 pub fn face_preview(p: model!(Pace)) -> Entity {
     ui! {
         face (p)

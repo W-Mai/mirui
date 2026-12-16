@@ -1,6 +1,6 @@
 use mirui::prelude::*;
 
-use crate::controls::{CARD, CITRON, FOG, NIGHT, SKY, TRACK, WHITE, heading};
+use crate::controls::heading;
 use crate::page;
 use crate::session::{Pace, Page};
 
@@ -14,9 +14,9 @@ pub(crate) fn goal_slider(p: model!(Pace), compact: bool) -> Entity {
             min: 20,
             max: 60,
             value: ${ Fixed::from_int(p.goal()) },
-            track_color: TRACK,
-            fill_color: CITRON,
-            thumb_color: WHITE
+            track_color: ColorToken::Outline,
+            fill_color: ColorToken::Success,
+            thumb_color: ColorToken::OnSurface
         ) on ValueChanged { p.set_goal(event.new.to_int()); }
     }
 }
@@ -29,14 +29,18 @@ pub(crate) fn done(p: model!(Pace), compact: bool) -> Entity {
             id: if compact { "save" } else { "done" },
             height: height,
             width: Dimension::FULL,
-            bg_color: CITRON,
+            bg_color: ColorToken::Primary,
             gap: 6,
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             border_radius: height / 2
         ) {
-            Icon (ICON_CHECK, frame: if compact { 14 } else { 18 }, color: NIGHT)
-            Text ("Done", font_size: if compact { 12 } else { 17 }, text_color: NIGHT)
+            Icon (ICON_CHECK, frame: if compact { 14 } else { 18 }, color: ColorToken::OnPrimary)
+            Text (
+                "Done",
+                font_size: if compact { 12 } else { 17 },
+                text_color: ColorToken::OnPrimary
+            )
         } on Tap { p.show(Page::Run); }
     }
 }
@@ -54,10 +58,10 @@ pub(crate) fn settings(p: model!(Pace)) -> Entity {
                 width: Dimension::FULL,
                 padding: 16,
                 gap: 10,
-                bg_color: CARD,
+                bg_color: ColorToken::SurfaceVariant,
                 border_radius: 20
             ) {
-                Text ("TIME GOAL", font_size: 12, text_color: FOG)
+                Text ("TIME GOAL", font_size: 12, text_color: ColorToken::OnSurfaceVariant)
                 Row (
                     width: Dimension::FULL,
                     align: AlignItems::Center,
@@ -67,28 +71,32 @@ pub(crate) fn settings(p: model!(Pace)) -> Entity {
                         id: "less",
                         frame: 40,
                         border_radius: 20,
-                        bg_color: TRACK,
+                        bg_color: ColorToken::Outline,
                         justify: JustifyContent::Center,
                         align: AlignItems::Center
                     ) {
-                        Icon (ICON_MINUS, frame: 18, color: WHITE)
+                        Icon (ICON_MINUS, frame: 18)
                     } on Tap { p.set_goal(p.goal() - 5); }
-                    Text ("{} min", text_color: WHITE, font_size: 29, ${ p.goal() })
+                    Text (
+                        "{} min",
+                        font_size: 29,
+                        ${ p.goal() }
+                    )
                     Row (
                         id: "more",
                         frame: 40,
                         border_radius: 20,
-                        bg_color: TRACK,
+                        bg_color: ColorToken::Outline,
                         justify: JustifyContent::Center,
                         align: AlignItems::Center
                     ) {
-                        Icon (ICON_PLUS, frame: 18, color: WHITE)
+                        Icon (ICON_PLUS, frame: 18)
                     } on Tap { p.set_goal(p.goal() + 5); }
                 }
                 goal_slider (p, false)
                 Row (width: Dimension::FULL, justify: JustifyContent::SpaceBetween) {
-                    Text ("20 MIN", font_size: 10, text_color: FOG)
-                    Text ("60 MIN", font_size: 10, text_color: FOG)
+                    Text ("20 MIN", font_size: 10, text_color: ColorToken::OnSurfaceVariant)
+                    Text ("60 MIN", font_size: 10, text_color: ColorToken::OnSurfaceVariant)
                 }
             }
             Row (
@@ -96,25 +104,25 @@ pub(crate) fn settings(p: model!(Pace)) -> Entity {
                 height: 78,
                 padding: (16, 0),
                 border_radius: 20,
-                bg_color: CARD,
+                bg_color: ColorToken::SurfaceVariant,
                 justify: JustifyContent::SpaceBetween,
                 align: AlignItems::Center
             ) {
                 Column (gap: 4) {
-                    Text ("Recovery pace", font_size: 16, text_color: WHITE)
+                    Text ("Recovery pace", font_size: 16)
                     Text (
                         "{}",
                         font_size: 12,
-                        text_color: SKY,
+                        text_color: ColorToken::Primary,
                         ${ if p.easy() { "8:20 /km" } else { "5:33 /km" } }
                     )
                 }
                 Switch (
                     id: "recovery",
                     frame: (48, 28),
-                    on_color: SKY,
-                    off_color: TRACK,
-                    thumb_color: WHITE,
+                    on_color: ColorToken::Primary,
+                    off_color: ColorToken::Outline,
+                    thumb_color: ColorToken::OnSurface,
                     on: ${ p.easy() }
                 ) on Toggled { p.recovery(event.now); }
             }
@@ -123,7 +131,7 @@ pub(crate) fn settings(p: model!(Pace)) -> Entity {
     }
 }
 
-#[preview(name = "Tune", size = (348, 436), theme = "dark")]
+#[preview(name = "Tune", size = (348, 436))]
 pub fn tune_preview(p: model!(Pace)) -> Entity {
     ui! {
         page (p, Page::Tune)

@@ -4,7 +4,7 @@ use mirui::prelude::*;
 use mirui::ui::ComputedRect;
 use mirui::ui::widgets::Canvas;
 
-use crate::controls::{CARD, CITRON, FOG, NIGHT, SKY, TRACK, WHITE, heading};
+use crate::controls::heading;
 use crate::page;
 use crate::session::{Pace, Page, km, minutes};
 
@@ -37,7 +37,11 @@ pub(crate) fn reveal(dt: res!(DeltaTimeMs), rows: query!(mut Canvas, ComputedRec
             let remaining = (410 + i * 10 - chart.elapsed).clamp(0, 300);
             let left = Fixed::from_ratio(remaining, 300);
             let h = peak * (Fixed::ONE - left * left);
-            let ink = if peak > cy { CITRON } else { SKY };
+            let ink = if peak > cy {
+                ColorToken::Success
+            } else {
+                ColorToken::Primary
+            };
             c.fill_rounded_rect(step * i, rect.0.h - h, step - Fixed::from_int(3), h, 2, ink);
         }
     }
@@ -54,7 +58,11 @@ fn course(i: i32) -> &'static str {
 
 #[compose]
 fn record(p: model!(Pace), i: i32) -> Entity {
-    let tint = if i % 2 == 0 { CITRON } else { SKY };
+    let tint = if i % 2 == 0 {
+        ColorToken::Success
+    } else {
+        ColorToken::Primary
+    };
     let distance = km(i);
     ui! {
         Row (
@@ -66,11 +74,11 @@ fn record(p: model!(Pace), i: i32) -> Entity {
             gap: 10,
             align: AlignItems::Center,
             border_radius: 17,
-            bg_color: CARD
+            bg_color: ColorToken::SurfaceVariant
         ) {
             Row (
                 frame: 36,
-                bg_color: TRACK,
+                bg_color: ColorToken::Outline,
                 border_radius: 18,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
@@ -82,11 +90,11 @@ fn record(p: model!(Pace), i: i32) -> Entity {
                 )
             }
             Column (gap: 3) {
-                Text (course(i), font_size: 15, text_color: WHITE)
+                Text (course(i), font_size: 15)
                 Text (
                     "DEC {}   /   {} min",
                     font_size: 11,
-                    text_color: FOG,
+                    text_color: ColorToken::OnSurfaceVariant,
                     ${ 14 - i },
                     ${ minutes(i) }
                 )
@@ -99,7 +107,7 @@ fn record(p: model!(Pace), i: i32) -> Entity {
                 ${ distance / 100 },
                 ${ distance % 100 }
             )
-            Icon (ICON_CHEVRON_RIGHT, frame: 13, color: FOG)
+            Icon (ICON_CHEVRON_RIGHT, frame: 13, color: ColorToken::OnSurfaceVariant)
         } on Tap { p.show(Page::Session(i)); }
     }
 }
@@ -109,7 +117,13 @@ pub(crate) fn activity(p: model!(Pace)) -> Entity {
     ui! {
         Column (width: Dimension::FULL, height: Dimension::FULL, gap: 14) {
             heading (p, "Activity", Page::Run)
-            Scroll (id: "sessions", width: Dimension::FULL, grow: 1, gap: 8, bg_color: NIGHT) [
+            Scroll (
+                id: "sessions",
+                width: Dimension::FULL,
+                grow: 1,
+                gap: 8,
+                bg_color: ColorToken::Surface
+            ) [
                 ScrollConfig {
                     elastic: true,
                     ..Default::default()
@@ -136,7 +150,7 @@ pub(crate) fn detail(p: model!(Pace), index: i32) -> Entity {
                 Text (
                     "DEC {}     /     {}",
                     font_size: 14,
-                    text_color: SKY,
+                    text_color: ColorToken::Primary,
                     ${ 14 - index },
                     ${ course(index) }
                 )
@@ -144,11 +158,10 @@ pub(crate) fn detail(p: model!(Pace), index: i32) -> Entity {
                     Text (
                         "{}.{:02}",
                         font_size: 46,
-                        text_color: WHITE,
                         ${ km(index) / 100 },
                         ${ km(index) % 100 }
                     )
-                    Text ("km", font_size: 18, text_color: FOG)
+                    Text ("km", font_size: 18, text_color: ColorToken::OnSurfaceVariant)
                 }
             }
             Column (
@@ -156,15 +169,19 @@ pub(crate) fn detail(p: model!(Pace), index: i32) -> Entity {
                 padding: 14,
                 gap: 8,
                 border_radius: 20,
-                bg_color: CARD
+                bg_color: ColorToken::SurfaceVariant
             ) {
                 Row (
                     width: Dimension::FULL,
                     justify: JustifyContent::SpaceBetween,
                     align: AlignItems::Center
                 ) {
-                    Text ("PACE", font_size: 12, text_color: FOG)
-                    Text ("{}:00 /km", font_size: 15, text_color: WHITE, ${ 5 + index % 3 })
+                    Text ("PACE", font_size: 12, text_color: ColorToken::OnSurfaceVariant)
+                    Text (
+                        "{}:00 /km",
+                        font_size: 15,
+                        ${ 5 + index % 3 }
+                    )
                 }
                 Canvas (id: "chart", width: Dimension::FULL, height: 74) [
                     Profile {
@@ -178,27 +195,32 @@ pub(crate) fn detail(p: model!(Pace), index: i32) -> Entity {
                 id: "use",
                 height: 48,
                 width: Dimension::FULL,
-                bg_color: CITRON,
+                bg_color: ColorToken::Primary,
                 border_radius: 24,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 gap: 8
             ) {
-                Text ("Set {} min goal", font_size: 16, text_color: NIGHT, ${ minutes(index) })
-                Icon (ICON_ARROW_RIGHT, frame: 17, color: NIGHT)
+                Text (
+                    "Set {} min goal",
+                    font_size: 16,
+                    text_color: ColorToken::OnPrimary,
+                    ${ minutes(index) }
+                )
+                Icon (ICON_ARROW_RIGHT, frame: 17, color: ColorToken::OnPrimary)
             } on Tap { p.use_goal(index); }
         }
     }
 }
 
-#[preview(name = "Activity", size = (348, 436), theme = "dark")]
+#[preview(name = "Activity", size = (348, 436))]
 pub fn history_preview(p: model!(Pace)) -> Entity {
     ui! {
         page (p, Page::Activity)
     }
 }
 
-#[preview(name = "Session", size = (348, 436), theme = "dark")]
+#[preview(name = "Session", size = (348, 436))]
 pub fn detail_preview(p: model!(Pace)) -> Entity {
     ui! {
         page (p, Page::Session(1))

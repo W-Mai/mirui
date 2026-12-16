@@ -4,19 +4,10 @@ use mirui::ui::widgets::{PageDirection, PageTransition, TransformOrigin};
 
 use crate::session::{Pace, Page};
 
-pub(crate) const NIGHT: Color = Color::rgb(12, 16, 22);
-pub(crate) const CARD: Color = Color::rgb(27, 33, 43);
-pub(crate) const TRACK: Color = Color::rgb(48, 56, 66);
-pub(crate) const WHITE: Color = Color::rgb(247, 249, 251);
-pub(crate) const FOG: Color = Color::rgb(159, 172, 189);
-pub(crate) const CITRON: Color = Color::rgb(211, 253, 79);
-pub(crate) const SKY: Color = Color::rgb(93, 213, 255);
-pub(crate) const CORAL: Color = Color::rgb(255, 117, 98);
-
 pub(crate) const WATCH_FACE: StylePreset = style! {
     width: Dimension::FULL,
     height: Dimension::FULL,
-    bg_color: ThemedColor::Raw(NIGHT),
+    bg_color: ColorToken::Surface,
     border_radius: 30,
 };
 
@@ -59,7 +50,7 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
                 justify: JustifyContent::Center,
                 gap: if mini { 0 } else { 6 },
                 border_radius: ${ if p.moving() { pause_radius } else { height / 2 } },
-                bg_color: ${ if p.moving() { CORAL } else { CITRON } },
+                bg_color: ${ if p.moving() { ColorToken::Error } else { ColorToken::Primary } },
                 origin: TransformOrigin::CENTRE,
                 scale: ${ if held.get() { 0.88 } else { 1.0 } },
                 animate: (scale = SNAPPY, border_radius = SNAPPY, bg_color = INTERACTIVE)
@@ -67,14 +58,14 @@ pub(crate) fn run_control(p: model!(Pace), mini: bool) -> Entity {
                 Icon (
                     path: ${ if p.moving() { ICON_PAUSE } else { ICON_PLAY } },
                     frame: if mini { 20 } else { 24 },
-                    color: NIGHT
+                    color: ColorToken::OnPrimary
                 )
                 if !mini {
                     Text (
                         "{}",
                         visible: @width { width >= 108 },
                         font_size: 17,
-                        text_color: NIGHT,
+                        text_color: ColorToken::OnPrimary,
                         $action_label(p.moving(), p.seconds(), p.goal())
                     )
                 }
@@ -94,19 +85,23 @@ pub(crate) fn heading(p: model!(Pace), title: &'static str, parent: Page) -> Ent
             Row (
                 frame: 38,
                 border_radius: 19,
-                bg_color: CARD,
+                bg_color: ColorToken::SurfaceVariant,
                 justify: JustifyContent::Center,
                 align: AlignItems::Center
             ) {
-                Icon (ICON_CHEVRON_LEFT, frame: 19, color: WHITE)
+                Icon (ICON_CHEVRON_LEFT, frame: 19)
             } on Tap { p.show(parent); }
-            Text (title, font_size: 21, text_color: WHITE)
+            Text (title, font_size: 21)
             Spacer ()
-            Icon (ICON_CIRCLE, frame: 7, color: ${ if p.moving() { CITRON } else { FOG } })
+            Icon (
+                ICON_CIRCLE,
+                frame: 7,
+                color: ${ if p.moving() { ColorToken::Success } else { ColorToken::OnSurfaceVariant } }
+            )
             Text (
                 "{:02}:{:02}",
                 font_size: 13,
-                text_color: FOG,
+                text_color: ColorToken::OnSurfaceVariant,
                 ${ p.seconds() / 60 },
                 ${ p.seconds() % 60 }
             )
@@ -114,7 +109,7 @@ pub(crate) fn heading(p: model!(Pace), title: &'static str, parent: Page) -> Ent
     }
 }
 
-#[preview(name = "Run control", size = (228, 72), theme = "dark")]
+#[preview(name = "Run control", size = (228, 72))]
 pub fn control_preview(p: model!(Pace)) -> Entity {
     ui! {
         Row (style: WATCH_FACE, padding: 12, align: AlignItems::Center) {

@@ -105,14 +105,14 @@ pub fn watch(p: model!(Pace)) -> Entity {
     }
 }
 
-#[preview(name = "Pace", size = (348, 436), theme = "dark")]
+#[preview(name = "Pace", size = (348, 436))]
 pub fn preview(p: model!(Pace)) -> Entity {
     ui! {
         watch (p)
     }
 }
 
-#[preview(name = "Pace Mini", size = (128, 128), theme = "dark")]
+#[preview(name = "Pace Mini", size = (128, 128))]
 pub fn mini(p: model!(Pace)) -> Entity {
     ui! {
         face (p)
